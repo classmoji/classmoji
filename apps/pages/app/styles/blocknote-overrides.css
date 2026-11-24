@@ -1,9 +1,15 @@
 /* BlockNote theme customizations for Classmoji pages */
 
-/* Override default BlockNote font size */
+/* Override default BlockNote font size. Weight 400, the way GitHub's markdown
+   reads; emphasis is 600 (see `strong` below). */
 .bn-editor {
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 400;
+}
+
+.bn-editor strong,
+.bn-inline-content strong {
+  font-weight: 600;
 }
 
 /* Side menu spacing - increase gap from content */
@@ -94,7 +100,8 @@
 }
 
 /* Heading scale — ONE definition, every surface.
-   Notion style: H1 30px, H2 24px, H3 20px, H4-H6 16px.
+   H1 30px, H2 24px, H3 20px, H4 16px, H5 14px, H6 13.6px (GitHub's
+   steps).
 
    These sizes used to exist only under `.page-editor`, the class the editor
    and the in-app viewer wrap content in. A server-rendered class-site
@@ -142,11 +149,11 @@
 }
 
 .bn-block-content[data-content-type="heading"][data-level="5"] {
-  --level: 16px;
+  --level: 14px;
 }
 
 .bn-block-content[data-content-type="heading"][data-level="6"] {
-  --level: 16px;
+  --level: 13.6px;
 }
 
 /* While a block changes type or level, BlockNote keeps the OLD size for one
@@ -175,11 +182,11 @@
 }
 
 .bn-block-outer[data-prev-level="5"] {
-  --prev-level: 16px;
+  --prev-level: 14px;
 }
 
 .bn-block-outer[data-prev-level="6"] {
-  --prev-level: 16px;
+  --prev-level: 13.6px;
 }
 
 /* Stated rather than left to BlockNote's own heading rule, which is gated on
@@ -190,8 +197,96 @@
    Body text is not restated anywhere: its 16px is `.bn-editor` (top of this
    file) and its line height is BlockNote's own 1.5, on every surface. */
 .bn-block-content[data-content-type="heading"] {
-  font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.25;
+}
+
+/* BlockNote's own heading rule sets `font-weight: 700` at (0,5,0), so this one
+   repeats its selector, doubling `.bn-block-outer` to win on specificity, not
+   on stylesheet order (this file ships twice, and BlockNote's CSS may load
+   after it). No `!important`. */
+.bn-block-outer.bn-block-outer:not([data-prev-type])
+  > .bn-block
+  > .bn-block-content[data-content-type="heading"] {
+  font-weight: 600;
+}
+
+/* GitHub's hairline under H1 and H2. Plain headings only: a colored heading
+   already has its bar. `em` is the heading's own size, as in GitHub's
+   `padding-bottom: .3em`. */
+.bn-block-content[data-content-type="heading"]:is(
+    :not([data-level]),
+    [data-level="1"],
+    [data-level="2"]
+  ):is(:not([data-background-color]), [data-background-color="default"]) {
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--color-border-medium, rgba(0, 0, 0, 0.12));
+}
+
+/* The fallbacks cover a surface that does not load the app's color variables
+   (the class site); the app's own values are already dark-aware. */
+.dark
+  .bn-block-content[data-content-type="heading"]:is(
+    :not([data-level]),
+    [data-level="1"],
+    [data-level="2"]
+  ):is(:not([data-background-color]), [data-background-color="default"]) {
+  border-bottom-color: var(--color-border-medium, rgba(255, 255, 255, 0.12));
+}
+
+/* H6 reads quieter, as on GitHub. */
+.bn-block-content[data-content-type="heading"][data-level="6"] {
+  color: var(--color-text-subtle, rgba(55, 53, 47, 0.65));
+}
+
+.dark .bn-block-content[data-content-type="heading"][data-level="6"] {
+  color: var(--color-text-subtle, rgba(255, 255, 255, 0.5));
+}
+
+/* Paragraph and list rhythm: GitHub's 16px between paragraphs and 4px between
+   list items. BlockNote gives every block 3px above and below (6px between
+   blocks). Padding, not margin, for the same reason as the heading gap: the
+   space has to stay inside the block's box for the side menu.
+
+   A list and a paragraph meet at 16px: the paragraph's 8px, the item's 2px and
+   6px on whichever block comes second. Headings and code cards keep their own
+   gaps above. */
+.bn-block-content[data-content-type="paragraph"] {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.bn-block-content:is(
+    [data-content-type="bulletListItem"],
+    [data-content-type="numberedListItem"],
+    [data-content-type="checkListItem"]
+  ) {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type$="ListItem"])
+  + .bn-block-outer
+  > .bn-block:has(> .bn-block-content[data-content-type="paragraph"]),
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="paragraph"])
+  + .bn-block-outer
+  > .bn-block:has(> .bn-block-content[data-content-type$="ListItem"]) {
+  padding-top: 6px;
+}
+
+/* GitHub indents a list 2em (32px) and a nested list another 2em. BlockNote's
+   marker is 24px wide and its nested group 24px in. */
+.bn-block-content[data-content-type="bulletListItem"]::before,
+.bn-block-content[data-content-type="numberedListItem"]::before {
+  min-width: 32px;
+}
+
+.bn-block-content:is(
+    [data-content-type="bulletListItem"],
+    [data-content-type="numberedListItem"],
+    [data-content-type="checkListItem"]
+  )
+  ~ .bn-block-group {
+  margin-left: 32px;
 }
 
 /* Room above headings — every surface, like the scale above (issue #717).
