@@ -293,7 +293,7 @@
    the difference with empty paragraphs.
 
    So the gap is padding on the heading's `.bn-block`, above the bar, and the
-   heading's own top padding is 0 (3px when colored). `--heading-pad-top`
+   heading's own top padding is 0 (8px when colored). `--heading-pad-top`
    states that padding for the tick box and badge in page-sections.css, which
    sit on the heading's first line.
 
@@ -431,12 +431,19 @@
     [data-background-color="brown"],
     [data-background-color="gray"]
   ) {
-  --heading-pad-top: 3px;
+  --heading-pad-top: 8px;
   /* Read by the inline tick box (page-sections.css), which adds its room to
      this padding: the `!important` here would otherwise drop it. */
-  --heading-pad-left: 4px;
-  padding: 3px 4px !important;
-  border-radius: 0 !important;
+  --heading-pad-left: 14px;
+  padding: 8px 14px !important;
+  border-radius: 6px !important;
+  /* The bar hangs into the margin by its own side padding, so the heading's
+     words line up with the paragraphs above and below it. (The reader drops
+     the hang when there is no room for it: page-sections.css, inline mode.) */
+  box-sizing: border-box;
+  width: calc(100% + 28px);
+  margin-inline: -14px;
+  margin-bottom: 10px;
 }
 
 /* A colored heading's bar is its content alone. BlockNote also paints the
@@ -447,33 +454,47 @@
   background-color: transparent !important;
 }
 
-/* Dark mode overrides — rich, saturated solids inspired by Notion dark mode */
+/* Dark mode: a translucent tint of each colour's stronger tone, not a saturated
+   solid, so a bar sits quietly beside the text. */
 .dark .bn-block-content[data-content-type="heading"][data-background-color="blue"] {
-  background-color: #28456a !important;
+  --heading-tint: #4a90c2;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="red"] {
-  background-color: #6e3630 !important;
+  --heading-tint: #d9534f;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="yellow"] {
-  background-color: #6a5b2e !important;
+  --heading-tint: #d9a400;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="orange"] {
-  background-color: #6a4328 !important;
+  --heading-tint: #e07b39;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="green"] {
-  background-color: #2e5a3a !important;
+  --heading-tint: #3f9f7f;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="purple"] {
-  background-color: #4a3560 !important;
+  --heading-tint: #8d63c0;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="pink"] {
-  background-color: #5e3050 !important;
+  --heading-tint: #d1559a;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="brown"] {
-  background-color: #5a4030 !important;
+  --heading-tint: #9b7b6b;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="gray"] {
-  background-color: #373737 !important;
+  --heading-tint: #8a8f98;
+}
+.dark .bn-block-content[data-content-type="heading"]:is(
+    [data-background-color="blue"],
+    [data-background-color="red"],
+    [data-background-color="yellow"],
+    [data-background-color="orange"],
+    [data-background-color="green"],
+    [data-background-color="purple"],
+    [data-background-color="pink"],
+    [data-background-color="brown"],
+    [data-background-color="gray"]
+  ) {
+  background-color: color-mix(in srgb, var(--heading-tint) 24%, transparent) !important;
 }
 
 /* Slash Menu Styling - Notion-style */
