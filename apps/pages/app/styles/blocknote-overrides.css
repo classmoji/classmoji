@@ -50,27 +50,22 @@
   left: -6px;
 }
 
-/* Link styling - make links blue and distinguishable */
+/* Link styling, GitHub's way: blue, plain until hovered, then underlined. */
 .bn-editor a,
 .bn-editor [data-content-type="link"] {
-  color: #2563eb !important;
-  text-decoration: underline;
+  color: #0969da !important;
+  text-decoration: none;
   cursor: pointer;
 }
 
 .bn-editor a:hover,
 .bn-editor [data-content-type="link"]:hover {
-  color: #1d4ed8 !important;
+  text-decoration: underline;
 }
 
 .dark .bn-editor a,
 .dark .bn-editor [data-content-type="link"] {
-  color: #60a5fa !important;
-}
-
-.dark .bn-editor a:hover,
-.dark .bn-editor [data-content-type="link"]:hover {
-  color: #93c5fd !important;
+  color: #4493f8 !important;
 }
 
 /* Inline code styling - Notion-style (inline only, not code blocks).
@@ -665,6 +660,45 @@
 .bn-container .bn-block-content[data-content-type="codeBlock"] {
   /* Clips the bar to the rounded corners. Long lines scroll inside the <pre>. */
   overflow: hidden;
+
+  /* GitHub's code block: a light card in light mode (the dark card below in
+     dark mode). Everything on the card reads these, so the two themes differ
+     in one place. */
+  --code-bg: #f6f8fa;
+  --code-fg: #1f2328;
+  --code-border: #d1d9e0;
+  --code-bar: #eef1f4;
+  --code-bar-border: #d1d9e0;
+  --code-bar-hover: #e4e8ed;
+  --code-label: #59636e;
+  --code-label-hover: #1f2328;
+  --code-fade: 246 248 250;
+  background-color: var(--code-bg);
+  color: var(--code-fg);
+  border: 1px solid var(--code-border);
+  border-radius: 6px;
+}
+
+.dark .bn-container .bn-block-content[data-content-type="codeBlock"] {
+  --code-bg: #141414;
+  --code-fg: #ffffff;
+  --code-border: #333333;
+  --code-bar: #2d2d2d;
+  --code-bar-border: #1a1a1a;
+  --code-bar-hover: #333333;
+  --code-label: #8e8e8e;
+  --code-label-hover: #d4d4d4;
+  --code-fade: 20 20 20;
+}
+
+/* BlockNote paints every token with its dark theme (`.shiki { color:
+   var(--shiki-dark) }`); a light card takes the light one. */
+.bn-container .bn-block-content[data-content-type="codeBlock"] .shiki {
+  color: var(--shiki-light, var(--code-fg));
+}
+
+.dark .bn-container .bn-block-content[data-content-type="codeBlock"] .shiki {
+  color: var(--shiki-dark, var(--code-fg));
 }
 
 /* Absolute: the block content is a flex row, so an in-flow bar would sit
@@ -676,8 +710,8 @@
   left: 0;
   right: 0;
   height: 34px;
-  background-color: #2d2d2d;
-  border-bottom: 1px solid #1a1a1a;
+  background-color: var(--code-bar);
+  border-bottom: 1px solid var(--code-bar-border);
   pointer-events: none;
   transition: none;
 }
@@ -710,7 +744,7 @@
   margin: 0;
   padding: 0;
   line-height: 24px;
-  color: #8e8e8e;
+  color: var(--code-label);
   font-size: 13px !important;
   /* BlockNote shows the select only on hover; the bar always names it. */
   opacity: 1 !important;
@@ -791,6 +825,16 @@
   z-index: 1;
 }
 
+/* On a code block the copy control takes the card's label colours (the
+   terminal's stay as they are). */
+.bn-container .bn-block-content[data-content-type="codeBlock"] > div > :is(.bn-copy-button, .bn-copy-toggle) {
+  color: var(--code-label);
+}
+
+.bn-container .bn-block-content[data-content-type="codeBlock"] > div > :is(.bn-copy-button, .bn-copy-toggle):is(:hover, :focus-visible) {
+  color: var(--code-label-hover);
+}
+
 /* Terminal: the header is a flex row; push it to the far end. */
 .terminal-header > .bn-copy-button,
 .terminal-header > .bn-copy-toggle {
@@ -841,10 +885,10 @@
   margin: 0;
   padding: 0 14px;
   border: 0;
-  border-top: 1px solid #1a1a1a;
+  border-top: 1px solid var(--code-bar-border);
   border-radius: 0;
-  background-color: #2d2d2d;
-  color: #8e8e8e;
+  background-color: var(--code-bar);
+  color: var(--code-label);
   font-size: 13px !important;
   line-height: 1;
   cursor: pointer;
@@ -854,14 +898,14 @@
 }
 
 .bn-container .bn-block-content[data-content-type="codeBlock"] > div > .bn-code-expand:hover {
-  color: #d4d4d4;
-  background-color: #333333;
+  color: var(--code-label-hover);
+  background-color: var(--code-bar-hover);
 }
 
 .bn-container .bn-block-content[data-content-type="codeBlock"] > div > .bn-code-expand:focus-visible {
   outline: 2px solid #60a5fa;
   outline-offset: -2px;
-  color: #d4d4d4;
+  color: var(--code-label-hover);
 }
 
 .bn-code-expand svg {
@@ -890,14 +934,11 @@
   bottom: 34px;
   z-index: 1;
   height: 44px;
-  background: linear-gradient(to bottom, rgb(22 22 22 / 0), rgb(22 22 22) 88%);
+  background: linear-gradient(to bottom, rgb(var(--code-fade) / 0), rgb(var(--code-fade)) 88%);
   pointer-events: none;
   transition: opacity 200ms ease;
 }
 
-.dark .bn-container .bn-block-content[data-content-type="codeBlock"] > div > .bn-code-fade {
-  background: linear-gradient(to bottom, rgb(20 20 20 / 0), rgb(20 20 20) 88%);
-}
 
 .bn-code-expand[aria-expanded="true"] ~ .bn-code-fade {
   opacity: 0;
@@ -994,11 +1035,6 @@
   cursor: default !important;
 }
 
-/* Dark mode: the body and outline of a dark terminal block. */
-.dark .bn-block-content[data-content-type="codeBlock"] {
-  background-color: #141414;
-  border: 1px solid #333333;
-}
 
 /* Dark mode: BlockNote paints the editor column #1f1f1f on the #191919 page,
    a lighter band down the middle. Transparent makes it flush, as on the class
@@ -1049,19 +1085,51 @@
    without a width it shrank to nothing and the rule vanished for readers. */
 .divider-block {
   width: 100%;
-  margin: 1rem 0;
+  margin: 1.5rem 0;
 }
 
+/* The same hairline as under an H1 or H2 (same colour and fallbacks). */
 .divider-block hr {
-  border: none;
-  border-top: 2px solid rgba(0, 0, 0, 0.1);
+  border: 0;
+  border-top: 1px solid var(--color-border-medium, rgba(0, 0, 0, 0.12));
   margin: 0;
   width: 100%;
 }
 
 .dark .divider-block hr {
-  border-top-color: rgba(255, 255, 255, 0.15);
+  border-top-color: var(--color-border-medium, rgba(255, 255, 255, 0.12));
 }
+
+/* Blockquote, GitHub's way: a quarter-em rule, quiet text. */
+.bn-block-content[data-content-type="quote"] blockquote {
+  margin: 0;
+  padding: 0 1em;
+  color: #59636e;
+  border-left: 0.25em solid #d1d9e0;
+}
+
+.dark .bn-block-content[data-content-type="quote"] blockquote {
+  color: #9198a1;
+  border-left-color: #3d444d;
+}
+
+/* Tables, GitHub's way: roomier cells and a quiet grid (no row tinting).
+   BlockNote's own cell rule is (0,3,1), so these repeat its selector. */
+.bn-editor [data-content-type="table"] th,
+.bn-editor [data-content-type="table"] td {
+  padding: 6px 13px;
+  border: 1px solid #d1d9e0;
+}
+
+.bn-editor [data-content-type="table"] th {
+  font-weight: 600;
+}
+
+.dark .bn-editor [data-content-type="table"] th,
+.dark .bn-editor [data-content-type="table"] td {
+  border-color: #3d444d;
+}
+
 
 /* Profile card styling */
 .profile-block {

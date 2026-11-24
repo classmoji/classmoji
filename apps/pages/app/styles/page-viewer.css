@@ -42,22 +42,16 @@
 
 /* Links */
 .page-viewer a {
-  color: #2383e2;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  text-decoration-thickness: 1px;
+  color: #0969da;
+  text-decoration: none;
 }
 
 .page-viewer a:hover {
-  color: #1a6ec9;
+  text-decoration: underline;
 }
 
 .dark .page-viewer a {
-  color: #5ba1e3;
-}
-
-.dark .page-viewer a:hover {
-  color: #7bb4e9;
+  color: #4493f8;
 }
 
 /* Lists */
@@ -79,15 +73,20 @@
 
 /* Code blocks */
 .page-viewer pre {
-  background-color: #1e1e1e;
-  color: #d4d4d4;
-  border-radius: var(--radius-md);
+  background-color: #f6f8fa;
+  color: #1f2328;
+  border-radius: 6px;
   padding: 1rem;
   overflow-x: auto;
   margin-bottom: 1rem;
-  font-size: 0.875rem;
-  line-height: 1.5;
+  font-size: 85%;
+  line-height: 1.45;
   position: relative;
+}
+
+.dark .page-viewer pre {
+  background-color: #151b23;
+  color: #f0f6fc;
 }
 
 .page-viewer pre code {
@@ -109,10 +108,15 @@
 
 /* Blockquotes */
 .page-viewer blockquote {
-  border-left: 3px solid var(--color-border-medium);
-  padding-left: 1rem;
-  margin-bottom: 1rem;
-  color: var(--color-text-subtle);
+  border-left: 0.25em solid #d1d9e0;
+  padding: 0 1em;
+  margin: 0 0 1rem;
+  color: #59636e;
+}
+
+.dark .page-viewer blockquote {
+  border-left-color: #3d444d;
+  color: #9198a1;
 }
 
 /* Tables */
@@ -124,15 +128,20 @@
 
 .page-viewer th,
 .page-viewer td {
-  border: 1px solid var(--color-border-default);
-  padding: 0.5rem 0.75rem;
+  border: 1px solid #d1d9e0;
+  padding: 6px 13px;
   text-align: left;
 }
 
 .page-viewer th {
-  background-color: var(--color-bg-subtle);
   font-weight: 600;
 }
+
+.dark .page-viewer th,
+.dark .page-viewer td {
+  border-color: #3d444d;
+}
+
 
 /* Images */
 .page-viewer img {
@@ -144,9 +153,13 @@
 
 /* Horizontal rule */
 .page-viewer hr {
-  border: none;
-  border-top: 1px solid var(--color-border-default);
-  margin: 2rem 0;
+  border: 0;
+  border-top: 1px solid var(--color-border-medium, rgba(0, 0, 0, 0.12));
+  margin: 1.5rem 0;
+}
+
+.dark .page-viewer hr {
+  border-top-color: var(--color-border-medium, rgba(255, 255, 255, 0.12));
 }
 
 /* Copy button for code blocks */
