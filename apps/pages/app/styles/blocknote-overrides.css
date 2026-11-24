@@ -1,9 +1,15 @@
 /* BlockNote theme customizations for Classmoji pages */
 
-/* Override default BlockNote font size */
+/* Override default BlockNote font size. Weight 400, the way GitHub's markdown
+   reads; emphasis is 600 (see `strong` below). */
 .bn-editor {
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 400;
+}
+
+.bn-editor strong,
+.bn-inline-content strong {
+  font-weight: 600;
 }
 
 /* Side menu spacing - increase gap from content */
@@ -44,27 +50,22 @@
   left: -6px;
 }
 
-/* Link styling - make links blue and distinguishable */
+/* Link styling, GitHub's way: blue, plain until hovered, then underlined. */
 .bn-editor a,
 .bn-editor [data-content-type="link"] {
-  color: #2563eb !important;
-  text-decoration: underline;
+  color: #0969da !important;
+  text-decoration: none;
   cursor: pointer;
 }
 
 .bn-editor a:hover,
 .bn-editor [data-content-type="link"]:hover {
-  color: #1d4ed8 !important;
+  text-decoration: underline;
 }
 
 .dark .bn-editor a,
 .dark .bn-editor [data-content-type="link"] {
-  color: #60a5fa !important;
-}
-
-.dark .bn-editor a:hover,
-.dark .bn-editor [data-content-type="link"]:hover {
-  color: #93c5fd !important;
+  color: #4493f8 !important;
 }
 
 /* Inline code styling - Notion-style (inline only, not code blocks).
@@ -94,7 +95,8 @@
 }
 
 /* Heading scale — ONE definition, every surface.
-   Notion style: H1 30px, H2 24px, H3 20px, H4-H6 16px.
+   H1 30px, H2 24px, H3 20px, H4 16px, H5 14px, H6 13.6px (GitHub's
+   steps).
 
    These sizes used to exist only under `.page-editor`, the class the editor
    and the in-app viewer wrap content in. A server-rendered class-site
@@ -142,11 +144,11 @@
 }
 
 .bn-block-content[data-content-type="heading"][data-level="5"] {
-  --level: 16px;
+  --level: 14px;
 }
 
 .bn-block-content[data-content-type="heading"][data-level="6"] {
-  --level: 16px;
+  --level: 13.6px;
 }
 
 /* While a block changes type or level, BlockNote keeps the OLD size for one
@@ -175,11 +177,11 @@
 }
 
 .bn-block-outer[data-prev-level="5"] {
-  --prev-level: 16px;
+  --prev-level: 14px;
 }
 
 .bn-block-outer[data-prev-level="6"] {
-  --prev-level: 16px;
+  --prev-level: 13.6px;
 }
 
 /* Stated rather than left to BlockNote's own heading rule, which is gated on
@@ -190,8 +192,96 @@
    Body text is not restated anywhere: its 16px is `.bn-editor` (top of this
    file) and its line height is BlockNote's own 1.5, on every surface. */
 .bn-block-content[data-content-type="heading"] {
-  font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.25;
+}
+
+/* BlockNote's own heading rule sets `font-weight: 700` at (0,5,0), so this one
+   repeats its selector, doubling `.bn-block-outer` to win on specificity, not
+   on stylesheet order (this file ships twice, and BlockNote's CSS may load
+   after it). No `!important`. */
+.bn-block-outer.bn-block-outer:not([data-prev-type])
+  > .bn-block
+  > .bn-block-content[data-content-type="heading"] {
+  font-weight: 600;
+}
+
+/* GitHub's hairline under H1 and H2. Plain headings only: a colored heading
+   already has its bar. `em` is the heading's own size, as in GitHub's
+   `padding-bottom: .3em`. */
+.bn-block-content[data-content-type="heading"]:is(
+    :not([data-level]),
+    [data-level="1"],
+    [data-level="2"]
+  ):is(:not([data-background-color]), [data-background-color="default"]) {
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--color-border-medium, rgba(0, 0, 0, 0.12));
+}
+
+/* The fallbacks cover a surface that does not load the app's color variables
+   (the class site); the app's own values are already dark-aware. */
+.dark
+  .bn-block-content[data-content-type="heading"]:is(
+    :not([data-level]),
+    [data-level="1"],
+    [data-level="2"]
+  ):is(:not([data-background-color]), [data-background-color="default"]) {
+  border-bottom-color: var(--color-border-medium, rgba(255, 255, 255, 0.12));
+}
+
+/* H6 reads quieter, as on GitHub. */
+.bn-block-content[data-content-type="heading"][data-level="6"] {
+  color: var(--color-text-subtle, rgba(55, 53, 47, 0.65));
+}
+
+.dark .bn-block-content[data-content-type="heading"][data-level="6"] {
+  color: var(--color-text-subtle, rgba(255, 255, 255, 0.5));
+}
+
+/* Paragraph and list rhythm: GitHub's 16px between paragraphs and 4px between
+   list items. BlockNote gives every block 3px above and below (6px between
+   blocks). Padding, not margin, for the same reason as the heading gap: the
+   space has to stay inside the block's box for the side menu.
+
+   A list and a paragraph meet at 16px: the paragraph's 8px, the item's 2px and
+   6px on whichever block comes second. Headings and code cards keep their own
+   gaps above. */
+.bn-block-content[data-content-type="paragraph"] {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.bn-block-content:is(
+    [data-content-type="bulletListItem"],
+    [data-content-type="numberedListItem"],
+    [data-content-type="checkListItem"]
+  ) {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type$="ListItem"])
+  + .bn-block-outer
+  > .bn-block:has(> .bn-block-content[data-content-type="paragraph"]),
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="paragraph"])
+  + .bn-block-outer
+  > .bn-block:has(> .bn-block-content[data-content-type$="ListItem"]) {
+  padding-top: 6px;
+}
+
+/* GitHub indents a list 2em (32px) and a nested list another 2em. BlockNote's
+   marker is 24px wide and its nested group 24px in. */
+.bn-block-content[data-content-type="bulletListItem"]::before,
+.bn-block-content[data-content-type="numberedListItem"]::before {
+  min-width: 32px;
+}
+
+.bn-block-content:is(
+    [data-content-type="bulletListItem"],
+    [data-content-type="numberedListItem"],
+    [data-content-type="checkListItem"]
+  )
+  ~ .bn-block-group {
+  margin-left: 32px;
 }
 
 /* Room above headings — every surface, like the scale above (issue #717).
@@ -203,7 +293,7 @@
    the difference with empty paragraphs.
 
    So the gap is padding on the heading's `.bn-block`, above the bar, and the
-   heading's own top padding is 0 (3px when colored). `--heading-pad-top`
+   heading's own top padding is 0 (8px when colored). `--heading-pad-top`
    states that padding for the tick box and badge in page-sections.css, which
    sit on the heading's first line.
 
@@ -341,12 +431,19 @@
     [data-background-color="brown"],
     [data-background-color="gray"]
   ) {
-  --heading-pad-top: 3px;
+  --heading-pad-top: 8px;
   /* Read by the inline tick box (page-sections.css), which adds its room to
      this padding: the `!important` here would otherwise drop it. */
-  --heading-pad-left: 4px;
-  padding: 3px 4px !important;
-  border-radius: 0 !important;
+  --heading-pad-left: 14px;
+  padding: 8px 14px !important;
+  border-radius: 6px !important;
+  /* The bar hangs into the margin by its own side padding, so the heading's
+     words line up with the paragraphs above and below it. (The reader drops
+     the hang when there is no room for it: page-sections.css, inline mode.) */
+  box-sizing: border-box;
+  width: calc(100% + 28px);
+  margin-inline: -14px;
+  margin-bottom: 10px;
 }
 
 /* A colored heading's bar is its content alone. BlockNote also paints the
@@ -357,33 +454,47 @@
   background-color: transparent !important;
 }
 
-/* Dark mode overrides — rich, saturated solids inspired by Notion dark mode */
+/* Dark mode: a translucent tint of each colour's stronger tone, not a saturated
+   solid, so a bar sits quietly beside the text. */
 .dark .bn-block-content[data-content-type="heading"][data-background-color="blue"] {
-  background-color: #28456a !important;
+  --heading-tint: #4a90c2;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="red"] {
-  background-color: #6e3630 !important;
+  --heading-tint: #d9534f;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="yellow"] {
-  background-color: #6a5b2e !important;
+  --heading-tint: #d9a400;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="orange"] {
-  background-color: #6a4328 !important;
+  --heading-tint: #e07b39;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="green"] {
-  background-color: #2e5a3a !important;
+  --heading-tint: #3f9f7f;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="purple"] {
-  background-color: #4a3560 !important;
+  --heading-tint: #8d63c0;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="pink"] {
-  background-color: #5e3050 !important;
+  --heading-tint: #d1559a;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="brown"] {
-  background-color: #5a4030 !important;
+  --heading-tint: #9b7b6b;
 }
 .dark .bn-block-content[data-content-type="heading"][data-background-color="gray"] {
-  background-color: #373737 !important;
+  --heading-tint: #8a8f98;
+}
+.dark .bn-block-content[data-content-type="heading"]:is(
+    [data-background-color="blue"],
+    [data-background-color="red"],
+    [data-background-color="yellow"],
+    [data-background-color="orange"],
+    [data-background-color="green"],
+    [data-background-color="purple"],
+    [data-background-color="pink"],
+    [data-background-color="brown"],
+    [data-background-color="gray"]
+  ) {
+  background-color: color-mix(in srgb, var(--heading-tint) 24%, transparent) !important;
 }
 
 /* Slash Menu Styling - Notion-style */
@@ -570,6 +681,45 @@
 .bn-container .bn-block-content[data-content-type="codeBlock"] {
   /* Clips the bar to the rounded corners. Long lines scroll inside the <pre>. */
   overflow: hidden;
+
+  /* GitHub's code block: a light card in light mode (the dark card below in
+     dark mode). Everything on the card reads these, so the two themes differ
+     in one place. */
+  --code-bg: #f6f8fa;
+  --code-fg: #1f2328;
+  --code-border: #d1d9e0;
+  --code-bar: #eef1f4;
+  --code-bar-border: #d1d9e0;
+  --code-bar-hover: #e4e8ed;
+  --code-label: #59636e;
+  --code-label-hover: #1f2328;
+  --code-fade: 246 248 250;
+  background-color: var(--code-bg);
+  color: var(--code-fg);
+  border: 1px solid var(--code-border);
+  border-radius: 6px;
+}
+
+.dark .bn-container .bn-block-content[data-content-type="codeBlock"] {
+  --code-bg: #141414;
+  --code-fg: #ffffff;
+  --code-border: #333333;
+  --code-bar: #2d2d2d;
+  --code-bar-border: #1a1a1a;
+  --code-bar-hover: #333333;
+  --code-label: #8e8e8e;
+  --code-label-hover: #d4d4d4;
+  --code-fade: 20 20 20;
+}
+
+/* BlockNote paints every token with its dark theme (`.shiki { color:
+   var(--shiki-dark) }`); a light card takes the light one. */
+.bn-container .bn-block-content[data-content-type="codeBlock"] .shiki {
+  color: var(--shiki-light, var(--code-fg));
+}
+
+.dark .bn-container .bn-block-content[data-content-type="codeBlock"] .shiki {
+  color: var(--shiki-dark, var(--code-fg));
 }
 
 /* Absolute: the block content is a flex row, so an in-flow bar would sit
@@ -581,8 +731,8 @@
   left: 0;
   right: 0;
   height: 34px;
-  background-color: #2d2d2d;
-  border-bottom: 1px solid #1a1a1a;
+  background-color: var(--code-bar);
+  border-bottom: 1px solid var(--code-bar-border);
   pointer-events: none;
   transition: none;
 }
@@ -615,7 +765,7 @@
   margin: 0;
   padding: 0;
   line-height: 24px;
-  color: #8e8e8e;
+  color: var(--code-label);
   font-size: 13px !important;
   /* BlockNote shows the select only on hover; the bar always names it. */
   opacity: 1 !important;
@@ -696,6 +846,16 @@
   z-index: 1;
 }
 
+/* On a code block the copy control takes the card's label colours (the
+   terminal's stay as they are). */
+.bn-container .bn-block-content[data-content-type="codeBlock"] > div > :is(.bn-copy-button, .bn-copy-toggle) {
+  color: var(--code-label);
+}
+
+.bn-container .bn-block-content[data-content-type="codeBlock"] > div > :is(.bn-copy-button, .bn-copy-toggle):is(:hover, :focus-visible) {
+  color: var(--code-label-hover);
+}
+
 /* Terminal: the header is a flex row; push it to the far end. */
 .terminal-header > .bn-copy-button,
 .terminal-header > .bn-copy-toggle {
@@ -746,10 +906,10 @@
   margin: 0;
   padding: 0 14px;
   border: 0;
-  border-top: 1px solid #1a1a1a;
+  border-top: 1px solid var(--code-bar-border);
   border-radius: 0;
-  background-color: #2d2d2d;
-  color: #8e8e8e;
+  background-color: var(--code-bar);
+  color: var(--code-label);
   font-size: 13px !important;
   line-height: 1;
   cursor: pointer;
@@ -759,14 +919,14 @@
 }
 
 .bn-container .bn-block-content[data-content-type="codeBlock"] > div > .bn-code-expand:hover {
-  color: #d4d4d4;
-  background-color: #333333;
+  color: var(--code-label-hover);
+  background-color: var(--code-bar-hover);
 }
 
 .bn-container .bn-block-content[data-content-type="codeBlock"] > div > .bn-code-expand:focus-visible {
   outline: 2px solid #60a5fa;
   outline-offset: -2px;
-  color: #d4d4d4;
+  color: var(--code-label-hover);
 }
 
 .bn-code-expand svg {
@@ -795,14 +955,11 @@
   bottom: 34px;
   z-index: 1;
   height: 44px;
-  background: linear-gradient(to bottom, rgb(22 22 22 / 0), rgb(22 22 22) 88%);
+  background: linear-gradient(to bottom, rgb(var(--code-fade) / 0), rgb(var(--code-fade)) 88%);
   pointer-events: none;
   transition: opacity 200ms ease;
 }
 
-.dark .bn-container .bn-block-content[data-content-type="codeBlock"] > div > .bn-code-fade {
-  background: linear-gradient(to bottom, rgb(20 20 20 / 0), rgb(20 20 20) 88%);
-}
 
 .bn-code-expand[aria-expanded="true"] ~ .bn-code-fade {
   opacity: 0;
@@ -899,11 +1056,6 @@
   cursor: default !important;
 }
 
-/* Dark mode: the body and outline of a dark terminal block. */
-.dark .bn-block-content[data-content-type="codeBlock"] {
-  background-color: #141414;
-  border: 1px solid #333333;
-}
 
 /* Dark mode: BlockNote paints the editor column #1f1f1f on the #191919 page,
    a lighter band down the middle. Transparent makes it flush, as on the class
@@ -954,19 +1106,51 @@
    without a width it shrank to nothing and the rule vanished for readers. */
 .divider-block {
   width: 100%;
-  margin: 1rem 0;
+  margin: 1.5rem 0;
 }
 
+/* The same hairline as under an H1 or H2 (same colour and fallbacks). */
 .divider-block hr {
-  border: none;
-  border-top: 2px solid rgba(0, 0, 0, 0.1);
+  border: 0;
+  border-top: 1px solid var(--color-border-medium, rgba(0, 0, 0, 0.12));
   margin: 0;
   width: 100%;
 }
 
 .dark .divider-block hr {
-  border-top-color: rgba(255, 255, 255, 0.15);
+  border-top-color: var(--color-border-medium, rgba(255, 255, 255, 0.12));
 }
+
+/* Blockquote, GitHub's way: a quarter-em rule, quiet text. */
+.bn-block-content[data-content-type="quote"] blockquote {
+  margin: 0;
+  padding: 0 1em;
+  color: #59636e;
+  border-left: 0.25em solid #d1d9e0;
+}
+
+.dark .bn-block-content[data-content-type="quote"] blockquote {
+  color: #9198a1;
+  border-left-color: #3d444d;
+}
+
+/* Tables, GitHub's way: roomier cells and a quiet grid (no row tinting).
+   BlockNote's own cell rule is (0,3,1), so these repeat its selector. */
+.bn-editor [data-content-type="table"] th,
+.bn-editor [data-content-type="table"] td {
+  padding: 6px 13px;
+  border: 1px solid #d1d9e0;
+}
+
+.bn-editor [data-content-type="table"] th {
+  font-weight: 600;
+}
+
+.dark .bn-editor [data-content-type="table"] th,
+.dark .bn-editor [data-content-type="table"] td {
+  border-color: #3d444d;
+}
+
 
 /* Profile card styling */
 .profile-block {
