@@ -196,10 +196,11 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
           at its lower edge. Fixed, under the page's own content (z-10) and the menu (z-30); decorative. */}
       {cover && (
         <img
+          key={cover.url}
           src={cover.url}
           alt=""
           aria-hidden="true"
-          className="pointer-events-none fixed inset-x-0 top-0 z-0 w-full object-cover"
+          className="cm-cover-in pointer-events-none fixed inset-x-0 top-0 z-0 w-full object-cover"
           style={{
             // As tall, for its width, as the cover in the old editor (288px across
             // its ~1090px page: about 3.8:1), so the same share of the photo shows.
@@ -211,154 +212,167 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         />
       )}
 
-      {/* Over a cover the header is a full-width frosted panel (blurred, translucent), so it stays readable */}
+      {/* Over a cover the header and the editor are ONE window (glass at the top,
+          turning solid where the cover ends); without one they are two, as before. */}
       <div
-        className={
-          cover
-            ? 'cm-cover-glass relative z-10 mb-3 w-full rounded-2xl bg-white/64 px-4 pt-1 pb-px ring-1 ring-black/15 backdrop-blur-md backdrop-saturate-150 dark:bg-neutral-900/64 dark:ring-black/40'
-            : 'relative z-10'
-        }
-      >
-        <div className="flex items-start justify-between gap-3">
-          {/* Breadcrumb, as on a repository's detail page */}
-          <nav
-            aria-label="Breadcrumb"
-            className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
-          >
-            <button
-              type="button"
-              onClick={() => navigate(listPath)}
-              className="hover:text-ink-1"
-              aria-label="Back to Pages"
-            >
-              <IconChevronLeft size={18} />
-            </button>
-            <Link to={listPath} className="hover:text-ink-1">
-              Pages
-            </Link>
-            <span className="text-ink-3">/</span>
-            <span className="font-semibold text-ink-1 truncate max-w-[28rem]">{current.title}</span>
-            <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
-              {STATUS_TAG[status].label}
-            </Tag>
-          </nav>
-          {recentViewers && recentViewers.viewers.length >= 2 && (
-            <div className="hidden sm:flex shrink-0 pt-1.5">
-              <RecentViewers
-                viewers={recentViewers.viewers}
-                groupByRole={recentViewers.groupByRole}
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Meta line, as on a repository's detail page */}
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
-          {page.createdBy && (
-            <span>
-              Created by <span className="text-ink-1 font-medium">{page.createdBy}</span>
-            </span>
-          )}
-          <span>
-            Updated{' '}
-            <span className="text-ink-1 font-medium">
-              {dayjs(page.updatedAt).format('MMM D, YYYY, h:mm A')}
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-2">
-            Status
-            <Select
-              value={status}
-              size="small"
-              aria-label="Page status"
-              classNames={{ popup: { root: 'cm-cover-popup' } }}
-              style={{ width: 110 }}
-              onChange={value => update('status', value)}
-              options={[
-                {
-                  value: 'draft',
-                  label: (
-                    <span className="flex items-center gap-1">
-                      <IconEyeOff size={14} /> Draft
-                    </span>
-                  ),
-                },
-                {
-                  value: 'private',
-                  label: (
-                    <span className="flex items-center gap-1">
-                      <IconLock size={14} /> Private
-                    </span>
-                  ),
-                },
-                {
-                  value: 'public',
-                  label: (
-                    <span className="flex items-center gap-1">
-                      <IconWorld size={14} /> Public
-                    </span>
-                  ),
-                },
-              ]}
-            />
-          </span>
-          <span className="inline-flex items-center gap-2">
-            Student menu
-            <Switch
-              size="small"
-              aria-label="Show in the student menu"
-              checked={showInStudentMenu}
-              onChange={checked => update('show_in_student_menu', checked)}
-            />
-          </span>
-          {page.linkedTo.length > 0 && (
-            <span>
-              Linked to <span className="text-ink-1 font-medium">{page.linkedTo.join(', ')}</span>
-            </span>
-          )}
-        </div>
-      </div>
-
-      {fetcher.data?.error && (
-        <div role="alert" className="relative z-10 mb-3 text-sm text-red-600 dark:text-red-400">
-          {fetcher.data.error}
-        </div>
-      )}
-
-      <div
-        className={`relative z-10 flex-1 min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 dark:bg-neutral-900 ${
-          // Over a cover the edge is a dark translucent line, like the header's.
-          cover
-            ? 'cm-cover-window ring-black/15 dark:ring-black/40'
-            : 'ring-stone-200 dark:ring-neutral-800'
+        // Always the same box, so a cover arriving fades the glass and the edge in
+        // instead of rebuilding the page (see `.cm-cover-window` in global.css).
+        className={`cm-cover-window relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl ring-1 transition-shadow duration-500 ${
+          cover ? 'ring-black/15 dark:ring-black/40' : 'ring-transparent'
         }`}
       >
-        {!loaded && (
+        <div
+          className={`relative z-10 w-full transition-[padding] duration-500 ${
+            cover ? 'cm-cover-glass px-4 pt-1 pb-px' : 'px-0 pt-0'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            {/* Breadcrumb, as on a repository's detail page */}
+            <nav
+              aria-label="Breadcrumb"
+              className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
+            >
+              <button
+                type="button"
+                onClick={() => navigate(listPath)}
+                className="hover:text-ink-1"
+                aria-label="Back to Pages"
+              >
+                <IconChevronLeft size={18} />
+              </button>
+              <Link to={listPath} className="hover:text-ink-1">
+                Pages
+              </Link>
+              <span className="text-ink-3">/</span>
+              <span className="font-semibold text-ink-1 truncate max-w-[28rem]">
+                {current.title}
+              </span>
+              <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
+                {STATUS_TAG[status].label}
+              </Tag>
+            </nav>
+            {recentViewers && recentViewers.viewers.length >= 2 && (
+              <div className="hidden sm:flex shrink-0 pt-1.5">
+                <RecentViewers
+                  viewers={recentViewers.viewers}
+                  groupByRole={recentViewers.groupByRole}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Meta line, as on a repository's detail page */}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
+            {page.createdBy && (
+              <span>
+                Created by <span className="text-ink-1 font-medium">{page.createdBy}</span>
+              </span>
+            )}
+            <span>
+              Updated{' '}
+              <span className="text-ink-1 font-medium">
+                {dayjs(page.updatedAt).format('MMM D, YYYY, h:mm A')}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-2">
+              Status
+              <Select
+                value={status}
+                size="small"
+                aria-label="Page status"
+                classNames={{ popup: { root: 'cm-cover-popup' } }}
+                style={{ width: 110 }}
+                onChange={value => update('status', value)}
+                options={[
+                  {
+                    value: 'draft',
+                    label: (
+                      <span className="flex items-center gap-1">
+                        <IconEyeOff size={14} /> Draft
+                      </span>
+                    ),
+                  },
+                  {
+                    value: 'private',
+                    label: (
+                      <span className="flex items-center gap-1">
+                        <IconLock size={14} /> Private
+                      </span>
+                    ),
+                  },
+                  {
+                    value: 'public',
+                    label: (
+                      <span className="flex items-center gap-1">
+                        <IconWorld size={14} /> Public
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+            </span>
+            <span className="inline-flex items-center gap-2">
+              Student menu
+              <Switch
+                size="small"
+                aria-label="Show in the student menu"
+                checked={showInStudentMenu}
+                onChange={checked => update('show_in_student_menu', checked)}
+              />
+            </span>
+            {page.linkedTo.length > 0 && (
+              <span>
+                Linked to <span className="text-ink-1 font-medium">{page.linkedTo.join(', ')}</span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {fetcher.data?.error && (
           <div
-            className="absolute inset-0 z-10 animate-pulse space-y-3 bg-white p-6 dark:bg-neutral-900"
-            aria-hidden="true"
+            role="alert"
+            className={`relative z-10 mb-3 text-sm text-red-600 dark:text-red-400 ${cover ? 'px-4' : ''}`}
           >
-            <div className="h-28 w-full rounded-xl bg-gray-100 dark:bg-neutral-800" />
-            <div className="h-6 w-2/3 rounded-md bg-gray-100 dark:bg-neutral-800" />
-            <div className="h-3 w-full rounded bg-gray-100 dark:bg-neutral-800" />
-            <div className="h-3 w-5/6 rounded bg-gray-100 dark:bg-neutral-800" />
+            {fetcher.data.error}
           </div>
         )}
-        {src ? (
-          <iframe
-            key={`${page.id}:${theme}`}
-            ref={frameRef}
-            src={src}
-            title={current.title || 'Page'}
-            // Cross-origin frames need this for the code blocks' Copy buttons.
-            allow="clipboard-write"
-            onLoad={() => setLoaded(true)}
-            // Ends a little above the card's bottom edge, so scrolled text is never cut
-            // off exactly at the border. (The editor's scrollbar track is inset in
-            // the pages app: tailwind.css, `data-embedded`.)
-            className="absolute inset-x-0 top-0 h-[calc(100%-0.75rem)] w-full border-0 bg-transparent"
-          />
-        ) : null}
+
+        <div
+          className={`relative z-10 flex-1 min-h-[420px] overflow-hidden rounded-2xl ring-1 ring-inset transition-[background-color,box-shadow] duration-500 ${
+            // Over a cover it is the lower part of the one window (clear, so the glass
+            // layer shows through); otherwise its own white card.
+            cover
+              ? 'bg-transparent ring-transparent'
+              : 'bg-white ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800'
+          }`}
+        >
+          {!loaded && (
+            <div
+              className="absolute inset-0 z-10 animate-pulse space-y-3 bg-white p-6 dark:bg-neutral-900"
+              aria-hidden="true"
+            >
+              <div className="h-28 w-full rounded-xl bg-gray-100 dark:bg-neutral-800" />
+              <div className="h-6 w-2/3 rounded-md bg-gray-100 dark:bg-neutral-800" />
+              <div className="h-3 w-full rounded bg-gray-100 dark:bg-neutral-800" />
+              <div className="h-3 w-5/6 rounded bg-gray-100 dark:bg-neutral-800" />
+            </div>
+          )}
+          {src ? (
+            <iframe
+              key={`${page.id}:${theme}`}
+              ref={frameRef}
+              src={src}
+              title={current.title || 'Page'}
+              // Cross-origin frames need this for the code blocks' Copy buttons.
+              allow="clipboard-write"
+              onLoad={() => setLoaded(true)}
+              // Ends a little above the card's bottom edge, so scrolled text is never cut
+              // off exactly at the border. (The editor's scrollbar track is inset in
+              // the pages app: tailwind.css, `data-embedded`.)
+              className="absolute inset-x-0 top-0 h-[calc(100%-0.75rem)] w-full border-0 bg-transparent"
+            />
+          ) : null}
+        </div>
       </div>
     </div>
   );

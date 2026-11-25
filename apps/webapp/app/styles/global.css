@@ -32,51 +32,91 @@ html.translucent-sidebar [data-cm-sidebar] {
 }
 
 /* A page's cover behind the screen (the page editor window sets
-   `data-page-cover` on <html> while one is showing): the sidebar is frosted
-   glass over it, like the header panel on the page. */
+   `data-page-cover` on <html> while one is showing). */
 /* The cover band's height; the editor window sets the same on its image. */
 html[data-page-cover] {
   --cover-h: clamp(256px, 26.4vw, 480px);
 }
 
-/* The editor window itself: the same glass-to-solid as the left menu, anchored
-   to the screen (fixed) so the two turn solid at the same height. The framed
-   page paints no background, so this shows through it. */
-html[data-page-cover] .cm-cover-window {
+/* The left menu and the editor window turn from glass to solid where the cover
+   ends, anchored to the screen so both turn solid at the same height. The glass
+   is a layer of its own (`::before`) so it can FADE in when a cover arrives
+   (a gradient can't be transitioned); the element's own solid fill fades out
+   under it. The framed page paints no background, so the window's shows through. */
+.cm-cover-window {
   --win: #ffffff;
-  background-color: transparent !important;
+  isolation: isolate;
+}
+html.dark .cm-cover-window {
+  --win: #171717;
+}
+.cm-cover-window::before,
+[data-cm-sidebar]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+.cm-cover-window::before {
   background-image: linear-gradient(
     to bottom,
     color-mix(in srgb, var(--win) 64%, transparent) calc(var(--cover-h) * 0.35),
     var(--win) var(--cover-h)
   );
   background-attachment: fixed;
-  backdrop-filter: blur(12px) saturate(150%);
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
 }
-html.dark[data-page-cover] .cm-cover-window {
-  --win: #171717;
-}
-
-html[data-page-cover] [data-cm-sidebar] {
-  /* The cover band's height (the editor window sets the same on its image) and
-     the sidebar's top inset: the glass turns solid exactly where the cover
-     ends, so the menu matches the white editor window beside it. */
-
-  background-color: transparent !important;
+[data-cm-sidebar]::before {
+  /* 28px: the sidebar's top inset. */
   background-image: linear-gradient(
     to bottom,
     color-mix(in srgb, var(--sidebar) 64%, transparent) calc(var(--cover-h) * 0.35 - 28px),
     var(--sidebar) calc(var(--cover-h) - 28px)
-  ) !important;
-  backdrop-filter: blur(12px) saturate(150%);
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  );
+}
+html[data-page-cover] .cm-cover-window::before,
+html[data-page-cover] [data-cm-sidebar]::before {
+  opacity: 1;
+  backdrop-filter: blur(6px) saturate(150%);
+  -webkit-backdrop-filter: blur(6px) saturate(150%);
+}
+html [data-cm-sidebar] {
+  transition:
+    transform 0.3s ease-in-out,
+    background-color 0.6s ease;
+}
+html[data-page-cover] [data-cm-sidebar] {
+  background-color: transparent !important;
   /* A dark translucent edge, not the gray line: that reads as a seam on glass. */
   --tw-ring-color: rgba(0, 0, 0, 0.15);
 }
 html.dark[data-page-cover] [data-cm-sidebar] {
   --tw-ring-color: rgba(0, 0, 0, 0.4);
 }
+/* The cover itself fades in when it arrives. */
+@keyframes cm-cover-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.cm-cover-in {
+  animation: cm-cover-in 0.7s ease both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cm-cover-window::before,
+  [data-cm-sidebar]::before {
+    transition: none;
+  }
+  .cm-cover-in {
+    animation: none;
+  }
+}
+
 /* The gray text on the glass: a dark translucent ink, like the edges, so it
    stays readable over the cover (light mode; the dark theme's light grays
    already read on its dark glass). */
@@ -106,8 +146,8 @@ html.dark[data-page-cover] .cm-cover-glass .ant-select .ant-select-selector {
 }
 html[data-page-cover] .cm-cover-popup {
   background-color: color-mix(in srgb, var(--sidebar) 64%, transparent) !important;
-  backdrop-filter: blur(12px) saturate(150%);
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: blur(6px) saturate(150%);
+  -webkit-backdrop-filter: blur(6px) saturate(150%);
   border: 1px solid rgba(0, 0, 0, 0.15);
 }
 html.dark[data-page-cover] .cm-cover-popup {
@@ -131,8 +171,8 @@ html.dark[data-page-cover] .cm-org-trigger:hover {
 /* The classroom picker's dropdown (a portal, so not inside the sidebar). */
 html[data-page-cover] .cm-org-select-popup {
   background-color: color-mix(in srgb, var(--sidebar) 64%, transparent) !important;
-  backdrop-filter: blur(12px) saturate(150%);
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: blur(6px) saturate(150%);
+  -webkit-backdrop-filter: blur(6px) saturate(150%);
   border-color: rgba(0, 0, 0, 0.15) !important;
 }
 html.dark[data-page-cover] .cm-org-select-popup {
