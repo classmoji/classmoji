@@ -37,6 +37,16 @@ html.translucent-sidebar [data-cm-sidebar] {
 html[data-page-cover] {
   --cover-h: clamp(256px, 26.4vw, 480px);
 }
+/* One duration and curve for every fade when a cover arrives (the image, the glass
+   layers, the window's fill and edge), so they move together. */
+:root {
+  --cover-fade: 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.cm-cover-fade {
+  transition:
+    background-color var(--cover-fade),
+    box-shadow var(--cover-fade);
+}
 
 /* The left menu and the editor window turn from glass to solid where the cover
    ends, anchored to the screen so both turn solid at the same height. The glass
@@ -58,7 +68,7 @@ html.dark .cm-cover-window {
   z-index: -1;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.6s ease;
+  transition: opacity var(--cover-fade);
 }
 .cm-cover-window::before {
   background-image: linear-gradient(
@@ -85,7 +95,7 @@ html[data-page-cover] [data-cm-sidebar]::before {
 html [data-cm-sidebar] {
   transition:
     transform 0.3s ease-in-out,
-    background-color 0.6s ease;
+    background-color var(--cover-fade);
 }
 html[data-page-cover] [data-cm-sidebar] {
   background-color: transparent !important;
@@ -105,7 +115,7 @@ html.dark[data-page-cover] [data-cm-sidebar] {
   }
 }
 .cm-cover-in {
-  animation: cm-cover-in 0.7s ease both;
+  animation: cm-cover-in 0.6s cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 @media (prefers-reduced-motion: reduce) {
   .cm-cover-window::before,
@@ -122,7 +132,7 @@ html.dark[data-page-cover] [data-cm-sidebar] {
    already read on its dark glass). */
 html[data-page-cover]:not(.dark) [data-cm-sidebar],
 html[data-page-cover]:not(.dark) .cm-org-select-popup,
-html[data-page-cover]:not(.dark) .cm-cover-glass {
+html:not(.dark) .cm-cover-glass {
   --ink-2: rgba(10, 10, 10, 0.78);
   --ink-3: rgba(10, 10, 10, 0.7);
   --ink-4: rgba(10, 10, 10, 0.62);
@@ -133,6 +143,11 @@ html[data-page-cover]:not(.dark) .cm-cover-glass {
 }
 
 /* The Status dropdown in the editor window's header: its box, and its list. */
+.cm-cover-glass .ant-select .ant-select-selector {
+  transition:
+    background-color var(--cover-fade),
+    border-color var(--cover-fade);
+}
 html[data-page-cover] .cm-cover-glass .ant-select .ant-select-selector {
   background-color: rgba(255, 255, 255, 0.5) !important;
   border-color: rgba(0, 0, 0, 0.15) !important;

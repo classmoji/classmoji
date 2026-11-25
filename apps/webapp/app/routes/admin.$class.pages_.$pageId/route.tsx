@@ -217,15 +217,13 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       <div
         // Always the same box, so a cover arriving fades the glass and the edge in
         // instead of rebuilding the page (see `.cm-cover-window` in global.css).
-        className={`cm-cover-window relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl ring-1 transition-shadow duration-500 ${
+        className={`cm-cover-window relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl ring-1 cm-cover-fade ${
           cover ? 'ring-black/15 dark:ring-black/40' : 'ring-transparent'
         }`}
       >
-        <div
-          className={`relative z-10 w-full transition-[padding] duration-500 ${
-            cover ? 'cm-cover-glass px-4 pt-1 pb-px' : 'px-0 pt-0'
-          }`}
-        >
+        {/* The header's text is in its final place and ink from the first frame, with or
+            without a cover: it doesn't animate when one arrives. */}
+        <div className="cm-cover-glass relative z-10 w-full px-4 pt-1 pb-px">
           <div className="flex items-start justify-between gap-3">
             {/* Breadcrumb, as on a repository's detail page */}
             <nav
@@ -338,7 +336,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         )}
 
         <div
-          className={`relative z-10 flex-1 min-h-[420px] overflow-hidden rounded-2xl ring-1 ring-inset transition-[background-color,box-shadow] duration-500 ${
+          className={`relative z-10 flex-1 min-h-[420px] overflow-hidden rounded-2xl ring-1 ring-inset cm-cover-fade ${
             // Over a cover it is the lower part of the one window (clear, so the glass
             // layer shows through); otherwise its own white card.
             cover

@@ -189,6 +189,11 @@ html.dark body {
 /* A page framed by the webapp (its editor window, the docked reader) scrolls
    with the webapp's own scrollbar: 10px, transparent track, a pale thumb.
    `data-embedded` is set by the classroom route on a framed document. */
+/* The scrollbar's space is always there, so the text doesn't move sideways when
+   the page grows tall enough to need it (the editor loads after the frame opens). */
+:root[data-embedded] {
+  overflow-y: scroll;
+}
 :root[data-embedded] ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
