@@ -16,7 +16,7 @@ import { getPageEditor, type PageEditor } from './editor.ts';
  * imports jsdom or `@blocknote/server-util`, directly or through another
  * module, so it runs in Node and in workerd alike (a test pins that). HTML
  * parsing and rendering (the legacy `index.html` converter) are in the
- * Node-only `@classmoji/page-schema/html`. Keep it out of browser bundles
+ * Node-only `@classmoji/page-html`. Keep it out of browser bundles
  * anyway: the browser entry is `@classmoji/page-schema`.
  */
 
@@ -27,6 +27,7 @@ export {
   type PageEditor,
   type PagePmSchema,
 } from './editor.ts';
+export { validatePageBlocks, type PageContentProblem } from './validateContent.ts';
 
 /** A detached copy of `doc`: read from this, never from a live document. */
 export function cloneDoc(doc: Y.Doc): Y.Doc {

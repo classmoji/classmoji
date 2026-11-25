@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { isStepHeading, stepLayout } from '../sections.ts';
+import { validatePageBlocks } from '../validateContent.ts';
 
 const heading = (id: string, level: number, step?: boolean, children: unknown[] = []) => ({
   id,
@@ -118,5 +119,14 @@ describe('stepLayout', () => {
     );
     expect(stepLayout([heading('x', 1)]).size).toBe(0);
     expect(stepLayout([heading('x', 3, true)]).size).toBe(0);
+  });
+});
+
+describe('step headings and the content rules', () => {
+  it('a document with step headings is valid, and so is one with the prop on an H3', () => {
+    expect(validatePageBlocks([heading('a', 1, true), para('p'), heading('b', 2, true)])).toEqual(
+      []
+    );
+    expect(validatePageBlocks([heading('c', 3, true)])).toEqual([]);
   });
 });

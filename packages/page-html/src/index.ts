@@ -1,26 +1,35 @@
 import { COLORS_DEFAULT } from '@blocknote/core';
+import {
+  cleanPageBlocks,
+  codeBlockDisplayLanguage,
+  normalizeCodeBlockContent,
+  type PageBlock,
+} from '@classmoji/page-schema';
 
-import { normalizeCodeBlockContent } from './codeContent.ts';
-import type { PageBlock } from './content.ts';
-import { codeBlockDisplayLanguage } from './schema.ts';
 import { getServerEditor, type PageServerEditor } from './serverEditor.ts';
 
 /**
- * `@classmoji/page-schema/html` (Node only: BlockNote's server editor, jsdom):
- * HTML -> page blocks, the legacy page conversion live editing seeds with
- * (`convertLegacyPageHtml`), and the server editor for tests that render HTML.
- * The Y.Doc conversions are in the jsdom-free `@classmoji/page-schema/server`.
+ * `@classmoji/page-html` (Node only: BlockNote's server editor, jsdom): HTML
+ * -> page blocks (the `page-import-convert` Trigger task), the legacy page
+ * conversion (`convertLegacyPageHtml`, the operator script
+ * `packages/tasks/src/scripts/convertLegacyPages.ts`), and the server editor
+ * for tests that render HTML. Its own package so that only what depends on
+ * it (the Trigger worker, tests) installs `@blocknote/server-util` and jsdom:
+ * `@classmoji/page-schema` (the block schema, and the jsdom-free Y.Doc
+ * conversions in `@classmoji/page-schema/server`) has neither. No server loads
+ * it at runtime (collab and pages are checked by
+ * `scripts/check-no-dom-runtime.mjs`).
  */
 export { createServerEditor, getServerEditor, type PageServerEditor } from './serverEditor.ts';
-export type { PageBlock } from './content.ts';
+export type { PageBlock } from '@classmoji/page-schema';
 
 /**
  * Legacy page HTML (`pages/<slug>/index.html`, written by the old
- * MarkdownEditor) -> page blocks, the ONE converter every surface uses: the
- * in-app viewer and the class site render a legacy page through it, and live
- * editing seeds a legacy page's room with its output, so all of them show the
- * same blocks. Node only (BlockNote's server editor, jsdom); import it from
- * `@classmoji/page-schema/html`.
+ * MarkdownEditor) -> page blocks, the ONE legacy converter: the operator
+ * script converts legacy pages in place with it (nothing converts one at
+ * request time any more; collab seeded legacy rooms with it before it refused
+ * legacy pages, so the script reproduces those blocks exactly). Node only
+ * (BlockNote's server editor, jsdom); import it from `@classmoji/page-html`.
  *
  * Three passes:
  *
@@ -186,17 +195,19 @@ interface Context {
   inColumn: boolean;
 }
 
-const windows = new WeakMap<PageServerEditor, typeof globalThis>();
+const windows = new WeakMap<PageServerEditor, Window & typeof globalThis>();
 
 /**
  * A DOMParser from the server editor's own JSDOM window, so this package needs
- * no DOM of its own. Only the constructor is taken from the swapped globals;
- * the documents it makes work outside `_withJSDOM`.
+ * no DOM of its own. Only the constructor is taken from the editor's document;
+ * the documents it makes work outside `_withDOM`.
  */
 async function domParser(editor: PageServerEditor): Promise<DOMParser> {
   let win = windows.get(editor);
   if (!win) {
-    win = await editor._withJSDOM(async () => globalThis.window as unknown as typeof globalThis);
+    const view = await editor._withDOM(async document => document.defaultView);
+    if (!view) throw new Error('The server editor has a document without a window.');
+    win = view;
     windows.set(editor, win);
   }
   return new win.DOMParser();
@@ -930,13 +941,18 @@ function escapedWidget(content: InlineItem[]): PageBlock | null {
  * The blocks as the editor would hold them: canonical code languages, code as
  * plain text, BlockNote colour names, then a ProseMirror round trip (every
  * prop filled, a fresh uuid on every block). At least one block.
+ *
+ * Last, the runs are made to fit BlockNote's stock style rules
+ * (`cleanPageBlocks`): HTML can hold `<code>` inside `<b>` or `<a>`, which
+ * the page schema still loads but no new page may store, and nobody can fix
+ * a converter's output by hand.
  */
 function normalizeBlocks(blocks: PageBlock[], editor: PageServerEditor): PageBlock[] {
   let clean = blocks.map(cleanBlock);
   clean = normalizeCodeBlockContent(clean);
   if (clean.length === 0) clean = [{ type: 'paragraph', content: [] }];
   const node = editor._blocksToProsemirrorNode(clean as never);
-  return editor._prosemirrorNodeToBlocks(node) as unknown as PageBlock[];
+  return cleanPageBlocks(editor._prosemirrorNodeToBlocks(node) as unknown as PageBlock[]).blocks;
 }
 
 /** A copy without ids, with canonical languages and colour names. */
@@ -1148,7 +1164,7 @@ function decodeHtmlEntities(text: string): string {
 }
 
 /* ------------------------------------------------------------------ *
- * A legacy page, converted the way live editing seeds it
+ * A legacy page, converted the way live editing seeded it
  * ------------------------------------------------------------------ */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1184,7 +1200,8 @@ export interface LegacyPageInputs {
    * The deterministic block id rule (`ClassmojiService.pageContent
    * .ensureBlockIds`), passed in because it lives in @classmoji/services.
    * Pass that function and nothing else: the ids must be the ones collab
-   * derives, or a converted page and its live document disagree.
+   * derives (and derived when it seeded legacy rooms), or a converted page
+   * and its live document disagree.
    */
   ensureBlockIds: <T>(blocks: T[]) => T[];
   /** The HTML converter. Default `htmlToPageBlocks`; tests swap it. */
@@ -1203,9 +1220,11 @@ function withoutIds(blocks: unknown[]): PageBlock[] {
 }
 
 /**
- * A legacy page's `index.html` -> the blocks live editing seeds its document
- * with, exactly: the ONE conversion the collab server and any one-off
- * conversion of legacy pages share, so both produce the same blocks and ids.
+ * A legacy page's `index.html` -> its blocks: the ONE conversion of legacy
+ * pages. The operator script (`packages/tasks/src/scripts/
+ * convertLegacyPages.ts`) converts with it; collab seeded legacy rooms with it
+ * before it refused legacy pages, so a row it seeded holds the same blocks
+ * and ids.
  *
  * `htmlToPageBlocks` with the page's title and a link resolver bound to the
  * page's classroom (`pagesInClassroom`, `classroomSlug`), then the

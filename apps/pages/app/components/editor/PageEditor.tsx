@@ -34,8 +34,8 @@ import { withCollaboration } from '@blocknote/core/yjs';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import { FRAGMENT } from '@classmoji/page-schema/constants';
-import { normalizeCodeBlockContent } from '@classmoji/page-schema';
 import type { CollabUser } from '@classmoji/collab';
+import { drawableBlocks } from '~/utils/drawableBlocks.ts';
 import { kindOfFilename, type UploadCapability } from '@classmoji/services/media/router';
 
 import {
@@ -320,12 +320,16 @@ const PageEditor = forwardRef(function PageEditor(
     },
     [pageId, onAssetUploaded, classroomId]
   );
-  // Code blocks as plain text: BlockNote 0.55 will not load a stored link
-  // inside one (see normalizeCodeBlockContent).
-  const typedInitialContent =
-    Array.isArray(initialContent) && initialContent.length > 0
-      ? (normalizeCodeBlockContent(initialContent) as PageBlockInsertions)
-      : undefined;
+  // Stored blocks as the editing schema can build them (drawableBlocks),
+  // once per content. The editor's save baseline is the document it opens
+  // with, so this alone marks nothing unsaved.
+  const typedInitialContent = useMemo(
+    () =>
+      Array.isArray(initialContent) && initialContent.length > 0
+        ? (drawableBlocks(initialContent) as PageBlockInsertions)
+        : undefined,
+    [initialContent]
+  );
 
   // The options both modes share.
   const baseOptions = {
@@ -343,6 +347,12 @@ const PageEditor = forwardRef(function PageEditor(
     // editor extension. Page comments draw decorations only (nothing without
     // threads, and never a change to the document).
     extensions: [syntaxHighlighter, pageCommentsExtension()],
+    // BlockNote 0.55's behaviour, kept: the side menu also shows for a block
+    // while the pointer is up to 250px left or right of the editor (0.56 cut
+    // that to the editor itself), and Mod+A selects the whole document at once
+    // (0.56 selects the current block first).
+    sideMenu: { hoverMargin: 250 },
+    selectAllBehavior: 'document' as const,
   };
 
   // Create the BlockNote editor with multi-column drop cursor + dictionary.
@@ -478,7 +488,14 @@ const PageEditor = forwardRef(function PageEditor(
     // opened to the left of the handle, under the fixed sidebar. With it the
     // column bounds them, and a menu with no room on one side flips to the
     // other (the drag-handle menu opens to the right).
-    <div className="page-editor" style={{ position: 'relative' }} ref={setContainer}>
+    // `data-no-burst`: an editing surface, so neither its blocks nor that
+    // floating UI (portalled in here) give the click burst.
+    <div
+      className="page-editor"
+      style={{ position: 'relative' }}
+      ref={setContainer}
+      data-no-burst=""
+    >
       {comments ? <CommentsHost editor={editor} bridge={comments} container={container} /> : null}
       {stepCss ? <style data-testid="step-styles">{stepCss}</style> : null}
       <style>{`
