@@ -1,7 +1,7 @@
 import { Avatar, Tooltip } from 'antd';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
 import { Link, useParams, useLocation, useRouteLoaderData } from 'react-router';
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useEffect, useRef, useState } from 'react';
 import { IconMenu2 } from '@tabler/icons-react';
 import { IconApple } from '~/components/ui/display/tablerIcons';
 import useLocalStorageState from 'use-local-storage-state';
@@ -50,6 +50,20 @@ interface NavVisibility {
   /** Whether a repository is handed out without an assignment; else students get no Repositories tab. */
   hasStandaloneRepos?: boolean;
 }
+
+/**
+ * The classroom's recent viewers for the page on screen, for a route that draws
+ * them itself (the page editor window puts them inside its header panel). The
+ * layout skips its own top-right row on that route.
+ */
+export const RecentViewersContext = createContext<{
+  viewers: Viewer[];
+  groupByRole: boolean;
+} | null>(null);
+
+/** A page's editor window: `/admin|teacher/:class/pages/:id`. */
+export const isPageEditorPath = (pathname: string) =>
+  /^\/(admin|teacher)\/[^/]+\/pages\/(?!new$)[^/]+$/.test(pathname);
 
 interface CommonLayoutProps {
   children: React.ReactNode;
@@ -622,11 +636,14 @@ const CommonLayout = ({
           }`}
         >
           <div
-            className={`px-4 pt-14 pb-4 sm:px-6 lg:px-8 lg:pt-6 lg:pb-6 min-h-full ${
+            className={`px-4 pt-14 pb-4 sm:px-6 lg:px-8 lg:pb-6 min-h-full ${
+              // The editor window's header lines up with the top of the left menu.
+              isPageEditorPath(pathname) ? 'lg:pt-5' : 'lg:pt-6'
+            } ${
               // A page's editor window fills the space under its header, so the
               // card ends at the bottom of the screen and the page itself never
               // scrolls a second time.
-              /^\/(admin|teacher)\/[^/]+\/pages\/(?!new$)[^/]+$/.test(pathname)
+              isPageEditorPath(pathname)
                 ? // Banners above the page stay over its cover image (fixed, behind
                   // the page's own content: see the editor window route).
                   'flex flex-col [&>*:not(:last-child)]:relative [&>*:not(:last-child)]:z-10'
@@ -647,12 +664,16 @@ const CommonLayout = ({
             {/* Recently-viewed: route-specific, so it lives with the content
                 (not the left nav). Rendered in-flow at the top-right above the
                 page so it never overlaps a page's header action buttons. */}
-            {recentViewers?.length >= 2 && (
+            {recentViewers?.length >= 2 && !isPageEditorPath(pathname) && (
               <div className="hidden sm:flex justify-end -mt-1 mb-1">
                 <RecentViewers viewers={recentViewers} groupByRole={groupViewersByRole} />
               </div>
             )}
-            {children}
+            <RecentViewersContext.Provider
+              value={{ viewers: recentViewers, groupByRole: groupViewersByRole }}
+            >
+              {children}
+            </RecentViewersContext.Provider>
           </div>
         </div>
       </div>

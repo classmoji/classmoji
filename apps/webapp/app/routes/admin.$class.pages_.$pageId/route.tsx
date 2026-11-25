@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { Select, Switch, Tag } from 'antd';
@@ -6,6 +6,8 @@ import dayjs from 'dayjs';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
+import { RecentViewers } from '~/components';
+import { RecentViewersContext } from '~/components/layout/navigation/CommonLayout';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import {
   buildEmbedUrl,
@@ -102,6 +104,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   // same gate (owner and teacher, writable classroom), the same classroom-bound
   // update and the same audit rows. The loader revalidates afterwards, and the
   // control shows the pending value meanwhile.
+  // Who has viewed this page lately: drawn in the header, at the right.
+  const recentViewers = useContext(RecentViewersContext);
+
   const fetcher = useFetcher<{ error?: string }>();
   const update = (field: 'status' | 'show_in_student_menu', value: string | boolean) =>
     fetcher.submit(
@@ -211,28 +216,38 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
             : 'relative z-10'
         }
       >
-        {/* Breadcrumb, as on a repository's detail page */}
-        <nav
-          aria-label="Breadcrumb"
-          className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
-        >
-          <button
-            type="button"
-            onClick={() => navigate(listPath)}
-            className="hover:text-ink-1"
-            aria-label="Back to Pages"
+        <div className="flex items-start justify-between gap-3">
+          {/* Breadcrumb, as on a repository's detail page */}
+          <nav
+            aria-label="Breadcrumb"
+            className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
           >
-            <IconChevronLeft size={18} />
-          </button>
-          <Link to={listPath} className="hover:text-ink-1">
-            Pages
-          </Link>
-          <span className="text-ink-3">/</span>
-          <span className="font-semibold text-ink-1 truncate max-w-[28rem]">{current.title}</span>
-          <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
-            {STATUS_TAG[status].label}
-          </Tag>
-        </nav>
+            <button
+              type="button"
+              onClick={() => navigate(listPath)}
+              className="hover:text-ink-1"
+              aria-label="Back to Pages"
+            >
+              <IconChevronLeft size={18} />
+            </button>
+            <Link to={listPath} className="hover:text-ink-1">
+              Pages
+            </Link>
+            <span className="text-ink-3">/</span>
+            <span className="font-semibold text-ink-1 truncate max-w-[28rem]">{current.title}</span>
+            <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
+              {STATUS_TAG[status].label}
+            </Tag>
+          </nav>
+          {recentViewers && recentViewers.viewers.length >= 2 && (
+            <div className="hidden sm:flex shrink-0 pt-1.5">
+              <RecentViewers
+                viewers={recentViewers.viewers}
+                groupByRole={recentViewers.groupByRole}
+              />
+            </div>
+          )}
+        </div>
 
         {/* Meta line, as on a repository's detail page */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
