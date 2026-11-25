@@ -207,7 +207,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       <div
         className={
           cover
-            ? 'relative z-10 mb-3 w-full rounded-2xl bg-white/50 px-4 pt-1 pb-px ring-1 ring-white/40 backdrop-blur-xl backdrop-saturate-150 dark:bg-neutral-900/50 dark:ring-white/10'
+            ? 'relative z-10 mb-3 w-full rounded-2xl bg-white/50 px-4 pt-1 pb-px ring-1 ring-black/15 backdrop-blur-md backdrop-saturate-150 dark:bg-neutral-900/50 dark:ring-black/40'
             : 'relative z-10'
         }
       >
@@ -306,7 +306,12 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         </div>
       )}
 
-      <div className="relative z-10 flex-1 min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+      <div
+        className={`relative z-10 flex-1 min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 dark:bg-neutral-900 ${
+          // Over a cover the edge is a dark translucent line, like the header's.
+          cover ? 'ring-black/15 dark:ring-black/40' : 'ring-stone-200 dark:ring-neutral-800'
+        }`}
+      >
         {!loaded && (
           <div
             className="absolute inset-0 z-10 animate-pulse space-y-3 bg-white p-6 dark:bg-neutral-900"

@@ -36,8 +36,13 @@ html.translucent-sidebar [data-cm-sidebar] {
    glass over it, like the header panel on the page. */
 html[data-page-cover] [data-cm-sidebar] {
   background-color: color-mix(in srgb, var(--sidebar) 50%, transparent) !important;
-  backdrop-filter: blur(24px) saturate(150%);
-  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  /* A dark translucent edge, not the gray line: that reads as a seam on glass. */
+  --tw-ring-color: rgba(0, 0, 0, 0.15);
+}
+html.dark[data-page-cover] [data-cm-sidebar] {
+  --tw-ring-color: rgba(0, 0, 0, 0.4);
 }
 
 /* Light-mode glass: faint stone-200 dividers vanish on translucent bg.
