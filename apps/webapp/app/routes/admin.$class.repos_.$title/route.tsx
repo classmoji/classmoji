@@ -161,6 +161,20 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
 
       {/* Meta line */}
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
+        <span>
+          Template <span className="text-ink-1 font-medium">{repository!.template}</span>
+        </span>
+        <span>
+          Type{' '}
+          <span className="text-ink-1 font-medium">{isIndividual ? 'Individual' : 'Group'}</span>
+        </span>
+        <span>
+          {isIndividual ? 'Student' : 'Team'} {web.isGitLab ? terms.repos : 'repos'}{' '}
+          <span className="text-ink-1 font-medium">
+            {rows.length}
+            {isIndividual ? ` of ${studentCount}` : ''}
+          </span>
+        </span>
         {canEdit && (
           <span className="inline-flex items-center gap-2">
             Status
@@ -204,20 +218,6 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
             )}
           </span>
         )}
-        <span>
-          Template <span className="text-ink-1 font-medium">{repository!.template}</span>
-        </span>
-        <span>
-          Type{' '}
-          <span className="text-ink-1 font-medium">{isIndividual ? 'Individual' : 'Group'}</span>
-        </span>
-        <span>
-          {isIndividual ? 'Student' : 'Team'} {web.isGitLab ? terms.repos : 'repos'}{' '}
-          <span className="text-ink-1 font-medium">
-            {rows.length}
-            {isIndividual ? ` of ${studentCount}` : ''}
-          </span>
-        </span>
       </div>
 
       <div className="flex flex-col gap-4">
