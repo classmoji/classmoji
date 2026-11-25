@@ -2,6 +2,7 @@
  * Steps: the generated CSS (pure), and the real reader's DOM for a page of
  * step headings.
  */
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { stepLayout } from '@classmoji/page-schema/sections';
 
@@ -202,6 +203,71 @@ test.describe('the guide line beside a nested list', () => {
       // `--st-line` is #dcdee6 in the light theme.
       expect(read.steps.toLowerCase()).toBe('#dcdee6');
       expect(read.colour).toBe('rgb(220, 222, 230)');
+    });
+  }
+});
+
+test.describe('a heading that is both a step and checkable', () => {
+  const read = (page: Page, level: number, editor: boolean) =>
+    page.evaluate(
+      ({ level, editor }) => {
+        const content = document.querySelector('.bn-block-content') as HTMLElement;
+        const mark = content.querySelector(
+          editor ? '.pg-checkable-badge' : '.pg-section-check'
+        ) as HTMLElement;
+        const box = mark.getBoundingClientRect();
+        const circle = getComputedStyle(content, '::before');
+        const content_ = content.getBoundingClientRect();
+        const circleLeft = content_.left + parseFloat(circle.left);
+        const circleTop = content_.top + parseFloat(circle.top);
+        return {
+          gap: circleLeft - box.right,
+          circleHasNumber: /\d/.test(circle.content),
+          boxCentre: box.top + box.height / 2,
+          circleCentre: circleTop + parseFloat(circle.height) / 2,
+          level,
+        };
+      },
+      { level, editor }
+    );
+
+  const mount = async (page: Page, level: number, surface: 'reader' | 'editor') => {
+    const blocks = [heading('h', level, true)];
+    (blocks[0].props as Record<string, unknown>).checkable = true;
+    const generated = stepStylesheet(stepLayout(blocks));
+    const files = ['blocknote-overrides.css', 'page-sections.css'].map(f =>
+      readFileSync(new URL(`../../app/styles/${f}`, import.meta.url), 'utf-8')
+    );
+    const mark =
+      surface === 'editor'
+        ? '<span class="pg-checkable-badge"></span>'
+        : '<button class="pg-section-check"></button>';
+    await page.setContent(
+      `<style>${files.join('\n')}</style><style>${generated}</style>` +
+        `<div class="bn-editor ${surface === 'reader' ? 'pg-reader-sections' : ''}" contenteditable="${surface === 'editor'}">` +
+        `<div class="page-editor ${surface === 'reader' ? 'pg-reader-sections' : ''}" style="margin-left:140px">` +
+        `<div class="bn-block-group"><div class="bn-block-outer" data-id="h"><div class="bn-block">` +
+        `<div class="bn-block-content" data-content-type="heading" data-level="${level}" data-step="true" data-checkable="true"><h${level}>Title</h${level}>${mark}</div>` +
+        `</div></div></div></div></div>`
+    );
+  };
+
+  for (const level of [1, 2]) {
+    test(`H${level}: the reader's tick box sits 8px left of the circle, on its centre line`, async ({
+      page,
+    }) => {
+      await mount(page, level, 'reader');
+      const r = await read(page, level, false);
+      expect(r.circleHasNumber).toBe(true);
+      expect(r.gap).toBeCloseTo(8, 0);
+      expect(Math.abs(r.boxCentre - r.circleCentre)).toBeLessThan(1);
+    });
+
+    test(`H${level}: the editor's badge sits 8px left of the circle`, async ({ page }) => {
+      await mount(page, level, 'editor');
+      const r = await read(page, level, true);
+      expect(r.gap).toBeCloseTo(8, 0);
+      expect(Math.abs(r.boxCentre - r.circleCentre)).toBeLessThan(1);
     });
   }
 });
