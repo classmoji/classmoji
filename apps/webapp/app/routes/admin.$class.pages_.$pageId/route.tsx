@@ -137,6 +137,16 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   // owns it (add, change, reposition, remove) and sends it out.
   const [cover, setCover] = useState<{ url: string; position: number } | null>(null);
 
+  // Tells the layout a cover is behind it, so the left menu goes frosted too.
+  const hasCover = Boolean(cover);
+  useEffect(() => {
+    if (!hasCover) return;
+    document.documentElement.dataset.pageCover = 'true';
+    return () => {
+      delete document.documentElement.dataset.pageCover;
+    };
+  }, [hasCover]);
+
   const pagesOrigin = originOf(pagesUrl);
   const onMessage = useCallback(
     (event: MessageEvent) => {
@@ -193,11 +203,11 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         />
       )}
 
-      {/* Over a cover the header sits on a soft panel, so it stays readable */}
+      {/* Over a cover the header is a full-width frosted panel (blurred, translucent), so it stays readable */}
       <div
         className={
           cover
-            ? 'relative z-10 mb-3 w-fit max-w-full rounded-xl bg-white/80 px-3 pt-1 pb-px backdrop-blur-md dark:bg-neutral-900/75'
+            ? 'relative z-10 mb-3 w-full rounded-2xl bg-white/50 px-4 pt-1 pb-px ring-1 ring-white/40 backdrop-blur-xl backdrop-saturate-150 dark:bg-neutral-900/50 dark:ring-white/10'
             : 'relative z-10'
         }
       >
