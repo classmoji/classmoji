@@ -165,7 +165,7 @@
 /* No room for the gutter (phones, the webapp's side panel, a narrow pane):
    the box moves inside the heading's own box, before its text. The viewer
    measures the room and sets the attribute (useSectionCheckGutter.ts).
-   A colored heading pads its bar with `padding: 8px 14px !important`
+   A colored heading pads its bar with `padding: 3px 4px !important`
    (blocknote-overrides), which would beat a plain `padding-left` and leave
    the box on top of the first letter. So the room is added to that padding
    (`--heading-pad-left`, 0 when uncolored), with `!important` to win, and
@@ -179,13 +179,6 @@
 
 .pg-reader-sections[data-section-checks='inline'] .pg-section-check {
   left: calc(var(--heading-pad-left, 0px) - 2px);
-}
-
-/* No room in the margin either: a colored bar stops hanging out of it. */
-.pg-reader-sections[data-section-checks='inline']
-  .bn-block-content[data-content-type='heading'][data-background-color] {
-  width: 100%;
-  margin-inline: 0;
 }
 
 /* Tooltip: BlockNote's tooltip colours, above the box. It starts at the box's

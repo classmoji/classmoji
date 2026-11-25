@@ -359,14 +359,13 @@ test.describe('heading spacing', () => {
     ]);
 
     // 28 / 20 / 16 / 32px above (1.75 / 1.25 / 1 / 2em of the 16px body), and
-    // 6px between a plain heading and the text under it, 10px under a colored
-    // bar (its padding is inside the bar, so it gets a little more room).
+    // 6px between every heading and the text under it.
     expect(await gaps(page)).toEqual([
       ['intro', 0],
       ['H2', 28],
-      ['a', 10],
+      ['a', 6],
       ['H3', 20],
-      ['b', 10],
+      ['b', 6],
       ['H4', 16],
       ['c', 6],
       ['H1', 32],
@@ -381,8 +380,8 @@ test.describe('heading spacing', () => {
 
     expect(await gaps(page)).toEqual([
       ['first', 0],
-      ['under it', 10],
-      ['x', 10],
+      ['under it', 6],
+      ['x', 6],
     ]);
   });
 
@@ -396,7 +395,7 @@ test.describe('heading spacing', () => {
 
     expect(await gaps(page)).toEqual([
       ['Week 1', 0],
-      ['notes', 10],
+      ['notes', 6],
       ['Week 2', 28],
     ]);
   });
@@ -424,7 +423,7 @@ test.describe('heading spacing', () => {
     const paddingTop = await page.$$eval('.bn-block-content[data-content-type="heading"]', els =>
       els.map(el => getComputedStyle(el).paddingTop)
     );
-    expect(paddingTop).toEqual(['8px', '0px']);
+    expect(paddingTop).toEqual(['3px', '0px']);
 
     // BlockNote tints a colored block's whole `.bn-block`, which now holds the
     // gap: left on, a blue H2 would paint 28px of blue above its bar.
@@ -466,23 +465,6 @@ test.describe('heading spacing', () => {
   /** The gaps alone; a card's text also holds its language or title bar. */
   const spacing = async (page: Page) => (await gaps(page)).map(([, gap]) => gap);
 
-  test("a colored bar hangs into the margin so its words line up with the text", async ({ page }) => {
-    await load(page, [paragraph('p'), heading(2, 'colored', 'blue'), heading(2, 'plain')]);
-
-    const m = await page.evaluate(() => {
-      const left = (el: Element | null) => Math.round(el!.getBoundingClientRect().left);
-      const bar = document.querySelector('.bn-block-content[data-content-type="heading"]')!;
-      const para = document.querySelector('.bn-block-content[data-content-type="paragraph"]')!;
-      return {
-        // how far the bar's edge sits outside the paragraph's, and where its words begin
-        hang: left(para) - left(bar),
-        words: left(bar.querySelector('.bn-inline-content')) - left(para.querySelector('.bn-inline-content')),
-        radius: getComputedStyle(bar).borderTopLeftRadius,
-      };
-    });
-    expect(m).toEqual({ hang: 14, words: 0, radius: '6px' });
-  });
-
   test('a code or terminal block gets room above and below it', async ({ page }) => {
     await load(page, [
       paragraph('a'),
@@ -501,13 +483,13 @@ test.describe('heading spacing', () => {
 
     // No gap on the first block, one 16px gap between the cards (padding does
     // not collapse, so this is not 32), and the H2's 28px after a card.
-    expect(await spacing(page)).toEqual([0, 16, 28, 10]);
+    expect(await spacing(page)).toEqual([0, 16, 28, 6]);
   });
 
   test('a card under a heading stays with it', async ({ page }) => {
     await load(page, [paragraph('p'), heading(3, 'Example', 'gray'), code('const a = 1;')]);
 
-    expect(await spacing(page)).toEqual([0, 20, 10]);
+    expect(await spacing(page)).toEqual([0, 20, 6]);
   });
 
   test("a card in a list item's children gets the gap on both sides", async ({ page }) => {
@@ -524,7 +506,7 @@ test.describe('heading spacing', () => {
   test("a card opening a toggle heading's body stays with the heading", async ({ page }) => {
     await load(page, [{ ...heading(2, 'Week 1', 'blue'), children: [code('const a = 1;')] }]);
 
-    expect(await spacing(page)).toEqual([0, 10]);
+    expect(await spacing(page)).toEqual([0, 6]);
   });
 
   test('a terminal, inside its .react-renderer, gets the gap too', async ({ page }) => {
