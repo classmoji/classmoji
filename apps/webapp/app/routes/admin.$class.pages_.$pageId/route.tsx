@@ -273,9 +273,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
             // Cross-origin frames need this for the code blocks' Copy buttons.
             allow="clipboard-write"
             onLoad={() => setLoaded(true)}
-            // Inset top and bottom, so the editor's scrollbar stops short of the card's rounded
-            // corners (the frame's own document scrolls; its bar spans the frame).
-            className="absolute inset-x-0 top-3 h-[calc(100%-1.5rem)] w-full border-0 bg-white dark:bg-neutral-900"
+            // Full-bleed, so a cover image reaches the card's top edge; the editor's
+            // scrollbar track is inset in the pages app (tailwind.css, `data-embedded`).
+            className="absolute inset-0 h-full w-full border-0 bg-white dark:bg-neutral-900"
           />
         ) : null}
       </div>
