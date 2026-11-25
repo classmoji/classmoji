@@ -1460,86 +1460,135 @@ const PageRoute = () => {
           />
         )}
 
-        <div
-          className={`mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${widthClass} ${shownCover?.url || coverHostOrigin ? 'mt-12' : 'mt-16'}`}
-          // In the editor window the text sits a little left of centre, so it reads as left
-          // aligned rather than perfectly centred (less on a narrow window).
-          style={
-            coverHostOrigin
-              ? { position: 'relative', left: 'calc(-1 * min(3.5rem, 5vw))' }
-              : undefined
-          }
-        >
-          <div>
-            {/* "Add cover" button — always visible in edit mode when no image */}
-            {!coverHostOrigin && showAddCover && (
-              <CoverAdder
-                fetcher={coverFetcher}
-                capability={uploadCapability}
-                live={liveCoverTarget}
-              />
+        {/* In the editor window the text sits a little left of centre, so it reads as left
+            aligned rather than perfectly centred. The room is reserved on the right, so the
+            column centres in what is left: it shifts only when there is slack, and a narrow
+            window can't push it off the left edge. */}
+        <div style={coverHostOrigin ? { paddingRight: 'min(7rem, 8vw)' } : undefined}>
+          <div
+            className={`mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${widthClass} ${shownCover?.url || coverHostOrigin ? 'mt-12' : 'mt-16'}`}
+          >
+            <div>
+              {/* "Add cover" button — always visible in edit mode when no image */}
+              {!coverHostOrigin && showAddCover && (
+                <CoverAdder
+                  fetcher={coverFetcher}
+                  capability={uploadCapability}
+                  live={liveCoverTarget}
+                />
+              )}
+
+              {titleEditable && isEditingTitle ? (
+                <input
+                  type="text"
+                  value={titleValue}
+                  onChange={e => setTitleValue(e.target.value)}
+                  onBlur={saveTitle}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') saveTitle();
+                    if (e.key === 'Escape') cancelTitleEdit();
+                  }}
+                  autoFocus
+                  // The same box as the title it replaces (48px type on a 56px line box, 4px 8px
+                  // padding, pulled out by the same margins), so nothing below it moves.
+                  className="!text-5xl !font-bold text-gray-900 dark:text-white block w-[calc(100%+1rem)] bg-transparent border-none outline-none focus:ring-0 rounded px-2 py-1 -mx-2 -mt-1 mb-6"
+                  style={{
+                    fontSize: '3rem',
+                    fontWeight: 700,
+                    lineHeight: '3rem',
+                    height: '3.5rem',
+                    boxSizing: 'border-box',
+                  }}
+                  placeholder="Untitled"
+                />
+              ) : (
+                <h1
+                  className={`text-5xl font-bold text-gray-900 dark:text-white mb-6 ${titleEditable ? 'page-title-editable cursor-text hover:bg-gray-50 dark:hover:bg-gray-800 rounded px-2 py-1 -mx-2 -my-1' : ''}`}
+                  onClick={() => titleEditable && setIsEditingTitle(true)}
+                >
+                  {pageTitle || 'Untitled'}
+                </h1>
+              )}
+            </div>
+
+            {page.is_draft && (
+              <span className="inline-block px-2 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 rounded-full mb-2">
+                Draft
+              </span>
             )}
 
-            {titleEditable && isEditingTitle ? (
-              <input
-                type="text"
-                value={titleValue}
-                onChange={e => setTitleValue(e.target.value)}
-                onBlur={saveTitle}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') saveTitle();
-                  if (e.key === 'Escape') cancelTitleEdit();
-                }}
-                autoFocus
-                // The same box as the title it replaces (48px type on a 56px line box, 4px 8px
-                // padding, pulled out by the same margins), so nothing below it moves.
-                className="!text-5xl !font-bold text-gray-900 dark:text-white block w-[calc(100%+1rem)] bg-transparent border-none outline-none focus:ring-0 rounded px-2 py-1 -mx-2 -mt-1 mb-6"
-                style={{
-                  fontSize: '3rem',
-                  fontWeight: 700,
-                  lineHeight: '3rem',
-                  height: '3.5rem',
-                  boxSizing: 'border-box',
-                }}
-                placeholder="Untitled"
-              />
-            ) : (
-              <h1
-                className={`text-5xl font-bold text-gray-900 dark:text-white mb-6 ${titleEditable ? 'page-title-editable cursor-text hover:bg-gray-50 dark:hover:bg-gray-800 rounded px-2 py-1 -mx-2 -my-1' : ''}`}
-                onClick={() => titleEditable && setIsEditingTitle(true)}
-              >
-                {pageTitle || 'Untitled'}
-              </h1>
-            )}
-          </div>
-
-          {page.is_draft && (
-            <span className="inline-block px-2 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 rounded-full mb-2">
-              Draft
-            </span>
-          )}
-
-          {/* The page's own open threads (page-level), above every host:
+            {/* The page's own open threads (page-level), above every host:
             viewer, git editor and live editor alike. */}
-          {comments && (
-            <PageDiscussion
-              controller={comments}
-              pageLevelOnLoad={readerComments?.pageLevel ?? 0}
-            />
-          )}
+            {comments && (
+              <PageDiscussion
+                controller={comments}
+                pageLevelOnLoad={readerComments?.pageLevel ?? 0}
+              />
+            )}
 
-          <div className="mt-2">
-            {!isClient ? (
-              /* SSR placeholder — BlockNote requires browser APIs */
-              <div className="flex items-center justify-center py-12">
-                <div className="text-gray-500 dark:text-gray-400">Loading content...</div>
-              </div>
-            ) : liveMode ? (
-              /* Live editor: mounted once the room's document has arrived */
-              // `session.room === collab.room`: after a navigation the loader
-              // names the new room one render before the effect opens it, and
-              // the editor must never bind to the previous page's document.
-              session && collab && session.room === collab.room && liveState.hasSynced ? (
+            <div className="mt-2">
+              {!isClient ? (
+                /* SSR placeholder — BlockNote requires browser APIs */
+                <div className="flex items-center justify-center py-12">
+                  <div className="text-gray-500 dark:text-gray-400">Loading content...</div>
+                </div>
+              ) : liveMode ? (
+                /* Live editor: mounted once the room's document has arrived */
+                // `session.room === collab.room`: after a navigation the loader
+                // names the new room one render before the effect opens it, and
+                // the editor must never bind to the previous page's document.
+                session && collab && session.room === collab.room && liveState.hasSynced ? (
+                  <Suspense
+                    fallback={
+                      <div className="flex items-center justify-center py-12">
+                        <div className="text-gray-500 dark:text-gray-400">Loading editor...</div>
+                      </div>
+                    }
+                  >
+                    {agentTouchStyles && (
+                      <style data-testid="agent-touch-styles">{agentTouchStyles}</style>
+                    )}
+                    <PageEditor
+                      key={session.room}
+                      ref={editorRef}
+                      initialContent={null}
+                      pageId={page.id}
+                      darkMode={darkMode}
+                      resolveFileUrl={liveResolveFileUrl}
+                      srcSets={srcSets}
+                      displayUrl={assets.displayUrl}
+                      onAssetUploaded={assets.remember}
+                      uploadCapability={uploadCapability}
+                      editable={liveEditable}
+                      collab={{ doc: session.doc, provider: session.provider, user: collab.user }}
+                      sectionStats={sectionStats ?? null}
+                      comments={comments?.bridge ?? null}
+                    />
+                  </Suspense>
+                ) : (
+                  /* Until the room arrives: the page as the loader read it, read-only. */
+                  <Suspense
+                    fallback={
+                      <div className="flex items-center justify-center py-12">
+                        <div className="text-gray-500 dark:text-gray-400">Loading content...</div>
+                      </div>
+                    }
+                  >
+                    <div data-testid="live-pre-sync">
+                      <BlockNoteViewer
+                        key={`${page.id}:${assetEpoch}:pre-sync`}
+                        content={content}
+                        darkMode={darkMode}
+                        resolveFileUrl={assets.resolveFileUrl}
+                        srcSets={srcSets}
+                        displayUrl={assets.displayUrl}
+                        pageId={page.id}
+                      />
+                    </div>
+                  </Suspense>
+                )
+              ) : (
+                /* Editor for instructors (a reader is shown by PageReader above) */
                 <Suspense
                   fallback={
                     <div className="flex items-center justify-center py-12">
@@ -1547,79 +1596,29 @@ const PageRoute = () => {
                     </div>
                   }
                 >
-                  {agentTouchStyles && (
-                    <style data-testid="agent-touch-styles">{agentTouchStyles}</style>
-                  )}
                   <PageEditor
-                    key={session.room}
+                    key={`${page.id}:${editorEpoch}`}
                     ref={editorRef}
-                    initialContent={null}
+                    initialContent={editorDoc}
                     pageId={page.id}
                     darkMode={darkMode}
-                    resolveFileUrl={liveResolveFileUrl}
+                    onChange={handleEditorChange}
+                    onReady={handleEditorReady}
+                    resolveFileUrl={assets.resolveFileUrl}
                     srcSets={srcSets}
                     displayUrl={assets.displayUrl}
                     onAssetUploaded={assets.remember}
                     uploadCapability={uploadCapability}
-                    editable={liveEditable}
-                    collab={{ doc: session.doc, provider: session.provider, user: collab.user }}
+                    // P5: block editing while the save-merge chooser is open so no
+                    // edits are silently discarded when the resolved merge remounts
+                    // the editor. The chooser is the way forward (Apply / Reload).
+                    editable={!saveMergeReport}
                     sectionStats={sectionStats ?? null}
                     comments={comments?.bridge ?? null}
                   />
                 </Suspense>
-              ) : (
-                /* Until the room arrives: the page as the loader read it, read-only. */
-                <Suspense
-                  fallback={
-                    <div className="flex items-center justify-center py-12">
-                      <div className="text-gray-500 dark:text-gray-400">Loading content...</div>
-                    </div>
-                  }
-                >
-                  <div data-testid="live-pre-sync">
-                    <BlockNoteViewer
-                      key={`${page.id}:${assetEpoch}:pre-sync`}
-                      content={content}
-                      darkMode={darkMode}
-                      resolveFileUrl={assets.resolveFileUrl}
-                      srcSets={srcSets}
-                      displayUrl={assets.displayUrl}
-                      pageId={page.id}
-                    />
-                  </div>
-                </Suspense>
-              )
-            ) : (
-              /* Editor for instructors (a reader is shown by PageReader above) */
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center py-12">
-                    <div className="text-gray-500 dark:text-gray-400">Loading editor...</div>
-                  </div>
-                }
-              >
-                <PageEditor
-                  key={`${page.id}:${editorEpoch}`}
-                  ref={editorRef}
-                  initialContent={editorDoc}
-                  pageId={page.id}
-                  darkMode={darkMode}
-                  onChange={handleEditorChange}
-                  onReady={handleEditorReady}
-                  resolveFileUrl={assets.resolveFileUrl}
-                  srcSets={srcSets}
-                  displayUrl={assets.displayUrl}
-                  onAssetUploaded={assets.remember}
-                  uploadCapability={uploadCapability}
-                  // P5: block editing while the save-merge chooser is open so no
-                  // edits are silently discarded when the resolved merge remounts
-                  // the editor. The chooser is the way forward (Apply / Reload).
-                  editable={!saveMergeReport}
-                  sectionStats={sectionStats ?? null}
-                  comments={comments?.bridge ?? null}
-                />
-              </Suspense>
-            )}
+              )}
+            </div>
           </div>
         </div>
       </ReaderSurfaceContext.Provider>
