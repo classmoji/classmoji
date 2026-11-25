@@ -122,6 +122,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       : page.showInStudentMenu;
 
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const windowRef = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState(false);
   // The webapp's own origin, so the embedded app can verify who framed it.
   // Read after mount: `window` does not exist during the server render.
@@ -151,6 +152,32 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       delete document.documentElement.dataset.pageCover;
     };
   }, [hasCover]);
+
+  // The window's distance from the top of the screen, for its glass gradient (global.css
+  // `--win-top`): re-measured when the window resizes (a banner above it appearing or going
+  // away resizes it), when the screen does, and when anything scrolls.
+  useEffect(() => {
+    const el = windowRef.current;
+    if (!el) return;
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        el.style.setProperty('--win-top', `${el.getBoundingClientRect().top}px`);
+      });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, { capture: true, passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, { capture: true });
+    };
+  }, []);
 
   const pagesOrigin = originOf(pagesUrl);
   const onMessage = useCallback(
@@ -215,6 +242,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       {/* Over a cover the header and the editor are ONE window (glass at the top,
           turning solid where the cover ends); without one they are two, as before. */}
       <div
+        ref={windowRef}
         // Always the same box, so a cover arriving fades the glass and the edge in
         // instead of rebuilding the page (see `.cm-cover-window` in global.css).
         className={`cm-cover-window relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl ring-1 cm-cover-fade ${

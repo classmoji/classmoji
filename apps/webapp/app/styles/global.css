@@ -79,12 +79,16 @@ html.dark .cm-cover-window {
   transition: opacity var(--cover-fade);
 }
 .cm-cover-window::before {
+  /* Anchored to the screen like the left menu's gradient, but by measurement (--win-top is
+     the window's distance from the top of the screen, set by the editor window) rather
+     than `background-attachment: fixed`, which Chrome repaints on scroll and can flicker
+     (the glass dropping out for a frame and the dark photo showing through). */
   background-image: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--win) 64%, transparent) calc(var(--cover-h) * 0.35),
-    var(--win) var(--cover-h)
+    color-mix(in srgb, var(--win) 64%, transparent)
+      calc(var(--cover-h) * 0.35 - var(--win-top, 0px)),
+    var(--win) calc(var(--cover-h) - var(--win-top, 0px))
   );
-  background-attachment: fixed;
 }
 [data-cm-sidebar]::before {
   /* 28px: the sidebar's top inset. */

@@ -97,7 +97,13 @@ export { loader, action, headers } from './route.server.ts';
  * "Choose from media" beside "Add cover": an image the classroom already
  * stores in media, as the cover. Renders nothing where media is unavailable.
  */
-function ChooseCoverFromMedia({ onChoose }: { onChoose: (ref: string) => void }) {
+function ChooseCoverFromMedia({
+  onChoose,
+  centered = false,
+}: {
+  onChoose: (ref: string) => void;
+  centered?: boolean;
+}) {
   const media = usePageMedia();
   if (!media.canUseMedia) return null;
   return (
@@ -107,12 +113,11 @@ function ChooseCoverFromMedia({ onChoose }: { onChoose: (ref: string) => void })
         const item = await media.choose('IMAGE');
         if (item) onChoose(item.ref);
       }}
-      className="
-        flex items-center gap-1.5
-        px-2 py-1 text-sm text-gray-500 dark:text-gray-400
-        hover:bg-gray-100 dark:hover:bg-gray-800
-        rounded transition-colors
-      "
+      className={
+        centered
+          ? 'hosted-cover-btn'
+          : 'flex items-center gap-1.5 px-2 py-1 text-sm text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors'
+      }
     >
       Choose from media
     </button>
@@ -131,17 +136,30 @@ function CoverAdder({
   fetcher,
   capability,
   live = null,
+  centered = false,
 }: {
   fetcher: ReturnType<typeof useFetcher>;
   capability: UploadCapability | null;
   /** Live editing: the cover is set in the live document, not by the action. */
   live?: LiveCoverTarget | null;
+  /**
+   * The webapp's editor window: a row across the top, centred, in the same place and
+   * style as the cover controls it gives way to (`hosted-cover-row` / `hosted-cover-btn`).
+   */
+  centered?: boolean;
 }) {
   const cover = useCoverUpload(fetcher, capability, live);
 
   return (
     // Editor chrome: no click burst.
-    <div className="flex items-center gap-2 mb-2" data-no-burst="">
+    <div
+      className={
+        centered
+          ? 'hosted-cover-row flex w-full items-center justify-center gap-1 py-1.5 text-sm'
+          : 'flex items-center gap-2 mb-2'
+      }
+      data-no-burst=""
+    >
       {cover.uploading ? (
         <div className="flex items-center gap-1.5 px-2 py-1 text-sm text-gray-500 dark:text-gray-400">
           <div className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" />
@@ -160,19 +178,19 @@ function CoverAdder({
             };
             input.click();
           }}
-          className="
-            flex items-center gap-1.5
-            px-2 py-1 text-sm text-gray-500 dark:text-gray-400
-            hover:bg-gray-100 dark:hover:bg-gray-800
-            rounded transition-colors
-          "
+          className={
+            centered
+              ? 'hosted-cover-btn'
+              : 'flex items-center gap-1.5 px-2 py-1 text-sm text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors'
+          }
         >
-          <IconPhoto size={16} />
+          {!centered && <IconPhoto size={16} />}
           Add cover
         </button>
       )}
       {fetcher.state === 'idle' && !cover.uploading && (
         <ChooseCoverFromMedia
+          centered={centered}
           onChoose={ref =>
             live
               ? live.setCover({ url: ref, position: 50 })
@@ -939,6 +957,9 @@ const PageRoute = () => {
       );
     };
   }, [coverHostOrigin, classroom.slug, page.id]);
+  // "Add cover" is offered to editors, on a page with no cover (live: once the room has synced).
+  const showAddCover =
+    !shownCover?.url && canEdit && (!liveMode || (liveEditable && liveState.hasSynced));
   const liveCoverTarget = useMemo<LiveCoverTarget | null>(
     () =>
       liveEditable
@@ -1428,20 +1449,29 @@ const PageRoute = () => {
           />
         )}
 
+        {/* In the editor window, "Add cover" is a row across the top, where the cover's
+            own controls are, so the title sits in the same place with or without one. */}
+        {coverHostOrigin && showAddCover && (
+          <CoverAdder
+            centered
+            fetcher={coverFetcher}
+            capability={uploadCapability}
+            live={liveCoverTarget}
+          />
+        )}
+
         <div
-          className={`mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${widthClass} ${shownCover?.url ? 'mt-12' : 'mt-16'}`}
+          className={`mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${widthClass} ${shownCover?.url || coverHostOrigin ? 'mt-12' : 'mt-16'}`}
         >
           <div>
             {/* "Add cover" button — always visible in edit mode when no image */}
-            {!shownCover?.url &&
-              canEdit &&
-              (!liveMode || (liveEditable && liveState.hasSynced)) && (
-                <CoverAdder
-                  fetcher={coverFetcher}
-                  capability={uploadCapability}
-                  live={liveCoverTarget}
-                />
-              )}
+            {!coverHostOrigin && showAddCover && (
+              <CoverAdder
+                fetcher={coverFetcher}
+                capability={uploadCapability}
+                live={liveCoverTarget}
+              />
+            )}
 
             {titleEditable && isEditingTitle ? (
               <input
