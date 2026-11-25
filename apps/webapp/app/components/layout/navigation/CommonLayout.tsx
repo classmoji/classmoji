@@ -621,17 +621,7 @@ const CommonLayout = ({
               : 'bg-panel rounded-2xl ring-1 ring-line'
           }`}
         >
-          <div
-            className={
-              // Full-bleed for the Pages editor, which both staff prefixes that
-              // carry the page CMS can reach (/admin and /teacher).
-              (pathname.startsWith('/admin') || pathname.startsWith('/teacher')) &&
-              pathname.includes('/pages/') &&
-              !pathname.endsWith('/pages/new')
-                ? 'min-h-full'
-                : 'px-4 pt-14 pb-4 sm:px-6 lg:px-8 lg:pt-6 lg:pb-6 min-h-full'
-            }
-          >
+          <div className="px-4 pt-14 pb-4 sm:px-6 lg:px-8 lg:pt-6 lg:pb-6 min-h-full">
             {classroom?.status === 'LOCKED' && role !== 'OWNER' && <LockedBanner />}
             <FeedbackLaunchBanner />
             {/* Pinned above the page content on every teaching route, because
