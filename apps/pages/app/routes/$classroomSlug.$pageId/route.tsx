@@ -1462,6 +1462,13 @@ const PageRoute = () => {
 
         <div
           className={`mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${widthClass} ${shownCover?.url || coverHostOrigin ? 'mt-12' : 'mt-16'}`}
+          // In the editor window the text sits a little left of centre, so it reads as left
+          // aligned rather than perfectly centred (less on a narrow window).
+          style={
+            coverHostOrigin
+              ? { position: 'relative', left: 'calc(-1 * min(3.5rem, 5vw))' }
+              : undefined
+          }
         >
           <div>
             {/* "Add cover" button — always visible in edit mode when no image */}
