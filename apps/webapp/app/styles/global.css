@@ -44,6 +44,21 @@ html[data-page-cover] [data-cm-sidebar] {
 html.dark[data-page-cover] [data-cm-sidebar] {
   --tw-ring-color: rgba(0, 0, 0, 0.4);
 }
+/* The gray text on the glass: a dark translucent ink, like the edges, so it
+   stays readable over the cover (light mode; the dark theme's light grays
+   already read on its dark glass). */
+html[data-page-cover]:not(.dark) [data-cm-sidebar],
+html[data-page-cover]:not(.dark) .cm-org-select-popup,
+html[data-page-cover]:not(.dark) .cm-cover-glass {
+  --ink-2: rgba(10, 10, 10, 0.78);
+  --ink-3: rgba(10, 10, 10, 0.7);
+  --ink-4: rgba(10, 10, 10, 0.62);
+  /* The utilities (text-ink-3 ...) read these, which resolve at :root. */
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-ink-4: var(--ink-4);
+}
+
 /* The classroom picker's dropdown (a portal, so not inside the sidebar). */
 html[data-page-cover] .cm-org-select-popup {
   background-color: color-mix(in srgb, var(--sidebar) 50%, transparent) !important;

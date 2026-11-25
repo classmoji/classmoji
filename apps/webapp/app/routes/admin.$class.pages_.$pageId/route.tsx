@@ -207,7 +207,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       <div
         className={
           cover
-            ? 'relative z-10 mb-3 w-full rounded-2xl bg-white/50 px-4 pt-1 pb-px ring-1 ring-black/15 backdrop-blur-md backdrop-saturate-150 dark:bg-neutral-900/50 dark:ring-black/40'
+            ? 'cm-cover-glass relative z-10 mb-3 w-full rounded-2xl bg-white/50 px-4 pt-1 pb-px ring-1 ring-black/15 backdrop-blur-md backdrop-saturate-150 dark:bg-neutral-900/50 dark:ring-black/40'
             : 'relative z-10'
         }
       >
