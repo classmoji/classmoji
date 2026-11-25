@@ -62,6 +62,9 @@ export default function PageOutline() {
   const [open, setOpen] = useState(false);
   const elsRef = useRef<HTMLElement[]>([]);
   const closeTimer = useRef<number | null>(null);
+  // The heading just jumped to, kept current until the reader scrolls by hand: a heading
+  // near the end of the page can't reach the top, and would otherwise lose to the last one.
+  const pinned = useRef<number | null>(null);
 
   // Re-read the headings when the document changes (typing, a peer's edit, a toggle).
   useEffect(() => {
@@ -77,6 +80,10 @@ export default function PageOutline() {
       });
     };
     const updateActive = () => {
+      if (pinned.current !== null) {
+        setActive(pinned.current);
+        return;
+      }
       const tops = elsRef.current.map(el => el.getBoundingClientRect().top);
       const last = elsRef.current[elsRef.current.length - 1];
       setActive(activeIndex(tops, JUMP_OFFSET + 24, scrolledToBottom(last)));
@@ -87,7 +94,17 @@ export default function PageOutline() {
     window.addEventListener('resize', refresh);
     // Capture: the page may scroll inside a container, not the window.
     window.addEventListener('scroll', updateActive, { capture: true, passive: true });
+    // The reader takes over: follow the scroll position again.
+    const release = () => {
+      pinned.current = null;
+    };
+    for (const type of ['wheel', 'touchmove', 'keydown', 'mousedown'] as const) {
+      window.addEventListener(type, release, { passive: true });
+    }
     return () => {
+      for (const type of ['wheel', 'touchmove', 'keydown', 'mousedown'] as const) {
+        window.removeEventListener(type, release);
+      }
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener('resize', refresh);
@@ -108,11 +125,12 @@ export default function PageOutline() {
   const jumpTo = (index: number) => {
     const el = elsRef.current[index];
     if (!el) return;
-    const block = el.closest<HTMLElement>('.bn-block-outer') ?? el;
-    block.style.scrollMarginTop = `${JUMP_OFFSET}px`;
+    // The heading itself lands JUMP_OFFSET below the top (its block carries a gap above it).
+    el.style.scrollMarginTop = `${JUMP_OFFSET}px`;
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    block.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    pinned.current = index;
     setActive(index);
+    el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   };
 
   if (items.length < 2) return null;
@@ -150,7 +168,13 @@ export default function PageOutline() {
               key={item.id}
               className={`block h-[3px] rounded-full transition-colors ${
                 item.level === 1 ? 'w-5' : item.level === 2 ? 'w-3.5' : 'w-2.5'
-              } ${isActive ? 'bg-gray-400 dark:bg-gray-400' : 'bg-gray-200 dark:bg-neutral-700'}`}
+              } ${
+                // The gray of the scrollbar thumb (tailwind.css, `data-embedded`); the current
+                // heading's bar is a darker step of the same ink.
+                isActive
+                  ? 'bg-[rgba(10,10,10,0.22)] dark:bg-[rgba(255,255,255,0.38)]'
+                  : 'bg-[rgba(10,10,10,0.08)] dark:bg-[rgba(255,255,255,0.14)]'
+              }`}
             />
           );
         })}
