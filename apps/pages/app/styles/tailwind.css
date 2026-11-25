@@ -302,7 +302,7 @@ html[data-cover-host] .bn-container {
 html[data-has-cover]:not(.dark) .page-editor {
   --ink-3: rgba(10, 10, 10, 0.7);
   --ink-4: rgba(10, 10, 10, 0.62);
-  --line: rgba(10, 10, 10, 0.24);
+  --line: rgba(10, 10, 10, 0.14);
   --line-2: rgba(10, 10, 10, 0.5);
   --line-cool: rgba(10, 10, 10, 0.14);
 }
