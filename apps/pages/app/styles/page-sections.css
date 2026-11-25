@@ -1123,10 +1123,33 @@
   pointer-events: none;
 }
 
-/* A heading that is both a step and checkable: the tick box moves out past the
-   circle (the circle takes the 52px left of the text). */
+/* A heading that is both a step and checkable: the check moves out to the left
+   of the circle (the circle takes the 52px left of the text), 8px clear of it:
+   the reader's 24px tick box at -84px, the editor's 16px badge at -76px. The
+   inline layout (no room for the gutter) keeps the box inside the heading,
+   between the circle and the text. */
 .pg-reader-sections
+  .bn-block-content[data-content-type='heading'][data-step='true']:is(
+    :not([data-level]),
+    [data-level='1'],
+    [data-level='2']
+  )[data-checkable='true']
+  .pg-section-check {
+  left: -84px;
+}
+
+.pg-reader-sections[data-section-checks='inline']
   .bn-block-content[data-content-type='heading'][data-step='true'][data-checkable='true']
   .pg-section-check {
-  left: -90px;
+  left: calc(var(--heading-pad-left, 0px) - 2px);
+}
+
+.bn-editor
+  .bn-block-content[data-content-type='heading'][data-step='true']:is(
+    :not([data-level]),
+    [data-level='1'],
+    [data-level='2']
+  )[data-checkable='true']
+  .pg-checkable-badge {
+  left: -76px;
 }
