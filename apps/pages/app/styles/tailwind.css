@@ -277,8 +277,8 @@ html[data-cover-host] .bn-container {
   --po-ink-0: #14151a;
   --po-ink-2: #5b5f69;
   --po-hover: #eef1f8;
-  --po-bar: rgba(10, 10, 10, 0.08); /* the scrollbar thumb */
-  --po-bar-active: #a7afbf; /* --line-strong */
+  --po-bar: rgba(10, 10, 10, 0.15); /* a step darker than the scrollbar thumb (0.08) */
+  --po-bar-active: #8f97a9; /* a step darker than --line-strong */
 }
 .dark .page-outline {
   --po-panel: #171a25;
@@ -286,6 +286,6 @@ html[data-cover-host] .bn-container {
   --po-ink-0: #f1f2f6;
   --po-ink-2: #a4a9b8;
   --po-hover: #1f2333;
-  --po-bar: rgba(255, 255, 255, 0.14);
-  --po-bar-active: #474c62;
+  --po-bar: rgba(255, 255, 255, 0.22);
+  --po-bar-active: #5d637b;
 }
