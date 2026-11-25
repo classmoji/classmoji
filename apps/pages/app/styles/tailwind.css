@@ -185,3 +185,114 @@ html.dark body {
 
 @import './blocknote-overrides.css';
 @import './page-viewer.css';
+
+/* A page framed by the webapp (its editor window, the docked reader) scrolls
+   with the webapp's own scrollbar: 10px, transparent track, a pale thumb.
+   `data-embedded` is set by the classroom route on a framed document. */
+/* The scrollbar's space is always there, so the text doesn't move sideways when
+   the page grows tall enough to need it (the editor loads after the frame opens). */
+:root[data-embedded] {
+  overflow-y: scroll;
+}
+:root[data-embedded] ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+:root[data-embedded] ::-webkit-scrollbar-track {
+  background: transparent;
+  /* Stops the bar short of the host card's rounded corners. */
+  margin-block: 14px;
+}
+:root[data-embedded] ::-webkit-scrollbar-thumb {
+  background: rgba(10, 10, 10, 0.08);
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+:root[data-embedded] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(10, 10, 10, 0.16);
+  background-clip: padding-box;
+}
+/* The thumb above is near-invisible on a dark card; lift it there. */
+:root[data-embedded].dark ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  background-clip: padding-box;
+}
+:root[data-embedded].dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+  background-clip: padding-box;
+}
+
+/* The cover controls in the webapp's editor window, where the host draws the
+   image: quiet text buttons in a row above the page. */
+/* Same ink as the metadata labels in the host's header (its dark translucent
+   gray over the cover; the dark theme's light gray). */
+.hosted-cover-row {
+  color: rgba(10, 10, 10, 0.7);
+}
+.dark .hosted-cover-row {
+  color: #9398a6;
+}
+.hosted-cover-btn {
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.375rem;
+  transition: background-color 0.15s;
+}
+.hosted-cover-btn:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+.dark .hosted-cover-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* The webapp's editor window draws the cover, and a glass-to-solid card over
+   it (`coverHost`): the framed document paints no background of its own, so the
+   card's shows through. */
+/* Transparent, but NOT black-transparent: while scrolling fast, Chrome paints the
+   not-yet-drawn tiles with the document's background colour forced opaque, and
+   `transparent` (rgba(0,0,0,0)) becomes black, a flash. A white (dark theme: the
+   window's own dark) with zero alpha is as see-through and flashes the window's colour. */
+html[data-cover-host],
+html[data-cover-host] body {
+  background: rgba(255, 255, 255, 0) !important;
+}
+html[data-cover-host].dark,
+html[data-cover-host].dark body {
+  background: rgba(23, 23, 23, 0) !important;
+}
+/* The title's hover highlight is a soft dark wash, not an opaque gray box, so it
+   blends into the glass (its default `hover:bg-gray-50` is solid). */
+html[data-cover-host] .page-title-editable:hover {
+  background-color: rgba(10, 10, 10, 0.05) !important;
+}
+html[data-cover-host].dark .page-title-editable:hover {
+  background-color: rgba(255, 255, 255, 0.07) !important;
+}
+/* ...including the editor's own text column, or its white block shows as a hard
+   edge on the glass. */
+html[data-cover-host] .bn-editor,
+html[data-cover-host] .bn-container {
+  background: transparent !important;
+}
+
+/* The page outline's grays are the Classmoji UI's own (`packages/ui-components/styles/
+   tokens.css`: --panel, --line, --ink-0, --ink-2, --nav-hover, --line-strong), copied
+   here because this app does not load those tokens. */
+.page-outline {
+  --po-panel: #ffffff;
+  --po-line: #dfe4ee;
+  --po-ink-0: #14151a;
+  --po-ink-2: #5b5f69;
+  --po-hover: #eef1f8;
+  --po-bar: rgba(10, 10, 10, 0.15); /* a step darker than the scrollbar thumb (0.08) */
+  --po-bar-active: #8f97a9; /* a step darker than --line-strong */
+}
+.dark .page-outline {
+  --po-panel: #171a25;
+  --po-line: #262a38;
+  --po-ink-0: #f1f2f6;
+  --po-ink-2: #a4a9b8;
+  --po-hover: #1f2333;
+  --po-bar: rgba(255, 255, 255, 0.22);
+  --po-bar-active: #5d637b;
+}

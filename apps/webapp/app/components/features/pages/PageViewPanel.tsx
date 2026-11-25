@@ -116,6 +116,8 @@ const PageViewPanel = ({
         onEsc?.();
         return;
       }
+      // Only a nav ping moves the header; a cover message is for hosts that ask for it.
+      if (message.type !== 'classmoji:page-nav') return;
       setCurrentRef(message.pageId);
       onNav?.(message);
     };

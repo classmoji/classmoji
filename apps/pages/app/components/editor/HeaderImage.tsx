@@ -1,9 +1,10 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { useFetcher } from 'react-router';
 import type { UploadCapability } from '@classmoji/services/media/router';
 import useHeaderImageDrag from '~/hooks/useHeaderImageDrag.ts';
 import { usePageMedia } from './media/PageMedia.tsx';
 import { useCoverUpload, type LiveCoverTarget } from './media/useCoverUpload.ts';
+import { buildCoverMessage } from '~/routes/$classroomSlug/embedBridge.ts';
 
 /**
  * Header/banner image with Notion-style drag-to-reposition.
@@ -26,6 +27,12 @@ interface HeaderImageProps {
   live?: { storedUrl: string | null; target: LiveCoverTarget } | null;
   /** A rendered preview marks the cover it changes (never a diff). */
   highlighted?: boolean;
+  /**
+   * The webapp's editor window draws the cover itself, behind its own chrome.
+   * This then shows only the controls; the image comes back here just while it
+   * is being repositioned, and its position is sent out as it moves.
+   */
+  hosted?: { classroomSlug: string; parentOrigin: string } | null;
 }
 
 const HeaderImage = ({
@@ -36,6 +43,7 @@ const HeaderImage = ({
   uploadCapability = null,
   live = null,
   highlighted = false,
+  hosted = null,
 }: HeaderImageProps) => {
   const [isHovering, setIsHovering] = useState(false);
   const [isRepositioning, setIsRepositioning] = useState(false);
@@ -64,6 +72,21 @@ const HeaderImage = ({
     enabled: isRepositioning,
     containerRef,
   });
+
+  // While repositioning, the host's copy follows the drag.
+  useEffect(() => {
+    if (!hosted || !isRepositioning || typeof window === 'undefined') return;
+    if (window.parent === window) return;
+    window.parent.postMessage(
+      buildCoverMessage({
+        classroomSlug: hosted.classroomSlug,
+        pageId: _pageId,
+        url: imageUrl,
+        position: localPosition,
+      }),
+      hosted.parentOrigin
+    );
+  }, [hosted, isRepositioning, localPosition, imageUrl, _pageId]);
 
   const handleFileSelect = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -95,7 +118,19 @@ const HeaderImage = ({
   const handleCancelReposition = useCallback(() => {
     setLocalPosition(positionBeforeReposition.current);
     setIsRepositioning(false);
-  }, []);
+    // The host's copy followed the drag: put it back.
+    if (hosted && typeof window !== 'undefined' && window.parent !== window) {
+      window.parent.postMessage(
+        buildCoverMessage({
+          classroomSlug: hosted.classroomSlug,
+          pageId: _pageId,
+          url: imageUrl,
+          position: positionBeforeReposition.current,
+        }),
+        hosted.parentOrigin
+      );
+    }
+  }, [hosted, imageUrl, _pageId]);
 
   const handleRemove = useCallback(() => {
     if (live) {
@@ -178,6 +213,43 @@ const HeaderImage = ({
 
   // --- Has image ---
   const isBusy = fetcher.state !== 'idle' || cover.uploading;
+
+  // The host draws the image: keep the controls, as a quiet row. (A reader sees
+  // nothing here.) Repositioning falls through to the image below.
+  if (hosted && !isRepositioning) {
+    if (!editMode) return null;
+    return (
+      <div
+        className="hosted-cover-row flex w-full items-center justify-center gap-1 py-1.5 text-sm"
+        data-no-burst=""
+      >
+        {fileInput}
+        {isBusy ? (
+          <div className="flex items-center gap-2 px-3 py-1">
+            <div className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" />
+            <span>Uploading...</span>
+          </div>
+        ) : (
+          <>
+            <button type="button" onClick={handleChangeCover} className="hosted-cover-btn">
+              Change cover
+            </button>
+            {media.canUseMedia && (
+              <button type="button" onClick={handleChooseFromMedia} className="hosted-cover-btn">
+                Choose from media
+              </button>
+            )}
+            <button type="button" onClick={handleStartReposition} className="hosted-cover-btn">
+              Reposition
+            </button>
+            <button type="button" onClick={handleRemove} className="hosted-cover-btn">
+              Remove
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
