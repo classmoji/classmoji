@@ -248,10 +248,17 @@ html.dark body {
 /* The webapp's editor window draws the cover, and a glass-to-solid card over
    it (`coverHost`): the framed document paints no background of its own, so the
    card's shows through. */
+/* Transparent, but NOT black-transparent: while scrolling fast, Chrome paints the
+   not-yet-drawn tiles with the document's background colour forced opaque, and
+   `transparent` (rgba(0,0,0,0)) becomes black, a flash. A white (dark theme: the
+   window's own dark) with zero alpha is as see-through and flashes the window's colour. */
 html[data-cover-host],
-html[data-cover-host] body,
+html[data-cover-host] body {
+  background: rgba(255, 255, 255, 0) !important;
+}
+html[data-cover-host].dark,
 html[data-cover-host].dark body {
-  background: transparent !important;
+  background: rgba(23, 23, 23, 0) !important;
 }
 /* The title's hover highlight is a soft dark wash, not an opaque gray box, so it
    blends into the glass (its default `hover:bg-gray-50` is solid). */
