@@ -245,7 +245,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         ref={windowRef}
         // Always the same box, so a cover arriving fades the glass and the edge in
         // instead of rebuilding the page (see `.cm-cover-window` in global.css).
-        className={`cm-cover-window relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl ring-1 cm-cover-fade ${
+        className={`cm-cover-window relative z-10 flex min-h-0 flex-1 flex-col rounded-2xl ring-1 cm-cover-fade ${
           cover ? 'ring-black/15 dark:ring-black/40' : 'ring-transparent'
         }`}
       >
@@ -395,7 +395,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               // Ends a little above the card's bottom edge, so scrolled text is never cut
               // off exactly at the border. (The editor's scrollbar track is inset in
               // the pages app: tailwind.css, `data-embedded`.)
-              className="absolute inset-x-0 top-0 h-[calc(100%-0.75rem)] w-full border-0 bg-transparent"
+              className="absolute inset-x-0 top-0 h-[calc(100%-0.75rem)] w-full rounded-b-2xl border-0 bg-transparent"
             />
           ) : null}
         </div>

@@ -78,6 +78,12 @@ html.dark .cm-cover-window {
   opacity: 0;
   transition: opacity var(--cover-fade);
 }
+/* The window's glass layer rounds itself. Its container no longer clips with
+   `overflow: hidden` + `border-radius`: a backdrop-filter inside that clip is a known
+   source of flashes while the child frame scrolls. */
+.cm-cover-window::before {
+  border-radius: inherit;
+}
 .cm-cover-window::before {
   /* Anchored to the screen like the left menu's gradient, but by measurement (--win-top is
      the window's distance from the top of the screen, set by the editor window) rather
