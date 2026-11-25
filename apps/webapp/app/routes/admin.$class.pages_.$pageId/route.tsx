@@ -199,8 +199,11 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
           src={cover.url}
           alt=""
           aria-hidden="true"
-          className="pointer-events-none fixed inset-x-0 top-0 z-0 h-64 w-full object-cover"
+          className="pointer-events-none fixed inset-x-0 top-0 z-0 w-full object-cover"
           style={{
+            // As tall, for its width, as the cover in the old editor (288px across
+            // its ~1090px page: about 3.8:1), so the same share of the photo shows.
+            height: 'clamp(256px, 26.4vw, 480px)',
             objectPosition: `center ${cover.position}%`,
             maskImage: 'linear-gradient(to bottom, black 65%, transparent)',
             WebkitMaskImage: 'linear-gradient(to bottom, black 65%, transparent)',
