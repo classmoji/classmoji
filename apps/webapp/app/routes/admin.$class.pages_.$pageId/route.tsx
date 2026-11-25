@@ -238,7 +238,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               >
                 <IconChevronLeft size={18} />
               </button>
-              <Link to={listPath} className="cm-crumb-link hover:text-ink-1">
+              <Link to={listPath} className="hover:text-ink-1">
                 Pages
               </Link>
               <span className="text-ink-3">/</span>

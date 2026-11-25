@@ -150,12 +150,6 @@ html:not(.dark) .cm-cover-glass {
   --color-ink-4: var(--ink-4);
 }
 
-/* The "Pages" breadcrumb link: a darker green over the glass, where the regular one is
-   too light to read. */
-html[data-page-cover]:not(.dark) .cm-crumb-link {
-  color: #0d5429 !important;
-}
-
 /* The Status dropdown in the editor window's header: its box, and its list. */
 .cm-cover-glass .ant-select .ant-select-selector {
   transition:
