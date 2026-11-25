@@ -44,6 +44,16 @@ html[data-page-cover] [data-cm-sidebar] {
 html.dark[data-page-cover] [data-cm-sidebar] {
   --tw-ring-color: rgba(0, 0, 0, 0.4);
 }
+/* The classroom picker's dropdown (a portal, so not inside the sidebar). */
+html[data-page-cover] .cm-org-select-popup {
+  background-color: color-mix(in srgb, var(--sidebar) 50%, transparent) !important;
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  border-color: rgba(0, 0, 0, 0.15) !important;
+}
+html.dark[data-page-cover] .cm-org-select-popup {
+  border-color: rgba(0, 0, 0, 0.4) !important;
+}
 
 /* Light-mode glass: faint stone-200 dividers vanish on translucent bg.
    Bump them to a slate that still reads as structured but isn't heavy on
