@@ -194,7 +194,7 @@ export default function PageOutline() {
             type="button"
             role="menuitem"
             onClick={() => jumpTo(index)}
-            className={`block w-full truncate rounded-md py-2 pr-3 text-left text-sm transition-colors hover:bg-[var(--po-hover)] ${
+            className={`block w-full cursor-pointer truncate rounded-md py-2 pr-3 text-left text-sm transition-colors hover:bg-[var(--po-hover)] ${
               item.level === 1 ? 'pl-3' : item.level === 2 ? 'pl-7' : 'pl-11'
             } ${
               index === active ? '!font-semibold text-[var(--po-ink-0)]' : 'text-[var(--po-ink-2)]'
