@@ -33,6 +33,8 @@ const RECORDED_FINGERPRINTS: Record<number, string> = {
   4: 'c03cb77ae791cce772cdbcfb87424d72b0b9a33eaea8fb3ef264c958e20e364d',
   // codeBlock gains `collapsible` (no default): long code shows its first lines.
   5: 'a0e014fd58ca64ff7b68f21b9fb7e4f54f860c3d8ab55500edcfa1b19d20687e',
+  // heading gains `step` (no default): numbered, connected steps on H1 and H2.
+  6: '3f9cda7b9b703f2e83a7f5d7d6cbac920027b301a552535b90303fc7ed361893',
 };
 
 /** Sorted-key JSON; functions and undefined are left out (they are not shape). */
