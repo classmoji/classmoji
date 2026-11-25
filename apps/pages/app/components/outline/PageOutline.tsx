@@ -40,23 +40,6 @@ function scrolledToBottom(el: HTMLElement | undefined): boolean {
   );
 }
 
-/**
- * Where the first bar should sit, as a distance from the top of the viewport: the top of
- * the page title's text, so the outline lines up with it. The page may be scrolled when
- * this is read, so it is measured against the document and kept fixed. Null when the page
- * has no title (the outline is then centred).
- */
-function titleTextTop(): number | null {
-  const title = document.querySelector<HTMLElement>('h1:not(.bn-inline-content)');
-  if (!title) return null;
-  const style = getComputedStyle(title);
-  // The glyphs start a little below the line box: the capital's top is ~0.17em into a
-  // line as tall as its type, past the padding.
-  const inset = parseFloat(style.paddingTop) + 0.17 * parseFloat(style.fontSize);
-  const top = title.getBoundingClientRect().top + window.scrollY + inset;
-  return Number.isFinite(top) ? Math.max(8, Math.round(top)) : null;
-}
-
 function readHeadings(): { raw: RawHeading[]; els: HTMLElement[] } {
   const raw: RawHeading[] = [];
   const els: HTMLElement[] = [];
@@ -77,7 +60,6 @@ export default function PageOutline() {
   const [items, setItems] = useState<OutlineItem[]>([]);
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
-  const [top, setTop] = useState<number | null>(null);
   const elsRef = useRef<HTMLElement[]>([]);
   const closeTimer = useRef<number | null>(null);
   // The heading just jumped to, kept current until the reader scrolls by hand: a heading
@@ -93,7 +75,6 @@ export default function PageOutline() {
         const { raw, els } = readHeadings();
         const next = toOutline(raw);
         elsRef.current = next.map(item => els[item.index]);
-        setTop(titleTextTop());
         setItems(previous => (sameOutline(previous, next) ? previous : next));
         updateActive();
       });
@@ -164,11 +145,7 @@ export default function PageOutline() {
     <nav
       aria-label="Page outline"
       data-no-burst=""
-      className={`page-outline fixed right-5 z-30 hidden min-[900px]:block print:hidden ${
-        top === null ? 'top-1/2 -translate-y-1/2' : ''
-      }`}
-      // The bars button has 12px of padding above the first bar: the nav starts that much higher.
-      style={top === null ? undefined : { top: top - 12 }}
+      className="page-outline fixed right-5 top-1/2 z-30 hidden -translate-y-1/2 min-[900px]:block print:hidden"
       onMouseEnter={openMenu}
       onMouseLeave={closeMenu}
       onFocus={openMenu}
@@ -205,10 +182,7 @@ export default function PageOutline() {
       <div
         role="menu"
         aria-label="Headings on this page"
-        style={{
-          maxHeight: top === null ? 'calc(100vh - 6rem)' : `calc(100vh - ${top}px - 1.5rem)`,
-        }}
-        className={`absolute right-0 ${top === null ? 'top-1/2 -translate-y-1/2' : 'top-0'} w-64 overflow-y-auto rounded-xl bg-[var(--po-panel)] p-2.5 shadow-lg ring-1 ring-[var(--po-line)] transition-[opacity,transform,translate,visibility] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] ${
+        className={`absolute right-0 top-1/2 max-h-[calc(100vh-6rem)] w-64 -translate-y-1/2 overflow-y-auto rounded-xl bg-[var(--po-panel)] p-2.5 shadow-lg ring-1 ring-[var(--po-line)] transition-[opacity,transform,translate,visibility] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] ${
           open
             ? 'visible translate-x-0 opacity-100'
             : 'pointer-events-none invisible translate-x-4 opacity-0'
