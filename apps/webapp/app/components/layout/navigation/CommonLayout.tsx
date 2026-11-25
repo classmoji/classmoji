@@ -509,7 +509,7 @@ const CommonLayout = ({
         {/* Class selector */}
         {!collapsed && memberships.length > 0 && (
           <div className="px-3 pb-3 shrink-0">
-            <div className="rounded-md border border-line hover:border-line-2 transition-colors">
+            <div className="cm-org-trigger rounded-md border border-line hover:border-line-2 transition-colors">
               <OrgSelect memberships={memberships} />
             </div>
           </div>

@@ -59,6 +59,20 @@ html[data-page-cover]:not(.dark) .cm-cover-glass {
   --color-ink-4: var(--ink-4);
 }
 
+/* The classroom picker's own box: the same dark translucent edge. */
+html[data-page-cover] .cm-org-trigger {
+  border-color: rgba(0, 0, 0, 0.15);
+}
+html[data-page-cover] .cm-org-trigger:hover {
+  border-color: rgba(0, 0, 0, 0.3);
+}
+html.dark[data-page-cover] .cm-org-trigger {
+  border-color: rgba(0, 0, 0, 0.4);
+}
+html.dark[data-page-cover] .cm-org-trigger:hover {
+  border-color: rgba(0, 0, 0, 0.6);
+}
+
 /* The classroom picker's dropdown (a portal, so not inside the sidebar). */
 html[data-page-cover] .cm-org-select-popup {
   background-color: color-mix(in srgb, var(--sidebar) 50%, transparent) !important;
