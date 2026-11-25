@@ -14,6 +14,8 @@
   --line-2: #c9d0de;
   --line-strong: #a7afbf;
   --line-cool: #e5e7ef;
+  --panel: #ffffff;
+  --nav-hover: #eef1f8;
 }
 .dark {
   --ink-0: #f1f2f6;
@@ -25,6 +27,8 @@
   --line-2: #323648;
   --line-strong: #474c62;
   --line-cool: #262a38;
+  --panel: #171a25;
+  --nav-hover: #1f2333;
 }
 
 /* Override default BlockNote font size. Body weight 400 and a 1.6 line height
