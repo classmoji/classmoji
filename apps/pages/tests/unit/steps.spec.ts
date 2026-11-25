@@ -161,3 +161,47 @@ test.describe('steps in the reader', () => {
     expect(await page.locator('[data-testid="step-styles"]').count()).toBe(0);
   });
 });
+
+test.describe('the guide line beside a nested list', () => {
+  const item = (id: string, type: string, children: unknown[] = []) => ({
+    id,
+    type,
+    props: {},
+    content: text(id),
+    children,
+  });
+
+  for (const type of ['bulletListItem', 'numberedListItem']) {
+    test(`${type}: centred under the parent's marker, in the steps line's style`, async ({
+      page,
+    }) => {
+      await mountReader(page, [item('parent', type, [item('child', type)])], { width: 700 });
+      const read = await page.evaluate(() => {
+        const parent = [...document.querySelectorAll('.bn-block-content')].find(e =>
+          e.textContent?.startsWith('parent')
+        ) as HTMLElement;
+        const childOuter = document.querySelector(
+          '.bn-block-group .bn-block-group > .bn-block-outer'
+        ) as HTMLElement;
+        const guide = getComputedStyle(childOuter, '::before');
+        const root = document.querySelector('.page-editor') as HTMLElement;
+        return {
+          // The marker's centre line: 10px into the parent's content.
+          marker: parent.getBoundingClientRect().left + 10,
+          line:
+            childOuter.getBoundingClientRect().left +
+            parseFloat(guide.left) +
+            parseFloat(guide.borderLeftWidth) / 2,
+          width: guide.borderLeftWidth,
+          colour: guide.borderLeftColor,
+          steps: getComputedStyle(root).getPropertyValue('--st-line').trim(),
+        };
+      });
+      expect(Math.abs(read.line - read.marker)).toBeLessThan(0.5);
+      expect(read.width).toBe('1px');
+      // `--st-line` is #dcdee6 in the light theme.
+      expect(read.steps.toLowerCase()).toBe('#dcdee6');
+      expect(read.colour).toBe('rgb(220, 222, 230)');
+    });
+  }
+});
