@@ -138,7 +138,8 @@ function CoverAdder({
   const cover = useCoverUpload(fetcher, capability, live);
 
   return (
-    <div className="flex items-center gap-2 mb-2">
+    // Editor chrome: no click burst.
+    <div className="flex items-center gap-2 mb-2" data-no-burst="">
       {cover.uploading ? (
         <div className="flex items-center gap-1.5 px-2 py-1 text-sm text-gray-500 dark:text-gray-400">
           <div className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" />
@@ -289,9 +290,9 @@ const PageRoute = () => {
   const comments = usePageCommentsController(page.id, isPreview || reader ? null : readerComments);
   // Live editing switched on but unreachable, with unsaved live edits: the
   // page is shown read-only (the loader explains why below the header). A
-  // page git still holds as legacy HTML gets no GIT editor either (it would
-  // only offer to save the empty document over it); the live editor is not
-  // affected (`legacyReadOnly` is never set where `collab` is).
+  // page git still holds as legacy HTML gets no editor either, live or git
+  // (utils/legacyPage.ts: collab refuses its room, and a git save would write
+  // the empty document over it); the loader sends no `collab` for it.
   const canEdit = canEditRole && !isPreview && !liveUnavailable && !legacyReadOnly;
   // Live editing (a classroom with collab on): the document is the room's,
   // and none of the git save machinery below runs — no ops diff, chooser,
@@ -1207,9 +1208,7 @@ const PageRoute = () => {
   const staffNotices = (
     <>
       {canEditRole && liveUnavailable && <LiveUnavailableNotice isEmbedded={isEmbedded} />}
-      {legacyNotice && (
-        <LegacyPageNotice layout="bar" kind={legacyNotice} isEmbedded={isEmbedded} />
-      )}
+      {legacyNotice && <LegacyPageNotice layout="bar" isEmbedded={isEmbedded} />}
     </>
   );
 

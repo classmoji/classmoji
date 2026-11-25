@@ -1,5 +1,6 @@
 import { findBlock, lockedSectionIds } from '@classmoji/page-schema/sections';
 import type { ReaderSectionsValue } from '~/hooks/useReaderSections.tsx';
+import { tickBurst } from './tickBurst.ts';
 
 /**
  * The tick box on a checkable heading, in the reader's view.
@@ -19,7 +20,10 @@ import type { ReaderSectionsValue } from '~/hooks/useReaderSections.tsx';
  * read.
  */
 
-type StoreState = Pick<ReaderSectionsValue, 'canCheck' | 'checked' | 'toggleCheck'> & {
+type StoreState = Pick<
+  ReaderSectionsValue,
+  'showChecks' | 'canCheck' | 'checked' | 'toggleCheck'
+> & {
   /**
    * Locked sections open in this editor now: the body (children) is in, or
    * the section has no body (`openLockedSections`).
@@ -38,6 +42,7 @@ const stores = new WeakMap<object, SectionStore>();
 
 function createStore(): SectionStore {
   let state: StoreState = {
+    showChecks: false,
     canCheck: false,
     checked: new Set(),
     toggleCheck: () => {},
@@ -136,6 +141,10 @@ const CHECK_SVG =
  * Add the reader's tick box to a heading's node view (only for a heading the
  * author made checkable). Returns the same view with the box's teardown and
  * event/mutation handling folded in.
+ *
+ * Shown when the reader's tick state is drawn (`showChecks`); a reader who
+ * may not tick (`!canCheck`: "View as") gets the box with that state but
+ * inert: disabled, no tooltip, a label that states the state.
  */
 export function withSectionCheckbox<T extends HeadingNodeView>(
   view: T,
@@ -150,7 +159,8 @@ export function withSectionCheckbox<T extends HeadingNodeView>(
   button.className = 'pg-section-check';
   button.contentEditable = 'false';
   button.setAttribute('role', 'checkbox');
-  button.setAttribute('aria-label', `Mark '${label}' done`);
+  // Its burst is tickBurst's (tick-on only), not the click burst every control gives.
+  button.setAttribute('data-no-burst', '');
   const box = document.createElement('span');
   box.className = 'pg-section-check-box';
   box.innerHTML = CHECK_SVG;
@@ -158,20 +168,45 @@ export function withSectionCheckbox<T extends HeadingNodeView>(
 
   const sync = () => {
     const state = store.get();
-    button.hidden = !state.canCheck;
+    button.hidden = !state.showChecks;
     const on = state.checked.has(block.id);
     button.setAttribute('aria-checked', on ? 'true' : 'false');
-    button.dataset.tooltip = on ? 'Mark not done' : 'Mark done';
+    if (state.canCheck) {
+      button.disabled = false;
+      button.setAttribute('aria-label', `Mark '${label}' done`);
+      button.dataset.tooltip = on ? 'Mark not done' : 'Mark done';
+    } else {
+      button.disabled = true;
+      button.setAttribute('aria-label', on ? `'${label}' done` : `'${label}' not done`);
+      delete button.dataset.tooltip;
+    }
   };
   sync();
   const unsubscribe = store.subscribe(sync);
+
+  // While a burst plays, the box's tooltip hides (it sits where the rays fly).
+  let bursts = 0;
+  const burst = () => {
+    const done = tickBurst(button);
+    if (!done) return;
+    bursts += 1;
+    button.classList.add('pg-section-check--burst');
+    void done.then(() => {
+      bursts -= 1;
+      if (bursts === 0) button.classList.remove('pg-section-check--burst');
+    });
+  };
 
   // As BlockNote's toggle button does: no selection change on press.
   button.addEventListener('mousedown', event => event.preventDefault());
   button.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
-    store.get().toggleCheck(block.id);
+    const state = store.get();
+    if (!state.canCheck) return;
+    const turningOn = !state.checked.has(block.id);
+    state.toggleCheck(block.id);
+    if (turningOn) burst();
   });
 
   view.dom.appendChild(button);
