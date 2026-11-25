@@ -65,8 +65,18 @@ function nodeShapes(schema: AnySchema) {
   return out;
 }
 
+/**
+ * Each mark with the marks it excludes: a run of marks that one schema
+ * accepts must be accepted by all, or a page loads in one and throws in another.
+ */
 function markNames(schema: AnySchema) {
-  return Object.keys(pmSchemaOf(schema).marks).sort();
+  const marks = pmSchemaOf(schema).marks;
+  return Object.keys(marks)
+    .sort()
+    .map(name => {
+      const others = Object.keys(marks).filter(other => marks[name].excludes(marks[other]));
+      return `${name} excludes ${others.sort().join(',')}`;
+    });
 }
 
 /** BlockNote's own view of each block: type, content kind, props with defaults. */
@@ -108,6 +118,27 @@ test.describe('the server page schema matches every app schema', () => {
       const spec = (appSchema.blockSpecs as Record<string, { config: unknown }>)[type];
       // Same object, not merely an equal one: the app builds from the shared config.
       expect(spec?.config, type).toBe(config);
+    }
+  });
+
+  // BlockNote 0.56+ keeps a block's keyboard settings (Enter continues a
+  // list, an empty column child stays in its column) on the spec it builds,
+  // resolved from `experimental_keyboard`, which a built spec no longer
+  // carries: a schema made from another schema's `blockSpecs` falls back to
+  // the defaults. Every schema here must keep BlockNote's.
+  test('every schema keeps BlockNote’s keyboard settings', () => {
+    type Keyboard = { splitKeepsType: boolean; emptyEnterResets: boolean; emptyChildEnter: string };
+    type Spec = { implementation: { keyboard: (block: unknown) => Keyboard } };
+    const block = { id: 'b', type: 'x', props: {}, content: [], children: [] };
+    const all: Array<[string, AnySchema]> = [['server schema', server], ...appSchemas];
+    for (const [name, schema] of all) {
+      const specs: Record<string, unknown> = schema.blockSpecs;
+      const keyboard = (type: string) => (specs[type] as Spec).implementation.keyboard(block);
+      for (const type of ['bulletListItem', 'numberedListItem', 'checkListItem']) {
+        expect(keyboard(type).splitKeepsType, `${name}: ${type}`).toBe(true);
+        expect(keyboard(type).emptyEnterResets, `${name}: ${type}`).toBe(true);
+      }
+      expect(keyboard('column').emptyChildEnter, `${name}: column`).toBe('stay');
     }
   });
 

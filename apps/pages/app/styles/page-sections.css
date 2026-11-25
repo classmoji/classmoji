@@ -12,6 +12,12 @@
 
 :root {
   --pg-primary: var(--color-primary, #1f883d);
+  /* The tick burst's rays (viewer/sections/tickBurst.ts): 2px lines need a
+     lighter green on a dark page. */
+  --pg-burst: var(--pg-primary);
+  /* The click burst every control gives (@classmoji/ui-components/click-burst)
+     is the tick burst's green; --pg-burst carries the dark twin. */
+  --burst-color: var(--pg-burst);
   --pg-skel: rgba(55, 53, 47, 0.2);
   --pg-skel-hi: rgba(55, 53, 47, 0.05);
   --pg-glass-a: rgba(255, 255, 255, 0.5);
@@ -35,6 +41,7 @@
 }
 
 .dark {
+  --pg-burst: #3fb950;
   --pg-skel: rgba(255, 255, 255, 0.17);
   --pg-skel-hi: rgba(255, 255, 255, 0.04);
   --pg-glass-a: rgba(38, 38, 38, 0.62);
@@ -181,6 +188,17 @@
   left: calc(var(--heading-pad-left, 0px) - 2px);
 }
 
+/* A toggle heading's chevron (in its frame, blocknote-overrides.css) goes
+   after the inline box, as it did when it sat inside the heading. */
+.pg-reader-sections[data-section-checks='inline']
+  .bn-toggle-frame:has(
+    > .bn-toggle-slot
+      > .bn-block-content[data-content-type='heading'][data-checkable='true']
+      > .pg-section-check:not([hidden])
+  ) {
+  --toggle-check-room: 32px;
+}
+
 /* Tooltip: BlockNote's tooltip colours, above the box. It starts at the box's
    left edge and runs right, so it never reaches past the box into the
    gutter's clipping edge. */
@@ -209,6 +227,50 @@
 .pg-section-check:hover::after,
 .pg-section-check:focus-visible::after {
   opacity: 1;
+}
+
+/* No tooltip while the tick burst plays: the rays fly where it sits. */
+.pg-section-check.pg-section-check--burst::after {
+  opacity: 0;
+  transition: none;
+}
+
+/* A student check list item: ticked in the reader's check colour, as the
+   heading box is. Other check list items keep BlockNote's box. */
+.bn-block-content[data-content-type='checkListItem'] > div > input.pg-personal-check {
+  accent-color: var(--pg-primary);
+}
+
+/* A student check list item that cannot be ticked here (signed out, not a
+   member, "View as"): no pointer. BlockNote's own rule sets one on every
+   item's box, hence the matching selector. */
+.bn-block-content[data-content-type='checkListItem'] > div > input.pg-personal-check:disabled {
+  cursor: default;
+}
+
+/* Shown but not tickable ("View as": the student's state, read-only): no
+   pointer, no hover border, no press, no tooltip. */
+.pg-section-check:disabled {
+  cursor: default;
+}
+
+.bn-block-content:hover > .pg-section-check:disabled .pg-section-check-box,
+.pg-section-check:disabled:hover .pg-section-check-box {
+  border-color: var(--pg-check-border);
+}
+
+.pg-section-check:disabled[aria-checked='true'] .pg-section-check-box,
+.bn-block-content:hover > .pg-section-check:disabled[aria-checked='true'] .pg-section-check-box {
+  border-color: var(--pg-primary);
+}
+
+.pg-section-check:disabled:active .pg-section-check-box {
+  transform: none;
+}
+
+.pg-section-check:disabled::after {
+  content: none;
+  display: none;
 }
 
 /* =====================================================================
@@ -305,8 +367,8 @@
   row-gap: 2px;
 }
 
-/* The heading (or a toggle heading's wrapper) takes the rest of the row and
-   keeps its alignment there. */
+/* The heading takes the rest of the row and keeps its alignment there (a
+   toggle heading's chevron is outside, in its frame). */
 .bn-editor
   .bn-block-content[data-content-type='heading']:has(> .pg-done-chip-slot:not(:empty))
   > :first-child {
@@ -328,24 +390,6 @@
   )
   > :first-child {
   text-align: right;
-}
-
-.bn-editor
-  .bn-block-content[data-content-type='heading'][data-text-alignment='center']:has(
-    > .pg-done-chip-slot:not(:empty)
-  )
-  > div
-  > .bn-toggle-wrapper {
-  justify-content: center;
-}
-
-.bn-editor
-  .bn-block-content[data-content-type='heading'][data-text-alignment='right']:has(
-    > .pg-done-chip-slot:not(:empty)
-  )
-  > div
-  > .bn-toggle-wrapper {
-  justify-content: flex-end;
 }
 
 /* The drag-handle menu's "Checkable section" switch. */
@@ -751,7 +795,7 @@
     box-shadow 120ms ease;
 }
 
-.pg-hold-btn:hover {
+.pg-hold-btn:not(:disabled):hover {
   box-shadow:
     var(--shadow-hover),
     inset 0 0 0 1px var(--color-border-medium);
@@ -776,6 +820,8 @@
 
 .pg-hold-btn:disabled {
   cursor: default;
+  /* Inert ("View as", or mid-unlock): a swipe that starts here scrolls. */
+  touch-action: auto;
 }
 
 .pg-hold-btn svg {

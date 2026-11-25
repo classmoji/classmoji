@@ -2,7 +2,8 @@ import { useCreateBlockNote } from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/mantine';
 import { syntaxHighlighter } from '@blocknote/code-block';
 import { MantineProvider } from '@mantine/core';
-import { normalizeCodeBlockContent } from '@classmoji/page-schema';
+import { drawableBlocks } from '~/utils/drawableBlocks.ts';
+import { MANTINE_8_THEME, mantine8CssVariables } from '~/utils/mantineTheme.ts';
 import { findBlock, lockedSectionIds } from '@classmoji/page-schema/sections';
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
 import { pageCommentsExtension } from '~/components/comments/commentsPlugin.ts';
@@ -115,10 +116,15 @@ const BlockNoteViewer = ({
   onMounted,
 }: BlockNoteViewerProps) => {
   const [isMounted, setIsMounted] = useState(false);
-  const initialContent =
-    Array.isArray(content) && content.length > 0
-      ? (normalizeCodeBlockContent(content) as PageBlockInsertions)
-      : ([{ type: 'paragraph', content: [] }] as PageBlockInsertions);
+  // Stored blocks as the viewer schema can build them (drawableBlocks), once
+  // per content: the editor reads them only when it is created.
+  const initialContent = useMemo(
+    () =>
+      Array.isArray(content) && content.length > 0
+        ? (drawableBlocks(content) as PageBlockInsertions)
+        : ([{ type: 'paragraph', content: [] }] as PageBlockInsertions),
+    [content]
+  );
 
   const downloads = useMemo(
     () =>
@@ -178,10 +184,10 @@ const BlockNoteViewer = ({
   // here on the first commit, before `isMounted` brings the view (and its
   // node views) in, and again on every change.
   const sectionStore = sectionStoreFor(editor);
-  const { canCheck, checked, toggleCheck } = readerSections;
+  const { showChecks, canCheck, checked, toggleCheck } = readerSections;
   useLayoutEffect(() => {
-    sectionStore.set({ canCheck, checked, toggleCheck });
-  }, [sectionStore, canCheck, checked, toggleCheck]);
+    sectionStore.set({ showChecks, canCheck, checked, toggleCheck });
+  }, [sectionStore, showChecks, canCheck, checked, toggleCheck]);
 
   // Which locked sections are open in this editor: the body is in, or the
   // section has none (`openLockedSections`). Published through the section
@@ -223,7 +229,7 @@ const BlockNoteViewer = ({
       if (!current || current.children.length > 0) continue;
       try {
         editor.updateBlock(id, {
-          children: normalizeCodeBlockContent(children) as PageBlockInsertions,
+          children: drawableBlocks(children) as PageBlockInsertions,
         } as never);
       } catch (error) {
         console.error('[BlockNoteViewer] could not insert a locked section body:', error);
@@ -235,9 +241,11 @@ const BlockNoteViewer = ({
     }
   }, [content, editor, isMounted, publishFilled, unlockStatus, settleOpen]);
 
-  const fade = useSectionFade(content, checked, readerSections.canCheck);
+  // Drawn wherever the reader's ticks are shown ("View as" included), not
+  // only where they can be changed.
+  const fade = useSectionFade(content, checked, showChecks);
   // Tick boxes in the gutter, or inline where the gutter has no room.
-  const gutterRef = useSectionCheckGutter(readerSections.canCheck);
+  const gutterRef = useSectionCheckGutter(showChecks);
   const fadeRef = fade.containerRef;
   const [container, setContainer] = useState<HTMLElement | null>(null);
   const containerRef = useCallback(
@@ -261,10 +269,12 @@ const BlockNoteViewer = ({
   return (
     <MantineProvider
       theme={{
+        ...MANTINE_8_THEME,
         fontFamily: 'Noto Sans, -apple-system, BlinkMacSystemFont, sans-serif',
         fontFamilyMonospace:
           'JetBrains Mono, SFMono-Regular, Consolas, Liberation Mono, Menlo, monospace',
       }}
+      cssVariablesResolver={mantine8CssVariables}
     >
       <div className="page-editor pg-reader-sections" ref={containerRef}>
         {comments ? <CommentsHost editor={editor} bridge={comments} container={container} /> : null}

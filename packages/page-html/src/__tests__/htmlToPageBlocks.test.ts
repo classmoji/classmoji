@@ -9,8 +9,9 @@
 import * as Y from 'yjs';
 import { describe, expect, it, vi } from 'vitest';
 
-import { getServerEditor, htmlToPageBlocks, type PageBlock } from '../html.ts';
-import { blocksToYDoc, yDocToBlocks } from '../server.ts';
+import { blocksToYDoc, validatePageBlocks, yDocToBlocks } from '@classmoji/page-schema/server';
+
+import { getServerEditor, htmlToPageBlocks, type PageBlock } from '../index.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -631,10 +632,10 @@ describe('htmlToPageBlocks: a document that opens with a heading', () => {
 describe('htmlToPageBlocks: one conversion at a time', () => {
   it('never overlaps, whoever calls: results in call order, globals restored', async () => {
     const editor = getServerEditor();
-    const original = editor._withJSDOM.bind(editor);
+    const original = editor._withDOM.bind(editor);
     let inJsdom = 0;
     let maxInJsdom = 0;
-    const spy = vi.spyOn(editor, '_withJSDOM').mockImplementation(async work => {
+    const spy = vi.spyOn(editor, '_withDOM').mockImplementation(async work => {
       inJsdom++;
       maxInJsdom = Math.max(maxInJsdom, inJsdom);
       try {
@@ -676,6 +677,24 @@ describe('htmlToPageBlocks: one conversion at a time', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('overlapping direct server-editor calls leave no DOM globals behind', async () => {
+    const editor = getServerEditor();
+    expect('window' in globalThis).toBe(false);
+    expect('document' in globalThis).toBe(false);
+    const para = (text: string) => [
+      { type: 'paragraph', content: [{ type: 'text', text, styles: {} }] },
+    ];
+    // Not queued: both start before either ends.
+    const [one, two] = await Promise.all([
+      editor.blocksToHTMLLossy(para('one') as never),
+      editor.blocksToHTMLLossy(para('two') as never),
+    ]);
+    expect(one).toContain('one');
+    expect(two).toContain('two');
+    expect('window' in globalThis).toBe(false);
+    expect('document' in globalThis).toBe(false);
   });
 
   it('a failed conversion does not fail the ones queued behind it', async () => {
@@ -763,6 +782,25 @@ describe('htmlToPageBlocks: code', () => {
       '<pre><code class="language-js">go(<a href="https://example.com">here</a>)</code></pre>'
     );
     expect(code.content).toEqual([{ type: 'text', text: 'go(here)', styles: {} }]);
+  });
+
+  it('inline code keeps no formatting beside it and never sits inside a link', async () => {
+    const blocks = await htmlToPageBlocks(
+      '<p><b><code>useFetcher</code></b> and <em><code>x</code></em> and ' +
+        '<a href="https://react.dev/reference/react/StrictMode"><code>&lt;StrictMode&gt;</code></a></p>'
+    );
+    expect(blocks[0].content).toEqual([
+      { type: 'text', text: 'useFetcher', styles: { code: true } },
+      { type: 'text', text: ' and ', styles: {} },
+      { type: 'text', text: 'x', styles: { code: true } },
+      { type: 'text', text: ' and ', styles: {} },
+      {
+        type: 'link',
+        href: 'https://react.dev/reference/react/StrictMode',
+        content: [{ type: 'text', text: '<StrictMode>', styles: {} }],
+      },
+    ]);
+    expect(validatePageBlocks(blocks)).toEqual([]);
   });
 });
 
