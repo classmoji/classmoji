@@ -943,6 +943,15 @@ const PageRoute = () => {
       coverHostOrigin
     );
   }, [coverHostOrigin, classroom.slug, page.id, hostedCoverUrl, hostedCoverPosition]);
+  // Marks a document with a cover behind it, so its list markers, step circles and lines can
+  // take the dark translucent ink that reads over the photo (tailwind.css, `data-has-cover`).
+  useEffect(() => {
+    if (!coverHostOrigin || !hostedCoverUrl) return;
+    document.documentElement.dataset.hasCover = 'true';
+    return () => {
+      delete document.documentElement.dataset.hasCover;
+    };
+  }, [coverHostOrigin, hostedCoverUrl]);
   useEffect(() => {
     if (!coverHostOrigin || typeof window === 'undefined' || window.parent === window) return;
     return () => {
