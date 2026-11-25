@@ -215,7 +215,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       <div
         className={
           cover
-            ? 'cm-cover-glass relative z-10 mb-3 w-full rounded-2xl bg-white/50 px-4 pt-1 pb-px ring-1 ring-black/15 backdrop-blur-md backdrop-saturate-150 dark:bg-neutral-900/50 dark:ring-black/40'
+            ? 'cm-cover-glass relative z-10 mb-3 w-full rounded-2xl bg-white/64 px-4 pt-1 pb-px ring-1 ring-black/15 backdrop-blur-md backdrop-saturate-150 dark:bg-neutral-900/64 dark:ring-black/40'
             : 'relative z-10'
         }
       >
@@ -271,6 +271,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               value={status}
               size="small"
               aria-label="Page status"
+              classNames={{ popup: { root: 'cm-cover-popup' } }}
               style={{ width: 110 }}
               onChange={value => update('status', value)}
               options={[
@@ -327,7 +328,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       <div
         className={`relative z-10 flex-1 min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 dark:bg-neutral-900 ${
           // Over a cover the edge is a dark translucent line, like the header's.
-          cover ? 'ring-black/15 dark:ring-black/40' : 'ring-stone-200 dark:ring-neutral-800'
+          cover
+            ? 'cm-cover-window ring-black/15 dark:ring-black/40'
+            : 'ring-stone-200 dark:ring-neutral-800'
         }`}
       >
         {!loaded && (
@@ -353,7 +356,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
             // Ends a little above the card's bottom edge, so scrolled text is never cut
             // off exactly at the border. (The editor's scrollbar track is inset in
             // the pages app: tailwind.css, `data-embedded`.)
-            className="absolute inset-x-0 top-0 h-[calc(100%-0.75rem)] w-full border-0 bg-white dark:bg-neutral-900"
+            className="absolute inset-x-0 top-0 h-[calc(100%-0.75rem)] w-full border-0 bg-transparent"
           />
         ) : null}
       </div>

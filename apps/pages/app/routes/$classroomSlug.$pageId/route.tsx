@@ -1457,7 +1457,7 @@ const PageRoute = () => {
               />
             ) : (
               <h1
-                className={`text-5xl font-bold text-gray-900 dark:text-white mb-6 ${titleEditable ? 'cursor-text hover:bg-gray-50 dark:hover:bg-gray-800 rounded px-2 py-1 -mx-2 -my-1' : ''}`}
+                className={`text-5xl font-bold text-gray-900 dark:text-white mb-6 ${titleEditable ? 'page-title-editable cursor-text hover:bg-gray-50 dark:hover:bg-gray-800 rounded px-2 py-1 -mx-2 -my-1' : ''}`}
                 onClick={() => titleEditable && setIsEditingTitle(true)}
               >
                 {pageTitle || 'Untitled'}

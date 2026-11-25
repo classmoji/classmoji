@@ -220,7 +220,7 @@ const HeaderImage = ({
     if (!editMode) return null;
     return (
       <div
-        className="flex w-full items-center justify-center gap-1 py-1.5 text-sm text-gray-500 dark:text-gray-400"
+        className="hosted-cover-row flex w-full items-center justify-center gap-1 py-1.5 text-sm"
         data-no-burst=""
       >
         {fileInput}

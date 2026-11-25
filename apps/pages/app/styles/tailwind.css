@@ -220,6 +220,14 @@ html.dark body {
 
 /* The cover controls in the webapp's editor window, where the host draws the
    image: quiet text buttons in a row above the page. */
+/* Same ink as the metadata labels in the host's header (its dark translucent
+   gray over the cover; the dark theme's light gray). */
+.hosted-cover-row {
+  color: rgba(10, 10, 10, 0.7);
+}
+.dark .hosted-cover-row {
+  color: #9398a6;
+}
 .hosted-cover-btn {
   padding: 0.25rem 0.75rem;
   border-radius: 0.375rem;
@@ -230,4 +238,27 @@ html.dark body {
 }
 .dark .hosted-cover-btn:hover {
   background: rgba(255, 255, 255, 0.08);
+}
+
+/* The webapp's editor window draws the cover, and a glass-to-solid card over
+   it (`coverHost`): the framed document paints no background of its own, so the
+   card's shows through. */
+html[data-cover-host],
+html[data-cover-host] body,
+html[data-cover-host].dark body {
+  background: transparent !important;
+}
+/* The title's hover highlight is a soft dark wash, not an opaque gray box, so it
+   blends into the glass (its default `hover:bg-gray-50` is solid). */
+html[data-cover-host] .page-title-editable:hover {
+  background-color: rgba(10, 10, 10, 0.05) !important;
+}
+html[data-cover-host].dark .page-title-editable:hover {
+  background-color: rgba(255, 255, 255, 0.07) !important;
+}
+/* ...including the editor's own text column, or its white block shows as a hard
+   edge on the glass. */
+html[data-cover-host] .bn-editor,
+html[data-cover-host] .bn-container {
+  background: transparent !important;
 }

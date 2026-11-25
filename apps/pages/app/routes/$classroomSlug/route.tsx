@@ -553,6 +553,17 @@ const ClassroomLayout = () => {
     };
   }, [isEmbedded, framed]);
 
+  const coverHost = new URLSearchParams(location.search).get('coverHost') === 'true';
+  // The host draws the cover (`coverHost`): this document is transparent, so the
+  // host's glass-to-solid card shows through (tailwind.css).
+  useEffect(() => {
+    if (typeof document === 'undefined' || !coverHost) return;
+    document.documentElement.dataset.coverHost = 'true';
+    return () => {
+      delete document.documentElement.dataset.coverHost;
+    };
+  }, [coverHost]);
+
   // Tell the host which page is on screen — on mount and after every in-frame
   // navigation — so its header title and ↗ target track the reader. Reads the
   // sticky origin from the ref so a bare pass (loader origin momentarily null)
@@ -614,8 +625,6 @@ const ClassroomLayout = () => {
     document.addEventListener('click', handleClick);
     return () => document.removeEventListener('click', handleClick);
   }, [isEmbedded, framed, classroom.slug, navigate]);
-
-  const coverHost = new URLSearchParams(location.search).get('coverHost') === 'true';
 
   // If embedded (or merely framed — a bare in-frame landing), render without
   // sidebar so the editor chrome never pops into the host's drawer.
