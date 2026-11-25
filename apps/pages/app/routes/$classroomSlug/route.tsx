@@ -543,6 +543,16 @@ const ClassroomLayout = () => {
     window.history.replaceState(null, '', `${url.pathname}${url.search}`);
   }, [location.key]);
 
+  // Marks a framed document, so its scrollbar can match the webapp's (the CSS is
+  // `:root[data-embedded]` in tailwind.css). The standalone app keeps its own.
+  useEffect(() => {
+    if (typeof document === 'undefined' || (!isEmbedded && !framed)) return;
+    document.documentElement.dataset.embedded = 'true';
+    return () => {
+      delete document.documentElement.dataset.embedded;
+    };
+  }, [isEmbedded, framed]);
+
   // Tell the host which page is on screen — on mount and after every in-frame
   // navigation — so its header title and ↗ target track the reader. Reads the
   // sticky origin from the ref so a bare pass (loader origin momentarily null)

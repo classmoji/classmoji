@@ -621,7 +621,16 @@ const CommonLayout = ({
               : 'bg-panel rounded-2xl ring-1 ring-line'
           }`}
         >
-          <div className="px-4 pt-14 pb-4 sm:px-6 lg:px-8 lg:pt-6 lg:pb-6 min-h-full">
+          <div
+            className={`px-4 pt-14 pb-4 sm:px-6 lg:px-8 lg:pt-6 lg:pb-6 min-h-full ${
+              // A page's editor window fills the space under its header, so the
+              // card ends at the bottom of the screen and the page itself never
+              // scrolls a second time.
+              /^\/(admin|teacher)\/[^/]+\/pages\/(?!new$)[^/]+$/.test(pathname)
+                ? 'flex flex-col'
+                : ''
+            }`}
+          >
             {classroom?.status === 'LOCKED' && role !== 'OWNER' && <LockedBanner />}
             <FeedbackLaunchBanner />
             {/* Pinned above the page content on every teaching route, because

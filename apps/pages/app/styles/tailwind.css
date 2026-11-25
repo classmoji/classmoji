@@ -185,3 +185,33 @@ html.dark body {
 
 @import './blocknote-overrides.css';
 @import './page-viewer.css';
+
+/* A page framed by the webapp (its editor window, the docked reader) scrolls
+   with the webapp's own scrollbar: 10px, transparent track, a pale thumb.
+   `data-embedded` is set by the classroom route on a framed document. */
+:root[data-embedded] ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+:root[data-embedded] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+:root[data-embedded] ::-webkit-scrollbar-thumb {
+  background: rgba(10, 10, 10, 0.08);
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+:root[data-embedded] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(10, 10, 10, 0.16);
+  background-clip: padding-box;
+}
+/* The thumb above is near-invisible on a dark card; lift it there. */
+:root[data-embedded].dark ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  background-clip: padding-box;
+}
+:root[data-embedded].dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+  background-clip: padding-box;
+}

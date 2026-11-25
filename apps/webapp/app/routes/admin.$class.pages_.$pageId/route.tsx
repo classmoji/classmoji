@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
-import { Select, Switch } from 'antd';
+import { Select, Switch, Tag } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/helpers';
@@ -84,6 +84,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   };
 };
 
+const STATUS_TAG = {
+  draft: { color: 'orange', label: 'Draft' },
+  private: { color: 'blue', label: 'Private' },
+  public: { color: 'green', label: 'Public' },
+} as const;
+
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   const { page, pagesUrl } = loaderData;
   const classSlug = params.class!;
@@ -151,7 +157,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
     : null;
 
   return (
-    <div className="min-h-full relative">
+    <div className="flex-1 min-h-0 flex flex-col relative">
       {/* Breadcrumb, as on a repository's detail page */}
       <nav
         aria-label="Breadcrumb"
@@ -170,40 +176,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         </Link>
         <span className="text-ink-3">/</span>
         <span className="font-semibold text-ink-1 truncate max-w-[28rem]">{current.title}</span>
-        <Select
-          value={status}
-          size="small"
-          aria-label="Page status"
-          className="ml-1"
-          style={{ width: 110 }}
-          onChange={value => update('status', value)}
-          options={[
-            {
-              value: 'draft',
-              label: (
-                <span className="flex items-center gap-1">
-                  <IconEyeOff size={14} /> Draft
-                </span>
-              ),
-            },
-            {
-              value: 'private',
-              label: (
-                <span className="flex items-center gap-1">
-                  <IconLock size={14} /> Private
-                </span>
-              ),
-            },
-            {
-              value: 'public',
-              label: (
-                <span className="flex items-center gap-1">
-                  <IconWorld size={14} /> Public
-                </span>
-              ),
-            },
-          ]}
-        />
+        <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
+          {STATUS_TAG[status].label}
+        </Tag>
       </nav>
 
       {/* Meta line, as on a repository's detail page */}
@@ -218,6 +193,42 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
           <span className="text-ink-1 font-medium">
             {dayjs(page.updatedAt).format('MMM D, YYYY, h:mm A')}
           </span>
+        </span>
+        <span className="inline-flex items-center gap-2">
+          Status
+          <Select
+            value={status}
+            size="small"
+            aria-label="Page status"
+            style={{ width: 110 }}
+            onChange={value => update('status', value)}
+            options={[
+              {
+                value: 'draft',
+                label: (
+                  <span className="flex items-center gap-1">
+                    <IconEyeOff size={14} /> Draft
+                  </span>
+                ),
+              },
+              {
+                value: 'private',
+                label: (
+                  <span className="flex items-center gap-1">
+                    <IconLock size={14} /> Private
+                  </span>
+                ),
+              },
+              {
+                value: 'public',
+                label: (
+                  <span className="flex items-center gap-1">
+                    <IconWorld size={14} /> Public
+                  </span>
+                ),
+              },
+            ]}
+          />
         </span>
         <span className="inline-flex items-center gap-2">
           Student menu
@@ -241,7 +252,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         </div>
       )}
 
-      <div className="relative h-[calc(100vh-9.5rem)] min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+      <div className="relative flex-1 min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
         {!loaded && (
           <div
             className="absolute inset-0 z-10 animate-pulse space-y-3 bg-white p-6 dark:bg-neutral-900"
@@ -262,7 +273,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
             // Cross-origin frames need this for the code blocks' Copy buttons.
             allow="clipboard-write"
             onLoad={() => setLoaded(true)}
-            className="h-full w-full border-0 bg-white dark:bg-neutral-900"
+            // Inset top and bottom, so the editor's scrollbar stops short of the card's rounded
+            // corners (the frame's own document scrolls; its bar spans the frame).
+            className="absolute inset-x-0 top-3 h-[calc(100%-1.5rem)] w-full border-0 bg-white dark:bg-neutral-900"
           />
         ) : null}
       </div>
