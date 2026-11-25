@@ -145,7 +145,7 @@ export default function PageOutline() {
     <nav
       aria-label="Page outline"
       data-no-burst=""
-      className="fixed right-5 top-1/2 z-30 hidden -translate-y-1/2 min-[900px]:block print:hidden"
+      className="page-outline fixed right-5 top-1/2 z-30 hidden -translate-y-1/2 min-[900px]:block print:hidden"
       onMouseEnter={openMenu}
       onMouseLeave={closeMenu}
       onFocus={openMenu}
@@ -169,11 +169,8 @@ export default function PageOutline() {
               className={`block h-[3px] rounded-full transition-colors ${
                 item.level === 1 ? 'w-5' : item.level === 2 ? 'w-3.5' : 'w-2.5'
               } ${
-                // The gray of the scrollbar thumb (tailwind.css, `data-embedded`); the current
-                // heading's bar is a darker step of the same ink.
-                isActive
-                  ? 'bg-[rgba(10,10,10,0.22)] dark:bg-[rgba(255,255,255,0.38)]'
-                  : 'bg-[rgba(10,10,10,0.08)] dark:bg-[rgba(255,255,255,0.14)]'
+                // The scrollbar thumb's gray; the current heading's bar is --line-strong.
+                isActive ? 'bg-[var(--po-bar-active)]' : 'bg-[var(--po-bar)]'
               }`}
             />
           );
@@ -185,7 +182,7 @@ export default function PageOutline() {
       <div
         role="menu"
         aria-label="Headings on this page"
-        className={`absolute right-0 top-1/2 max-h-[calc(100vh-6rem)] w-64 -translate-y-1/2 overflow-y-auto rounded-xl bg-white p-2.5 shadow-lg ring-1 ring-black/10 transition-[opacity,transform,translate,visibility] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] dark:bg-neutral-800 dark:ring-white/10 ${
+        className={`absolute right-0 top-1/2 max-h-[calc(100vh-6rem)] w-64 -translate-y-1/2 overflow-y-auto rounded-xl bg-[var(--po-panel)] p-2.5 shadow-lg ring-1 ring-[var(--po-line)] transition-[opacity,transform,translate,visibility] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] ${
           open
             ? 'visible translate-x-0 opacity-100'
             : 'pointer-events-none invisible translate-x-4 opacity-0'
@@ -197,12 +194,10 @@ export default function PageOutline() {
             type="button"
             role="menuitem"
             onClick={() => jumpTo(index)}
-            className={`block w-full truncate rounded-md py-2 pr-3 text-left text-sm transition-colors hover:bg-gray-100 dark:hover:bg-neutral-700 ${
+            className={`block w-full truncate rounded-md py-2 pr-3 text-left text-sm transition-colors hover:bg-[var(--po-hover)] ${
               item.level === 1 ? 'pl-3' : item.level === 2 ? 'pl-7' : 'pl-11'
             } ${
-              index === active
-                ? '!font-semibold text-gray-900 dark:text-white'
-                : 'text-gray-600 dark:text-gray-300'
+              index === active ? '!font-semibold text-[var(--po-ink-0)]' : 'text-[var(--po-ink-2)]'
             }`}
           >
             {item.text}

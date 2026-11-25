@@ -267,3 +267,25 @@ html[data-cover-host] .bn-editor,
 html[data-cover-host] .bn-container {
   background: transparent !important;
 }
+
+/* The page outline's grays are the Classmoji UI's own (`packages/ui-components/styles/
+   tokens.css`: --panel, --line, --ink-0, --ink-2, --nav-hover, --line-strong), copied
+   here because this app does not load those tokens. */
+.page-outline {
+  --po-panel: #ffffff;
+  --po-line: #dfe4ee;
+  --po-ink-0: #14151a;
+  --po-ink-2: #5b5f69;
+  --po-hover: #eef1f8;
+  --po-bar: rgba(10, 10, 10, 0.08); /* the scrollbar thumb */
+  --po-bar-active: #a7afbf; /* --line-strong */
+}
+.dark .page-outline {
+  --po-panel: #171a25;
+  --po-line: #262a38;
+  --po-ink-0: #f1f2f6;
+  --po-ink-2: #a4a9b8;
+  --po-hover: #1f2333;
+  --po-bar: rgba(255, 255, 255, 0.14);
+  --po-bar-active: #474c62;
+}
