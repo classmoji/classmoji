@@ -1,15 +1,29 @@
 /* BlockNote theme customizations for Classmoji pages */
 
-/* Override default BlockNote font size. Weight 400, the way GitHub's markdown
-   reads; emphasis is 600 (see `strong` below). */
+/* Override default BlockNote font size. Body weight 400 and a 1.6 line height
+   (Zensical's reading rhythm), with a touch of negative tracking; emphasis is
+   700 (see `strong` below). The line height is on `.bn-block-outer`, the
+   element BlockNote itself sets it on, so every block inherits it. */
 .bn-editor {
   font-size: 16px;
   font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.bn-editor .bn-block-outer {
+  line-height: 1.6;
 }
 
 .bn-editor strong,
 .bn-inline-content strong {
-  font-weight: 600;
+  font-weight: 700;
+}
+
+/* Monospace keeps its natural spacing. */
+.bn-block-content[data-content-type="codeBlock"],
+.bn-block-content[data-content-type="terminal"],
+.bn-block-content code {
+  letter-spacing: normal;
 }
 
 /* Side menu spacing - increase gap from content */
@@ -50,22 +64,27 @@
   left: -6px;
 }
 
-/* Link styling, GitHub's way: blue, plain until hovered, then underlined. */
+/* Link styling - make links blue and distinguishable */
 .bn-editor a,
 .bn-editor [data-content-type="link"] {
-  color: #0969da !important;
-  text-decoration: none;
+  color: #2563eb !important;
+  text-decoration: underline;
   cursor: pointer;
 }
 
 .bn-editor a:hover,
 .bn-editor [data-content-type="link"]:hover {
-  text-decoration: underline;
+  color: #1d4ed8 !important;
 }
 
 .dark .bn-editor a,
 .dark .bn-editor [data-content-type="link"] {
-  color: #4493f8 !important;
+  color: #60a5fa !important;
+}
+
+.dark .bn-editor a:hover,
+.dark .bn-editor [data-content-type="link"]:hover {
+  color: #93c5fd !important;
 }
 
 /* Inline code styling - Notion-style (inline only, not code blocks).
@@ -95,8 +114,7 @@
 }
 
 /* Heading scale — ONE definition, every surface.
-   H1 30px, H2 24px, H3 20px, H4 16px, H5 14px, H6 13.6px (GitHub's
-   steps).
+   H1 30px, H2 24px, H3 20px, H4 16px, H5 and H6 13px.
 
    These sizes used to exist only under `.page-editor`, the class the editor
    and the in-app viewer wrap content in. A server-rendered class-site
@@ -144,11 +162,11 @@
 }
 
 .bn-block-content[data-content-type="heading"][data-level="5"] {
-  --level: 14px;
+  --level: 13px;
 }
 
 .bn-block-content[data-content-type="heading"][data-level="6"] {
-  --level: 13.6px;
+  --level: 13px;
 }
 
 /* While a block changes type or level, BlockNote keeps the OLD size for one
@@ -177,64 +195,58 @@
 }
 
 .bn-block-outer[data-prev-level="5"] {
-  --prev-level: 14px;
+  --prev-level: 13px;
 }
 
 .bn-block-outer[data-prev-level="6"] {
-  --prev-level: 13.6px;
+  --prev-level: 13px;
 }
 
-/* Stated rather than left to BlockNote's own heading rule, which is gated on
+/* Heading type, after Zensical: bold 700 (BlockNote's own weight, so nothing
+   to restate), line height tighter on the big levels and relaxing down the
+   scale, and tighter tracking on H1 and H2. `--heading-lh` is stated once per
+   level and read by the line height here and by the tick box and badge in
+   page-sections.css, which sit on the heading's first line.
+
+   Stated rather than left to BlockNote's own heading rule, which is gated on
    `.bn-block-outer:not([data-prev-type])` and so drops out for the frame a
-   block is changing type. BlockNote's default is the 1.5 every other block
-   inherits from `.bn-block-outer`.
+   block is changing type.
 
-   Body text is not restated anywhere: its 16px is `.bn-editor` (top of this
-   file) and its line height is BlockNote's own 1.5, on every surface. */
+   Body text is not restated here: its 16px is `.bn-editor` (top of this
+   file) and its line height is `.bn-block-outer`'s 1.6. */
 .bn-block-content[data-content-type="heading"] {
-  line-height: 1.25;
+  --heading-lh: 1.6;
+  font-weight: 700;
+  line-height: var(--heading-lh);
+  letter-spacing: -0.01em;
 }
 
-/* BlockNote's own heading rule sets `font-weight: 700` at (0,5,0), so this one
-   repeats its selector, doubling `.bn-block-outer` to win on specificity, not
-   on stylesheet order (this file ships twice, and BlockNote's CSS may load
-   after it). No `!important`. */
-.bn-block-outer.bn-block-outer:not([data-prev-type])
-  > .bn-block
-  > .bn-block-content[data-content-type="heading"] {
-  font-weight: 600;
+.bn-block-content[data-content-type="heading"]:is(:not([data-level]), [data-level="1"]) {
+  --heading-lh: 1.3;
+  letter-spacing: -0.025em;
 }
 
-/* GitHub's hairline under H1 and H2. Plain headings only: a colored heading
-   already has its bar. `em` is the heading's own size, as in GitHub's
-   `padding-bottom: .3em`. */
-.bn-block-content[data-content-type="heading"]:is(
-    :not([data-level]),
-    [data-level="1"],
-    [data-level="2"]
-  ):is(:not([data-background-color]), [data-background-color="default"]) {
-  padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--color-border-medium, rgba(0, 0, 0, 0.12));
+.bn-block-content[data-content-type="heading"][data-level="2"] {
+  --heading-lh: 1.4;
+  letter-spacing: -0.025em;
 }
 
-/* The fallbacks cover a surface that does not load the app's color variables
-   (the class site); the app's own values are already dark-aware. */
-.dark
-  .bn-block-content[data-content-type="heading"]:is(
-    :not([data-level]),
-    [data-level="1"],
-    [data-level="2"]
-  ):is(:not([data-background-color]), [data-background-color="default"]) {
-  border-bottom-color: var(--color-border-medium, rgba(255, 255, 255, 0.12));
+.bn-block-content[data-content-type="heading"][data-level="3"] {
+  --heading-lh: 1.5;
 }
 
-/* H6 reads quieter, as on GitHub. */
-.bn-block-content[data-content-type="heading"][data-level="6"] {
+/* H5 and H6 read as quiet labels: 13px, muted, and H5 in capitals. */
+.bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]) {
   color: var(--color-text-subtle, rgba(55, 53, 47, 0.65));
 }
 
-.dark .bn-block-content[data-content-type="heading"][data-level="6"] {
-  color: var(--color-text-subtle, rgba(255, 255, 255, 0.5));
+.dark .bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]) {
+  color: var(--color-text-subtle, rgba(255, 255, 255, 0.55));
+}
+
+.bn-block-content[data-content-type="heading"][data-level="5"] {
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
 
 /* Paragraph and list rhythm: GitHub's 16px between paragraphs and 4px between
@@ -268,11 +280,71 @@
   padding-top: 6px;
 }
 
-/* GitHub indents a list 2em (32px) and a nested list another 2em. BlockNote's
-   marker is 24px wide and its nested group 24px in. */
+/* A list is indented 32px and a nested list another 32px. BlockNote's marker
+   is 24px wide and its nested group 24px in. */
 .bn-block-content[data-content-type="bulletListItem"]::before,
 .bn-block-content[data-content-type="numberedListItem"]::before {
   min-width: 32px;
+}
+
+/* List markers, after Stripe's docs: a small pale dot for bullets (the same dot
+   at every nesting depth) and a pale 20px circle holding the number, no
+   period, for numbered items. Both sit on one centre line, 10px in, and the
+   text starts 32px in.
+
+   BlockNote sets the marker's `content` from several selectors, up to (0,7,1)
+   for nested bullets, so ours is `!important` rather than a chase. The number
+   is BlockNote's own `--index`/`--prev-index` (`attr(data-index)`), so a
+   renumbered list and the frame while a block changes type still read right.
+   Position: the line is 25.6px (16px × 1.6); the dot is centred on it, the
+   circle is 20px with 2.8px above. */
+.bn-block-content[data-content-type="bulletListItem"]::before {
+  content: "" !important;
+  flex: none;
+  align-self: flex-start;
+  height: 25.6px;
+  background: radial-gradient(circle at 10px 12.8px, #c1c9d2 0 3px, transparent 3.5px);
+}
+
+.dark .bn-block-content[data-content-type="bulletListItem"]::before {
+  background: radial-gradient(
+    circle at 10px 12.8px,
+    rgba(255, 255, 255, 0.3) 0 3px,
+    transparent 3.5px
+  );
+}
+
+.bn-block-content[data-content-type="numberedListItem"]::before {
+  content: var(--index) !important;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  flex: none;
+  min-width: 20px;
+  width: 20px;
+  height: 20px;
+  margin: 2.8px 12px 0 0;
+  padding: 0;
+  border-radius: 50%;
+  background-color: #e3e8ee;
+  color: #697386;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.bn-block-outer[data-prev-type="numberedListItem"]:not([data-prev-index="none"])
+  > .bn-block
+  > .bn-block-content[data-content-type="numberedListItem"]::before {
+  content: var(--prev-index) !important;
+}
+
+.dark .bn-block-content[data-content-type="numberedListItem"]::before {
+  background-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .bn-block-content:is(
@@ -302,12 +374,11 @@
      (getDraggableBlockFromElement), and the section fade and tick box hover
      go by the block too. A margin outside it hid the drag handle and dimmed a
      ticked section while the pointer crossed the gap.
-   - The 6px under the bar is a margin on the heading's content. `.bn-block`
-     is a flex column, so it sits between the bar and the heading's own
-     children (a toggle's body) and does not collapse. In px, because an `em`
-     there is the heading's own `--level`.
-   - The `em` above is on `.bn-block`, the 16px body size, so the gap does not
-     grow with the heading.
+   - The space under the heading (4 to 10px by level) is a margin on the
+     heading's content. `.bn-block` is a flex column, so it sits between the
+     heading and its own children (a toggle's body) and does not collapse. In
+     px, because an `em` there is the heading's own `--level`.
+   - The gap above is in px too, so it does not grow with the heading.
    - `:not(:first-child)`: no gap on the first block of the page, a column or a
      nested group.
    - A heading right after a heading with no children of its own keeps only the
@@ -315,43 +386,81 @@
 .bn-block-content[data-content-type="heading"] {
   --heading-pad-top: 0px;
   padding-top: var(--heading-pad-top);
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
+/* The space under a heading, by level (Zensical's, less the 8px a paragraph
+   adds above its own text). */
+.bn-block-content[data-content-type="heading"]:is(:not([data-level]), [data-level="1"]) {
+  margin-bottom: 10px;
+}
+
+.bn-block-content[data-content-type="heading"]:is([data-level="4"], [data-level="5"], [data-level="6"]) {
+  margin-bottom: 4px;
+}
+
+/* The gap above a heading, by level: `--heading-gap` is the space from the
+   text above to the heading. The block above has already put 8px of padding
+   under a paragraph (2px under a list item), and padding does not collapse
+   the way Zensical's margins do, so the heading pads by the gap less that
+   amount: the total is the same whatever comes before it. H1 56px, H2 and H3
+   22px, H4 16px, H5 and H6 18px. */
 .bn-block-outer:not(:first-child)
   > .bn-block:has(> .bn-block-content[data-content-type="heading"]:not([data-level])),
 .bn-block-outer:not(:first-child)
   > .bn-block:has(> .bn-block-content[data-content-type="heading"][data-level="1"]) {
-  padding-top: 2em;
-}
-
-.bn-block-outer:not(:first-child)
-  > .bn-block:has(> .bn-block-content[data-content-type="heading"][data-level="2"]) {
-  padding-top: 1.75em;
-}
-
-.bn-block-outer:not(:first-child)
-  > .bn-block:has(> .bn-block-content[data-content-type="heading"][data-level="3"]) {
-  padding-top: 1.25em;
+  --heading-gap: 56px;
+  padding-top: calc(var(--heading-gap) - 8px);
 }
 
 .bn-block-outer:not(:first-child)
   > .bn-block:has(
-    > .bn-block-content[data-content-type="heading"]:is(
-        [data-level="4"],
-        [data-level="5"],
-        [data-level="6"]
-      )
+    > .bn-block-content[data-content-type="heading"]:is([data-level="2"], [data-level="3"])
   ) {
-  padding-top: 1em;
+  --heading-gap: 22px;
+  padding-top: calc(var(--heading-gap) - 8px);
 }
 
+.bn-block-outer:not(:first-child)
+  > .bn-block:has(> .bn-block-content[data-content-type="heading"][data-level="4"]) {
+  --heading-gap: 16px;
+  padding-top: calc(var(--heading-gap) - 8px);
+}
+
+.bn-block-outer:not(:first-child)
+  > .bn-block:has(
+    > .bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"])
+  ) {
+  --heading-gap: 18px;
+  padding-top: calc(var(--heading-gap) - 8px);
+}
+
+/* After a list item, which pads 2px under its text. */
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type$="ListItem"])
+  + .bn-block-outer
+  > .bn-block:has(> .bn-block-content[data-content-type="heading"]) {
+  padding-top: calc(var(--heading-gap) - 2px);
+}
+
+/* After a code or terminal card, which pads nothing under itself: the full gap. */
+.bn-block-outer:has(
+    > .bn-block
+      > .bn-block-content:is([data-content-type="codeBlock"], [data-content-type="terminal"]),
+    > .bn-block > .react-renderer > .bn-block-content[data-content-type="terminal"]
+  )
+  + .bn-block-outer
+  > .bn-block:has(> .bn-block-content[data-content-type="heading"]) {
+  padding-top: var(--heading-gap);
+}
+
+/* A heading right after a heading with no children of its own: a small step,
+   so an H2 and the H3 under it read as one unit. */
 .bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="heading"]):not(
     :has(> .bn-block > .bn-block-group)
   )
   + .bn-block-outer
   > .bn-block:has(> .bn-block-content[data-content-type="heading"]) {
-  padding-top: 0;
+  padding-top: 8px;
 }
 
 /* Room around code and terminal blocks. BlockNote gives them none, so the
@@ -661,18 +770,18 @@
   /* Clips the bar to the rounded corners. Long lines scroll inside the <pre>. */
   overflow: hidden;
 
-  /* GitHub's code block: a light card in light mode (the dark card below in
-     dark mode). Everything on the card reads these, so the two themes differ
-     in one place. */
-  --code-bg: #f6f8fa;
-  --code-fg: #1f2328;
-  --code-border: #d1d9e0;
-  --code-bar: #eef1f4;
-  --code-bar-border: #d1d9e0;
-  --code-bar-hover: #e4e8ed;
-  --code-label: #59636e;
-  --code-label-hover: #1f2328;
-  --code-fade: 246 248 250;
+  /* Zensical's code block: a flat pale card in light mode (the dark card below
+     in dark mode). Everything on the card reads these, so the two themes
+     differ in one place. */
+  --code-bg: #f5f5f5;
+  --code-fg: #36464e;
+  --code-border: transparent;
+  --code-bar: #ececec;
+  --code-bar-border: #e2e2e2;
+  --code-bar-hover: #e2e2e2;
+  --code-label: #6b7479;
+  --code-label-hover: #36464e;
+  --code-fade: 245 245 245;
   background-color: var(--code-bg);
   color: var(--code-fg);
   border: 1px solid var(--code-border);
@@ -1055,19 +1164,20 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.75rem 1rem;
-  background-color: rgba(0, 0, 0, 0.03);
-  border-radius: 10px;
+  /* A pale blue tint, no side rule, as in Zensical's callouts (its "note"). */
+  background-color: rgba(68, 138, 255, 0.1);
+  border-radius: 6px;
 }
 
 .dark .callout-block {
-  background-color: rgba(255, 255, 255, 0.05);
+  background-color: rgba(68, 138, 255, 0.14);
 }
 
-/* One body line tall (16px × BlockNote's 1.5), pinned to the top: the emoji
+/* One body line tall (16px × the 1.6 line height), pinned to the top: the emoji
    sits centred on the first line of text however many lines follow. Its
    glyph is larger than the line and overflows the box evenly. */
 .callout-block .callout-emoji {
-  height: 24px;
+  height: 25.6px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1088,48 +1198,71 @@
   margin: 1.5rem 0;
 }
 
-/* The same hairline as under an H1 or H2 (same colour and fallbacks). */
+/* A 1px hairline, as in Zensical. */
 .divider-block hr {
   border: 0;
-  border-top: 1px solid var(--color-border-medium, rgba(0, 0, 0, 0.12));
+  border-top: 1px solid rgba(0, 0, 0, 0.12);
   margin: 0;
   width: 100%;
 }
 
 .dark .divider-block hr {
-  border-top-color: var(--color-border-medium, rgba(255, 255, 255, 0.12));
+  border-top-color: rgba(255, 255, 255, 0.14);
 }
 
-/* Blockquote, GitHub's way: a quarter-em rule, quiet text. */
+/* Blockquote, after Zensical: a 4px gray rule, 12px in, quiet text. */
 .bn-block-content[data-content-type="quote"] blockquote {
   margin: 0;
-  padding: 0 1em;
-  color: #59636e;
-  border-left: 0.25em solid #d1d9e0;
+  padding: 0 0 0 0.75em;
+  color: rgba(0, 0, 0, 0.55);
+  border-left: 4px solid rgba(0, 0, 0, 0.32);
 }
 
 .dark .bn-block-content[data-content-type="quote"] blockquote {
-  color: #9198a1;
-  border-left-color: #3d444d;
+  color: rgba(255, 255, 255, 0.55);
+  border-left-color: rgba(255, 255, 255, 0.32);
 }
 
-/* Tables, GitHub's way: roomier cells and a quiet grid (no row tinting).
-   BlockNote's own cell rule is (0,3,1), so these repeat its selector. */
+/* Tables, after Zensical: a thin outer border, lines between rows only (no
+   vertical lines, no striping), roomy cells and a faint tint under the
+   pointer. BlockNote's own cell rule is (0,3,1), so these repeat its selector.
+   Separate borders so the outer border can take a radius. */
+.bn-editor [data-content-type="table"] table {
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 2px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
 .bn-editor [data-content-type="table"] th,
 .bn-editor [data-content-type="table"] td {
-  padding: 6px 13px;
-  border: 1px solid #d1d9e0;
+  padding: 0.94em 1.25em;
+  border: 0;
+}
+
+.bn-editor [data-content-type="table"] td {
+  border-top: 1px solid rgba(0, 0, 0, 0.12);
 }
 
 .bn-editor [data-content-type="table"] th {
-  font-weight: 600;
+  font-weight: 700;
 }
 
-.dark .bn-editor [data-content-type="table"] th,
+.bn-editor [data-content-type="table"] tbody tr:hover td {
+  background-color: rgba(0, 0, 0, 0.035);
+}
+
+.dark .bn-editor [data-content-type="table"] table {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
 .dark .bn-editor [data-content-type="table"] td {
-  border-color: #3d444d;
+  border-top-color: rgba(255, 255, 255, 0.14);
 }
 
+.dark .bn-editor [data-content-type="table"] tbody tr:hover td {
+  background-color: rgba(255, 255, 255, 0.05);
+}
 
 /* Profile card styling */
 .profile-block {

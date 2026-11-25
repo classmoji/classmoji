@@ -78,12 +78,12 @@
 }
 
 /* In the gutter, centred on the heading's first line (below the heading's top
-   padding, --heading-pad-top; the line is --level × 1.25, see
+   padding, --heading-pad-top; the line is --level × --heading-lh (1.3 to 1.6 by level), see
    blocknote-overrides). */
 .pg-section-check {
   position: absolute;
   left: -34px;
-  top: calc(var(--heading-pad-top, 0px) + (var(--level, 24px) * 1.25 - 24px) / 2);
+  top: calc(var(--heading-pad-top, 0px) + (var(--level, 24px) * var(--heading-lh, 1.25) - 24px) / 2);
   width: 24px;
   height: 24px;
   display: flex;
@@ -223,7 +223,7 @@
 .bn-editor .pg-checkable-badge {
   position: absolute;
   left: -30px;
-  top: calc(var(--heading-pad-top, 0px) + (var(--level, 24px) * 1.25 - 16px) / 2);
+  top: calc(var(--heading-pad-top, 0px) + (var(--level, 24px) * var(--heading-lh, 1.25) - 16px) / 2);
   width: 16px;
   height: 16px;
   background-color: #9ca3af;
@@ -296,7 +296,7 @@
   align-self: flex-start;
   margin-left: auto;
   padding-left: 12px;
-  margin-top: calc((var(--level, 24px) * 1.25 - 24px) / 2);
+  margin-top: calc((var(--level, 24px) * var(--heading-lh, 1.25) - 24px) / 2);
   user-select: none;
 }
 
@@ -1063,4 +1063,70 @@
 .pg-activity-pop-empty-text {
   margin-top: 2px;
   font-size: 12px;
+}
+
+/* =====================================================================
+   Steps: a numbered circle on an H1 or H2, and a line to the next step
+   ===================================================================== */
+
+/* The colours: a transparent circle with a thin ring, and a hairline. Both
+   themes are stated here; the generated rules (utils/stepStyles.ts) only place
+   things. */
+.page-editor {
+  --st-fg: #17181c;
+  --st-ring: #c1c3c8;
+  --st-line: #dcdee6;
+}
+
+.dark .page-editor {
+  --st-fg: #ffffff;
+  --st-ring: rgba(255, 255, 255, 0.28);
+  --st-line: rgba(255, 255, 255, 0.14);
+}
+
+/* The circle is the heading's `::before`, drawn 52px to the left of its text
+   (the step's indent). It is empty, so invisible, until a generated rule gives
+   it the step's number: a heading with the prop at another level, or a step
+   the generated rules do not know, shows nothing. Only H1 and H2 are steps. */
+.page-editor
+  .bn-block-content[data-content-type='heading'][data-step='true']:is(
+    :not([data-level]),
+    [data-level='1'],
+    [data-level='2']
+  ) {
+  position: relative;
+}
+
+.page-editor
+  .bn-block-content[data-content-type='heading'][data-step='true']:is(
+    :not([data-level]),
+    [data-level='1'],
+    [data-level='2']
+  )::before {
+  content: '';
+  position: absolute;
+  left: -52px;
+  top: 0;
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--st-ring);
+  color: var(--st-fg);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 36px;
+  letter-spacing: 0;
+  text-align: center;
+  text-transform: none;
+  pointer-events: none;
+}
+
+/* A heading that is both a step and checkable: the tick box moves out past the
+   circle (the circle takes the 52px left of the text). */
+.pg-reader-sections
+  .bn-block-content[data-content-type='heading'][data-step='true'][data-checkable='true']
+  .pg-section-check {
+  left: -90px;
 }
