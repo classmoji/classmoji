@@ -28,7 +28,20 @@ export interface PageEscMessage {
   type: 'classmoji:page-esc';
 }
 
-export type PagesMessage = PageNavMessage | PageEscMessage;
+/**
+ * The page's cover, sent when the host asked to draw it (`coverHost`). `url` is
+ * null when the page has none. Untrusted like every message: `parseMessage`
+ * keeps only an http(s) URL and a position clamped to 0 to 100.
+ */
+export interface PageCoverMessage {
+  type: 'classmoji:page-cover';
+  classroomSlug: string;
+  pageId: string;
+  url: string | null;
+  position: number;
+}
+
+export type PagesMessage = PageNavMessage | PageEscMessage | PageCoverMessage;
 
 /** The origin half of a configured URL, or null when it is unusable. */
 export function originOf(rawUrl: string | null | undefined): string | null {
@@ -101,17 +114,21 @@ export function buildEmbedUrl({
   pageRef,
   parentOrigin,
   theme,
+  coverHost = false,
 }: {
   pagesUrl: string;
   classSlug: string;
   pageRef: string;
   parentOrigin?: string | null;
   theme?: 'light' | 'dark' | null;
+  /** The host draws the page's cover itself; the frame sends it out instead. */
+  coverHost?: boolean;
 }): string {
   const base = String(pagesUrl ?? '').replace(/\/+$/, '');
   const params = new URLSearchParams({ embed: 'true' });
   if (parentOrigin) params.set('parentOrigin', parentOrigin);
   if (theme) params.set('theme', theme);
+  if (coverHost) params.set('coverHost', 'true');
   return `${base}/${encodeURIComponent(classSlug)}/${encodeURIComponent(pageRef)}?${params}`;
 }
 
@@ -121,6 +138,29 @@ function parseMessage(data: unknown): PagesMessage | null {
   const raw = data as Record<string, unknown>;
 
   if (raw.type === 'classmoji:page-esc') return { type: 'classmoji:page-esc' };
+
+  if (raw.type === 'classmoji:page-cover') {
+    if (typeof raw.pageId !== 'string' || !raw.pageId) return null;
+    if (typeof raw.classroomSlug !== 'string' || !raw.classroomSlug) return null;
+    let url: string | null = null;
+    if (typeof raw.url === 'string' && raw.url) {
+      try {
+        const parsed = new URL(raw.url);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+        url = parsed.href;
+      } catch {
+        return null;
+      }
+    }
+    const position = Number(raw.position);
+    return {
+      type: 'classmoji:page-cover',
+      classroomSlug: raw.classroomSlug,
+      pageId: raw.pageId,
+      url,
+      position: Number.isFinite(position) ? Math.min(100, Math.max(0, position)) : 50,
+    };
+  }
 
   if (raw.type !== 'classmoji:page-nav') return null;
   if (typeof raw.pageId !== 'string' || !raw.pageId) return null;
@@ -159,7 +199,11 @@ export function readPagesMessage(
 
   const message = parseMessage(event.data);
   if (!message) return null;
-  if (message.type === 'classmoji:page-nav' && classSlug && message.classroomSlug !== classSlug) {
+  if (
+    (message.type === 'classmoji:page-nav' || message.type === 'classmoji:page-cover') &&
+    classSlug &&
+    message.classroomSlug !== classSlug
+  ) {
     return null;
   }
   return message;

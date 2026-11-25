@@ -133,13 +133,24 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   useEffect(() => setCurrent({ pageId: page.id, title: page.title }), [page.id, page.title]);
   useAskMojiViewing({ kind: 'page', id: current.pageId, title: current.title });
 
+  // The page's cover, drawn behind the whole screen's chrome. The editor frame
+  // owns it (add, change, reposition, remove) and sends it out.
+  const [cover, setCover] = useState<{ url: string; position: number } | null>(null);
+
   const pagesOrigin = originOf(pagesUrl);
   const onMessage = useCallback(
     (event: MessageEvent) => {
       const frameWindow = frameRef.current?.contentWindow;
       if (!frameWindow) return;
       const message = readPagesMessage(event, { pagesOrigin, frameWindow, classSlug });
-      if (!message || message.type !== 'classmoji:page-nav') return;
+      if (!message) return;
+      if (message.type === 'classmoji:page-cover') {
+        // Only the page on screen's cover counts, so a late message from the one
+        // just left can't put its image up.
+        setCover(message.url ? { url: message.url, position: message.position } : null);
+        return;
+      }
+      if (message.type !== 'classmoji:page-nav') return;
       const nav = message as PageNavMessage;
       setCurrent(previous => ({ pageId: nav.pageId, title: nav.title || previous.title }));
     },
@@ -153,106 +164,139 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   // Loaded once per page and theme (a theme change re-mounts the frame through
   // the key). Held back until the origin is known so it loads exactly once.
   const src = parentOrigin
-    ? buildEmbedUrl({ pagesUrl, classSlug, pageRef: page.id, parentOrigin, theme })
+    ? buildEmbedUrl({
+        pagesUrl,
+        classSlug,
+        pageRef: page.id,
+        parentOrigin,
+        theme,
+        coverHost: true,
+      })
     : null;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col relative">
-      {/* Breadcrumb, as on a repository's detail page */}
-      <nav
-        aria-label="Breadcrumb"
-        className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
-      >
-        <button
-          type="button"
-          onClick={() => navigate(listPath)}
-          className="hover:text-ink-1"
-          aria-label="Back to Pages"
-        >
-          <IconChevronLeft size={18} />
-        </button>
-        <Link to={listPath} className="hover:text-ink-1">
-          Pages
-        </Link>
-        <span className="text-ink-3">/</span>
-        <span className="font-semibold text-ink-1 truncate max-w-[28rem]">{current.title}</span>
-        <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
-          {STATUS_TAG[status].label}
-        </Tag>
-      </nav>
+      {/* The page's cover: a band across the very top of the screen, behind the
+          top bar, the left menu and the top of the editor window. It fades out
+          at its lower edge. Fixed, under the page's own content (z-10) and the menu (z-30); decorative. */}
+      {cover && (
+        <img
+          src={cover.url}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-x-0 top-0 z-0 h-64 w-full object-cover"
+          style={{
+            objectPosition: `center ${cover.position}%`,
+            maskImage: 'linear-gradient(to bottom, black 65%, transparent)',
+            WebkitMaskImage: 'linear-gradient(to bottom, black 65%, transparent)',
+          }}
+        />
+      )}
 
-      {/* Meta line, as on a repository's detail page */}
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
-        {page.createdBy && (
+      {/* Over a cover the header sits on a soft panel, so it stays readable */}
+      <div
+        className={
+          cover
+            ? 'relative z-10 mb-3 w-fit max-w-full rounded-xl bg-white/80 px-3 pt-1 pb-px backdrop-blur-md dark:bg-neutral-900/75'
+            : 'relative z-10'
+        }
+      >
+        {/* Breadcrumb, as on a repository's detail page */}
+        <nav
+          aria-label="Breadcrumb"
+          className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
+        >
+          <button
+            type="button"
+            onClick={() => navigate(listPath)}
+            className="hover:text-ink-1"
+            aria-label="Back to Pages"
+          >
+            <IconChevronLeft size={18} />
+          </button>
+          <Link to={listPath} className="hover:text-ink-1">
+            Pages
+          </Link>
+          <span className="text-ink-3">/</span>
+          <span className="font-semibold text-ink-1 truncate max-w-[28rem]">{current.title}</span>
+          <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
+            {STATUS_TAG[status].label}
+          </Tag>
+        </nav>
+
+        {/* Meta line, as on a repository's detail page */}
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
+          {page.createdBy && (
+            <span>
+              Created by <span className="text-ink-1 font-medium">{page.createdBy}</span>
+            </span>
+          )}
           <span>
-            Created by <span className="text-ink-1 font-medium">{page.createdBy}</span>
+            Updated{' '}
+            <span className="text-ink-1 font-medium">
+              {dayjs(page.updatedAt).format('MMM D, YYYY, h:mm A')}
+            </span>
           </span>
-        )}
-        <span>
-          Updated{' '}
-          <span className="text-ink-1 font-medium">
-            {dayjs(page.updatedAt).format('MMM D, YYYY, h:mm A')}
+          <span className="inline-flex items-center gap-2">
+            Status
+            <Select
+              value={status}
+              size="small"
+              aria-label="Page status"
+              style={{ width: 110 }}
+              onChange={value => update('status', value)}
+              options={[
+                {
+                  value: 'draft',
+                  label: (
+                    <span className="flex items-center gap-1">
+                      <IconEyeOff size={14} /> Draft
+                    </span>
+                  ),
+                },
+                {
+                  value: 'private',
+                  label: (
+                    <span className="flex items-center gap-1">
+                      <IconLock size={14} /> Private
+                    </span>
+                  ),
+                },
+                {
+                  value: 'public',
+                  label: (
+                    <span className="flex items-center gap-1">
+                      <IconWorld size={14} /> Public
+                    </span>
+                  ),
+                },
+              ]}
+            />
           </span>
-        </span>
-        <span className="inline-flex items-center gap-2">
-          Status
-          <Select
-            value={status}
-            size="small"
-            aria-label="Page status"
-            style={{ width: 110 }}
-            onChange={value => update('status', value)}
-            options={[
-              {
-                value: 'draft',
-                label: (
-                  <span className="flex items-center gap-1">
-                    <IconEyeOff size={14} /> Draft
-                  </span>
-                ),
-              },
-              {
-                value: 'private',
-                label: (
-                  <span className="flex items-center gap-1">
-                    <IconLock size={14} /> Private
-                  </span>
-                ),
-              },
-              {
-                value: 'public',
-                label: (
-                  <span className="flex items-center gap-1">
-                    <IconWorld size={14} /> Public
-                  </span>
-                ),
-              },
-            ]}
-          />
-        </span>
-        <span className="inline-flex items-center gap-2">
-          Student menu
-          <Switch
-            size="small"
-            aria-label="Show in the student menu"
-            checked={showInStudentMenu}
-            onChange={checked => update('show_in_student_menu', checked)}
-          />
-        </span>
-        {page.linkedTo.length > 0 && (
-          <span>
-            Linked to <span className="text-ink-1 font-medium">{page.linkedTo.join(', ')}</span>
+          <span className="inline-flex items-center gap-2">
+            Student menu
+            <Switch
+              size="small"
+              aria-label="Show in the student menu"
+              checked={showInStudentMenu}
+              onChange={checked => update('show_in_student_menu', checked)}
+            />
           </span>
-        )}
+          {page.linkedTo.length > 0 && (
+            <span>
+              Linked to <span className="text-ink-1 font-medium">{page.linkedTo.join(', ')}</span>
+            </span>
+          )}
+        </div>
       </div>
 
       {fetcher.data?.error && (
-        <div role="alert" className="mb-3 text-sm text-red-600 dark:text-red-400">
+        <div role="alert" className="relative z-10 mb-3 text-sm text-red-600 dark:text-red-400">
           {fetcher.data.error}
         </div>
       )}
 
-      <div className="relative flex-1 min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+      <div className="relative z-10 flex-1 min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
         {!loaded && (
           <div
             className="absolute inset-0 z-10 animate-pulse space-y-3 bg-white p-6 dark:bg-neutral-900"
@@ -273,9 +317,10 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
             // Cross-origin frames need this for the code blocks' Copy buttons.
             allow="clipboard-write"
             onLoad={() => setLoaded(true)}
-            // Full-bleed, so a cover image reaches the card's top edge; the editor's
-            // scrollbar track is inset in the pages app (tailwind.css, `data-embedded`).
-            className="absolute inset-0 h-full w-full border-0 bg-white dark:bg-neutral-900"
+            // Ends a little above the card's bottom edge, so scrolled text is never cut
+            // off exactly at the border. (The editor's scrollbar track is inset in
+            // the pages app: tailwind.css, `data-embedded`.)
+            className="absolute inset-x-0 top-0 h-[calc(100%-0.75rem)] w-full border-0 bg-white dark:bg-neutral-900"
           />
         ) : null}
       </div>

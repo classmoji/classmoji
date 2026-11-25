@@ -21,6 +21,7 @@ import { CommentsButton, CommentsPanel } from '~/components/comments/CommentsPan
 import { PageDiscussion } from '~/components/comments/PageDiscussion.tsx';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { IconPhoto } from '@tabler/icons-react';
+import { buildCoverMessage } from '~/routes/$classroomSlug/embedBridge.ts';
 import { toast } from 'react-toastify';
 
 import Header from '~/components/layout/Header.tsx';
@@ -279,8 +280,14 @@ const PageRoute = () => {
     },
     [assets, page.id]
   );
-  const outletContext = useOutletContext<{ isEmbedded?: boolean }>();
+  const outletContext = useOutletContext<{
+    isEmbedded?: boolean;
+    coverHost?: { parentOrigin: string | null } | null;
+  }>();
   const isEmbedded = outletContext?.isEmbedded || false;
+  // The webapp's editor window draws the cover itself, behind its own chrome;
+  // this document then keeps only the controls (see HeaderImage `hosted`).
+  const coverHostOrigin = outletContext?.coverHost?.parentOrigin ?? null;
   // Preview mode is strictly read-only — editing chrome is suppressed while
   // rendering the pending preview branch (plan §3b).
   const isPreview = Boolean(preview?.active);
@@ -901,6 +908,36 @@ const PageRoute = () => {
     coverImage
   );
   const shownCover = liveMode ? liveCover.cover : coverImage;
+  // Tell the host which cover to draw. Posted when it changes, and `null` when
+  // the page has none (or this document goes away), so a stale one never stays.
+  const hostedCoverUrl = shownCover?.url ? (assets.displayUrl(shownCover.url) as string) : null;
+  const hostedCoverPosition = shownCover?.position ?? 50;
+  useEffect(() => {
+    if (!coverHostOrigin || typeof window === 'undefined' || window.parent === window) return;
+    window.parent.postMessage(
+      buildCoverMessage({
+        classroomSlug: classroom.slug,
+        pageId: page.id,
+        url: hostedCoverUrl,
+        position: hostedCoverPosition,
+      }),
+      coverHostOrigin
+    );
+  }, [coverHostOrigin, classroom.slug, page.id, hostedCoverUrl, hostedCoverPosition]);
+  useEffect(() => {
+    if (!coverHostOrigin || typeof window === 'undefined' || window.parent === window) return;
+    return () => {
+      window.parent.postMessage(
+        buildCoverMessage({
+          classroomSlug: classroom.slug,
+          pageId: page.id,
+          url: null,
+          position: 50,
+        }),
+        coverHostOrigin
+      );
+    };
+  }, [coverHostOrigin, classroom.slug, page.id]);
   const liveCoverTarget = useMemo<LiveCoverTarget | null>(
     () =>
       liveEditable
@@ -1380,6 +1417,11 @@ const PageRoute = () => {
             uploadCapability={uploadCapability}
             live={liveCoverTarget ? { storedUrl: shownCover.url, target: liveCoverTarget } : null}
             highlighted={isPreview && Boolean(previewChanges?.coverChanged)}
+            hosted={
+              coverHostOrigin
+                ? { classroomSlug: classroom.slug, parentOrigin: coverHostOrigin }
+                : null
+            }
           />
         )}
 

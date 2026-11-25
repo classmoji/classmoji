@@ -615,12 +615,24 @@ const ClassroomLayout = () => {
     return () => document.removeEventListener('click', handleClick);
   }, [isEmbedded, framed, classroom.slug, navigate]);
 
+  const coverHost = new URLSearchParams(location.search).get('coverHost') === 'true';
+
   // If embedded (or merely framed — a bare in-frame landing), render without
   // sidebar so the editor chrome never pops into the host's drawer.
   if (isEmbedded || framed) {
     return (
       <div className="h-full w-full">
-        <Outlet context={{ classroom, userRole: membership?.role, canEdit, pages, isEmbedded }} />
+        <Outlet
+          context={{
+            classroom,
+            userRole: membership?.role,
+            canEdit,
+            pages,
+            isEmbedded,
+            // Set when the host draws the page's cover itself, and who to tell.
+            coverHost: coverHost ? { parentOrigin: parentOriginRef.current } : null,
+          }}
+        />
       </div>
     );
   }

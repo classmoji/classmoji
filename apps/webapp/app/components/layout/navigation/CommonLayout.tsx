@@ -627,7 +627,9 @@ const CommonLayout = ({
               // card ends at the bottom of the screen and the page itself never
               // scrolls a second time.
               /^\/(admin|teacher)\/[^/]+\/pages\/(?!new$)[^/]+$/.test(pathname)
-                ? 'flex flex-col'
+                ? // Banners above the page stay over its cover image (fixed, behind
+                  // the page's own content: see the editor window route).
+                  'flex flex-col [&>*:not(:last-child)]:relative [&>*:not(:last-child)]:z-10'
                 : ''
             }`}
           >

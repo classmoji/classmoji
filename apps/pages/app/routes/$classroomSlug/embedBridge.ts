@@ -31,6 +31,7 @@
 
 export const PAGE_NAV_MESSAGE = 'classmoji:page-nav';
 export const PAGE_ESC_MESSAGE = 'classmoji:page-esc';
+export const PAGE_COVER_MESSAGE = 'classmoji:page-cover';
 
 export interface EmbedNavMessage {
   type: typeof PAGE_NAV_MESSAGE;
@@ -38,6 +39,34 @@ export interface EmbedNavMessage {
   pageId: string;
   pageSlug: string | null;
   title: string;
+}
+
+/**
+ * The page's cover, for a host that draws it itself (the webapp's page editor
+ * window puts it behind its own chrome). `url` is the display URL the cover is
+ * drawn with, null when the page has none; `position` is its vertical focus,
+ * 0 to 100, as the in-page cover uses it.
+ */
+export interface EmbedCoverMessage {
+  type: typeof PAGE_COVER_MESSAGE;
+  classroomSlug: string;
+  pageId: string;
+  url: string | null;
+  position: number;
+}
+
+export function buildCoverMessage({
+  classroomSlug,
+  pageId,
+  url,
+  position,
+}: {
+  classroomSlug: string;
+  pageId: string;
+  url: string | null;
+  position: number;
+}): EmbedCoverMessage {
+  return { type: PAGE_COVER_MESSAGE, classroomSlug, pageId, url, position };
 }
 
 /** Origin half of a URL, or null when it is missing/unparseable. */
@@ -125,6 +154,9 @@ export function buildEmbeddedPageHref(
   // empty string) falls through to the iframe's prefers-color-scheme default.
   const theme = incoming.get('theme');
   if (theme === 'light' || theme === 'dark') params.set('theme', theme);
+  // The host draws the cover (the webapp's editor window): it stays so across
+  // in-frame navigation, or the next page would draw its own as well.
+  if (incoming.get('coverHost') === 'true') params.set('coverHost', 'true');
 
   const path = `/${encodeURIComponent(classroomSlug)}/${encodeURIComponent(pageId)}`;
   const qs = params.toString();

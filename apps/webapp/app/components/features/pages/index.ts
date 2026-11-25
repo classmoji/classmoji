@@ -14,6 +14,7 @@ export {
 export type {
   PageNavMessage,
   PageEscMessage,
+  PageCoverMessage,
   PagesMessage,
   PeekAction,
   PeekState,
