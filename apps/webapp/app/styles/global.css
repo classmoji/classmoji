@@ -47,6 +47,14 @@ html[data-page-cover] {
     background-color var(--cover-fade),
     box-shadow var(--cover-fade);
 }
+/* The editor card sits ON TOP of the glass layer, so a slow fill fade would leave
+   white over it and make the editor area lag behind the header. Its fill drops out
+   quickly; the glass layer (same fade as everything else) carries the transition. */
+.cm-cover-fade-card {
+  transition:
+    background-color 0.12s ease-out,
+    box-shadow var(--cover-fade);
+}
 
 /* The left menu and the editor window turn from glass to solid where the cover
    ends, anchored to the screen so both turn solid at the same height. The glass
@@ -140,6 +148,12 @@ html:not(.dark) .cm-cover-glass {
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
   --color-ink-4: var(--ink-4);
+}
+
+/* The "Pages" breadcrumb link: a darker green over the glass, where the regular one is
+   too light to read. */
+html[data-page-cover]:not(.dark) .cm-crumb-link {
+  color: #0d5429 !important;
 }
 
 /* The Status dropdown in the editor window's header: its box, and its list. */

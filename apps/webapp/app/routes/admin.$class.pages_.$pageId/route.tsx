@@ -238,7 +238,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               >
                 <IconChevronLeft size={18} />
               </button>
-              <Link to={listPath} className="hover:text-ink-1">
+              <Link to={listPath} className="cm-crumb-link hover:text-ink-1">
                 Pages
               </Link>
               <span className="text-ink-3">/</span>
@@ -336,7 +336,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         )}
 
         <div
-          className={`relative z-10 flex-1 min-h-[420px] overflow-hidden rounded-2xl ring-1 ring-inset cm-cover-fade ${
+          className={`relative z-10 flex-1 min-h-[420px] overflow-hidden rounded-2xl ring-1 ring-inset cm-cover-fade-card ${
             // Over a cover it is the lower part of the one window (clear, so the glass
             // layer shows through); otherwise its own white card.
             cover

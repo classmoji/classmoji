@@ -26,6 +26,7 @@ import { toast } from 'react-toastify';
 
 import Header from '~/components/layout/Header.tsx';
 import HeaderImage from '~/components/editor/HeaderImage.tsx';
+import PageOutline from '~/components/outline/PageOutline.tsx';
 import { PageMediaProvider, usePageMedia } from '~/components/editor/media/PageMedia.tsx';
 import { fetchMediaDisplayUrl } from '~/components/editor/media/mediaDisplayUrl.ts';
 import { useCoverUpload, type LiveCoverTarget } from '~/components/editor/media/useCoverUpload.ts';
@@ -1279,6 +1280,7 @@ const PageRoute = () => {
               : null
           }
         />
+        <PageOutline />
       </PageMediaProvider>
     );
   }
@@ -1296,6 +1298,7 @@ const PageRoute = () => {
         {!isEmbedded && renderHeader(comments ? <CommentsButton controller={comments} /> : null)}
         {isEmbedded && comments && <CommentsButton controller={comments} floating />}
         {comments && <CommentsPanel controller={comments} embedded={isEmbedded} />}
+        <PageOutline />
 
         {previewChrome}
 
@@ -1451,8 +1454,16 @@ const PageRoute = () => {
                   if (e.key === 'Escape') cancelTitleEdit();
                 }}
                 autoFocus
-                className="!text-5xl !font-bold text-gray-900 dark:text-white mb-6 w-full bg-transparent border-none outline-none focus:ring-0 p-0 m-0"
-                style={{ fontSize: '3rem', fontWeight: 700, lineHeight: 1 }}
+                // The same box as the title it replaces (48px type on a 56px line box, 4px 8px
+                // padding, pulled out by the same margins), so nothing below it moves.
+                className="!text-5xl !font-bold text-gray-900 dark:text-white block w-[calc(100%+1rem)] bg-transparent border-none outline-none focus:ring-0 rounded px-2 py-1 -mx-2 -mt-1 mb-6"
+                style={{
+                  fontSize: '3rem',
+                  fontWeight: 700,
+                  lineHeight: '3rem',
+                  height: '3.5rem',
+                  boxSizing: 'border-box',
+                }}
                 placeholder="Untitled"
               />
             ) : (
