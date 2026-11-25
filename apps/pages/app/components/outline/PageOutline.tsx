@@ -157,7 +157,7 @@ export default function PageOutline() {
         aria-label="Show page outline"
         aria-expanded={open}
         onClick={() => setOpen(value => !value)}
-        className={`flex cursor-pointer flex-col items-end gap-[16px] rounded-md px-2 py-3 transition-opacity duration-200 ${
+        className={`flex cursor-pointer flex-col items-end gap-[16px] rounded-md px-2 py-3 transition-opacity duration-[280ms] ${
           open ? 'opacity-0' : 'opacity-100'
         }`}
       >
@@ -182,7 +182,7 @@ export default function PageOutline() {
       <div
         role="menu"
         aria-label="Headings on this page"
-        className={`absolute right-0 top-1/2 max-h-[calc(100vh-6rem)] w-64 -translate-y-1/2 overflow-y-auto rounded-xl bg-[var(--po-panel)] p-2.5 shadow-lg ring-1 ring-[var(--po-line)] transition-[opacity,transform,translate,visibility] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] ${
+        className={`absolute right-0 top-1/2 max-h-[calc(100vh-6rem)] w-64 -translate-y-1/2 overflow-y-auto rounded-xl bg-[var(--po-panel)] p-2.5 shadow-lg ring-1 ring-[var(--po-line)] transition-[opacity,transform,translate,visibility] duration-[280ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] ${
           open
             ? 'visible translate-x-0 opacity-100'
             : 'pointer-events-none invisible translate-x-4 opacity-0'
