@@ -28,6 +28,18 @@ const blocks = [
     content: text('Another paragraph with more text.'),
     children: [],
   },
+  // One row of each kind with short text, so there is room to click to the right of it
+  // (editor-click-to-end.spec.ts).
+  { id: 'c', type: 'bulletListItem', props: {}, content: text('A bullet row.'), children: [] },
+  { id: 'd', type: 'numberedListItem', props: {}, content: text('A numbered row.'), children: [] },
+  {
+    id: 'e',
+    type: 'checkListItem',
+    props: { checked: false },
+    content: text('A check row.'),
+    children: [],
+  },
+  { id: 'f', type: 'heading', props: { level: 2 }, content: text('A heading row'), children: [] },
 ];
 
 const live = new URLSearchParams(location.search).get('collab') === '1';
