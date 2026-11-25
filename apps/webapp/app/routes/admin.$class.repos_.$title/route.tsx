@@ -1,7 +1,15 @@
-import { Tag, Button, Tooltip } from 'antd';
-import { IconFolder, IconChevronLeft, IconRobot } from '@tabler/icons-react';
+import { Tag, Button, Tooltip, Select } from 'antd';
+import {
+  IconFolder,
+  IconChevronLeft,
+  IconRobot,
+  IconEyeOff,
+  IconWorld,
+  IconLoader2,
+} from '@tabler/icons-react';
 import { useParams, useNavigate, useLocation, Outlet } from 'react-router';
 import { useState } from 'react';
+import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
 
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -43,6 +51,12 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
   // in the loader, so being under it is the permission.
   const canEdit = location.pathname.split('/')[1] === 'admin';
   const rolePrefix = canEdit ? 'admin' : location.pathname.split('/')[1];
+  // Publish and unpublish are the Repositories list's own: same action, same
+  // confirmation, same audit rows. Publishing provisions the student repos in
+  // the background, so `pending` covers the job, not just the request.
+  const { confirmPublish, confirmUnpublish, pending } = useRepositoryActions(
+    `/admin/${classSlug}/repos`
+  );
 
   const gitOrgLogin = classroom.git_organization?.login;
   const rows = repos as unknown as SubmissionsRepo[];
@@ -147,6 +161,49 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
 
       {/* Meta line */}
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
+        {canEdit && (
+          <span className="inline-flex items-center gap-2">
+            Status
+            {pending?.id === repository!.id ? (
+              <span className="inline-flex items-center gap-1.5 text-ink-3">
+                <IconLoader2 size={14} className="animate-spin" />
+                {pending.label}
+              </span>
+            ) : (
+              <Select
+                value={repository!.is_published ? 'published' : 'draft'}
+                size="small"
+                aria-label={`${terms.Repo} status`}
+                style={{ width: 120 }}
+                // Controlled: the value changes only once the action has landed,
+                // so cancelling the confirmation leaves it where it was.
+                onChange={value =>
+                  value === 'published'
+                    ? confirmPublish(repository!.id)
+                    : confirmUnpublish(repository!.id)
+                }
+                options={[
+                  {
+                    value: 'draft',
+                    label: (
+                      <span className="flex items-center gap-1">
+                        <IconEyeOff size={14} /> Draft
+                      </span>
+                    ),
+                  },
+                  {
+                    value: 'published',
+                    label: (
+                      <span className="flex items-center gap-1">
+                        <IconWorld size={14} /> Published
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+            )}
+          </span>
+        )}
         <span>
           Template <span className="text-ink-1 font-medium">{repository!.template}</span>
         </span>
