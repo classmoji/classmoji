@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { IconChevronLeft, IconExternalLink } from '@tabler/icons-react';
-import { Link, useLocation, useNavigate } from 'react-router';
-import { Tooltip } from 'antd';
+import { IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
+import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
+import { Select, Switch } from 'antd';
+import dayjs from 'dayjs';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
@@ -12,7 +13,6 @@ import {
   readPagesMessage,
   type PageNavMessage,
 } from '~/components/features/pages';
-import { PAGES_FROM_PARAM } from '~/components/features/pages/usePagesFromParam';
 import type { Route } from './+types/route';
 
 /**
@@ -40,13 +40,46 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
   // The page comes from this classroom's own row, never from the URL alone: a
   // page of another classroom is a 404 here, as it is in the pages app.
-  const page = await ClassmojiService.page.findById(pageId!, { includeClassroom: false });
+  const page = await ClassmojiService.page.findById(pageId!, {
+    includeClassroom: false,
+    includeCreator: true,
+    includeLinks: true,
+  });
   if (!page || page.classroom_id !== classroom.id) {
     throw new Response('Page not found', { status: 404 });
   }
 
+  // What the header row says about the page: its status, author, last change,
+  // whether students see it in their menu, and what it is linked to.
+  const linkedTo = [
+    ...new Set(
+      // `includeLinks` adds the linked rows; the service's return type does not say so.
+      (
+        (page.links ?? []) as Array<{
+          repository?: { title: string } | null;
+          assignment?: { title: string } | null;
+        }>
+      )
+        .map(link => link.repository?.title ?? link.assignment?.title)
+        .filter((title): title is string => Boolean(title))
+    ),
+  ];
+  const status: 'draft' | 'public' | 'private' = page.is_draft
+    ? 'draft'
+    : page.is_public
+      ? 'public'
+      : 'private';
+
   return {
-    page: { id: page.id, title: page.title },
+    page: {
+      id: page.id,
+      title: page.title,
+      status,
+      showInStudentMenu: page.show_in_student_menu,
+      updatedAt: new Date(page.updated_at).toISOString(),
+      createdBy: page.creator?.name ?? null,
+      linkedTo,
+    },
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
   };
 };
@@ -58,6 +91,24 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   const { pathname } = useLocation();
   const rolePrefix = pathname.split('/')[1];
   const listPath = `/${rolePrefix}/${classSlug}/pages`;
+
+  // Status and the student menu change through the Pages list's own action: the
+  // same gate (owner and teacher, writable classroom), the same classroom-bound
+  // update and the same audit rows. The loader revalidates afterwards, and the
+  // control shows the pending value meanwhile.
+  const fetcher = useFetcher<{ error?: string }>();
+  const update = (field: 'status' | 'show_in_student_menu', value: string | boolean) =>
+    fetcher.submit(
+      { pageId: page.id, field, value: String(value) },
+      { method: 'post', action: listPath }
+    );
+  const pending = (field: string) =>
+    fetcher.formData?.get('field') === field ? String(fetcher.formData.get('value')) : null;
+  const status = (pending('status') ?? page.status) as typeof page.status;
+  const showInStudentMenu =
+    pending('show_in_student_menu') !== null
+      ? pending('show_in_student_menu') === 'true'
+      : page.showInStudentMenu;
 
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [loaded, setLoaded] = useState(false);
@@ -99,12 +150,6 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
     ? buildEmbedUrl({ pagesUrl, classSlug, pageRef: page.id, parentOrigin, theme })
     : null;
 
-  // The stand-alone editor in a new tab, which brings the author back here.
-  const standalone = new URL(
-    `${String(pagesUrl).replace(/\/+$/, '')}/${encodeURIComponent(classSlug)}/${encodeURIComponent(current.pageId)}`
-  );
-  standalone.searchParams.set(PAGES_FROM_PARAM, pathname);
-
   return (
     <div className="min-h-full relative">
       {/* Breadcrumb, as on a repository's detail page */}
@@ -125,18 +170,76 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         </Link>
         <span className="text-ink-3">/</span>
         <span className="font-semibold text-ink-1 truncate max-w-[28rem]">{current.title}</span>
-        <Tooltip title="Open in a new tab" placement="bottom">
-          <a
-            href={standalone.toString()}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Open in a new tab"
-            className="ml-1 inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-3 hover:text-ink-1"
-          >
-            <IconExternalLink size={15} strokeWidth={1.9} />
-          </a>
-        </Tooltip>
+        <Select
+          value={status}
+          size="small"
+          aria-label="Page status"
+          className="ml-1"
+          style={{ width: 110 }}
+          onChange={value => update('status', value)}
+          options={[
+            {
+              value: 'draft',
+              label: (
+                <span className="flex items-center gap-1">
+                  <IconEyeOff size={14} /> Draft
+                </span>
+              ),
+            },
+            {
+              value: 'private',
+              label: (
+                <span className="flex items-center gap-1">
+                  <IconLock size={14} /> Private
+                </span>
+              ),
+            },
+            {
+              value: 'public',
+              label: (
+                <span className="flex items-center gap-1">
+                  <IconWorld size={14} /> Public
+                </span>
+              ),
+            },
+          ]}
+        />
       </nav>
+
+      {/* Meta line, as on a repository's detail page */}
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
+        {page.createdBy && (
+          <span>
+            Created by <span className="text-ink-1 font-medium">{page.createdBy}</span>
+          </span>
+        )}
+        <span>
+          Updated{' '}
+          <span className="text-ink-1 font-medium">
+            {dayjs(page.updatedAt).format('MMM D, YYYY, h:mm A')}
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-2">
+          Student menu
+          <Switch
+            size="small"
+            aria-label="Show in the student menu"
+            checked={showInStudentMenu}
+            onChange={checked => update('show_in_student_menu', checked)}
+          />
+        </span>
+        {page.linkedTo.length > 0 && (
+          <span>
+            Linked to <span className="text-ink-1 font-medium">{page.linkedTo.join(', ')}</span>
+          </span>
+        )}
+      </div>
+
+      {fetcher.data?.error && (
+        <div role="alert" className="mb-3 text-sm text-red-600 dark:text-red-400">
+          {fetcher.data.error}
+        </div>
+      )}
 
       <div className="relative h-[calc(100vh-9.5rem)] min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
         {!loaded && (

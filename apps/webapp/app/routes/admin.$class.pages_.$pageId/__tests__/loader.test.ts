@@ -35,7 +35,12 @@ beforeEach(() => {
 
 describe('page editor window loader', () => {
   it('admits OWNER and TEACHER only, as a named PAGES action', async () => {
-    mocks.findById.mockResolvedValue({ id: 'p-1', title: 'Syllabus', classroom_id: 'class-X' });
+    mocks.findById.mockResolvedValue({
+      id: 'p-1',
+      title: 'Syllabus',
+      classroom_id: 'class-X',
+      updated_at: new Date(),
+    });
     await call(loader);
     expect(mocks.assertClassroomAccess).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -47,16 +52,55 @@ describe('page editor window loader', () => {
     );
   });
 
-  it("returns the classroom's own page: id and title, nothing else of the row", async () => {
+  it("returns the classroom's own page with only what the header row shows", async () => {
     mocks.findById.mockResolvedValue({
       id: 'p-1',
       title: 'Syllabus',
       classroom_id: 'class-X',
-      is_draft: true,
-      created_by: 'someone',
+      is_draft: false,
+      is_public: true,
+      show_in_student_menu: true,
+      updated_at: new Date('2026-11-24T20:00:00Z'),
+      created_by: 'user-1',
+      creator: { name: 'Kate' },
+      links: [
+        { repository: { title: 'Sprint 4' }, assignment: null },
+        { repository: null, assignment: { title: 'Design' } },
+        { repository: { title: 'Sprint 4' }, assignment: null },
+        { repository: null, assignment: null },
+      ],
     });
     const data = await call(loader);
-    expect(data.page).toEqual({ id: 'p-1', title: 'Syllabus' });
+    expect(data.page).toEqual({
+      id: 'p-1',
+      title: 'Syllabus',
+      status: 'public',
+      showInStudentMenu: true,
+      updatedAt: '2026-11-24T20:00:00.000Z',
+      createdBy: 'Kate',
+      linkedTo: ['Sprint 4', 'Design'],
+    });
+  });
+
+  it.each([
+    [{ is_draft: true, is_public: true }, 'draft'],
+    [{ is_draft: false, is_public: true }, 'public'],
+    [{ is_draft: false, is_public: false }, 'private'],
+  ])('reads status from the draft and public flags: %j is %s', async (flags, status) => {
+    mocks.findById.mockResolvedValue({
+      id: 'p-1',
+      title: 'T',
+      classroom_id: 'class-X',
+      show_in_student_menu: false,
+      updated_at: new Date(),
+      creator: null,
+      links: [],
+      ...flags,
+    });
+    const data = await call(loader);
+    expect(data.page.status).toBe(status);
+    expect(data.page.createdBy).toBeNull();
+    expect(data.page.linkedTo).toEqual([]);
   });
 
   it("is a 404 for another classroom's page, with no title in it", async () => {
