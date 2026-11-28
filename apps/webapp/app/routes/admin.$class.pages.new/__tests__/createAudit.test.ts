@@ -260,7 +260,6 @@ describe('api.pages.batch — audit rows', () => {
       metadata: {
         tool: 'web:pages.batch_init',
         content_repo_created: true,
-        repo_name: 'cs52-content',
       },
     });
   });

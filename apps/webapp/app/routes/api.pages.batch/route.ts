@@ -110,7 +110,7 @@ async function batchAction({ request }: Route.ActionArgs, slot: { held: boolean 
         action: 'CREATE',
         resourceType: 'REPOSITORIES',
         resourceId: classroom.id,
-        metadata: { tool: 'web:pages.batch_init', content_repo_created: true, repo_name: repoName },
+        metadata: { tool: 'web:pages.batch_init', content_repo_created: true },
       });
     }
     return Response.json({ initialized: true, repoName });
