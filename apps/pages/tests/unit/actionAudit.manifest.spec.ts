@@ -76,13 +76,14 @@ const ACTIONS: Record<string, ActionAuditEntry> = {
   // main through the page content service (its row).
   '$classroomSlug.$pageId#preview-accept':
     'both:pageContent.acceptPreview|pages:page.preview_accept',
-  '$classroomSlug.$pageId#save':
-    'exempt:a body edit in the git editor (a live page records what reaches git at each checkpoint)',
+  // A git save's commit (a live page records what reaches git at each checkpoint).
+  '$classroomSlug.$pageId#save': 'route:pages:page.save',
   '$classroomSlug.$pageId#preview-discard': 'service:pageContent.discardPreview',
   '$classroomSlug.$pageId#update-title': 'route:pages:page.title',
   '$classroomSlug.$pageId#update-width': 'route:pages:page.width',
   '$classroomSlug.$pageId#set-header-image': 'route:pages:page.cover_set',
-  // The uploaded file is the service's row, the cover the route's.
+  // One request, two facts: the uploaded file is the service's row, the
+  // cover the route's.
   '$classroomSlug.$pageId#upload-header-image':
     'both:pageContent.uploadPageAsset|pages:page.cover_set',
   '$classroomSlug.$pageId#*': REFUSES,

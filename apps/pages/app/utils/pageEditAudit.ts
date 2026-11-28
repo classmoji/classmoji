@@ -10,16 +10,34 @@ export interface AuditCover {
   position: number;
 }
 
+/** The longest stored cover reference a row records. */
+export const COVER_REF_MAX = 300;
+
+/** A `media://` reference: the scheme and an id, nothing after it. */
+const MEDIA_REF = /^media:\/\/[0-9A-Za-z-]{1,64}$/;
+
+/**
+ * A plain relative repository path: no scheme or other `:`, no `//`, not
+ * rooted, no query, fragment, backslash, whitespace or control character.
+ */
+const REPO_PATH = /^(?![/\\])(?!.*\/\/)[^\s:?#\\\p{Cc}]+$/u;
+
+/** Whether a stored cover reference is one of the class's own, as a row may name it. */
+export function isOwnCoverRef(url: string): boolean {
+  return url.length <= COVER_REF_MAX && (MEDIA_REF.test(url) || REPO_PATH.test(url));
+}
+
 /**
  * A cover's reference as a row records it: the stored reference when it is
- * one of the class's own (a repository path, or a `media://` reference), and
- * only that the cover is an outside address otherwise (an address someone
- * pasted may carry a token in its query).
+ * one of the class's own (`isOwnCoverRef`: a plain relative repository path,
+ * or a `media://` reference), and only that the cover is outside otherwise
+ * (an address, protocol-relative or not, or a `data:` value, any of which may
+ * carry a token or a whole file).
  */
 export function coverRefData(url: string, key: 'url' | 'prior_url'): Record<string, unknown> {
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(url) && !url.startsWith('media://')
-    ? { [key === 'url' ? 'external' : 'prior_external']: true }
-    : { [key]: url };
+  return isOwnCoverRef(url)
+    ? { [key]: url }
+    : { [key === 'url' ? 'external' : 'prior_external']: true };
 }
 
 /**

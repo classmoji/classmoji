@@ -2,12 +2,18 @@
  * What the page editor's audit rows record about a cover change
  * (`app/utils/pageEditAudit.ts`): the new cover and its position, or that it
  * was removed; the prior one; the new content sha. A cover of the class's own
- * is named by its stored reference, an outside address only as outside. No
+ * (a plain relative repository path, or a `media://` reference) is named by
+ * its stored reference; anything else only as outside. No
  * row's data when the cover and its position are what they were.
  */
 import { test, expect } from '@playwright/test';
 
-import { coverChangeData, coverRefData } from '../../app/utils/pageEditAudit.ts';
+import {
+  COVER_REF_MAX,
+  coverChangeData,
+  coverRefData,
+  isOwnCoverRef,
+} from '../../app/utils/pageEditAudit.ts';
 
 test.describe('page editor cover rows', () => {
   test('a new cover over an old one: both, with their positions and the new sha', () => {
@@ -54,5 +60,58 @@ test.describe('page editor cover rows', () => {
     const data = coverChangeData({ url: outside, position: 50 }, null, 's');
     expect(JSON.stringify(data)).not.toContain('secret');
     expect(coverRefData('media://abc', 'url')).toEqual({ url: 'media://abc' });
+  });
+});
+
+test.describe('which cover references a row names', () => {
+  test('a plain relative repository path and a media reference are named', () => {
+    for (const ref of [
+      'pages/syllabus/assets/1700000000000-hero.png',
+      'media://11111111-1111-4111-8111-111111111111',
+      'hero.png',
+    ]) {
+      expect(isOwnCoverRef(ref), ref).toBe(true);
+      expect(coverRefData(ref, 'url')).toEqual({ url: ref });
+      expect(coverRefData(ref, 'prior_url')).toEqual({ prior_url: ref });
+    }
+  });
+
+  test('anything else is outside, the prior cover too', () => {
+    for (const ref of [
+      'https://images.example/photo.jpg',
+      'http://images.example/photo.jpg',
+      '//images.example/photo.jpg?token=secret',
+      'data:image/png;base64,iVBORw0KGgo=',
+      'javascript:alert(1)',
+      'blob:https://pages.example/1234',
+      '/content/org/repo/pages/x.png',
+      'pages//x.png',
+      'pages/x.png?sig=abc',
+      'pages/x.png#frag',
+      'pages\\x.png',
+      'pages/my cover.png',
+      'media://11111111-1111-4111-8111-111111111111?sig=abc',
+      `pages/${'a'.repeat(COVER_REF_MAX)}.png`,
+    ]) {
+      expect(isOwnCoverRef(ref), ref).toBe(false);
+      expect(coverRefData(ref, 'url'), ref).toEqual({ external: true });
+      expect(coverRefData(ref, 'prior_url'), ref).toEqual({ prior_external: true });
+    }
+  });
+
+  test('an outside cover replacing an own one: only the own one is named', () => {
+    expect(
+      coverChangeData(
+        { url: 'data:image/png;base64,AAAA', position: 50 },
+        { url: '//cdn.example/x.png', position: 40 },
+        's'
+      )
+    ).toEqual({
+      external: true,
+      position: 50,
+      prior_external: true,
+      prior_position: 40,
+      new_sha: 's',
+    });
   });
 });

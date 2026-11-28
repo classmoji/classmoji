@@ -27,7 +27,9 @@ import { parseClientJson } from '~/utils/clientJson.server.ts';
 import { markReported, reportError } from '@classmoji/utils/error-report';
 import { recordAudit } from '~/utils/audit.server.ts';
 import { auditActor } from '@classmoji/auth/audit-actor';
+import { auditResolutions } from '@classmoji/services/audit-label';
 import { coverChangeData } from '~/utils/pageEditAudit.ts';
+import { resolutionList } from '~/utils/collabAccept.server.ts';
 import { pageMutationBlocked } from '~/utils/auth.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
 import {
@@ -804,6 +806,9 @@ export const action = async (args: PageActionArgs) => {
  * generic 5xx below each intent), beside its log line. `intent` is one of the
  * names this action handles, never the posted value.
  */
+/** A git object id (sha-1 or sha-256): what a row records of a client-sent token. */
+const GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 const reportActionFailure = (error: unknown, intent: string, pageId: string) =>
   reportError(error, { surface: 'pages.page_action', tags: { intent, page_id: pageId } });
 
@@ -1001,7 +1006,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
           committed_to: 'live',
           semantic: true,
           ...(result.version !== undefined ? { new_version: result.version } : {}),
-          ...(result.resolutions.length > 0 ? { resolutions: result.resolutions } : {}),
+          ...(result.resolutions.length > 0 ? auditResolutions(result.resolutions) : {}),
           ...(result.previewKept ? { preview_kept: true } : {}),
         });
         const keptParam = result.previewKept ? '&preview_kept=1' : '';
@@ -1098,6 +1103,12 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         );
 
       let sha: string;
+      // The commit the save made, and the token it was made against (both
+      // for the save's row).
+      let commit: string | undefined;
+      let savedAgainst: string | null = expectedSha;
+      // The chooser's picks, when a merge applied them.
+      let appliedResolutions: typeof saveResolutions = null;
       let mergedWithConcurrent = 0;
       // The merged blocks as committed. The editor must adopt this document —
       // its local copy lacks the folded-in concurrent changes, and a fresh
@@ -1136,6 +1147,9 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         });
         if (!mergeResult.merged) return mergeReport(mergeResult);
         sha = mergeResult.sha;
+        commit = mergeResult.commit;
+        savedAgainst = baseSha;
+        appliedResolutions = saveResolutions;
         mergedWithConcurrent = mergeResult.concurrent;
         mergedDocument = mergeResult.document;
       } else {
@@ -1193,6 +1207,8 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
           const mergeResult = await runMergeSave();
           if (!mergeResult.merged) return mergeReport(mergeResult);
           sha = mergeResult.sha;
+          commit = mergeResult.commit;
+          appliedResolutions = saveResolutions;
           mergedWithConcurrent = mergeResult.concurrent;
           mergedDocument = mergeResult.document;
         } else {
@@ -1201,17 +1217,32 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
               ...(expectedSha ? { expectedSha } : {}),
             });
             sha = saved.sha;
+            commit = saved.commit;
           } catch (error: unknown) {
             if ((error as { status?: number } | null)?.status !== 409 || !expectedSha) throw error;
             // Stale token → the semantic 3-way merge instead of a blank refusal.
             const mergeResult = await runMergeSave();
             if (!mergeResult.merged) return mergeReport(mergeResult);
             sha = mergeResult.sha;
+            commit = mergeResult.commit;
+            appliedResolutions = saveResolutions;
             mergedWithConcurrent = mergeResult.concurrent;
             mergedDocument = mergeResult.document;
           }
         }
       }
+
+      // The commit is made: its row, before anything else can fail (as MCP
+      // `page_content_apply` records a git apply; the document by field name).
+      await audit('pages:page.save', {
+        fields: ['content'],
+        ...(savedAgainst && GIT_SHA.test(savedAgainst) ? { expected_sha: savedAgainst } : {}),
+        new_sha: sha,
+        ...(commit ? { commit_sha: commit } : {}),
+        committed_to: 'main',
+        ...(mergedWithConcurrent > 0 ? { concurrent: mergedWithConcurrent } : {}),
+        ...(appliedResolutions ? auditResolutions(resolutionList(appliedResolutions)) : {}),
+      });
 
       await ClassmojiService.page.quickUpdate(pageId, {
         updated_at: new Date(),
