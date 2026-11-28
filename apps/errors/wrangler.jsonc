@@ -1,0 +1,104 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Deliberately NOT a deployed name, and deliberately bindingless (the
+  // content Worker's convention): wrangler applies the top level when no
+  // --env is given, so a bare `npx wrangler deploy` lands on a throwaway Worker
+  // nothing routes to (and that answers 503, having no DSN) instead of
+  // overwriting staging or production. Every real deploy names its
+  // environment (`--env staging` / `--env production`).
+  "name": "classmoji-errors-unconfigured",
+  "main": "src/index.ts",
+  // No Node APIs and no compatibility flags: the Worker is plain fetch.
+  "compatibility_date": "2026-10-19",
+  "workers_dev": false,
+  // Our own console lines only: the lines we write hold each refusal's status
+  // and reason, never an address, User-Agent, body or DSN. Invocation logs are
+  // OFF: Cloudflare would otherwise record every request's metadata and
+  // headers, the visitor's IP and User-Agent included, and keep them for days.
+  // Traces are pinned off for the same reason. An env that sets `observability` replaces this whole
+  // object (wrangler does not merge it), so each env repeats it in full.
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
+
+  // One secret, not declared here: SENTRY_DSN, the DSN every envelope must
+  // name. CI pushes it with the deploy (`wrangler deploy --secrets-file`) from
+  // the ROOT of Infisical (`sta` / `prod`), the same key the apps hand their
+  // browsers, so the Worker and the browsers cannot disagree on the project.
+  // Without it every request is a 503 and nothing is forwarded. Locally it goes
+  // in apps/errors/.dev.vars (gitignored).
+  //
+  // Rate limits: 600 envelopes a minute per client address (IPv6 by its /64),
+  // counted per Cloudflare location (`period` may only be 10 or 60). One
+  // address can be a whole campus behind NAT, using all four apps, and every
+  // page load sends a session envelope besides its errors and span batches;
+  // a 429 (`Retry-After: 60`) makes each browser behind it drop everything
+  // for a minute, so the limit only has to stop a flood from spending the
+  // project's quota. Namespace ids are ours to pick, unique per limiter in
+  // the account (the site's contact form uses 2611xxx).
+  "env": {
+    // LOCAL ONLY (`npm run cf:dev:local -w apps/errors`). Never deployed: no
+    // routes and workers_dev off. Point SENTRY_DSN in .dev.vars at a local
+    // ingest (http is accepted for localhost only), never at the real project.
+    "dev": {
+      "name": "classmoji-errors-dev",
+      "workers_dev": false,
+      "ratelimits": [
+        { "name": "ERRORS_RATE_LIMIT", "namespace_id": "2612001", "simple": { "limit": 600, "period": 60 } }
+      ],
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
+      "observability": {
+        "enabled": true,
+        "logs": { "enabled": true, "invocation_logs": false },
+        "traces": { "enabled": false }
+      }
+    },
+
+    // Deployed by deploy-errors-worker in .github/workflows/deploy-cloudflare-staging.yml.
+    "staging": {
+      "name": "classmoji-errors-staging",
+      "routes": [
+        {
+          "pattern": "errors.staging.classmoji.io",
+          "custom_domain": true
+        }
+      ],
+      "ratelimits": [
+        { "name": "ERRORS_RATE_LIMIT", "namespace_id": "2612101", "simple": { "limit": 600, "period": 60 } }
+      ],
+      // Responses carry the version id (X-Worker-Version) so CI can tell the
+      // new deploy is the one answering.
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
+      // As the top level: our console lines, no invocation logs, no traces.
+      "observability": {
+        "enabled": true,
+        "logs": { "enabled": true, "invocation_logs": false },
+        "traces": { "enabled": false }
+      }
+    },
+
+    // Deployed by deploy-errors-worker-prod in .github/workflows/deploy-cloudflare-prod.yml,
+    // on every run of that workflow on `main`.
+    "production": {
+      "name": "classmoji-errors",
+      "routes": [
+        {
+          "pattern": "errors.classmoji.io",
+          "custom_domain": true
+        }
+      ],
+      "ratelimits": [
+        { "name": "ERRORS_RATE_LIMIT", "namespace_id": "2612201", "simple": { "limit": 600, "period": 60 } }
+      ],
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
+      // As the top level: our console lines, no invocation logs, no traces.
+      "observability": {
+        "enabled": true,
+        "logs": { "enabled": true, "invocation_logs": false },
+        "traces": { "enabled": false }
+      }
+    }
+  }
+}
