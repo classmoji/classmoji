@@ -59,7 +59,7 @@ test.describe('page editor cover rows', () => {
     expect(coverRefData(outside, 'prior_url')).toEqual({ prior_external: true });
     const data = coverChangeData({ url: outside, position: 50 }, null, 's');
     expect(JSON.stringify(data)).not.toContain('secret');
-    expect(coverRefData('media://abc', 'url')).toEqual({ url: 'media://abc' });
+    expect(coverRefData('media://abc', 'url')).toEqual({ external: true });
   });
 });
 
@@ -68,8 +68,14 @@ test.describe('which cover references a row names', () => {
     for (const ref of [
       'pages/syllabus/assets/1700000000000-hero.png',
       'media://11111111-1111-4111-8111-111111111111',
+      'media://AAAAAAAA-1111-4111-8111-11111111111A',
       'hero.png',
       'pages/week 1/assets/my cover.png',
+      'pages/week 1/assets/cover (1).png',
+      'pages/a/assets/photo_2024-01-01 (copy).JPG',
+      'pages/café/assets/обложка.png',
+      'pages/週/assets/表紙.png',
+      '.github/cover.png',
     ]) {
       expect(isOwnCoverRef(ref), ref).toBe(true);
       expect(coverRefData(ref, 'url')).toEqual({ url: ref });
@@ -93,6 +99,28 @@ test.describe('which cover references a row names', () => {
       'pages/x.png\nnext',
       'media://11111111-1111-4111-8111-111111111111?sig=abc',
       `pages/${'a'.repeat(COVER_REF_MAX)}.png`,
+      // A scheme, percent-encoded or not, and an address without one.
+      'https%3A%2F%2Fimages.example%2Fx.png',
+      'https%3a//images.example/x.png',
+      'pages/x%2Epng',
+      'x.com/a&token=1',
+      'x.com/a=1',
+      'pages/x.png:alt',
+      // Format and separator characters that change how a value reads.
+      'pages/\u202Egnp.x',
+      'pages/x.png\u2028next',
+      '\uFEFFpages/x.png',
+      'pages/x\u200B.png',
+      'pages/x.png\tnext',
+      // Escaping the repository, or not quite a path.
+      '../secrets/x.png',
+      'pages/../../x.png',
+      'pages/a/..',
+      '..',
+      'pages/',
+      '',
+      'media://abc',
+      'media://11111111-1111-4111-8111-111111111111/x.png',
     ]) {
       expect(isOwnCoverRef(ref), ref).toBe(false);
       expect(coverRefData(ref, 'url'), ref).toEqual({ external: true });

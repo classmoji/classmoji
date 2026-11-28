@@ -13,19 +13,27 @@ export interface AuditCover {
 /** The longest stored cover reference a row records. */
 export const COVER_REF_MAX = 300;
 
-/** A `media://` reference: the scheme and an id, nothing after it. */
-const MEDIA_REF = /^media:\/\/[0-9A-Za-z-]{1,64}$/;
+/** A `media://` reference: the scheme and a uuid, nothing after it. */
+const MEDIA_REF = /^media:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * A plain relative repository path: no scheme or other `:`, no `//`, not
- * rooted, no query, fragment, backslash or control character (a space, which
- * a kept file name may hold, is allowed).
+ * One segment of a repository path: letters and digits of any script, space,
+ * `.`, `_`, `-`, `(` and `)`, and nothing else.
  */
-const REPO_PATH = /^(?![/\\ ])(?!.*\/\/)[^:?#\\\p{Cc}]+$/u;
+const PATH_SEGMENT = /^[\p{L}\p{N} ._()-]+$/u;
 
-/** Whether a stored cover reference is one of the class's own, as a row may name it. */
+/**
+ * Whether a stored cover reference is one of the class's own, as a row may
+ * name it: at most `COVER_REF_MAX` characters, and either a `media://`
+ * reference or a relative repository path of `PATH_SEGMENT`s joined by single
+ * `/`s (not rooted, no `..`). An allow-list: a scheme, a query, a fragment, an
+ * escape, a backslash or any control, format or separator character makes it
+ * outside.
+ */
 export function isOwnCoverRef(url: string): boolean {
-  return url.length <= COVER_REF_MAX && (MEDIA_REF.test(url) || REPO_PATH.test(url));
+  if (url.length > COVER_REF_MAX) return false;
+  if (MEDIA_REF.test(url)) return true;
+  return url.split('/').every(segment => segment !== '..' && PATH_SEGMENT.test(segment));
 }
 
 /**
