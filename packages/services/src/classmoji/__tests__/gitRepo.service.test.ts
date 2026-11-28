@@ -12,7 +12,7 @@ vi.mock('@classmoji/database', () => ({
   }),
 }));
 
-const { create, countForRepository } = await import('../gitRepo.service.ts');
+const { create, countForRepository, countInClassroom } = await import('../gitRepo.service.ts');
 
 describe('gitRepo.countForRepository', () => {
   beforeEach(() => countMock.mockReset());
@@ -23,6 +23,25 @@ describe('gitRepo.countForRepository', () => {
     expect(countMock).toHaveBeenCalledWith({
       where: { classroom_id: 'classroom-1', repository_id: 'repository-1' },
     });
+  });
+
+  it('narrows to the repos with no project board yet', async () => {
+    countMock.mockResolvedValue(1);
+    await countForRepository('classroom-1', 'repository-1', { withoutProject: true });
+    expect(countMock).toHaveBeenCalledWith({
+      where: { classroom_id: 'classroom-1', repository_id: 'repository-1', project_id: null },
+    });
+  });
+
+  it("counts a classroom's repos on one provider", async () => {
+    countMock.mockResolvedValue(4);
+    await expect(countInClassroom('classroom-1', 'GITLAB')).resolves.toBe(4);
+    expect(countMock).toHaveBeenCalledWith({
+      where: { classroom_id: 'classroom-1', provider: 'GITLAB' },
+    });
+    countMock.mockClear();
+    await expect(countInClassroom('', 'GITLAB')).resolves.toBe(0);
+    expect(countMock).not.toHaveBeenCalled();
   });
 
   it('is 0 without querying for an id that is not one', async () => {

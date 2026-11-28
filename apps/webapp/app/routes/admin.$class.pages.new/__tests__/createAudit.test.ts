@@ -233,11 +233,40 @@ describe('api.pages.batch — audit rows', () => {
     expect(auditEntry().metadata).toMatchObject({ linked_repository_id: 'repo-7' });
   });
 
-  it('writes no row for batch-init, which creates no page', async () => {
-    mocks.ensureContentRepo.mockResolvedValue({ repoName: 'cs52-content' });
+  it('writes no row for a batch-init whose content repository was already there', async () => {
+    mocks.ensureContentRepo.mockResolvedValue({ repoName: 'cs52-content', created: false });
 
-    await submit({ intent: 'batch-init', classSlug: CLASS_SLUG });
+    const res = (await submit({ intent: 'batch-init', classSlug: CLASS_SLUG })) as Response;
 
+    await expect(res.json()).resolves.toEqual({ initialized: true, repoName: 'cs52-content' });
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('records a batch-init that made the content repository, in the gate classroom', async () => {
+    mocks.ensureContentRepo.mockResolvedValue({ repoName: 'cs52-content', created: true });
+
+    const res = (await submit({ intent: 'batch-init', classSlug: CLASS_SLUG })) as Response;
+
+    await expect(res.json()).resolves.toEqual({ initialized: true, repoName: 'cs52-content' });
+    expect(mocks.ensureContentRepo).toHaveBeenCalledWith('class-1');
+    expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith({
+      request: sameObject(routeRequest),
+      classroomId: 'class-1',
+      userId: 'owner-1',
+      role: 'OWNER',
+      action: 'CREATE',
+      resourceType: 'CONTENT_SETTINGS',
+      resourceId: 'class-1',
+      metadata: { tool: 'web:pages.batch_init', content_repo_created: true },
+    });
+  });
+
+  it('writes no row when the content repository could not be made', async () => {
+    mocks.ensureContentRepo.mockRejectedValue(new Error('no permission'));
+
+    const res = (await submit({ intent: 'batch-init', classSlug: CLASS_SLUG })) as Response;
+
+    await expect(res.json()).resolves.toEqual({ error: 'no permission' });
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 

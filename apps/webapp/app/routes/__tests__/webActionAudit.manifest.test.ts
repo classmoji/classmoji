@@ -145,12 +145,13 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.repos_.$title#deleteRepo': 'service:HelperService.deleteRepository',
   'admin.$class.repos_.$title#addGrader': 'service:HelperService.addGraderInClassroom',
   'admin.$class.repos_.$title#removeGrader': 'service:HelperService.removeGraderInClassroom',
-  'admin.$class.repos_.$title#createProjects': 'unclassified:project board creation',
+  'admin.$class.repos_.$title#createProjects': 'route:web:repos.create_projects',
   'admin.$class.repos_.form#createTag': 'service:organizationTag.findOrCreate',
   'admin.$class.repos_.form#create': 'service:repository.create',
   'admin.$class.repos_.form#update': 'service:repository.updateFromForm',
   'api.repos.$id.contributor-link#*': 'service:repoAnalytics.linkContributor',
-  'api.repos.$id.refresh#*': 'unclassified:analytics refresh',
+  'api.repos.$id.refresh#*':
+    'exempt:recomputes the analytics snapshot from the provider; changes nothing a person entered',
   'admin.$class.teams#*': 'service:teamAdmin.deleteTeam',
   'admin.$class.teams.new#createTag': 'service:organizationTag.findOrCreate',
   'admin.$class.teams.new#createTeam': 'service:teamAdmin.createTeam',
@@ -179,7 +180,7 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.pages#*': REFUSES,
   'admin.$class.pages.new#import': 'route:web:pages.create_import',
   'admin.$class.pages.new#*': 'route:web:pages.create_blank',
-  'api.pages.batch#batch-init': 'unclassified:content repository setup',
+  'api.pages.batch#batch-init': 'route:web:pages.batch_init',
   'api.pages.batch#batch-import-single': 'route:web:pages.create_batch',
   'api.pages.batch#*': REFUSES,
   'admin.$class.slides#status': 'route:web:slides.status',
@@ -288,7 +289,7 @@ const ACTIONS: Record<string, Entry> = {
     'service:letterGradeMapping.replaceAll',
   'admin.$class.settings.grades#remapOrphanedEmojis':
     'route:web:settings.grades.remap_orphaned_emojis',
-  'admin.$class.settings.repos#repairWebhooks': 'unclassified:webhook repair',
+  'admin.$class.settings.repos#repairWebhooks': 'route:web:settings.repos.repair_webhooks',
   'admin.$class.settings.repos#*': 'service:orgRepoSettings.updateOrgRepoSettings',
   'admin.$class.settings.team#createTag': 'service:organizationTag.findOrCreate',
   'admin.$class.settings.team#deleteTag': 'service:organizationTag.deleteInClassroom',
@@ -316,15 +317,11 @@ const ACTIONS: Record<string, Entry> = {
  * is added, never added here. This list only shrinks.
  */
 const UNCLASSIFIED = new Set([
-  'admin.$class.repos_.$title#createProjects',
-  'admin.$class.settings.repos#repairWebhooks',
-  'api.pages.batch#batch-init',
   'api.quiz#startQuiz',
   'api.quiz#restartQuiz',
   'api.quiz#updateMetrics',
   'api.quiz#recordModalClose',
   'api.quiz#recordModalOpen',
-  'api.repos.$id.refresh#*',
 ]);
 
 /**

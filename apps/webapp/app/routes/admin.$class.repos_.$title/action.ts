@@ -6,6 +6,7 @@ import { ClassmojiService, HelperService } from '@classmoji/services';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { ActionTypes } from '~/constants';
 import { auditActor } from '~/utils/auditActor.server';
+import { addClassroomAuditLog } from '~/utils/helpers';
 import { tasks } from '@trigger.dev/sdk/v3';
 import type { Route } from './+types/route';
 
@@ -151,10 +152,31 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       );
       if (!repository) return { action: 'CREATE_PROJECTS', error: REPO_NOT_FOUND };
 
+      // The repos the run will make a board for, counted before it starts
+      // (it sets each one's project as it goes). Unknown if it cannot be read.
+      const repos = await ClassmojiService.gitRepo
+        .countForRepository(classroom.id, repository.id, { withoutProject: true })
+        .catch((error: unknown) => {
+          console.error('[createProjects] Could not count the repos for the audit row:', error);
+          return null;
+        });
+
       // Trigger the backfill task to create projects for repos without them
       const handle = await tasks.trigger('gh-create_projects_for_repository', {
         repositoryId: repository.id,
         classroomSlug: classSlug,
+      });
+
+      // One row per backfill, once its run is queued.
+      await addClassroomAuditLog({
+        request,
+        classroomId: classroom.id,
+        userId,
+        role: membership!.role,
+        action: 'CREATE',
+        resourceType: 'GITHUB_PROJECTS',
+        resourceId: repository.id,
+        metadata: { tool: 'web:repos.create_projects', repos },
       });
 
       return {
