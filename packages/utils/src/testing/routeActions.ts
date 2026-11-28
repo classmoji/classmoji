@@ -269,11 +269,7 @@ const declares = (text: string, name: string) =>
  * module imports or declares; null when the module has no action. Read
  * comment-free.
  */
-export function actionSource(
-  file: string,
-  name: string,
-  routesDir: string
-): ActionSource | null {
+export function actionSource(file: string, name: string, routesDir: string): ActionSource | null {
   const text = stripComments(readFileSync(file, 'utf8'));
   if (name === 'action' ? OWN_ACTION.test(text) : declares(text, name)) {
     return { file, name, routeId: routeIdOf(file, routesDir) };
@@ -521,6 +517,8 @@ export function splitIntents(action: string, source = ''): IntentSplit {
   const guards: Array<[number, number]> = [];
   for (const m of action.matchAll(/([\w.]+)\s*===?\s*(['"])([\w.-]+)\2/g)) {
     if (!DISPATCH_NAME.test(m[1])) continue;
+    // `typeof intent === 'string'` checks the value's type, not which intent it is.
+    if (/\btypeof\s+$/.test(action.slice(Math.max(0, m.index - 16), m.index))) continue;
     compared = true;
     const guarded = guardedBlock(action, m.index);
     if (guarded && !guards.some(([from]) => from === guarded[0])) guards.push(guarded);
