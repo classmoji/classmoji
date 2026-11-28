@@ -137,19 +137,27 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     repositoryAssignment.git_repo.student_id !== userId
   ) {
     // Recorded when the submission exists: another classroom's, or another
-    // student's (the same answer either way, and for a missing one).
+    // student's (the same answer either way, and for a missing one). A
+    // submission of the caller's own team is refused the same way (a team
+    // repository has no single student) and records nothing: it is theirs.
     if (repositoryAssignment) {
-      await recordRefusal(
-        request,
-        { userId, classroom, role: membership?.role },
-        {
-          tool: 'web:student.regrade-requests.new',
-          reason:
-            repositoryAssignment.git_repo.classroom_id !== classroom.id
-              ? 'other_classroom'
-              : 'not_owner',
-        }
-      );
+      const otherClassroom = repositoryAssignment.git_repo.classroom_id !== classroom.id;
+      const ownTeam =
+        !otherClassroom &&
+        (await ClassmojiService.teamMembership.isTeamMember(
+          repositoryAssignment.git_repo.team_id,
+          userId
+        ));
+      if (!ownTeam) {
+        await recordRefusal(
+          request,
+          { userId, classroom, role: membership?.role },
+          {
+            tool: 'web:student.regrade-requests.new',
+            reason: otherClassroom ? 'other_classroom' : 'not_owner',
+          }
+        );
+      }
     }
     throw new Response('Assignment not found or not yours', { status: 403 });
   }
