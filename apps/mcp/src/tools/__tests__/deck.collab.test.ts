@@ -603,6 +603,29 @@ describe('live preview accept', () => {
     expect(mocks.acceptDeckPreview).not.toHaveBeenCalled();
   });
 
+  it('records the picks a live merge applied (at most 100, ids bounded) and their count', async () => {
+    route('POST', 'merge-preview', () => ({ status: 200, body: { applied: true, version: 7 } }));
+    const picks = Array.from({ length: 101 }, (_, i) => ({
+      id: i === 0 ? 'x'.repeat(300) : `s-${i}`,
+      choose: 'theirs' as const,
+    }));
+    await deckPreviewAcceptTool.handler(
+      { classroom: 'org/x', slide_id: SLIDE_ID, resolutions: picks },
+      CTX
+    );
+    const row = mocks.auditCreate.mock.calls
+      .map(call => call[0] as { data: Record<string, unknown> })
+      .find(r => r.data.tool === 'deck_preview_accept');
+    const recorded = row?.data.resolutions as Array<{ id: string; choose: string }>;
+    expect(recorded).toHaveLength(100);
+    expect(recorded[0]).toEqual({ id: 'x'.repeat(200), choose: 'theirs' });
+    expect(row?.data).toMatchObject({
+      committed_to: 'live',
+      new_version: 7,
+      resolutions_count: 101,
+    });
+  });
+
   it('keeps the preview when it gained commits during the accept', async () => {
     route('POST', 'merge-preview', () => ({ status: 200, body: { applied: true, version: 6 } }));
     mocks.compareBranches

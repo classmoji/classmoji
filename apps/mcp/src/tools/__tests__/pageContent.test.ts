@@ -19,7 +19,7 @@
  * so importing the real service module never touches git/prisma providers.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolContext } from '../../mcp/registry.ts';
 
 const mocks = vi.hoisted(() => ({
@@ -38,6 +38,8 @@ const mocks = vi.hoisted(() => ({
   canonicalizePageCoverRef: vi.fn(),
   compareBranches: vi.fn(),
   auditCreate: vi.fn(),
+  classroomFindAll: vi.fn(),
+  findByClassroomAndUser: vi.fn(),
 }));
 
 // Stub ContentService BEFORE the real pageContent.service module loads, so
@@ -70,6 +72,15 @@ vi.mock('@classmoji/services', async () => {
       compareBranches: (...a: unknown[]) => mocks.compareBranches(...a),
     },
     ClassmojiService: {
+      // The classroom lookup a call through the registry makes.
+      classroom: {
+        findAll: (...a: unknown[]) => mocks.classroomFindAll(...a),
+        getClassroomForUI: (c: unknown) => c,
+        getTimeZone: async () => null,
+      },
+      classroomMembership: {
+        findByClassroomAndUser: (...a: unknown[]) => mocks.findByClassroomAndUser(...a),
+      },
       media: { isMediaRoutingError: routing.isMediaRoutingError },
       contentDelivery: {
         uploadFileTypes: (...a: unknown[]) => mocks.uploadFileTypes(...a),
@@ -108,6 +119,8 @@ vi.mock('@classmoji/services', async () => {
     },
   };
 });
+
+const { callThroughRegistry, resultJson } = await import('../../__tests__/support/registryCall.ts');
 
 const {
   MAX_CONTENT_BASE64_CHARS,
@@ -230,6 +243,13 @@ beforeEach(() => {
   // service owns the real decision; these tests own the tool's reaction to it.
   mocks.canonicalizePageCoverRef.mockImplementation(async (_page, ref) => ref);
   mocks.compareBranches.mockResolvedValue({ merge_base_sha: 'base-sha' });
+  mocks.classroomFindAll.mockResolvedValue([{ id: 'class-1', status: 'ACTIVE', settings: {} }]);
+  mocks.findByClassroomAndUser.mockResolvedValue({ id: 'm-1', role: 'TEACHER' });
+});
+
+// A handler called directly marks the shared context; no test inherits it.
+afterEach(() => {
+  delete CTX.auditIncomplete;
 });
 
 // ─── S1: cross-classroom pages are invisible to every tool ──────────────────
@@ -1248,7 +1268,6 @@ describe('page_preview_accept', () => {
     );
     expect(parse(result)).toEqual({ success: true, merged: true, new_sha: 'merge-sha' });
     expect(CTX.auditIncomplete).toBe(true);
-    delete CTX.auditIncomplete;
   });
 
   it('preview_kept (concurrent stacking apply during accept) surfaces in payload + audit', async () => {
@@ -1512,8 +1531,78 @@ describe('page_preview_discard', () => {
     });
     // Nothing was deleted: the service writes no DELETE row, nor does the tool.
     expect(mocks.auditCreate).not.toHaveBeenCalled();
-    expect(payload).not.toHaveProperty('audit_incomplete');
   });
+});
+
+// ─── The service's missed row, as a client sees it ───────────────────────────
+
+describe('a missed service row through the registry', () => {
+  const WRITTEN = { written: 1, missed: 0 };
+  const MISSED = { written: 0, missed: 1 };
+  const NONE = { written: 0, missed: 0 };
+  const RESOLUTIONS = [{ id: 'h1', choose: 'ours' as const }];
+
+  const cases = [
+    {
+      tool: pagePreviewDiscardTool,
+      args: { classroom: 'org/x', page_id: PAGE_ID },
+      answer: (audit: typeof WRITTEN) =>
+        mocks.discardPreview.mockResolvedValue({ discarded: true, existed: true, audit }),
+    },
+    {
+      tool: pagePreviewAcceptTool,
+      args: { classroom: 'org/x', page_id: PAGE_ID, resolutions: RESOLUTIONS },
+      answer: (audit: typeof WRITTEN) => {
+        mocks.getPreviewStatus.mockResolvedValue({ exists: true, commits_ahead: 1 });
+        mocks.resolvePreviewConflicts.mockResolvedValue({
+          merged: true,
+          semantic: true,
+          auto_merged: 1,
+          resolved: RESOLUTIONS,
+          sha: 'resolved-sha',
+          audit,
+        });
+      },
+    },
+    {
+      tool: pageAssetUploadTool,
+      args: {
+        classroom: 'org/x',
+        page_id: PAGE_ID,
+        filename: 'hero.png',
+        content_base64: PNG_BASE64,
+      },
+      answer: (audit: typeof WRITTEN) =>
+        mocks.uploadPageAsset.mockResolvedValue({
+          url: 'pages/syllabus/assets/1700000000000-hero.png',
+          path: 'pages/syllabus/assets/1700000000000-hero.png',
+          sha: 'blob-sha',
+          displayUrl: SIGNED_COVER_URL,
+          audit,
+        }),
+    },
+  ];
+
+  it.each(cases.map(c => [c.tool.name, c] as const))(
+    '%s: the same answer, with audit_incomplete only when the row was missed',
+    async (_name, { tool, args, answer }) => {
+      answer(WRITTEN);
+      const written = await callThroughRegistry(tool, args, 'teacher-1');
+      expect(written.isError).toBeFalsy();
+      expect(resultJson(written)).not.toHaveProperty('audit_incomplete');
+
+      answer(MISSED);
+      const missed = await callThroughRegistry(tool, args, 'teacher-1');
+      expect(missed.isError).toBeFalsy();
+      expect(resultJson(missed)).toEqual({ ...resultJson(written), audit_incomplete: true });
+
+      // A call that owed no row (a branch already gone) gets no field.
+      answer(NONE);
+      expect(resultJson(await callThroughRegistry(tool, args, 'teacher-1'))).toEqual(
+        resultJson(written)
+      );
+    }
+  );
 });
 
 // ─── Cover image on the read side ────────────────────────────────────────────

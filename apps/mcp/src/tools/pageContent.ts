@@ -27,6 +27,7 @@
  * classroom_id before touching GitHub (loadPageWithRepoInClassroom).
  */
 
+import { auditResolutions } from '@classmoji/services/audit-label';
 import { ClassmojiService, ContentService, validateFile } from '@classmoji/services';
 import type { SnapshotResponse } from '@classmoji/collab';
 import {
@@ -1225,9 +1226,7 @@ async function acceptPreviewLive(
       committed_to: 'live',
       semantic: true,
       new_version: outcome.version,
-      ...(args.resolutions?.length
-        ? { resolutions: args.resolutions.map(({ id, choose }) => ({ id, choose })) }
-        : {}),
+      ...(args.resolutions?.length ? auditResolutions(args.resolutions) : {}),
       ...(previewKept ? { preview_kept: true } : {}),
     },
   });

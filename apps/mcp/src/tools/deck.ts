@@ -73,6 +73,7 @@ import {
 import type { SnapshotResponse } from '@classmoji/collab';
 import { COOKIE_DOMAIN } from '@classmoji/auth/secret';
 import { appFrameHosts } from '@classmoji/services/slides/frame-refs';
+import { auditResolutions } from '@classmoji/services/audit-label';
 import { ClassmojiService, ContentService } from '@classmoji/services';
 import { z } from 'zod';
 import { uuidString } from '@classmoji/utils/zod-formats';
@@ -1212,9 +1213,7 @@ async function acceptDeckPreviewLive(
       committed_to: 'live',
       semantic: true,
       new_version: outcome.version,
-      ...(args.resolutions?.length
-        ? { resolutions: args.resolutions.map(({ id, choose }) => ({ id, choose })) }
-        : {}),
+      ...(args.resolutions?.length ? auditResolutions(args.resolutions) : {}),
       ...(previewKept ? { preview_kept: true } : {}),
     },
   });

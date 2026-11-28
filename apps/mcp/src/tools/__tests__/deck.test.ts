@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   resolveSharedThemeUrls: vi.fn(),
   auditCreate: vi.fn(),
   findMembership: vi.fn(),
+  classroomFindAll: vi.fn(),
 }));
 
 vi.mock('@classmoji/services/slides', async () => {
@@ -77,12 +78,20 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: {
       findByClassroomAndUser: (...a: unknown[]) => mocks.findMembership(...a),
     },
+    // The classroom lookup a call through the registry makes.
+    classroom: {
+      findAll: (...a: unknown[]) => mocks.classroomFindAll(...a),
+      getClassroomForUI: (c: unknown) => c,
+      getTimeZone: async () => null,
+    },
   },
 }));
 
 const { DeckParseError } = await vi.importActual<
   typeof import('../../../../../packages/services/src/slides/deckHtml.ts')
 >('../../../../../packages/services/src/slides/deckHtml.ts');
+
+const { callThroughRegistry, resultJson } = await import('../../__tests__/support/registryCall.ts');
 
 const {
   deckOutlineTool,
@@ -1345,4 +1354,63 @@ describe('deck_preview_discard', () => {
     // Nothing was deleted, so nothing is recorded as deleted.
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
+});
+
+// ─── The service's missed row, as a client sees it ───────────────────────────
+
+describe('a missed service row through the registry', () => {
+  const WRITTEN = { written: 1, missed: 0 };
+  const MISSED = { written: 0, missed: 1 };
+  const NONE = { written: 0, missed: 0 };
+  const RESOLUTIONS = [{ id: 'aaa', choose: 'ours' as const }];
+
+  beforeEach(() => {
+    mocks.classroomFindAll.mockResolvedValue([{ id: 'class-1', status: 'ACTIVE', settings: {} }]);
+    mocks.findMembership.mockResolvedValue({ id: 'm-1', role: 'TEACHER' });
+  });
+
+  const cases = [
+    {
+      tool: deckPreviewDiscardTool,
+      args: { classroom: 'org/x', slide_id: SLIDE_ID },
+      answer: (audit: typeof WRITTEN) =>
+        mocks.discardDeckPreview.mockResolvedValue({ discarded: true, existed: true, audit }),
+    },
+    {
+      tool: deckPreviewAcceptTool,
+      args: { classroom: 'org/x', slide_id: SLIDE_ID, resolutions: RESOLUTIONS },
+      answer: (audit: typeof WRITTEN) => {
+        mocks.getDeckPreviewStatus.mockResolvedValue({ exists: true, commits_ahead: 1 });
+        mocks.resolveDeckPreviewConflicts.mockResolvedValue({
+          merged: true,
+          semantic: true,
+          html_regenerated: true,
+          auto_merged: 1,
+          resolved: RESOLUTIONS,
+          sha: 'resolved-sha',
+          audit,
+        });
+      },
+    },
+  ];
+
+  it.each(cases.map(c => [c.tool.name, c] as const))(
+    '%s: the same answer, with audit_incomplete only when the row was missed',
+    async (_name, { tool, args, answer }) => {
+      answer(WRITTEN);
+      const written = await callThroughRegistry(tool, args, 'teacher-1');
+      expect(written.isError).toBeFalsy();
+      expect(resultJson(written)).not.toHaveProperty('audit_incomplete');
+
+      answer(MISSED);
+      const missed = await callThroughRegistry(tool, args, 'teacher-1');
+      expect(missed.isError).toBeFalsy();
+      expect(resultJson(missed)).toEqual({ ...resultJson(written), audit_incomplete: true });
+
+      answer(NONE);
+      expect(resultJson(await callThroughRegistry(tool, args, 'teacher-1'))).toEqual(
+        resultJson(written)
+      );
+    }
+  );
 });

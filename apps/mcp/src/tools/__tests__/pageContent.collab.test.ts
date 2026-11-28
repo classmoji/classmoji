@@ -1177,6 +1177,16 @@ describe('live preview accept', () => {
     expect(calls.find(call => call.method === 'POST')?.body).toMatchObject({
       resolutions: [{ id: 'p1', choose: 'theirs' }],
     });
+    // The row lists the picks (at most 100, ids bounded) and counts them.
+    expect(mocks.auditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          tool: 'page_preview_accept',
+          resolutions: [{ id: 'p1', choose: 'theirs' }],
+          resolutions_count: 1,
+        }),
+      })
+    );
 
     calls = [];
     await expect(

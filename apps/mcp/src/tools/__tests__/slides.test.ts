@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   deleteSlide: vi.fn(),
   auditCreate: vi.fn(),
   findMembership: vi.fn(),
+  classroomFindAll: vi.fn(),
 }));
 
 vi.mock('@classmoji/services/slides', () => ({
@@ -56,11 +57,18 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: {
       findByClassroomAndUser: (...a: unknown[]) => mocks.findMembership(...a),
     },
+    // The classroom lookup a call through the registry makes.
+    classroom: {
+      findAll: (...a: unknown[]) => mocks.classroomFindAll(...a),
+      getClassroomForUI: (c: unknown) => c,
+      getTimeZone: async () => null,
+    },
   },
 }));
 
 const { listSlidesTool, slideCreateTool, slideUpdateTool, slideDeleteTool } =
   await import('../slides.ts');
+const { callThroughRegistry, resultJson } = await import('../../__tests__/support/registryCall.ts');
 
 const SLIDE_ID = '22222222-2222-4222-8222-222222222222';
 
@@ -479,5 +487,39 @@ describe('slide_delete', () => {
 
     expect(payload.shared_theme).toEqual({ name: 'corp-deck', deleted: false });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+});
+
+// ─── The service's missed row, as a client sees it ───────────────────────────
+
+describe('slide_delete: a missed service row through the registry', () => {
+  beforeEach(() => {
+    mocks.classroomFindAll.mockResolvedValue([{ id: 'class-1', status: 'ACTIVE', settings: {} }]);
+    mocks.findMembership.mockResolvedValue({ id: 'm-1', role: 'TEACHER' });
+  });
+
+  const answer = (audit: { written: number; missed: number }) =>
+    mocks.deleteSlide.mockResolvedValue({
+      success: true,
+      themeName: null,
+      themeDeleted: false,
+      otherSlidesUsingTheme: 0,
+      audit,
+    });
+  const args = { classroom: 'org/x', slide_id: SLIDE_ID };
+
+  it('the same answer, with audit_incomplete only when the row was missed', async () => {
+    answer({ written: 1, missed: 0 });
+    const written = await callThroughRegistry(slideDeleteTool, args, 'teacher-1');
+    expect(written.isError).toBeFalsy();
+    expect(resultJson(written)).not.toHaveProperty('audit_incomplete');
+    expect(mocks.deleteSlide.mock.calls[0][0]).toMatchObject({
+      actor: MCP_ACTOR('slide_delete'),
+    });
+
+    answer({ written: 0, missed: 1 });
+    const missed = await callThroughRegistry(slideDeleteTool, args, 'teacher-1');
+    expect(missed.isError).toBeFalsy();
+    expect(resultJson(missed)).toEqual({ ...resultJson(written), audit_incomplete: true });
   });
 });
