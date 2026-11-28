@@ -34,7 +34,8 @@
     "./sentry-node": "./src/sentryNode.ts",
     "./error-report": "./src/errorReport.ts",
     "./testing/route-actions": "./src/testing/routeActions.ts",
-    "./testing/action-audit": "./src/testing/actionAudit.ts"
+    "./testing/action-audit": "./src/testing/actionAudit.ts",
+    "./testing/refusal-guard": "./src/testing/refusalGuard.ts"
   },
   "dependencies": {
     "@sentry/core": "11.11.0",

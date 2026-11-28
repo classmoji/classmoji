@@ -2,10 +2,11 @@
  * Every read-only-classroom refusal in the webapp records itself: each call of
  * the mutation gate (`assertClassroomMutationAllowed`, thrown) and of the
  * returned refusals (`formMutationBlocked`, `mutationRefusal`) in app/routes is
- * preceded, in the same function, by `await recordMutationRefusal(…)`
- * (`@classmoji/auth/refusal-audit`), which writes the ACCESS_DENIED row when
- * the same rule refuses. Read from disk, comments left out: a new call site
- * without its recorder fails here. The rows themselves are pinned by
+ * preceded, in the same function and since the previous gate call there, by
+ * `await recordMutationRefusal(…)` (`@classmoji/auth/refusal-audit`), which
+ * writes the ACCESS_DENIED row when the same rule refuses. Read from disk,
+ * comments left out (`@classmoji/utils/testing/refusal-guard`): a new call
+ * site without its recorder fails here. The rows themselves are pinned by
  * packages/auth's refusalAudit.test.ts and the route tests (forms, api.quiz,
  * calendar).
  */
@@ -13,11 +14,12 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { gateSites, isNameNotCall } from '@classmoji/utils/testing/refusal-guard';
 
 import { ROUTES_DIR, stripComments } from '../../__tests__/support/webActions.ts';
 
-const GATES = /(?<![\w$.])(assertClassroomMutationAllowed|formMutationBlocked|mutationRefusal)\s*\(/g;
-const RECORDER = /await\s+recordMutationRefusal\s*\(/g;
+const GATES =
+  /(?<![\w$.])(assertClassroomMutationAllowed|formMutationBlocked|mutationRefusal)\s*\(/g;
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap(entry => {
@@ -27,21 +29,11 @@ function files(dir: string): string[] {
   });
 }
 
-/** Each gate call with no recorder between it and the previous gate call (or the file's start). */
-function unrecorded(text: string): number[] {
-  const missing: number[] = [];
-  let from = 0;
-  for (const match of text.matchAll(GATES)) {
-    const before = text.slice(from, match.index);
-    // An import or export of the name is not a call.
-    const line = text.slice(text.lastIndexOf('\n', match.index) + 1, match.index);
-    if (/^\s*(import|export)\b/.test(line) || /^\s*\w+,?\s*$/.test(line)) continue;
-    if (!RECORDER.test(before)) missing.push(text.slice(0, match.index).split('\n').length);
-    RECORDER.lastIndex = 0;
-    from = match.index + match[0].length;
-  }
-  return missing;
-}
+/** The lines of the gate calls with no recorder before them in their function. */
+const unrecorded = (text: string): number[] =>
+  gateSites(text, GATES, isNameNotCall)
+    .filter(site => !site.recorded)
+    .map(site => site.line);
 
 describe('read-only refusals record themselves', () => {
   const sites = files(ROUTES_DIR).flatMap(file => {
@@ -70,5 +62,18 @@ describe('read-only refusals record themselves', () => {
         };
       `)
     ).toEqual([5]);
+  });
+
+  it('does not count a recorder in another function', () => {
+    expect(
+      unrecorded(`
+        const read = async ({ request }) => {
+          await recordMutationRefusal(request, { userId, classroom, role }, 'web:x');
+        };
+        export const action = async ({ request }) => {
+          assertClassroomMutationAllowed({ status: classroom.status, role });
+        };
+      `)
+    ).toEqual([6]);
   });
 });
