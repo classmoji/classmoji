@@ -7,7 +7,7 @@ import getPrisma from '@classmoji/database';
 import { ContentService } from '@classmoji/content';
 import { assertSlideAccess } from '@classmoji/auth/server';
 import { auditActor } from '@classmoji/auth/audit-actor';
-import { auditLabel } from '@classmoji/services/audit-label';
+import { auditLabel, auditResolutions } from '@classmoji/services/audit-label';
 import {
   ClassmojiService,
   isCommitTooLargeRefusal,
@@ -113,6 +113,7 @@ import { recordAudit } from '~/utils/audit.server';
 import {
   DECK_CHECKPOINT_REQUEST_ID,
   acceptDeckPreviewLive,
+  type LiveDeckMerge,
   deckCollabData,
   fetchLiveDeck,
   liveEditingEnv,
@@ -1820,12 +1821,11 @@ export const action = async ({
         slide,
         (paths as string[]).filter(path => !failed.has(path))
       );
-      // Counts only; none when nothing was deleted.
-      const deletedCount = (paths as string[]).filter(path => !failed.has(path)).length;
-      if (deletedCount > 0) {
+      // Counts only, as the delete reports them; none when nothing was deleted.
+      if (result.deleted > 0) {
         await audit('DELETE', 'slides:deck.images_delete', {
-          deleted: deletedCount,
-          ...(failed.size > 0 ? { failed: failed.size } : {}),
+          deleted: result.deleted,
+          ...(result.errors.length > 0 ? { failed: result.errors.length } : {}),
         });
       }
 
@@ -1928,6 +1928,19 @@ export const action = async ({
         );
       }
     }
+    // As MCP `deck_preview_accept` records a live merge.
+    const liveMergeRow = (merge: LiveDeckMerge, extra: Record<string, unknown> = {}) =>
+      audit('UPDATE', 'slides:deck.preview_accept', {
+        outcome: 'merged',
+        committed_to: 'live',
+        semantic: true,
+        ...(merge.version !== undefined ? { new_version: merge.version } : {}),
+        ...(merge.resolutions.length > 0 ? auditResolutions(merge.resolutions) : {}),
+        ...extra,
+      });
+    // Set once the live deck has the merge: a failure after it (deleting the
+    // branch) still owes the merge's row.
+    let liveMerge: LiveDeckMerge | null = null;
     try {
       const status = await getDeckPreviewStatus(slide);
       if (!status.exists) return { error: 'No pending preview to accept' };
@@ -1936,6 +1949,9 @@ export const action = async ({
         slide,
         actor: await liveActor(),
         resolutions: liveResolutions,
+        onMerged: merge => {
+          liveMerge = merge;
+        },
       });
       if (!result.ok && 'conflicts' in result) {
         // The existing chooser renders these and re-submits with resolutions.
@@ -1946,16 +1962,13 @@ export const action = async ({
         );
       }
       if (!result.ok) return data({ error: result.error }, { status: result.status });
-      // As MCP `deck_preview_accept` records a live merge.
-      await audit('UPDATE', 'slides:deck.preview_accept', {
-        outcome: 'merged',
-        committed_to: 'live',
-        semantic: true,
-        ...(result.version !== undefined ? { new_version: result.version } : {}),
-        ...(result.resolutions.length > 0 ? { resolutions: result.resolutions } : {}),
-      });
+      liveMerge = null;
+      await liveMergeRow(result);
       return redirect(`/${slideId}?notice=preview-accepted`);
     } catch (error: unknown) {
+      // Merged into the live deck, then its branch could not be deleted.
+      const merged = liveMerge as LiveDeckMerge | null;
+      if (merged) await liveMergeRow(merged, { preview_kept: true });
       console.error('Failed to accept preview into the live deck:', error);
       reportActionFailure(error, 'preview-accept');
       return data({ error: "Couldn't merge the preview. Try again." }, { status: 502 });
@@ -2134,6 +2147,35 @@ export const action = async ({
     deckAccessFor('viewer', { canEdit: true }, slide)
   );
 
+  /**
+   * The row of a save that made a commit (as MCP `deck_apply` records a git
+   * apply; the deck by field name), written as soon as the commit is known:
+   * the token it was made against when it is a git sha, the picks a merge
+   * applied (well-formed ones, bounded), and the main-side changes it folded in.
+   */
+  const recordSave = (
+    committed: { sha: string; commit: string },
+    {
+      against,
+      picks,
+      concurrent,
+    }: { against: string | undefined; picks: MergeResolution[] | null; concurrent: number }
+  ) => {
+    const applied = (picks ?? []).filter(
+      (pick): pick is MergeResolution =>
+        typeof pick?.id === 'string' && (pick.choose === 'ours' || pick.choose === 'theirs')
+    );
+    return audit('UPDATE', 'slides:deck.save', {
+      fields: ['content'],
+      ...(against && GIT_SHA.test(against) ? { expected_sha: against } : {}),
+      new_sha: committed.sha,
+      commit_sha: committed.commit,
+      committed_to: 'main',
+      ...(concurrent > 0 ? { concurrent } : {}),
+      ...(applied.length > 0 ? auditResolutions(applied) : {}),
+    });
+  };
+
   // Conflict report → 409 the chooser renders (the client re-submits the
   // same payload + resolutions + the report's ours_sha). Shared by both save
   // shapes.
@@ -2201,6 +2243,11 @@ export const action = async ({
         resolveThemeUrls: mergedDeck => resolveReadThemeUrls(mergedDeck, gitOrgLogin, repo),
       });
       if (!result.merged) return mergeReport(result);
+      await recordSave(result, {
+        against: baseSha,
+        picks: saveResolutions,
+        concurrent: result.concurrent,
+      });
 
       let orphanedImages: Array<{ path: string; name: string; url: string }> = [];
       try {
@@ -2377,8 +2424,10 @@ export const action = async ({
         // theme change on main may win the per-field meta merge).
         resolveThemeUrls: mergedDeck => resolveReadThemeUrls(mergedDeck, gitOrgLogin, repo),
       });
-    let saved: { sha: string; html: string };
+    let saved: { sha: string; commit: string; html: string };
     let mergedWithConcurrent = 0;
+    // The chooser's picks, when a merge applied them.
+    let appliedPicks: MergeResolution[] | null = null;
     // true when the merge path committed: savedContent is then the MERGED
     // document (not the posted one) and the client must adopt it.
     let mergedSave = false;
@@ -2390,6 +2439,7 @@ export const action = async ({
       saved = mergeResult;
       mergedWithConcurrent = mergeResult.concurrent;
       mergedSave = true;
+      appliedPicks = saveResolutions;
     } else {
       try {
         // Single choke point: conflict check (§3 2×2 table) → generateDeckHtml
@@ -2410,8 +2460,14 @@ export const action = async ({
         saved = mergeResult;
         mergedWithConcurrent = mergeResult.concurrent;
         mergedSave = true;
+        appliedPicks = saveResolutions;
       }
     }
+    await recordSave(saved, {
+      against: expectedSha,
+      picks: appliedPicks,
+      concurrent: mergedWithConcurrent,
+    });
 
     // Check for orphaned images after save
     let orphanedImages: Array<{ path: string; name: string; url: string }> = [];
@@ -2487,6 +2543,9 @@ export const action = async ({
     return { error: error instanceof Error ? error.message : String(error) };
   }
 };
+
+/** A git object id (sha-1 or sha-256): what a row records of a client-sent token. */
+const GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** How long Edit waits for the live deck before offering to try again. */
 const LIVE_CONNECT_TIMEOUT_MS = 10_000;

@@ -72,8 +72,8 @@ const ACTIONS: Record<string, ActionAuditEntry> = {
   // main through the deck preview service (its row).
   '$slideId#preview-accept': 'both:acceptDeckPreview|slides:deck.preview_accept',
   '$slideId#preview-discard': 'service:discardDeckPreview',
-  '$slideId#*':
-    'exempt:a deck save in the git editor (a live deck records what reaches git at each checkpoint)',
+  // A git save's commit (a live deck records what reaches git at each checkpoint).
+  '$slideId#*': 'route:slides:deck.save',
   '$slideId_.present#*':
     'exempt:asks the live deck to be saved before presenting; the checkpoint run records the commit',
 
