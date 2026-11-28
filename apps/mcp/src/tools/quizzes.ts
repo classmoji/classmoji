@@ -75,6 +75,7 @@ import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import { assertProTier } from '../authz/proTier.ts';
 import { quizPlacement, sanitizedSettings, type QuizPlacementSource } from '../resources/shape.ts';
 import {
+  assertRowInClassroom,
   holdsRole,
   loadQuizInClassroom,
   loadRepositoryInClassroom,
@@ -82,7 +83,6 @@ import {
   QUIZ_AUTHORS,
   QUIZ_STAFF,
   requireClassroomCtx,
-  scopedNotFound,
   writeAudit,
 } from './shared.ts';
 
@@ -169,9 +169,7 @@ const QUIZ_AUTHOR_SETTING_ARGS = [
  */
 async function loadModuleInClassroom(moduleId: string, ctx: ToolContext): Promise<string> {
   const module = await ClassmojiService.module.findById(moduleId);
-  if (!module || module.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Module');
-  }
+  assertRowInClassroom(module, module?.classroom_id, ctx, 'Module');
   return module.id;
 }
 

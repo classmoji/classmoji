@@ -106,6 +106,7 @@ import { reportError } from '@classmoji/utils/error-report';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
 import {
+  assertRowInClassroom,
   holdsRole,
   loadAssignmentInClassroom,
   loadCourseworkAssignmentInClassroom,
@@ -408,9 +409,7 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     let movedFromModuleId: string | null = null;
     if (args.module_id !== undefined && args.module_id !== assignment.module_id) {
       const target = await ClassmojiService.module.findById(args.module_id);
-      if (!target || target.classroom_id !== classroom.classroomId) {
-        throw scopedNotFound('Module');
-      }
+      assertRowInClassroom(target, target?.classroom_id, ctx, 'Module');
       let result;
       try {
         result = await ClassmojiService.assignment.moveToModuleEnd(
@@ -612,9 +611,7 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
     // repository it submits through. Never trust request input for scope.
     const classroom = requireClassroomCtx(ctx);
     const module = await ClassmojiService.module.findById(args.module_id);
-    if (!module || module.classroom_id !== classroom.classroomId) {
-      throw scopedNotFound('Module');
-    }
+    assertRowInClassroom(module, module?.classroom_id, ctx, 'Module');
     const repository = await loadRepositoryInClassroom(args.repository_id, ctx);
 
     // The tool creates REPO assignments only (quiz/form assignments are a

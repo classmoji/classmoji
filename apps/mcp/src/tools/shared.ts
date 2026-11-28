@@ -161,9 +161,9 @@ export function foreignNotFound(what: string): ToolError {
  * The S1 check of a loaded row: refused unless it exists and belongs to the
  * authorized classroom. A missing row, or one with no classroom, is
  * `scopedNotFound`; a row of another classroom is `foreignNotFound` (the same
- * answer, recorded).
+ * answer, recorded). For a row a tool loads itself.
  */
-function assertRowInClassroom<T>(
+export function assertRowInClassroom<T>(
   record: T | null | undefined,
   recordClassroomId: string | null | undefined,
   ctx: ToolContext,

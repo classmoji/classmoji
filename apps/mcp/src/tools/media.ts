@@ -38,6 +38,7 @@ import { uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import {
+  assertRowInClassroom,
   assertSlideEditable,
   holdsRole,
   loadPageWithRepoInClassroom,
@@ -45,7 +46,6 @@ import {
   noteServiceAudit,
   ok,
   requireClassroomCtx,
-  scopedNotFound,
   serviceActor,
   TEACHING_TEAM,
   writeAudit,
@@ -623,7 +623,7 @@ export const fileDownloadUrlTool: ToolDefinition<FileDownloadUrlArgs> = {
       const record = (
         await ClassmojiService.media.lookupReadyMedia(classroomId, [args.media_id])
       ).get(args.media_id);
-      if (!record || record.classroomId !== classroomId) throw scopedNotFound('Media file');
+      assertRowInClassroom(record, record?.classroomId, ctx, 'Media file');
       const url = await ClassmojiService.contentDelivery.mediaDownloadUrl({
         classroom: requireClassroomCtx(ctx).classroom as never,
         record,

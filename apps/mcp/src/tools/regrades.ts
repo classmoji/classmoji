@@ -62,6 +62,7 @@ import { reportError } from '@classmoji/utils/error-report';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import {
+  assertRowInClassroom,
   loadGitRepoAssignmentInClassroom,
   loadRegradeRequestInClassroom,
   noteServiceAudit,
@@ -155,7 +156,7 @@ async function createQuizRegrade(attemptId: string, comment: string, ctx: ToolCo
   }
   // S1: an attempt of another classroom is the same not_found as no attempt.
   const target = await quizTarget(attemptId);
-  if (!target || target.classroom_id !== classroomId) throw scopedNotFound('Quiz attempt');
+  assertRowInClassroom(target, target?.classroom_id, ctx, 'Quiz attempt');
 
   let result: Awaited<ReturnType<typeof ClassmojiService.regradeRequest.createForQuizAttempt>>;
   try {
