@@ -4,20 +4,30 @@
  * signed-in caller in a classroom is recorded, as the web gates record theirs
  * (packages/auth/src/server.ts):
  *
- * - a caller who holds a role in the classroom: one ACCESS_DENIED row with
- *   their role (the one the call was enforced as: after the Ask Moji role
- *   ceiling), resource CLASSROOM on the classroom itself, and data
+ * - a caller who holds a role in the classroom: one ACCESS_DENIED row,
+ *   resource CLASSROOM on the classroom itself, and data
  *   `{ via: 'mcp', tool, reason, client_id }` (plus `impersonated_by` under
  *   View as). `reason` is a code from REFUSAL_REASONS, never the message and
  *   never anything from the call, so a repeated refusal is an identical row
- *   the audit service counts on the first (`count`) within its window;
+ *   the audit service counts on the first (`count`) within its window. Its
+ *   `role` is the role the refusing check read:
+ *     - after the classroom is resolved (a handler's refusal, the mutation
+ *       gate): the role the call runs as, `ClassroomContext.role`;
+ *     - an entry refusal (UNPUBLISHED): that same role, the one the tool's
+ *       role gate picked;
+ *     - a wrong-role refusal: the caller's highest role within the Ask Moji
+ *       role ceiling, else their highest role;
+ *     - a `role_ceiling` refusal: the highest role held that the tool admits,
+ *       the one the ceiling removed;
  * - a caller who holds no role there: `recordNonMemberRefusal`, the one
  *   fixed-shape row per person, classroom and UTC day the web gates write.
  *
  * Which errors are refusals: a ToolError that carries a `refusal` (a
  * `forbidden` one, or the not_found of a row in another classroom:
  * `foreignNotFound`, tools/shared.ts), or a `forbidden` one whose `code` names
- * one (REFUSAL_BY_CODE). Everything else writes nothing:
+ * one (REFUSAL_BY_CODE). `NOT_A_MEMBER` is the caller's own non-membership
+ * only while the classroom is being resolved; raised after it, it is about
+ * someone else and writes nothing. Everything else writes nothing:
  * an unknown classroom, input validation, not found, a rate limit, an upstream
  * failure, a refusal before any classroom is resolved (the token's scope, a
  * tool hidden from the client), and a surface that is not classroom-bound.
@@ -32,7 +42,6 @@ import { reportError } from '@classmoji/utils/error-report';
 import type { Role } from '@classmoji/database/client';
 import type { Viewer } from '../auth/viewer.ts';
 import type { ClassroomContext } from '../authz/classroomContext.ts';
-import { withinRoleCeiling } from '../authz/pure.ts';
 import { rowData } from './audit.ts';
 import { ToolError, type RefusalReason } from './errors.ts';
 
@@ -59,15 +68,21 @@ export const REFUSAL_BY_CODE: Readonly<Record<string, RefusalReason | typeof NOT
 };
 
 /**
- * The classroom a refusal raised while resolving the classroom happened in
- * (`resolveClassroomContext` refuses before the call has a ClassroomContext).
- * Keyed by the error object, so the error the caller is sent is unchanged.
+ * Where a refusal raised while resolving the classroom happened, and the role
+ * its check read (`resolveClassroomContext` refuses before the call has a
+ * ClassroomContext; null when the caller holds no role there). Keyed by the
+ * error object, so the error the caller is sent is unchanged.
  */
-const refusedIn = new WeakMap<object, string>();
+const refusedIn = new WeakMap<object, { classroomId: string; role: Role | null }>();
 
-/** Note the classroom `error` refuses the caller in (before a context exists). */
-export function markRefusedClassroom(error: unknown, classroomId: string): void {
-  if (error instanceof ToolError && error.kind === 'forbidden') refusedIn.set(error, classroomId);
+/**
+ * Note the classroom `error` refuses the caller in, before a context exists,
+ * and the role the refusing check read (see the header for which one).
+ */
+export function markRefusedClassroom(error: unknown, classroomId: string, role: Role | null): void {
+  if (error instanceof ToolError && error.kind === 'forbidden') {
+    refusedIn.set(error, { classroomId, role });
+  }
 }
 
 /** The refusal `error` is, or null when it is not one this module records. */
@@ -76,34 +91,8 @@ export function refusalOf(error: unknown): RefusalReason | typeof NOT_A_MEMBER |
   // Set by the throw site: a refusal of any kind (`other_classroom` is a
   // not_found, so a row of another classroom answers like a missing one).
   if (error.refusal) return error.refusal;
-  if (error.kind !== 'forbidden') return null;
-  return (error.code && REFUSAL_BY_CODE[error.code]) || null;
-}
-
-/** Privilege order, highest first. */
-const ROLE_PRIORITY: readonly Role[] = ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'];
-
-/**
- * The role a caller refused while their classroom was being resolved is
- * recorded under: their highest role at or below the viewer's role ceiling,
- * else (the ceiling admits none of them) their highest role; null when they
- * hold none. Read only on this path, one lookup per role (the membership
- * service's lookup is an unordered findFirst over the roles it is given).
- */
-async function enforcedRole(classroomId: string, viewer: Viewer): Promise<Role | null> {
-  const held = await Promise.all(
-    ROLE_PRIORITY.map(async role =>
-      (await ClassmojiService.classroomMembership.findByClassroomAndUser(
-        classroomId,
-        viewer.userId,
-        [role]
-      ))
-        ? role
-        : null
-    )
-  );
-  const roles = held.filter((role): role is Role => role !== null);
-  return roles.find(role => withinRoleCeiling(role, viewer.roleCeiling)) ?? roles[0] ?? null;
+  if (error.kind !== 'forbidden' || !error.code) return null;
+  return Object.hasOwn(REFUSAL_BY_CODE, error.code) ? REFUSAL_BY_CODE[error.code] : null;
 }
 
 /**
@@ -118,12 +107,13 @@ export async function recordRefusal(
   try {
     const reason = refusalOf(error);
     if (!reason) return;
-    const classroomId = classroom?.classroomId ?? refusedIn.get(error as object);
+    // A NOT_A_MEMBER after the classroom resolved is about someone else (the
+    // caller is a member: they got this far).
+    if (reason === NOT_A_MEMBER && classroom) return;
+    const marked = classroom ? null : refusedIn.get(error as object);
+    const classroomId = classroom?.classroomId ?? marked?.classroomId;
     if (!classroomId) return;
-    const role =
-      reason === NOT_A_MEMBER
-        ? null
-        : (classroom?.role ?? (await enforcedRole(classroomId, viewer)));
+    const role = reason === NOT_A_MEMBER ? null : (classroom?.role ?? marked?.role ?? null);
     if (!role) {
       await ClassmojiService.audit.recordNonMemberRefusal({
         userId: viewer.userId,

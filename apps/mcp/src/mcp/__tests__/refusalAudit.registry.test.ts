@@ -1,7 +1,7 @@
 /**
  * A call refused in a classroom writes its ACCESS_DENIED row on the way out of
  * the registry (mcp/refusalAudit.ts), and the answer is the one the caller got
- * before: a member's row with the role the call was enforced as, resource
+ * before: a member's row with the role the refusing check read, resource
  * CLASSROOM on the classroom, and `{ via, tool, reason, client_id }`; a caller
  * with no role there gets the day's one non-member row. Validation, not found
  * in the caller's own classroom, an unknown classroom, a rate limit, an
@@ -64,6 +64,7 @@ const { assertProTier } = await import('../../authz/proTier.ts');
 const { loadPageInClassroom } = await import('../../tools/shared.ts');
 
 const TEACHING_TEAM: Role[] = ['OWNER', 'TEACHER', 'ASSISTANT'];
+const STUDENT_ONLY: Role[] = ['STUDENT'];
 const OWNER_TEACHER: Role[] = ['OWNER', 'TEACHER'];
 const text = (value: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(value) }],
@@ -87,6 +88,26 @@ beforeAll(() => {
     roles: OWNER_TEACHER,
     inputSchema: { classroom: z.string() },
     handler: async () => text({ ok: true }),
+  });
+  registerToolDefinition<{ classroom: string }>({
+    name: 't_student_read',
+    title: 'Student read',
+    description: 'students only',
+    scope: 'read',
+    roles: STUDENT_ONLY,
+    inputSchema: { classroom: z.string() },
+    handler: async () => text({ ok: true }),
+  });
+  registerToolDefinition<{ classroom: string }>({
+    name: 't_third_party',
+    title: 'Third party',
+    description: 'a NOT_A_MEMBER about someone else, after the classroom resolved',
+    scope: 'read',
+    roles: TEACHING_TEAM,
+    inputSchema: { classroom: z.string() },
+    handler: async () => {
+      throw new ToolError('forbidden', 'That person is not in this classroom', 'NOT_A_MEMBER');
+    },
   });
   registerToolDefinition<{ classroom: string }>({
     name: 't_staff_write',
@@ -255,6 +276,8 @@ beforeEach(() => {
     'class-x:ta': ['ASSISTANT'],
     'class-x:stu': ['STUDENT'],
     'class-x:ta-stu': ['ASSISTANT', 'STUDENT'],
+    'class-x:owner-stu': ['OWNER', 'STUDENT'],
+    'class-x:owner-teacher': ['OWNER', 'TEACHER'],
     'class-y:teacher-y': ['TEACHER'],
   };
   mocks.findByClassroomAndUser.mockReset();
@@ -296,6 +319,42 @@ describe('a member refused', () => {
     expect(rows()).toEqual([
       refusalRow('ta', 'ASSISTANT', 't_staff_read', 'classroom_unpublished'),
     ]);
+  });
+
+  it('several roles, UNPUBLISHED: the role the tool was entered as, not the highest held', async () => {
+    // An owner who is also enrolled, calling a student-only tool: refused as
+    // the STUDENT the role gate picked (an owner would have entered).
+    classrooms = [{ ...CLASS_X, status: 'UNPUBLISHED' }, CLASS_Y];
+    const result = await call(viewer('owner-stu'), 't_student_read', { classroom: 'org/x' });
+    expect(answer(result)).toEqual({
+      error: 'forbidden',
+      code: 'CLASSROOM_UNPUBLISHED',
+      message: 'This class has been unpublished by the owner.',
+    });
+    expect(rows()).toEqual([
+      refusalRow('owner-stu', 'STUDENT', 't_student_read', 'classroom_unpublished'),
+    ]);
+  });
+
+  it('several roles, none admitted: the highest one held', async () => {
+    const result = await call(viewer('ta-stu'), 't_author_read', { classroom: 'org/x' });
+    expect(answer(result)).toEqual({
+      error: 'forbidden',
+      code: 'INSUFFICIENT_ROLE',
+      message: 'Required role: OWNER or TEACHER',
+    });
+    expect(rows()).toEqual([refusalRow('ta-stu', 'ASSISTANT', 't_author_read', 'role')]);
+  });
+
+  it('a NOT_A_MEMBER about someone else, after the classroom resolved: nothing', async () => {
+    const result = await call(viewer('teacher'), 't_third_party', { classroom: 'org/x' });
+    expect(answer(result)).toEqual({
+      error: 'forbidden',
+      code: 'NOT_A_MEMBER',
+      message: 'That person is not in this classroom',
+    });
+    expect(rows()).toEqual([]);
+    expect(mocks.nonMember).not.toHaveBeenCalled();
   });
 
   it("the classroom's plan (the real assertProTier): plan", async () => {
@@ -362,7 +421,7 @@ describe('the Ask Moji role ceiling', () => {
   const askMoji = (userId: string, roleCeiling: Role) =>
     viewer(userId, { clientId: ASK_MOJI_CLIENT_ID, roleCeiling });
 
-  it('records the role the call was enforced as, below the ceiling', async () => {
+  it('none of the roles held admitted: the highest one within the ceiling', async () => {
     // An assistant who is also enrolled, chatting from the student view.
     const result = await call(askMoji('ta-stu', 'STUDENT'), 't_author_read', {
       classroom: 'org/x',
@@ -372,6 +431,28 @@ describe('the Ask Moji role ceiling', () => {
       {
         ...refusalRow('ta-stu', 'STUDENT', 't_author_read', 'role'),
         data: { via: 'mcp', tool: 't_author_read', reason: 'role', client_id: ASK_MOJI_CLIENT_ID },
+      },
+    ]);
+  });
+
+  it('several roles above the ceiling: role_ceiling, with the highest one the tool admits', async () => {
+    const result = await call(askMoji('owner-teacher', 'ASSISTANT'), 't_author_read', {
+      classroom: 'org/x',
+    });
+    expect(answer(result)).toEqual({
+      error: 'forbidden',
+      code: 'INSUFFICIENT_ROLE',
+      message: 'Not available in the assistant view of this classroom',
+    });
+    expect(rows()).toEqual([
+      {
+        ...refusalRow('owner-teacher', 'OWNER', 't_author_read', 'role_ceiling'),
+        data: {
+          via: 'mcp',
+          tool: 't_author_read',
+          reason: 'role_ceiling',
+          client_id: ASK_MOJI_CLIENT_ID,
+        },
       },
     ]);
   });
@@ -519,25 +600,8 @@ describe('a failed write', () => {
     quiet.mockRestore();
   });
 
-  it('leaves it as it was when the role lookup itself fails, or the non-member write throws', async () => {
+  it('leaves it as it was when the non-member write throws', async () => {
     const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    // The gate's lookups answer (three roles, then the unfiltered one finds
-    // the STUDENT row); the hook's own role lookups fail.
-    let calls = 0;
-    mocks.findByClassroomAndUser.mockImplementation(async () => {
-      calls += 1;
-      if (calls <= 3) return null;
-      if (calls === 4) return { id: 'm-stu', role: 'STUDENT' };
-      throw new Error('database away');
-    });
-    const refused = await call(viewer('stu'), 't_staff_read', { classroom: 'org/x' });
-    expect(answer(refused)).toEqual({
-      error: 'forbidden',
-      code: 'INSUFFICIENT_ROLE',
-      message: 'Required role: OWNER or TEACHER or ASSISTANT',
-    });
-    expect(rows()).toEqual([]);
-
     mocks.findByClassroomAndUser.mockResolvedValue(null);
     mocks.nonMember.mockRejectedValue(new Error('database away'));
     const again = await call(viewer('stranger'), 't_staff_read', { classroom: 'org/x' });
