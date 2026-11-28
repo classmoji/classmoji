@@ -9,9 +9,10 @@
  * foreign key refuses). A row lands in the classroom of the page or deck the
  * service was given, whatever the actor says.
  *
- * Covers pageContent.acceptPreview, discardPreview and uploadPageAsset,
- * acceptDeckPreview and discardDeckPreview, and slideService.createSlide and
- * deleteSlide.
+ * Covers pageContent.acceptPreview (a git merge and a semantic one),
+ * resolvePreviewConflicts, discardPreview and uploadPageAsset,
+ * acceptDeckPreview, resolveDeckPreviewConflicts and discardDeckPreview, and
+ * slideService.createSlide and deleteSlide.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * (deleting the git organization cascades classrooms, slides and audit rows).
@@ -32,6 +33,8 @@ const git = vi.hoisted(() => ({
   deleteBranch: vi.fn(),
   upload: vi.fn(),
   deleteFolder: vi.fn(),
+  put: vi.fn(),
+  getMeta: vi.fn(),
 }));
 
 vi.mock('../../content/ContentService.ts', () => ({
@@ -42,6 +45,8 @@ vi.mock('../../content/ContentService.ts', () => ({
     deleteBranch: (...a: unknown[]) => git.deleteBranch(...a),
     upload: (...a: unknown[]) => git.upload(...a),
     deleteFolder: (...a: unknown[]) => git.deleteFolder(...a),
+    put: (...a: unknown[]) => git.put(...a),
+    getMeta: (...a: unknown[]) => git.getMeta(...a),
   },
 }));
 // The content side effects of a commit: none of them is what these tests are about.
@@ -226,7 +231,41 @@ describe.skipIf(!RUN)('page and deck services write their audit rows (integratio
       url: `https://raw.example/${folder}/${filename}`,
     }));
     git.deleteFolder.mockResolvedValue(undefined);
+    git.put.mockResolvedValue({ sha: 'merged-sha', commit: 'merge-commit' });
+    // The branch guard: the branch's file still is the theirs the merge read.
+    git.getMeta.mockImplementation(async ({ ref }: { ref?: string }) =>
+      ref?.startsWith('preview/') ? { sha: 'theirs-sha', size: 1 } : { sha: 'ours-sha', size: 1 }
+    );
   });
+
+  const block = (id: string, text: string) => ({
+    id,
+    type: 'paragraph',
+    content: [{ type: 'text', text }],
+  });
+  const slideDeck = (slides: Array<{ id: string; html: string }>) =>
+    JSON.stringify({ version: 1, theme: 'white', codeTheme: 'github', slides });
+  /**
+   * A git conflict and the three sides the semantic merge reads: ours = main,
+   * theirs = the preview branch, base = the fork point.
+   */
+  const primeThreeWay = (sides: { base: string; ours: string; theirs: string }) => {
+    git.mergeBranch.mockResolvedValue({ merged: false, conflict: true });
+    git.compareBranches.mockResolvedValue({
+      ahead_by: 1,
+      behind_by: 1,
+      base_sha: 'main-head',
+      head_sha: 'preview-head',
+      merge_base_sha: 'fork-point',
+      commits: [],
+    });
+    git.getContent.mockImplementation(async ({ ref }: { ref?: string }) => {
+      if (ref?.startsWith('preview/')) return { content: sides.theirs, sha: 'theirs-sha' };
+      if (ref === 'fork-point') return { content: sides.base, sha: 'base-sha' };
+      return { content: sides.ours, sha: 'ours-sha' };
+    });
+  };
+  const wrapped = (blocks: unknown[]) => JSON.stringify({ blocks });
 
   it('acceptPreview: one PAGES / UPDATE row for a merge, in the page’s classroom', async () => {
     const page = pageIn(X);
@@ -473,5 +512,133 @@ describe.skipIf(!RUN)('page and deck services write their audit rows (integratio
     );
     expect(none.value.audit).toEqual({ written: 0, missed: 0 });
     expect(none.y).toEqual([]);
+  });
+
+  it('acceptPreview: a semantic merge records `semantic` and the auto-merged count', async () => {
+    primeThreeWay({
+      base: wrapped([block('a', 'one'), block('b', 'two')]),
+      ours: wrapped([block('a', 'one MAIN'), block('b', 'two')]),
+      theirs: wrapped([block('a', 'one'), block('b', 'two PREVIEW')]),
+    });
+    const page = pageIn(X);
+    const { value, x } = await newRows(() =>
+      pageContent.acceptPreview(page, { actor: pagesActor(X, 'pages:page.preview_accept') })
+    );
+    expect(value).toMatchObject({ merged: true, semantic: true, auto_merged: 2 });
+    expect(x.map(r => [r.resource_id, r.action, r.data])).toEqual([
+      [
+        page.id,
+        'UPDATE',
+        {
+          tool: 'pages:page.preview_accept',
+          outcome: 'merged',
+          new_sha: 'merged-sha',
+          semantic: true,
+          auto_merged: 2,
+        },
+      ],
+    ]);
+  });
+
+  it('resolvePreviewConflicts: the resolved merge records the choices; a refused one none', async () => {
+    const sides = {
+      base: wrapped([block('a', 'original'), block('b', 'two')]),
+      ours: wrapped([block('a', 'main'), block('b', 'two')]),
+      theirs: wrapped([block('a', 'preview'), block('b', 'two PREVIEW')]),
+    };
+    primeThreeWay(sides);
+    const page = pageIn(X);
+    const resolved = await newRows(() =>
+      pageContent.resolvePreviewConflicts(page, {
+        resolutions: [{ id: 'a', choose: 'ours' }],
+        actor: mcpActor(X, 'page_preview_accept'),
+      })
+    );
+    expect(resolved.value.audit).toEqual({ written: 1, missed: 0 });
+    expect(resolved.x.map(r => [r.resource_id, r.action, r.data])).toEqual([
+      [
+        page.id,
+        'UPDATE',
+        {
+          ...MCP_KEYS,
+          tool: 'page_preview_accept',
+          outcome: 'merged',
+          semantic: true,
+          resolutions: [{ id: 'a', choose: 'ours' }],
+          auto_merged: 1,
+          new_sha: 'merged-sha',
+        },
+      ],
+    ]);
+
+    primeThreeWay(sides);
+    const refused = await newRows(() =>
+      pageContent
+        .resolvePreviewConflicts(pageIn(X), {
+          resolutions: [{ id: 'not-a-conflict', choose: 'ours' }],
+          actor: mcpActor(X, 'page_preview_accept'),
+        })
+        .catch((error: unknown) => error)
+    );
+    expect(refused.value).toMatchObject({ name: 'PreviewResolutionError' });
+    expect(refused.x).toEqual([]);
+  });
+
+  it('resolveDeckPreviewConflicts: the resolved merge records the choices', async () => {
+    primeThreeWay({
+      base: slideDeck([
+        { id: 'aaa', html: '<p>original</p>' },
+        { id: 'bbb', html: '<p>two</p>' },
+      ]),
+      ours: slideDeck([
+        { id: 'aaa', html: '<p>main</p>' },
+        { id: 'bbb', html: '<p>two</p>' },
+      ]),
+      theirs: slideDeck([
+        { id: 'aaa', html: '<p>preview</p>' },
+        { id: 'bbb', html: '<p>two edited</p>' },
+      ]),
+    });
+    const deck = deckIn(Y);
+    const { value, y } = await quietly(() =>
+      newRows(() =>
+        deckPreview.resolveDeckPreviewConflicts(deck, {
+          resolutions: [{ id: 'aaa', choose: 'ours' }],
+          actor: pagesActor(Y, 'slides:deck.preview_accept'),
+        })
+      )
+    );
+    expect(value).toMatchObject({ merged: true, semantic: true, auto_merged: 1 });
+    expect(y).toEqual([
+      {
+        user_id: Y.ownerId,
+        classroom_id: Y.classroomId,
+        role: 'OWNER',
+        resource_type: 'SLIDES',
+        resource_id: deck.id,
+        action: 'UPDATE',
+        data: {
+          tool: 'slides:deck.preview_accept',
+          outcome: 'merged',
+          semantic: true,
+          resolutions: [{ id: 'aaa', choose: 'ours' }],
+          auto_merged: 1,
+          new_sha: value.sha,
+          html_regenerated: true,
+        },
+      },
+    ]);
+  });
+
+  it("a row is the page's classroom's, whoever the actor is", async () => {
+    // The ids come from the page row the service was handed, never from the actor.
+    const page = pageIn(X);
+    const { x, y } = await newRows(() =>
+      pageContent.discardPreview(page, { actor: pagesActor(Y, 'pages:page.preview_discard') })
+    );
+    expect(x.map(r => [r.user_id, r.classroom_id, r.resource_id])).toEqual([
+      [Y.ownerId, X.classroomId, page.id],
+    ]);
+    expect(y).toEqual([]);
   });
 });
