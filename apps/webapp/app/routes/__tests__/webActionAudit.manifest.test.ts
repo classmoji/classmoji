@@ -56,7 +56,7 @@ const OWN_PINS = 'exempt:own classroom pins';
 const FEEDBACK = 'exempt:the feedback board writes no audit rows (decided for #739)';
 const REFUSES = 'exempt:refuses an intent it does not know';
 const QUIZ_TIMING =
-  "exempt:the student's own attempt timing (its two durations and the modal-closed time), written many times a minute";
+  "exempt:the caller's own attempt timing (its two durations and the modal-closed time), written many times a minute";
 
 /** Every (route, intent) the webapp handles, classified. Keys: `<route id>#<intent>`. */
 const ACTIONS: Record<string, Entry> = {
@@ -186,15 +186,18 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.forms#*': REFUSES,
   // The shared media handlers (@classmoji/auth/media-http, mounted by the
   // webapp, pages and slides): the media service writes the MEDIA row of a
-  // finished upload and of a delete, once per change, for the caller.
+  // finished upload and of a delete, once per change, for the caller. An
+  // abort hands it the caller too: it records the cancel of an agent upload
+  // still staging (MEDIA / DELETE, `aborted: true`, the upload whose start the
+  // MCP recorded) and writes none for a browser upload, which never became a
+  // file and whose start nothing recorded.
   'api.media.$mediaId#*': 'service:media.deleteMedia',
   'api.media.uploads_.$mediaId.complete#*': 'service:media.completeUpload',
+  'api.media.uploads_.$mediaId.abort#*': 'service:media.abortUpload',
   'api.media.uploads#*':
     'exempt:reserves an upload that is not yet a file; the completed upload is recorded',
   'api.media.uploads_.$mediaId.parts#*':
     'exempt:signs part URLs for an open upload (one past its window is cancelled); no file changes',
-  'api.media.uploads_.$mediaId.abort#*':
-    'exempt:cancels an upload that never became a file (a browser upload, or an agent upload not yet placed)',
   'admin.$class.settings.media#*': 'exempt:read-only download link',
 
   // ── quizzes ──

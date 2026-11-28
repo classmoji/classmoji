@@ -32,6 +32,7 @@
  */
 
 import { ClassmojiService } from '@classmoji/services';
+import { auditFilename, auditLabel } from '@classmoji/services/audit-label';
 import { z } from 'zod';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
@@ -306,8 +307,9 @@ export const fileUploadStartTool: ToolDefinition<FileUploadStartArgs> = {
         tool: 'file_upload_start',
         target_type: target.type,
         target_id: target.id,
-        filename: args.filename,
-        ...(args.folder !== undefined ? { folder: args.folder } : {}),
+        // As typed: without control characters, and bounded.
+        filename: auditFilename(args.filename),
+        ...(args.folder !== undefined ? { folder: auditLabel(args.folder, 160) } : {}),
         size: args.size,
         destination: started.destination,
       },
@@ -480,7 +482,7 @@ export const fileImportUrlTool: ToolDefinition<FileImportUrlArgs> = {
         // carries its credential there, and the audit log is not the place
         // to keep one.
         url: auditableUrl(args.url),
-        filename: started.filename,
+        filename: auditFilename(started.filename),
       },
     });
     return ok({

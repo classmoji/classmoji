@@ -1585,6 +1585,38 @@ describe('the audit rows of a finished upload and a delete', () => {
     ]);
   });
 
+  it('writes the delete row as soon as the tombstone lands, before any storage call', async () => {
+    prisma.mediaObject.findFirst.mockResolvedValue(row({ status: 'UPLOADING', upload_id: 'up-1' }));
+    const order: string[] = [];
+    prisma.mediaObject.updateMany.mockImplementation(async () => {
+      order.push('tombstone');
+      return { count: 1 };
+    });
+    prisma.auditLog.create.mockImplementation(async () => {
+      order.push('audit');
+      return { id: 'audit-1' };
+    });
+    sendImpl.mockImplementation(async (name: string) => {
+      order.push(name);
+      return name === 'ListObjectsV2' ? { Contents: [] } : {};
+    });
+
+    await deleteMedia({ classroom, mediaId: MEDIA_ID, actor });
+
+    expect(order.slice(0, 2)).toEqual(['tombstone', 'audit']);
+    expect(order.slice(2)).toContain('AbortMultipartUpload');
+  });
+
+  it('records a file name without control characters, bounded', async () => {
+    const filename = `talk\u0000\u001b[2J${'z'.repeat(300)}.mp4`;
+    prisma.mediaObject.findFirst.mockResolvedValue(row({ filename }));
+    sendImpl.mockResolvedValue({ Contents: [] });
+
+    await deleteMedia({ classroom, mediaId: MEDIA_ID, actor });
+
+    expect(rows()[0].data.filename).toBe(`talk[2J${'z'.repeat(300)}`.slice(0, 200));
+  });
+
   it('writes none for a repeat on a file already deleted, or for the loser of two', async () => {
     sendImpl.mockResolvedValue({ Contents: [] });
     prisma.mediaObject.findFirst.mockResolvedValue(row({ status: 'DELETED' }));
@@ -1665,6 +1697,7 @@ describe('abortUpload', () => {
       await expect(abortUpload({ classroom, mediaId: MEDIA_ID })).resolves.toEqual({
         mediaId: MEDIA_ID,
         aborted: false,
+        audit: { written: 0, missed: 0 },
       });
     }
     expect(sent).toHaveLength(0);
@@ -1680,6 +1713,7 @@ describe('abortUpload', () => {
     await expect(abortUpload({ classroom, mediaId: MEDIA_ID, userId: 'user-1' })).resolves.toEqual({
       mediaId: MEDIA_ID,
       aborted: true,
+      audit: { written: 0, missed: 0 },
     });
     expect(prisma.mediaObject.updateMany.mock.calls.at(-1)?.[0]).toMatchObject({
       where: { id: MEDIA_ID, status: 'STAGING' },
@@ -1688,6 +1722,69 @@ describe('abortUpload', () => {
     expect(sent).toEqual([
       { name: 'DeleteObject', input: { Bucket: 'classmoji-media-test', Key: STAGE_KEY_FIXTURE() } },
     ]);
+  });
+
+  it('records the cancel of a staged agent upload for the caller, before its bytes go', async () => {
+    prisma.mediaObject.findFirst.mockResolvedValue(
+      row({ status: 'STAGING', destination: 'repo', upload_id: null, filename: 'demo.zip' })
+    );
+    const order: string[] = [];
+    prisma.mediaObject.updateMany.mockImplementation(async () => {
+      order.push('tombstone');
+      return { count: 1 };
+    });
+    prisma.auditLog.create.mockImplementation(async ({ data }: { data: object }) => {
+      order.push('audit');
+      return { id: 'audit-1', ...data };
+    });
+    sendImpl.mockImplementation(async (name: string) => {
+      order.push(name);
+      return {};
+    });
+    const actor = {
+      userId: 'user-1',
+      role: 'TEACHER' as const,
+      tool: 'slides:media.abort',
+      impersonatedBy: null,
+    };
+
+    const result = await abortUpload({ classroom, mediaId: MEDIA_ID, userId: 'user-1', actor });
+
+    expect(result).toEqual({ mediaId: MEDIA_ID, aborted: true, audit: { written: 1, missed: 0 } });
+    expect(order).toEqual(['tombstone', 'audit', 'DeleteObject']);
+    expect(prisma.auditLog.create.mock.calls.map(call => call[0].data)).toEqual([
+      {
+        user_id: 'user-1',
+        classroom_id: CLASSROOM_ID,
+        role: 'TEACHER',
+        resource_type: 'MEDIA',
+        resource_id: MEDIA_ID,
+        action: 'DELETE',
+        data: { filename: 'demo.zip', size: 1000, aborted: true, tool: 'slides:media.abort' },
+      },
+    ]);
+  });
+
+  it('writes no row for a browser upload it cancels, or a staged one placed first', async () => {
+    const actor = {
+      userId: 'user-1',
+      role: 'TEACHER' as const,
+      tool: 'web:media.abort',
+      impersonatedBy: null,
+    };
+    sendImpl.mockResolvedValue({});
+    prisma.mediaObject.findFirst.mockResolvedValue(row({ status: 'UPLOADING', upload_id: 'up-1' }));
+    const browser = await abortUpload({ classroom, mediaId: MEDIA_ID, userId: 'user-1', actor });
+
+    prisma.mediaObject.findFirst.mockResolvedValue(
+      row({ status: 'STAGING', destination: 'media', upload_id: null })
+    );
+    prisma.mediaObject.updateMany.mockResolvedValue({ count: 0 });
+    const placed = await abortUpload({ classroom, mediaId: MEDIA_ID, userId: 'user-1', actor });
+
+    expect(browser).toEqual({ mediaId: MEDIA_ID, aborted: true, audit: { written: 0, missed: 0 } });
+    expect(placed).toEqual({ mediaId: MEDIA_ID, aborted: false, audit: { written: 0, missed: 0 } });
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });
 
   it('aborts a URL import still streaming into its staged multipart', async () => {
@@ -1710,6 +1807,7 @@ describe('abortUpload', () => {
     await expect(abortUpload({ classroom, mediaId: MEDIA_ID, userId: 'user-1' })).resolves.toEqual({
       mediaId: MEDIA_ID,
       aborted: false,
+      audit: { written: 0, missed: 0 },
     });
     expect(sent).toHaveLength(0);
   });
@@ -1740,6 +1838,7 @@ describe('abortUpload', () => {
     await expect(abortUpload({ classroom, mediaId: MEDIA_ID, userId: 'user-2' })).resolves.toEqual({
       mediaId: MEDIA_ID,
       aborted: true,
+      audit: { written: 0, missed: 0 },
     });
   });
 });

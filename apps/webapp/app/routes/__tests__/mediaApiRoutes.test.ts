@@ -12,9 +12,10 @@
  *     read, so an anonymous caller cannot use the 404 to ask which ids exist;
  *   - that the service, not the route, decides anything about media. The route
  *     passes `classroom` and the body through and maps whatever comes back;
- *   - who a change is recorded for. A completed upload and a delete hand the
- *     service the caller as the actor of its MEDIA row (the service writes it,
- *     once per change, and its own tests pin the row), under the surface of
+ *   - who a change is recorded for. A completed upload, an abort and a delete
+ *     hand the service the caller as the actor of its MEDIA row (the service
+ *     writes it, once per change, an abort's only for a staged agent upload,
+ *     and its own tests pin the row), under the surface of
  *     the app that mounts the route: the same handler is `web:`, `pages:` or
  *     `slides:` by the copy each app's route file re-exports.
  */
@@ -83,8 +84,10 @@ const { action: deleteAction } = await import('../api.media.$mediaId/route');
 const { action: abortAction } = await import('../api.media.uploads_.$mediaId.abort/route');
 const { loader: listLoader } = await import('../api.media.list/route');
 const {
+  pagesMediaAbortAction,
   pagesMediaCompleteAction,
   pagesMediaDeleteAction,
+  slidesMediaAbortAction,
   slidesMediaCompleteAction,
   slidesMediaDeleteAction,
 } = await import('@classmoji/auth/media-http');
@@ -479,7 +482,7 @@ describe('DELETE /api/media/:mediaId', () => {
   });
 });
 
-describe('the pages and slides copies of the complete and delete handlers', () => {
+describe('the pages and slides copies of the complete, abort and delete handlers', () => {
   const complete = (handler: typeof completeAction) =>
     handler(
       args(
@@ -496,14 +499,29 @@ describe('the pages and slides copies of the complete and delete handlers', () =
     mocks.completeUpload.mockResolvedValue({ mediaId: MEDIA_ID, ref: 'r', sizeBytes: 1 });
     mocks.deleteMedia.mockResolvedValue({ mediaId: MEDIA_ID });
 
-    for (const [surface, completeHandler, deleteHandler] of [
-      ['pages', pagesMediaCompleteAction, pagesMediaDeleteAction],
-      ['slides', slidesMediaCompleteAction, slidesMediaDeleteAction],
+    mocks.abortUpload.mockResolvedValue({ mediaId: MEDIA_ID, aborted: true });
+
+    for (const [surface, completeHandler, abortHandler, deleteHandler] of [
+      ['pages', pagesMediaCompleteAction, pagesMediaAbortAction, pagesMediaDeleteAction],
+      ['slides', slidesMediaCompleteAction, slidesMediaAbortAction, slidesMediaDeleteAction],
     ] as const) {
       mocks.completeUpload.mockClear();
+      mocks.abortUpload.mockClear();
       mocks.deleteMedia.mockClear();
       expect((await complete(completeHandler)).status).toBe(200);
+      expect(
+        (
+          await abortHandler(
+            args(post(`/api/media/uploads/${MEDIA_ID}/abort`, null, 'POST'), {
+              mediaId: MEDIA_ID,
+            })
+          )
+        ).status
+      ).toBe(204);
       expect((await remove(deleteHandler)).status).toBe(204);
+      expect(mocks.abortUpload).toHaveBeenCalledWith(
+        expect.objectContaining({ actor: actorFor(`${surface}:media.abort`) })
+      );
       expect(mocks.completeUpload).toHaveBeenCalledWith(
         expect.objectContaining({ actor: actorFor(`${surface}:media.upload`) })
       );
@@ -529,10 +547,13 @@ describe('POST /api/media/uploads/:mediaId/abort', () => {
     expect(mocks.assertClassroomAccess).toHaveBeenCalledWith(
       expect.objectContaining({ classroomId: CLASSROOM_ID, attemptedAction: 'abort_upload' })
     );
+    // The service records the cancel of a staged agent upload for this
+    // actor, and nothing for a browser upload; the route writes no row.
     expect(mocks.abortUpload).toHaveBeenCalledWith({
       classroom: { id: CLASSROOM_ID },
       mediaId: MEDIA_ID,
       userId: 'user-1',
+      actor: actorFor('web:media.abort'),
     });
     expect(mocks.deleteMedia).not.toHaveBeenCalled();
   });

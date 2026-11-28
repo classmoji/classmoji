@@ -25,7 +25,7 @@ const MOUNTS: Record<string, string> = {
   'api.media.uploads': 'export { mediaUploadsAction as action }',
   'api.media.uploads_.$mediaId.parts': 'export { mediaPartsAction as action }',
   'api.media.uploads_.$mediaId.complete': 'export { slidesMediaCompleteAction as action }',
-  'api.media.uploads_.$mediaId.abort': 'export { mediaAbortAction as action }',
+  'api.media.uploads_.$mediaId.abort': 'export { slidesMediaAbortAction as action }',
   'api.media.$mediaId': 'export { slidesMediaDeleteAction as action }',
   'api.media.list': 'export { mediaListLoader as loader }',
 };

@@ -24,8 +24,8 @@ import {
  * the upload client (`uploadMultipart`) talks to whichever origin its editor is
  * on, and every one of them has to answer identically. So the handlers live
  * here and each app's route file is a one-line re-export — a copy per app would
- * be a chance per app to answer 500 where the client expects 409. The two that
- * change a file the class keeps (complete, delete) come once per app
+ * be a chance per app to answer 500 where the client expects 409. The ones
+ * whose change can be recorded (complete, abort, delete) come once per app
  * (`webMediaCompleteAction`, `pagesMediaCompleteAction`, …): the same code, with
  * the app named in the audit row the media service writes for the change.
  *
@@ -470,37 +470,55 @@ export const slidesMediaCompleteAction = (args: MediaHandlerArgs) =>
  * `POST /api/media/uploads/:mediaId/abort` — cancel an upload that is still open.
  *
  * The upload client's cleanup after any failure, and the only thing it calls
- * there. It acts on an UPLOADING row alone and is a no-op for anything else,
- * which is the point: the browser cannot always tell a failed upload from one
- * whose `complete` succeeded and whose answer was lost on the way back, and a
- * cleanup that could delete a finished file would turn that lost answer into a
- * lost file. Deleting a file is `DELETE /api/media/:mediaId`, a separate
- * decision somebody makes on purpose.
+ * there. It cancels an upload that has not become a file: a browser upload
+ * still UPLOADING, or the caller's own agent upload still STAGING (the
+ * service binds a staged upload to whoever started it). It is a no-op for
+ * anything else, which is the point: the browser cannot always tell a failed
+ * upload from one whose `complete` succeeded and whose answer was lost on the
+ * way back, and a cleanup that could delete a finished file would turn that
+ * lost answer into a lost file. Deleting a file is `DELETE /api/media/:mediaId`,
+ * a separate decision somebody makes on purpose.
+ *
+ * Cancelling a staged agent upload is recorded (MEDIA / DELETE, `aborted:
+ * true`), since its start was recorded as MEDIA / CREATE; the media service
+ * writes that row for the caller. Cancelling a browser upload writes none.
  *
  * 204 whether or not there was anything to cancel. 404 for an id that is not
  * one, or one in a classroom the caller cannot edit — the same masking as the
  * other id-addressed routes (`requireMediaAccessForObject`). No body is read.
  */
-export async function mediaAbortAction({ params, request }: MediaHandlerArgs): Promise<Response> {
+async function abortMediaUpload(
+  { params, request }: MediaHandlerArgs,
+  surface: MediaSurface
+): Promise<Response> {
   try {
     requireMethod(request, 'POST');
 
     const mediaId = requireMediaId(params.mediaId);
-    const { classroom, userId } = await requireMediaAccessForObject(
-      request,
-      mediaId,
-      'abort_upload'
-    );
+    const gate = await requireMediaAccessForObject(request, mediaId, 'abort_upload');
 
     // `userId` binds an agent upload still staging to whoever opened it; a
-    // browser upload (UPLOADING) is cancelled exactly as before.
-    await ClassmojiService.media.abortUpload({ classroom, mediaId, userId });
+    // browser upload (UPLOADING) is cancelled exactly as before. The service
+    // records only the cancel of a staged upload.
+    await ClassmojiService.media.abortUpload({
+      classroom: gate.classroom,
+      mediaId,
+      userId: gate.userId,
+      actor: await auditActor(request, gate, `${surface}:media.abort`),
+    });
 
     return new Response(null, { status: 204 });
   } catch (error) {
     return mediaErrorResponse(error);
   }
 }
+
+/** `POST /api/media/uploads/:mediaId/abort` in the webapp. */
+export const webMediaAbortAction = (args: MediaHandlerArgs) => abortMediaUpload(args, 'web');
+/** `POST /api/media/uploads/:mediaId/abort` in the pages app. */
+export const pagesMediaAbortAction = (args: MediaHandlerArgs) => abortMediaUpload(args, 'pages');
+/** `POST /api/media/uploads/:mediaId/abort` in the slides app. */
+export const slidesMediaAbortAction = (args: MediaHandlerArgs) => abortMediaUpload(args, 'slides');
 
 /**
  * `DELETE /api/media/:mediaId` — remove a media object.

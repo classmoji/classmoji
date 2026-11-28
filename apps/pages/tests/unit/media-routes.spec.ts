@@ -70,7 +70,7 @@ const MOUNTS: Array<{ pathname: string; dir: string; exported: string }> = [
   {
     pathname: `/api/media/uploads/${ID}/abort`,
     dir: 'api.media.uploads_.$mediaId.abort',
-    exported: 'export { mediaAbortAction as action }',
+    exported: 'export { pagesMediaAbortAction as action }',
   },
   {
     pathname: `/api/media/${ID}`,
