@@ -6,6 +6,8 @@ import {
   declaredBodyTooLarge,
   readLimitedBody,
 } from '@classmoji/utils/upload-limit';
+import type { Role } from '@classmoji/database/client';
+import { auditActor } from './auditActor.ts';
 import {
   assertClassroomAccess,
   assertClassroomEntryAllowed,
@@ -22,7 +24,10 @@ import {
  * the upload client (`uploadMultipart`) talks to whichever origin its editor is
  * on, and every one of them has to answer identically. So the handlers live
  * here and each app's route file is a one-line re-export — a copy per app would
- * be a chance per app to answer 500 where the client expects 409.
+ * be a chance per app to answer 500 where the client expects 409. The ones
+ * whose change can be recorded (complete, abort, delete) come once per app
+ * (`webMediaCompleteAction`, `pagesMediaCompleteAction`, …): the same code, with
+ * the app named in the audit row the media service writes for the change.
  *
  * ## Why this package
  *
@@ -45,6 +50,13 @@ export interface MediaHandlerArgs {
   request: Request;
   params: Record<string, string | undefined>;
 }
+
+/**
+ * The app a media route is mounted in. It names the surface of the audit rows
+ * the handlers' changes write (`web:media.upload`, `pages:media.delete`), so
+ * each app's route file mounts the handler for its own surface.
+ */
+export type MediaSurface = 'web' | 'pages' | 'slides';
 
 /**
  * The roles that may write media.
@@ -203,7 +215,7 @@ export async function requireMediaAccess(
     maskDenialAs404 = false,
     mutation = true,
   }: { maskDenialAs404?: boolean; mutation?: boolean } = {}
-): Promise<{ userId: string; classroom: { id: string } }> {
+): Promise<{ userId: string; classroom: { id: string }; membership: { role: Role } }> {
   let granted;
   try {
     granted = await assertClassroomAccess({
@@ -226,7 +238,7 @@ export async function requireMediaAccess(
   } else {
     assertClassroomEntryAllowed({ status: classroom.status, role: membership!.role });
   }
-  return { userId, classroom: { id: classroom.id } };
+  return { userId, classroom: { id: classroom.id }, membership: { role: membership!.role } };
 }
 
 /**
@@ -254,7 +266,7 @@ export async function requireMediaAccessForObject(
   request: Request,
   mediaId: string,
   attemptedAction: string
-): Promise<{ userId: string; classroom: { id: string } }> {
+): Promise<{ userId: string; classroom: { id: string }; membership: { role: Role } }> {
   await requireAuth(request);
 
   const row = await getPrisma().mediaObject.findUnique({
@@ -400,10 +412,10 @@ export async function mediaPartsAction({ params, request }: MediaHandlerArgs): P
  * A size mismatch comes back 409 `SIZE_MISMATCH` with the object already
  * deleted — there is nothing for the client to retry, and nothing left behind.
  */
-export async function mediaCompleteAction({
-  params,
-  request,
-}: MediaHandlerArgs): Promise<Response> {
+async function completeMediaUpload(
+  { params, request }: MediaHandlerArgs,
+  surface: MediaSurface
+): Promise<Response> {
   try {
     requireMethod(request, 'POST');
 
@@ -428,9 +440,16 @@ export async function mediaCompleteAction({
       });
     }
 
-    const { classroom } = await requireMediaAccessForObject(request, mediaId, 'complete_upload');
+    const gate = await requireMediaAccessForObject(request, mediaId, 'complete_upload');
 
-    const completed = await ClassmojiService.media.completeUpload({ classroom, mediaId, parts });
+    // The service records the finished upload (MEDIA / CREATE) for the
+    // caller, once: a repeat of a complete that already landed writes none.
+    const { audit: _audit, ...completed } = await ClassmojiService.media.completeUpload({
+      classroom: gate.classroom,
+      mediaId,
+      parts,
+      actor: await auditActor(request, gate, `${surface}:media.upload`),
+    });
 
     return Response.json(completed);
   } catch (error) {
@@ -438,41 +457,68 @@ export async function mediaCompleteAction({
   }
 }
 
+/** `POST /api/media/uploads/:mediaId/complete` in the webapp. */
+export const webMediaCompleteAction = (args: MediaHandlerArgs) => completeMediaUpload(args, 'web');
+/** `POST /api/media/uploads/:mediaId/complete` in the pages app. */
+export const pagesMediaCompleteAction = (args: MediaHandlerArgs) =>
+  completeMediaUpload(args, 'pages');
+/** `POST /api/media/uploads/:mediaId/complete` in the slides app. */
+export const slidesMediaCompleteAction = (args: MediaHandlerArgs) =>
+  completeMediaUpload(args, 'slides');
+
 /**
  * `POST /api/media/uploads/:mediaId/abort` — cancel an upload that is still open.
  *
  * The upload client's cleanup after any failure, and the only thing it calls
- * there. It acts on an UPLOADING row alone and is a no-op for anything else,
- * which is the point: the browser cannot always tell a failed upload from one
- * whose `complete` succeeded and whose answer was lost on the way back, and a
- * cleanup that could delete a finished file would turn that lost answer into a
- * lost file. Deleting a file is `DELETE /api/media/:mediaId`, a separate
- * decision somebody makes on purpose.
+ * there. It cancels an upload that has not become a file: a browser upload
+ * still UPLOADING, or the caller's own agent upload still STAGING (the
+ * service binds a staged upload to whoever started it). It is a no-op for
+ * anything else, which is the point: the browser cannot always tell a failed
+ * upload from one whose `complete` succeeded and whose answer was lost on the
+ * way back, and a cleanup that could delete a finished file would turn that
+ * lost answer into a lost file. Deleting a file is `DELETE /api/media/:mediaId`,
+ * a separate decision somebody makes on purpose.
+ *
+ * Cancelling a staged agent upload is recorded (MEDIA / DELETE, `aborted:
+ * true`), since its start was recorded as MEDIA / CREATE; the media service
+ * writes that row for the caller. Cancelling a browser upload writes none.
  *
  * 204 whether or not there was anything to cancel. 404 for an id that is not
  * one, or one in a classroom the caller cannot edit — the same masking as the
  * other id-addressed routes (`requireMediaAccessForObject`). No body is read.
  */
-export async function mediaAbortAction({ params, request }: MediaHandlerArgs): Promise<Response> {
+async function abortMediaUpload(
+  { params, request }: MediaHandlerArgs,
+  surface: MediaSurface
+): Promise<Response> {
   try {
     requireMethod(request, 'POST');
 
     const mediaId = requireMediaId(params.mediaId);
-    const { classroom, userId } = await requireMediaAccessForObject(
-      request,
-      mediaId,
-      'abort_upload'
-    );
+    const gate = await requireMediaAccessForObject(request, mediaId, 'abort_upload');
 
     // `userId` binds an agent upload still staging to whoever opened it; a
-    // browser upload (UPLOADING) is cancelled exactly as before.
-    await ClassmojiService.media.abortUpload({ classroom, mediaId, userId });
+    // browser upload (UPLOADING) is cancelled exactly as before. The service
+    // records only the cancel of a staged upload.
+    await ClassmojiService.media.abortUpload({
+      classroom: gate.classroom,
+      mediaId,
+      userId: gate.userId,
+      actor: await auditActor(request, gate, `${surface}:media.abort`),
+    });
 
     return new Response(null, { status: 204 });
   } catch (error) {
     return mediaErrorResponse(error);
   }
 }
+
+/** `POST /api/media/uploads/:mediaId/abort` in the webapp. */
+export const webMediaAbortAction = (args: MediaHandlerArgs) => abortMediaUpload(args, 'web');
+/** `POST /api/media/uploads/:mediaId/abort` in the pages app. */
+export const pagesMediaAbortAction = (args: MediaHandlerArgs) => abortMediaUpload(args, 'pages');
+/** `POST /api/media/uploads/:mediaId/abort` in the slides app. */
+export const slidesMediaAbortAction = (args: MediaHandlerArgs) => abortMediaUpload(args, 'slides');
 
 /**
  * `DELETE /api/media/:mediaId` — remove a media object.
@@ -488,24 +534,38 @@ export async function mediaAbortAction({ params, request }: MediaHandlerArgs): P
  * service re-attempts the object deletes, so a delete that half-failed can be
  * retried. 404 for an id that was never issued.
  */
-export async function mediaDeleteAction({ params, request }: MediaHandlerArgs): Promise<Response> {
+async function deleteMediaObject(
+  { params, request }: MediaHandlerArgs,
+  surface: MediaSurface
+): Promise<Response> {
   try {
     requireMethod(request, 'DELETE');
 
     const mediaId = requireMediaId(params.mediaId);
-    const { classroom, userId } = await requireMediaAccessForObject(
-      request,
-      mediaId,
-      'delete_media'
-    );
+    const gate = await requireMediaAccessForObject(request, mediaId, 'delete_media');
 
-    await ClassmojiService.media.deleteMedia({ classroom, mediaId, userId });
+    // The service records the delete (MEDIA / DELETE) for the caller, once:
+    // a repeat on a file already deleted writes none.
+    await ClassmojiService.media.deleteMedia({
+      classroom: gate.classroom,
+      mediaId,
+      userId: gate.userId,
+      actor: await auditActor(request, gate, `${surface}:media.delete`),
+    });
 
     return new Response(null, { status: 204 });
   } catch (error) {
     return mediaErrorResponse(error);
   }
 }
+
+/** `DELETE /api/media/:mediaId` in the webapp. */
+export const webMediaDeleteAction = (args: MediaHandlerArgs) => deleteMediaObject(args, 'web');
+/** `DELETE /api/media/:mediaId` in the pages app. */
+export const pagesMediaDeleteAction = (args: MediaHandlerArgs) => deleteMediaObject(args, 'pages');
+/** `DELETE /api/media/:mediaId` in the slides app. */
+export const slidesMediaDeleteAction = (args: MediaHandlerArgs) =>
+  deleteMediaObject(args, 'slides');
 
 /** The kinds `GET /api/media/list?kind=` accepts — the `MediaKind` enum. */
 const LISTABLE_KINDS = ['VIDEO', 'AUDIO', 'DOCUMENT', 'ARCHIVE', 'IMAGE', 'OTHER'] as const;

@@ -1,5 +1,5 @@
 import { getAuthSession } from '@classmoji/auth/server';
-import { checkAuth } from '~/utils/helpers';
+import { addClassroomAuditLog, checkAuth } from '~/utils/helpers';
 import { sessionImpersonator } from '@classmoji/auth/request-impersonator';
 import {
   ClassmojiService,
@@ -31,6 +31,7 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
   if (body?.intent === 'create-gitlab' && authData) {
     return createGitLabClassroom(authData.userId, body, {
       impersonatedBy: sessionImpersonator(authData),
+      request,
     });
   }
 
@@ -289,6 +290,27 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
     }
     throw error;
   }
+
+  // The classroom exists, with its creator as OWNER: its first row. The
+  // import below, the teams and an archive swap record their own.
+  await addClassroomAuditLog({
+    request,
+    classroomId: classroom.id,
+    userId: user.id,
+    role: 'OWNER',
+    action: 'CREATE',
+    resourceType: 'CLASSROOM',
+    resourceId: classroom.id,
+    metadata: {
+      tool: 'web:classroom.create',
+      provider: 'GITHUB',
+      git_organization_id: gitOrg.id,
+      status: gate.status,
+      ...(prepared.state.importRequested && prepared.state.sourceClassroomId
+        ? { import_source_classroom_id: prepared.state.sourceClassroomId }
+        : {}),
+    },
+  });
 
   // Import from a source classroom if configured (see importFlow.server.ts).
   // The classroom teams are made before the background work is handed off.

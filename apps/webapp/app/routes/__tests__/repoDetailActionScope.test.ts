@@ -13,7 +13,8 @@
  *     helper, with the gate's caller as the actor it records the change for;
  *     its refusals come back in the route's error shape;
  *   - calculateContributions/createProjects: the repository must be in this
- *     classroom before any task is triggered.
+ *     classroom before any task is triggered; a project backfill writes one
+ *     GITHUB_PROJECTS row once its run is queued, and a refused one none.
  *
  * That the stored repo name, issue number and login are what reach GitHub is
  * pinned in packages/services (helper/__tests__/classroomScopedWrites.test.ts).
@@ -33,6 +34,8 @@ const mocks = vi.hoisted(() => ({
   removeGraderInClassroom: vi.fn(),
   tasksTrigger: vi.fn(),
   calculateContributions: vi.fn(),
+  countForRepository: vi.fn(),
+  auditRecord: vi.fn(),
   requestImpersonator: vi.fn(async (..._a: unknown[]) => null as string | null),
 }));
 
@@ -65,7 +68,9 @@ vi.mock('@classmoji/services', () => ({
     },
     gitRepo: {
       findByIdInClassroom: (...a: unknown[]) => mocks.gitRepoFindByIdInClassroom(...a),
+      countForRepository: (...a: unknown[]) => mocks.countForRepository(...a),
     },
+    audit: { record: (...a: unknown[]) => mocks.auditRecord(...a) },
   },
   HelperService: {
     deleteRepository: (...a: unknown[]) => mocks.deleteRepository(...a),
@@ -159,6 +164,8 @@ beforeEach(() => {
   mocks.removeGraderInClassroom.mockResolvedValue({ status: 'removed', graderLogin: 'ta-bob' });
   mocks.tasksTrigger.mockResolvedValue({ id: 'run-1' });
   mocks.calculateContributions.mockResolvedValue({ triggerSession: { id: 's-1' } });
+  mocks.countForRepository.mockResolvedValue(3);
+  mocks.auditRecord.mockResolvedValue({ written: true });
 });
 
 describe('repository page: deleteRepo', () => {
@@ -380,6 +387,70 @@ describe('repository page: calculateContributions / createProjects', () => {
       repositoryId: 'repo-1',
       classroomSlug: CLASS_SLUG,
     });
+  });
+
+  it('records a project backfill once its run is queued: the repos it boards', async () => {
+    mocks.requestImpersonator.mockResolvedValue('admin-1');
+    const order: string[] = [];
+    mocks.tasksTrigger.mockImplementation(async () => {
+      order.push('trigger');
+      return { id: 'run-1' };
+    });
+    mocks.auditRecord.mockImplementation(async () => {
+      order.push('audit');
+      return { written: true };
+    });
+
+    await detailAction('createProjects', { repositoryId: 'repo-1' });
+
+    expect(order).toEqual(['trigger', 'audit']);
+    expect(mocks.countForRepository).toHaveBeenCalledWith('class-1', 'repo-1', {
+      withoutProject: true,
+    });
+    expect(mocks.auditRecord).toHaveBeenCalledExactlyOnceWith({
+      classroom_id: 'class-1',
+      user_id: 'owner-1',
+      role: 'OWNER',
+      resource_id: 'repo-1',
+      resource_type: 'GITHUB_PROJECTS',
+      action: 'CREATE',
+      data: { tool: 'web:repos.create_projects', repos: 3, impersonated_by: 'admin-1' },
+    });
+  });
+
+  it('a backfill with every repo on a board already: queued as before, with no row', async () => {
+    mocks.countForRepository.mockResolvedValue(0);
+    expect(await detailAction('createProjects', { repositoryId: 'repo-1' })).toEqual({
+      action: 'CREATE_PROJECTS',
+      success: 'Project creation started',
+      taskId: expect.any(String),
+    });
+    expect(mocks.tasksTrigger).toHaveBeenCalledTimes(1);
+    expect(mocks.auditRecord).not.toHaveBeenCalled();
+  });
+
+  it('a backfill whose repos cannot be counted is recorded, the count unknown', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.countForRepository.mockRejectedValue(new Error('database away'));
+    await detailAction('createProjects', { repositoryId: 'repo-1' });
+    expect(mocks.auditRecord).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        resource_type: 'GITHUB_PROJECTS',
+        data: expect.objectContaining({ tool: 'web:repos.create_projects', repos: null }),
+      })
+    );
+  });
+
+  it('a project backfill outside Github, or for another classroom, records nothing', async () => {
+    await detailAction('createProjects', { repositoryId: 'repo-elsewhere' });
+    mocks.requireClassroomAdmin.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: { ...CLASSROOM, git_organization: { login: 'g', provider: 'GITLAB' } },
+      membership: { role: 'OWNER' },
+    });
+    await detailAction('createProjects', { repositoryId: 'repo-1' });
+    expect(mocks.tasksTrigger).not.toHaveBeenCalled();
+    expect(mocks.auditRecord).not.toHaveBeenCalled();
   });
 
   it('refuses a repository outside this classroom and triggers nothing', async () => {

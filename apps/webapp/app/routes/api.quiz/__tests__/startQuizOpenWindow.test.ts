@@ -43,6 +43,8 @@ vi.mock('@classmoji/services', () => ({
 
 vi.mock('~/utils/helpers', () => ({
   assertClassroomAccess: (...a: unknown[]) => assertAccessMock(...a),
+  // A new attempt's row has its own tests (attemptAudit.test.ts).
+  addClassroomAuditLog: async () => {},
 }));
 
 vi.mock('~/utils/classroomProFlag.server', () => ({

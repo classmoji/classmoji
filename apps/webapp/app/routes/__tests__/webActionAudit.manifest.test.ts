@@ -19,9 +19,6 @@
  *   task:<task id>      — a background run writes it, for the actor its
  *                         payload carries (`auditActor(…)`).
  *   exempt:<reason>     — writes no row, for the reason given.
- *   unclassified:<what> — what the action does, for an action still to
- *                         classify. Only the entries of UNCLASSIFIED may say
- *                         so, and that list may only shrink.
  *
  * The checks read the intent's own code (the local functions it calls, the
  * code the action runs before its intents, and a file WRITER_IN names),
@@ -52,24 +49,20 @@ import {
   webActionIntents,
 } from '../../__tests__/support/webActions.ts';
 
-type Entry =
-  | `service:${string}`
-  | `route:${string}`
-  | `task:${string}`
-  | `exempt:${string}`
-  | `unclassified:${string}`;
+type Entry = `service:${string}` | `route:${string}` | `task:${string}` | `exempt:${string}`;
 
 const OWN_ACCOUNT = 'exempt:own account (sign-in, password, email, school id)';
 const OWN_PINS = 'exempt:own classroom pins';
 const FEEDBACK = 'exempt:the feedback board writes no audit rows (decided for #739)';
 const REFUSES = 'exempt:refuses an intent it does not know';
-const MEDIA = 'unclassified:media uploads and deletes';
+const QUIZ_TIMING =
+  "exempt:the caller's own attempt timing (its two durations and the modal-closed time), written many times a minute";
 
 /** Every (route, intent) the webapp handles, classified. Keys: `<route id>#<intent>`. */
 const ACTIONS: Record<string, Entry> = {
   // ── account and platform ──
-  '_user.create-classroom#create-gitlab': 'unclassified:classroom creation',
-  '_user.create-classroom#*': 'unclassified:classroom creation',
+  '_user.create-classroom#create-gitlab': 'route:web:classroom.create',
+  '_user.create-classroom#*': 'route:web:classroom.create',
   '_user.import-classroom#*': 'route:web:github_classroom.import',
   '_user.select-organization#*': 'route:select-organization',
   '_user.settings.billing#createCheckoutSession':
@@ -98,13 +91,13 @@ const ACTIONS: Record<string, Entry> = {
   'api.survey.answer#*': 'exempt:own survey answers',
   'api.unsplash#*': 'exempt:read-only image search',
   'api.content.token#*': 'exempt:read-only content token',
-  'api.example-classroom#*': 'unclassified:example course provisioning',
+  'api.example-classroom#*': 'service:provisionExampleClassroom',
   'api.classrooms.$id.pin#*': OWN_PINS,
   'api.classrooms.reorder-pins#*': OWN_PINS,
   'api.classrooms.$id.archive#*': 'service:classroomLifecycle.setLifecycle',
   'api.classrooms.$id.status#*': 'service:classroomLifecycle.setLifecycle',
   'api.classrooms.$class.github-installation#*': 'route:api.classrooms.github-installation',
-  'api.import-jobs.$jobId#*': 'unclassified:import retry',
+  'api.import-jobs.$jobId#*': 'route:web:import_job.retry',
   'api.feedback#create-post': FEEDBACK,
   'api.feedback#vote': FEEDBACK,
   'api.feedback#comment-vote': FEEDBACK,
@@ -146,12 +139,13 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.repos_.$title#deleteRepo': 'service:HelperService.deleteRepository',
   'admin.$class.repos_.$title#addGrader': 'service:HelperService.addGraderInClassroom',
   'admin.$class.repos_.$title#removeGrader': 'service:HelperService.removeGraderInClassroom',
-  'admin.$class.repos_.$title#createProjects': 'unclassified:project board creation',
+  'admin.$class.repos_.$title#createProjects': 'route:web:repos.create_projects',
   'admin.$class.repos_.form#createTag': 'service:organizationTag.findOrCreate',
   'admin.$class.repos_.form#create': 'service:repository.create',
   'admin.$class.repos_.form#update': 'service:repository.updateFromForm',
   'api.repos.$id.contributor-link#*': 'service:repoAnalytics.linkContributor',
-  'api.repos.$id.refresh#*': 'unclassified:analytics refresh',
+  'api.repos.$id.refresh#*':
+    'exempt:recomputes the analytics snapshot from the provider; changes nothing a person entered',
   'admin.$class.teams#*': 'service:teamAdmin.deleteTeam',
   'admin.$class.teams.new#createTag': 'service:organizationTag.findOrCreate',
   'admin.$class.teams.new#createTeam': 'service:teamAdmin.createTeam',
@@ -180,7 +174,7 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.pages#*': REFUSES,
   'admin.$class.pages.new#import': 'route:web:pages.create_import',
   'admin.$class.pages.new#*': 'route:web:pages.create_blank',
-  'api.pages.batch#batch-init': 'unclassified:content repository setup',
+  'api.pages.batch#batch-init': 'route:web:pages.batch_init',
   'api.pages.batch#batch-import-single': 'route:web:pages.create_batch',
   'api.pages.batch#*': REFUSES,
   'admin.$class.slides#status': 'route:web:slides.status',
@@ -190,11 +184,20 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.forms#update-status': 'route:web:forms.status',
   'admin.$class.forms#delete': 'route:web:forms.delete',
   'admin.$class.forms#*': REFUSES,
-  'api.media.$mediaId#*': MEDIA,
-  'api.media.uploads#*': MEDIA,
-  'api.media.uploads_.$mediaId.abort#*': MEDIA,
-  'api.media.uploads_.$mediaId.complete#*': MEDIA,
-  'api.media.uploads_.$mediaId.parts#*': MEDIA,
+  // The shared media handlers (@classmoji/auth/media-http, mounted by the
+  // webapp, pages and slides): the media service writes the MEDIA row of a
+  // finished upload and of a delete, once per change, for the caller. An
+  // abort hands it the caller too: it records the cancel of an agent upload
+  // still staging (MEDIA / DELETE, `aborted: true`, the upload whose start the
+  // MCP recorded) and writes none for a browser upload, which never became a
+  // file and whose start nothing recorded.
+  'api.media.$mediaId#*': 'service:media.deleteMedia',
+  'api.media.uploads_.$mediaId.complete#*': 'service:media.completeUpload',
+  'api.media.uploads_.$mediaId.abort#*': 'service:media.abortUpload',
+  'api.media.uploads#*':
+    'exempt:reserves an upload that is not yet a file; the completed upload is recorded',
+  'api.media.uploads_.$mediaId.parts#*':
+    'exempt:signs part URLs for an open upload (one past its window is cancelled); no file changes',
   'admin.$class.settings.media#*': 'exempt:read-only download link',
 
   // ── quizzes ──
@@ -212,16 +215,16 @@ const ACTIONS: Record<string, Entry> = {
   'assistant.$class_.regrade-requests#*': 'service:regradeRequest.resolveQuiz',
   'student.$class.quizzes.$quizId.attempt.$attemptId#*':
     'service:regradeRequest.createForQuizAttempt',
-  'api.quiz#startQuiz': 'unclassified:quiz attempt start',
-  'api.quiz#restartQuiz': 'unclassified:quiz attempt start',
-  'api.quiz#updateMetrics': 'unclassified:quiz attempt timing',
-  'api.quiz#recordModalClose': 'unclassified:quiz attempt timing',
-  'api.quiz#recordModalOpen': 'unclassified:quiz attempt timing',
+  'api.quiz#startQuiz': 'route:web:quiz.start',
+  'api.quiz#restartQuiz': 'route:web:quiz.restart',
+  'api.quiz#updateMetrics': QUIZ_TIMING,
+  'api.quiz#recordModalClose': QUIZ_TIMING,
+  'api.quiz#recordModalOpen': QUIZ_TIMING,
   'api.quiz-chat.session#*': 'route:web:quiz_chat.session',
   'api.quizLateWaiver.$class#*': 'route:web:quiz_late_waiver',
 
   // ── grading ──
-  'api.gitRepoAssignment.$class#autograde': 'unclassified:autograde workflow dispatch',
+  'api.gitRepoAssignment.$class#autograde': 'route:web:repos.autograde',
   'api.gitRepoAssignment.$class#addGrade': 'service:HelperService.addGradeToGitRepoAssignment',
   'api.gitRepoAssignment.$class#removeGrade':
     'service:HelperService.removeGradeFromGitRepoAssignment',
@@ -283,7 +286,7 @@ const ACTIONS: Record<string, Entry> = {
     'service:letterGradeMapping.replaceAll',
   'admin.$class.settings.grades#remapOrphanedEmojis':
     'route:web:settings.grades.remap_orphaned_emojis',
-  'admin.$class.settings.repos#repairWebhooks': 'unclassified:webhook repair',
+  'admin.$class.settings.repos#repairWebhooks': 'route:web:settings.repos.repair_webhooks',
   'admin.$class.settings.repos#*': 'service:orgRepoSettings.updateOrgRepoSettings',
   'admin.$class.settings.team#createTag': 'service:organizationTag.findOrCreate',
   'admin.$class.settings.team#deleteTag': 'service:organizationTag.deleteInClassroom',
@@ -305,32 +308,6 @@ const ACTIONS: Record<string, Entry> = {
   'api.ask-moji.$class.token#*': 'exempt:own conversation token',
   'api.ask-moji.$class.state#*': 'exempt:read-only own conversation state',
 };
-
-/**
- * The `unclassified` entries there may be. A new action is classified when it
- * is added, never added here. This list only shrinks.
- */
-const UNCLASSIFIED = new Set([
-  '_user.create-classroom#create-gitlab',
-  '_user.create-classroom#*',
-  'admin.$class.repos_.$title#createProjects',
-  'admin.$class.settings.repos#repairWebhooks',
-  'api.example-classroom#*',
-  'api.gitRepoAssignment.$class#autograde',
-  'api.import-jobs.$jobId#*',
-  'api.media.$mediaId#*',
-  'api.media.uploads#*',
-  'api.media.uploads_.$mediaId.abort#*',
-  'api.media.uploads_.$mediaId.complete#*',
-  'api.media.uploads_.$mediaId.parts#*',
-  'api.pages.batch#batch-init',
-  'api.quiz#startQuiz',
-  'api.quiz#restartQuiz',
-  'api.quiz#updateMetrics',
-  'api.quiz#recordModalClose',
-  'api.quiz#recordModalOpen',
-  'api.repos.$id.refresh#*',
-]);
 
 /**
  * Services that take the caller in their own shape (an actor id, a tool name,
@@ -359,6 +336,9 @@ const OWN_ACTOR_TASKS = new Set(['update_regrade_request']);
 
 /** Intents whose writer is in a helper file of their own, read with them. */
 const WRITER_IN: Record<string, string> = {
+  // A Gitlab classroom is made, and its CREATE row written, by its own helper.
+  '_user.create-classroom#create-gitlab':
+    'apps/webapp/app/routes/_user.create-classroom/createGitLabClassroom.server.ts',
   // The calendars' rows (and their tool names) come from one builder.
   'admin.$class.calendar#create': 'apps/webapp/app/utils/calendarAudit.ts',
   'admin.$class.calendar#update': 'apps/webapp/app/utils/calendarAudit.ts',
@@ -971,19 +951,9 @@ describe('web action audit manifest', () => {
 
   it('gives every entry a known class and a reason', () => {
     const bad = Object.entries(ACTIONS).filter(
-      ([, entry]) => !/^(service|route|task|exempt|unclassified):\S/.test(entry)
+      ([, entry]) => !/^(service|route|task|exempt):\S/.test(entry)
     );
     expect(bad).toEqual([]);
-  });
-
-  it('the list of actions still to classify only shrinks', () => {
-    const unclassified = Object.entries(ACTIONS)
-      .filter(([, entry]) => entry.startsWith('unclassified:'))
-      .map(([key]) => key)
-      .sort();
-    expect(unclassified.filter(key => !UNCLASSIFIED.has(key))).toEqual([]);
-    // An allow-list entry whose action is now classified otherwise goes too.
-    expect([...UNCLASSIFIED].filter(key => !unclassified.includes(key))).toEqual([]);
   });
 
   it('names a helper file only for an intent that exists', () => {

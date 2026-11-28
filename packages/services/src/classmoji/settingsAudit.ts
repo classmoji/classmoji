@@ -29,6 +29,7 @@
 
 import { SUBDOMAIN_REGEX } from '@classmoji/utils';
 import { CLASSROOM_THEMES } from '@classmoji/utils/themes';
+import { auditLabel } from './auditLabel.ts';
 
 /** How one column of a settings model is recorded. */
 export type SettingsFieldRule =
@@ -202,19 +203,11 @@ function sameValue(a: unknown, b: unknown): boolean {
   }
 }
 
-/** Control characters (C0, DEL, C1): never part of a recorded label. */
-const CONTROL = /\p{Cc}/gu;
-
-/** `text` without control characters, at most `max` characters (code points). */
-function boundedLabel(text: string, max: number): string {
-  return Array.from(text.replace(CONTROL, '')).slice(0, max).join('');
-}
-
 /** `raw` as a row may carry it under `rule`, or undefined when only its name may go in. */
 function recordable(rule: SettingsFieldRule, raw: unknown): AuditScalar | undefined {
   if (rule.kind === 'label') {
     const scalar = scalarOf(raw);
-    return typeof scalar === 'string' ? boundedLabel(scalar, rule.max) : scalar;
+    return typeof scalar === 'string' ? auditLabel(scalar, rule.max) : scalar;
   }
   if (rule.kind !== 'value') return undefined;
   const scalar = scalarOf(raw);
