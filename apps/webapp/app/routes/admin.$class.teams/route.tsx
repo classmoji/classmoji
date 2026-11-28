@@ -15,6 +15,7 @@ import { useGitWeb } from '~/hooks/useGitWeb';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
+import { recordView } from '~/utils/viewAudit.server';
 import type { Route } from './+types/route';
 
 interface Team {
@@ -36,12 +37,19 @@ interface Team {
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
 
-  const { classroom } = await requireClassroomAdmin(request, classSlug, {
+  const gate = await requireClassroomAdmin(request, classSlug, {
     resourceType: 'TEAMS',
     action: 'view_teams',
   });
+  const { classroom } = gate;
 
   const teams = await ClassmojiService.team.findByClassroomId(classroom.id);
+  // Every team and its members (the MCP's list_teams row, TEAMS).
+  await recordView(request, gate, {
+    resourceType: 'TEAMS',
+    tool: 'web:teams.view',
+    data: { count: teams.length },
+  });
   return { teams };
 };
 

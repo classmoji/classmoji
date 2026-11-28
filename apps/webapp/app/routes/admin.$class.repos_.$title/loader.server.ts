@@ -13,6 +13,7 @@ import type { LinkedPage } from './LinkedPages';
 import { gitTerms } from '~/utils/gitWeb';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { withContributions } from '~/utils/repoContributions.server';
+import { recordView } from '~/utils/viewAudit.server';
 
 type LoaderArgs = { params: Record<string, string | undefined>; request: Request };
 
@@ -126,6 +127,18 @@ export const buildLoader =
         }
       }
     }
+
+    // Every student's submissions through this repository (the MCP's
+    // list_submissions row filtered by repository_id).
+    await recordView(
+      request,
+      { userId, classroom, membership },
+      {
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        tool: 'web:repository.submissions',
+        data: { repository_id: repository!.id, count: repos.length },
+      }
+    );
 
     return {
       repository,

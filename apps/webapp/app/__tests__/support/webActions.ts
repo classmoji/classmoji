@@ -37,3 +37,9 @@ export const exportsAction = (file: string, routesDir = ROUTES_DIR) =>
   reader.exportsAction(file, routesDir);
 
 export const webActionIntents = (routesDir = ROUTES_DIR) => reader.webActionIntents(routesDir);
+
+export const loaderSource = (file: string, routesDir = ROUTES_DIR) =>
+  reader.loaderSource(file, routesDir);
+
+export const exportsLoader = (file: string, routesDir = ROUTES_DIR) =>
+  reader.exportsLoader(file, routesDir);

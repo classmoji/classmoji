@@ -28,6 +28,7 @@ import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { auditActor } from '~/utils/auditActor.server';
 import { withContributions } from '~/utils/repoContributions.server';
+import { recordView } from '~/utils/viewAudit.server';
 
 /**
  * The assignment page: one REPO assignment, every student (or team) copy of
@@ -102,6 +103,18 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     submission: rows.find(ra => ra.assignment_id === assignment.id) ?? null,
     autograding_result: autogradingByRepo.get(repo.id) ?? null,
   }));
+
+  // Every student's submission of this assignment (the MCP's list_submissions
+  // row filtered by assignment_id).
+  await recordView(
+    request,
+    { userId, classroom, membership },
+    {
+      resourceType: 'GIT_REPO_ASSIGNMENT',
+      tool: 'web:assignment.submissions',
+      data: { assignment_id: assignment.id, count: repos.length },
+    }
+  );
 
   // What the assignment modal needs to edit this assignment.
   const [allAssignments, modules, repositories, candidates, students, quizzesVisible] =

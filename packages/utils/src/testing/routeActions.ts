@@ -252,7 +252,12 @@ export interface ActionSource {
   routeId: string | null;
 }
 
-const OWN_ACTION = /^\s*export\s+(?:const|let|async\s+function|function)\s+action\b/m;
+/** A module's own export of `name` (`export const name` / `export function name`). */
+const ownExport = (name: string) =>
+  new RegExp(`^\\s*export\\s+(?:const|let|async\\s+function|function)\\s+${name}\\b`, 'm');
+
+/** The route-module exports read by name: their own export is required, not a local. */
+const ROUTE_EXPORTS = new Set(['action', 'loader']);
 const RE_EXPORT = /export\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g;
 const STAR_EXPORT = /export\s*\*\s*from\s*['"]([^'"]+)['"]/g;
 
@@ -263,15 +268,16 @@ const declares = (text: string, name: string) =>
   ).test(text);
 
 /**
- * Where the action of the module in `file` lives, following re-exports (to a
- * sibling `action.ts`, another route, or a workspace package): `export { x as
- * action } from`, `export * from`, and `export { x as action }` of a name the
- * module imports or declares; null when the module has no action. Read
- * comment-free.
+ * Where the action (or, with `name` 'loader', the loader) of the module in
+ * `file` lives, following re-exports (to a sibling `action.ts`, another route,
+ * or a workspace package): `export { x as action } from`, `export * from`, and
+ * `export { x as action }` of a name the module imports or declares; null when
+ * the module has none. A route export (`action`, `loader`) counts only when
+ * the module exports it, never a local of that name. Read comment-free.
  */
 export function actionSource(file: string, name: string, routesDir: string): ActionSource | null {
   const text = stripComments(readFileSync(file, 'utf8'));
-  if (name === 'action' ? OWN_ACTION.test(text) : declares(text, name)) {
+  if (ROUTE_EXPORTS.has(name) ? ownExport(name).test(text) : declares(text, name)) {
     return { file, name, routeId: routeIdOf(file, routesDir) };
   }
   const resolveFrom = (specifier: string) => {
@@ -311,23 +317,38 @@ export function actionSource(file: string, name: string, routesDir: string): Act
 }
 
 /**
- * Whether a module exports something named `action`, by any form, read
+ * Whether a module exports something named `name`, by any form, read
  * comment-free (an `export * from` is followed to the modules it names).
- * Independent of `actionSource`, so the manifest can check that one against it.
+ * Independent of `actionSource`, so the manifests can check that one against it.
  */
-export function exportsAction(file: string, routesDir: string): boolean {
+export function exportsName(file: string, name: string, routesDir: string): boolean {
   const text = stripComments(readFileSync(file, 'utf8'));
   if (
-    /export\s+(?:const|let|async\s+function|function)\s+action\b|export\s*\{[^}]*\baction\b[^}]*\}/.test(
-      text
-    )
+    new RegExp(
+      `export\\s+(?:const|let|async\\s+function|function)\\s+${name}\\b|export\\s*\\{[^}]*\\b${name}\\b[^}]*\\}`
+    ).test(text)
   ) {
     return true;
   }
   return [...text.matchAll(STAR_EXPORT)].some(match => {
     const target = resolveSpecifier(file, match[1], routesDir);
-    return target !== null && exportsAction(target, routesDir);
+    return target !== null && exportsName(target, name, routesDir);
   });
+}
+
+/** Whether a module exports something named `action` (see `exportsName`). */
+export function exportsAction(file: string, routesDir: string): boolean {
+  return exportsName(file, 'action', routesDir);
+}
+
+/** Whether a module exports something named `loader` (see `exportsName`). */
+export function exportsLoader(file: string, routesDir: string): boolean {
+  return exportsName(file, 'loader', routesDir);
+}
+
+/** Where the loader of the module in `file` lives (see `actionSource`). */
+export function loaderSource(file: string, routesDir: string): ActionSource | null {
+  return actionSource(file, 'loader', routesDir);
 }
 
 /** The route id a file is the module of, or null for any other file. */

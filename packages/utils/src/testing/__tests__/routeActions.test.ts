@@ -6,9 +6,22 @@
  * last intent's text ends with the block it guards, the code after it being
  * the path for any other value.
  */
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { actionIntents, declarationText, stripComments } from '../routeActions.ts';
+import {
+  actionIntents,
+  actionSource,
+  declarationText,
+  exportsAction,
+  exportsLoader,
+  exportsName,
+  loaderSource,
+  routeModules,
+  stripComments,
+} from '../routeActions.ts';
 
 const intentsOf = (source: string) => {
   const code = stripComments(source);
@@ -78,5 +91,67 @@ describe('the route-action reader', () => {
     const rest = found.find(i => i.intent === '*')!.text;
     expect(rest).toContain('recordSave(saved)');
     expect(rest).not.toContain('discard()');
+  });
+});
+
+describe('the route-loader reader', () => {
+  const fixture = (files: Record<string, string>) => {
+    const root = mkdtempSync(join(tmpdir(), 'route-loaders-'));
+    const routes = join(root, 'app', 'routes');
+    for (const [name, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(routes, name)), { recursive: true });
+      writeFileSync(join(routes, name), body);
+    }
+    return routes;
+  };
+  const moduleFile = (routes: string, id: string) =>
+    routeModules(routes).find(m => m.id === id)!.file;
+
+  it("finds a module's own loader, and not a local named loader", () => {
+    const routes = fixture({
+      'a.own/route.tsx': `export const loader = async () => null;`,
+      'a.local/route.tsx': `const loader = async () => null;\nexport default function A() {}`,
+      'a.fn/route.tsx': `export async function loader() { return null; }`,
+    });
+    expect(loaderSource(moduleFile(routes, 'a.own'), routes)).toMatchObject({
+      name: 'loader',
+      routeId: 'a.own',
+    });
+    expect(loaderSource(moduleFile(routes, 'a.local'), routes)).toBeNull();
+    expect(exportsLoader(moduleFile(routes, 'a.local'), routes)).toBe(false);
+    expect(loaderSource(moduleFile(routes, 'a.fn'), routes)).toMatchObject({ routeId: 'a.fn' });
+  });
+
+  it('follows a re-export to another route, a renamed export and a star export', () => {
+    const routes = fixture({
+      'b.source/route.tsx': `export const loader = async () => null;`,
+      'b.reexport/route.tsx': `export { loader, default } from '../b.source/route';`,
+      'b.renamed/route.tsx': `export { staffLoader as loader } from './loader.server';`,
+      'b.renamed/loader.server.ts': `export const staffLoader = async () => null;`,
+      'b.star/route.tsx': `export * from './loader.server';`,
+      'b.star/loader.server.ts': `export const loader = async () => null;`,
+    });
+    expect(loaderSource(moduleFile(routes, 'b.reexport'), routes)).toMatchObject({
+      routeId: 'b.source',
+    });
+    expect(loaderSource(moduleFile(routes, 'b.renamed'), routes)).toMatchObject({
+      name: 'staffLoader',
+      routeId: null,
+    });
+    expect(loaderSource(moduleFile(routes, 'b.star'), routes)).toMatchObject({ name: 'loader' });
+    for (const id of ['b.reexport', 'b.renamed', 'b.star']) {
+      expect(exportsLoader(moduleFile(routes, id), routes), id).toBe(true);
+    }
+  });
+
+  it('keeps reading actions as before, and tells an action from a loader', () => {
+    const routes = fixture({
+      'c.both/route.tsx': `export const loader = async () => 1;\nexport const action = async () => 2;`,
+      'c.loaderOnly/route.tsx': `export const loader = async () => 1;`,
+    });
+    expect(exportsAction(moduleFile(routes, 'c.both'), routes)).toBe(true);
+    expect(exportsAction(moduleFile(routes, 'c.loaderOnly'), routes)).toBe(false);
+    expect(exportsName(moduleFile(routes, 'c.loaderOnly'), 'clientLoader', routes)).toBe(false);
+    expect(actionSource(moduleFile(routes, 'c.loaderOnly'), 'action', routes)).toBeNull();
   });
 });
