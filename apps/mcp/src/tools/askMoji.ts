@@ -57,7 +57,9 @@ async function assertAvailable(classroomId: string): Promise<void> {
       ASK_MOJI_AVAILABILITY_COPY[availability.reason] ?? 'Ask Moji is not available here.',
       availability.reason,
       undefined,
-      { refusal: 'feature_off' }
+      // The plan is its own reason; every other one (no Trigger, no key, the
+      // switch off) is the feature being unavailable here.
+      { refusal: availability.reason === 'PRO_REQUIRED' ? 'plan' : 'feature_off' }
     );
   }
 }
