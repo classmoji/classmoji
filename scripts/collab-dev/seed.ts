@@ -275,6 +275,7 @@ async function seedKitchenSinkPage(createdBy: string, plainPageId: string): Prom
   for (const [key, buffer, filename] of uploads) {
     const uploaded = await ClassmojiService.pageContent.uploadPageAsset(page, buffer, filename, {
       storedName: filename,
+      actor: null,
     });
     urls[key] = uploaded.url;
     log('pages', `asset ${filename} → ${uploaded.url}`);

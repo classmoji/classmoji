@@ -9,6 +9,7 @@
 import { useState } from 'react';
 import { useLoaderData, useNavigation, Form, data, redirect, useActionData } from 'react-router';
 import { assertSlideAccess } from '@classmoji/auth/server';
+import { auditActor } from '@classmoji/auth/audit-actor';
 import { UploadTooLargeError, readLimitedFormData } from '@classmoji/utils/upload-limit';
 import { reportError } from '@classmoji/utils/error-report';
 import { closeLiveDeck, liveEditingEnv } from '~/utils/collab/collab.server';
@@ -115,7 +116,7 @@ export const action = async ({
   if (!classroomSlug || !slideId) return { error: 'Missing parameters' };
 
   // Authorization: require edit permission to delete slides
-  const { slide, membership } = await assertSlideAccess({
+  const { slide, membership, userId } = await assertSlideAccess({
     request,
     slideId,
     accessType: 'edit',
@@ -159,9 +160,17 @@ export const action = async ({
     }
   }
 
-  // Delete the slide.
+  // Delete the slide. The service records the deleted deck for the caller.
   try {
-    await slideService.deleteSlide({ slideId, deleteTheme });
+    await slideService.deleteSlide({
+      slideId,
+      deleteTheme,
+      actor: await auditActor(
+        request,
+        { userId: userId as string, membership },
+        'slides:slide.delete'
+      ),
+    });
 
     // Redirect back to webapp slides list, in the acting role's own tree: the
     // webapp's /admin routes are OWNER-only, so a teacher or assistant landing

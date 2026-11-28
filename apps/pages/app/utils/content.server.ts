@@ -1,3 +1,5 @@
+import type { AuditActor } from '@classmoji/services/audit';
+
 import { ClassmojiService } from './db.server.ts';
 import type { PageForContent } from '~/types/pages.ts';
 import { LegacyPageFormatError } from './legacyPage.ts';
@@ -97,10 +99,10 @@ export async function savePageCoverImage(
   page: PageForContent,
   coverImage: CoverImage | null,
   deps: { load?: typeof loadPageContent; save?: typeof savePageContent } = {}
-): Promise<{ sha: string }> {
+): Promise<{ sha: string; previous: CoverImage | null }> {
   const load = deps.load ?? loadPageContent;
   const save = deps.save ?? savePageContent;
-  const { format, content, sha } = await load(page, { skipCache: true });
+  const { format, content, sha, coverImage: previous } = await load(page, { skipCache: true });
 
   let currentBlocks: unknown;
   if (format === 'json') {
@@ -117,8 +119,9 @@ export async function savePageCoverImage(
   });
   // Returned so the editor can refresh its conflict token — a cover write
   // advances content.json's sha, and a save carrying the pre-cover token
-  // would otherwise self-conflict.
-  return { sha: result.sha };
+  // would otherwise self-conflict. `previous` is the cover the write replaced
+  // (for the audit row).
+  return { sha: result.sha, previous: format === 'json' ? (previous ?? null) : null };
 }
 
 /**
@@ -131,8 +134,10 @@ export async function savePageCoverImage(
  */
 export async function uploadPageAsset(
   page: PageForContent,
-  file: File
+  file: File,
+  /** Who the committed file is recorded for (the service writes the row). */
+  actor: AuditActor | null
 ): Promise<{ url: string; path: string; displayUrl: string | null }> {
   const buffer = Buffer.from(await file.arrayBuffer());
-  return ClassmojiService.pageContent.uploadPageAsset(page, buffer, file.name);
+  return ClassmojiService.pageContent.uploadPageAsset(page, buffer, file.name, { actor });
 }

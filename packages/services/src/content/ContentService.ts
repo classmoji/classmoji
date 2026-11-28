@@ -2546,9 +2546,13 @@ export class ContentService {
    * @param {string} options.base - Branch to merge into (e.g. 'main')
    * @param {string} options.head - Branch to merge from
    * @param {string} [options.message] - Commit message for the merge commit
-   * @returns {Promise<{ merged: boolean, sha?: string, conflict?: boolean }>}
+   * @returns {Promise<{ merged: boolean, sha?: string, conflict?: boolean, noop?: true }>}
    *   - `{ merged: true, sha }` — merge commit created
-   *   - `{ merged: true }` — base already contains head (nothing to merge, HTTP 204)
+   *   - `{ merged: true }` — merged without a merge commit (a Gitlab project
+   *     that merges by fast forward): base moved, but there is no sha
+   *   - `{ merged: true, noop: true }` — base already contains head (nothing to
+   *     merge; Github's HTTP 204). Only `noop` says the merge changed nothing;
+   *     a missing `sha` does not.
    *   - `{ merged: false, conflict: true }` — merge conflict (HTTP 409)
    *   Other errors (missing base/head, permissions, …) are thrown.
    */
@@ -2566,7 +2570,7 @@ export class ContentService {
     base: string;
     head: string;
     message?: string;
-  }): Promise<{ merged: boolean; sha?: string; conflict?: boolean }> {
+  }): Promise<{ merged: boolean; sha?: string; conflict?: boolean; noop?: true }> {
     const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
     if (isGitLab(resolvedOrg)) {
       const result = await gitlab.mergeBranch(resolvedOrg, repo, base, head, message);
@@ -2584,7 +2588,10 @@ export class ContentService {
       });
 
       // 204: base already contains head — nothing to merge
-      if (response.status === 204 || !response.data) {
+      if (response.status === 204) {
+        return { merged: true, noop: true };
+      }
+      if (!response.data) {
         return { merged: true };
       }
 

@@ -9,6 +9,9 @@ import { reportError } from '@classmoji/utils/error-report';
 import { ClassmojiService } from '~/utils/db.server.ts';
 import { assertPageAccess, pageMutationBlocked } from '~/utils/auth.server.ts';
 import { uploadPageAsset } from '~/utils/content.server.ts';
+import { auditActor } from '@classmoji/auth/audit-actor';
+import type { AuditActor } from '@classmoji/services/audit';
+import type { Role } from '@classmoji/database/client';
 import {
   UPLOAD_BUSY_MESSAGE,
   UPLOAD_RETRY_AFTER_SECONDS,
@@ -50,7 +53,7 @@ export const action = async ({ request }: { request: Request }) => {
   }
 
   // Require edit permission (staff in the page's classroom)
-  const { membership } = await assertPageAccess({ request, page, accessType: 'edit' });
+  const { membership, userId } = await assertPageAccess({ request, page, accessType: 'edit' });
 
   // SEC4: uploads write to the content repo — enforce the platform-wide
   // classroom status gate (LOCKED/UNPUBLISHED are read-only for non-owners).
@@ -67,7 +70,13 @@ export const action = async ({ request }: { request: Request }) => {
     );
   }
   try {
-    return await receiveUpload(request, page);
+    // The service records the committed file (PAGES / UPDATE on the page).
+    const actor = await auditActor(
+      request,
+      { userId: userId as string, membership: membership as { role: Role } | null },
+      'pages:page.asset_upload'
+    );
+    return await receiveUpload(request, page, actor);
   } finally {
     releaseUploadSlot();
   }
@@ -76,7 +85,8 @@ export const action = async ({ request }: { request: Request }) => {
 /** Read the file and commit it — once the caller holds a slot. */
 async function receiveUpload(
   request: Request,
-  page: Parameters<typeof uploadPageAsset>[0]
+  page: Parameters<typeof uploadPageAsset>[0],
+  actor: AuditActor
 ): Promise<Response> {
   let formData: FormData;
   try {
@@ -94,7 +104,7 @@ async function receiveUpload(
   }
 
   try {
-    const { url, path, displayUrl } = await uploadPageAsset(page, file);
+    const { url, path, displayUrl } = await uploadPageAsset(page, file, actor);
     return Response.json({ success: true, url, path, displayUrl });
   } catch (error: unknown) {
     // A file the storage router sends to media (a Pro video, or one over the

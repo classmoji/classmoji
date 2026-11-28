@@ -6,8 +6,10 @@
  * Read from disk, like rolePrefixRouteExports.test.ts: every route module
  * under app/routes that exports an `action` (a re-export followed to its
  * source, so a /teacher or /assistant re-export needs no entry of its own),
- * and every intent that action handles (support/webActions.ts says how they
- * are found). Each (route, intent) appears in ACTIONS with one class:
+ * and every intent that action handles (`@classmoji/utils/testing/route-actions`
+ * says how they are found; the checks are `@classmoji/utils/testing/action-audit`,
+ * shared with the pages and slides apps' manifests). Each (route, intent)
+ * appears in ACTIONS with one class:
  *
  *   service:<object.fn> — a shared service writes the row because the route
  *                         passes an actor (`auditActor(…)`; a service in
@@ -31,10 +33,19 @@
  * wrapper or actor counts only where the intent calls or uses it.
  */
 
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+
+import {
+  AUDIT_ACTOR,
+  type ActionAuditEntry,
+  callsService,
+  createActionAuditChecker,
+  localWriters,
+} from '@classmoji/utils/testing/action-audit';
+import { REPO_ROOT } from '@classmoji/utils/testing/route-actions';
 
 import {
   ROUTES_DIR,
@@ -49,7 +60,7 @@ import {
   webActionIntents,
 } from '../../__tests__/support/webActions.ts';
 
-type Entry = `service:${string}` | `route:${string}` | `task:${string}` | `exempt:${string}`;
+type Entry = Exclude<ActionAuditEntry, `both:${string}`>;
 
 const OWN_ACCOUNT = 'exempt:own account (sign-in, password, email, school id)';
 const OWN_PINS = 'exempt:own classroom pins';
@@ -238,7 +249,8 @@ const ACTIONS: Record<string, Entry> = {
     'service:gitRepoAssignmentGrader.assignGradersToAssignment',
   'admin.$class.repos_.$title.assign-graders#*':
     'service:gitRepoAssignmentGrader.assignGradersToAssignment',
-  'admin.$class.grades#set-final-grades-released': 'route:web:grades.release_final_grades',
+  // The settings service records the release on its GRADES row.
+  'admin.$class.grades#set-final-grades-released': 'service:classroom.updateSettings',
   'admin.$class.grades#*': 'route:web:grades.update_letter_grade',
   'admin.$class.students_.$login#update-comment': 'route:web:student.update_comment',
   'admin.$class.students_.$login#update-letter-grade': 'route:web:student.update_letter_grade',
@@ -362,182 +374,18 @@ const WRITER_IN: Record<string, string> = {
     'apps/webapp/app/routes/admin.$class.assignments_.$id.assign-graders/utils.ts',
 };
 
-const REPO_ROOT = resolve(ROUTES_DIR, '../../../..');
 const helperText = (key: string) =>
   WRITER_IN[key] ? stripComments(readFileSync(resolve(REPO_ROOT, WRITER_IN[key]), 'utf8')) : '';
 
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /** The audit funnels a route writes its own row through. */
 const FUNNEL = /(?<![\w$])(?:addClassroomAuditLog|addAuditLog)\s*\(|\baudit\.record\s*\(/;
-const ACTOR = /(?<![\w$])auditActor\s*\(/;
+const ACTOR = AUDIT_ACTOR;
 
-/**
- * A call of the service function `object.fn` as written: in full
- * (`ClassmojiService.module.create(`), or by its method when the object is
- * held under another name (`const lifecycle = ClassmojiService.classroomLifecycle`).
- */
-const callsService = (text: string, fn: string) => {
-  const [object, method] = fn.includes('.') ? fn.split('.') : [null, fn];
-  if (new RegExp(`(?<![\\w$])${escape(fn)}\\s*\\(`).test(text)) return true;
-  return (
-    object !== null &&
-    new RegExp(`\\.${escape(method)}\\s*\\(`).test(text) &&
-    new RegExp(`\\b${escape(object)}\\b`).test(text)
-  );
-};
-
-/**
- * The names of the consts and functions declared in `text` whose own code
- * matches `pattern` (a `const audit = (…) => addClassroomAuditLog(…)` wrapper,
- * a `const actor = await auditActor(…)`).
- */
-const localWriters = (text: string, pattern: RegExp): string[] =>
-  [
-    ...new Set(
-      [
-        ...text.matchAll(
-          /(?:^|\n)\s*(?:const|let|function|async\s+function)\s+([A-Za-z_$][\w$]*)/g
-        ),
-      ].map(m => m[1])
-    ),
-  ].filter(name => {
-    try {
-      const declared = declarationText(text, name);
-      // The function an action hands its whole request to holds every
-      // intent: it is the intents' code, not a writer of one of them.
-      return pattern.test(declared) && !/\b(?:intent|_action)\s*===/.test(declared);
-    } catch {
-      return false;
-    }
-  });
-
-/** `text` without the declarations of `names` (as `text` declares them). */
-const withoutDeclarations = (text: string, names: string[]) => {
-  let out = text;
-  for (const name of names) {
-    try {
-      out = out.split(declarationText(out, name)).join('');
-    } catch {
-      // Not declared in a form this reader follows: left as it is.
-    }
-  }
-  return out;
-};
-
-/** Whether `text` declares `name` itself (a `const`, `let` or function). */
-const declaresName = (text: string, name: string) =>
-  new RegExp(`(?:^|[\\s;{(])(?:const|let|var|function)\\s+${escape(name)}\\b`).test(text);
-
-/**
- * Whether an intent's `text` reaches `pattern`: directly, or through a writer
- * it calls (`audit(…)`) or, for the actor, a value it uses (`actor`). A writer
- * counts only where it is used: one the intent declares itself, or one
- * declared in the code before the dispatch (`shared`) that the intent does
- * not redeclare (a `const actor = null` of its own hides the shared one). A
- * writer's declaration never satisfies the check by itself.
- */
-const reaches = (text: string, shared: string, pattern: RegExp) => {
-  // The declaration the intent's text starts with is the intent itself (an
-  // action with no dispatch, or a shorthand key's function), not a writer.
-  const own = localWriters(text, pattern).filter(
-    name => !text.trimStart().startsWith(declarationText(text, name).trimStart())
-  );
-  const bare = withoutDeclarations(text, own);
-  if (pattern.test(bare)) return true;
-  const used = (name: string) =>
-    new RegExp(
-      pattern === ACTOR ? `\\b${escape(name)}\\b` : `(?<![\\w$.])${escape(name)}\\s*\\(`
-    ).test(bare);
-  if (own.some(used)) return true;
-  return localWriters(shared, pattern).some(name => used(name) && !declaresName(bare, name));
-};
-
-/** `task(` exports of packages/tasks, by export name: the id each one has. */
-const TASK_IDS: Map<string, string> = (() => {
-  const ids = new Map<string, string>();
-  const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else if (/\.ts$/.test(entry.name)) {
-        const text = readFileSync(path, 'utf8');
-        for (const m of text.matchAll(
-          /export\s+const\s+(\w+)\s*=\s*(?:schemaTask|task)\s*\(\s*\{\s*id:\s*['"]([^'"]+)['"]/g
-        )) {
-          ids.set(m[1], m[2]);
-        }
-      }
-    }
-  };
-  walk(resolve(REPO_ROOT, 'packages/tasks/src'));
-  return ids;
-})();
-
-/** Whether `text` starts the run `id`: by its id, or through the task export that has it. */
-const startsTask = (text: string, id: string) => {
-  if (!/\b(?:trigger|batchTrigger|triggerAndWait|batchTriggerAndWait)\s*\(/.test(text)) {
-    return false;
-  }
-  if (new RegExp(`['"\`]${escape(id)}['"\`]`).test(text)) return true;
-  return [...TASK_IDS].some(
-    ([name, taskId]) =>
-      taskId === id &&
-      new RegExp(`\\b${escape(name)}\\s*\\.\\s*(?:batchTrigger|trigger)\\w*\\s*\\(`).test(text)
-  );
-};
-
-/**
- * Whether `text` names the tool `tool`: as written (`'web:x.y'`), through a
- * constant of `file` (the text of the file `text` is from) that holds it
- * (`QUIZ_LATE_WAIVER_TOOL`), or as a template whose `${…}` is the intent
- * itself (`web:slides.${field}`).
- */
-const toolIn = (text: string, file: string, tool: string, intentName: string) => {
-  if (new RegExp(`['"\`]${escape(tool)}['"\`]`).test(text)) return true;
-  const constants = [
-    ...file.matchAll(
-      new RegExp(
-        `(?:^|\\n)\\s*(?:export\\s+)?const\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*['"]${escape(tool)}['"]`,
-        'g'
-      )
-    ),
-  ].map(m => m[1]);
-  if (constants.some(name => new RegExp(`(?<![\\w$.])${escape(name)}\\b`).test(text))) return true;
-  return [...text.matchAll(/`([^`]*)`/g)].some(
-    m => m[1].includes('${') && m[1].replace(/\$\{[^}]*\}/g, intentName) === tool
-  );
-};
-
-/**
- * Whether an intent names the tool `tool`: in its own code, or through a
- * function of its WRITER_IN file (`helper`) that it calls and whose own
- * declaration names it (`calendarCreateAudit(…)`), never by the helper file
- * holding it somewhere.
- */
-const namesTool = (intent: WebActionIntent, helper: string, tool: string) => {
-  const file = stripComments(readFileSync(resolve(REPO_ROOT, intent.file), 'utf8'));
-  if (toolIn(intent.text, file, tool, intent.intent)) return true;
-  if (!helper) return false;
-  const declared = [
-    ...new Set(
-      [
-        ...helper.matchAll(
-          /(?:^|\n)\s*(?:export\s+)?(?:const|let|function|async\s+function)\s+([A-Za-z_$][\w$]*)/g
-        ),
-      ].map(m => m[1])
-    ),
-  ];
-  return declared.some(name => {
-    if (!new RegExp(`(?<![\\w$.])${escape(name)}\\s*\\(`).test(intent.text)) return false;
-    try {
-      return toolIn(declarationText(helper, name), helper, tool, intent.intent);
-    } catch {
-      return false;
-    }
-  });
-};
+const { problemsFor } = createActionAuditChecker({
+  funnel: FUNNEL,
+  ownActor: OWN_ACTOR,
+  ownActorTasks: OWN_ACTOR_TASKS,
+});
 
 /**
  * The route modules of `routesDir` that export an action this reader cannot
@@ -558,41 +406,6 @@ const unreadModules = (routesDir = ROUTES_DIR): string[] => {
   }
   return unread;
 };
-
-/**
- * What is wrong with one intent's code for its entry: [] when it reaches the
- * writer the entry names. `helper` is the text of a file WRITER_IN names.
- */
-function problemsFor(intent: WebActionIntent, entry: Entry, helper = ''): string[] {
-  const key = `${intent.routeId}#${intent.intent}`;
-  const problems: string[] = [];
-  const [kind, ...rest] = entry.split(':');
-  const name = rest.join(':');
-  const text = `${intent.text}\n${helper}`;
-  const writesRow = reaches(intent.text, intent.shared, FUNNEL);
-  if (kind === 'service') {
-    if (!callsService(text, name)) problems.push(`${key}: should call ${name}`);
-    if (!OWN_ACTOR.has(name) && !reaches(text, intent.shared, ACTOR)) {
-      problems.push(`${key}: should pass auditActor(…) to ${name}`);
-    }
-    if (writesRow) problems.push(`${key}: ${name} writes the row; the route writes one too`);
-  } else if (kind === 'route') {
-    if (!reaches(text, intent.shared, FUNNEL)) {
-      problems.push(`${key}: should write its row through the audit funnel`);
-    }
-    if (!namesTool(intent, helper, name)) problems.push(`${key}: should name its tool '${name}'`);
-  } else if (kind === 'task') {
-    if (!startsTask(text, name)) problems.push(`${key}: should start the ${name} run`);
-    if (!OWN_ACTOR_TASKS.has(name) && !reaches(text, intent.shared, ACTOR)) {
-      problems.push(`${key}: should hand the ${name} run its auditActor(…)`);
-    }
-  } else if (kind === 'exempt') {
-    if (writesRow || reaches(intent.text, intent.shared, ACTOR)) {
-      problems.push(`${key}: is exempt but records a row`);
-    }
-  }
-  return problems;
-}
 
 const intents = webActionIntents();
 const keyOf = (i: { routeId: string; intent: string }) => `${i.routeId}#${i.intent}`;
