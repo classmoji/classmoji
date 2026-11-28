@@ -2147,6 +2147,12 @@ export const action = async ({
     deckAccessFor('viewer', { canEdit: true }, slide)
   );
 
+  type SaveContext = {
+    against: string | undefined;
+    picks: MergeResolution[] | null;
+    concurrent: number;
+  };
+
   /**
    * The row of a save that made a commit (as MCP `deck_apply` records a git
    * apply; the deck by field name), written as soon as the commit is known:
@@ -2155,12 +2161,10 @@ export const action = async ({
    */
   const recordSave = (
     committed: { sha: string; commit: string },
-    {
-      against,
-      picks,
-      concurrent,
-    }: { against: string | undefined; picks: MergeResolution[] | null; concurrent: number }
+    { against, picks, concurrent }: SaveContext,
+    stepFailed?: 'record_commit'
   ) => {
+    unrecordedSave = null;
     const applied = (picks ?? []).filter(
       (pick): pick is MergeResolution =>
         typeof pick?.id === 'string' && (pick.choose === 'ours' || pick.choose === 'theirs')
@@ -2173,7 +2177,36 @@ export const action = async ({
       committed_to: 'main',
       ...(concurrent > 0 ? { concurrent } : {}),
       ...(applied.length > 0 ? auditResolutions(applied) : {}),
+      ...(stepFailed ? { step_failed: stepFailed } : {}),
     });
+  };
+
+  /**
+   * The commit a save made, as `saveDeck`'s `onCommitted` reports it, until
+   * its row is written: a save whose tail throws after the commit (recording
+   * it) still writes its one row, from the action's catch.
+   */
+  let unrecordedSave: ({ sha: string; commit: string } & SaveContext) | null = null;
+  const noteCommit =
+    (context: Omit<SaveContext, 'concurrent'> & { concurrent?: number }) =>
+    (committed: { sha: string; commit: string; concurrent?: number }) => {
+      unrecordedSave = {
+        sha: committed.sha,
+        commit: committed.commit,
+        against: context.against,
+        picks: context.picks,
+        concurrent: committed.concurrent ?? context.concurrent ?? 0,
+      };
+    };
+  /** The row of a commit whose save threw after it; never thrown. */
+  const recordUnfinishedSave = async () => {
+    const pending = unrecordedSave;
+    if (!pending) return;
+    try {
+      await recordSave(pending, pending, 'record_commit');
+    } catch {
+      // Never in the way of the save's own answer.
+    }
   };
 
   // Conflict report → 409 the chooser renders (the client re-submits the
@@ -2241,6 +2274,7 @@ export const action = async ({
         // Theme URLs must be resolved from the MERGED deck (a concurrent
         // theme change on main may win the per-field meta merge).
         resolveThemeUrls: mergedDeck => resolveReadThemeUrls(mergedDeck, gitOrgLogin, repo),
+        onCommitted: noteCommit({ against: baseSha, picks: saveResolutions }),
       });
       if (!result.merged) return mergeReport(result);
       await recordSave(result, {
@@ -2284,6 +2318,7 @@ export const action = async ({
         ...(result.concurrent > 0 ? { merged_with_concurrent: result.concurrent } : {}),
       };
     } catch (error: unknown) {
+      await recordUnfinishedSave();
       if (error instanceof DeckOpsBaseMismatchError) {
         return opsFallback(error.message);
       }
@@ -2423,6 +2458,7 @@ export const action = async ({
         // Theme URLs must be resolved from the MERGED deck (a concurrent
         // theme change on main may win the per-field meta merge).
         resolveThemeUrls: mergedDeck => resolveReadThemeUrls(mergedDeck, gitOrgLogin, repo),
+        onCommitted: noteCommit({ against: expectedSha, picks: saveResolutions }),
       });
     let saved: { sha: string; commit: string; html: string };
     let mergedWithConcurrent = 0;
@@ -2451,6 +2487,7 @@ export const action = async ({
           shaSource,
           message: `Update slides: ${slide.title}`,
           themeUrls,
+          onCommitted: noteCommit({ against: expectedSha, picks: null, concurrent: 0 }),
         });
       } catch (error: unknown) {
         if (!(error instanceof DeckConflictError) || !canMergeSave) throw error;
@@ -2509,6 +2546,7 @@ export const action = async ({
       ...(mergedSave ? { merged_with_concurrent: mergedWithConcurrent } : {}),
     };
   } catch (error: unknown) {
+    await recordUnfinishedSave();
     if (error instanceof PreviewResolutionError) {
       // Stale resolution pin (main moved after the reviewed report) → 409;
       // bad/stale resolutions → 400 naming the ids. Either way the client

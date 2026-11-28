@@ -94,6 +94,7 @@ const setup = (returns: Record<string, unknown> = {}, live = false) => {
     'ContentService.findOrphanedImages': async () => [],
     resolveDeckMedia: async (html: string) => html,
     gitBlobSha: () => 'html-sha',
+    isCommitTooLargeRefusal: () => false,
     ...returns,
   });
 };
@@ -220,6 +221,123 @@ test.describe('a git save', () => {
 
     expect(statusOf(result)).toBe(409);
     expect(rows()).toEqual([]);
+  });
+
+  type Committed = (committed: { sha: string; commit: string; concurrent?: number }) => void;
+  const recordingFails = new Error('Database is down');
+
+  test('a save whose recording fails after its commit is still one row, and answers as before', async () => {
+    setup({
+      saveDeck: async ({ onCommitted }: { onCommitted?: Committed }) => {
+        onCommitted?.({ sha: 'deck-sha', commit: 'deck-commit' });
+        throw recordingFails;
+      },
+    });
+    const result = await quietly(() =>
+      post({ content: '<div class="slides"></div>', content_sha: TOKEN, sha_source: 'deck' })
+    );
+
+    expect(result).toEqual({ error: 'Database is down' });
+    expect(callsTo('recordAudit').map(call => call.args[1])).toEqual([
+      {
+        ...ROW,
+        data: {
+          tool: 'slides:deck.save',
+          fields: ['content'],
+          expected_sha: TOKEN,
+          new_sha: 'deck-sha',
+          commit_sha: 'deck-commit',
+          committed_to: 'main',
+          step_failed: 'record_commit',
+        },
+      },
+    ]);
+  });
+
+  test('a merged save whose recording fails after its commit records what it folded in', async () => {
+    setup({
+      saveDeckWithMerge: async ({ onCommitted }: { onCommitted?: Committed }) => {
+        onCommitted?.({ sha: 'merged-sha', commit: 'merged-commit', concurrent: 2 });
+        throw recordingFails;
+      },
+    });
+    // A chooser re-submit: straight to the merge.
+    const result = await quietly(() =>
+      post({
+        content: '<div class="slides"></div>',
+        content_sha: TOKEN,
+        sha_source: 'deck',
+        resolutions: JSON.stringify([{ id: 'a', choose: 'ours' }]),
+      })
+    );
+
+    expect(result).toEqual({ error: 'Database is down' });
+    expect(callsTo('saveDeck').map(call => call.path)).toEqual(['saveDeckWithMerge']);
+    expect(rows().map(row => row.data)).toEqual([
+      {
+        tool: 'slides:deck.save',
+        fields: ['content'],
+        expected_sha: TOKEN,
+        new_sha: 'merged-sha',
+        commit_sha: 'merged-commit',
+        committed_to: 'main',
+        concurrent: 2,
+        resolutions: [{ id: 'a', choose: 'ours' }],
+        resolutions_count: 1,
+        step_failed: 'record_commit',
+      },
+    ]);
+  });
+
+  test('an ops save whose recording fails after its commit is still one row', async () => {
+    setup({
+      'deckOpsPayloadSchema.parse': (ops: unknown) => ops,
+      saveDeckFromOps: async ({ onCommitted }: { onCommitted?: Committed }) => {
+        onCommitted?.({ sha: 'ops-sha', commit: 'ops-commit', concurrent: 0 });
+        throw recordingFails;
+      },
+    });
+    const result = await quietly(() =>
+      post({
+        ops: JSON.stringify([{ op: 'delete', id: 'a' }]),
+        base_sha: TOKEN,
+        sha_source: 'deck',
+        resolutions: JSON.stringify([{ id: 'a', choose: 'theirs' }]),
+      })
+    );
+
+    expect(result).toEqual({ error: 'Database is down' });
+    expect(rows().map(row => row.data)).toEqual([
+      {
+        tool: 'slides:deck.save',
+        fields: ['content'],
+        expected_sha: TOKEN,
+        new_sha: 'ops-sha',
+        commit_sha: 'ops-commit',
+        committed_to: 'main',
+        resolutions: [{ id: 'a', choose: 'theirs' }],
+        resolutions_count: 1,
+        step_failed: 'record_commit',
+      },
+    ]);
+  });
+
+  test('a save that fails after its row was written writes no second row', async () => {
+    setup({
+      saveDeck: async ({ onCommitted }: { onCommitted?: Committed }) => {
+        onCommitted?.({ sha: 'deck-sha', commit: 'deck-commit' });
+        return { sha: 'deck-sha', commit: 'deck-commit', html: '<div></div>' };
+      },
+      resolveDeckMedia: async () => {
+        throw new Error('Signing failed');
+      },
+    });
+    const result = await quietly(() =>
+      post({ content: '<div class="slides"></div>', content_sha: TOKEN, sha_source: 'deck' })
+    );
+
+    expect(result).toEqual({ error: 'Signing failed' });
+    expect(rows().map(row => row.data.step_failed)).toEqual([undefined]);
   });
 });
 
