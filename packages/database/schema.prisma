@@ -1759,12 +1759,16 @@ model TokenTransaction {
 /// `count` instead (and so `updated_at`). Through `recordNonMemberRefusal`, a
 /// refusal of someone who holds no role in the classroom is one row per person
 /// per classroom per UTC day, with `count` the day's refusals.
-/// `role` is null only on ACCESS_DENIED (CHECK audit_logs_role_required_check,
-/// in the migration: Prisma does not model CHECK constraints).
+/// `role` is null only on ACCESS_DENIED and on a system row (CHECK
+/// audit_logs_role_required_check, in the migration: Prisma does not model
+/// CHECK constraints). A system row is written by a scheduled job or a webhook
+/// through `recordSystem`: `user_id` null, `data.actor` 'system' and `data.tool`
+/// the job or webhook; a null user if and only if that marker (CHECK
+/// audit_logs_system_actor_check).
 model AuditLog {
   id            String         @id @default(uuid())
   classroom_id  String
-  user_id       String
+  user_id       String?
   role          Role?
   action        AuditLogAction
   resource_type String
@@ -1777,7 +1781,7 @@ model AuditLog {
   updated_at    DateTime       @default(now()) @updatedAt
 
   classroom Classroom @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
-  user      User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([classroom_id])
   @@index([user_id])
