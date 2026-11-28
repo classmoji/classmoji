@@ -63,7 +63,6 @@ const OWN_ACCOUNT = 'exempt:own account (sign-in, password, email, school id)';
 const OWN_PINS = 'exempt:own classroom pins';
 const FEEDBACK = 'exempt:the feedback board writes no audit rows (decided for #739)';
 const REFUSES = 'exempt:refuses an intent it does not know';
-const MEDIA = 'unclassified:media uploads and deletes';
 
 /** Every (route, intent) the webapp handles, classified. Keys: `<route id>#<intent>`. */
 const ACTIONS: Record<string, Entry> = {
@@ -190,11 +189,17 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.forms#update-status': 'route:web:forms.status',
   'admin.$class.forms#delete': 'route:web:forms.delete',
   'admin.$class.forms#*': REFUSES,
-  'api.media.$mediaId#*': MEDIA,
-  'api.media.uploads#*': MEDIA,
-  'api.media.uploads_.$mediaId.abort#*': MEDIA,
-  'api.media.uploads_.$mediaId.complete#*': MEDIA,
-  'api.media.uploads_.$mediaId.parts#*': MEDIA,
+  // The shared media handlers (@classmoji/auth/media-http, mounted by the
+  // webapp, pages and slides): the media service writes the MEDIA row of a
+  // finished upload and of a delete, once per change, for the caller.
+  'api.media.$mediaId#*': 'service:media.deleteMedia',
+  'api.media.uploads_.$mediaId.complete#*': 'service:media.completeUpload',
+  'api.media.uploads#*':
+    'exempt:reserves an upload that is not yet a file; the completed upload is recorded',
+  'api.media.uploads_.$mediaId.parts#*':
+    'exempt:signs part URLs for an open upload (one past its window is cancelled); no file changes',
+  'api.media.uploads_.$mediaId.abort#*':
+    'exempt:cancels an upload that never became a file (a browser upload, or an agent upload not yet placed)',
   'admin.$class.settings.media#*': 'exempt:read-only download link',
 
   // ── quizzes ──
@@ -318,11 +323,6 @@ const UNCLASSIFIED = new Set([
   'api.example-classroom#*',
   'api.gitRepoAssignment.$class#autograde',
   'api.import-jobs.$jobId#*',
-  'api.media.$mediaId#*',
-  'api.media.uploads#*',
-  'api.media.uploads_.$mediaId.abort#*',
-  'api.media.uploads_.$mediaId.complete#*',
-  'api.media.uploads_.$mediaId.parts#*',
   'api.pages.batch#batch-init',
   'api.quiz#startQuiz',
   'api.quiz#restartQuiz',

@@ -17,7 +17,9 @@ import { matchRoutes, type RouteObject } from 'react-router';
  *    `list` segments outrank `$mediaId`, and the `uploads_` underscore keeps
  *    the per-upload routes from nesting under the create route);
  *  - each file is a re-export of the shared handler and nothing else, so the
- *    pages app cannot drift into answering a refusal differently.
+ *    pages app cannot drift into answering a refusal differently. The two that
+ *    change a file (complete, delete) are the pages app's own copy, which
+ *    names `pages:` in the audit row the media service writes.
  *
  * Route matching uses the real `app/routes.ts`, the way `site-routes.spec.ts`
  * does (see there for the private global).
@@ -63,7 +65,7 @@ const MOUNTS: Array<{ pathname: string; dir: string; exported: string }> = [
   {
     pathname: `/api/media/uploads/${ID}/complete`,
     dir: 'api.media.uploads_.$mediaId.complete',
-    exported: 'export { mediaCompleteAction as action }',
+    exported: 'export { pagesMediaCompleteAction as action }',
   },
   {
     pathname: `/api/media/uploads/${ID}/abort`,
@@ -73,7 +75,7 @@ const MOUNTS: Array<{ pathname: string; dir: string; exported: string }> = [
   {
     pathname: `/api/media/${ID}`,
     dir: 'api.media.$mediaId',
-    exported: 'export { mediaDeleteAction as action }',
+    exported: 'export { pagesMediaDeleteAction as action }',
   },
   {
     pathname: '/api/media/list',

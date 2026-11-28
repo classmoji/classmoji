@@ -11,7 +11,12 @@
  *     classroom is read off the row — and a session is required before that
  *     read, so an anonymous caller cannot use the 404 to ask which ids exist;
  *   - that the service, not the route, decides anything about media. The route
- *     passes `classroom` and the body through and maps whatever comes back.
+ *     passes `classroom` and the body through and maps whatever comes back;
+ *   - who a change is recorded for. A completed upload and a delete hand the
+ *     service the caller as the actor of its MEDIA row (the service writes it,
+ *     once per change, and its own tests pin the row), under the surface of
+ *     the app that mounts the route: the same handler is `web:`, `pages:` or
+ *     `slides:` by the copy each app's route file re-exports.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   deleteMedia: vi.fn(),
   abortUpload: vi.fn(),
   listReadyMedia: vi.fn(),
+  requestImpersonator: vi.fn(),
 }));
 
 class FakeMediaError extends Error {
@@ -46,6 +52,10 @@ vi.mock('@classmoji/auth/server', () => ({
   assertClassroomMutationAllowed: (...a: unknown[]) => mocks.assertClassroomMutationAllowed(...a),
   assertClassroomEntryAllowed: (...a: unknown[]) => mocks.assertClassroomEntryAllowed(...a),
   requireAuth: (...a: unknown[]) => mocks.requireAuth(...a),
+}));
+
+vi.mock('@classmoji/auth/request-impersonator', () => ({
+  requestImpersonator: (...a: unknown[]) => mocks.requestImpersonator(...a),
 }));
 
 vi.mock('@classmoji/database', () => ({
@@ -72,6 +82,12 @@ const { action: completeAction } = await import('../api.media.uploads_.$mediaId.
 const { action: deleteAction } = await import('../api.media.$mediaId/route');
 const { action: abortAction } = await import('../api.media.uploads_.$mediaId.abort/route');
 const { loader: listLoader } = await import('../api.media.list/route');
+const {
+  pagesMediaCompleteAction,
+  pagesMediaDeleteAction,
+  slidesMediaCompleteAction,
+  slidesMediaDeleteAction,
+} = await import('@classmoji/auth/media-http');
 
 const CLASSROOM_ID = '11111111-2222-4333-8444-555555555555';
 const MEDIA_ID = '77777777-8888-4999-8aaa-bbbbbbbbbbbb';
@@ -101,6 +117,15 @@ beforeEach(() => {
     membership: { role: 'TEACHER' },
   });
   mocks.findUnique.mockResolvedValue({ classroom_id: CLASSROOM_ID });
+  mocks.requestImpersonator.mockResolvedValue(null);
+});
+
+/** The actor the service is handed for the caller of `beforeEach`. */
+const actorFor = (tool: string, impersonatedBy: string | null = null) => ({
+  userId: 'user-1',
+  role: 'TEACHER',
+  tool,
+  impersonatedBy,
 });
 
 describe('POST /api/media/uploads', () => {
@@ -340,7 +365,47 @@ describe('POST /api/media/uploads/:mediaId/complete', () => {
         { partNumber: 1, etag: '"abc"' },
         { partNumber: 2, etag: '"def"' },
       ],
+      actor: actorFor('web:media.upload'),
     });
+  });
+
+  it("answers the service's result without its audit outcome", async () => {
+    mocks.completeUpload.mockResolvedValue({
+      mediaId: MEDIA_ID,
+      ref: `media://${MEDIA_ID}`,
+      sizeBytes: 10,
+      audit: { written: 1, missed: 0 },
+    });
+    const response = await completeAction(
+      args(
+        post(`/api/media/uploads/${MEDIA_ID}/complete`, {
+          parts: [{ partNumber: 1, etag: '"a"' }],
+        }),
+        { mediaId: MEDIA_ID }
+      )
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      mediaId: MEDIA_ID,
+      ref: `media://${MEDIA_ID}`,
+      sizeBytes: 10,
+    });
+  });
+
+  it('names the platform admin viewing as the caller', async () => {
+    mocks.requestImpersonator.mockResolvedValue('admin-1');
+    mocks.completeUpload.mockResolvedValue({ mediaId: MEDIA_ID, ref: 'r', sizeBytes: 1 });
+    await completeAction(
+      args(
+        post(`/api/media/uploads/${MEDIA_ID}/complete`, {
+          parts: [{ partNumber: 1, etag: '"a"' }],
+        }),
+        { mediaId: MEDIA_ID }
+      )
+    );
+    expect(mocks.completeUpload).toHaveBeenCalledWith(
+      expect.objectContaining({ actor: actorFor('web:media.upload', 'admin-1') })
+    );
   });
 
   it('drops malformed part entries and refuses when nothing is left', async () => {
@@ -386,6 +451,7 @@ describe('DELETE /api/media/:mediaId', () => {
       classroom: { id: CLASSROOM_ID },
       mediaId: MEDIA_ID,
       userId: 'user-1',
+      actor: actorFor('web:media.delete'),
     });
   });
 
@@ -410,6 +476,44 @@ describe('DELETE /api/media/:mediaId', () => {
       args(post(`/api/media/${MEDIA_ID}`, {}), { mediaId: MEDIA_ID })
     );
     expect(response.status).toBe(405);
+  });
+});
+
+describe('the pages and slides copies of the complete and delete handlers', () => {
+  const complete = (handler: typeof completeAction) =>
+    handler(
+      args(
+        post(`/api/media/uploads/${MEDIA_ID}/complete`, {
+          parts: [{ partNumber: 1, etag: '"a"' }],
+        }),
+        { mediaId: MEDIA_ID }
+      )
+    );
+  const remove = (handler: typeof deleteAction) =>
+    handler(args(post(`/api/media/${MEDIA_ID}`, null, 'DELETE'), { mediaId: MEDIA_ID }));
+
+  it('record the change under their own surface, gated and answered the same way', async () => {
+    mocks.completeUpload.mockResolvedValue({ mediaId: MEDIA_ID, ref: 'r', sizeBytes: 1 });
+    mocks.deleteMedia.mockResolvedValue({ mediaId: MEDIA_ID });
+
+    for (const [surface, completeHandler, deleteHandler] of [
+      ['pages', pagesMediaCompleteAction, pagesMediaDeleteAction],
+      ['slides', slidesMediaCompleteAction, slidesMediaDeleteAction],
+    ] as const) {
+      mocks.completeUpload.mockClear();
+      mocks.deleteMedia.mockClear();
+      expect((await complete(completeHandler)).status).toBe(200);
+      expect((await remove(deleteHandler)).status).toBe(204);
+      expect(mocks.completeUpload).toHaveBeenCalledWith(
+        expect.objectContaining({ actor: actorFor(`${surface}:media.upload`) })
+      );
+      expect(mocks.deleteMedia).toHaveBeenCalledWith(
+        expect.objectContaining({ actor: actorFor(`${surface}:media.delete`) })
+      );
+    }
+    expect(mocks.assertClassroomAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ classroomId: CLASSROOM_ID, resourceType: 'MEDIA' })
+    );
   });
 });
 

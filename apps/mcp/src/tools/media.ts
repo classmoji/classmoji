@@ -41,9 +41,11 @@ import {
   holdsRole,
   loadPageWithRepoInClassroom,
   loadSlideInClassroom,
+  noteServiceAudit,
   ok,
   requireClassroomCtx,
   scopedNotFound,
+  serviceActor,
   TEACHING_TEAM,
   writeAudit,
 } from './shared.ts';
@@ -226,20 +228,19 @@ export const mediaDeleteTool: ToolDefinition<MediaDeleteArgs> = {
   },
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
+    // The media service writes the MEDIA / DELETE row for the caller, the
+    // same row the web, pages and slides delete routes write, and only for
+    // the call that deleted the file (a repeat writes none).
     const result = await callMedia(() =>
       ClassmojiService.media.deleteMedia({
         classroom: { id: classroomId },
         mediaId: args.media_id,
         // An agent upload still staging is its uploader's to delete.
         userId: ctx.viewer.userId,
+        actor: serviceActor(ctx, 'media_delete'),
       })
     );
-    await writeAudit(ctx, {
-      resource_type: 'MEDIA',
-      resource_id: result.mediaId,
-      action: 'DELETE',
-      data: { tool: 'media_delete' },
-    });
+    noteServiceAudit(ctx, result.audit);
     return ok({ success: true, media_id: result.mediaId, deleted: true });
   },
 };

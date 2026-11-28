@@ -440,16 +440,35 @@ describe('media_list / media_delete', () => {
     expect(Buffer.byteLength(mediaListTool.description, 'utf8')).toBeLessThan(1500);
   });
 
-  it('deletes in this classroom and audits it', async () => {
-    mocks.deleteMedia.mockResolvedValue({ mediaId: UPLOAD_ID });
-    await mediaDeleteTool.handler({ classroom: 'org/cs', media_id: UPLOAD_ID }, TEACHER);
+  it('deletes in this classroom, the service recording it for the caller', async () => {
+    mocks.deleteMedia.mockResolvedValue({ mediaId: UPLOAD_ID, audit: { written: 1, missed: 0 } });
+    const ctx = makeCtx('TEACHER');
+    const payload = parse(
+      await mediaDeleteTool.handler({ classroom: 'org/cs', media_id: UPLOAD_ID }, ctx)
+    );
     expect(mocks.deleteMedia).toHaveBeenCalledWith({
       classroom: { id: 'class-1' },
       mediaId: UPLOAD_ID,
       userId: TEACHER.viewer.userId,
+      actor: {
+        userId: 'user-1',
+        role: 'TEACHER',
+        tool: 'media_delete',
+        impersonatedBy: null,
+        clientId: 'c',
+        via: 'mcp',
+      },
     });
-    expect(mocks.auditCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ resource_type: 'MEDIA', action: 'DELETE' })
-    );
+    expect(payload).toEqual({ success: true, media_id: UPLOAD_ID, deleted: true });
+    // The service wrote the row: the tool writes none of its own.
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect((ctx as { auditIncomplete?: boolean }).auditIncomplete).toBeUndefined();
+  });
+
+  it('marks the call when the service could not write its row', async () => {
+    mocks.deleteMedia.mockResolvedValue({ mediaId: UPLOAD_ID, audit: { written: 0, missed: 1 } });
+    const ctx = makeCtx('TEACHER');
+    await mediaDeleteTool.handler({ classroom: 'org/cs', media_id: UPLOAD_ID }, ctx);
+    expect((ctx as { auditIncomplete?: boolean }).auditIncomplete).toBe(true);
   });
 });
