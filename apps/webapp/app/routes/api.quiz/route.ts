@@ -708,6 +708,12 @@ export async function action({ request }: Route.ActionArgs) {
             });
           }
 
+          // The new attempt is the caller's own: one row, on it, as soon as it
+          // exists, so a failure saving the preview's repository below still
+          // leaves the attempt recorded. `preview_repo_set` says a repository
+          // was named for it (checked above), never which.
+          await recordNewAttempt('web:quiz.restart', result, previewRepo !== null);
+
           // The preview's repository, checked above: saved to agent_config,
           // where the chat runtime reads it.
           if (previewRepo) {
@@ -715,9 +721,6 @@ export async function action({ request }: Route.ActionArgs) {
               instructorRepoName: previewRepo,
             });
           }
-
-          // The new attempt is the caller's own: one row, on it.
-          await recordNewAttempt('web:quiz.restart', result, previewRepo !== null);
 
           return new Response(JSON.stringify(result), {
             headers: { 'Content-Type': 'application/json' },

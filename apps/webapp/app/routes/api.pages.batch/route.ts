@@ -99,7 +99,8 @@ async function batchAction({ request }: Route.ActionArgs, slot: { held: boolean 
       return Response.json({ error: error instanceof Error ? error.message : String(error) });
     }
     // A row only when this call made the content repository; one already
-    // there is the usual case and changes nothing.
+    // there is the usual case and changes nothing. A repository row, on the
+    // classroom: the content repository has no Repository row of its own.
     if (created) {
       await addClassroomAuditLog({
         request,
@@ -107,9 +108,9 @@ async function batchAction({ request }: Route.ActionArgs, slot: { held: boolean 
         userId,
         role: membership!.role,
         action: 'CREATE',
-        resourceType: 'CONTENT_SETTINGS',
+        resourceType: 'REPOSITORIES',
         resourceId: classroom.id,
-        metadata: { tool: 'web:pages.batch_init', content_repo_created: true },
+        metadata: { tool: 'web:pages.batch_init', content_repo_created: true, repo_name: repoName },
       });
     }
     return Response.json({ initialized: true, repoName });

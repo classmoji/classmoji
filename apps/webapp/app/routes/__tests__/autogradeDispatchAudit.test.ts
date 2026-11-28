@@ -129,6 +129,16 @@ describe('autograde dispatch audit', () => {
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 
+  it('a repository with no repos yet: the run is queued as before, with no row', async () => {
+    mocks.countForRepository.mockResolvedValue(0);
+    const result = (await autograde({ repositoryId: 'repo-x' })) as {
+      triggerSession: { accessToken: string };
+    };
+    expect(result.triggerSession.accessToken).toBe('token');
+    expect(mocks.tasksTrigger).toHaveBeenCalledTimes(1);
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
   it('keeps the dispatch when the repos cannot be counted', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.countForRepository.mockRejectedValue(new Error('database away'));

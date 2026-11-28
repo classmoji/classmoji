@@ -97,27 +97,31 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
 
       // One row per dispatch, once the run is queued: the repository and how
-      // many of its repos the run commits the workflow to. A count that cannot
-      // be read leaves it unknown; the dispatch stands either way.
+      // many of its repos the run commits the workflow to. A repository with
+      // no repos yet gets no workflow, so that dispatch writes none. A count
+      // that cannot be read leaves it unknown and the row is written; the
+      // dispatch stands either way.
       const repos = await ClassmojiService.gitRepo
         .countForRepository(classroom.id, repository.id)
         .catch((error: unknown) => {
           console.error('[autograde] Could not count the repos for the audit row:', error);
           return null;
         });
-      await addClassroomAuditLog({
-        request,
-        classroomId: classroom.id,
-        userId,
-        role: membership!.role,
-        action: 'UPDATE',
-        resourceType: 'REPOSITORIES',
-        resourceId: repository.id,
-        metadata: {
-          tool: 'web:repos.autograde',
-          repos,
-        },
-      });
+      if (repos !== 0) {
+        await addClassroomAuditLog({
+          request,
+          classroomId: classroom.id,
+          userId,
+          role: membership!.role,
+          action: 'UPDATE',
+          resourceType: 'REPOSITORIES',
+          resourceId: repository.id,
+          metadata: {
+            tool: 'web:repos.autograde',
+            repos,
+          },
+        });
+      }
 
       try {
         const accessToken = await auth.createPublicToken({

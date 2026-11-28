@@ -418,6 +418,29 @@ describe('repository page: calculateContributions / createProjects', () => {
     });
   });
 
+  it('a backfill with every repo on a board already: queued as before, with no row', async () => {
+    mocks.countForRepository.mockResolvedValue(0);
+    expect(await detailAction('createProjects', { repositoryId: 'repo-1' })).toEqual({
+      action: 'CREATE_PROJECTS',
+      success: 'Project creation started',
+      taskId: expect.any(String),
+    });
+    expect(mocks.tasksTrigger).toHaveBeenCalledTimes(1);
+    expect(mocks.auditRecord).not.toHaveBeenCalled();
+  });
+
+  it('a backfill whose repos cannot be counted is recorded, the count unknown', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.countForRepository.mockRejectedValue(new Error('database away'));
+    await detailAction('createProjects', { repositoryId: 'repo-1' });
+    expect(mocks.auditRecord).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        resource_type: 'GITHUB_PROJECTS',
+        data: expect.objectContaining({ tool: 'web:repos.create_projects', repos: null }),
+      })
+    );
+  });
+
   it('a project backfill outside Github, or for another classroom, records nothing', async () => {
     await detailAction('createProjects', { repositoryId: 'repo-elsewhere' });
     mocks.requireClassroomAdmin.mockResolvedValue({

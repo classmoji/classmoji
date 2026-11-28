@@ -152,6 +152,37 @@ describe('api.quiz attempt audit', () => {
     expect(JSON.stringify(row().metadata)).not.toContain('lab-1-ann');
   });
 
+  it("restartQuiz records the attempt before saving the preview's repository", async () => {
+    mocks.gate.mockResolvedValue({
+      userId: 'teacher-1',
+      classroom: { id: 'class-x', status: 'ACTIVE', git_organization: { login: 'org' } },
+      membership: { role: 'TEACHER' },
+    });
+    const order: string[] = [];
+    mocks.createNew.mockImplementation(async () => {
+      order.push('create');
+      return { success: true, attemptId: 'attempt-new', attemptCount: 1 };
+    });
+    mocks.addClassroomAuditLog.mockImplementation(async () => {
+      order.push('audit');
+    });
+    mocks.updateAgentConfig.mockImplementation(async () => {
+      order.push('config');
+      throw new Error('database away');
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await post({ _action: 'restartQuiz', quizId: 'quiz-1', repoName: 'lab-1-ann' });
+
+    // The save failing answers as before; the attempt it made is recorded.
+    expect(res.status).toBe(500);
+    expect(order).toEqual(['create', 'audit', 'config']);
+    expect(row()).toMatchObject({
+      resourceId: 'attempt-new',
+      metadata: { tool: 'web:quiz.restart', preview_repo_set: true },
+    });
+  });
+
   it('resuming an attempt by id records nothing', async () => {
     const res = await post({ _action: 'startQuiz', quizId: 'quiz-1', attemptId: 'attempt-1' });
     expect(res.status).toBe(200);

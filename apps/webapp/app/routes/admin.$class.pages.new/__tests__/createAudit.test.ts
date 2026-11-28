@@ -255,9 +255,13 @@ describe('api.pages.batch — audit rows', () => {
       userId: 'owner-1',
       role: 'OWNER',
       action: 'CREATE',
-      resourceType: 'CONTENT_SETTINGS',
+      resourceType: 'REPOSITORIES',
       resourceId: 'class-1',
-      metadata: { tool: 'web:pages.batch_init', content_repo_created: true },
+      metadata: {
+        tool: 'web:pages.batch_init',
+        content_repo_created: true,
+        repo_name: 'cs52-content',
+      },
     });
   });
 

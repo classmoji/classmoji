@@ -167,17 +167,21 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         classroomSlug: classSlug,
       });
 
-      // One row per backfill, once its run is queued.
-      await addClassroomAuditLog({
-        request,
-        classroomId: classroom.id,
-        userId,
-        role: membership!.role,
-        action: 'CREATE',
-        resourceType: 'GITHUB_PROJECTS',
-        resourceId: repository.id,
-        metadata: { tool: 'web:repos.create_projects', repos },
-      });
+      // One row per backfill, once its run is queued. When every repo has a
+      // board already the run makes none, and nothing is recorded; a count
+      // that cannot be read leaves it unknown and the row is written.
+      if (repos !== 0) {
+        await addClassroomAuditLog({
+          request,
+          classroomId: classroom.id,
+          userId,
+          role: membership!.role,
+          action: 'CREATE',
+          resourceType: 'GITHUB_PROJECTS',
+          resourceId: repository.id,
+          metadata: { tool: 'web:repos.create_projects', repos },
+        });
+      }
 
       return {
         action: 'CREATE_PROJECTS',
