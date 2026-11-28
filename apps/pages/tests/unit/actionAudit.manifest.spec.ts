@@ -37,9 +37,11 @@ import {
 } from '@classmoji/utils/testing/action-audit';
 import {
   REPO_ROOT,
+  actionIntents,
   actionSource,
   configRouteModules,
   exportsAction,
+  reachableText,
   routeModules,
   stripComments,
   webActionIntents,
@@ -141,26 +143,43 @@ const WRITER_IN: Record<string, string> = {
 
 /**
  * Actions that hand their request to a handler module: the function the
- * route calls, and the module, whose own code dispatches the intents and
- * writes their rows (through the audit dep its route wires to the audit
- * service, or the funnel).
+ * route calls, the module, whose own code dispatches the intents and writes
+ * their rows (through the audit dep its route wires to the audit service, or
+ * the funnel), and the intents the reader finds in that function (a new one
+ * fails until it is listed here, with its row decided in the module).
  */
-const HANDLED_IN: Record<string, { handler: string; file: string }> = {
+const HANDLED_IN: Record<string, { handler: string; file: string; intents: string[] }> = {
+  // A check or an unlock: one row each, a no-op none (pageSections.server.ts).
   'api.page-sections#*': {
     handler: 'handleSectionsPost',
     file: 'apps/pages/app/utils/pageSections.server.ts',
+    intents: ['unlock', 'check', '*'],
   },
+  // Every write's row is built by the service (`commentAuditRow`), none for a no-op.
   'api.page-comments#*': {
     handler: 'handleCommentsPost',
     file: 'apps/pages/app/utils/pageComments.server.ts',
+    intents: ['create', 'reply', 'edit', 'delete', 'react', 'resolve'],
   },
   'forms/admin/teams/list#*': {
     handler: 'listAction',
     file: 'apps/pages/app/forms/admin/teams/teamsData.server.ts',
+    intents: ['*'],
   },
+  // Each change writes a TEAM_SETS row and a reveal a VIEW row; a create's preview none.
   'forms/admin/teams/set#*': {
     handler: 'setAction',
     file: 'apps/pages/app/forms/admin/teams/teamsData.server.ts',
+    intents: [
+      'patch',
+      'run',
+      'retry-create',
+      'discard',
+      'preview-create',
+      'reveal-identity',
+      'create',
+      'new-set-from-setup',
+    ],
   },
 };
 
@@ -288,6 +307,14 @@ test.describe('pages action audit manifest', () => {
       );
     }
     expect(problems).toEqual([]);
+  });
+
+  test('pins the intents each handler module dispatches', () => {
+    for (const [key, { handler, file, intents: listed }] of Object.entries(HANDLED_IN)) {
+      const module = read(file);
+      const found = actionIntents(reachableText(module, handler), module).map(i => i.intent);
+      expect(found, key).toEqual(listed);
+    }
   });
 
   test('classifies every handler the Express server registers outside the routes', () => {
