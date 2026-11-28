@@ -46,9 +46,13 @@ describe('read-only refusals record themselves', () => {
   });
 
   it('puts a recorder before every one of them', () => {
-    const problems = sites.flatMap(({ file, text }) =>
-      unrecorded(text).map(line => `${relative(ROUTES_DIR, file)}:${line}`)
-    );
+    const problems = sites.flatMap(({ file, text }) => {
+      try {
+        return unrecorded(text).map(line => `${relative(ROUTES_DIR, file)}:${line}`);
+      } catch (error) {
+        return [`${relative(ROUTES_DIR, file)}: ${(error as Error).message}`];
+      }
+    });
     expect(problems).toEqual([]);
   });
 

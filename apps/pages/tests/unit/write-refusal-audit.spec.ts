@@ -51,7 +51,14 @@ test('every write refusal has its recorder before it', () => {
     for (const match of text.matchAll(GATES)) {
       if (isFlag(text, match.index)) flagFiles.add(name);
     }
-    for (const site of gateSites(text, GATES, (s, i) => isNameNotCall(s, i) || isFlag(s, i))) {
+    let sites: ReturnType<typeof gateSites>;
+    try {
+      sites = gateSites(text, GATES, (s, i) => isNameNotCall(s, i) || isFlag(s, i));
+    } catch (error) {
+      problems.push(`${name}: ${(error as Error).message}`);
+      continue;
+    }
+    for (const site of sites) {
       calls += 1;
       if (!site.recorded) problems.push(`${name}:${site.line}`);
     }

@@ -39,7 +39,14 @@ test('every write refusal in the routes has its recorder before it', () => {
   let calls = 0;
   for (const file of files(ROUTES)) {
     const text = stripComments(readFileSync(file, 'utf8'));
-    for (const site of gateSites(text, GATES, notASite)) {
+    let sites: ReturnType<typeof gateSites>;
+    try {
+      sites = gateSites(text, GATES, notASite);
+    } catch (error) {
+      problems.push(`${relative(ROUTES, file)}: ${(error as Error).message}`);
+      continue;
+    }
+    for (const site of sites) {
       calls += 1;
       if (!site.recorded) problems.push(`${relative(ROUTES, file)}:${site.line}`);
     }

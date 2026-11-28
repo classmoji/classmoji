@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  bracesBalanced,
   enclosingFunctionStart,
   gateSites,
   isNameNotCall,
+  maskLiterals,
   opensFunctionBody,
 } from '../refusalGuard.ts';
 
@@ -26,6 +28,42 @@ describe('opensFunctionBody', () => {
     expect(at('} catch (error) {')).toBe(false);
     expect(at('try {')).toBe(false);
     expect(at('const row = {')).toBe(false);
+  });
+});
+
+describe('maskLiterals', () => {
+  it('blanks strings, templates and regular expressions, keeping their length and the code', () => {
+    const source = "const a = '{'; const b = `x${ f({}) }y{`; const r = /[{(]/g; const d = a / b;";
+    const masked = maskLiterals(source);
+    expect(masked).toHaveLength(source.length);
+    expect(masked).toBe(
+      "const a = ' '; const b = ` ${ f({}) }  `; const r = /    /g; const d = a / b;"
+    );
+    expect(bracesBalanced(masked)).toBe(true);
+  });
+
+  it('reads JSX: an apostrophe in text and a closing tag leave the braces balanced', () => {
+    const source = [
+      'const Page = () => {',
+      '  return (',
+      "    <p>Don't {name}</p>",
+      '    <Icon size={16} />',
+      '  );',
+      '};',
+      'export const action = async () => {',
+      '  assertClassroomMutationAllowed({ status, role });',
+      '};',
+    ].join('\n');
+    expect(bracesBalanced(maskLiterals(source))).toBe(true);
+    expect(gateSites(source, /(?<![\w$.])(assertClassroomMutationAllowed)\s*\(/g)).toEqual([
+      { line: 8, recorded: false },
+    ]);
+  });
+
+  it('throws for a file whose brackets do not balance, rather than read it loosely', () => {
+    expect(() => gateSites('const f = () => { assertClassroomMutationAllowed(x);', GATES)).toThrow(
+      /unbalanced/
+    );
   });
 });
 
