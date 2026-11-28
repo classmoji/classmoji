@@ -44,8 +44,6 @@ const MODAL = 'none:one record for a modal (titles and ids)';
 const REDIRECT = 'none:a redirect';
 const PRESENCE =
   "none:content lists with the page's recent viewers (presence, shown to every member on every page)";
-const DASHBOARD =
-  'none:the dashboard is prefetched on every render of every page (prefetch="render" on its nav item), so a row would be written on every navigation; left for a decision';
 const GITHUB = "none:the caller's own Github account listings";
 
 /** Every staff and API loader, by its source (`<route id>#<name>`, or a package file). */
@@ -90,8 +88,8 @@ const LOADERS: Record<string, Entry> = {
   'admin.$class.repos_.$title#loader': 'view:web:repository.submissions',
   'assistant.$class_.repos_.$title#loader': 'view:web:repository.submissions',
   'admin.$class.repos_.$title.contributions-csv#loader': 'view:web:repos.contributions.export_csv',
-  'admin.$class.dashboard#loader': DASHBOARD,
-  'assistant.$class_.dashboard#loader': DASHBOARD,
+  'admin.$class.dashboard#loader': 'view:web:dashboard.view',
+  'assistant.$class_.dashboard#loader': 'view:web:dashboard.grading',
 
   // ── quizzes and Ask Moji ──
   'admin.$class.quizzes#loader':
@@ -150,7 +148,8 @@ const LOADERS: Record<string, Entry> = {
   'api.classrooms.availability#loader': 'none:whether a slug is free',
   'api.content.token#loader': 'own:a content token for the caller',
   'api.feedback#loader': 'none:the feedback board writes no audit rows (decided for #739)',
-  'api.github-repo-issues#loader': GITHUB,
+  'api.github-repo-issues#loader':
+    "none:the open issues of a repository the classroom's Github App can read, to prefill assignment titles (no student data)",
   'api.github-repos#loader': GITHUB,
   'api.github.projects.$class#loader': GITHUB,
   'api.gitlab-instances.lookup#loader': 'none:whether a Gitlab host is known',
