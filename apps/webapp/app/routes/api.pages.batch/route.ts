@@ -17,6 +17,7 @@ import {
   releaseUploadSlot,
 } from '@classmoji/utils/upload-concurrency';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * API route for batch page imports - always returns JSON
@@ -49,6 +50,11 @@ async function batchAction({ request }: Route.ActionArgs, slot: { held: boolean 
     resourceType: 'PAGES',
     attemptedAction: 'create_page',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:api.pages.batch'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   // One slot per request in flight: the body cap bounds one page of a batch,

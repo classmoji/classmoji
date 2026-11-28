@@ -5,6 +5,7 @@ import { tasks } from '@trigger.dev/sdk';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
@@ -14,6 +15,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     action: 'bulk_add_students',
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.students.add'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = (await request.json()) as { students: Array<{ email: string; name?: string }> };

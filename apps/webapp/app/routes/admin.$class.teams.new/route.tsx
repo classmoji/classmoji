@@ -11,6 +11,7 @@ import { useGitWeb } from '~/hooks/useGitWeb';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
@@ -237,6 +238,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     action: 'create_team',
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.teams.new'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

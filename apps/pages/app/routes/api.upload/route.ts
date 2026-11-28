@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { REPO_REST_MAX_BYTES, repoFileTooLargeMessage } from '@classmoji/utils/repo-limits';
 import {
   UploadTooLargeError,
@@ -58,6 +59,11 @@ export const action = async ({ request }: { request: Request }) => {
   // SEC4: uploads write to the content repo — enforce the platform-wide
   // classroom status gate (LOCKED/UNPUBLISHED are read-only for non-owners).
   // accessType 'edit' guarantees a membership (assertPageAccess threw otherwise).
+  await recordMutationRefusal(
+    request,
+    { userId, classroom: page.classroom, role: membership?.role },
+    'pages.upload'
+  );
   const blocked = membership ? pageMutationBlocked(page.classroom, membership.role) : null;
   if (blocked) return blocked;
 

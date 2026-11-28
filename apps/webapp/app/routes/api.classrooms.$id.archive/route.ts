@@ -14,6 +14,7 @@
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/routeAuth.server';
 import { lifecycleRefusal } from '~/utils/classroomLifecycle.server';
+import { recordReturnedRefusal } from '@classmoji/auth/refusal-audit';
 import type { Route } from './+types/route';
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
@@ -37,7 +38,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   // Authorize on the id, not on a slug read back off the record — see the
   // sibling status route: binding to the id is what makes the classroom that was
   // authorized and the row updated below provably the same one.
-  const { userId, impersonatedBy } = await assertClassroomAccess({
+  const { userId, impersonatedBy, classroom, membership } = await assertClassroomAccess({
     request,
     classroomId,
     allowedRoles: ['OWNER'],
@@ -56,7 +57,16 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     return Response.json(updated);
   } catch (error) {
     const refusal = lifecycleRefusal(error);
-    if (refusal) return refusal;
+    // The Free plan's active-class rule is the plan's refusal (a 403); a
+    // class with no plan owner (409) is not a refusal of the caller.
+    if (refusal) {
+      return recordReturnedRefusal(
+        request,
+        { userId, classroom, role: membership?.role, impersonatedBy },
+        { tool: 'web:classroom.archive', reason: 'plan' },
+        refusal
+      );
+    }
     throw error;
   }
 };

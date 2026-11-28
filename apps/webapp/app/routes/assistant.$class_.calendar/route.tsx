@@ -45,6 +45,7 @@ import EventLinks from '~/components/features/calendar/EventLinks';
 import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
 import { buildMovePayload } from '~/components/features/calendar/eventScope';
 import { useClassroomStatusModals } from '~/utils/classroomStatusModals';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -150,6 +151,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'CALENDAR',
     attemptedAction: 'modify',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:assistant.calendar'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   // Each write is recorded once it has landed, as the owner/teacher calendar

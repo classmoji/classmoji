@@ -13,6 +13,7 @@ import {
   assertClassroomMutationAllowed,
 } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { userId } = await requireStudentAccess(request, params.class!, {
@@ -117,6 +118,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     action: 'submit_regrade_request',
   });
   const { userId, classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:student.regrade-requests.new'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

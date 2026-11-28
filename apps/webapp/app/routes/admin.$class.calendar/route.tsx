@@ -44,6 +44,7 @@ import EditEventModal, {
 } from '~/components/features/calendar/EditEventModal';
 import EventCard from '~/components/features/calendar/EventCard';
 import EventLinks from '~/components/features/calendar/EventLinks';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -167,6 +168,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'CALENDAR',
     attemptedAction: 'modify',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.calendar'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const isAdmin = ['OWNER', 'TEACHER'].includes(membership!.role);

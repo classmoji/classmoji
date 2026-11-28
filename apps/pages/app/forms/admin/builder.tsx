@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useFetcher, useLoaderData, type SubmitTarget } from 'react-router';
 import {
@@ -229,9 +230,15 @@ export const action = async ({
     { request, url },
     {
       action: 'edit_form',
+      writeTool: 'forms.edit',
     }
   );
 
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership.role, impersonatedBy },
+    'forms.edit'
+  );
   const blocked = formMutationBlocked(classroom, membership.role);
   if (blocked) return blocked;
 

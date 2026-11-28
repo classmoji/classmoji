@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from './refusalAudit.ts';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
 import { reportError } from '@classmoji/utils/error-report';
@@ -234,6 +235,7 @@ export async function requireMediaAccess(
 
   const { classroom, userId, membership } = granted;
   if (mutation) {
+    await recordMutationRefusal(request, { userId, classroom, role: membership?.role }, 'media');
     assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   } else {
     assertClassroomEntryAllowed({ status: classroom.status, role: membership!.role });

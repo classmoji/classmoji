@@ -11,6 +11,7 @@ import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/r
 import { auditActor } from '~/utils/auditActor.server';
 import { GITLAB_UNSUPPORTED } from '~/utils/gitlabGuard.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * Every mutation here delegates to ClassmojiService.teamAdmin, which resolves
@@ -65,6 +66,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     action: 'edit_team',
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.teams.$slug.edit'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

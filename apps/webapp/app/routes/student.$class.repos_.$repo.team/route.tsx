@@ -17,6 +17,7 @@ import { nanoid } from 'nanoid';
 import { FetcherContext } from '~/contexts';
 import { useClassroomStatusModals } from '~/utils/classroomStatusModals';
 import { gitTerms } from '~/utils/gitWeb';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * A student reaches a repository's team page only once the repository is
@@ -98,6 +99,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     attemptedAction: 'modify_team',
   });
   const { userId, classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:student.repos_.$repo.team'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const terms = gitTerms(classroom.git_organization?.provider === 'GITLAB');
 

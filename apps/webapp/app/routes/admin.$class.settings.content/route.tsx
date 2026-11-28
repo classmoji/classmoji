@@ -22,6 +22,7 @@ import { classroomForClient } from '~/utils/classroomForClient';
 import { setLiveEditing } from './liveEditing.server';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
@@ -268,6 +269,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     attemptedAction: 'modify',
   });
   const { userId, classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.settings.content'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();
@@ -341,6 +347,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       } catch (error: unknown) {
         if (error instanceof ClassroomSettingsEntitlementError) {
+          await recordRefusal(
+            request,
+            { userId, classroom, role: membership?.role },
+            { tool: 'web:settings.content.features', reason: 'plan' }
+          );
           return {
             error: error.message,
             action: ActionTypes.SAVE_CONTENT_SETTINGS,

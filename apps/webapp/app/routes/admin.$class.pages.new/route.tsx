@@ -31,6 +31,7 @@ import { useRouteDrawer } from '~/hooks';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import ContentLimitModal from '~/components/features/plan/ContentLimitModal';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -95,6 +96,11 @@ async function createPage({ request, params }: Route.ActionArgs, slot: { held: b
     resourceType: 'PAGES',
     attemptedAction: 'create_page',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.pages.new'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   // One slot per import in flight: the body cap bounds one import, this bounds

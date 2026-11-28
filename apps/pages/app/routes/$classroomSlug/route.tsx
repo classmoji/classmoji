@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import {
   useLoaderData,
   useRouteLoaderData,
@@ -254,6 +255,7 @@ export const action = async ({
 
   // Every intent here writes: in a LOCKED or UNPUBLISHED classroom only the
   // owner may (the rule the single-page action applies).
+  await recordMutationRefusal(request, { userId: authData.userId, classroom, role }, 'pages.list');
   const blocked = pageMutationBlocked(classroom, role);
   if (blocked) return blocked;
 

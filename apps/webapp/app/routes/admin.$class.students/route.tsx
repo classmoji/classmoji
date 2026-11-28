@@ -24,6 +24,7 @@ import { pickOwnerOnlyContactFields } from '~/utils/studentFields.server';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { recordView } from '~/utils/viewAudit.server';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * A roster row as it leaves the loader.
@@ -272,6 +273,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     action: 'remove_student',
   });
   const { userId, classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.students'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

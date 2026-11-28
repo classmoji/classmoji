@@ -26,6 +26,7 @@ import {
 import { buildLLMSettingsPayload } from './llmSettingsPayload';
 import { getPlatformAIDefaults } from './platformDefaults.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 const { Option } = Select;
 
@@ -548,6 +549,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     attemptedAction: 'modify',
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.settings.ai'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();
@@ -581,6 +587,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       } catch (error: unknown) {
         if (error instanceof ClassroomSettingsEntitlementError) {
+          await recordRefusal(
+            request,
+            { userId: gate.userId, classroom, role: membership?.role },
+            { tool: 'web:settings.ai.quizzes', reason: 'plan' }
+          );
           return {
             error: error.message,
             action: ActionTypes.SAVE_QUIZ_SETTINGS,
@@ -607,6 +618,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       } catch (error: unknown) {
         if (error instanceof ClassroomSettingsEntitlementError) {
+          await recordRefusal(
+            request,
+            { userId: gate.userId, classroom, role: membership?.role },
+            { tool: 'web:settings.ai.ask_moji', reason: 'plan' }
+          );
           return {
             error: error.message,
             action: ActionTypes.SAVE_QUIZ_SETTINGS,

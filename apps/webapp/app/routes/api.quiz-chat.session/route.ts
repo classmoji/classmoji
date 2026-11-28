@@ -32,6 +32,7 @@
  * The attempt's own runtime stamp decides: an attempt from the retired
  * ai-agent runtime (`ai_agent`) is read-only and never gets a session.
  */
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { addClassroomAuditLog, assertClassroomAccess } from '~/utils/helpers';
 import { assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
@@ -143,6 +144,11 @@ export async function action({ request }: Route.ActionArgs) {
       attemptedAction: 'start_session',
       metadata: { attempt_id: attemptId, quiz_id: attempt.quiz_id },
     });
+    await recordMutationRefusal(
+      request,
+      { userId: access.userId, classroom: access.classroom, role: access.membership?.role },
+      'web:api.quiz-chat.session'
+    );
     assertClassroomMutationAllowed({
       status: access.classroom.status,
       role: access.membership!.role,

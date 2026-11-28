@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { redirect } from 'react-router';
 import { gitWeb } from '@classmoji/utils';
 import {
@@ -852,6 +853,11 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
   // SEC4: every intent this action handles mutates (GitHub content, preview
   // branches, or page rows) — enforce the platform-wide classroom status gate
   // (owners always may mutate; LOCKED/UNPUBLISHED are read-only for others).
+  await recordMutationRefusal(
+    request,
+    { userId: authData.userId, classroom: page.classroom, role },
+    'pages.edit'
+  );
   const blocked = pageMutationBlocked(page.classroom, role);
   if (blocked) return blocked;
 

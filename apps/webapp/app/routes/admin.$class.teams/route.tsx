@@ -17,6 +17,7 @@ import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/r
 import { auditActor } from '~/utils/auditActor.server';
 import { recordView } from '~/utils/viewAudit.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 interface Team {
   id: string;
@@ -236,6 +237,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     action: 'manage_teams',
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.teams'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

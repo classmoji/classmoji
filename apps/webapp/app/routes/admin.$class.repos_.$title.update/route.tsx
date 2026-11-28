@@ -11,6 +11,7 @@ import { useDisclosure, useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { parseUpdateRequest } from '../admin.$class.repos.update/updateRequest.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -103,6 +104,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'REPOSITORIES',
     action: 'update_repository',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.repos_.$title.update'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const parsed = await parseUpdateRequest(request);

@@ -1,4 +1,5 @@
 import { assertProTier, requireClassroomStaff } from '@classmoji/auth/server';
+import { refusalRecorded } from '@classmoji/auth/refusal-audit';
 import type { AuditResourceType } from '@classmoji/services/audit-resource-types';
 
 /**
@@ -76,7 +77,11 @@ export interface FormAdminContext {
 export async function assertFormAdmin(
   classroomSlug: string,
   { request, url }: { request: Request; url: URL },
-  options: { action?: string } = {}
+  options: {
+    action?: string;
+    /** For a write: the tool a plan refusal is recorded under (an ACCESS_DENIED row, reason `plan`). */
+    writeTool?: string;
+  } = {}
 ): Promise<FormAdminContext> {
   let access;
   try {
@@ -89,7 +94,22 @@ export async function assertFormAdmin(
     throw thrown;
   }
 
-  await assertProTier(classroomSlug);
+  if (options.writeTool) {
+    const gate = access as unknown as FormAdminContext;
+    await refusalRecorded(
+      request,
+      {
+        userId: gate.userId,
+        classroom: gate.classroom,
+        role: gate.membership?.role,
+        impersonatedBy: gate.impersonatedBy,
+      },
+      { tool: options.writeTool, reason: 'plan' },
+      () => assertProTier(classroomSlug)
+    );
+  } else {
+    await assertProTier(classroomSlug);
+  }
 
   return access as unknown as FormAdminContext;
 }
