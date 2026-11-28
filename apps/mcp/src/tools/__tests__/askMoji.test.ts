@@ -388,7 +388,10 @@ describe('availability', () => {
       expect(mocks.usage).not.toHaveBeenCalled();
       expect(mocks.feedbackReview).not.toHaveBeenCalled();
       expect(mocks.exchange).not.toHaveBeenCalled();
-      expect(rows()).toHaveLength(0);
+      // One refusal row per call (feature_off), no read row.
+      expect(rows().map(r => [r.action, (r.data as { reason?: string }).reason])).toEqual(
+        Array.from({ length: 4 }, () => ['ACCESS_DENIED', 'feature_off'])
+      );
     }
   );
 

@@ -21,7 +21,9 @@
  * to a write whose change is saved but whose audit row could not be written
  * (`writeAudit`), and, for classroom-bound surfaces, adds a `<field>_local`
  * rendering in the classroom's time zone next to every timestamp (see
- * localTimes.ts).
+ * localTimes.ts). A call refused in a classroom (not a member, the role, the
+ * classroom's state, the plan, …) writes its ACCESS_DENIED row on the way out
+ * (refusalAudit.ts), without changing the answer.
  *
  * Handlers are wrapped so ANY thrown error becomes a structured `isError`
  * tool result (S5) — never a hung request or a crashed process.
@@ -61,6 +63,7 @@ import { DEFAULT_RATE_LIMIT, tryConsume, type RateLimitConfig } from './rateLimi
 import { localizePayload, localizeToolResult, renderZone } from './localTimes.ts';
 import { jsonText } from './jsonText.ts';
 import { auditRead, withAuditIncomplete, type ReadAudit } from './audit.ts';
+import { recordRefusal } from './refusalAudit.ts';
 import { toolInputSchema, type ToolInputSchema } from './toolInputSchema.ts';
 import { MAX_TOOL_INPUT_ELEMENTS, type HandlerTracker } from './inputLimits.ts';
 
@@ -434,6 +437,9 @@ function wrapHandler(def: ToolDefinition<never>, viewer: Viewer, tracker?: Handl
 
 function runHandler(def: ToolDefinition<never>, viewer: Viewer) {
   return async (args: Record<string, unknown>): Promise<ToolResult> => {
+    // Outside the try, so a refusal after the classroom is resolved is
+    // recorded in it (step 8).
+    const ctx: ToolContext = { viewer };
     try {
       // 1. Scope and client (defense in depth — registration already filters
       //    both).
@@ -448,8 +454,6 @@ function runHandler(def: ToolDefinition<never>, viewer: Viewer) {
       if (!tryConsume(`${viewer.userId}:${def.name}`, def.rateLimit ?? DEFAULT_RATE_LIMIT)) {
         throw new ToolError('rate_limited', `Rate limit exceeded for '${def.name}' — retry later`);
       }
-
-      const ctx: ToolContext = { viewer };
 
       // 3. Classroom + role resolution for classroom-bound tools.
       if (def.roles) {
@@ -485,6 +489,9 @@ function runHandler(def: ToolDefinition<never>, viewer: Viewer) {
         ? localizeToolResult(result, renderZone(ctx.classroom.effectiveTimezone))
         : result;
     } catch (error) {
+      // 8. A refused call in a classroom is recorded (mcp/refusalAudit.ts);
+      //    the answer below is the same whatever that write does.
+      await recordRefusal(error, { surface: def.name, viewer, classroom: ctx.classroom });
       return toErrorResult(error, def.name);
     }
   };
@@ -531,6 +538,7 @@ function normalizeVars(variables: Record<string, string | string[]>): Record<str
 
 function wrapResourceRead(def: ResourceDefinition, viewer: Viewer) {
   return async (uri: URL, variables: Record<string, string | string[]>) => {
+    const ctx: ToolContext = { viewer };
     try {
       // 1. Scope and client (defense in depth — registration already filters
       //    both).
@@ -553,7 +561,6 @@ function wrapResourceRead(def: ResourceDefinition, viewer: Viewer) {
       }
 
       const vars = normalizeVars(variables);
-      const ctx: ToolContext = { viewer };
 
       // 3. Classroom + role resolution for classroom-bound resources.
       if (def.roles) {
@@ -583,6 +590,8 @@ function wrapResourceRead(def: ResourceDefinition, viewer: Viewer) {
         ],
       };
     } catch (error) {
+      // A refused read in a classroom is recorded, as a tool's is.
+      await recordRefusal(error, { surface: def.name, viewer, classroom: ctx.classroom });
       throw toResourceError(error, def.name);
     }
   };

@@ -168,7 +168,9 @@ export const pageCreateTool: ToolDefinition<PageCreateArgs> = {
       }
       // The free plan's page limit: the same sentence the web shows.
       if (hasErrorCode(error, 'PLAN_CONTENT_LIMIT')) {
-        throw new ToolError('forbidden', (error as Error).message);
+        throw new ToolError('forbidden', (error as Error).message, undefined, undefined, {
+          refusal: 'plan',
+        });
       }
       if (isContentPathConflict(error)) {
         throw new ToolError('invalid_params', (error as Error).message);

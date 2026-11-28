@@ -19,6 +19,7 @@ import type { ClassroomStatus, Role } from '@classmoji/database/client';
 import { ToolError } from '../mcp/errors.ts';
 import type { Viewer } from '../auth/resolveViewer.ts';
 import { applyRoleCeiling, assertEntryAllowed, parseClassroomRef, requireRole } from './pure.ts';
+import { markRefusedClassroom } from '../mcp/refusalAudit.ts';
 
 type Classroom = NonNullable<Awaited<ReturnType<typeof ClassmojiService.classroom.findById>>>;
 type Membership = NonNullable<
@@ -131,24 +132,33 @@ export async function resolveClassroomContext(
   //
   // Tool role resolution only. Locked-section reveal (`sectionViewer`) and the
   // in-handler `holdsRole` sub-gates still read the caller's real memberships.
-  let memberships = applyRoleCeiling(
-    found.filter((m): m is Membership => Boolean(m)),
-    viewer.roleCeiling
-  );
-  if (memberships.length === 0 && rolesFilter) {
-    // Distinguish "not a member" from "insufficient role" for the error message.
-    const any = await ClassmojiService.classroomMembership.findByClassroomAndUser(
-      classroom.id,
-      viewer.userId,
-      null
+  // A refusal below is marked with the classroom it happened in, so the
+  // registry can record it (mcp/refusalAudit.ts); the error is rethrown as is.
+  let effective: Membership;
+  let memberships: Membership[];
+  try {
+    memberships = applyRoleCeiling(
+      found.filter((m): m is Membership => Boolean(m)),
+      viewer.roleCeiling
     );
-    memberships = any ? [any] : [];
-  }
+    if (memberships.length === 0 && rolesFilter) {
+      // Distinguish "not a member" from "insufficient role" for the error message.
+      const any = await ClassmojiService.classroomMembership.findByClassroomAndUser(
+        classroom.id,
+        viewer.userId,
+        null
+      );
+      memberships = any ? [any] : [];
+    }
 
-  // Pure decisions: role gate (memberships arrive highest-privilege first, so
-  // the pick is deterministic), then entry gate.
-  const effective = requireRole(memberships, allowedRoles);
-  assertEntryAllowed({ status: classroom.status, role: effective.role });
+    // Pure decisions: role gate (memberships arrive highest-privilege first, so
+    // the pick is deterministic), then entry gate.
+    effective = requireRole(memberships, allowedRoles);
+    assertEntryAllowed({ status: classroom.status, role: effective.role });
+  } catch (error) {
+    markRefusedClassroom(error, classroom.id);
+    throw error;
+  }
 
   return {
     classroomId: classroom.id,

@@ -141,9 +141,36 @@ export function assertBelongsToClassroom(
   what: string
 ): void {
   const classroom = requireClassroomCtx(ctx);
-  if (!recordClassroomId || recordClassroomId !== classroom.classroomId) {
-    throw scopedNotFound(what);
-  }
+  if (!recordClassroomId) throw scopedNotFound(what);
+  if (recordClassroomId !== classroom.classroomId) throw foreignNotFound(what);
+}
+
+/**
+ * The S1 rejection of a row that exists in ANOTHER classroom: the same answer
+ * as `scopedNotFound` (kind, message), marked so the registry records the
+ * refusal in the caller's classroom (reason `other_classroom`, never the row's
+ * id; mcp/refusalAudit.ts).
+ */
+export function foreignNotFound(what: string): ToolError {
+  return new ToolError('not_found', `${what} not found in this classroom`, undefined, undefined, {
+    refusal: 'other_classroom',
+  });
+}
+
+/**
+ * The S1 check of a loaded row: refused unless it exists and belongs to the
+ * authorized classroom. A missing row, or one with no classroom, is
+ * `scopedNotFound`; a row of another classroom is `foreignNotFound` (the same
+ * answer, recorded).
+ */
+function assertRowInClassroom<T>(
+  record: T | null | undefined,
+  recordClassroomId: string | null | undefined,
+  ctx: ToolContext,
+  what: string
+): asserts record is T {
+  if (!record) throw scopedNotFound(what);
+  assertBelongsToClassroom(recordClassroomId, ctx, what);
 }
 
 // ─── Audit (plan §5.1 — EVERY mutation writes an audit row) ─────────────────
@@ -175,9 +202,7 @@ export async function loadGitRepoAssignmentInClassroom(
   ctx: ToolContext
 ): Promise<GitRepoAssignmentRecord> {
   const record = await ClassmojiService.gitRepoAssignment.findById(id);
-  if (!record || record.git_repo?.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Submission');
-  }
+  assertRowInClassroom(record, record?.git_repo?.classroom_id, ctx, 'Submission');
   return record;
 }
 
@@ -195,9 +220,7 @@ export async function loadAssignmentInClassroom(
   ctx: ToolContext
 ): Promise<AssignmentRecord> {
   const record = await ClassmojiService.assignment.findById(id);
-  if (!record || record.repository?.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Assignment');
-  }
+  assertRowInClassroom(record, record?.repository?.classroom_id, ctx, 'Assignment');
   return record;
 }
 
@@ -218,12 +241,9 @@ export async function loadCourseworkAssignmentInClassroom(
 ): Promise<AssignmentRecord> {
   const { classroomId } = requireClassroomCtx(ctx);
   const record = await ClassmojiService.assignment.findById(id);
-  if (
-    !record ||
-    record.module?.classroom_id !== classroomId ||
-    (record.repository && record.repository.classroom_id !== classroomId)
-  ) {
-    throw scopedNotFound('Assignment');
+  assertRowInClassroom(record, record?.module?.classroom_id, ctx, 'Assignment');
+  if (record.repository) {
+    assertBelongsToClassroom(record.repository.classroom_id, ctx, 'Assignment');
   }
   if (record.type === 'QUIZ' && !(await ClassmojiService.entitlement.quizzesVisible(classroomId))) {
     throw scopedNotFound('Assignment');
@@ -241,9 +261,7 @@ export async function loadCalendarEventInClassroom(
   ctx: ToolContext
 ): Promise<CalendarEventRecord> {
   const record = await ClassmojiService.calendar.getEventById(id);
-  if (!record || record.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Calendar event');
-  }
+  assertRowInClassroom(record, record?.classroom_id, ctx, 'Calendar event');
   return record;
 }
 
@@ -252,9 +270,7 @@ type PageRecord = NonNullable<Awaited<ReturnType<typeof ClassmojiService.page.fi
 /** Load a Page and verify its classroom_id. */
 export async function loadPageInClassroom(id: string, ctx: ToolContext): Promise<PageRecord> {
   const record = await ClassmojiService.page.findById(id, { includeClassroom: false });
-  if (!record || record.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Page');
-  }
+  assertRowInClassroom(record, record?.classroom_id, ctx, 'Page');
   return record;
 }
 
@@ -299,9 +315,7 @@ export async function loadPageWithRepoInClassroom(
   const record = (await ClassmojiService.page.findById(id, {
     includeClassroom: true,
   })) as PageWithRepoRecord | null;
-  if (!record || record.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Page');
-  }
+  assertRowInClassroom(record, record?.classroom_id, ctx, 'Page');
   if (!record.classroom?.git_organization?.login) {
     throw new ToolError('internal', 'Classroom git organization is not configured');
   }
@@ -354,9 +368,7 @@ export async function loadSlideInClassroom(
   const record = (await slideService.findById(id, {
     includeClassroom: true,
   })) as SlideWithRepoRecord | null;
-  if (!record || record.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Slide');
-  }
+  assertRowInClassroom(record, record?.classroom_id, ctx, 'Slide');
   if (!record.classroom?.git_organization?.login) {
     throw new ToolError('internal', 'Classroom git organization is not configured');
   }
@@ -379,7 +391,9 @@ export async function assertSlideEditable(
   throw new ToolError(
     'forbidden',
     'Assistants can only edit slide decks they created or decks with allow_team_edit enabled',
-    'INSUFFICIENT_ROLE'
+    'INSUFFICIENT_ROLE',
+    undefined,
+    { refusal: 'not_owner' }
   );
 }
 
@@ -393,9 +407,7 @@ export async function loadRegradeRequestInClassroom(
   ctx: ToolContext
 ): Promise<RegradeRequestRecord> {
   const [record] = await ClassmojiService.regradeRequest.findMany({ id });
-  if (!record || record.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Regrade request');
-  }
+  assertRowInClassroom(record, record?.classroom_id, ctx, 'Regrade request');
   return record;
 }
 
@@ -414,9 +426,7 @@ export async function loadRepositoryInClassroom(
   ctx: ToolContext
 ): Promise<RepositoryRecord> {
   const record = await ClassmojiService.repository.findById(id);
-  if (!record || record.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Repo');
-  }
+  assertRowInClassroom(record, record?.classroom_id, ctx, 'Repo');
   return record;
 }
 
@@ -443,9 +453,7 @@ export async function loadFormInClassroom<T extends FormRecord = FormRecord>(
   ctx: ToolContext
 ): Promise<T> {
   const form = (await ClassmojiService.form.findById(formId)) as T | null;
-  if (!form || form.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Form');
-  }
+  assertRowInClassroom(form, form?.classroom_id, ctx, 'Form');
   return form;
 }
 
@@ -459,9 +467,7 @@ type QuizRecord = NonNullable<Awaited<ReturnType<typeof ClassmojiService.quiz.fi
  */
 export async function loadQuizInClassroom(id: string, ctx: ToolContext): Promise<QuizRecord> {
   const record = await ClassmojiService.quiz.findById(id);
-  if (!record || record.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Quiz');
-  }
+  assertRowInClassroom(record, record?.classroom_id, ctx, 'Quiz');
   return record;
 }
 

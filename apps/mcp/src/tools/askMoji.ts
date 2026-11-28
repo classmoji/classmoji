@@ -55,7 +55,9 @@ async function assertAvailable(classroomId: string): Promise<void> {
     throw new ToolError(
       'forbidden',
       ASK_MOJI_AVAILABILITY_COPY[availability.reason] ?? 'Ask Moji is not available here.',
-      availability.reason
+      availability.reason,
+      undefined,
+      { refusal: 'feature_off' }
     );
   }
 }

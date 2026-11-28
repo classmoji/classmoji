@@ -145,7 +145,13 @@ async function quizTarget(attemptId: string) {
 async function createQuizRegrade(attemptId: string, comment: string, ctx: ToolContext) {
   const { classroomId } = requireClassroomCtx(ctx);
   if (!(await ClassmojiService.entitlement.quizzesVisibleOrThrow(classroomId))) {
-    throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+    throw new ToolError(
+      'forbidden',
+      'Quizzes are not available in this classroom',
+      undefined,
+      undefined,
+      { refusal: 'feature_off' }
+    );
   }
   // S1: an attempt of another classroom is the same not_found as no attempt.
   const target = await quizTarget(attemptId);

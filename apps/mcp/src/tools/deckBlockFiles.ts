@@ -107,7 +107,12 @@ function fileError(error: unknown): never {
         'CONTENT_CONFLICT'
       );
     }
-    if (error.code === 'forbidden') throw new ToolError('forbidden', error.message);
+    if (error.code === 'forbidden') {
+      // The deck's edit rule or the classroom's state: the service does not say which.
+      throw new ToolError('forbidden', error.message, undefined, undefined, {
+        refusal: 'not_allowed',
+      });
+    }
     if (error.code === 'not-found') throw new ToolError('not_found', error.message);
     throw new ToolError('invalid_params', error.message);
   }

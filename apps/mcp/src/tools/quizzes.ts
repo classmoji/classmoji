@@ -98,10 +98,22 @@ import {
 async function assertQuizSurfaceEnabled(ctx: ToolContext): Promise<void> {
   await assertProTier(ctx);
   if (sanitizedSettings(ctx).quizzes_enabled === false) {
-    throw new ToolError('forbidden', 'Quizzes are disabled for this classroom');
+    throw new ToolError(
+      'forbidden',
+      'Quizzes are disabled for this classroom',
+      undefined,
+      undefined,
+      { refusal: 'feature_off' }
+    );
   }
   if (!ClassmojiService.entitlement.isQuizRuntimeConfigured()) {
-    throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+    throw new ToolError(
+      'forbidden',
+      'Quizzes are not available in this classroom',
+      undefined,
+      undefined,
+      { refusal: 'feature_off' }
+    );
   }
 }
 
