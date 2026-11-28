@@ -30,7 +30,9 @@ vi.mock('@classmoji/auth/server', () => ({
 }));
 vi.mock('@classmoji/auth/request-impersonator', () => ({ requestImpersonator: async () => null }));
 vi.mock('@classmoji/tasks', () => ({
-  default: { repairGitlabWebhooksTask: { trigger: (...a: unknown[]) => mocks.repairTrigger(...a) } },
+  default: {
+    repairGitlabWebhooksTask: { trigger: (...a: unknown[]) => mocks.repairTrigger(...a) },
+  },
 }));
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {

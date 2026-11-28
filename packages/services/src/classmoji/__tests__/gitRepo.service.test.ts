@@ -46,9 +46,9 @@ describe('gitRepo.countForRepository', () => {
 
   it('is 0 without querying for an id that is not one', async () => {
     await expect(countForRepository('', 'repository-1')).resolves.toBe(0);
-    await expect(
-      countForRepository('classroom-1', undefined as unknown as string)
-    ).resolves.toBe(0);
+    await expect(countForRepository('classroom-1', undefined as unknown as string)).resolves.toBe(
+      0
+    );
     expect(countMock).not.toHaveBeenCalled();
   });
 });

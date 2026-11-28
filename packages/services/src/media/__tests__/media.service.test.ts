@@ -1547,7 +1547,12 @@ describe('the audit rows of a finished upload and a delete', () => {
     );
     measures(10);
     await expect(
-      completeUpload({ classroom, mediaId: MEDIA_ID, parts: [{ partNumber: 1, etag: '"a"' }], actor })
+      completeUpload({
+        classroom,
+        mediaId: MEDIA_ID,
+        parts: [{ partNumber: 1, etag: '"a"' }],
+        actor,
+      })
     ).rejects.toMatchObject({ code: 'SIZE_MISMATCH' });
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });

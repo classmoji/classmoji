@@ -49,11 +49,7 @@ import {
   webActionIntents,
 } from '../../__tests__/support/webActions.ts';
 
-type Entry =
-  | `service:${string}`
-  | `route:${string}`
-  | `task:${string}`
-  | `exempt:${string}`;
+type Entry = `service:${string}` | `route:${string}` | `task:${string}` | `exempt:${string}`;
 
 const OWN_ACCOUNT = 'exempt:own account (sign-in, password, email, school id)';
 const OWN_PINS = 'exempt:own classroom pins';
