@@ -185,11 +185,11 @@ export const action = async ({
   // mutation boundary, and a 35 MB upload should never be buffered for someone
   // who is not allowed to make it.
   const { slide, membership, userId } = await authorizeFileSlide(request, classroomSlug, slideId);
-  const caller: Replacer = { userId, role: membership?.role, classroomId: slide.classroom_id };
   // Replacing the file writes: in a LOCKED or UNPUBLISHED classroom only the
   // owner may. Refused before the body is read.
   const locked = classroomWriteRefusal(slide.classroom?.status, membership?.role);
   if (locked) return locked;
+  const caller: Replacer = { userId, role: membership?.role, classroomId: slide.classroom_id };
 
   // A document already in the classroom's media arrives as its id alone — a few
   // bytes of url-encoded form, which holds no upload slot.
