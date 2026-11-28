@@ -1,16 +1,38 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const upsertMock = vi.fn();
+const countMock = vi.fn();
 
 vi.mock('@classmoji/database', () => ({
   default: () => ({
     gitRepo: {
       upsert: upsertMock,
+      count: countMock,
     },
   }),
 }));
 
-const { create } = await import('../gitRepo.service.ts');
+const { create, countForRepository } = await import('../gitRepo.service.ts');
+
+describe('gitRepo.countForRepository', () => {
+  beforeEach(() => countMock.mockReset());
+
+  it("counts one repository's repos in one classroom only", async () => {
+    countMock.mockResolvedValue(3);
+    await expect(countForRepository('classroom-1', 'repository-1')).resolves.toBe(3);
+    expect(countMock).toHaveBeenCalledWith({
+      where: { classroom_id: 'classroom-1', repository_id: 'repository-1' },
+    });
+  });
+
+  it('is 0 without querying for an id that is not one', async () => {
+    await expect(countForRepository('', 'repository-1')).resolves.toBe(0);
+    await expect(
+      countForRepository('classroom-1', undefined as unknown as string)
+    ).resolves.toBe(0);
+    expect(countMock).not.toHaveBeenCalled();
+  });
+});
 
 describe('gitRepo.create', () => {
   beforeEach(() => {

@@ -226,7 +226,7 @@ const ACTIONS: Record<string, Entry> = {
   'api.quizLateWaiver.$class#*': 'route:web:quiz_late_waiver',
 
   // ── grading ──
-  'api.gitRepoAssignment.$class#autograde': 'unclassified:autograde workflow dispatch',
+  'api.gitRepoAssignment.$class#autograde': 'route:web:repos.autograde',
   'api.gitRepoAssignment.$class#addGrade': 'service:HelperService.addGradeToGitRepoAssignment',
   'api.gitRepoAssignment.$class#removeGrade':
     'service:HelperService.removeGradeFromGitRepoAssignment',
@@ -321,7 +321,6 @@ const UNCLASSIFIED = new Set([
   'admin.$class.repos_.$title#createProjects',
   'admin.$class.settings.repos#repairWebhooks',
   'api.example-classroom#*',
-  'api.gitRepoAssignment.$class#autograde',
   'api.import-jobs.$jobId#*',
   'api.pages.batch#batch-init',
   'api.quiz#startQuiz',

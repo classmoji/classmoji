@@ -206,6 +206,18 @@ export const deleteById = async (repoId: string) => {
 const isScopedId = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
 /**
+ * How many student and team repos one Repository has in a classroom: the repos
+ * the autograde dispatch commits its workflow to (the same filter its run
+ * uses), for the audit row of the dispatch. 0 when an id is not usable.
+ */
+export const countForRepository = async (classroomId: string, repositoryId: string) => {
+  if (!isScopedId(classroomId) || !isScopedId(repositoryId)) return 0;
+  return getPrisma().gitRepo.count({
+    where: { classroom_id: classroomId, repository_id: repositoryId },
+  });
+};
+
+/**
  * Find one git repo of a classroom, optionally narrowed to one Repository.
  *
  * Returns null — without querying — when an id is not a non-empty string.

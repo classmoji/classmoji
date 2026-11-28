@@ -6,7 +6,11 @@ import { nanoid } from 'nanoid';
 
 import { ClassmojiService, HelperService } from '@classmoji/services';
 import { ActionTypes } from '~/constants';
-import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
+import {
+  addClassroomAuditLog,
+  assertClassroomAccess,
+  assertClassroomMutationAllowed,
+} from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
 
@@ -29,8 +33,9 @@ async function loadClassroomScopedGitRepoAssignment(id: unknown, classroomId: st
 /**
  * The grading writes. Each grading change is recorded by the service that
  * makes it, for the actor built from the intent's gate (`auditActor`); the
- * route writes no audit row of its own. Autograde only starts a background
- * run that commits a workflow file to the student repos and stores nothing.
+ * route writes no audit row of its own. Autograde starts a background run that
+ * commits a workflow file to the student repos; the route records the
+ * dispatch (one row, the repository and its repo count).
  */
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const classSlug = params.class!;
@@ -38,7 +43,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
   return namedAction(request, {
     async autograde() {
-      const { classroom, membership } = await assertClassroomAccess({
+      const { classroom, userId, membership } = await assertClassroomAccess({
         request,
         classroomSlug: classSlug,
         allowedRoles: ['OWNER', 'TEACHER'],
@@ -69,27 +74,59 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       }
 
-      // Queued, not awaited: one commit per student repo can take minutes, and
-      // the progress callout counts them live from the session's runs.
-      try {
-        const sessionId = nanoid();
-        await tasks.trigger(
-          'dispatch_autograde_workflow',
-          { repositoryId, classroomSlug: classSlug },
-          { tags: [`session_${sessionId}`] }
-        );
-        const accessToken = await auth.createPublicToken({
-          scopes: { read: { tags: [`session_${sessionId}`] } },
-        });
-
-        return { triggerSession: { accessToken, id: sessionId } };
-      } catch (error: unknown) {
+      const provisionFailed = (error: unknown) => {
         console.error('dispatch_autograde_workflow failed:', error);
         return {
           action: 'AUTOGRADE_GIT_REPO_ASSIGNMENT',
           error:
             'Autograding failed to provision. Make sure the Classmoji app has the "workflows" permission for this organization, then try again.',
         };
+      };
+
+      // Queued, not awaited: one commit per student repo can take minutes, and
+      // the progress callout counts them live from the session's runs.
+      const sessionId = nanoid();
+      try {
+        await tasks.trigger(
+          'dispatch_autograde_workflow',
+          { repositoryId, classroomSlug: classSlug },
+          { tags: [`session_${sessionId}`] }
+        );
+      } catch (error: unknown) {
+        return provisionFailed(error);
+      }
+
+      // One row per dispatch, once the run is queued: the repository and how
+      // many of its repos the run commits the workflow to. A count that cannot
+      // be read leaves it unknown; the dispatch stands either way.
+      const repos = await ClassmojiService.gitRepo
+        .countForRepository(classroom.id, repository.id)
+        .catch((error: unknown) => {
+          console.error('[autograde] Could not count the repos for the audit row:', error);
+          return null;
+        });
+      await addClassroomAuditLog({
+        request,
+        classroomId: classroom.id,
+        userId,
+        role: membership!.role,
+        action: 'UPDATE',
+        resourceType: 'REPOSITORIES',
+        resourceId: repository.id,
+        metadata: {
+          tool: 'web:repos.autograde',
+          repos,
+        },
+      });
+
+      try {
+        const accessToken = await auth.createPublicToken({
+          scopes: { read: { tags: [`session_${sessionId}`] } },
+        });
+
+        return { triggerSession: { accessToken, id: sessionId } };
+      } catch (error: unknown) {
+        return provisionFailed(error);
       }
     },
 
