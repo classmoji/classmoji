@@ -8,8 +8,8 @@
  *
  * Every row has the same shape, so a repeated refusal is the identical row the
  * audit service counts on the first (`count`) within its window: the
- * caller's role in the classroom, resource CLASSROOM on the classroom itself
- * (unless the caller names the record), and `data: { tool, reason }` (plus
+ * caller's role in the classroom, resource CLASSROOM on the classroom itself,
+ * and `data: { tool, reason }` (plus
  * `impersonated_by` under View as). `reason` is a code from REFUSAL_REASONS:
  * never the message, never anything from the request.
  *
@@ -24,7 +24,6 @@
  */
 
 import * as auditService from '@classmoji/services/audit';
-import type { AuditResourceType } from '@classmoji/services/audit-resource-types';
 import { reportError } from '@classmoji/utils/error-report';
 import { canMutateClassroom, type ClassroomStatusInput } from './predicates.ts';
 import { requestImpersonator } from './requestImpersonator.ts';
@@ -59,10 +58,6 @@ export interface RefusalRow {
   /** The surface: `web:<route>` (or the pages / slides app's own name). */
   tool: string;
   reason: WebRefusalReason;
-  /** Defaults to CLASSROOM, on the classroom. */
-  resourceType?: AuditResourceType;
-  /** The record refused, when the row names it (an id the server derived, never one the client sent). */
-  resourceId?: string | null;
 }
 
 /** The caller's user id: the one given, else the session's (read only on a refusal). */
@@ -91,8 +86,8 @@ export async function recordRefusal(
       user_id: userId,
       classroom_id: caller.classroom.id,
       role: caller.role,
-      resource_type: row.resourceType ?? 'CLASSROOM',
-      resource_id: row.resourceId ?? caller.classroom.id,
+      resource_type: 'CLASSROOM',
+      resource_id: caller.classroom.id,
       action: 'ACCESS_DENIED',
       data: auditService.withImpersonator(
         { tool: row.tool, reason: row.reason },

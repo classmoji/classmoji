@@ -55,12 +55,12 @@ const MOUNTS: Array<{ pathname: string; dir: string; exported: string }> = [
   {
     pathname: '/api/media/uploads',
     dir: 'api.media.uploads',
-    exported: 'export { mediaUploadsAction as action }',
+    exported: 'export { pagesMediaUploadsAction as action }',
   },
   {
     pathname: `/api/media/uploads/${ID}/parts`,
     dir: 'api.media.uploads_.$mediaId.parts',
-    exported: 'export { mediaPartsAction as action }',
+    exported: 'export { pagesMediaPartsAction as action }',
   },
   {
     pathname: `/api/media/uploads/${ID}/complete`,

@@ -210,21 +210,9 @@ describe('recordReturnedRefusal and recordRefusal', () => {
     ]);
   });
 
-  it('names the record when given one, and writes nothing without a role', async () => {
-    await recordRefusal(
-      request(),
-      { ...caller, role: 'TEACHER' },
-      { tool: 'web:z', reason: 'not_owner', resourceType: 'QUIZ_ATTEMPT', resourceId: 'att-1' }
-    );
+  it('writes nothing without a role', async () => {
     await recordRefusal(request(), { ...caller, role: null }, { tool: 'web:z', reason: 'role' });
-    expect(mocks.record.mock.calls.map(c => c[0])).toEqual([
-      row({
-        user_id: 'owner-1',
-        resource_type: 'QUIZ_ATTEMPT',
-        resource_id: 'att-1',
-        data: { tool: 'web:z', reason: 'not_owner' },
-      }),
-    ]);
+    expect(mocks.record).not.toHaveBeenCalled();
   });
 });
 
