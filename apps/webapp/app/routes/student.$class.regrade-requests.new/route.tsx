@@ -144,10 +144,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       const otherClassroom = repositoryAssignment.git_repo.classroom_id !== classroom.id;
       const ownTeam =
         !otherClassroom &&
-        (await ClassmojiService.teamMembership.isTeamMember(
-          repositoryAssignment.git_repo.team_id,
-          userId
-        ));
+        // A failed read never changes the refusal; it only leaves the row out.
+        (await ClassmojiService.teamMembership
+          .isTeamMember(repositoryAssignment.git_repo.team_id, userId)
+          .catch(() => true));
       if (!ownTeam) {
         await recordRefusal(
           request,
