@@ -451,9 +451,10 @@ const DISPATCH_NAME = /(?:^|\.)(?:intent|_intent|_action|operation|op|actionType
  *   - the string cases of a `switch` on an intent-like name (`intent`,
  *     `body.intent`, `_action`, `operation`), and the strings an intent-like
  *     name is compared with (`intent === 'create'`), each with the text from
- *     its case or comparison to the next, the last to the end of the body; an
- *     action that compares also has `*`, its path for any other value (the
- *     body without the blocks the comparisons guard);
+ *     its case or comparison to the next, the last to the end of the block its
+ *     comparison guards (or of the body, when it guards none); an action that
+ *     compares also has `*`, its path for any other value (the body without
+ *     the blocks the comparisons guard);
  *   - otherwise one unnamed intent, `*`, with the whole action.
  */
 export function actionIntents(action: string, source = ''): ActionIntent[] {
@@ -551,7 +552,10 @@ export function splitIntents(action: string, source = ''): IntentSplit {
     // the code that follows it.
     let next = k + 1;
     while (next < marks.length && !/[{;]/.test(action.slice(mark.at, marks[next].at))) next++;
-    const text = action.slice(mark.at, marks[next]?.at ?? action.length);
+    // The last one ends with the block it guards: what follows that block is
+    // the path for any other value (`*`), not this intent's.
+    const end = marks[next]?.at ?? guardedBlock(action, mark.at)?.[1] ?? action.length;
+    const text = action.slice(mark.at, end);
     byIntent.set(mark.intent, `${byIntent.get(mark.intent) ?? ''}${text}`);
   });
   const intents = [...byIntent].map(([intent, text]) => ({ intent, text }));

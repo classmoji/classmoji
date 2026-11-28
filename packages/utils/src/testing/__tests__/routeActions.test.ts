@@ -2,7 +2,9 @@
  * The route-action reader's comparison rules (the webapp's manifest test pins
  * the rest): a `typeof` check is not an intent, and an intent compared again
  * in a block of its own (a live path, then a git path) is read with the text
- * of both, while one compared again inside its own block stays one mark.
+ * of both, while one compared again inside its own block stays one mark; the
+ * last intent's text ends with the block it guards, the code after it being
+ * the path for any other value.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -55,5 +57,26 @@ describe('the route-action reader', () => {
     `);
     expect(found.map(i => i.intent)).toEqual(['set-status', 'set-note', 'delete', '*']);
     expect(found.find(i => i.intent === 'set-note')!.text).toContain('update(field)');
+  });
+
+  it("ends the last intent's text with its block; what follows is the other values' path", () => {
+    const found = intentsOf(`
+      export const action = async ({ request }) => {
+        const form = await request.formData();
+        const intent = form.get('intent');
+        if (intent === 'accept') { await merge(); return done(); }
+        if (intent === 'discard') { await discard(); return done(); }
+        const saved = await save(form);
+        await recordSave(saved);
+        return saved;
+      };
+    `);
+    expect(found.map(i => i.intent)).toEqual(['accept', 'discard', '*']);
+    const discard = found.find(i => i.intent === 'discard')!.text;
+    expect(discard).toContain('discard()');
+    expect(discard).not.toContain('recordSave');
+    const rest = found.find(i => i.intent === '*')!.text;
+    expect(rest).toContain('recordSave(saved)');
+    expect(rest).not.toContain('discard()');
   });
 });

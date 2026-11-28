@@ -249,7 +249,8 @@ const ACTIONS: Record<string, Entry> = {
     'service:gitRepoAssignmentGrader.assignGradersToAssignment',
   'admin.$class.repos_.$title.assign-graders#*':
     'service:gitRepoAssignmentGrader.assignGradersToAssignment',
-  'admin.$class.grades#set-final-grades-released': 'route:web:grades.release_final_grades',
+  // The settings service records the release on its GRADES row.
+  'admin.$class.grades#set-final-grades-released': 'service:classroom.updateSettings',
   'admin.$class.grades#*': 'route:web:grades.update_letter_grade',
   'admin.$class.students_.$login#update-comment': 'route:web:student.update_comment',
   'admin.$class.students_.$login#update-letter-grade': 'route:web:student.update_letter_grade',
