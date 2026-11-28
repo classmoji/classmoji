@@ -1,7 +1,8 @@
 /**
  * The deployed settings in wrangler.jsonc that the code and README rely on:
- * the rate limit (and the Retry-After that names its period), and no
- * invocation logs or traces (they would keep every visitor's IP and User-Agent).
+ * the rate limit (and the Retry-After that names its period), and the logs:
+ * invocation logs on (who called the relay, kept in our own Workers logs),
+ * traces off.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -50,12 +51,12 @@ describe('wrangler.jsonc', () => {
   });
 
   const levels: [string, Env][] = [['the top level', config], ...Object.entries(config.env)];
-  it.each(levels)('keeps our console logs, no invocation logs or traces, in %s', (_, env) => {
+  it.each(levels)('keeps console and invocation logs, no traces, in %s', (_, env) => {
     // An env that sets `observability` replaces the top level's whole object.
     const observability = env.observability ?? config.observability;
     expect(observability).toEqual({
       enabled: true,
-      logs: { enabled: true, invocation_logs: false },
+      logs: { enabled: true, invocation_logs: true },
       traces: { enabled: false },
     });
   });

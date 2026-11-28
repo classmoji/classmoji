@@ -9,7 +9,7 @@
  * The same rule as the site's contact form (`limiterKey` in
  * apps/site/src/lib/contactGuard.ts). Copied rather than imported, so the
  * Worker depends on no workspace package. The key is only ever handed to the
- * rate-limit binding: it is never logged and never forwarded.
+ * rate-limit binding: our code never logs it and never forwards it.
  */
 export function clientKey(headers: Headers): string {
   return limiterKey(headers.get('cf-connecting-ip')?.trim() || 'unknown');
