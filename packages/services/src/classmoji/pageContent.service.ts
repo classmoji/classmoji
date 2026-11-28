@@ -17,6 +17,7 @@ import {
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
+import { auditResolutions } from './auditLabel.ts';
 import { recordContentAsset, resolveContentBranch } from './contentAssets.service.ts';
 import { extractOwnRepoPath } from './contentRefs.ts';
 import {
@@ -2074,20 +2075,22 @@ async function repairMergedContent(
 /**
  * Accept the page's preview: merge it into main (git first, then the semantic
  * 3-way), as `mergePreviewIntoMain` does. A merge writes one audit row for
- * `actor` (PAGES / UPDATE: `outcome: 'merged'`, `new_sha`, and `semantic` with
+ * `actor` (PAGES / UPDATE: `outcome`, `new_sha`, and `semantic` with
  * `auto_merged`, `preview_kept` with `reason` when they apply) after it is
- * committed; a conflict merged nothing and writes none, nor does `actor: null`.
+ * committed: `outcome: 'merged'`, or `'no_changes'` when main already held
+ * everything the preview had (the git merge made no commit). A conflict merged
+ * nothing and writes none, nor does `actor: null`.
  */
 export async function acceptPreview(
   page: PageWithContentRepo,
   { actor }: { actor: AuditActor | null }
 ): Promise<AcceptPreviewResult & { audit: ServiceAudit }> {
-  const result = await mergePreviewIntoMain(page);
+  const { result, mergeCommit } = await mergePreviewIntoMain(page);
   const audit = result.merged
     ? await recordPageAudit(actor, page, {
         action: 'UPDATE',
         data: {
-          outcome: 'merged',
+          outcome: result.semantic || mergeCommit ? 'merged' : 'no_changes',
           new_sha: result.sha,
           ...(result.semantic ? { semantic: true, auto_merged: result.auto_merged } : {}),
           ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
@@ -2097,7 +2100,14 @@ export async function acceptPreview(
   return { ...result, audit };
 }
 
-async function mergePreviewIntoMain(page: PageWithContentRepo): Promise<AcceptPreviewResult> {
+/**
+ * The accept itself, and whether its git merge made a commit (`mergeCommit`:
+ * false when main already held the preview, or when the git merge conflicted
+ * and the semantic merge ran instead, whose result says `semantic`).
+ */
+async function mergePreviewIntoMain(
+  page: PageWithContentRepo
+): Promise<{ result: AcceptPreviewResult; mergeCommit: boolean }> {
   const { gitOrganization, repo } = contentRepoFor(page);
   const branch = previewBranchName(page.content_path);
 
@@ -2215,9 +2225,12 @@ async function mergePreviewIntoMain(page: PageWithContentRepo): Promise<AcceptPr
     }
 
     return {
-      merged: true,
-      sha: newSha,
-      ...(previewKept ? { preview_kept: true, reason } : {}),
+      result: {
+        merged: true,
+        sha: newSha,
+        ...(previewKept ? { preview_kept: true, reason } : {}),
+      },
+      mergeCommit: Boolean(result.sha),
     };
   }
 
@@ -2225,7 +2238,7 @@ async function mergePreviewIntoMain(page: PageWithContentRepo): Promise<AcceptPr
   // collisions → the auto-merged result is committed to main (CAS'd on main's
   // pre-write sha) and the branch is deleted; genuine collisions → structured
   // report with only the units that need a decision, branch kept.
-  return acceptSemanticFallback(page);
+  return { result: await acceptSemanticFallback(page), mergeCommit: false };
 }
 
 // ─── Semantic merge on accept (Phase 7) ──────────────────────────────────────
@@ -2569,9 +2582,10 @@ export async function resolvePreviewConflicts(
     expectedTheirsSha?: string;
     /**
      * Who the resolved merge is recorded for (PAGES / UPDATE: `outcome:
-     * 'merged'`, `semantic`, the `resolutions` applied, `auto_merged`,
-     * `new_sha`, and `preview_kept` with `reason` when it applies), after it
-     * is committed; `null` writes none. A refusal writes none.
+     * 'merged'`, `semantic`, the picks applied (`auditResolutions`:
+     * `resolutions`, `resolutions_count`), `auto_merged`, `new_sha`, and
+     * `preview_kept` with `reason` when it applies), after it is committed;
+     * `null` writes none. A refusal writes none.
      */
     actor: AuditActor | null;
   }
@@ -2582,7 +2596,7 @@ export async function resolvePreviewConflicts(
     data: {
       outcome: 'merged',
       semantic: true,
-      resolutions: options.resolutions.map(({ id, choose }) => ({ id, choose })),
+      ...auditResolutions(options.resolutions),
       auto_merged: result.auto_merged,
       new_sha: result.sha,
       ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),

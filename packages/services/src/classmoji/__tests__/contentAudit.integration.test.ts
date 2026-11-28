@@ -307,19 +307,41 @@ describe.skipIf(!RUN)('page and deck services write their audit rows (integratio
     expect(git.deleteBranch).not.toHaveBeenCalled();
   });
 
-  it('acceptPreview: a git conflict that the semantic merge cannot settle writes no row', async () => {
-    git.mergeBranch.mockResolvedValue({ merged: false, conflict: true });
-    // Every three-way read fails: the accept refuses without merging anything.
-    git.getContent.mockResolvedValue(null);
-    git.compareBranches.mockResolvedValue(null);
+  it('acceptPreview: a conflict the semantic merge reports writes no row', async () => {
+    // Both sides edited block `a`: a conflict report, and nothing merged.
+    primeThreeWay({
+      base: wrapped([block('a', 'original')]),
+      ours: wrapped([block('a', 'main')]),
+      theirs: wrapped([block('a', 'preview')]),
+    });
     const page = pageIn(X);
-    const { value, x } = await newRows(() =>
-      pageContent
-        .acceptPreview(page, { actor: pagesActor(X, 'pages:page.preview_accept') })
-        .catch((error: unknown) => error)
+    const { value, x, y } = await newRows(() =>
+      pageContent.acceptPreview(page, { actor: pagesActor(X, 'pages:page.preview_accept') })
     );
-    expect(value).not.toMatchObject({ merged: true });
-    expect(x).toEqual([]);
+    expect(value).toMatchObject({
+      merged: false,
+      conflict: true,
+      audit: { written: 0, missed: 0 },
+    });
+    if (value.merged) throw new Error('unreachable');
+    expect(value.units.map(unit => unit.id)).toEqual(['a']);
+    expect(git.put).not.toHaveBeenCalled();
+    expect([...x, ...y]).toEqual([]);
+  });
+
+  it('acceptPreview: a merge that found main already holding the preview is `no_changes`', async () => {
+    git.mergeBranch.mockResolvedValue({ merged: true });
+    const page = pageIn(X);
+    const { x } = await newRows(() =>
+      pageContent.acceptPreview(page, { actor: pagesActor(X, 'pages:page.preview_accept') })
+    );
+    expect(x.map(r => [r.resource_id, r.action, r.data])).toEqual([
+      [
+        page.id,
+        'UPDATE',
+        { tool: 'pages:page.preview_accept', outcome: 'no_changes', new_sha: 'merged-blob' },
+      ],
+    ]);
   });
 
   it('acceptPreview: `actor: null` writes none; a row the database refuses is missed', async () => {
@@ -423,16 +445,25 @@ describe.skipIf(!RUN)('page and deck services write their audit rows (integratio
       },
     ]);
 
-    git.mergeBranch.mockResolvedValue({ merged: false, conflict: true });
-    git.getContent.mockResolvedValue(null);
-    git.compareBranches.mockResolvedValue(null);
+    // Both sides edited slide `aaa`: a conflict report, and nothing merged.
+    primeThreeWay({
+      base: slideDeck([{ id: 'aaa', html: '<p>original</p>' }]),
+      ours: slideDeck([{ id: 'aaa', html: '<p>main</p>' }]),
+      theirs: slideDeck([{ id: 'aaa', html: '<p>preview</p>' }]),
+    });
     const conflict = await newRows(() =>
-      deckPreview
-        .acceptDeckPreview(deckIn(X), { actor: pagesActor(X, 'slides:deck.preview_accept') })
-        .catch((error: unknown) => error)
+      deckPreview.acceptDeckPreview(deckIn(X), {
+        actor: pagesActor(X, 'slides:deck.preview_accept'),
+      })
     );
-    expect(conflict.value).not.toMatchObject({ merged: true });
-    expect(conflict.x).toEqual([]);
+    expect(conflict.value).toMatchObject({
+      merged: false,
+      conflict: true,
+      audit: { written: 0, missed: 0 },
+    });
+    if (conflict.value.merged) throw new Error('unreachable');
+    expect(conflict.value.units.map(unit => unit.id)).toEqual(['aaa']);
+    expect([...conflict.x, ...conflict.y]).toEqual([]);
   });
 
   it('discardDeckPreview: a deleted branch is one SLIDES / DELETE row; one already gone writes none', async () => {
@@ -565,6 +596,7 @@ describe.skipIf(!RUN)('page and deck services write their audit rows (integratio
           outcome: 'merged',
           semantic: true,
           resolutions: [{ id: 'a', choose: 'ours' }],
+          resolutions_count: 1,
           auto_merged: 1,
           new_sha: 'merged-sha',
         },
@@ -622,6 +654,7 @@ describe.skipIf(!RUN)('page and deck services write their audit rows (integratio
           outcome: 'merged',
           semantic: true,
           resolutions: [{ id: 'aaa', choose: 'ours' }],
+          resolutions_count: 1,
           auto_merged: 1,
           new_sha: value.sha,
           html_regenerated: true,

@@ -43,6 +43,13 @@ vi.mock('../../content/ContentService.ts', () => ({
   },
 }));
 
+// The rows the accept writes, for a non-null actor (a null one writes none).
+const recordForActorMock = vi.fn();
+vi.mock('../../classmoji/audit.service.ts', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recordForActor: (...args: unknown[]) => recordForActorMock(...args),
+}));
+
 const {
   getDeckPreviewStatus,
   ensureDeckPreviewBranch,
@@ -74,6 +81,7 @@ const deckJson = (deck: DeckJson) => JSON.stringify(deck, null, 2);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  recordForActorMock.mockResolvedValue({ written: 1, missed: 0 });
   slideUpdateMock.mockResolvedValue({});
   deleteBranchMock.mockResolvedValue({ deleted: true });
   uploadBatchMock.mockImplementation(
@@ -430,6 +438,188 @@ describe('acceptDeckPreview (clean merge)', () => {
     expect(uploadBatchMock).toHaveBeenCalledTimes(1);
     expect(deleteBranchMock).toHaveBeenCalledTimes(1);
     expect(result.merged).toBe(true);
+  });
+});
+
+// ─── acceptDeckPreview — its audit row ───────────────────────────────────────
+
+describe('acceptDeckPreview (its audit row)', () => {
+  const mergedDeck = deckWith([{ id: 'aaaa1111', html: '<h1>Merged</h1>' }]);
+  // The stored row's ids (the other tests' target has no classroom id).
+  const target = { ...slide, classroom_id: 'class-1' };
+  const actor = { userId: 'user-1', role: 'OWNER' as const, tool: 'slides:deck.preview_accept' };
+  const rowData = () => {
+    expect(recordForActorMock).toHaveBeenCalledTimes(1);
+    const [who, row] = recordForActorMock.mock.calls[0] as [
+      unknown,
+      { classroomId: string; resourceType: string; resourceId: string; action: string },
+    ];
+    expect(who).toBe(actor);
+    expect(row).toMatchObject({
+      classroomId: 'class-1',
+      resourceType: 'SLIDES',
+      resourceId: 'slide-1',
+      action: 'UPDATE',
+    });
+    return (row as unknown as { data: Record<string, unknown> }).data;
+  };
+
+  beforeEach(() => {
+    mergeBranchMock.mockResolvedValue({ merged: true, sha: 'merge-commit' });
+    getContentMock.mockResolvedValue({ content: deckJson(mergedDeck), sha: 'merged-deck-sha' });
+    compareBranchesMock.mockResolvedValue({
+      ahead_by: 0,
+      behind_by: 0,
+      base_sha: 'main-sha',
+      head_sha: 'main-sha',
+      merge_base_sha: 'main-sha',
+      commits: [],
+    });
+  });
+
+  it('a merge commit is recorded as merged, with the regenerated artifact', async () => {
+    const result = await acceptDeckPreview(target, { actor });
+
+    expect(rowData()).toEqual({
+      outcome: 'merged',
+      new_sha: 'merged-deck-sha',
+      html_regenerated: true,
+    });
+    expect(result.audit).toEqual({ written: 1, missed: 0 });
+  });
+
+  it('a merge that found main already holding the preview is recorded as no_changes', async () => {
+    mergeBranchMock.mockResolvedValue({ merged: true }); // no merge commit
+
+    await acceptDeckPreview(target, { actor });
+
+    expect(rowData()).toEqual({
+      outcome: 'no_changes',
+      new_sha: 'merged-deck-sha',
+      html_regenerated: true,
+    });
+  });
+
+  it('a kept branch is recorded with preview_kept and its reason', async () => {
+    compareBranchesMock.mockResolvedValue({
+      ahead_by: 1,
+      behind_by: 0,
+      base_sha: 'main-sha',
+      head_sha: 'newer-head',
+      merge_base_sha: 'main-sha',
+      commits: [{ sha: 'n1', date: '2026-08-03T10:00:00Z' }],
+    });
+
+    await acceptDeckPreview(target, { actor });
+
+    expect(rowData()).toEqual({
+      outcome: 'merged',
+      new_sha: 'merged-deck-sha',
+      html_regenerated: true,
+      preview_kept: true,
+      reason: expect.stringContaining('retained'),
+    });
+  });
+
+  it('a regenerate that fails after the merge commit records the merge, then throws its error', async () => {
+    const failure = new Error('GitHub answered 500');
+    uploadBatchMock.mockRejectedValue(failure);
+
+    await expect(acceptDeckPreview(target, { actor })).rejects.toBe(failure);
+
+    expect(rowData()).toEqual({
+      outcome: 'merged',
+      new_sha: 'merged-deck-sha',
+      html_regenerated: false,
+      step_failed: 'regenerate_html',
+    });
+  });
+
+  it('a read of the merged deck that fails records the merge without its sha', async () => {
+    const failure = new Error('GitHub answered 502');
+    getContentMock.mockRejectedValue(failure);
+
+    await expect(acceptDeckPreview(target, { actor })).rejects.toBe(failure);
+
+    expect(rowData()).toEqual({
+      outcome: 'merged',
+      new_sha: null,
+      html_regenerated: false,
+      step_failed: 'read_merged_deck',
+    });
+  });
+
+  it('a retry read that fails after a raced regenerate records the merge', async () => {
+    const failure = new Error('GitHub answered 503');
+    // The merge-commit read works; the fresh main read of the retry fails.
+    getContentMock.mockImplementation(({ ref }: { ref?: string }) =>
+      ref === 'merge-commit'
+        ? Promise.resolve({ content: deckJson(mergedDeck), sha: 'merged-deck-sha' })
+        : Promise.reject(failure)
+    );
+    uploadBatchMock.mockImplementation(
+      async ({
+        verifyBaseTree,
+      }: {
+        verifyBaseTree?: (ctx: {
+          getFileSha: (path: string) => Promise<string | null>;
+        }) => Promise<void>;
+      }) => {
+        await verifyBaseTree?.({ getFileSha: async () => 'DIFFERENT-sha' });
+        throw new Error('should have aborted before committing');
+      }
+    );
+
+    await expect(acceptDeckPreview(target, { actor })).rejects.toBe(failure);
+
+    expect(rowData()).toEqual({
+      outcome: 'merged',
+      new_sha: 'merged-deck-sha',
+      html_regenerated: false,
+      step_failed: 'regenerate_html',
+    });
+  });
+
+  it('a step that fails after a merge with no commit records nothing', async () => {
+    mergeBranchMock.mockResolvedValue({ merged: true });
+    const failure = new Error('GitHub answered 500');
+    uploadBatchMock.mockRejectedValue(failure);
+
+    await expect(acceptDeckPreview(target, { actor })).rejects.toBe(failure);
+
+    expect(recordForActorMock).not.toHaveBeenCalled();
+  });
+
+  it('a conflict report records nothing for a caller with an actor', async () => {
+    mergeBranchMock.mockResolvedValue({ merged: false, conflict: true });
+    compareBranchesMock.mockResolvedValue({
+      ahead_by: 1,
+      behind_by: 1,
+      base_sha: 'main-sha',
+      head_sha: 'head-sha',
+      merge_base_sha: 'merge-base-sha',
+      commits: [],
+    });
+    getContentMock.mockImplementation(({ ref }: { ref?: string }) => {
+      const html =
+        ref === BRANCH
+          ? '<p>preview</p>'
+          : ref === 'merge-base-sha'
+            ? '<p>base</p>'
+            : '<p>main</p>';
+      return Promise.resolve({ content: deckJson(deckWith([{ id: 'aaa', html }])), sha: 'x' });
+    });
+
+    const result = await acceptDeckPreview(target, { actor });
+
+    expect(result).toMatchObject({
+      merged: false,
+      conflict: true,
+      audit: { written: 0, missed: 0 },
+    });
+    if (result.merged) throw new Error('unreachable');
+    expect(result.units.map(unit => unit.id)).toEqual(['aaa']);
+    expect(recordForActorMock).not.toHaveBeenCalled();
   });
 });
 

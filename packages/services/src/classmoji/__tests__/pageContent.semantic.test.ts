@@ -31,6 +31,13 @@ vi.mock('../../content/ContentService.ts', () => ({
   },
 }));
 
+// The rows the accept writes, for a non-null actor (a null one writes none).
+const recordForActorMock = vi.fn();
+vi.mock('../audit.service.ts', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recordForActor: (...args: unknown[]) => recordForActorMock(...args),
+}));
+
 const { acceptPreview, resolvePreviewConflicts, PreviewResolutionError, ORDER_CONFLICT_ID } =
   await import('../pageContent.service.ts');
 
@@ -103,6 +110,8 @@ beforeEach(() => {
   ]) {
     mock.mockReset();
   }
+  recordForActorMock.mockReset();
+  recordForActorMock.mockResolvedValue({ written: 1, missed: 0 });
   putMock.mockResolvedValue({ sha: 'merged-sha', commit: 'merge-commit' });
   deleteBranchMock.mockResolvedValue({ deleted: true });
   // Branch guard: the branch's content.json still matches the merged theirs.
@@ -366,6 +375,111 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
     });
     expect('semantic' in result).toBe(false);
     expect(putMock).not.toHaveBeenCalled();
+  });
+});
+
+// ─── the accept's audit row ──────────────────────────────────────────────────
+
+describe('acceptPreview and resolvePreviewConflicts — the audit row', () => {
+  // The stored row's ids (the other tests' page has none).
+  const target = { ...page, id: 'page-1', classroom_id: 'class-1' };
+  const actor = { userId: 'user-1', role: 'OWNER' as const, tool: 'pages:page.preview_accept' };
+  const rowData = () => {
+    expect(recordForActorMock).toHaveBeenCalledTimes(1);
+    const [who, row] = recordForActorMock.mock.calls[0] as [unknown, Record<string, unknown>];
+    expect(who).toBe(actor);
+    expect(row).toMatchObject({
+      classroomId: 'class-1',
+      resourceType: 'PAGES',
+      resourceId: 'page-1',
+      action: 'UPDATE',
+    });
+    return row.data;
+  };
+  const cleanMerge = (merge: { merged: true; sha?: string }) => {
+    mergeBranchMock.mockResolvedValue(merge);
+    getContentMock.mockResolvedValue({ content: wrapper([]), sha: 'merged-blob-sha' });
+    compareBranchesMock.mockResolvedValue({
+      ahead_by: 0,
+      behind_by: 0,
+      base_sha: 'x',
+      head_sha: 'x',
+      merge_base_sha: 'x',
+      commits: [],
+    });
+  };
+
+  it('a merge commit is recorded as merged', async () => {
+    cleanMerge({ merged: true, sha: 'merge-sha' });
+
+    const result = await acceptPreview(target, { actor });
+
+    expect(rowData()).toEqual({ outcome: 'merged', new_sha: 'merged-blob-sha' });
+    expect(result.audit).toEqual({ written: 1, missed: 0 });
+  });
+
+  it('a merge that found main already holding the preview is recorded as no_changes', async () => {
+    cleanMerge({ merged: true });
+
+    await acceptPreview(target, { actor });
+
+    expect(rowData()).toEqual({ outcome: 'no_changes', new_sha: 'merged-blob-sha' });
+  });
+
+  it('an auto-merged accept is recorded with semantic and auto_merged', async () => {
+    primeThreeWay({
+      base: [block('a', 'one'), block('b', 'two')],
+      ours: [block('a', 'one MAIN'), block('b', 'two')],
+      theirs: [block('a', 'one'), block('b', 'two PREVIEW')],
+    });
+
+    await acceptPreview(target, { actor });
+
+    expect(rowData()).toEqual({
+      outcome: 'merged',
+      new_sha: 'merged-sha',
+      semantic: true,
+      auto_merged: 2,
+    });
+  });
+
+  it('a true collision records nothing for a caller with an actor', async () => {
+    primeThreeWay({
+      base: [block('a', 'original')],
+      ours: [block('a', 'main')],
+      theirs: [block('a', 'preview')],
+    });
+
+    const result = await acceptPreview(target, { actor });
+
+    expect(result).toMatchObject({
+      merged: false,
+      conflict: true,
+      audit: { written: 0, missed: 0 },
+    });
+    if (result.merged) throw new Error('unreachable');
+    expect(result.units.map(unit => unit.id)).toEqual(['a']);
+    expect(putMock).not.toHaveBeenCalled();
+    expect(recordForActorMock).not.toHaveBeenCalled();
+  });
+
+  it('a resolve is recorded with its picks and their count', async () => {
+    primeThreeWay({
+      base: [block('a', 'original'), block('b', 'two')],
+      ours: [block('a', 'main'), block('b', 'two')],
+      theirs: [block('a', 'preview'), block('b', 'two PREVIEW')],
+    });
+
+    await resolvePreviewConflicts(target, { resolutions: [{ id: 'a', choose: 'ours' }], actor });
+
+    expect(rowData()).toEqual({
+      outcome: 'merged',
+      semantic: true,
+      resolutions: [{ id: 'a', choose: 'ours' }],
+      resolutions_count: 1,
+      auto_merged: 1,
+      new_sha: 'merged-sha',
+    });
   });
 });
 

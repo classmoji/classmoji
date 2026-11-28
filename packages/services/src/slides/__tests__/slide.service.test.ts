@@ -79,6 +79,13 @@ vi.mock('../../classmoji/contentAssets.service.ts', () => ({
   recordContentAssets: vi.fn(),
 }));
 
+// The rows the slide service writes, for a non-null actor (a null one writes none).
+const recordForActorMock = vi.fn();
+vi.mock('../../classmoji/audit.service.ts', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recordForActor: (...args: unknown[]) => recordForActorMock(...args),
+}));
+
 const {
   createSlide,
   starterDeck,
@@ -115,6 +122,10 @@ function seededIdGen(): () => string {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // As the real one: `actor: null` writes none.
+  recordForActorMock.mockImplementation(async (actor: unknown) =>
+    actor ? { written: 1, missed: 0 } : { written: 0, missed: 0 }
+  );
   // Repo→classrooms lookup for the shared-theme delete's map cleanup.
   classroomFindManyMock.mockResolvedValue([]);
   classroomFindUniqueMock.mockResolvedValue(classroom);
@@ -550,6 +561,60 @@ describe('deleteSlide', () => {
     expect(deleteFolderMock).toHaveBeenCalledWith(
       expect.objectContaining({ path: '.slidesthemes/foo' })
     );
+  });
+
+  it('records the deleted deck with its title, its shared theme and whether that theme went', async () => {
+    gitOrgFindFirstMock.mockResolvedValue(gitOrganization);
+    // Every deck in the census reads the same shared theme.
+    getContentMock.mockImplementation(({ path }: { path: string }) =>
+      Promise.resolve(
+        path.endsWith('/deck.json')
+          ? { content: JSON.stringify({ theme: 'shared:foo' }), sha: '1' }
+          : null
+      )
+    );
+    const actor = { userId: 'user-1', role: 'OWNER' as const, tool: 'slides:slide.delete' };
+    const rowFor = async (deleteTheme: boolean, users: number) => {
+      recordForActorMock.mockClear();
+      slideFindManyMock.mockResolvedValue(
+        Array.from({ length: users }, (_, i) => ({
+          id: i === 0 ? 'slide-1' : `slide-${i + 1}`,
+          title: 'A deck',
+          content_path: i === 0 ? 'slides/doomed' : `slides/other-${i}`,
+          classroom: { git_organization: { login: 'test-org' } },
+        }))
+      );
+      const result = await deleteSlide({ slideId: 'slide-1', deleteTheme, actor });
+      expect(result.audit).toEqual({ written: 1, missed: 0 });
+      expect(recordForActorMock).toHaveBeenCalledTimes(1);
+      const [who, row] = recordForActorMock.mock.calls[0] as [unknown, Record<string, unknown>];
+      expect(who).toBe(actor);
+      expect(row).toMatchObject({
+        classroomId: 'class-1',
+        resourceType: 'SLIDES',
+        resourceId: 'slide-1',
+        action: 'DELETE',
+      });
+      return row.data;
+    };
+
+    // The theme went with the deck: no other deck used it.
+    expect(await rowFor(true, 1)).toEqual({
+      title: 'Doomed Deck',
+      shared_theme: 'foo',
+      theme_deleted: true,
+    });
+    // Kept: another deck still uses it.
+    expect(await rowFor(true, 2)).toEqual({ title: 'Doomed Deck', shared_theme: 'foo' });
+    // Kept: not asked for.
+    expect(await rowFor(false, 1)).toEqual({ title: 'Doomed Deck', shared_theme: 'foo' });
+  });
+
+  it('records a deck without a shared theme by its title only', async () => {
+    const actor = { userId: 'user-1', role: 'OWNER' as const, tool: 'slide_delete' };
+    await deleteSlide({ slideId: 'slide-1', actor });
+    const [, row] = recordForActorMock.mock.calls[0] as [unknown, Record<string, unknown>];
+    expect(row.data).toEqual({ title: 'Doomed Deck' });
   });
 
   it('continues with the DB deletion when the GitHub delete fails', async () => {
