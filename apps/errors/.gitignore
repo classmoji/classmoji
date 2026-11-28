@@ -1,0 +1,7 @@
+.wrangler/
+dist/
+worker-configuration.d.ts
+
+# Local secrets for `wrangler dev`.
+.dev.vars
+.dev.vars.*

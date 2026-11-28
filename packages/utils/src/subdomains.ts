@@ -117,7 +117,7 @@ export function isPlatformDomain(domain: string | null | undefined): boolean {
  * whichever kind gets claimed — a request that should have reached the platform
  * reaches a course site instead:
  *   - live or planned Classmoji hosts (app, www, slides, pages, mcp, api, docs,
- *     demo, staging, dev, site, sites, test, hooks, collab)
+ *     demo, staging, dev, site, sites, test, hooks, collab, errors)
  *   - infrastructure conventions attackers and mail providers assume exist
  *     (mail, admin, auth, login, assets, cdn, static, status)
  *   - the brand and its support surfaces (classmoji, help, support, blog, about)
@@ -158,6 +158,9 @@ export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set([
   'hooks',
   // The live-collaboration socket server (apps/collab).
   'collab',
+  // The browsers' Sentry relay (apps/errors): errors.classmoji.io and
+  // errors.staging.classmoji.io, inside both site base domains.
+  'errors',
 ]);
 
 /**

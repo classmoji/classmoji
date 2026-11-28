@@ -130,6 +130,9 @@
     "apps/content/dist/**",
     "apps/content/.wrangler/**",
     "apps/content/worker-configuration.d.ts",
+    "apps/errors/dist/**",
+    "apps/errors/.wrangler/**",
+    "apps/errors/worker-configuration.d.ts",
     // Packages.
     "packages/auth/test-token-refresh.mjs",
     "packages/database/migrations/**",
@@ -531,8 +534,8 @@
     },
     {
       // Server logs are the observability story for these services
-      // (Workers logs for apps/content).
-      "files": ["apps/{collab,content,hook-station,mcp}/**", "packages/database/**"],
+      // (Workers logs for apps/content and apps/errors).
+      "files": ["apps/{collab,content,errors,hook-station,mcp}/**", "packages/database/**"],
       "rules": {
         "no-console": "off"
       }
