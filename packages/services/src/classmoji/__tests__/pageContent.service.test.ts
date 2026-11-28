@@ -813,7 +813,7 @@ describe('pageContent.uploadPageAsset', () => {
   it('uploads a Buffer into the page assets folder', async () => {
     const buffer = Buffer.from('image-bytes');
 
-    await uploadPageAsset(page, buffer, 'a.png');
+    await uploadPageAsset(page, buffer, 'a.png', { actor: null });
 
     const arg = callArg(uploadMock);
     expect(arg.repo).toBe('content-test-org-cs101');
@@ -826,7 +826,7 @@ describe('pageContent.uploadPageAsset', () => {
 
   it('asks the storage router first, with the classroom and the file received', async () => {
     const buffer = Buffer.from('image-bytes');
-    await uploadPageAsset(page, buffer, 'a.png');
+    await uploadPageAsset(page, buffer, 'a.png', { actor: null });
     expect(assertRepoTargetMock).toHaveBeenCalledWith(page.classroom, {
       name: 'a.png',
       size: buffer.length,
@@ -837,7 +837,9 @@ describe('pageContent.uploadPageAsset', () => {
     const { MediaRoutingError } = await import('../../media/MediaRoutingError.ts');
     assertRepoTargetMock.mockRejectedValueOnce(new MediaRoutingError('USE_MEDIA'));
 
-    await expect(uploadPageAsset(page, Buffer.from('x'), 'intro.mp4')).rejects.toMatchObject({
+    await expect(
+      uploadPageAsset(page, Buffer.from('x'), 'intro.mp4', { actor: null })
+    ).rejects.toMatchObject({
       code: 'USE_MEDIA',
     });
     expect(resolveContentBranchMock).not.toHaveBeenCalled();
@@ -848,7 +850,7 @@ describe('pageContent.uploadPageAsset', () => {
   it("uploads under the classroom's file-type policy", async () => {
     uploadFileTypesMock.mockReturnValueOnce('any');
 
-    await uploadPageAsset(page, Buffer.from('x'), 'notebook.ipynb');
+    await uploadPageAsset(page, Buffer.from('x'), 'notebook.ipynb', { actor: null });
 
     expect(uploadFileTypesMock).toHaveBeenCalledWith(page.classroom);
     expect(callArg(uploadMock).fileTypes).toBe('any');
@@ -860,7 +862,7 @@ describe('pageContent.uploadPageAsset', () => {
     // and the asset map would then hold a blob the served branch never had.
     resolveContentBranchMock.mockResolvedValue('master');
 
-    await uploadPageAsset(page, Buffer.from('x'), 'a.png');
+    await uploadPageAsset(page, Buffer.from('x'), 'a.png', { actor: null });
 
     expect(resolveContentBranchMock).toHaveBeenCalledWith(
       gitOrganization,
@@ -882,7 +884,7 @@ describe('pageContent.uploadPageAsset', () => {
       },
     };
 
-    const result = await uploadPageAsset(classroomPage, Buffer.from('x'), 'a.png');
+    const result = await uploadPageAsset(classroomPage, Buffer.from('x'), 'a.png', { actor: null });
 
     // The path is what keeps following the file across re-uploads and bumps.
     expect(result.url).toBe('pages/syllabus/assets/a.png');
@@ -897,13 +899,14 @@ describe('pageContent.uploadPageAsset', () => {
     // THE regression this guards: unconfigured, no surface — editor, viewer or
     // class site — knows how to turn a bare path into a fetchable URL, so
     // storing one would make every upload a 404 the moment it is saved.
-    const result = await uploadPageAsset(page, Buffer.from('x'), 'a.png');
+    const result = await uploadPageAsset(page, Buffer.from('x'), 'a.png', { actor: null });
 
     expect(result).toEqual({
       url: RAW_URL,
       path: 'pages/syllabus/assets/a.png',
       sha: 'c'.repeat(40),
       displayUrl: null,
+      audit: { written: 0, missed: 0 },
     });
   });
 
@@ -917,7 +920,7 @@ describe('pageContent.uploadPageAsset', () => {
     };
     const buffer = Buffer.from('image-bytes');
 
-    await uploadPageAsset(classroomPage, buffer, 'a.png');
+    await uploadPageAsset(classroomPage, buffer, 'a.png', { actor: null });
 
     expect(recordContentAssetMock).toHaveBeenCalledWith('3f2504e0-4f89-41d3-9a0c-0305e82c3301', {
       path: 'pages/syllabus/assets/a.png',
@@ -927,7 +930,7 @@ describe('pageContent.uploadPageAsset', () => {
   });
 
   it('skips the map write when there is no classroom id to key it on', async () => {
-    await uploadPageAsset(page, Buffer.from('x'), 'a.png');
+    await uploadPageAsset(page, Buffer.from('x'), 'a.png', { actor: null });
 
     expect(recordContentAssetMock).not.toHaveBeenCalled();
   });
@@ -941,7 +944,8 @@ describe('pageContent.uploadPageAsset', () => {
     const result = await uploadPageAsset(
       { ...page, classroom: { ...page.classroom, content_delivery_enabled: true } },
       Buffer.from('x'),
-      'a.png'
+      'a.png',
+      { actor: null }
     );
 
     expect(result.url).toBe(RAW_URL);
@@ -964,7 +968,7 @@ describe('pageContent.uploadPageAsset', () => {
       },
     };
 
-    const result = await uploadPageAsset(classroomPage, Buffer.from('x'), 'a.png');
+    const result = await uploadPageAsset(classroomPage, Buffer.from('x'), 'a.png', { actor: null });
 
     expect(result.url).toBe(RAW_URL);
     expect(result.displayUrl).toBeNull();
@@ -2142,7 +2146,7 @@ describe('pageContent.acceptPreview', () => {
     putMock.mockResolvedValue({ sha: 'repaired-blob-sha', commit: 'repair-commit' });
     branchFullyMerged();
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     // The row is gone; the profile it held survives at the top level.
     const committed = writtenWrapper().blocks;
@@ -2152,7 +2156,11 @@ describe('pageContent.acceptPreview', () => {
     // CAS'd on the blob the merge produced, and the caller is handed the sha of
     // the REPAIR — the merge's own blob sha is already stale.
     expect(callArg(putMock)).toMatchObject({ expectedSha: 'merged-blob-sha' });
-    expect(result).toEqual({ merged: true, sha: 'repaired-blob-sha' });
+    expect(result).toEqual({
+      merged: true,
+      sha: 'repaired-blob-sha',
+      audit: { written: 0, missed: 0 },
+    });
   });
 
   it('clean merge: records the repaired file once, not twice', async () => {
@@ -2176,7 +2184,7 @@ describe('pageContent.acceptPreview', () => {
     putMock.mockResolvedValue({ sha: 'repaired-blob-sha', commit: 'repair-commit' });
     branchFullyMerged();
 
-    await acceptPreview(keyedPage);
+    await acceptPreview(keyedPage, { actor: null });
 
     expect(recordContentAssetMock).toHaveBeenCalledTimes(1);
     expect(recordContentAssetMock).toHaveBeenCalledWith(
@@ -2201,7 +2209,7 @@ describe('pageContent.acceptPreview', () => {
     getContentMock.mockResolvedValue({ content: '{"blocks":[]}', sha: 'merged-blob-sha' });
     branchFullyMerged();
 
-    await acceptPreview(keyedPage);
+    await acceptPreview(keyedPage, { actor: null });
 
     expect(putMock).not.toHaveBeenCalled();
     expect(recordContentAssetMock).toHaveBeenCalledExactlyOnceWith(
@@ -2216,10 +2224,14 @@ describe('pageContent.acceptPreview', () => {
     getContentMock.mockResolvedValue({ content: '{"blocks":[]}', sha: 'merged-blob-sha' });
     branchFullyMerged();
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     expect(putMock).not.toHaveBeenCalled();
-    expect(result).toEqual({ merged: true, sha: 'merged-blob-sha' });
+    expect(result).toEqual({
+      merged: true,
+      sha: 'merged-blob-sha',
+      audit: { written: 0, missed: 0 },
+    });
   });
 
   it('clean merge: a failed repair commit leaves the merge standing', async () => {
@@ -2231,9 +2243,13 @@ describe('pageContent.acceptPreview', () => {
     putMock.mockRejectedValue(Object.assign(new Error('conflict'), { status: 409 }));
     branchFullyMerged();
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
-    expect(result).toEqual({ merged: true, sha: 'merged-blob-sha' });
+    expect(result).toEqual({
+      merged: true,
+      sha: 'merged-blob-sha',
+      audit: { written: 0, missed: 0 },
+    });
     expect(deleteBranchMock).toHaveBeenCalled();
   });
 
@@ -2243,11 +2259,15 @@ describe('pageContent.acceptPreview', () => {
     getContentMock.mockResolvedValue({ content: '{"blocks":[]}', sha: 'merged-blob-sha' });
     branchFullyMerged();
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     // D2: the reported sha is content.json's blob sha on main (the caller's
     // next expected_sha), read AT THE MERGE COMMIT — a deterministic ref.
-    expect(result).toEqual({ merged: true, sha: 'merged-blob-sha' });
+    expect(result).toEqual({
+      merged: true,
+      sha: 'merged-blob-sha',
+      audit: { written: 0, missed: 0 },
+    });
     expect(callArg(getContentMock)).toMatchObject({
       path: 'pages/syllabus/content.json',
       ref: 'merge-sha',
@@ -2266,7 +2286,11 @@ describe('pageContent.acceptPreview', () => {
     getContentMock.mockResolvedValue(null); // no content.json on main
     branchFullyMerged();
 
-    expect(await acceptPreview(page)).toEqual({ merged: true, sha: null });
+    expect(await acceptPreview(page, { actor: null })).toEqual({
+      merged: true,
+      sha: null,
+      audit: { written: 0, missed: 0 },
+    });
     // No merge commit to pin on → fresh (skipCache) main read.
     expect(callArg(getContentMock)).toMatchObject({ skipCache: true });
     expect(callArg(getContentMock).ref).toBeUndefined();
@@ -2285,7 +2309,7 @@ describe('pageContent.acceptPreview', () => {
       commits: [{ sha: 'n1', date: '2026-08-03T10:00:00Z' }],
     });
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     expect(result).toMatchObject({
       merged: true,
@@ -2301,7 +2325,7 @@ describe('pageContent.acceptPreview', () => {
     getContentMock.mockResolvedValue({ content: '{"blocks":[]}', sha: 'merged-blob-sha' });
     compareBranchesMock.mockRejectedValue(new Error('GitHub down'));
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     expect(result).toMatchObject({ merged: true, preview_kept: true });
     expect(deleteBranchMock).not.toHaveBeenCalled();
@@ -2336,7 +2360,7 @@ describe('pageContent.acceptPreview', () => {
       return { content: JSON.stringify({ blocks: [oursBlock] }), sha: 'ours-sha' };
     });
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     expect(result).toEqual({
       merged: false,
@@ -2354,6 +2378,7 @@ describe('pageContent.acceptPreview', () => {
       auto_merged: 0,
       ours_sha: 'ours-sha',
       theirs_sha: 'theirs-sha',
+      audit: { written: 0, missed: 0 },
     });
     expect(deleteBranchMock).not.toHaveBeenCalled();
 
@@ -2372,7 +2397,11 @@ describe('pageContent.discardPreview', () => {
   it('deletes the branch and reports it existed', async () => {
     deleteBranchMock.mockResolvedValue({ deleted: true });
 
-    expect(await discardPreview(page)).toEqual({ discarded: true, existed: true });
+    expect(await discardPreview(page, { actor: null })).toEqual({
+      discarded: true,
+      existed: true,
+      audit: { written: 0, missed: 0 },
+    });
     expect(callArg(deleteBranchMock)).toMatchObject({
       repo: 'content-test-org-cs101',
       branch: PREVIEW_BRANCH,
@@ -2384,14 +2413,18 @@ describe('pageContent.discardPreview', () => {
       deleteBranchMock.mockRejectedValueOnce(
         Object.assign(new Error('Reference does not exist'), { status })
       );
-      expect(await discardPreview(page)).toEqual({ discarded: true, existed: false });
+      expect(await discardPreview(page, { actor: null })).toEqual({
+        discarded: true,
+        existed: false,
+        audit: { written: 0, missed: 0 },
+      });
     }
   });
 
   it('rethrows other failures', async () => {
     deleteBranchMock.mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }));
 
-    await expect(discardPreview(page)).rejects.toThrow('boom');
+    await expect(discardPreview(page, { actor: null })).rejects.toThrow('boom');
   });
 });
 

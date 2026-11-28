@@ -20,6 +20,14 @@
 
 import getPrisma from '@classmoji/database';
 import { ContentService } from '../content/ContentService.ts';
+import {
+  NO_SERVICE_AUDIT,
+  logAuditMiss,
+  recordForActor,
+  type ActorAuditRow,
+  type AuditActor,
+  type ServiceAudit,
+} from '../classmoji/audit.service.ts';
 import { recordContentAssets } from '../classmoji/contentAssets.service.ts';
 import { warmContentText } from '../classmoji/contentDelivery.service.ts';
 import { enqueueDeckThumbnail } from '../classmoji/deckThumbnail.service.ts';
@@ -269,11 +277,69 @@ function parseBaseDeckStrict(content: string | null | undefined): DeckJson | nul
 export async function acceptDeckPreview(
   slide: SlideContentTarget,
   {
-    resolveThemeUrls,
+    actor,
+    ...options
   }: {
     /** Resolver for shared:/custom: theme URLs, called with the MERGED deck. */
     resolveThemeUrls?: (deck: DeckJson) => Promise<DeckThemeUrls | undefined>;
-  } = {}
+    /**
+     * Who a merge is recorded for (SLIDES / UPDATE: `outcome: 'merged'`,
+     * `new_sha`, `html_regenerated`, and `semantic` with `auto_merged`,
+     * `preview_kept` with `reason` when they apply), after it is committed; a
+     * conflict merged nothing and writes none, nor does `null`.
+     */
+    actor: AuditActor | null;
+  }
+): Promise<AcceptDeckPreviewResult & { audit: ServiceAudit }> {
+  const result = await mergeDeckPreviewIntoMain(slide, options);
+  const audit = result.merged
+    ? await recordDeckAudit(actor, slide, {
+        action: 'UPDATE',
+        data: {
+          outcome: 'merged',
+          new_sha: result.sha,
+          html_regenerated: result.html_regenerated,
+          ...(result.semantic ? { semantic: true, auto_merged: result.auto_merged } : {}),
+          ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
+        },
+      })
+    : NO_SERVICE_AUDIT;
+  return { ...result, audit };
+}
+
+/**
+ * The audit row of a change this module made to `slide`'s deck, for `actor`
+ * (SLIDES, the deck's id), through `recordForActor`: after the change, never
+ * thrown. A target without its ids (every caller passes the stored row, so
+ * this is a caller's bug) is logged as an `audit_miss` and counted as missed.
+ */
+async function recordDeckAudit(
+  actor: AuditActor | null,
+  slide: SlideContentTarget,
+  row: Pick<ActorAuditRow, 'action' | 'data'>
+): Promise<ServiceAudit> {
+  if (!actor) return NO_SERVICE_AUDIT;
+  const slideId = slide.id;
+  const classroomId = (slide as { classroom_id?: unknown }).classroom_id ?? slide.classroom?.id;
+  if (typeof slideId !== 'string' || typeof classroomId !== 'string') {
+    logAuditMiss('deck target without its ids', { tool: actor.tool, action: row.action });
+    return { written: 0, missed: 1 };
+  }
+  return recordForActor(actor, {
+    classroomId,
+    resourceType: 'SLIDES',
+    resourceId: slideId,
+    ...row,
+  });
+}
+
+async function mergeDeckPreviewIntoMain(
+  slide: SlideContentTarget,
+  {
+    resolveThemeUrls,
+  }: {
+    resolveThemeUrls?: (deck: DeckJson) => Promise<DeckThemeUrls | undefined>;
+  }
 ): Promise<AcceptDeckPreviewResult> {
   assertDeckSlide(slide, 'Accepting a deck preview');
   const { gitOrganization, repo } = resolveSlideRepoContext(slide);
@@ -831,6 +897,42 @@ async function acceptDeckSemanticFallback(
 export async function resolveDeckPreviewConflicts(
   slide: SlideContentTarget,
   {
+    actor,
+    ...options
+  }: {
+    resolutions: MergeResolution[];
+    resolveThemeUrls?: ThemeUrlResolver;
+    expectedOursSha?: string;
+    expectedTheirsSha?: string;
+    /**
+     * Who the resolved merge is recorded for (SLIDES / UPDATE: `outcome:
+     * 'merged'`, `semantic`, the `resolutions` applied, `auto_merged`,
+     * `new_sha`, `html_regenerated`, and `preview_kept` with `reason` when it
+     * applies), after it is committed; `null` writes none. A refusal writes
+     * none.
+     */
+    actor: AuditActor | null;
+  }
+): Promise<ResolveDeckPreviewResult & { audit: ServiceAudit }> {
+  const result = await resolveDeckPreviewMerge(slide, options);
+  const audit = await recordDeckAudit(actor, slide, {
+    action: 'UPDATE',
+    data: {
+      outcome: 'merged',
+      semantic: true,
+      resolutions: options.resolutions.map(({ id, choose }) => ({ id, choose })),
+      auto_merged: result.auto_merged,
+      new_sha: result.sha,
+      html_regenerated: result.html_regenerated,
+      ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
+    },
+  });
+  return { ...result, audit };
+}
+
+async function resolveDeckPreviewMerge(
+  slide: SlideContentTarget,
+  {
     resolutions,
     resolveThemeUrls,
     expectedOursSha,
@@ -957,24 +1059,34 @@ export async function resolveDeckPreviewConflicts(
  * Discard the deck's preview branch (delete it; main is untouched).
  * 404-tolerant: an already-gone branch reports `existed: false` instead of
  * throwing (GitHub answers 422 "Reference does not exist" — some proxies 404).
+ *
+ * A branch that was deleted writes one audit row for `actor` (SLIDES /
+ * DELETE, `existed: true`); one already gone deleted nothing and writes none.
+ * The accepts that delete the branch once it is merged pass `actor: null`:
+ * their own row records the accept.
  */
 export async function discardDeckPreview(
-  slide: SlideContentTarget
-): Promise<{ discarded: true; existed: boolean }> {
+  slide: SlideContentTarget,
+  { actor }: { actor: AuditActor | null }
+): Promise<{ discarded: true; existed: boolean; audit: ServiceAudit }> {
   assertDeckSlide(slide, 'Discarding a deck preview');
   const { gitOrganization, repo } = resolveSlideRepoContext(slide);
   const branch = previewBranchName(slide.content_path);
 
   try {
     await ContentService.deleteBranch({ gitOrganization, repo, branch });
-    return { discarded: true, existed: true };
   } catch (error: unknown) {
     const status = (error as { status?: number }).status;
     if (status === 404 || status === 422) {
-      return { discarded: true, existed: false };
+      return { discarded: true, existed: false, audit: NO_SERVICE_AUDIT };
     }
     throw error;
   }
+  const audit = await recordDeckAudit(actor, slide, {
+    action: 'DELETE',
+    data: { existed: true },
+  });
+  return { discarded: true, existed: true, audit };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

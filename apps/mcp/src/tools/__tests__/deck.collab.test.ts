@@ -213,7 +213,7 @@ beforeEach(() => {
   mocks.saveDeck.mockResolvedValue({ sha: 'new-sha', commit: 'commit-sha', html: '<html>' });
   mocks.ensureDeckPreviewBranch.mockResolvedValue({ branch: PREVIEW_BRANCH, created: true });
   mocks.resolveSharedThemeUrls.mockResolvedValue(undefined);
-  mocks.discardDeckPreview.mockResolvedValue({ existed: true });
+  mocks.discardDeckPreview.mockResolvedValue({ existed: true, audit: { written: 1, missed: 0 } });
   mocks.userFindById.mockResolvedValue({ id: 'teacher-1', name: 'Grace Hopper' });
   mocks.auditCreate.mockResolvedValue(undefined);
   let fileCount = 0;

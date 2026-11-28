@@ -165,7 +165,7 @@ describe('acceptDeckPreview — semantic auto-merge on git conflict', () => {
       ]),
     });
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     expect(result).toEqual({
       merged: true,
@@ -173,6 +173,7 @@ describe('acceptDeckPreview — semantic auto-merge on git conflict', () => {
       html_regenerated: true,
       auto_merged: 2,
       sha: 'merged-deck-sha',
+      audit: { written: 0, missed: 0 },
     });
 
     // ONE atomic batch on main carrying BOTH the merged source and artifact.
@@ -213,7 +214,7 @@ describe('acceptDeckPreview — semantic auto-merge on git conflict', () => {
       ]),
     });
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     expect(result).toMatchObject({
       merged: false,
@@ -250,7 +251,7 @@ describe('acceptDeckPreview — semantic auto-merge on git conflict', () => {
       theirs: deckWith([a, c, b]),
     });
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     if (result.merged) throw new Error('unreachable');
     expect(result.units).toEqual([]);
@@ -280,7 +281,7 @@ describe('acceptDeckPreview — semantic auto-merge on git conflict', () => {
       theirs: deckWith([a, c, b]),
     });
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     if (result.merged) throw new Error('unreachable');
     // Over-cap slide keeps index + title but omits html; small slides keep it.
@@ -298,7 +299,7 @@ describe('acceptDeckPreview — semantic auto-merge on git conflict', () => {
       theirs: deckWith([{ id: 'aaa', html: '<p>preview</p>' }]),
     });
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     if (result.merged) throw new Error('unreachable');
     expect(result.units).toHaveLength(1);
@@ -357,7 +358,7 @@ describe('acceptDeckPreview — semantic auto-merge on git conflict', () => {
       }
     );
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     expect(uploadBatchMock).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({ merged: true, semantic: true, sha: 'merged-deck-sha-2' });
@@ -376,7 +377,7 @@ describe('acceptDeckPreview — semantic auto-merge on git conflict', () => {
       return { sha: 'ours-sha', size: 1 };
     });
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     expect(result).toMatchObject({
       merged: true,
@@ -412,6 +413,7 @@ describe('resolveDeckPreviewConflicts', () => {
 
     const result = await resolveDeckPreviewConflicts(slide, {
       resolutions: [{ id: 'aaa', choose: 'ours' }],
+      actor: null,
     });
 
     expect(result).toEqual({
@@ -421,6 +423,7 @@ describe('resolveDeckPreviewConflicts', () => {
       auto_merged: 1,
       resolved: [{ id: 'aaa', choose: 'ours' }],
       sha: 'merged-deck-sha',
+      audit: { written: 0, missed: 0 },
     });
 
     const { args, deck, html } = batchCall();
@@ -438,7 +441,10 @@ describe('resolveDeckPreviewConflicts', () => {
   it("'theirs' keeps the preview's version", async () => {
     conflicted();
 
-    await resolveDeckPreviewConflicts(slide, { resolutions: [{ id: 'aaa', choose: 'theirs' }] });
+    await resolveDeckPreviewConflicts(slide, {
+      resolutions: [{ id: 'aaa', choose: 'theirs' }],
+      actor: null,
+    });
 
     expect(batchCall().deck?.slides[0]).toEqual({ id: 'aaa', html: '<p>preview</p>' });
   });
@@ -462,6 +468,7 @@ describe('resolveDeckPreviewConflicts', () => {
 
     const failure = await resolveDeckPreviewConflicts(slide, {
       resolutions: [{ id: 'aaa', choose: 'ours' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toBeInstanceOf(PreviewResolutionError);
@@ -478,6 +485,7 @@ describe('resolveDeckPreviewConflicts', () => {
         { id: 'aaa', choose: 'ours' },
         { id: 'ghost', choose: 'theirs' },
       ],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({
@@ -497,6 +505,7 @@ describe('resolveDeckPreviewConflicts', () => {
 
     const failure = await resolveDeckPreviewConflicts(slide, {
       resolutions: [{ id: 'aaa', choose: 'ours' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({ name: 'PreviewResolutionError', code: 'NOTHING_TO_RESOLVE' });
@@ -508,6 +517,7 @@ describe('resolveDeckPreviewConflicts', () => {
 
     const failure = await resolveDeckPreviewConflicts(slide, {
       resolutions: [{ id: 'aaa', choose: 'ours' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({ name: 'PreviewResolutionError', code: 'NO_PREVIEW' });
@@ -518,6 +528,7 @@ describe('resolveDeckPreviewConflicts', () => {
 
     const failure = await resolveDeckPreviewConflicts(slide, {
       resolutions: [{ id: 'aaa', choose: 'sideways' } as unknown as { id: string; choose: 'ours' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({
@@ -536,6 +547,7 @@ describe('resolveDeckPreviewConflicts', () => {
     const failure = await resolveDeckPreviewConflicts(slide, {
       resolutions: [{ id: 'aaa', choose: 'ours' }],
       expectedOursSha: 'sha-from-an-older-report',
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({
@@ -553,6 +565,7 @@ describe('resolveDeckPreviewConflicts', () => {
     const failure = await resolveDeckPreviewConflicts(slide, {
       resolutions: [{ id: 'aaa', choose: 'ours' }],
       expectedTheirsSha: 'sha-from-an-older-report',
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({ name: 'PreviewResolutionError', code: 'CONTENT_CONFLICT' });
@@ -566,6 +579,7 @@ describe('resolveDeckPreviewConflicts', () => {
       resolutions: [{ id: 'aaa', choose: 'ours' }],
       expectedOursSha: 'ours-sha',
       expectedTheirsSha: 'theirs-sha',
+      actor: null,
     });
 
     expect(result).toMatchObject({ merged: true, semantic: true });
@@ -593,6 +607,7 @@ describe('resolveDeckPreviewConflicts', () => {
 
     const failure = await resolveDeckPreviewConflicts(slide, {
       resolutions: [{ id: 'aaa', choose: 'ours' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({
@@ -629,7 +644,7 @@ describe('acceptDeckPreview — main deck.json deleted', () => {
       return null; // main's file is gone
     });
 
-    const failure = await acceptDeckPreview(slide).catch((e: unknown) => e);
+    const failure = await acceptDeckPreview(slide, { actor: null }).catch((e: unknown) => e);
 
     expect(failure).toBeInstanceOf(PreviewResolutionError);
     expect(failure).toMatchObject({
@@ -675,7 +690,7 @@ describe('accept/resolve — merge base unavailable', () => {
       deckWith([{ id: 'aaa', html: '<h1>Keep</h1>' }])
     );
 
-    const failure = await acceptDeckPreview(slide).catch((e: unknown) => e);
+    const failure = await acceptDeckPreview(slide, { actor: null }).catch((e: unknown) => e);
 
     expect(failure).toBeInstanceOf(PreviewResolutionError);
     expect(failure).toMatchObject({ code: 'MERGE_BASE_MISSING' });
@@ -693,7 +708,7 @@ describe('accept/resolve — merge base unavailable', () => {
       deckWith([{ id: 'aaa', html: '<h1>Keep</h1>' }])
     );
 
-    const failure = await acceptDeckPreview(slide).catch((e: unknown) => e);
+    const failure = await acceptDeckPreview(slide, { actor: null }).catch((e: unknown) => e);
 
     expect(failure).toBeInstanceOf(PreviewResolutionError);
     expect(failure).toMatchObject({ code: 'MERGE_BASE_MISSING' });
@@ -710,6 +725,7 @@ describe('accept/resolve — merge base unavailable', () => {
 
     const failure = await resolveDeckPreviewConflicts(slide, {
       resolutions: [{ id: 'aaa', choose: 'ours' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toBeInstanceOf(PreviewResolutionError);
@@ -733,7 +749,7 @@ describe('accept/resolve — merge base unavailable', () => {
       deckWith([{ id: 'aaa', html: '<h1>Keep</h1>' }])
     );
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
     expect(result).toMatchObject({ merged: true, semantic: true });
     expect(batchCall().deck?.slides.map(s => s.id)).toEqual(['aaa']); // bbb stays deleted
   });

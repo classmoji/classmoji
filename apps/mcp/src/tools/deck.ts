@@ -102,7 +102,9 @@ import {
   assertSlideEditable,
   loadSlideInClassroom,
   mapSemanticMergeError,
+  noteServiceAudit,
   ok,
+  serviceActor,
   TEACHING_TEAM,
   writeAudit,
   type SlideWithRepoRecord,
@@ -1022,7 +1024,8 @@ async function applyDeckEdits(args: DeckApplyArgs, ctx: ToolContext): Promise<To
                 'failed save.'
             );
           } else {
-            await discardDeckPreview(slide);
+            // The branch this failed apply made: nothing the caller asked for.
+            await discardDeckPreview(slide, { actor: null });
           }
         } catch (cleanupError: unknown) {
           console.warn(
@@ -1188,7 +1191,8 @@ async function acceptDeckPreviewLive(
         'The preview is merged into the live deck, but new edits landed on it during the ' +
         'accept, so it was kept with them — review it and accept again, or discard it.';
     } else if (nowAt) {
-      await discardDeckPreview(slide);
+      // The accept's own row (below) records it.
+      await discardDeckPreview(slide, { actor: null });
     }
   } catch (error) {
     console.warn('[deck_preview_accept] Merged live but could not delete the preview:', error);
@@ -1305,32 +1309,20 @@ export const deckPreviewAcceptTool: ToolDefinition<DeckPreviewAcceptArgs> = {
     if (args.resolutions?.length) {
       let result;
       try {
+        // The service records the resolved merge for this caller.
         result = await resolveDeckPreviewConflicts(slide, {
           resolutions: args.resolutions,
           resolveThemeUrls: deck => resolveSharedThemeUrls(slide, deck),
           ...(args.expected_ours_sha ? { expectedOursSha: args.expected_ours_sha } : {}),
           ...(args.expected_theirs_sha ? { expectedTheirsSha: args.expected_theirs_sha } : {}),
+          actor: serviceActor(ctx, 'deck_preview_accept'),
         });
       } catch (error: unknown) {
         throw mapSemanticMergeError(error, 'deck_preview_accept');
       }
+      noteServiceAudit(ctx, result.audit);
       await notifyPreviewChanged(slide.classroom, 'deck', slide.id);
 
-      await writeAudit(ctx, {
-        resource_type: 'SLIDES',
-        resource_id: slide.id,
-        action: 'UPDATE',
-        data: {
-          tool: 'deck_preview_accept',
-          outcome: 'merged',
-          semantic: true,
-          resolutions: args.resolutions.map(({ id, choose }) => ({ id, choose })),
-          auto_merged: result.auto_merged,
-          new_sha: result.sha,
-          html_regenerated: result.html_regenerated,
-          ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
-        },
-      });
       return ok({
         success: true,
         merged: true,
@@ -1345,29 +1337,20 @@ export const deckPreviewAcceptTool: ToolDefinition<DeckPreviewAcceptArgs> = {
 
     let result;
     try {
+      // The service records a merge for this caller; a conflict merged
+      // nothing and writes no row.
       result = await acceptDeckPreview(slide, {
         resolveThemeUrls: deck => resolveSharedThemeUrls(slide, deck),
+        actor: serviceActor(ctx, 'deck_preview_accept'),
       });
     } catch (error: unknown) {
       throw mapSemanticMergeError(error, 'deck_preview_accept');
     }
+    noteServiceAudit(ctx, result.audit);
 
     if (result.merged) {
       await notifyPreviewChanged(slide.classroom, 'deck', slide.id);
 
-      await writeAudit(ctx, {
-        resource_type: 'SLIDES',
-        resource_id: slide.id,
-        action: 'UPDATE',
-        data: {
-          tool: 'deck_preview_accept',
-          outcome: 'merged',
-          new_sha: result.sha,
-          html_regenerated: result.html_regenerated,
-          ...(result.semantic ? { semantic: true, auto_merged: result.auto_merged } : {}),
-          ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
-        },
-      });
       return ok({
         success: true,
         merged: true,
@@ -1426,21 +1409,13 @@ export const deckPreviewDiscardTool: ToolDefinition<DeckPreviewArgs> = {
     const slide = await loadSlideInClassroom(args.slide_id, ctx);
     await assertSlideEditable(slide, ctx);
 
-    const result = await discardDeckPreview(slide);
+    // The service records the deleted branch for this caller; a preview that
+    // was already gone deleted nothing and writes no DELETE row.
+    const result = await discardDeckPreview(slide, {
+      actor: serviceActor(ctx, 'deck_preview_discard'),
+    });
+    noteServiceAudit(ctx, result.audit);
     await notifyPreviewChanged(slide.classroom, 'deck', slide.id);
-
-    // A preview that was already gone deleted nothing: no DELETE row.
-    if (result.existed) {
-      await writeAudit(ctx, {
-        resource_type: 'SLIDES',
-        resource_id: slide.id,
-        action: 'DELETE',
-        data: {
-          tool: 'deck_preview_discard',
-          existed: result.existed,
-        },
-      });
-    }
 
     return ok({
       success: true,

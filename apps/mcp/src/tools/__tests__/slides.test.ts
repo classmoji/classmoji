@@ -78,6 +78,16 @@ function makeCtx(role: 'OWNER' | 'TEACHER' | 'ASSISTANT' | 'STUDENT', userId = '
 }
 
 const TEACHER_CTX = makeCtx('TEACHER', 'teacher-1');
+
+/** The actor the tools hand the slide service, which writes the row itself. */
+const MCP_ACTOR = (tool: string) => ({
+  userId: 'teacher-1',
+  role: 'TEACHER',
+  tool,
+  impersonatedBy: null,
+  clientId: 'c',
+  via: 'mcp',
+});
 const ASSISTANT_CTX = makeCtx('ASSISTANT', 'ta-1');
 
 const SLIDE = {
@@ -115,6 +125,7 @@ beforeEach(() => {
     themeName: null,
     themeDeleted: false,
     otherSlidesUsingTheme: 0,
+    audit: { written: 1, missed: 0 },
   });
   mocks.auditCreate.mockResolvedValue(undefined);
 });
@@ -306,16 +317,19 @@ describe('slide_create', () => {
       sha: 'starter-sha',
       commit: 'commit-1',
       html: '<html>',
+      audit: { written: 1, missed: 0 },
     });
 
     const payload = parse(
       await slideCreateTool.handler({ classroom: 'org/x', title: 'New Deck' }, TEACHER_CTX)
     );
 
+    // The service records the new deck for the caller.
     expect(mocks.createSlide).toHaveBeenCalledWith({
       classroomId: 'class-1',
       title: 'New Deck',
       createdBy: 'teacher-1',
+      actor: MCP_ACTOR('slide_create'),
     });
     expect(payload).toMatchObject({
       success: true,
@@ -324,12 +338,25 @@ describe('slide_create', () => {
       sha_source: 'deck',
     });
 
-    const audit = mocks.auditCreate.mock.calls[0][0] as Record<string, unknown>;
-    expect(audit).toMatchObject({
-      resource_type: 'SLIDES',
-      resource_id: 'new-slide',
-      action: 'CREATE',
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('a deck whose row the service could not write is marked audit_incomplete', async () => {
+    mocks.createSlide.mockResolvedValue({
+      slide: { ...SLIDE, id: 'new-slide', title: 'New Deck', slug: 'new-deck', is_draft: true },
+      deck: {},
+      sha: 'starter-sha',
+      commit: 'commit-1',
+      html: '<html>',
+      audit: { written: 0, missed: 1 },
     });
+    const ctx = makeCtx('TEACHER', 'teacher-1');
+
+    const payload = parse(
+      await slideCreateTool.handler({ classroom: 'org/x', title: 'New Deck' }, ctx)
+    );
+    expect(payload).toMatchObject({ success: true, sha: 'starter-sha' });
+    expect(ctx.auditIncomplete).toBe(true);
   });
 
   it('maps the content-path collision to invalid_params', async () => {
@@ -421,8 +448,12 @@ describe('slide_delete', () => {
       await slideDeleteTool.handler({ classroom: 'org/x', slide_id: SLIDE_ID }, TEACHER_CTX)
     );
 
-    // No deleteTheme — MCP never deletes shared themes.
-    expect(mocks.deleteSlide).toHaveBeenCalledWith({ slideId: SLIDE_ID });
+    // No deleteTheme — MCP never deletes shared themes. The service records
+    // the deleted deck for the caller.
+    expect(mocks.deleteSlide).toHaveBeenCalledWith({
+      slideId: SLIDE_ID,
+      actor: MCP_ACTOR('slide_delete'),
+    });
     expect(payload).toMatchObject({
       success: true,
       deleted: { id: SLIDE_ID, title: 'Intro Week' },
@@ -430,16 +461,7 @@ describe('slide_delete', () => {
     expect(payload.note).toBeUndefined();
     expect(payload.shared_theme).toBeUndefined();
 
-    const audit = mocks.auditCreate.mock.calls[0][0] as {
-      action: string;
-      data: Record<string, unknown>;
-    };
-    expect(audit.action).toBe('DELETE');
-    expect(audit.data).toMatchObject({
-      tool: 'slide_delete',
-      title: 'Intro Week',
-    });
-    expect(audit.data).not.toHaveProperty('video_cleanup');
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('reports a shared theme the deck used (kept, never deleted)', async () => {
@@ -448,6 +470,7 @@ describe('slide_delete', () => {
       themeName: 'corp-deck',
       themeDeleted: false,
       otherSlidesUsingTheme: 0,
+      audit: { written: 1, missed: 0 },
     });
 
     const payload = parse(
@@ -455,7 +478,6 @@ describe('slide_delete', () => {
     );
 
     expect(payload.shared_theme).toEqual({ name: 'corp-deck', deleted: false });
-    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(audit.data).toMatchObject({ shared_theme: 'corp-deck' });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 });

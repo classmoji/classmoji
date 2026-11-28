@@ -65,8 +65,10 @@ import {
 import {
   loadPageWithRepoInClassroom,
   mapSemanticMergeError,
+  noteServiceAudit,
   ok,
   OWNER_TEACHER,
+  serviceActor,
   writeAudit,
   type PageWithRepoRecord,
 } from './shared.ts';
@@ -963,7 +965,8 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
       // mode with no pending edits. Best-effort.
       if (createdPreviewBranch) {
         try {
-          await ClassmojiService.pageContent.discardPreview(page);
+          // The branch this failed apply made: nothing the caller asked for.
+          await ClassmojiService.pageContent.discardPreview(page, { actor: null });
         } catch (cleanupError: unknown) {
           console.warn(
             '[page_content_apply] Failed to clean up the freshly created preview branch:',
@@ -1201,7 +1204,8 @@ async function acceptPreviewLive(
         'The preview is merged into the live page, but new edits landed on it during the ' +
         'accept, so it was kept with them — review it and accept again, or discard it.';
     } else if (nowAt) {
-      await pageContent.discardPreview(page);
+      // The accept's own row (below) records it.
+      await pageContent.discardPreview(page, { actor: null });
     }
   } catch (error) {
     console.warn('[page_preview_accept] Merged live but could not delete the preview:', error);
@@ -1319,30 +1323,19 @@ export const pagePreviewAcceptTool: ToolDefinition<PagePreviewAcceptArgs> = {
     if (args.resolutions?.length) {
       let result;
       try {
+        // The service records the resolved merge for this caller.
         result = await ClassmojiService.pageContent.resolvePreviewConflicts(page, {
           resolutions: args.resolutions,
           ...(args.expected_ours_sha ? { expectedOursSha: args.expected_ours_sha } : {}),
           ...(args.expected_theirs_sha ? { expectedTheirsSha: args.expected_theirs_sha } : {}),
+          actor: serviceActor(ctx, 'page_preview_accept'),
         });
       } catch (error: unknown) {
         throw mapSemanticMergeError(error, 'page_preview_accept');
       }
+      noteServiceAudit(ctx, result.audit);
       await notifyPreviewChanged(page.classroom, 'page', page.id);
 
-      await writeAudit(ctx, {
-        resource_type: 'PAGES',
-        resource_id: page.id,
-        action: 'UPDATE',
-        data: {
-          tool: 'page_preview_accept',
-          outcome: 'merged',
-          semantic: true,
-          resolutions: args.resolutions.map(({ id, choose }) => ({ id, choose })),
-          auto_merged: result.auto_merged,
-          new_sha: result.sha,
-          ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
-        },
-      });
       return ok({
         success: true,
         merged: true,
@@ -1356,26 +1349,19 @@ export const pagePreviewAcceptTool: ToolDefinition<PagePreviewAcceptArgs> = {
 
     let result;
     try {
-      result = await ClassmojiService.pageContent.acceptPreview(page);
+      // The service records a merge for this caller; a conflict merged
+      // nothing and writes no row.
+      result = await ClassmojiService.pageContent.acceptPreview(page, {
+        actor: serviceActor(ctx, 'page_preview_accept'),
+      });
     } catch (error: unknown) {
       throw mapSemanticMergeError(error, 'page_preview_accept');
     }
+    noteServiceAudit(ctx, result.audit);
 
     if (result.merged) {
       await notifyPreviewChanged(page.classroom, 'page', page.id);
 
-      await writeAudit(ctx, {
-        resource_type: 'PAGES',
-        resource_id: page.id,
-        action: 'UPDATE',
-        data: {
-          tool: 'page_preview_accept',
-          outcome: 'merged',
-          new_sha: result.sha,
-          ...(result.semantic ? { semantic: true, auto_merged: result.auto_merged } : {}),
-          ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
-        },
-      });
       return ok({
         success: true,
         merged: true,
@@ -1430,21 +1416,13 @@ export const pagePreviewDiscardTool: ToolDefinition<PagePreviewArgs> = {
   handler: async (args, ctx) => {
     const page = await loadPageWithRepoInClassroom(args.page_id, ctx);
 
-    const result = await ClassmojiService.pageContent.discardPreview(page);
+    // The service records the deleted branch for this caller; a preview that
+    // was already gone deleted nothing and writes no DELETE row.
+    const result = await ClassmojiService.pageContent.discardPreview(page, {
+      actor: serviceActor(ctx, 'page_preview_discard'),
+    });
+    noteServiceAudit(ctx, result.audit);
     await notifyPreviewChanged(page.classroom, 'page', page.id);
-
-    // A preview that was already gone deleted nothing: no DELETE row.
-    if (result.existed) {
-      await writeAudit(ctx, {
-        resource_type: 'PAGES',
-        resource_id: page.id,
-        action: 'DELETE',
-        data: {
-          tool: 'page_preview_discard',
-          existed: result.existed,
-        },
-      });
-    }
 
     return ok({
       success: true,
@@ -1594,7 +1572,10 @@ export const pageAssetUploadTool: ToolDefinition<PageAssetUploadArgs> = {
 
     let uploaded: Awaited<ReturnType<typeof ClassmojiService.pageContent.uploadPageAsset>>;
     try {
-      uploaded = await ClassmojiService.pageContent.uploadPageAsset(page, buffer, args.filename);
+      // The service records the committed file for this caller.
+      uploaded = await ClassmojiService.pageContent.uploadPageAsset(page, buffer, args.filename, {
+        actor: serviceActor(ctx, 'page_asset_upload'),
+      });
     } catch (error) {
       // The storage router sends this file to media (a Pro video, or a file
       // over the repository's cap): not a commit this tool can make. Say which
@@ -1609,17 +1590,7 @@ export const pageAssetUploadTool: ToolDefinition<PageAssetUploadArgs> = {
       throw error;
     }
 
-    await writeAudit(ctx, {
-      resource_type: 'PAGES',
-      resource_id: page.id,
-      action: 'UPDATE',
-      data: {
-        tool: 'page_asset_upload',
-        path: uploaded.path,
-        sha: uploaded.sha,
-        size: buffer.length,
-      },
-    });
+    noteServiceAudit(ctx, uploaded.audit);
 
     return ok({
       success: true,

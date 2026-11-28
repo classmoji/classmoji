@@ -9,6 +9,14 @@ import {
   MAX_OPS_PAYLOAD_ELEMENTS,
 } from '@classmoji/utils/input-caps';
 import { ContentService } from '../content/ContentService.ts';
+import {
+  NO_SERVICE_AUDIT,
+  logAuditMiss,
+  recordForActor,
+  type ActorAuditRow,
+  type AuditActor,
+  type ServiceAudit,
+} from './audit.service.ts';
 import { recordContentAsset, resolveContentBranch } from './contentAssets.service.ts';
 import { extractOwnRepoPath } from './contentRefs.ts';
 import {
@@ -837,12 +845,20 @@ export async function uploadPageAsset(
   buffer: Buffer,
   filename: string,
   /**
-   * `storedName`: store under this exact name and skip the write when the file
-   * is already there (`ContentService.upload`). The agent-upload placement
-   * passes one so a retried job does not commit the file twice.
+   * `actor`: who the upload's audit row is recorded for (PAGES / UPDATE on the
+   * page: `path`, `sha`, `size`), written once the file is committed; `null`
+   * writes none. `storedName`: store under this exact name and skip the write
+   * when the file is already there (`ContentService.upload`). The agent-upload
+   * placement passes one so a retried job does not commit the file twice.
    */
-  options: { storedName?: string } = {}
-): Promise<{ url: string; path: string; sha: string; displayUrl: string | null }> {
+  options: { actor: AuditActor | null; storedName?: string }
+): Promise<{
+  url: string;
+  path: string;
+  sha: string;
+  displayUrl: string | null;
+  audit: ServiceAudit;
+}> {
   // The storage router first: a Pro video, or a file over the repository's cap
   // on a classroom with media, belongs in media and is refused here with
   // `MediaRoutingError('USE_MEDIA')` — before a GitHub round trip. Every
@@ -886,6 +902,11 @@ export async function uploadPageAsset(
     });
   }
 
+  const audit = await recordPageAudit(options.actor, page, {
+    action: 'UPDATE',
+    data: { path: result.path, sha: result.sha, size: buffer.length },
+  });
+
   const displayUrl = await signUploadedAsset(page, result.path, result.sha);
 
   // No signature means no reader can resolve a bare path — store the legacy URL.
@@ -894,7 +915,35 @@ export async function uploadPageAsset(
     path: result.path,
     sha: result.sha,
     displayUrl,
+    audit,
   };
+}
+
+/**
+ * The audit row of a change this module made to `page`, for `actor` (PAGES,
+ * the page's id), through `recordForActor`: after the change, never thrown.
+ * A page row without its ids (every caller passes the stored row, so this is
+ * a caller's bug) is logged as an `audit_miss` and counted as missed.
+ */
+async function recordPageAudit(
+  actor: AuditActor | null,
+  page: PageWithContentRepo,
+  row: Pick<ActorAuditRow, 'action' | 'data'>
+): Promise<ServiceAudit> {
+  if (!actor) return NO_SERVICE_AUDIT;
+  const pageId = (page as { id?: unknown }).id;
+  const classroomId =
+    (page as { classroom_id?: unknown }).classroom_id ?? (page.classroom as { id?: unknown }).id;
+  if (typeof pageId !== 'string' || typeof classroomId !== 'string') {
+    logAuditMiss('page row without its ids', { tool: actor.tool, action: row.action });
+    return { written: 0, missed: 1 };
+  }
+  return recordForActor(actor, {
+    classroomId,
+    resourceType: 'PAGES',
+    resourceId: pageId,
+    ...row,
+  });
 }
 
 /**
@@ -2022,7 +2071,33 @@ async function repairMergedContent(
   }
 }
 
-export async function acceptPreview(page: PageWithContentRepo): Promise<AcceptPreviewResult> {
+/**
+ * Accept the page's preview: merge it into main (git first, then the semantic
+ * 3-way), as `mergePreviewIntoMain` does. A merge writes one audit row for
+ * `actor` (PAGES / UPDATE: `outcome: 'merged'`, `new_sha`, and `semantic` with
+ * `auto_merged`, `preview_kept` with `reason` when they apply) after it is
+ * committed; a conflict merged nothing and writes none, nor does `actor: null`.
+ */
+export async function acceptPreview(
+  page: PageWithContentRepo,
+  { actor }: { actor: AuditActor | null }
+): Promise<AcceptPreviewResult & { audit: ServiceAudit }> {
+  const result = await mergePreviewIntoMain(page);
+  const audit = result.merged
+    ? await recordPageAudit(actor, page, {
+        action: 'UPDATE',
+        data: {
+          outcome: 'merged',
+          new_sha: result.sha,
+          ...(result.semantic ? { semantic: true, auto_merged: result.auto_merged } : {}),
+          ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
+        },
+      })
+    : NO_SERVICE_AUDIT;
+  return { ...result, audit };
+}
+
+async function mergePreviewIntoMain(page: PageWithContentRepo): Promise<AcceptPreviewResult> {
   const { gitOrganization, repo } = contentRepoFor(page);
   const branch = previewBranchName(page.content_path);
 
@@ -2484,6 +2559,39 @@ async function acceptSemanticFallback(page: PageWithContentRepo): Promise<Accept
  *   INVALID_RESOLUTIONS / CONTENT_CONFLICT / MAIN_CONTENT_MISSING.
  */
 export async function resolvePreviewConflicts(
+  page: PageWithContentRepo,
+  {
+    actor,
+    ...options
+  }: {
+    resolutions: MergeResolution[];
+    expectedOursSha?: string;
+    expectedTheirsSha?: string;
+    /**
+     * Who the resolved merge is recorded for (PAGES / UPDATE: `outcome:
+     * 'merged'`, `semantic`, the `resolutions` applied, `auto_merged`,
+     * `new_sha`, and `preview_kept` with `reason` when it applies), after it
+     * is committed; `null` writes none. A refusal writes none.
+     */
+    actor: AuditActor | null;
+  }
+): Promise<ResolvePreviewResult & { audit: ServiceAudit }> {
+  const result = await resolvePreviewMerge(page, options);
+  const audit = await recordPageAudit(actor, page, {
+    action: 'UPDATE',
+    data: {
+      outcome: 'merged',
+      semantic: true,
+      resolutions: options.resolutions.map(({ id, choose }) => ({ id, choose })),
+      auto_merged: result.auto_merged,
+      new_sha: result.sha,
+      ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
+    },
+  });
+  return { ...result, audit };
+}
+
+async function resolvePreviewMerge(
   page: PageWithContentRepo,
   {
     resolutions,
@@ -2975,23 +3083,33 @@ export async function savePageContentFromOps(
  * Discard the page's preview branch (delete it; main is untouched).
  * 404-tolerant: an already-gone branch reports `existed: false` instead of
  * throwing (GitHub answers 422 "Reference does not exist" — some proxies 404).
+ *
+ * A branch that was deleted writes one audit row for `actor` (PAGES / DELETE,
+ * `existed: true`); one already gone deleted nothing and writes none. The
+ * accepts that delete the branch once it is merged pass `actor: null`: their
+ * own row records the accept.
  */
 export async function discardPreview(
-  page: PageWithContentRepo
-): Promise<{ discarded: true; existed: boolean }> {
+  page: PageWithContentRepo,
+  { actor }: { actor: AuditActor | null }
+): Promise<{ discarded: true; existed: boolean; audit: ServiceAudit }> {
   const { gitOrganization, repo } = contentRepoFor(page);
   const branch = previewBranchName(page.content_path);
 
   try {
     await ContentService.deleteBranch({ gitOrganization, repo, branch });
-    return { discarded: true, existed: true };
   } catch (error: unknown) {
     const status = (error as { status?: number }).status;
     if (status === 404 || status === 422) {
-      return { discarded: true, existed: false };
+      return { discarded: true, existed: false, audit: NO_SERVICE_AUDIT };
     }
     throw error;
   }
+  const audit = await recordPageAudit(actor, page, {
+    action: 'DELETE',
+    data: { existed: true },
+  });
+  return { discarded: true, existed: true, audit };
 }
 
 // ─── 3-way block diff (conflict reporting) ───────────────────────────────────

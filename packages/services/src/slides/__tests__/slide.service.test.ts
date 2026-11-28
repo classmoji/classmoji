@@ -182,6 +182,7 @@ describe('createSlide', () => {
       title: 'Intro: Web!',
       createdBy: 'user-1',
       idGen: seededIdGen(),
+      actor: null,
     });
 
     // Collision check before any GitHub work
@@ -238,6 +239,7 @@ describe('createSlide', () => {
       title: 'Intro: Web!',
       createdBy: 'user-1',
       idGen: seededIdGen(),
+      actor: null,
     });
 
     expect(deleteBranchMock).toHaveBeenCalledWith(
@@ -261,6 +263,7 @@ describe('createSlide', () => {
       title: 'Intro: Web!',
       createdBy: 'user-1',
       idGen: seededIdGen(),
+      actor: null,
     });
 
     expect(result.slide.id).toBe('slide-new');
@@ -276,7 +279,7 @@ describe('createSlide', () => {
     );
 
     await expect(
-      createSlide({ classroomId: 'class-1', title: 'Week 11', createdBy: 'user-1' })
+      createSlide({ classroomId: 'class-1', title: 'Week 11', createdBy: 'user-1', actor: null })
     ).rejects.toMatchObject({ code: 'PLAN_CONTENT_LIMIT' });
     // A deck: the one kind the limit counts.
     expect(planLimits.assertCanCreateSlide).toHaveBeenCalledWith('class-1', 'DECK');
@@ -289,7 +292,12 @@ describe('createSlide', () => {
     slideFindFirstMock.mockResolvedValue({ id: 'existing', title: 'Intro Web' });
 
     await expect(
-      createSlide({ classroomId: 'class-1', title: 'Intro: Web!', createdBy: 'user-1' })
+      createSlide({
+        classroomId: 'class-1',
+        title: 'Intro: Web!',
+        createdBy: 'user-1',
+        actor: null,
+      })
     ).rejects.toMatchObject({ code: SLIDE_CONTENT_PATH_CONFLICT });
     expect(ensureContentRepoMock).not.toHaveBeenCalled();
     expect(uploadBatchMock).not.toHaveBeenCalled();
@@ -310,7 +318,12 @@ describe('createSlide', () => {
     );
 
     await expect(
-      createSlide({ classroomId: 'class-1', title: 'Intro: Web!', createdBy: 'user-1' })
+      createSlide({
+        classroomId: 'class-1',
+        title: 'Intro: Web!',
+        createdBy: 'user-1',
+        actor: null,
+      })
     ).rejects.toMatchObject({ code: SLIDE_CONTENT_PATH_CONFLICT });
   });
 
@@ -323,31 +336,36 @@ describe('createSlide', () => {
     );
 
     await expect(
-      createSlide({ classroomId: 'class-1', title: 'Intro: Web!', createdBy: 'user-1' })
+      createSlide({
+        classroomId: 'class-1',
+        title: 'Intro: Web!',
+        createdBy: 'user-1',
+        actor: null,
+      })
     ).rejects.toMatchObject({ code: 'P2002' });
   });
 
   it('rejects titles that normalize to an empty slug', async () => {
     await expect(
-      createSlide({ classroomId: 'class-1', title: '!!!', createdBy: 'user-1' })
+      createSlide({ classroomId: 'class-1', title: '!!!', createdBy: 'user-1', actor: null })
     ).rejects.toThrow('letter or number');
     expect(uploadBatchMock).not.toHaveBeenCalled();
   });
 
   it('throws when the classroom is missing or unconfigured', async () => {
     classroomFindUniqueMock.mockResolvedValue(null);
-    await expect(createSlide({ classroomId: 'nope', title: 'T', createdBy: 'u' })).rejects.toThrow(
-      'Classroom not found'
-    );
+    await expect(
+      createSlide({ classroomId: 'nope', title: 'T', createdBy: 'u', actor: null })
+    ).rejects.toThrow('Classroom not found');
 
     classroomFindUniqueMock.mockResolvedValue({ ...classroom, git_organization: null });
     await expect(
-      createSlide({ classroomId: 'class-1', title: 'T', createdBy: 'u' })
+      createSlide({ classroomId: 'class-1', title: 'T', createdBy: 'u', actor: null })
     ).rejects.toThrow('Git organization not configured');
 
     classroomFindUniqueMock.mockResolvedValue({ ...classroom, content_repo: null });
     await expect(
-      createSlide({ classroomId: 'class-1', title: 'T', createdBy: 'u' })
+      createSlide({ classroomId: 'class-1', title: 'T', createdBy: 'u', actor: null })
     ).rejects.toThrow('Classroom content repo not configured');
   });
 });
@@ -453,7 +471,7 @@ describe('deleteSlide', () => {
   });
 
   it('deletes the content folder, deletes the row, refreshes the manifest', async () => {
-    const result = await deleteSlide({ slideId: 'slide-1' });
+    const result = await deleteSlide({ slideId: 'slide-1', actor: null });
 
     expect(deleteFolderMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -469,13 +487,14 @@ describe('deleteSlide', () => {
       themeName: null,
       themeDeleted: false,
       otherSlidesUsingTheme: 0,
+      audit: { written: 0, missed: 0 },
     });
   });
 
   it('deletes the preview branch alongside the content folder (404/422-tolerant)', async () => {
     deleteBranchMock.mockResolvedValue({ deleted: true }); // a preview existed
 
-    await deleteSlide({ slideId: 'slide-1' });
+    await deleteSlide({ slideId: 'slide-1', actor: null });
 
     expect(deleteBranchMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -488,14 +507,14 @@ describe('deleteSlide', () => {
 
   it('an absent preview branch (422) is silent and non-fatal', async () => {
     // default deleteBranchMock rejection: 422 Reference does not exist
-    const result = await deleteSlide({ slideId: 'slide-1' });
+    const result = await deleteSlide({ slideId: 'slide-1', actor: null });
     expect(result.success).toBe(true);
     expect(slideDeleteMock).toHaveBeenCalled();
   });
 
   it('an unexpected preview-branch delete failure is loud but non-fatal', async () => {
     deleteBranchMock.mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }));
-    const result = await deleteSlide({ slideId: 'slide-1' });
+    const result = await deleteSlide({ slideId: 'slide-1', actor: null });
     expect(result.success).toBe(true);
     expect(slideDeleteMock).toHaveBeenCalled();
   });
@@ -520,7 +539,7 @@ describe('deleteSlide', () => {
       },
     ]);
 
-    const result = await deleteSlide({ slideId: 'slide-1', deleteTheme: true });
+    const result = await deleteSlide({ slideId: 'slide-1', deleteTheme: true, actor: null });
     expect(result.themeName).toBe('foo');
     expect(result.themeDeleted).toBe(true);
     expect(result.otherSlidesUsingTheme).toBe(0);
@@ -535,14 +554,14 @@ describe('deleteSlide', () => {
 
   it('continues with the DB deletion when the GitHub delete fails', async () => {
     deleteFolderMock.mockRejectedValue(new Error('github down'));
-    const result = await deleteSlide({ slideId: 'slide-1' });
+    const result = await deleteSlide({ slideId: 'slide-1', actor: null });
     expect(result.success).toBe(true);
     expect(slideDeleteMock).toHaveBeenCalled();
   });
 
   it('throws when the slide does not exist', async () => {
     slideFindUniqueMock.mockResolvedValue(null);
-    await expect(deleteSlide({ slideId: 'nope' })).rejects.toThrow('Slide not found');
+    await expect(deleteSlide({ slideId: 'nope', actor: null })).rejects.toThrow('Slide not found');
   });
 
   it('a file slide whose document is in media has no repo folder to delete', async () => {
@@ -552,7 +571,7 @@ describe('deleteSlide', () => {
       source_path: null,
       media_id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
     });
-    const result = await deleteSlide({ slideId: 'slide-1' });
+    const result = await deleteSlide({ slideId: 'slide-1', actor: null });
     expect(result.success).toBe(true);
     // Never committed, so no GitHub delete — and the media object is left in
     // the classroom's library (nothing here reaches the media store).
@@ -569,7 +588,7 @@ describe('deleteSlide', () => {
       source_path: 'slides/doomed/doomed.pdf',
       media_id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
     });
-    const result = await deleteSlide({ slideId: 'slide-1' });
+    const result = await deleteSlide({ slideId: 'slide-1', actor: null });
     expect(result.success).toBe(true);
     expect(deleteFolderMock).not.toHaveBeenCalled();
     expect(slideDeleteMock).toHaveBeenCalledWith({ where: { id: 'slide-1' } });
@@ -582,7 +601,7 @@ describe('deleteSlide', () => {
       source_path: 'slides/doomed/doomed.pdf',
       media_id: null,
     });
-    await deleteSlide({ slideId: 'slide-1' });
+    await deleteSlide({ slideId: 'slide-1', actor: null });
     expect(deleteFolderMock).toHaveBeenCalledWith(
       expect.objectContaining({ path: 'slides/doomed' })
     );

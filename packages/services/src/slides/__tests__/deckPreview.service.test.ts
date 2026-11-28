@@ -231,7 +231,7 @@ describe('acceptDeckPreview (clean merge)', () => {
   });
 
   it('merges → regenerates index.html on main from the MERGED deck.json → deletes the branch', async () => {
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     expect(mergeBranchMock).toHaveBeenCalledWith(
       expect.objectContaining({ base: 'main', head: BRANCH })
@@ -263,7 +263,12 @@ describe('acceptDeckPreview (clean merge)', () => {
       expect.objectContaining({ where: { id: 'slide-1' } })
     );
 
-    expect(result).toEqual({ merged: true, sha: 'merged-deck-sha', html_regenerated: true });
+    expect(result).toEqual({
+      merged: true,
+      sha: 'merged-deck-sha',
+      html_regenerated: true,
+      audit: { written: 0, missed: 0 },
+    });
   });
 
   it('passes the merged deck to the caller-provided theme resolver', async () => {
@@ -272,7 +277,7 @@ describe('acceptDeckPreview (clean merge)', () => {
     getContentMock.mockResolvedValue({ content: deckJson(sharedDeck), sha: 'merged-deck-sha' });
     const resolveThemeUrls = vi.fn(async () => ({ libCssUrl: '/content/x/lib.css' }));
 
-    await acceptDeckPreview(slide, { resolveThemeUrls });
+    await acceptDeckPreview(slide, { resolveThemeUrls, actor: null });
 
     expect(resolveThemeUrls).toHaveBeenCalledTimes(1);
     expect((resolveThemeUrls.mock.calls[0] as unknown[])[0]).toMatchObject({
@@ -302,12 +307,17 @@ describe('acceptDeckPreview (clean merge)', () => {
       }
     );
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     // Merge landed; one retry against fresh main, then safely skipped; branch
     // STILL deleted.
     expect(uploadBatchMock).toHaveBeenCalledTimes(2);
-    expect(result).toEqual({ merged: true, sha: 'merged-deck-sha', html_regenerated: false });
+    expect(result).toEqual({
+      merged: true,
+      sha: 'merged-deck-sha',
+      html_regenerated: false,
+      audit: { written: 0, missed: 0 },
+    });
     expect(deleteBranchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -344,7 +354,7 @@ describe('acceptDeckPreview (clean merge)', () => {
       }
     );
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     expect(uploadBatchMock).toHaveBeenCalledTimes(2);
     // The retry's artifact came from the FRESH deck, and the reported sha is
@@ -353,7 +363,12 @@ describe('acceptDeckPreview (clean merge)', () => {
       files: Array<{ content: string }>;
     };
     expect(retryArgs.files[0].content).toContain('<h1>Fresh</h1>');
-    expect(result).toEqual({ merged: true, sha: 'fresh-sha', html_regenerated: true });
+    expect(result).toEqual({
+      merged: true,
+      sha: 'fresh-sha',
+      html_regenerated: true,
+      audit: { written: 0, missed: 0 },
+    });
     expect(deleteBranchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -371,7 +386,7 @@ describe('acceptDeckPreview (clean merge)', () => {
       ],
     });
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     expect(result).toMatchObject({
       merged: true,
@@ -386,7 +401,7 @@ describe('acceptDeckPreview (clean merge)', () => {
   it('keeps the branch for safety when the post-merge compare fails', async () => {
     compareBranchesMock.mockRejectedValue(new Error('GitHub down'));
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     expect(result).toMatchObject({ merged: true, preview_kept: true });
     expect(deleteBranchMock).not.toHaveBeenCalled();
@@ -395,17 +410,22 @@ describe('acceptDeckPreview (clean merge)', () => {
   it('unreadable merged deck.json: merge stands, no regenerate, branch still deleted', async () => {
     getContentMock.mockResolvedValue({ content: 'not-json{', sha: 'merged-deck-sha' });
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     expect(uploadBatchMock).not.toHaveBeenCalled();
     expect(deleteBranchMock).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ merged: true, sha: 'merged-deck-sha', html_regenerated: false });
+    expect(result).toEqual({
+      merged: true,
+      sha: 'merged-deck-sha',
+      html_regenerated: false,
+      audit: { written: 0, missed: 0 },
+    });
   });
 
   it('204 no-op merge (base already contains head) still regenerates + cleans up', async () => {
     mergeBranchMock.mockResolvedValue({ merged: true }); // no sha — HTTP 204
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     expect(uploadBatchMock).toHaveBeenCalledTimes(1);
     expect(deleteBranchMock).toHaveBeenCalledTimes(1);
@@ -447,7 +467,7 @@ describe('acceptDeckPreview (conflict)', () => {
       return Promise.resolve({ content: deckJson(ours), sha: 'ours-sha' });
     });
 
-    const result = await acceptDeckPreview(slide);
+    const result = await acceptDeckPreview(slide, { actor: null });
 
     expect(result).toMatchObject({
       merged: false,
@@ -478,9 +498,9 @@ describe('acceptDeckPreview (conflict)', () => {
 
 describe('discardDeckPreview', () => {
   it('deletes the branch and reports it existed', async () => {
-    const result = await discardDeckPreview(slide);
+    const result = await discardDeckPreview(slide, { actor: null });
 
-    expect(result).toEqual({ discarded: true, existed: true });
+    expect(result).toEqual({ discarded: true, existed: true, audit: { written: 0, missed: 0 } });
     expect(deleteBranchMock).toHaveBeenCalledWith(expect.objectContaining({ branch: BRANCH }));
   });
 
@@ -491,15 +511,15 @@ describe('discardDeckPreview', () => {
       })
     );
 
-    const result = await discardDeckPreview(slide);
+    const result = await discardDeckPreview(slide, { actor: null });
 
-    expect(result).toEqual({ discarded: true, existed: false });
+    expect(result).toEqual({ discarded: true, existed: false, audit: { written: 0, missed: 0 } });
   });
 
   it('rethrows unexpected failures', async () => {
     deleteBranchMock.mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }));
 
-    await expect(discardDeckPreview(slide)).rejects.toThrow('boom');
+    await expect(discardDeckPreview(slide, { actor: null })).rejects.toThrow('boom');
   });
 });
 

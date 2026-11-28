@@ -117,9 +117,15 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
       theirs: [block('a', 'one'), block('b', 'two PREVIEW')],
     });
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
-    expect(result).toEqual({ merged: true, semantic: true, auto_merged: 2, sha: 'merged-sha' });
+    expect(result).toEqual({
+      merged: true,
+      semantic: true,
+      auto_merged: 2,
+      sha: 'merged-sha',
+      audit: { written: 0, missed: 0 },
+    });
 
     // One CAS'd write on main: merged blocks, expectedSha = main's pre-write sha.
     expect(putMock).toHaveBeenCalledTimes(1);
@@ -150,7 +156,7 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
       theirsCover: cover,
     });
 
-    await acceptPreview(page);
+    await acceptPreview(page, { actor: null });
 
     expect(writtenWrapper().coverImage).toEqual(cover);
   });
@@ -162,7 +168,7 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
       theirs: [block('a', 'one'), block('b', 'added PREVIEW')],
     });
 
-    await acceptPreview(page);
+    await acceptPreview(page, { actor: null });
 
     // Pre-Phase-7 saves never wrote the key for cover-less pages; the
     // semantic accept must not introduce `"coverImage": null`.
@@ -185,7 +191,7 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
       return null;
     });
 
-    const failure = await acceptPreview(page).catch((e: unknown) => e);
+    const failure = await acceptPreview(page, { actor: null }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({
       name: 'PreviewResolutionError',
@@ -203,7 +209,7 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
       theirs: [block('a', 'preview'), block('b', 'two PREVIEW')],
     });
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     expect(result).toEqual({
       merged: false,
@@ -221,6 +227,7 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
       auto_merged: 1, // b's one-sided edit
       ours_sha: 'ours-sha',
       theirs_sha: 'theirs-sha',
+      audit: { written: 0, missed: 0 },
     });
     expect(putMock).not.toHaveBeenCalled();
     expect(deleteBranchMock).not.toHaveBeenCalled();
@@ -233,7 +240,7 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
       theirs: [block('a', 'one'), block('c', 'three'), block('b', 'two')],
     });
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     if (result.merged) throw new Error('unreachable');
     expect(result.units).toEqual([
@@ -262,7 +269,7 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
       theirs: [block('a', long), block('c', 'three'), block('b', 'two')],
     });
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     if (result.merged) throw new Error('unreachable');
     const summary = result.unit_previews?.a.summary ?? '';
@@ -279,7 +286,7 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
       theirs: [block('a', 'preview')],
     });
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     if (result.merged) throw new Error('unreachable');
     expect(result.units).toHaveLength(1);
@@ -309,7 +316,7 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
       return baseImpl(arg);
     });
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     expect(putMock).toHaveBeenCalledTimes(2);
     expect(callArg(putMock, 1).expectedSha).toBe('ours-sha-2');
@@ -327,7 +334,7 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
     });
     getMetaMock.mockResolvedValue({ sha: 'newer-theirs-sha', size: 1 });
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
     expect(result).toMatchObject({
       merged: true,
@@ -350,9 +357,13 @@ describe('acceptPreview — semantic auto-merge on git conflict', () => {
       commits: [],
     });
 
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
 
-    expect(result).toEqual({ merged: true, sha: 'merged-blob-sha' });
+    expect(result).toEqual({
+      merged: true,
+      sha: 'merged-blob-sha',
+      audit: { written: 0, missed: 0 },
+    });
     expect('semantic' in result).toBe(false);
     expect(putMock).not.toHaveBeenCalled();
   });
@@ -373,6 +384,7 @@ describe('resolvePreviewConflicts', () => {
 
     const result = await resolvePreviewConflicts(page, {
       resolutions: [{ id: 'a', choose: 'ours' }],
+      actor: null,
     });
 
     expect(result).toEqual({
@@ -381,6 +393,7 @@ describe('resolvePreviewConflicts', () => {
       sha: 'merged-sha',
       auto_merged: 1,
       resolved: [{ id: 'a', choose: 'ours' }],
+      audit: { written: 0, missed: 0 },
     });
     expect(writtenWrapper().blocks).toEqual([block('a', 'main'), block('b', 'two PREVIEW')]);
     expect(callArg(putMock)).toMatchObject({ expectedSha: 'ours-sha' });
@@ -390,7 +403,10 @@ describe('resolvePreviewConflicts', () => {
   it("'theirs' keeps the preview's version", async () => {
     conflicted();
 
-    await resolvePreviewConflicts(page, { resolutions: [{ id: 'a', choose: 'theirs' }] });
+    await resolvePreviewConflicts(page, {
+      resolutions: [{ id: 'a', choose: 'theirs' }],
+      actor: null,
+    });
 
     expect(writtenWrapper().blocks[0]).toEqual(block('a', 'preview'));
   });
@@ -405,6 +421,7 @@ describe('resolvePreviewConflicts', () => {
 
     const failure = await resolvePreviewConflicts(page, {
       resolutions: [{ id: 'a', choose: 'ours' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toBeInstanceOf(PreviewResolutionError);
@@ -426,6 +443,7 @@ describe('resolvePreviewConflicts', () => {
         { id: 'a', choose: 'ours' },
         { id: 'ghost', choose: 'theirs' },
       ],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({ name: 'PreviewResolutionError', code: 'UNKNOWN_RESOLUTIONS' });
@@ -441,6 +459,7 @@ describe('resolvePreviewConflicts', () => {
         { id: 'a', choose: 'ours' },
         { id: 'a', choose: 'theirs' },
       ],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({
@@ -458,6 +477,7 @@ describe('resolvePreviewConflicts', () => {
 
     const failure = await resolvePreviewConflicts(page, {
       resolutions: [{ id: 'a', choose: 'ours' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({ name: 'PreviewResolutionError', code: 'NOTHING_TO_RESOLVE' });
@@ -470,6 +490,7 @@ describe('resolvePreviewConflicts', () => {
 
     const failure = await resolvePreviewConflicts(page, {
       resolutions: [{ id: 'a', choose: 'ours' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({ name: 'PreviewResolutionError', code: 'NO_PREVIEW' });
@@ -480,6 +501,7 @@ describe('resolvePreviewConflicts', () => {
 
     const failure = await resolvePreviewConflicts(page, {
       resolutions: [{ id: 'a', choose: 'banana' } as unknown as { id: string; choose: 'ours' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({
@@ -498,6 +520,7 @@ describe('resolvePreviewConflicts', () => {
     const failure = await resolvePreviewConflicts(page, {
       resolutions: [{ id: 'a', choose: 'ours' }],
       expectedOursSha: 'sha-from-an-older-report',
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({
@@ -515,6 +538,7 @@ describe('resolvePreviewConflicts', () => {
     const failure = await resolvePreviewConflicts(page, {
       resolutions: [{ id: 'a', choose: 'ours' }],
       expectedTheirsSha: 'sha-from-an-older-report',
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({ name: 'PreviewResolutionError', code: 'CONTENT_CONFLICT' });
@@ -528,6 +552,7 @@ describe('resolvePreviewConflicts', () => {
       resolutions: [{ id: 'a', choose: 'ours' }],
       expectedOursSha: 'ours-sha',
       expectedTheirsSha: 'theirs-sha',
+      actor: null,
     });
 
     expect(result).toMatchObject({ merged: true, semantic: true });
@@ -549,6 +574,7 @@ describe('resolvePreviewConflicts', () => {
 
     const failure = await resolvePreviewConflicts(page, {
       resolutions: [{ id: 'a', choose: 'ours' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({
@@ -583,7 +609,7 @@ describe('accept/resolve refuse a missing or unparseable merge base (plan §7 P3
   it('acceptPreview: merge-base content.json 404 (add/add) → MERGE_BASE_MISSING, nothing committed, branch kept', async () => {
     primeMissingBase(null);
 
-    const failure = await acceptPreview(page).catch((e: unknown) => e);
+    const failure = await acceptPreview(page, { actor: null }).catch((e: unknown) => e);
 
     expect(failure).toBeInstanceOf(PreviewResolutionError);
     expect(failure).toMatchObject({ code: 'MERGE_BASE_MISSING' });
@@ -594,7 +620,7 @@ describe('accept/resolve refuse a missing or unparseable merge base (plan §7 P3
   it('acceptPreview: unparseable merge-base → MERGE_BASE_MISSING', async () => {
     primeMissingBase('{ not valid json !!!');
 
-    const failure = await acceptPreview(page).catch((e: unknown) => e);
+    const failure = await acceptPreview(page, { actor: null }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({ code: 'MERGE_BASE_MISSING' });
     expect(putMock).not.toHaveBeenCalled();
@@ -605,6 +631,7 @@ describe('accept/resolve refuse a missing or unparseable merge base (plan §7 P3
 
     const failure = await resolvePreviewConflicts(page, {
       resolutions: [{ id: 'a', choose: 'theirs' }],
+      actor: null,
     }).catch((e: unknown) => e);
 
     expect(failure).toMatchObject({ code: 'MERGE_BASE_MISSING' });
@@ -618,7 +645,7 @@ describe('acceptPreview refuses a vanished preview mid-accept (plan §7 P7)', ()
     compareBranchesMock.mockResolvedValue(null); // preview branch gone
     getContentMock.mockResolvedValue(null);
 
-    const failure = await acceptPreview(page).catch((e: unknown) => e);
+    const failure = await acceptPreview(page, { actor: null }).catch((e: unknown) => e);
 
     expect(failure).toBeInstanceOf(PreviewResolutionError);
     expect(failure).toMatchObject({ code: 'NO_PREVIEW' });

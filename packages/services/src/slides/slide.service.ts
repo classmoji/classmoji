@@ -11,6 +11,8 @@ import getPrisma from '@classmoji/database';
 import type { SlideKind } from '@classmoji/database/client';
 import { uniqueViolationTarget } from '../classmoji/uniqueViolation.ts';
 import { ContentService } from '../content/ContentService.ts';
+import { recordForActor, type AuditActor, type ServiceAudit } from '../classmoji/audit.service.ts';
+import { auditLabel } from '../classmoji/auditLabel.ts';
 import { removeContentAssetFolder } from '../classmoji/contentAssets.service.ts';
 import * as contentManifestService from '../classmoji/contentManifest.service.ts';
 import { ensureContentRepo } from '../classmoji/page.service.ts';
@@ -410,22 +412,31 @@ export async function prepareSlideCreate<Kind extends SlideKind>({
   };
 }
 
+/** The longest deck title an audit row records. */
+const AUDIT_TITLE_MAX = 200;
+
 /**
  * Orchestrated slide creation: content-path collision check → ensure the
  * shared content repo exists → starter deck via saveDeck (deck.json +
  * index.html in one commit) → DB row → manifest refresh.
+ *
+ * The new deck writes one audit row for `actor` (SLIDES / CREATE on it, its
+ * `title`), once its row exists; `actor: null` writes none, and a refused
+ * create writes none.
  */
 export async function createSlide({
   classroomId,
   title,
   createdBy,
   idGen,
+  actor,
 }: {
   classroomId: string;
   title: string;
   createdBy: string;
   /** Injectable for tests. */
   idGen?: IdGenerator;
+  actor: AuditActor | null;
 }) {
   const { classroom, orgLogin, repo, slug, contentPath, kind } = await prepareSlideCreate({
     classroomId,
@@ -474,6 +485,14 @@ export async function createSlide({
     throw error;
   }
 
+  const audit: ServiceAudit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'SLIDES',
+    resourceId: slide.id,
+    action: 'CREATE',
+    data: { title: auditLabel(title, AUDIT_TITLE_MAX) },
+  });
+
   // Update manifest after creating the slide (non-fatal on failure).
   try {
     await contentManifestService.saveManifest(classroomId);
@@ -481,7 +500,7 @@ export async function createSlide({
     console.error('Failed to update manifest after slide creation:', error);
   }
 
-  return { slide, deck, sha, commit, html };
+  return { slide, deck, sha, commit, html, audit };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -651,18 +670,26 @@ async function loadSlideWithClassroom(slideId: string) {
 
 /**
  * Delete a slide and its content from GitHub.
+ *
+ * The deleted row writes one audit row for `actor` (SLIDES / DELETE on the
+ * slide: its `title`, the `shared_theme` a deck used, and `theme_deleted`
+ * when that theme went with it), once the row is gone; `actor: null` writes
+ * none.
  */
 export async function deleteSlide({
   slideId,
   deleteTheme = false,
+  actor,
 }: {
   slideId: string;
   deleteTheme?: boolean;
+  actor: AuditActor | null;
 }): Promise<{
   success: boolean;
   themeName: string | null;
   themeDeleted: boolean;
   otherSlidesUsingTheme: number;
+  audit: ServiceAudit;
 }> {
   const slide = await loadSlideWithClassroom(slideId);
   if (!slide) {
@@ -755,6 +782,18 @@ export async function deleteSlide({
     where: { id: slideId },
   });
 
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'SLIDES',
+    resourceId: slideId,
+    action: 'DELETE',
+    data: {
+      title: auditLabel(slide.title, AUDIT_TITLE_MAX),
+      ...(themeName ? { shared_theme: themeName } : {}),
+      ...(themeDeleted ? { theme_deleted: true } : {}),
+    },
+  });
+
   try {
     await contentManifestService.saveManifest(classroomId);
   } catch (error: unknown) {
@@ -766,6 +805,7 @@ export async function deleteSlide({
     themeName,
     themeDeleted,
     otherSlidesUsingTheme,
+    audit,
   };
 }
 

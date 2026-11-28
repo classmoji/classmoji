@@ -247,7 +247,7 @@ beforeEach(() => {
   mocks.canonicalizePageCoverRef.mockImplementation(async (_page, url: string) => url);
   mocks.auditCreate.mockResolvedValue(undefined);
   mocks.pageQuickUpdate.mockResolvedValue(undefined);
-  mocks.discardPreview.mockResolvedValue({ existed: true });
+  mocks.discardPreview.mockResolvedValue({ existed: true, audit: { written: 1, missed: 0 } });
   route('GET', 'snapshot', snapshotResponder());
   route('POST', 'ops', () => ({ status: 200, body: { version: 8 } }));
   route('POST', 'cover', () => ({ status: 200, body: { version: 9 } }));
@@ -294,7 +294,11 @@ describe('unflagged classroom', () => {
     expect(mocks.savePageContent).toHaveBeenCalledTimes(2);
 
     mocks.getPreviewStatus.mockResolvedValue({ exists: true });
-    mocks.acceptPreview.mockResolvedValue({ merged: true, sha: 'merged-sha' });
+    mocks.acceptPreview.mockResolvedValue({
+      merged: true,
+      sha: 'merged-sha',
+      audit: { written: 1, missed: 0 },
+    });
     await pagePreviewAcceptTool.handler({ classroom: 'org/x', page_id: PAGE_ID }, CTX);
     expect(mocks.acceptPreview).toHaveBeenCalledTimes(1);
 
