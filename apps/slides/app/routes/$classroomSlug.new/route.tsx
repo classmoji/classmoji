@@ -510,7 +510,9 @@ async function createFromForm({
       classroomId: classroom.id,
       title,
       createdBy: userId,
-      actor: await auditActor(request, { userId, membership }, 'slides:slide.create'),
+      actor: membership
+        ? await auditActor(request, { userId, membership }, 'slides:slide.create')
+        : null,
     });
 
     // Redirect to the new slide in edit mode
