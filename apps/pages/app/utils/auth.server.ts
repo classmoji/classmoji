@@ -43,6 +43,11 @@ interface AssertPageAccessOptions {
    * predate it.
    */
   acceptedOnly?: boolean;
+  /**
+   * Whether a refusal is recorded in the audit log (on by default). Off for a
+   * caller that answers the refusal as a missing record (a 404).
+   */
+  recordRefusal?: boolean;
 }
 
 interface PageAccessResult {
@@ -60,11 +65,41 @@ interface PageAccessResult {
  * - Private pages: classroom members can view, OWNER/TEACHER can edit
  * - Public pages: anyone can view, OWNER/TEACHER can edit
  */
+/**
+ * The audit row of a page-access refusal: the caller's role, or the day's
+ * non-member row. Under `acceptedOnly` a caller with only a pending invite has
+ * no role in the check; their role is read again here (any invite state) so
+ * they are not recorded as a non-member, and a pending member refused viewing
+ * is not recorded (the page is one they cannot see yet).
+ */
+async function recordPageRefusal(
+  request: Request,
+  page: PageForContent,
+  result: PageAccessResult,
+  acceptedOnly: boolean,
+  accessType: 'view' | 'edit'
+): Promise<void> {
+  if (!result.userId) return;
+  let role = result.membership?.role ?? null;
+  if (!role && acceptedOnly) {
+    role = await findClassroomRole({ userId: result.userId, classroomId: page.classroom_id }).catch(
+      () => null
+    );
+    if (role && accessType === 'view') return;
+  }
+  await recordMemberOrNonMemberRefusal(
+    request,
+    { userId: result.userId, classroom: { id: page.classroom_id }, role },
+    { tool: accessType === 'edit' ? 'pages.edit' : 'pages.view', reason: 'role' }
+  );
+}
+
 export async function assertPageAccess({
   request,
   page,
   accessType = 'view',
   acceptedOnly = false,
+  recordRefusal = true,
 }: AssertPageAccessOptions): Promise<PageAccessResult> {
   const result: PageAccessResult = {
     canView: false,
@@ -115,28 +150,17 @@ export async function assertPageAccess({
   // Enforce access. A signed-in caller refused editing is recorded (their
   // role, or the day's non-member row); refused viewing only when they hold
   // no role here: a member refused a draft is a page they cannot see yet.
-  if (accessType === 'edit' && !result.canEdit) {
-    await recordMemberOrNonMemberRefusal(
-      request,
-      {
-        userId: result.userId,
-        classroom: { id: page.classroom_id },
-        role: result.membership?.role,
-      },
-      { tool: 'pages.edit', reason: 'role' }
-    );
-    throw new Response('You do not have permission to edit this page', { status: 403 });
-  }
-
-  if (accessType === 'view' && !result.canView) {
-    if (!result.membership) {
-      await recordMemberOrNonMemberRefusal(
-        request,
-        { userId: result.userId, classroom: { id: page.classroom_id }, role: null },
-        { tool: 'pages.view', reason: 'role' }
-      );
+  const refused = accessType === 'edit' ? !result.canEdit : !result.canView;
+  if (refused) {
+    if (recordRefusal && (accessType === 'edit' || !result.membership)) {
+      await recordPageRefusal(request, page, result, acceptedOnly, accessType);
     }
-    throw new Response('You do not have permission to view this page', { status: 403 });
+    throw new Response(
+      accessType === 'edit'
+        ? 'You do not have permission to edit this page'
+        : 'You do not have permission to view this page',
+      { status: 403 }
+    );
   }
 
   return result;
