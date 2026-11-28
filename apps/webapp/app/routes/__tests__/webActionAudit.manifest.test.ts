@@ -103,7 +103,7 @@ const ACTIONS: Record<string, Entry> = {
   'api.classrooms.$id.archive#*': 'service:classroomLifecycle.setLifecycle',
   'api.classrooms.$id.status#*': 'service:classroomLifecycle.setLifecycle',
   'api.classrooms.$class.github-installation#*': 'route:api.classrooms.github-installation',
-  'api.import-jobs.$jobId#*': 'unclassified:import retry',
+  'api.import-jobs.$jobId#*': 'route:web:import_job.retry',
   'api.feedback#create-post': FEEDBACK,
   'api.feedback#vote': FEEDBACK,
   'api.feedback#comment-vote': FEEDBACK,
@@ -318,7 +318,6 @@ const ACTIONS: Record<string, Entry> = {
 const UNCLASSIFIED = new Set([
   'admin.$class.repos_.$title#createProjects',
   'admin.$class.settings.repos#repairWebhooks',
-  'api.import-jobs.$jobId#*',
   'api.pages.batch#batch-init',
   'api.quiz#startQuiz',
   'api.quiz#restartQuiz',
