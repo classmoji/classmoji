@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLoaderData, Link, useFetcher, data } from 'react-router';
 import { Popconfirm, Modal, Input, Tooltip, Spin } from 'antd';
@@ -247,6 +248,18 @@ export const action = async ({ request }: { request: Request }) => {
         error instanceof Error ? error.message : 'You do not have permission to delete this slide';
       return { error: message };
     }
+    await recordMutationRefusal(
+      request,
+      {
+        userId: access.userId,
+        classroom: {
+          id: access.slide.classroom_id,
+          status: (access.slide.classroom as { status?: string } | undefined)?.status,
+        },
+        role: access.membership?.role,
+      },
+      'slides:list.delete'
+    );
     const locked = writeRefusal(access, 'delete');
     if (locked) return locked;
 
@@ -334,6 +347,18 @@ export const action = async ({ request }: { request: Request }) => {
         error instanceof Error ? error.message : 'You do not have permission to rename this slide';
       return { error: message };
     }
+    await recordMutationRefusal(
+      request,
+      {
+        userId: access.userId,
+        classroom: {
+          id: access.slide.classroom_id,
+          status: (access.slide.classroom as { status?: string } | undefined)?.status,
+        },
+        role: access.membership?.role,
+      },
+      'slides:list.rename'
+    );
     const locked = writeRefusal(access, 'rename');
     if (locked) return locked;
 
@@ -399,6 +424,18 @@ export const action = async ({ request }: { request: Request }) => {
           : 'You do not have permission to duplicate this slide';
       return { error: message };
     }
+    await recordMutationRefusal(
+      request,
+      {
+        userId: access.userId,
+        classroom: {
+          id: access.slide.classroom_id,
+          status: (access.slide.classroom as { status?: string } | undefined)?.status,
+        },
+        role: access.membership?.role,
+      },
+      'slides:list.duplicate'
+    );
     const locked = writeRefusal(access, 'duplicate');
     if (locked) return locked;
 

@@ -23,6 +23,7 @@ import { closeLivePageForDelete } from '~/utils/collab.server';
 import { useGitWeb } from '~/hooks';
 import { adminLoader } from './loader.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = adminLoader;
 
@@ -36,6 +37,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'PAGES',
     attemptedAction: 'manage',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.pages'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const formData = await request.formData();

@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from './refusalAudit.ts';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
 import { reportError } from '@classmoji/utils/error-report';
@@ -190,6 +191,14 @@ export async function readJsonBody(request: Request): Promise<Record<string, unk
 }
 
 /**
+ * How `requireMediaAccess` gates: a write (the default) names the app it is
+ * mounted in, for the row of a refusal; a read (`mutation: false`) needs none.
+ */
+export type MediaAccessOptions =
+  | { mutation?: true; surface: MediaSurface; maskDenialAs404?: boolean }
+  | { mutation: false; maskDenialAs404?: boolean };
+
+/**
  * Teaching-team access on a classroom the caller named — edit access, unless
  * `mutation: false` says the call only reads.
  *
@@ -211,11 +220,9 @@ export async function requireMediaAccess(
   request: Request,
   classroomId: string,
   attemptedAction: string,
-  {
-    maskDenialAs404 = false,
-    mutation = true,
-  }: { maskDenialAs404?: boolean; mutation?: boolean } = {}
+  options: MediaAccessOptions
 ): Promise<{ userId: string; classroom: { id: string }; membership: { role: Role } }> {
+  const maskDenialAs404 = options.maskDenialAs404 ?? false;
   let granted;
   try {
     granted = await assertClassroomAccess({
@@ -233,9 +240,18 @@ export async function requireMediaAccess(
   }
 
   const { classroom, userId, membership } = granted;
-  if (mutation) {
+  if (options.mutation !== false) {
+    // Named for the app the route is mounted in, as the media rows are.
+    await recordMutationRefusal(
+      request,
+      { userId, classroom, role: membership?.role },
+      `${options.surface}:media`
+    );
     assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   } else {
+    // The entry check `assertClassroomAccess` above already passed, kept
+    // beside the write gate. It records no row, as the gate's own entry
+    // check records none.
     assertClassroomEntryAllowed({ status: classroom.status, role: membership!.role });
   }
   return { userId, classroom: { id: classroom.id }, membership: { role: membership!.role } };
@@ -265,7 +281,8 @@ export async function requireMediaAccess(
 export async function requireMediaAccessForObject(
   request: Request,
   mediaId: string,
-  attemptedAction: string
+  attemptedAction: string,
+  surface: MediaSurface
 ): Promise<{ userId: string; classroom: { id: string }; membership: { role: Role } }> {
   await requireAuth(request);
 
@@ -277,6 +294,7 @@ export async function requireMediaAccessForObject(
 
   return requireMediaAccess(request, row.classroom_id, attemptedAction, {
     maskDenialAs404: true,
+    surface,
   });
 }
 
@@ -313,7 +331,10 @@ export function requireMethod(request: Request, method: string): void {
  * PUT; it is the type the SERVER assigned from the extension, never the one the
  * file picker guessed.
  */
-export async function mediaUploadsAction({ request }: MediaHandlerArgs): Promise<Response> {
+async function createMediaUpload(
+  { request }: MediaHandlerArgs,
+  surface: MediaSurface
+): Promise<Response> {
   try {
     requireMethod(request, 'POST');
 
@@ -337,7 +358,9 @@ export async function mediaUploadsAction({ request }: MediaHandlerArgs): Promise
       return mediaError('BAD_REQUEST', 400, { message: 'sizeBytes must be a number of bytes.' });
     }
 
-    const { userId, classroom } = await requireMediaAccess(request, classroomId, 'create_upload');
+    const { userId, classroom } = await requireMediaAccess(request, classroomId, 'create_upload', {
+      surface,
+    });
 
     const options =
       body.options && typeof body.options === 'object' && !Array.isArray(body.options)
@@ -363,6 +386,14 @@ export async function mediaUploadsAction({ request }: MediaHandlerArgs): Promise
   }
 }
 
+/** `POST /api/media/uploads` in the webapp. */
+export const webMediaUploadsAction = (args: MediaHandlerArgs) => createMediaUpload(args, 'web');
+/** `POST /api/media/uploads` in the pages app. */
+export const pagesMediaUploadsAction = (args: MediaHandlerArgs) => createMediaUpload(args, 'pages');
+/** `POST /api/media/uploads` in the slides app. */
+export const slidesMediaUploadsAction = (args: MediaHandlerArgs) =>
+  createMediaUpload(args, 'slides');
+
 /**
  * `POST /api/media/uploads/:mediaId/parts` — presigned URLs for a batch of parts.
  *
@@ -375,7 +406,10 @@ export async function mediaUploadsAction({ request }: MediaHandlerArgs): Promise
  * so the classroom is read off the row and the gate is applied to that. See
  * `requireMediaAccessForObject`.
  */
-export async function mediaPartsAction({ params, request }: MediaHandlerArgs): Promise<Response> {
+async function signMediaParts(
+  { params, request }: MediaHandlerArgs,
+  surface: MediaSurface
+): Promise<Response> {
   try {
     requireMethod(request, 'POST');
 
@@ -390,7 +424,12 @@ export async function mediaPartsAction({ params, request }: MediaHandlerArgs): P
       return mediaError('BAD_REQUEST', 400, { message: 'partNumbers must be a non-empty array.' });
     }
 
-    const { classroom } = await requireMediaAccessForObject(request, mediaId, 'sign_upload_parts');
+    const { classroom } = await requireMediaAccessForObject(
+      request,
+      mediaId,
+      'sign_upload_parts',
+      surface
+    );
 
     const signed = await ClassmojiService.media.signParts({ classroom, mediaId, partNumbers });
 
@@ -399,6 +438,13 @@ export async function mediaPartsAction({ params, request }: MediaHandlerArgs): P
     return mediaErrorResponse(error);
   }
 }
+
+/** `POST /api/media/uploads/:mediaId/parts` in the webapp. */
+export const webMediaPartsAction = (args: MediaHandlerArgs) => signMediaParts(args, 'web');
+/** `POST /api/media/uploads/:mediaId/parts` in the pages app. */
+export const pagesMediaPartsAction = (args: MediaHandlerArgs) => signMediaParts(args, 'pages');
+/** `POST /api/media/uploads/:mediaId/parts` in the slides app. */
+export const slidesMediaPartsAction = (args: MediaHandlerArgs) => signMediaParts(args, 'slides');
 
 /**
  * `POST /api/media/uploads/:mediaId/complete` — assemble and verify.
@@ -440,7 +486,7 @@ async function completeMediaUpload(
       });
     }
 
-    const gate = await requireMediaAccessForObject(request, mediaId, 'complete_upload');
+    const gate = await requireMediaAccessForObject(request, mediaId, 'complete_upload', surface);
 
     // The service records the finished upload (MEDIA / CREATE) for the
     // caller, once: a repeat of a complete that already landed writes none.
@@ -495,7 +541,7 @@ async function abortMediaUpload(
     requireMethod(request, 'POST');
 
     const mediaId = requireMediaId(params.mediaId);
-    const gate = await requireMediaAccessForObject(request, mediaId, 'abort_upload');
+    const gate = await requireMediaAccessForObject(request, mediaId, 'abort_upload', surface);
 
     // `userId` binds an agent upload still staging to whoever opened it; a
     // browser upload (UPLOADING) is cancelled exactly as before. The service
@@ -542,7 +588,7 @@ async function deleteMediaObject(
     requireMethod(request, 'DELETE');
 
     const mediaId = requireMediaId(params.mediaId);
-    const gate = await requireMediaAccessForObject(request, mediaId, 'delete_media');
+    const gate = await requireMediaAccessForObject(request, mediaId, 'delete_media', surface);
 
     // The service records the delete (MEDIA / DELETE) for the caller, once:
     // a repeat on a file already deleted writes none.

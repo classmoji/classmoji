@@ -69,10 +69,13 @@ export interface AuditEntry {
  * the server-resolved `client_id` and, when the request runs under View as,
  * `impersonated_by`: neither can be set by a tool's data.
  */
-function rowData(ctx: ToolContext, data: AuditData): Prisma.InputJsonValue {
+export function rowData(
+  viewer: Pick<ToolContext['viewer'], 'clientId' | 'impersonatedBy'>,
+  data: AuditData
+): Prisma.InputJsonValue {
   return withImpersonator(
-    { via: 'mcp', ...data, client_id: ctx.viewer.clientId },
-    ctx.viewer.impersonatedBy
+    { via: 'mcp', ...data, client_id: viewer.clientId },
+    viewer.impersonatedBy
   ) as Prisma.InputJsonValue;
 }
 
@@ -132,7 +135,7 @@ function auditRow(ctx: ToolContext, entry: AuditEntry) {
     resource_type: entry.resource_type,
     resource_id: entry.resource_id ?? null,
     action: entry.action,
-    data: rowData(ctx, entry.data),
+    data: rowData(ctx.viewer, entry.data),
   };
 }
 

@@ -48,6 +48,7 @@ vi.mock('@classmoji/services', () => ({
     },
     audit: {
       create: (...args: unknown[]) => mocks.auditCreate(...args),
+      recordNonMemberRefusal: async () => {},
       record: (row: unknown) =>
         import('../../__tests__/support/auditRecord.ts').then(m =>
           m.recordThrough(r => mocks.auditCreate(r))(row)
@@ -390,14 +391,14 @@ describe('audited reads', () => {
     ]);
   });
 
-  it('writes nothing on a refusal', async () => {
+  it('writes no VIEW row on a refusal (the refusal is its own row: refusalAudit.registry.test.ts)', async () => {
     const insufficient = await call(viewer('stu-1'), 't_staff_read', { classroom: 'org/x' });
     expect(insufficient.isError).toBe(true);
     const notMember = await call(viewer('stranger'), 't_staff_read', { classroom: 'org/x' });
     expect(notMember.isError).toBe(true);
     const unknown = await call(viewer('ta-a'), 't_staff_read', { classroom: 'org/nope' });
     expect(unknown.isError).toBe(true);
-    expect(rows()).toHaveLength(0);
+    expect(rows().filter(r => r.action === 'VIEW')).toHaveLength(0);
   });
 
   it('writes nothing when the handler throws or answers isError', async () => {
@@ -482,12 +483,12 @@ describe('audited resources', () => {
     });
   });
 
-  it('a refused resources/read writes nothing', async () => {
+  it('a refused resources/read writes no VIEW row', async () => {
     const client = await connect(viewer('stu-1'));
     await expect(
       client.readResource({ uri: 'classmoji-test://org/x/detail/sub-9' })
     ).rejects.toThrow();
-    expect(rows()).toHaveLength(0);
+    expect(rows().filter(r => r.action === 'VIEW')).toHaveLength(0);
   });
 });
 

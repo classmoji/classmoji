@@ -34,6 +34,7 @@ import { normalizeSchoolId } from '~/utils/schoolId';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { lateTileSummary, latePillText, quizScoreNote, repoPointsLost } from './reportLateness';
 import type { Route } from './+types/route';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * One student, every assignment: the report a grade appeal or an office-hours
@@ -285,6 +286,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'STUDENT_GRADES_SCREEN',
     action: 'update_student_report',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.students_.$login'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const body = (await request.json()) as {
@@ -345,6 +351,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     }
     case 'update-school-id': {
       if (membership!.role !== 'OWNER') {
+        await recordRefusal(
+          request,
+          { userId, classroom, role: membership?.role },
+          { tool: 'web:admin.students_.$login', reason: 'role' }
+        );
         throw new Response('Only the owner can change a school id', { status: 403 });
       }
       const schoolId = normalizeSchoolId(body.school_id);

@@ -140,7 +140,13 @@ export const quizAttemptAdjustTool: ToolDefinition<QuizAttemptAdjustArgs> = {
       throw new ToolError('invalid_params', 'Give an emoji, a comment, or revert');
     }
     if (!(await ClassmojiService.entitlement.quizzesVisibleOrThrow(classroomId))) {
-      throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+      throw new ToolError(
+        'forbidden',
+        'Quizzes are not available in this classroom',
+        undefined,
+        undefined,
+        { refusal: 'feature_off' }
+      );
     }
 
     // S1: the attempt must be one of this classroom's quiz's attempts.

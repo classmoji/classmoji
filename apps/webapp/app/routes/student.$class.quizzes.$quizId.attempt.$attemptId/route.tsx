@@ -1,3 +1,4 @@
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { useMemo, useState } from 'react';
 import { data as reply, useNavigate, useParams, useLocation } from 'react-router';
 import { Drawer, ConfigProvider, theme, Modal } from 'antd';
@@ -83,6 +84,11 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     ? ['OWNER', 'ASSISTANT', 'TEACHER'].includes(membership.role)
     : false;
   if (!isInstructor && attemptData.attempt.user_id.toString() !== userId.toString()) {
+    await recordRefusal(
+      request,
+      { userId, classroom, role: membership?.role },
+      { tool: 'web:student.quizzes.$quizId.attempt', reason: 'not_owner' }
+    );
     throw new Response('Unauthorized', { status: 403 });
   }
 
@@ -368,6 +374,11 @@ export async function action({ params, request }: Route.ActionArgs) {
   });
   // Read-only classroom: the refusal comes back as data for the request
   // modal; a thrown 403 would replace the drawer with the error page.
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:student.quizzes.$quizId.attempt.$attemptId'
+  );
   const blocked = mutationRefusal(classroom, membership?.role);
   if (blocked) return blocked;
 

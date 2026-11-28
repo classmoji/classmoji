@@ -17,6 +17,7 @@
  * `media-url`: an action on the deck route would re-run the deck loader.
  */
 
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import getPrisma from '@classmoji/database';
 import { assertSlideAccess } from '@classmoji/auth/server';
 import {
@@ -83,6 +84,16 @@ export const action = async ({
   // classroom only the owner may. Reading and listing stay open.
   const blockIntent = (body as { intent?: unknown } | null)?.intent;
   if (blockIntent !== 'read' && blockIntent !== 'list') {
+    await recordMutationRefusal(
+      request,
+      {
+        userId,
+        classroom: { id: slide.classroom_id, status: slide.classroom.status },
+        role: membership?.role,
+        impersonatedBy,
+      },
+      'slides:html_block'
+    );
     const block = classroomWriteBlock(slide.classroom.status, membership?.role);
     if (block) return json(block, 403);
   }

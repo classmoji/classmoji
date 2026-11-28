@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Outlet, useFetcher, useLoaderData } from 'react-router';
 import dayjs from 'dayjs';
@@ -148,6 +149,7 @@ export const action = async ({
     { request, url },
     {
       action: 'mutate_form',
+      writeTool: 'forms.list',
     }
   );
 
@@ -157,6 +159,11 @@ export const action = async ({
 
   if (!formId) return { error: 'Missing form id' };
 
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership.role, impersonatedBy },
+    'forms.list'
+  );
   const blocked = formMutationBlocked(classroom, membership.role);
   if (blocked) return blocked;
 

@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   abortUpload: vi.fn(),
   listReadyMedia: vi.fn(),
   requestImpersonator: vi.fn(),
+  auditRecord: vi.fn(),
 }));
 
 class FakeMediaError extends Error {
@@ -53,6 +54,12 @@ vi.mock('@classmoji/auth/server', () => ({
   assertClassroomMutationAllowed: (...a: unknown[]) => mocks.assertClassroomMutationAllowed(...a),
   assertClassroomEntryAllowed: (...a: unknown[]) => mocks.assertClassroomEntryAllowed(...a),
   requireAuth: (...a: unknown[]) => mocks.requireAuth(...a),
+}));
+
+// The refusal recorder's writer (packages/auth/src/refusalAudit.ts).
+vi.mock('@classmoji/services/audit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/services/audit')>()),
+  record: (...a: unknown[]) => mocks.auditRecord(...a),
 }));
 
 vi.mock('@classmoji/auth/request-impersonator', () => ({
@@ -87,9 +94,13 @@ const {
   pagesMediaAbortAction,
   pagesMediaCompleteAction,
   pagesMediaDeleteAction,
+  pagesMediaPartsAction,
+  pagesMediaUploadsAction,
   slidesMediaAbortAction,
   slidesMediaCompleteAction,
   slidesMediaDeleteAction,
+  slidesMediaPartsAction,
+  slidesMediaUploadsAction,
 } = await import('@classmoji/auth/media-http');
 
 const CLASSROOM_ID = '11111111-2222-4333-8444-555555555555';
@@ -690,6 +701,126 @@ describe('an id in a classroom the caller cannot edit', () => {
     );
 
     expect(response.status).toBe(403);
+  });
+});
+
+describe('a write refused in a LOCKED classroom', () => {
+  const lockedWrites = (handlers: {
+    uploads: typeof createAction;
+    parts: typeof partsAction;
+    complete: typeof completeAction;
+    abort: typeof abortAction;
+    remove: typeof deleteAction;
+  }) => [
+    () =>
+      handlers.uploads(
+        args(
+          post('/api/media/uploads', {
+            classroomId: CLASSROOM_ID,
+            filename: 'a.png',
+            sizeBytes: 10,
+          })
+        )
+      ),
+    () =>
+      handlers.parts(
+        args(post(`/api/media/uploads/${MEDIA_ID}/parts`, { partNumbers: [1] }), {
+          mediaId: MEDIA_ID,
+        })
+      ),
+    () =>
+      handlers.complete(
+        args(
+          post(`/api/media/uploads/${MEDIA_ID}/complete`, {
+            parts: [{ partNumber: 1, etag: '"a"' }],
+          }),
+          { mediaId: MEDIA_ID }
+        )
+      ),
+    () =>
+      handlers.abort(
+        args(post(`/api/media/uploads/${MEDIA_ID}/abort`, null, 'POST'), { mediaId: MEDIA_ID })
+      ),
+    () =>
+      handlers.remove(args(post(`/api/media/${MEDIA_ID}`, null, 'DELETE'), { mediaId: MEDIA_ID })),
+  ];
+
+  it('records one row per refusal, named for the app that mounts the route', async () => {
+    mocks.findUnique.mockResolvedValue({ classroom_id: CLASSROOM_ID });
+    mocks.assertClassroomAccess.mockResolvedValue({
+      userId: 'user-1',
+      classroom: { id: CLASSROOM_ID, status: 'LOCKED' },
+      membership: { role: 'TEACHER' },
+    });
+    mocks.assertClassroomMutationAllowed.mockImplementation(() => {
+      throw new Response(JSON.stringify({ error: 'CLASSROOM_LOCKED' }), { status: 403 });
+    });
+    mocks.auditRecord.mockResolvedValue({ written: true });
+
+    for (const [surface, handlers] of [
+      [
+        'web',
+        {
+          uploads: createAction,
+          parts: partsAction,
+          complete: completeAction,
+          abort: abortAction,
+          remove: deleteAction,
+        },
+      ],
+      [
+        'pages',
+        {
+          uploads: pagesMediaUploadsAction,
+          parts: pagesMediaPartsAction,
+          complete: pagesMediaCompleteAction,
+          abort: pagesMediaAbortAction,
+          remove: pagesMediaDeleteAction,
+        },
+      ],
+      [
+        'slides',
+        {
+          uploads: slidesMediaUploadsAction,
+          parts: slidesMediaPartsAction,
+          complete: slidesMediaCompleteAction,
+          abort: slidesMediaAbortAction,
+          remove: slidesMediaDeleteAction,
+        },
+      ],
+    ] as const) {
+      mocks.auditRecord.mockClear();
+      for (const write of lockedWrites(handlers)) {
+        expect((await write()).status).toBe(403);
+      }
+      expect(mocks.auditRecord.mock.calls.map(c => c[0])).toEqual(
+        Array.from({ length: 5 }, () => ({
+          user_id: 'user-1',
+          classroom_id: CLASSROOM_ID,
+          role: 'TEACHER',
+          resource_type: 'CLASSROOM',
+          resource_id: CLASSROOM_ID,
+          action: 'ACCESS_DENIED',
+          data: { tool: `${surface}:media`, reason: 'classroom_locked' },
+        }))
+      );
+    }
+    expect(mocks.createUpload).not.toHaveBeenCalled();
+    expect(mocks.deleteMedia).not.toHaveBeenCalled();
+  });
+
+  it('a list in a LOCKED classroom is allowed and records nothing', async () => {
+    mocks.assertClassroomAccess.mockResolvedValue({
+      userId: 'user-1',
+      classroom: { id: CLASSROOM_ID, status: 'LOCKED' },
+      membership: { role: 'TEACHER' },
+    });
+    mocks.listReadyMedia.mockResolvedValue([]);
+    const response = await listLoader(
+      args(new Request(`https://app.test/api/media/list?classroomId=${CLASSROOM_ID}`))
+    );
+    expect(response.status).toBe(200);
+    expect(mocks.auditRecord).not.toHaveBeenCalled();
   });
 });
 

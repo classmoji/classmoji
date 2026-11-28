@@ -38,6 +38,13 @@ const mocks = vi.hoisted(() => ({
   deleteForm: vi.fn(),
   findByClassroomId: vi.fn(),
   publicFormUrlFor: vi.fn(),
+  record: vi.fn(),
+}));
+
+// The refusal rows (`@classmoji/auth/refusal-audit`) write through this.
+vi.mock('@classmoji/services/audit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/services/audit')>()),
+  record: (...a: unknown[]) => mocks.record(...a),
 }));
 
 vi.mock('~/utils/helpers', () => ({
@@ -276,5 +283,85 @@ describe('the forms action audits what it changed', () => {
   it('refuses a submission with no form id before reading anything', async () => {
     expect(await submit({ intent: 'delete' })).toEqual({ error: 'Form not found' });
     expect(mocks.formFindFirst).not.toHaveBeenCalled();
+  });
+});
+
+const { rememberSessionImpersonator } = await import('@classmoji/auth/request-impersonator');
+
+describe('the forms action records the refusals it makes', () => {
+  const refusalRow = (reason: string) => ({
+    user_id: 'owner-1',
+    classroom_id: 'class-1',
+    role: 'TEACHER',
+    resource_type: 'CLASSROOM',
+    resource_id: 'class-1',
+    action: 'ACCESS_DENIED',
+    data: { tool: 'web:admin.forms', reason },
+  });
+  const post = (body: Record<string, string>) => {
+    const request = new Request(`http://localhost/admin/${CLASS_SLUG}/forms`, {
+      method: 'POST',
+      body: new URLSearchParams(body),
+    });
+    rememberSessionImpersonator(request, { userId: 'owner-1' });
+    return route.action({
+      params: { class: CLASS_SLUG },
+      request,
+    } as unknown as Parameters<typeof route.action>[0]);
+  };
+
+  beforeEach(() => {
+    mocks.record.mockResolvedValue({ written: true });
+  });
+
+  it('a LOCKED classroom: the same returned refusal, one classroom_locked row', async () => {
+    mocks.assertClassroomAccess.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: { ...CLASSROOM, status: 'LOCKED' },
+      membership: { id: 'm-1', role: 'TEACHER' },
+      impersonatedBy: null,
+    });
+    const refusal = new Response(JSON.stringify({ error: 'CLASSROOM_LOCKED' }), { status: 403 });
+    mocks.formMutationBlocked.mockReturnValue(refusal);
+
+    const result = await post({ intent: 'delete', formId: OWN_FORM });
+
+    expect(result).toBe(refusal);
+    expect(mocks.record.mock.calls.map(c => c[0])).toEqual([refusalRow('classroom_locked')]);
+    expect(mocks.deleteForm).not.toHaveBeenCalled();
+  });
+
+  it('a lapsed plan: the same thrown 403, one plan row', async () => {
+    mocks.assertClassroomAccess.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: CLASSROOM,
+      membership: { id: 'm-1', role: 'TEACHER' },
+      impersonatedBy: null,
+    });
+    const refused = new Response('This feature requires a Pro subscription', { status: 403 });
+    mocks.assertProTier.mockRejectedValue(refused);
+
+    await expect(post({ intent: 'delete', formId: OWN_FORM })).rejects.toBe(refused);
+    expect(mocks.record.mock.calls.map(c => c[0])).toEqual([refusalRow('plan')]);
+  });
+
+  it('a page load refused for the plan writes no row (a write is what is recorded)', async () => {
+    mocks.assertProTier.mockRejectedValue(new Response('Pro', { status: 403 }));
+    const request = new Request(`http://localhost/admin/${CLASS_SLUG}/forms`);
+    await expect(
+      route.loader({ params: { class: CLASS_SLUG }, request } as unknown as Parameters<
+        typeof route.loader
+      >[0])
+    ).rejects.toBeInstanceOf(Response);
+    expect(mocks.record).not.toHaveBeenCalled();
+  });
+
+  it('a failed write leaves the refusal as it was', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.record.mockRejectedValue(new Error('database away'));
+    const refused = new Response('This feature requires a Pro subscription', { status: 403 });
+    mocks.assertProTier.mockRejectedValue(refused);
+    await expect(post({ intent: 'delete', formId: OWN_FORM })).rejects.toBe(refused);
+    quiet.mockRestore();
   });
 });

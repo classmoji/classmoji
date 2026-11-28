@@ -15,6 +15,7 @@ import { waitForRunCompletion } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /** The roles this screen may grant. STUDENT is the roster's business. */
 const STAFF_ROLES = ['ASSISTANT', 'TEACHER', 'OWNER'] as const;
@@ -181,6 +182,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     action: 'manage_staff',
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.staff'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const isGitLab = classroom.git_organization?.provider === 'GITLAB';
 

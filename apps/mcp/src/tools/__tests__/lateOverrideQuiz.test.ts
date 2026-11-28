@@ -454,7 +454,14 @@ describe('submission_late_override (quiz) — through the registry', () => {
     expect(result.isError).toBe(true);
     expect(parse(result)).toMatchObject({ error: 'forbidden' });
     expect(mocks.setQuizLateWaiver).not.toHaveBeenCalled();
-    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    // The refusal's own row, and nothing else.
+    expect(mocks.auditCreate.mock.calls.map(c => c[0])).toEqual([
+      expect.objectContaining({
+        action: 'ACCESS_DENIED',
+        role,
+        data: expect.objectContaining({ tool: 'submission_late_override', reason: 'role' }),
+      }),
+    ]);
   });
 
   it('refuses a TEACHER on a LOCKED classroom (the webapp mutation gate)', async () => {

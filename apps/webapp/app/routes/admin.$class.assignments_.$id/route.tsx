@@ -28,6 +28,8 @@ import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { auditActor } from '~/utils/auditActor.server';
 import { withContributions } from '~/utils/repoContributions.server';
+import { recordView } from '~/utils/viewAudit.server';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * The assignment page: one REPO assignment, every student (or team) copy of
@@ -103,6 +105,18 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     autograding_result: autogradingByRepo.get(repo.id) ?? null,
   }));
 
+  // Every student's submission of this assignment (the MCP's list_submissions
+  // row filtered by assignment_id).
+  await recordView(
+    request,
+    { userId, classroom, membership },
+    {
+      resourceType: 'GIT_REPO_ASSIGNMENT',
+      tool: 'web:assignment.submissions',
+      data: { assignment_id: assignment.id, count: repos.length },
+    }
+  );
+
   // What the assignment modal needs to edit this assignment.
   const [allAssignments, modules, repositories, candidates, students, quizzesVisible] =
     await Promise.all([
@@ -155,8 +169,18 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     action: 'manage_graders',
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.assignments_.$id'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   if (membership!.role !== 'OWNER' && membership!.role !== 'TEACHER') {
+    await recordRefusal(
+      request,
+      { userId: gate.userId, classroom, role: membership?.role },
+      { tool: 'web:admin.assignments_.$id', reason: 'role' }
+    );
     throw new Response('Only owners and teachers can change graders', { status: 403 });
   }
 

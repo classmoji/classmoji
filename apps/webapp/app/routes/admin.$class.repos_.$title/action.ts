@@ -9,6 +9,7 @@ import { auditActor } from '~/utils/auditActor.server';
 import { addClassroomAuditLog } from '~/utils/helpers';
 import { tasks } from '@trigger.dev/sdk/v3';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 const REPO_NOT_FOUND = 'Repository not found.';
 const SUBMISSION_NOT_FOUND = 'Submission not found.';
@@ -26,6 +27,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     action: 'repository_action',
   });
   const { classroom, userId, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.repos_.$title'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

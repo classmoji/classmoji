@@ -3,6 +3,7 @@ import { tasks } from '@trigger.dev/sdk';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * POST /api/repos/:id/refresh
@@ -34,7 +35,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   // resolving the classroom and then handing its slug to the auth layer sent it
   // through a second lookup, so nothing tied the authorized classroom to the
   // assignment refreshed below.
-  const { classroom: accessClassroom, membership } = await assertClassroomAccess({
+  const {
+    classroom: accessClassroom,
+    membership,
+    userId,
+  } = await assertClassroomAccess({
     request,
     classroomId: repoAssignment.git_repo.classroom_id,
     allowedRoles: ['OWNER', 'TEACHER', 'ASSISTANT'],
@@ -42,6 +47,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     attemptedAction: 'refresh_repo_analytics',
     metadata: { git_repo_assignment_id: repositoryAssignmentId },
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom: accessClassroom, role: membership?.role },
+    'web:api.repos.$id.refresh'
+  );
   assertClassroomMutationAllowed({ status: accessClassroom.status, role: membership!.role });
 
   const handle = await tasks.trigger('refresh-repo-analytics', {

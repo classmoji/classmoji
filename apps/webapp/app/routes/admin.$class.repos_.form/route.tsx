@@ -12,6 +12,7 @@ import getPrisma from '@classmoji/database';
 import { ActionTypes } from '~/constants';
 import { gitTerms } from '~/utils/gitWeb';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -191,6 +192,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     action: 'create_repository',
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.repos_.form'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const terms = gitTerms(classroom.git_organization?.provider === 'GITLAB');
 

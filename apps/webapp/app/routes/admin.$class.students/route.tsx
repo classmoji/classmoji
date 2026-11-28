@@ -23,6 +23,8 @@ import { SearchInput } from '~/components';
 import { pickOwnerOnlyContactFields } from '~/utils/studentFields.server';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
+import { recordView } from '~/utils/viewAudit.server';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * A roster row as it leaves the loader.
@@ -52,7 +54,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // Reading the roster is a teaching-team right: OWNER, TEACHER and ASSISTANT
   // all need to know who is in the class. The MUTATIONS in this route stay
   // OWNER-only and carry their own gate — see the action below.
-  const { classroom, membership } = await requireClassroomTeachingTeam(request, classSlug, {
+  const { classroom, membership, userId } = await requireClassroomTeachingTeam(request, classSlug, {
     resourceType: 'STUDENT_ROSTER',
     action: 'view_roster',
   });
@@ -138,6 +140,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // The invite link's code is as good as an invitation, so only the people
   // who may manage the roster receive it.
   const joinLink = canManage ? await ClassmojiService.joinLink.getJoinLink(classroom.id) : null;
+
+  // The roster is other people's data: one VIEW row per load (the MCP's
+  // get_roster row, STUDENT_ROSTER).
+  await recordView(
+    request,
+    { userId, classroom, membership },
+    { resourceType: 'STUDENT_ROSTER', tool: 'web:students.view', data: { count: students.length } }
+  );
 
   return {
     students: rosterStudents,
@@ -263,6 +273,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     action: 'remove_student',
   });
   const { userId, classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.students'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

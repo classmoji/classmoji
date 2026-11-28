@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { gitWeb } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
@@ -949,6 +950,15 @@ export const action = async ({
   // only the owner may. Tagged with the intent, which the editor's handlers
   // (the image dialog's pending upload among them) key on.
   if (!(typeof intent === 'string' && DECK_READ_INTENTS.has(intent))) {
+    await recordMutationRefusal(
+      request,
+      {
+        userId: actorId,
+        classroom: { id: slide.classroom_id, status: slide.classroom.status },
+        role: membership?.role,
+      },
+      'slides:deck'
+    );
     const refusal = classroomWriteRefusal(slide.classroom.status, membership?.role, {
       ...(typeof intent === 'string' ? { intent } : {}),
     });

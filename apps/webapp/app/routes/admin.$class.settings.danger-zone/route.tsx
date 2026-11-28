@@ -17,6 +17,7 @@ import {
   isImpersonatingSession,
 } from '~/utils/impersonationSession';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 // DB-only read: the exact cleanup plan the action would execute, so the modal
 // can show it before the user confirms. No GitHub calls — same plan, one source.
@@ -254,6 +255,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'SETTINGS',
     action: 'delete_classroom',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.settings.danger-zone'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   // namedAction consumes the request body for the action name lookup only when

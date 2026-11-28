@@ -22,8 +22,8 @@ const read = (relative: string) =>
 
 /** Route folder → the export line it must carry. */
 const MOUNTS: Record<string, string> = {
-  'api.media.uploads': 'export { mediaUploadsAction as action }',
-  'api.media.uploads_.$mediaId.parts': 'export { mediaPartsAction as action }',
+  'api.media.uploads': 'export { slidesMediaUploadsAction as action }',
+  'api.media.uploads_.$mediaId.parts': 'export { slidesMediaPartsAction as action }',
   'api.media.uploads_.$mediaId.complete': 'export { slidesMediaCompleteAction as action }',
   'api.media.uploads_.$mediaId.abort': 'export { slidesMediaAbortAction as action }',
   'api.media.$mediaId': 'export { slidesMediaDeleteAction as action }',

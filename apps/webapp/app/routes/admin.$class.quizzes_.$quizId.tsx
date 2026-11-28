@@ -25,6 +25,7 @@ import {
 } from '~/utils/quizPayloads';
 import { namedAction } from '~/utils/namedAction.server';
 import { assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 dayjs.extend(relativeTime);
 
@@ -271,6 +272,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   });
   // Every branch of this action mutates, so the classroom-status check belongs
   // with the gate rather than inside a branch.
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.quizzes_.$quizId'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   if (!(await quizzesVisibleOrThrow(classroom.id))) {

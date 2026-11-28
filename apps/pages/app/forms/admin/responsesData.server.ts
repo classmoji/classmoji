@@ -137,9 +137,11 @@ export async function requireFormForResponses(
   classroomSlug: string,
   formSlug: string,
   args: { request: Request; url: URL },
-  action: string
+  action: string,
+  /** For a write: the tool a plan refusal is recorded under (see assertFormAdmin). */
+  writeTool?: string
 ): Promise<ResponsesContext> {
-  const access = await assertFormAdmin(classroomSlug, args, { action });
+  const access = await assertFormAdmin(classroomSlug, args, { action, writeTool });
 
   const form = await ClassmojiService.form.findBySlug(access.classroom.id, formSlug);
   if (!form) {
