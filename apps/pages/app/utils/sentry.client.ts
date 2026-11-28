@@ -66,6 +66,10 @@ export const initSentry = (
   init({
     dsn: config.dsn,
     environment: config.environment,
+    // Our first-party relay (apps/errors) when the server configured one:
+    // blockers refuse Sentry's ingest host. No fallback: while it is down,
+    // browser events are lost. Absent: straight to Sentry, as before.
+    ...(config.tunnel ? { tunnel: config.tunnel } : {}),
     // Sentry 11 collects cookies, headers, bodies and user details unless told
     // not to. These are its old restrictive defaults (sendDefaultPii off): the
     // only thing known about a person stays their internal user id.

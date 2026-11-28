@@ -91,6 +91,10 @@
         // wrong prefix silently signs everyone out (Fly-only secret until now).
         "COOKIE_PREFIX": "classmoji-staging",
         // Workers have no FLY_APP_NAME to derive it from (SENTRY_DSN is a secret).
+        // SENTRY_TUNNEL_URL is NOT a var here: CI pushes it as an optional
+        // secret from Infisical (deploy-admin-worker), so the relay is switched
+        // on there, once its host answers. wrangler refuses a var and a secret
+        // of the same name.
         "SENTRY_ENVIRONMENT": "staging"
       },
       "observability": {

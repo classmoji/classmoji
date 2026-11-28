@@ -1,0 +1,19 @@
+{
+  "name": "@classmoji/errors-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that relays the browsers' Sentry envelopes for our project only",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "cf:dev:local": "wrangler dev --env dev",
+    "cf:types": "wrangler types --env staging"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261023.1",
+    "@sentry/core": "11.11.0",
+    "vitest": "^5.1.0",
+    "wrangler": "4.156.1"
+  }
+}
