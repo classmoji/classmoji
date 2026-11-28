@@ -19,6 +19,13 @@ const mocks = vi.hoisted(() => ({
   removeGraderInClassroom: vi.fn(),
   requestImpersonator: vi.fn(),
   auditRecord: vi.fn(),
+  refusalRecord: vi.fn(),
+}));
+
+// The refusal row (`@classmoji/auth/refusal-audit`) writes through this.
+vi.mock('@classmoji/services/audit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/services/audit')>()),
+  record: (...a: unknown[]) => mocks.refusalRecord(...a),
 }));
 
 vi.mock('@classmoji/auth/request-impersonator', () => ({
@@ -158,7 +165,7 @@ describe('assignment page: grader actions', () => {
   );
 
   it.each(['addGrader', 'removeGrader'] as const)(
-    'the /assistant re-export refuses an assistant’s %s before anything is looked up',
+    'the /assistant re-export refuses an assistant’s %s before anything is looked up, and records the refusal',
     async name => {
       mocks.requireClassroomTeachingTeam.mockResolvedValue({
         userId: 'ta-1',
@@ -170,8 +177,19 @@ describe('assignment page: grader actions', () => {
       });
       expect(mocks.addGraderInClassroom).not.toHaveBeenCalled();
       expect(mocks.removeGraderInClassroom).not.toHaveBeenCalled();
-      expect(mocks.requestImpersonator).not.toHaveBeenCalled();
       expect(mocks.auditRecord).not.toHaveBeenCalled();
+      // The refusal's own row, and nothing else.
+      expect(mocks.refusalRecord.mock.calls.map(c => c[0])).toEqual([
+        {
+          user_id: 'ta-1',
+          classroom_id: 'class-1',
+          role: 'ASSISTANT',
+          resource_type: 'CLASSROOM',
+          resource_id: 'class-1',
+          action: 'ACCESS_DENIED',
+          data: { tool: 'web:admin.assignments_.$id', reason: 'role' },
+        },
+      ]);
     }
   );
 

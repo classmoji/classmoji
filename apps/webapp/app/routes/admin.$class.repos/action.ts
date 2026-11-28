@@ -13,6 +13,7 @@ import { ActionTypes } from '~/constants';
 import { addClassroomAuditLog } from '~/utils/helpers';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
@@ -21,6 +22,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'REPOSITORIES',
     action: 'manage_repositories',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.repos'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const terms = gitTerms(isGitLabClassroom(classroom));

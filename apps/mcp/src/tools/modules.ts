@@ -61,6 +61,7 @@ import { ToolError } from '../mcp/errors.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
 import { assertProTier } from '../authz/proTier.ts';
 import {
+  assertRowInClassroom,
   noteServiceAudit,
   ok,
   OWNER_ONLY,
@@ -486,9 +487,7 @@ export const moduleDeleteTool: ToolDefinition<ModuleDeleteArgs> = {
     // S1: the module with what it owns, verified against the authorized
     // classroom. Missing and foreign get the same not_found.
     const module = await ClassmojiService.module.findById(args.module_id);
-    if (!module || module.classroom_id !== classroom.classroomId) {
-      throw scopedNotFound('Module');
-    }
+    assertRowInClassroom(module, module?.classroom_id, ctx, 'Module');
 
     // What this caller can see of it. A classroom that shows no quizzes lists
     // no quiz assignment (list_modules), so none may be named or counted here.
@@ -689,9 +688,7 @@ export const moduleReorderTool: ToolDefinition<ModuleReorderArgs> = {
       // S1: the module with what it owns, verified against the authorized
       // classroom. Missing and foreign get the same not_found.
       const module = await ClassmojiService.module.findById(args.module_id);
-      if (!module || module.classroom_id !== classroom.classroomId) {
-        throw scopedNotFound('Module');
-      }
+      assertRowInClassroom(module, module?.classroom_id, ctx, 'Module');
       moduleId = module.id;
 
       // The rows list_modules does not show this caller: quiz assignments

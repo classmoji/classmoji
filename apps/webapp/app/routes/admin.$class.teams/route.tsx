@@ -15,7 +15,9 @@ import { useGitWeb } from '~/hooks/useGitWeb';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
+import { recordView } from '~/utils/viewAudit.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 interface Team {
   id: string;
@@ -36,12 +38,19 @@ interface Team {
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
 
-  const { classroom } = await requireClassroomAdmin(request, classSlug, {
+  const gate = await requireClassroomAdmin(request, classSlug, {
     resourceType: 'TEAMS',
     action: 'view_teams',
   });
+  const { classroom } = gate;
 
   const teams = await ClassmojiService.team.findByClassroomId(classroom.id);
+  // Every team and its members (the MCP's list_teams row, TEAMS).
+  await recordView(request, gate, {
+    resourceType: 'TEAMS',
+    tool: 'web:teams.view',
+    data: { count: teams.length },
+  });
   return { teams };
 };
 
@@ -228,6 +237,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     action: 'manage_teams',
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.teams'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

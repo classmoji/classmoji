@@ -22,6 +22,7 @@ import { gitTerms } from '~/utils/gitWeb';
 import { loadQuizzesVisible, quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import { editMayRelease, openInExistingRepos } from '~/utils/assignmentRelease.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -77,6 +78,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     action: 'manage_assignments',
   });
   const { classroom, membership, userId } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.assignments'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const terms = gitTerms(classroom.git_organization?.provider === 'GITLAB');
 

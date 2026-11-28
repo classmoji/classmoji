@@ -34,6 +34,7 @@ import type { Route } from './+types/route';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import type React from 'react';
 import type { IconProps } from '@tabler/icons-react';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 const { Text } = Typography;
 
@@ -260,6 +261,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       quiz_id: typeof data.id === 'string' ? data.id : null,
     },
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.quizzes'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   // Checked here as well as in the loader: a tab opened before quizzes were
   // hidden can still post, and a publish emails the class.

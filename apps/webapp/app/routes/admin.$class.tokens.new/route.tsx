@@ -12,6 +12,7 @@ import Tasks from '@classmoji/tasks';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 const InlineRow = ({
   icon: Icon,
@@ -275,6 +276,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     action: 'assign_tokens_bulk',
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.tokens.new'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

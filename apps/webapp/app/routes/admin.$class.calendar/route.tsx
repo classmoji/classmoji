@@ -44,6 +44,7 @@ import EditEventModal, {
 } from '~/components/features/calendar/EditEventModal';
 import EventCard from '~/components/features/calendar/EventCard';
 import EventLinks from '~/components/features/calendar/EventLinks';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -167,7 +168,19 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'CALENDAR',
     attemptedAction: 'modify',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.calendar'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
+  // A refusal below is recorded (an ACCESS_DENIED row with its reason code).
+  const refuse = (reason: 'role' | 'not_owner' | 'other_classroom') =>
+    recordRefusal(
+      request,
+      { userId, classroom, role: membership?.role },
+      { tool: 'web:admin.calendar', reason }
+    );
 
   const isAdmin = ['OWNER', 'TEACHER'].includes(membership!.role);
 
@@ -217,6 +230,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     // create was the one branch that skipped it, and it is the branch where the
     // policy actually applies.
     if (!isAdmin && !assistantMayCreateEventType(createData.event_type)) {
+      await refuse('role');
       return data({ success: false, error: ASSISTANT_EVENT_TYPE_MESSAGE }, { status: 403 });
     }
 
@@ -269,6 +283,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
     // OWNER/TEACHER can edit any event, ASSISTANT can only edit their own
     if (!isAdmin && String(event.created_by) !== String(userId)) {
+      await refuse('not_owner');
       return data(
         { success: false, error: 'Unauthorized - you can only edit your own events' },
         { status: 403 }
@@ -291,6 +306,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     // the create form: an assistant could add office hours and then retype the
     // event as a lecture.
     if (!isAdmin && !assistantMayChangeEventType(updateData.event_type, event.event_type)) {
+      await refuse('role');
       return data({ success: false, error: ASSISTANT_EVENT_TYPE_MESSAGE }, { status: 403 });
     }
 
@@ -376,6 +392,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
       // OWNER/TEACHER can delete any event, ASSISTANT can only delete their own
       if (!isAdmin && String(event.created_by) !== String(userId)) {
+        await refuse('not_owner');
         return data(
           { success: false, error: 'Unauthorized - you can only delete your own events' },
           { status: 403 }
@@ -408,6 +425,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   if (intent === 'update_deadline') {
     // Only OWNER and TEACHER can move deadlines (not ASSISTANT)
     if (!isAdmin) {
+      await refuse('role');
       return data(
         { success: false, error: 'Unauthorized - only teachers can move deadlines' },
         { status: 403 }
@@ -426,6 +444,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
     // Verify assignment belongs to this classroom (through its module)
     if (assignment.module.classroom_id !== classroom.id) {
+      await refuse('other_classroom');
       return data(
         { success: false, error: 'Assignment does not belong to this classroom' },
         { status: 403 }

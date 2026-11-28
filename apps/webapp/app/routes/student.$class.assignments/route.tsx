@@ -15,6 +15,7 @@ import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import ProgressSummaryCard, { type BucketCounts } from './ProgressSummaryCard';
 import AssignmentsTabsCard, { type AssignmentRow } from './AssignmentsTabsCard';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 interface AssignmentsData {
   classroomTitle: string;
@@ -225,6 +226,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         if (idFrom(claimed) && claimed !== userId) {
           throw new Response('Forbidden', { status: 403 });
         }
+        await recordMutationRefusal(
+          request,
+          { userId, classroom, role: membership?.role },
+          'web:student.assignments'
+        );
         assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
         const hours = checkBody(classroom.id);
 
@@ -253,6 +259,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           selfAccessRoles: ['STUDENT'],
         });
         const { classroom, membership } = gate;
+        await recordMutationRefusal(
+          request,
+          { userId: gate.userId, classroom, role: membership?.role },
+          'web:student.assignments'
+        );
         assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
         const hours = checkBody(classroom.id);
 

@@ -34,6 +34,7 @@ import {
 import type { SubdomainAvailabilityResponse } from '../api.site.availability/availability.ts';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal, refusalRecorded } from '@classmoji/auth/refusal-audit';
 
 /**
  * Class Settings › Website — where an instructor turns the public course site
@@ -241,6 +242,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   const { classroom, membership } = gate;
   // Who the site service records each change for.
   const actor = (tool: string) => auditActor(request, gate, tool);
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.settings.website'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = (await request.json()) as {
@@ -310,7 +316,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
      */
     async saveCustomDomain() {
       try {
-        await assertProTier(classSlug);
+        await refusalRecorded(
+          request,
+          { userId: gate.userId, classroom, role: membership?.role },
+          { tool: 'web:settings.website.custom_domain', reason: 'plan' },
+          () => assertProTier(classSlug)
+        );
       } catch {
         return {
           error: 'Custom domains require an active Pro subscription.',

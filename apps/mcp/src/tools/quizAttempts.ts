@@ -133,7 +133,13 @@ export const listQuizAttemptsTool: ToolDefinition<ListQuizAttemptsArgs> = {
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
     if (!(await ClassmojiService.entitlement.quizzesVisibleOrThrow(classroomId))) {
-      throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+      throw new ToolError(
+        'forbidden',
+        'Quizzes are not available in this classroom',
+        undefined,
+        undefined,
+        { refusal: 'feature_off' }
+      );
     }
 
     const quiz = await loadQuizInClassroom(args.quiz_id, ctx);

@@ -11,6 +11,7 @@ import { pickSettings } from '~/utils/pickSettings';
 import { addClassroomAuditLog } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /** The remap body's `mappings` (client JSON): a non-empty list of emoji pairs, else null. */
 export const parseRemapMappings = (
@@ -72,6 +73,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     action: 'update_grade_settings',
   });
   const { classroom, membership, userId } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.settings.grades'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

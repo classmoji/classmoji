@@ -105,7 +105,9 @@ async function assertCanModifyEvent(ctx: ToolContext, createdBy: string): Promis
   throw new ToolError(
     'forbidden',
     'Assistants can only modify calendar events they created',
-    'INSUFFICIENT_ROLE'
+    'INSUFFICIENT_ROLE',
+    undefined,
+    { refusal: 'not_owner' }
   );
 }
 

@@ -169,7 +169,9 @@ export const slideCreateTool: ToolDefinition<SlideCreateArgs> = {
     } catch (error) {
       // The free plan's slide limit: the same sentence the web shows.
       if (hasErrorCode(error, 'PLAN_CONTENT_LIMIT')) {
-        throw new ToolError('forbidden', (error as Error).message);
+        throw new ToolError('forbidden', (error as Error).message, undefined, undefined, {
+          refusal: 'plan',
+        });
       }
       if (hasErrorCode(error, slideService.SLIDE_CONTENT_PATH_CONFLICT)) {
         throw new ToolError('invalid_params', (error as Error).message);

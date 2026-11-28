@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -261,7 +262,8 @@ export const action = async ({
     params.classroomSlug!,
     params.formSlug!,
     { request, url },
-    responsesGateAction(body.intent)
+    responsesGateAction(body.intent),
+    'forms.responses'
   );
 
   if (body.intent === REVEAL_INTENT) return revealIdentity(context, body.responseId);
@@ -269,6 +271,16 @@ export const action = async ({
   // Same classroom-status gate the phase-2 form mutations use: a LOCKED or
   // UNPUBLISHED classroom is read-only for everyone but its owner, and a triage
   // label is classroom data like any other.
+  await recordMutationRefusal(
+    request,
+    {
+      userId: context.userId,
+      classroom: context.classroom,
+      role: context.membership.role,
+      impersonatedBy: context.impersonatedBy,
+    },
+    'forms.responses'
+  );
   const blocked = formMutationBlocked(context.classroom, context.membership.role);
   if (blocked) return blocked;
   const requested = Array.isArray(body.responseIds) ? body.responseIds.slice(0, MAX_BULK) : [];

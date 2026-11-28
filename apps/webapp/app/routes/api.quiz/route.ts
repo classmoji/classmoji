@@ -29,6 +29,7 @@
  * - recordModalOpen: Calculates gap time and adds to unfocused duration when modal reopens
  * The timing actions answer 409 for an `ai_agent` attempt too.
  */
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { addClassroomAuditLog, assertClassroomAccess } from '~/utils/helpers';
 import { sessionImpersonator } from '@classmoji/auth/request-impersonator';
 import { assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
@@ -320,6 +321,11 @@ export async function action({ request }: Route.ActionArgs) {
       attemptedAction: data._action,
       metadata: context.metadata,
     });
+    await recordMutationRefusal(
+      request,
+      { userId: access.userId, classroom: access.classroom, role: access.membership?.role },
+      'web:api.quiz'
+    );
     assertClassroomMutationAllowed({
       status: access.classroom.status,
       role: access.membership!.role,
@@ -339,6 +345,11 @@ export async function action({ request }: Route.ActionArgs) {
     // catch below answers it as any other failure (a 500 with fixed copy), so
     // it neither serves the quiz nor tells the student quizzes are gone.
     if (!(await quizzesVisibleOrThrow(context.classroomId))) {
+      await recordRefusal(
+        request,
+        { userId: access.userId, classroom: access.classroom, role: access.membership?.role },
+        { tool: 'web:api.quiz', reason: 'feature_off' }
+      );
       return new Response(JSON.stringify(QUIZZES_UNAVAILABLE_BODY), {
         status: 403,
         headers: { 'Content-Type': 'application/json' },
@@ -346,6 +357,14 @@ export async function action({ request }: Route.ActionArgs) {
     }
 
     const { userId } = access;
+    // A member acting on someone else's attempt: recorded in the classroom the
+    // gate authorized, never the attempt's id (it came with the request).
+    const recordNotOwner = () =>
+      recordRefusal(
+        request,
+        { userId, classroom: access.classroom, role: access.membership?.role },
+        { tool: 'web:api.quiz', reason: 'not_owner' }
+      );
 
     /**
      * The pre-attempt source-material check (quiz source material §4.3).
@@ -439,6 +458,7 @@ export async function action({ request }: Route.ActionArgs) {
 
             // Verify ownership
             if (attemptData.attempt.user_id.toString() !== userId.toString()) {
+              await recordNotOwner();
               return new Response(JSON.stringify({ error: 'Unauthorized' }), {
                 status: 403,
                 headers: { 'Content-Type': 'application/json' },
@@ -516,6 +536,7 @@ export async function action({ request }: Route.ActionArgs) {
           }
 
           if (attempt.user_id.toString() !== userId.toString()) {
+            await recordNotOwner();
             return new Response(JSON.stringify({ error: 'Forbidden' }), {
               status: 403,
               headers: { 'Content-Type': 'application/json' },
@@ -576,6 +597,7 @@ export async function action({ request }: Route.ActionArgs) {
           }
 
           if (attempt.user_id.toString() !== userId.toString()) {
+            await recordNotOwner();
             return new Response(JSON.stringify({ error: 'Forbidden' }), {
               status: 403,
               headers: { 'Content-Type': 'application/json' },
@@ -628,6 +650,7 @@ export async function action({ request }: Route.ActionArgs) {
           }
 
           if (attempt.user_id.toString() !== userId.toString()) {
+            await recordNotOwner();
             return new Response(JSON.stringify({ error: 'Forbidden' }), {
               status: 403,
               headers: { 'Content-Type': 'application/json' },

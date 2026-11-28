@@ -3,15 +3,17 @@ import { useNavigate, Outlet } from 'react-router';
 import { TokensLog, ButtonNew } from '~/components';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
+import { recordView } from '~/utils/viewAudit.server';
 import type { Route } from './+types/route';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
 
-  const { classroom } = await requireClassroomAdmin(request, classSlug, {
+  const gate = await requireClassroomAdmin(request, classSlug, {
     resourceType: 'TOKEN_HISTORY',
     action: 'view_transactions',
   });
+  const { classroom } = gate;
 
   const transactions = await ClassmojiService.token.findTransactions({
     classroom_id: classroom.id,
@@ -20,6 +22,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     classroom.id,
     'STUDENT'
   );
+  // Every student's token ledger.
+  await recordView(request, gate, {
+    resourceType: 'TOKEN_HISTORY',
+    tool: 'web:tokens.view',
+    data: { count: transactions.length },
+  });
   return { transactions, students };
 };
 

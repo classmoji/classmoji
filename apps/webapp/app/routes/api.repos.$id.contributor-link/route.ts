@@ -3,6 +3,7 @@ import getPrisma from '@classmoji/database';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * POST /api/repos/:id/contributor-link
@@ -51,6 +52,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     metadata: { git_repo_id: repositoryId },
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:api.repos.$id.contributor-link'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   let body: { github_login?: string; user_id?: string | null };

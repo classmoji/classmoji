@@ -13,6 +13,7 @@ import {
 } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * Load a GitRepoAssignment by id and confirm it belongs to `classroomId`.
@@ -51,6 +52,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         attemptedAction: 'autograde',
         metadata: { repositoryId: data.repositoryId },
       });
+      await recordMutationRefusal(
+        request,
+        { userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
       // Github: Actions workflow; GitLab: a .gitlab-ci.yml (needs a runner).
 
@@ -144,6 +150,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         metadata: { git_repo_assignment_id: data.gitRepoAssignment?.id },
       });
       const { userId, classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
       const grade = data.grade;
@@ -210,6 +221,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         metadata: { git_repo_assignment_id: data.gitRepoAssignment?.id },
       });
       const { classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId: gate.userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
       const gitRepoAssignment = await loadClassroomScopedGitRepoAssignment(
@@ -277,6 +293,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         metadata: { git_repo_assignment_id: data.git_repo_assignment_id },
       });
       const { classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId: gate.userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
       const { is_late_override } = data;
@@ -325,6 +346,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         metadata: { git_repo_assignment_id: data.git_repo_assignment_id },
       });
       const { classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId: gate.userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
       const gitRepoAssignment = await loadClassroomScopedGitRepoAssignment(
@@ -381,6 +407,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         metadata: { assignment_id: data.assignment_id },
       });
       const { classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId: gate.userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
       const { assignment_id, grades_released } = data;

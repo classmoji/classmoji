@@ -27,6 +27,7 @@ import { TableActionButtons, RecentViewers } from '~/components';
 import { SlideActionLink, SlideKindChip } from '~/components/features/slides';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * A row of this list.
@@ -131,6 +132,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'SLIDES',
     attemptedAction: 'update_slide_visibility',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.slides'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   // Three short fields, read capped.

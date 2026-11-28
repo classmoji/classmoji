@@ -14,6 +14,7 @@ import {
   assertClassroomMutationAllowed,
 } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /** A grade item as the table reads it, and nothing more. */
 const projectGradedItem = (item: GradedItem): GradedItem => ({
@@ -387,6 +388,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'GRADES',
     action: 'update_grades',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.grades'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

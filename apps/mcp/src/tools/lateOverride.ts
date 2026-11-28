@@ -142,7 +142,13 @@ async function quizLateOverride(args: LateOverrideArgs & { student_id: string },
   // whose quizzes are hidden (not Pro, switched off, or no quiz runtime) has none
   // to name, and says so the same way before anything is looked up.
   if (!(await ClassmojiService.entitlement.quizzesVisibleOrThrow(classroomId))) {
-    throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+    throw new ToolError(
+      'forbidden',
+      'Quizzes are not available in this classroom',
+      undefined,
+      undefined,
+      { refusal: 'feature_off' }
+    );
   }
 
   let assignmentId: string;
@@ -188,7 +194,15 @@ async function quizLateOverride(args: LateOverrideArgs & { student_id: string },
       throw new ToolError('invalid_params', 'This student has no late attempt on this quiz');
     }
     if (code === 'self') {
-      throw new ToolError('forbidden', 'You cannot waive your own late penalty');
+      throw new ToolError(
+        'forbidden',
+        'You cannot waive your own late penalty',
+        undefined,
+        undefined,
+        {
+          refusal: 'self',
+        }
+      );
     }
     if (code === 'not_student') throw scopedNotFound('Student');
     if (code === 'not_found') throw scopedNotFound('Assignment');

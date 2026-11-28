@@ -278,13 +278,14 @@ export const findRegradeOptions = async (query: Prisma.GitRepoAssignmentWhereInp
 
 /**
  * What a new repo regrade request reads of its submission: the scoping the
- * caller checks (repo's classroom and student), the grades it snapshots, and
- * what the `request_regrade` task reads to email the assigned graders.
+ * caller checks (repo's classroom, student and team), the grades it
+ * snapshots, and what the `request_regrade` task reads to email the assigned
+ * graders.
  */
 const REGRADE_REQUEST_SELECT = {
   id: true,
   provider_issue_number: true,
-  git_repo: { select: { name: true, classroom_id: true, student_id: true } },
+  git_repo: { select: { name: true, classroom_id: true, student_id: true, team_id: true } },
   assignment: { select: { title: true } },
   graders: { select: { grader: { select: { name: true, email: true } } } },
   grades: { select: { emoji: true } },

@@ -12,6 +12,7 @@ import { classroomForClient } from '~/utils/classroomForClient';
 import { pickSettings } from '~/utils/pickSettings';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
@@ -97,6 +98,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     attemptedAction: 'modify_extension_settings',
   });
   const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.settings.extension'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();

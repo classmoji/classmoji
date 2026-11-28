@@ -10,16 +10,18 @@ import { UserThumbnailView, TableActionButtons } from '~/components';
 import { action } from './action';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
+import { recordView } from '~/utils/viewAudit.server';
 import type { Route } from './+types/route';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
   const slug = params.slug!;
 
-  const { classroom } = await requireClassroomAdmin(request, classSlug, {
+  const gate = await requireClassroomAdmin(request, classSlug, {
     resourceType: 'TEAMS',
     action: 'view_team_edit',
   });
+  const { classroom } = gate;
 
   const students = await ClassmojiService.classroomMembership.findUsersByRole(
     classroom.id,
@@ -40,6 +42,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const provider = classroom.git_organization?.provider;
   const canRenameTeam = provider === 'GITHUB' || provider === 'GITLAB';
   const isGitLab = provider === 'GITLAB';
+
+  // One team's members, and the roster to add from.
+  await recordView(request, gate, {
+    resourceType: 'TEAMS',
+    resourceId: team.id,
+    tool: 'web:team.view',
+  });
 
   return {
     team,

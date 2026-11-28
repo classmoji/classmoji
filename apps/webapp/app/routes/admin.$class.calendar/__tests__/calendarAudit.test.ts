@@ -35,6 +35,13 @@ const mocks = vi.hoisted(() => ({
   getEventById: vi.fn(),
   assignmentFindById: vi.fn(),
   assignmentUpdate: vi.fn(),
+  record: vi.fn(),
+}));
+
+// The refusal rows (`@classmoji/auth/refusal-audit`) write through this.
+vi.mock('@classmoji/services/audit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/services/audit')>()),
+  record: (...a: unknown[]) => mocks.record(...a),
 }));
 
 vi.mock('~/utils/helpers', () => ({
@@ -885,5 +892,70 @@ describe('calendar action — a quiz deadline where quizzes are hidden', () => {
 
     expect(mocks.quizzesVisibleOrThrow).not.toHaveBeenCalled();
     expect(mocks.assignmentUpdate).toHaveBeenCalled();
+  });
+});
+
+describe('calendar action — refusal rows', () => {
+  const assistant = () =>
+    mocks.assertClassroomAccess.mockResolvedValue({
+      userId: 'ta-1',
+      classroom: CLASSROOM,
+      membership: { id: 'm-2', role: 'ASSISTANT' },
+    });
+  const refusal = (reason: string) => ({
+    user_id: 'ta-1',
+    classroom_id: 'class-1',
+    role: 'ASSISTANT',
+    resource_type: 'CLASSROOM',
+    resource_id: 'class-1',
+    action: 'ACCESS_DENIED',
+    data: { tool: 'web:admin.calendar', reason },
+  });
+  const rows = () => mocks.record.mock.calls.map(c => c[0]);
+
+  beforeEach(() => {
+    mocks.record.mockResolvedValue({ written: true });
+  });
+
+  it("an assistant deleting someone else's event: the same 403, one not_owner row", async () => {
+    assistant();
+    const result = (await submit({ intent: 'delete', eventId: 'event-1' })) as {
+      init: { status: number } | null;
+      data: unknown;
+    };
+    expect(result.init?.status).toBe(403);
+    expect(rows()).toEqual([refusal('not_owner')]);
+    expect(mocks.deleteEvent).not.toHaveBeenCalled();
+  });
+
+  it('an assistant moving a deadline: one role row', async () => {
+    assistant();
+    await submit({
+      intent: 'update_deadline',
+      assignmentId: 'assignment-1',
+      newDeadline: '2026-02-01T00:00:00.000Z',
+    });
+    expect(rows()).toEqual([refusal('role')]);
+  });
+
+  it("another classroom's assignment: other_classroom, without its id", async () => {
+    mocks.assignmentFindById.mockResolvedValue({
+      id: 'assignment-of-y',
+      module: { classroom_id: 'class-y' },
+      repository: { classroom_id: 'class-y' },
+      student_deadline: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    await submit({
+      intent: 'update_deadline',
+      assignmentId: 'assignment-of-y',
+      newDeadline: '2026-02-01T00:00:00.000Z',
+    });
+    expect(rows()).toEqual([{ ...refusal('other_classroom'), user_id: 'owner-1', role: 'OWNER' }]);
+    expect(JSON.stringify(rows())).not.toContain('assignment-of-y');
+  });
+
+  it('an allowed write records no refusal', async () => {
+    await submit({ intent: 'delete', eventId: 'event-1' });
+    expect(rows()).toEqual([]);
   });
 });

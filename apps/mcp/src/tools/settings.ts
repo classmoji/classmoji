@@ -360,7 +360,7 @@ export const classroomStatusUpdateTool: ToolDefinition<ClassroomStatusUpdateArgs
       });
     } catch (error) {
       if (ClassmojiService.classroomLifecycle.isActiveClassroomLimitError(error)) {
-        throw new ToolError('forbidden', error.message);
+        throw new ToolError('forbidden', error.message, undefined, undefined, { refusal: 'plan' });
       }
       if (
         error instanceof Error &&

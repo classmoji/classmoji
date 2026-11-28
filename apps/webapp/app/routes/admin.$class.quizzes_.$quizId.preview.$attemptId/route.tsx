@@ -1,3 +1,4 @@
+import { recordRefusal } from '@classmoji/auth/refusal-audit';
 import { useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { Drawer, ConfigProvider, theme, Modal } from 'antd';
@@ -55,6 +56,11 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   // 4. Verify this is the admin's own attempt (admins preview as themselves)
   if (attemptData.attempt.user_id.toString() !== userId.toString()) {
+    await recordRefusal(
+      request,
+      { userId, classroom, role: membership?.role },
+      { tool: 'web:admin.quizzes_.$quizId.preview', reason: 'not_owner' }
+    );
     throw new Response('Unauthorized - This is not your preview attempt', { status: 403 });
   }
 

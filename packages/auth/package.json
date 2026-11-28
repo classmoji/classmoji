@@ -22,6 +22,7 @@
     "./invite-token": "./src/inviteToken.ts",
     "./app-connection": "./src/appConnectionMessages.ts",
     "./media-http": "./src/mediaHttp.ts",
+    "./refusal-audit": "./src/refusalAudit.ts",
     "./session-response": "./src/sessionResponse.ts",
     "./cimd-worker": "./src/cimdWorker.ts"
   },

@@ -1,3 +1,4 @@
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { data as errorResponse } from 'react-router';
 
 import { ClassmojiService, QuizLateWaiverError } from '@classmoji/services';
@@ -62,6 +63,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   const refusal = (error: string, status: number) =>
     errorResponse({ action: ActionTypes.UPDATE_QUIZ_LATE_WAIVER, error }, { status });
 
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:api.quizLateWaiver'
+  );
   const blocked = mutationRefusal(classroom, membership?.role, {
     action: ActionTypes.UPDATE_QUIZ_LATE_WAIVER,
   });
@@ -96,6 +102,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
             400
           );
         case 'self':
+          await recordRefusal(
+            request,
+            { userId, classroom, role: membership?.role },
+            { tool: 'web:api.quizLateWaiver', reason: 'self' }
+          );
           return refusal('You cannot waive your own late penalty.', 403);
         case 'not_student':
           return refusal('Student not found for this classroom.', 404);

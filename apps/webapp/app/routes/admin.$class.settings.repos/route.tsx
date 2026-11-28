@@ -19,6 +19,7 @@ import InstallAppBanner from '~/components/features/InstallAppBanner';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { GITLAB_UNSUPPORTED, isGitLabClassroom } from '~/utils/gitlabGuard.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /** Why the controls are off when the settings themselves loaded fine. */
 type EditBlockedReason = 'impersonating' | 'not_owner' | null;
@@ -323,6 +324,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     attemptedAction: 'modify',
   });
   const { userId, classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.settings.repos'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   let input: unknown;

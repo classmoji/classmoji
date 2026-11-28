@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { createHash } from 'node:crypto';
 import { data, redirect } from 'react-router';
 import { isTeamSetError } from '@classmoji/services';
@@ -1615,6 +1616,7 @@ export async function setAction({ params, request, url }: TeamsRouteArgs) {
       { request, url },
       {
         action: `team_set_${intent}`,
+        writeTool: `teams.set.${intent}`,
       }
     );
   } catch (thrown) {
@@ -1654,6 +1656,16 @@ export async function setAction({ params, request, url }: TeamsRouteArgs) {
   }
 
   if (WRITE_INTENTS.has(intent)) {
+    await recordMutationRefusal(
+      request,
+      {
+        userId: access.userId,
+        classroom: access.classroom,
+        role: access.membership.role,
+        impersonatedBy: access.impersonatedBy,
+      },
+      `teams.set.${intent}`
+    );
     const blocked = formMutationBlocked(access.classroom, access.membership.role);
     if (blocked) {
       return data({ intent, ...(await blockedFacts(blocked)) } satisfies SetActionData, {
@@ -1937,7 +1949,7 @@ export async function listAction({ params, request, url }: TeamsRouteArgs) {
     access = await assertFormAdmin(
       params.classroomSlug ?? '',
       { request, url },
-      { action: 'team_set_new' }
+      { action: 'team_set_new', writeTool: 'teams.list.new_set' }
     );
   } catch (thrown) {
     if (thrown instanceof Response && thrown.status === 403) {
@@ -1945,6 +1957,16 @@ export async function listAction({ params, request, url }: TeamsRouteArgs) {
     }
     throw thrown;
   }
+  await recordMutationRefusal(
+    request,
+    {
+      userId: access.userId,
+      classroom: access.classroom,
+      role: access.membership.role,
+      impersonatedBy: access.impersonatedBy,
+    },
+    'teams.list.new_set'
+  );
   const blocked = formMutationBlocked(access.classroom, access.membership.role);
   if (blocked) {
     return data({ intent: 'new-set', ...(await blockedFacts(blocked)) } satisfies ListActionData, {

@@ -1,6 +1,7 @@
 import getPrisma from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/routeAuth.server';
+import { recordView } from '~/utils/viewAudit.server';
 import type { Route } from './+types/route';
 
 /**
@@ -35,7 +36,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // Authorize on the repo's own classroom id. Authorizing against its slug had
   // the auth layer resolve a classroom a second time, so the roster and snapshot
   // returned below were never proven to belong to the classroom that was checked.
-  await assertClassroomAccess({
+  const gate = await assertClassroomAccess({
     request,
     classroomId: repoAssignment.git_repo.classroom_id,
     allowedRoles: ['OWNER', 'TEACHER', 'ASSISTANT'],
@@ -52,6 +53,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     name: m.user.name ?? m.user.login ?? 'Unknown',
     login: m.user.login ?? null,
   }));
+
+  // One submission's analytics (the MCP's get_submission row).
+  await recordView(request, gate, {
+    resourceType: 'GIT_REPO_ASSIGNMENT',
+    resourceId: repoAssignment.id,
+    tool: 'web:submission.analytics',
+  });
 
   return Response.json({
     snapshot: repoAssignment.analytics_snapshot,

@@ -388,7 +388,14 @@ describe('availability', () => {
       expect(mocks.usage).not.toHaveBeenCalled();
       expect(mocks.feedbackReview).not.toHaveBeenCalled();
       expect(mocks.exchange).not.toHaveBeenCalled();
-      expect(rows()).toHaveLength(0);
+      // One refusal row per call, no read row: the plan, then the feature
+      // unavailable for each other reason.
+      expect(rows().map(r => [r.action, (r.data as { reason?: string }).reason])).toEqual([
+        ['ACCESS_DENIED', 'plan'],
+        ['ACCESS_DENIED', 'feature_off'],
+        ['ACCESS_DENIED', 'feature_off'],
+        ['ACCESS_DENIED', 'feature_off'],
+      ]);
     }
   );
 
