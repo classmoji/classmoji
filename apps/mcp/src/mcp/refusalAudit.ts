@@ -15,8 +15,7 @@
  *       gate): the role the call runs as, `ClassroomContext.role`;
  *     - an entry refusal (UNPUBLISHED): that same role, the one the tool's
  *       role gate picked;
- *     - a wrong-role refusal: the caller's highest role within the Ask Moji
- *       role ceiling, else their highest role;
+ *     - a wrong-role refusal: the caller's highest role in the classroom;
  *     - a `role_ceiling` refusal: the highest role held that the tool admits,
  *       the one the ceiling removed;
  * - a caller who holds no role there: `recordNonMemberRefusal`, the one

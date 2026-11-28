@@ -18,13 +18,7 @@ import { resolveEffectiveTimeZone, type EffectiveTimeZone } from '@classmoji/uti
 import type { ClassroomStatus, Role } from '@classmoji/database/client';
 import { ToolError } from '../mcp/errors.ts';
 import type { Viewer } from '../auth/resolveViewer.ts';
-import {
-  applyRoleCeiling,
-  assertEntryAllowed,
-  parseClassroomRef,
-  requireRole,
-  withinRoleCeiling,
-} from './pure.ts';
+import { applyRoleCeiling, assertEntryAllowed, parseClassroomRef, requireRole } from './pure.ts';
 import { markRefusedClassroom } from '../mcp/refusalAudit.ts';
 
 type Classroom = NonNullable<Awaited<ReturnType<typeof ClassmojiService.classroom.findById>>>;
@@ -165,10 +159,7 @@ export async function resolveClassroomContext(
           )
         )
       ).filter((m): m is Membership => Boolean(m));
-      refusedAs =
-        memberships.find(m => withinRoleCeiling(m.role, viewer.roleCeiling))?.role ??
-        memberships[0]?.role ??
-        null;
+      refusedAs = memberships[0]?.role ?? null;
     }
 
     // Pure decisions: role gate (memberships arrive highest-privilege first, so

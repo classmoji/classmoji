@@ -421,7 +421,7 @@ describe('the Ask Moji role ceiling', () => {
   const askMoji = (userId: string, roleCeiling: Role) =>
     viewer(userId, { clientId: ASK_MOJI_CLIENT_ID, roleCeiling });
 
-  it('none of the roles held admitted: the highest one within the ceiling', async () => {
+  it('none of the roles held admitted: the highest one held', async () => {
     // An assistant who is also enrolled, chatting from the student view.
     const result = await call(askMoji('ta-stu', 'STUDENT'), 't_author_read', {
       classroom: 'org/x',
@@ -429,7 +429,7 @@ describe('the Ask Moji role ceiling', () => {
     expect(answer(result)).toMatchObject({ error: 'forbidden', code: 'INSUFFICIENT_ROLE' });
     expect(rows()).toEqual([
       {
-        ...refusalRow('ta-stu', 'STUDENT', 't_author_read', 'role'),
+        ...refusalRow('ta-stu', 'ASSISTANT', 't_author_read', 'role'),
         data: { via: 'mcp', tool: 't_author_read', reason: 'role', client_id: ASK_MOJI_CLIENT_ID },
       },
     ]);
