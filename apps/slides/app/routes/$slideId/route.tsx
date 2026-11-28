@@ -6,6 +6,8 @@ import { Tooltip, Popconfirm } from 'antd';
 import getPrisma from '@classmoji/database';
 import { ContentService } from '@classmoji/content';
 import { assertSlideAccess } from '@classmoji/auth/server';
+import { auditActor } from '@classmoji/auth/audit-actor';
+import { auditLabel } from '@classmoji/services/audit-label';
 import {
   ClassmojiService,
   isCommitTooLargeRefusal,
@@ -107,6 +109,7 @@ import {
   isThemeType,
 } from '~/utils/deckFiles';
 import { DECK_READ_INTENTS, classroomWriteRefusal } from '~/utils/classroomWrites';
+import { recordAudit } from '~/utils/audit.server';
 import {
   DECK_CHECKPOINT_REQUEST_ID,
   acceptDeckPreviewLive,
@@ -959,6 +962,32 @@ export const action = async ({
     name: actorId ? await readEditorName(actorId) : 'Teacher',
   });
 
+  /**
+   * One audit row per change an intent below makes itself (SLIDES, this deck),
+   * written after it; a failed write is reported (`audit_miss`), never thrown.
+   * `edit` access always resolves a user and a role. The changes a shared
+   * service makes (a merge into main, a discarded branch) are recorded by the
+   * service, for the actor it is given.
+   */
+  const audit = async (
+    action: 'CREATE' | 'UPDATE' | 'DELETE',
+    tool: `slides:${string}`,
+    detail: Record<string, unknown> = {}
+  ) => {
+    if (!actorId || !membership?.role) return;
+    await recordAudit(request, {
+      user_id: actorId,
+      classroom_id: slide.classroom_id,
+      role: membership.role,
+      resource_type: 'SLIDES',
+      resource_id: slideId,
+      action,
+      data: { tool, ...detail },
+    });
+  };
+  /** A theme or snippet file as a row names it (its sanitized file name, bounded). */
+  const themeFile = (path: string) => auditLabel(path, 200);
+
   if (intent === 'collab-save-version') {
     if (!liveEnv) return data({ error: 'This deck is not edited live.' }, { status: 409 });
     try {
@@ -975,6 +1004,15 @@ export const action = async ({
         note || undefined,
         requestId
       );
+      // A version asked for while nothing was unsaved changed nothing. The
+      // commit itself is recorded by the checkpoint run; this row records the
+      // request (the note by its length only).
+      if (!reply?.alreadySaved) {
+        await audit('UPDATE', 'slides:deck.save_version', {
+          ...(typeof reply?.version === 'number' ? { version: reply.version } : {}),
+          ...(note ? { note_length: note.length } : {}),
+        });
+      }
       return {
         intent: 'collab-save-version' as const,
         success: true,
@@ -1398,6 +1436,12 @@ export const action = async ({
           size: buffer.length,
         });
       }
+      // As MCP `page_asset_upload` records a committed file.
+      await audit('UPDATE', 'slides:deck.image_upload', {
+        path: result.path,
+        sha: result.sha,
+        size: buffer.length,
+      });
 
       // Return content proxy URL instead of raw.githubusercontent.com
       // Content proxy handles MIME types correctly and has CDN+API fallback
@@ -1462,6 +1506,9 @@ export const action = async ({
         message: `Add snippet: ${name}`,
       });
       await recordThemeFile(slide, `.slidesthemes/snippets/${filename}`, written.sha, content);
+      await audit('CREATE', 'slides:snippet.save', {
+        file: themeFile(`.slidesthemes/snippets/${filename}`),
+      });
       refreshClassroomCards(slide, filename);
 
       return {
@@ -1527,6 +1574,10 @@ export const action = async ({
       });
       await recordThemeFile(slide, newPath, written.sha, content);
       if (id !== newFilename) await forgetThemeFiles(slide, [oldPath]);
+      await audit('UPDATE', 'slides:snippet.update', {
+        file: themeFile(newPath),
+        ...(id !== newFilename ? { previous_file: themeFile(oldPath) } : {}),
+      });
       refreshClassroomCards(slide, newFilename);
 
       return {
@@ -1563,6 +1614,9 @@ export const action = async ({
         message: `Delete snippet: ${id}`,
       });
       await forgetThemeFiles(slide, [`.slidesthemes/snippets/${id}`]);
+      await audit('DELETE', 'slides:snippet.delete', {
+        file: themeFile(`.slidesthemes/snippets/${id}`),
+      });
 
       return {
         intent: 'delete-snippet',
@@ -1603,6 +1657,7 @@ export const action = async ({
         message: `Add custom CSS theme: ${name} (${type})`,
       });
       await recordThemeFile(slide, `.slidesthemes/${filename}`, written.sha, content);
+      await audit('CREATE', 'slides:theme.save', { file: themeFile(`.slidesthemes/${filename}`) });
       refreshClassroomCards(slide, filename);
 
       return {
@@ -1670,6 +1725,10 @@ export const action = async ({
       });
       await recordThemeFile(slide, newPath, written.sha, content);
       if (id !== newFilename) await forgetThemeFiles(slide, [oldPath]);
+      await audit('UPDATE', 'slides:theme.update', {
+        file: themeFile(newPath),
+        ...(id !== newFilename ? { previous_file: themeFile(oldPath) } : {}),
+      });
       refreshClassroomCards(slide, newFilename);
 
       return {
@@ -1707,6 +1766,7 @@ export const action = async ({
         message: `Delete CSS theme: ${id}`,
       });
       await forgetThemeFiles(slide, [`.slidesthemes/${id}`]);
+      await audit('DELETE', 'slides:theme.delete', { file: themeFile(`.slidesthemes/${id}`) });
 
       return {
         intent: 'delete-theme',
@@ -1760,6 +1820,14 @@ export const action = async ({
         slide,
         (paths as string[]).filter(path => !failed.has(path))
       );
+      // Counts only; none when nothing was deleted.
+      const deletedCount = (paths as string[]).filter(path => !failed.has(path)).length;
+      if (deletedCount > 0) {
+        await audit('DELETE', 'slides:deck.images_delete', {
+          deleted: deletedCount,
+          ...(failed.size > 0 ? { failed: failed.size } : {}),
+        });
+      }
 
       return {
         intent: 'delete-images',
@@ -1813,6 +1881,17 @@ export const action = async ({
         where: { id: slideId },
         data: updateData,
       });
+      // The fields that changed, with their new values (as the webapp's
+      // slides list records its toggles); none when nothing changed.
+      const changed = Object.entries(updateData).filter(
+        ([field, value]) => slide[field as keyof typeof slide] !== value
+      );
+      if (changed.length > 0) {
+        await audit('UPDATE', 'slides:slide.visibility', {
+          fields: changed.map(([field]) => field),
+          ...Object.fromEntries(changed),
+        });
+      }
 
       return {
         intent: 'update-visibility',
@@ -1867,6 +1946,14 @@ export const action = async ({
         );
       }
       if (!result.ok) return data({ error: result.error }, { status: result.status });
+      // As MCP `deck_preview_accept` records a live merge.
+      await audit('UPDATE', 'slides:deck.preview_accept', {
+        outcome: 'merged',
+        committed_to: 'live',
+        semantic: true,
+        ...(result.version !== undefined ? { new_version: result.version } : {}),
+        ...(result.resolutions.length > 0 ? { resolutions: result.resolutions } : {}),
+      });
       return redirect(`/${slideId}?notice=preview-accepted`);
     } catch (error: unknown) {
       console.error('Failed to accept preview into the live deck:', error);
@@ -1913,14 +2000,22 @@ export const action = async ({
         return { error: 'No pending preview to accept' };
       }
       const resolveThemeUrls = (deck: DeckJson) => resolveReadThemeUrls(deck, gitOrgLogin, repo);
+      // The service records a merge for this editor; a conflict merged
+      // nothing and writes no row.
+      const actor = await auditActor(
+        request,
+        { userId: actorId as string, membership },
+        'slides:deck.preview_accept'
+      );
       const result = resolutions
         ? await resolveDeckPreviewConflicts(slide, {
             resolutions,
             resolveThemeUrls,
             ...(expectedOursSha ? { expectedOursSha } : {}),
             ...(expectedTheirsSha ? { expectedTheirsSha } : {}),
+            actor,
           })
-        : await acceptDeckPreview(slide, { resolveThemeUrls });
+        : await acceptDeckPreview(slide, { resolveThemeUrls, actor });
       if (result.merged) {
         // Surface the semantic layer's auto-merged count in the success toast.
         const autoMerged = ('auto_merged' in result && result.auto_merged) || 0;
@@ -1972,7 +2067,14 @@ export const action = async ({
 
   if (intent === 'preview-discard') {
     try {
-      await discardDeckPreview(slide);
+      // The service records the deleted branch; one already gone writes none.
+      await discardDeckPreview(slide, {
+        actor: await auditActor(
+          request,
+          { userId: actorId as string, membership },
+          'slides:deck.preview_discard'
+        ),
+      });
       if (liveEnv) await notifyPreviewChanged(liveEnv, slideId);
       return redirect(`/${slideId}?notice=preview-discarded`);
     } catch (error: unknown) {

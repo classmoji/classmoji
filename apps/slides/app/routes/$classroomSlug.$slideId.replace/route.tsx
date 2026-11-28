@@ -25,8 +25,10 @@ import {
   data,
 } from 'react-router';
 import getPrisma from '@classmoji/database';
+import type { Role } from '@classmoji/database/client';
 import { reportError } from '@classmoji/utils/error-report';
 import { assertSlideAccess } from '@classmoji/auth/server';
+import { recordAudit } from '~/utils/audit.server';
 import {
   SLIDE_FILE_EXTENSIONS,
   SLIDE_FILE_MAX_BYTES,
@@ -74,7 +76,7 @@ async function authorizeFileSlide(request: Request, classroomSlug: string, slide
 
   // Edit permission: owner/teacher, or an assistant on their own slide or one
   // with team editing on. The same call the delete screen makes.
-  const { membership } = await assertSlideAccess({
+  const { membership, userId } = await assertSlideAccess({
     request,
     slideId,
     slide,
@@ -87,7 +89,37 @@ async function authorizeFileSlide(request: Request, classroomSlug: string, slide
   assertSlideInClassroom(slide, classroomSlug);
   assertSlideKind(slide, 'FILE', 'This slide has no file to replace.');
 
-  return { slide, membership };
+  return { slide, membership, userId };
+}
+
+/** Who replaced a slide's file, as its edit gate admitted them. */
+interface Replacer {
+  userId: string | null;
+  role: Role | undefined;
+  classroomId: string;
+}
+
+/**
+ * The audit row of a replaced file (SLIDES / UPDATE on the slide), written
+ * after the slide points at it; a failed write is reported (`audit_miss`),
+ * never thrown. `edit` access always resolves a user and a role.
+ */
+async function recordFileReplaced(
+  request: Request,
+  caller: Replacer,
+  slideId: string,
+  data: Record<string, unknown>
+) {
+  if (!caller.userId || !caller.role) return;
+  await recordAudit(request, {
+    user_id: caller.userId,
+    classroom_id: caller.classroomId,
+    role: caller.role,
+    resource_type: 'SLIDES',
+    resource_id: slideId,
+    action: 'UPDATE',
+    data: { tool: 'slides:slide.replace', fields: ['source'], ...data },
+  });
 }
 
 export const loader = async ({
@@ -152,7 +184,8 @@ export const action = async ({
   // Its own authorization check, ahead of the body: the loader's gate is not a
   // mutation boundary, and a 35 MB upload should never be buffered for someone
   // who is not allowed to make it.
-  const { slide, membership } = await authorizeFileSlide(request, classroomSlug, slideId);
+  const { slide, membership, userId } = await authorizeFileSlide(request, classroomSlug, slideId);
+  const caller: Replacer = { userId, role: membership?.role, classroomId: slide.classroom_id };
   // Replacing the file writes: in a LOCKED or UNPUBLISHED classroom only the
   // owner may. Refused before the body is read.
   const locked = classroomWriteRefusal(slide.classroom?.status, membership?.role);
@@ -161,7 +194,7 @@ export const action = async ({
   // A document already in the classroom's media arrives as its id alone — a few
   // bytes of url-encoded form, which holds no upload slot.
   if (!isMultipartUpload(request)) {
-    return replaceFromMedia({ request, classroomSlug, slideId, membership });
+    return replaceFromMedia({ request, classroomSlug, slideId, membership, caller });
   }
 
   // Every multipart submission here carries a file, so it takes a slot. The cap
@@ -174,7 +207,7 @@ export const action = async ({
     );
   }
   try {
-    return await replaceFromForm({ request, classroomSlug, slideId, membership });
+    return await replaceFromForm({ request, classroomSlug, slideId, membership, caller });
   } finally {
     releaseUploadSlot();
   }
@@ -196,11 +229,13 @@ async function replaceFromMedia({
   classroomSlug,
   slideId,
   membership,
+  caller,
 }: {
   request: Request;
   classroomSlug: string;
   slideId: string;
   membership: { role?: string | null } | null | undefined;
+  caller: Replacer;
 }) {
   let formData: FormData;
   try {
@@ -235,6 +270,8 @@ async function replaceFromMedia({
     );
   }
 
+  await recordFileReplaced(request, caller, slideId, { media_id: mediaId });
+
   return redirect(
     webappClassUrl(
       process.env.WEBAPP_URL || 'http://localhost:3000',
@@ -251,11 +288,13 @@ async function replaceFromForm({
   classroomSlug,
   slideId,
   membership,
+  caller,
 }: {
   request: Request;
   classroomSlug: string;
   slideId: string;
   membership: { role?: string | null } | null | undefined;
+  caller: Replacer;
 }) {
   let formData: FormData;
   try {
@@ -280,8 +319,9 @@ async function replaceFromForm({
     return data({ error: validation.error }, { status: 400 });
   }
 
+  let replaced: Awaited<ReturnType<typeof slideFileService.replaceSlideFile>>;
   try {
-    await slideFileService.replaceSlideFile({
+    replaced = await slideFileService.replaceSlideFile({
       slideId,
       filename: file.name,
       // `Buffer.from(ArrayBuffer)` is a VIEW over the same memory, not a second
@@ -306,6 +346,12 @@ async function replaceFromForm({
       { status: ours ? error.status : 500 }
     );
   }
+
+  await recordFileReplaced(request, caller, slideId, {
+    path: replaced.path,
+    sha: replaced.sha,
+    size: file.size,
+  });
 
   return redirect(
     webappClassUrl(

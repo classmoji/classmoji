@@ -105,7 +105,14 @@ export async function previewBaseContent(page: LivePage): Promise<PageContentBod
 }
 
 export type LiveAcceptResult =
-  | { merged: true; previewKept: boolean }
+  | {
+      merged: true;
+      previewKept: boolean;
+      /** The live document's version the merge produced, when collab says. */
+      version?: number;
+      /** The chooser's picks the merge applied (empty for a plain accept). */
+      resolutions: Array<{ id: string; choose: 'ours' | 'theirs' }>;
+    }
   | {
       merged: false;
       conflict: true;
@@ -170,8 +177,9 @@ export async function acceptPreviewLive({
   }
 
   const picks = resolutionList(resolutions);
+  let answer: { version?: unknown } | null = null;
   try {
-    await mergePreviewLive(env, page.id, {
+    answer = await mergePreviewLive(env, page.id, {
       base,
       theirs,
       ...(picks.length > 0 ? { resolutions: picks } : {}),
@@ -211,11 +219,18 @@ export async function acceptPreviewLive({
   // The live document has the changes. Deleting the branch is housekeeping: if
   // it fails, the accept still succeeded and the person is told the preview is
   // still there.
+  const applied = {
+    merged: true as const,
+    ...(typeof answer?.version === 'number' ? { version: answer.version } : {}),
+    resolutions: picks,
+  };
   try {
     await ClassmojiService.pageContent.discardPreview(
-      page as unknown as Parameters<typeof ClassmojiService.pageContent.discardPreview>[0]
+      page as unknown as Parameters<typeof ClassmojiService.pageContent.discardPreview>[0],
+      // The accept's own row records the merge, branch and all.
+      { actor: null }
     );
-    return { merged: true, previewKept: false };
+    return { ...applied, previewKept: false };
   } catch (error) {
     console.error('[pages] Preview merged live but its branch could not be deleted:', error);
     reportError(error, {
@@ -223,6 +238,6 @@ export async function acceptPreviewLive({
       level: 'warning',
       tags: { page_id: page.id },
     });
-    return { merged: true, previewKept: true };
+    return { ...applied, previewKept: true };
   }
 }

@@ -26,6 +26,8 @@ import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
 import { parseClientJson } from '~/utils/clientJson.server.ts';
 import { markReported, reportError } from '@classmoji/utils/error-report';
 import { recordAudit } from '~/utils/audit.server.ts';
+import { auditActor } from '@classmoji/auth/audit-actor';
+import { coverChangeData } from '~/utils/pageEditAudit.ts';
 import { pageMutationBlocked } from '~/utils/auth.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
 import {
@@ -848,6 +850,26 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
   const blocked = pageMutationBlocked(page.classroom, role);
   if (blocked) return blocked;
 
+  /**
+   * One audit row per change an intent below makes itself (PAGES, this page),
+   * written after it; a failed write is reported (`audit_miss`), never thrown.
+   * The changes a shared service makes (a merge into main, a discarded branch,
+   * an uploaded file) are recorded by the service, for the actor it is given.
+   */
+  const audit = (tool: string, detail: Record<string, unknown> = {}) =>
+    recordAudit(
+      {
+        user_id: authData.userId,
+        classroom_id: page.classroom.id,
+        role,
+        resource_type: 'PAGES',
+        resource_id: page.id,
+        action: 'UPDATE',
+        data: { tool, ...detail },
+      },
+      { impersonatedBy: impersonatorOf(authData) }
+    );
+
   // Support both JSON and multipart form data (for file uploads). The media
   // type is read the way `readLimitedFormData` reads it, so the upload limit
   // goes only to a body that is parsed as multipart.
@@ -910,13 +932,23 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
     try {
       const name = await readEditorName(authData.userId, authData.userLogin);
       const requestId = isSaveVersionRequestId(data.requestId) ? data.requestId : undefined;
+      const note = versionNote(data.message);
       const answer = await requestCheckpoint(
         liveEnv,
         pageId,
         { userId: authData.userId, name },
-        versionNote(data.message),
+        note,
         requestId
       );
+      // A version asked for while nothing was unsaved changed nothing. The
+      // commit itself is recorded by the checkpoint run; this row records the
+      // request (the note by its length only).
+      if (answer?.alreadySaved !== true) {
+        await audit('pages:page.save_version', {
+          ...(typeof answer?.version === 'number' ? { version: answer.version } : {}),
+          ...(note ? { note_length: note.length } : {}),
+        });
+      }
       // Only the id this browser sent is echoed: the page settles the request
       // on the checkpoint message naming it.
       const echoed = requestId && answer?.requestId === requestId ? requestId : undefined;
@@ -963,6 +995,15 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       if (result.merged) {
         // Every other open editor drops its "pending preview" banner.
         await notifyPreviewChanged(liveEnv, pageId);
+        // As MCP `page_preview_accept` records a live merge.
+        await audit('pages:page.preview_accept', {
+          outcome: 'merged',
+          committed_to: 'live',
+          semantic: true,
+          ...(result.version !== undefined ? { new_version: result.version } : {}),
+          ...(result.resolutions.length > 0 ? { resolutions: result.resolutions } : {}),
+          ...(result.previewKept ? { preview_kept: true } : {}),
+        });
         const keptParam = result.previewKept ? '&preview_kept=1' : '';
         return redirect(`/${page.classroom.slug}/${pageId}?notice=preview-accepted${keptParam}`);
       }
@@ -1275,13 +1316,21 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       typeof data.theirs_sha === 'string' && data.theirs_sha ? data.theirs_sha : undefined;
 
     try {
+      // The service records a merge for this editor; a conflict merged
+      // nothing and writes no row.
+      const actor = await auditActor(
+        request,
+        { userId: authData.userId, membership: { role } },
+        'pages:page.preview_accept'
+      );
       const result = resolutions
         ? await ClassmojiService.pageContent.resolvePreviewConflicts(actionPage, {
             resolutions,
             ...(expectedOursSha ? { expectedOursSha } : {}),
             ...(expectedTheirsSha ? { expectedTheirsSha } : {}),
+            actor,
           })
-        : await ClassmojiService.pageContent.acceptPreview(actionPage);
+        : await ClassmojiService.pageContent.acceptPreview(actionPage, { actor });
       if (result.merged) {
         // Settle guard: GitHub's Contents API lags a merge by ~1-2s, so an
         // immediate redirect can render pre-accept content under an
@@ -1361,7 +1410,14 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
 
   if (intent === 'preview-discard') {
     try {
-      await ClassmojiService.pageContent.discardPreview(actionPage);
+      // The service records the deleted branch; one already gone writes none.
+      await ClassmojiService.pageContent.discardPreview(actionPage, {
+        actor: await auditActor(
+          request,
+          { userId: authData.userId, membership: { role } },
+          'pages:page.preview_discard'
+        ),
+      });
       if (liveEnv) await notifyPreviewChanged(liveEnv, pageId);
       return redirect(`/${page.classroom.slug}/${pageId}?notice=preview-discarded`);
     } catch (error: unknown) {
@@ -1380,6 +1436,8 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         title: data.title as string,
         updated_at: new Date(),
       });
+      // As MCP `page_update` records it: the field, never the title.
+      if (data.title !== page.title) await audit('pages:page.title', { fields: ['title'] });
       if (liveEnv) await notifyPageMeta(liveEnv, pageId, { title: data.title as string });
       return Response.json({ success: true });
     } catch (error: unknown) {
@@ -1397,6 +1455,9 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         width: data.width as number,
         updated_at: new Date(),
       });
+      if (data.width !== page.width) {
+        await audit('pages:page.width', { fields: ['width'], width: data.width });
+      }
       if (liveEnv) await notifyPageMeta(liveEnv, pageId, { width: data.width as number });
       return Response.json({ success: true });
     } catch (error: unknown) {
@@ -1426,7 +1487,10 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
             position: typeof data.position === 'number' ? data.position : 50,
           }
         : null;
-      const { sha } = await savePageCoverImage(actionPage, coverImage);
+      const { sha, previous } = await savePageCoverImage(actionPage, coverImage);
+      // As MCP `page_cover_set` records it; none when nothing changed.
+      const coverChange = coverChangeData(coverImage, previous, sha);
+      if (coverChange) await audit('pages:page.cover_set', coverChange);
       await ClassmojiService.page.quickUpdate(pageId, {
         updated_at: new Date(),
       });
@@ -1467,8 +1531,19 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       }
       // `url` is the repo path (what gets stored); `displayUrl` is the signed
       // URL for showing it right now — the two are never the same string.
-      const { url, displayUrl } = await uploadPageAsset(actionPage, file);
-      const { sha } = await savePageCoverImage(actionPage, { url, position: 50 });
+      // The service records the committed file; this action the cover.
+      const { url, displayUrl } = await uploadPageAsset(
+        actionPage,
+        file,
+        await auditActor(
+          request,
+          { userId: authData.userId, membership: { role } },
+          'pages:page.cover_upload'
+        )
+      );
+      const { sha, previous } = await savePageCoverImage(actionPage, { url, position: 50 });
+      const coverChange = coverChangeData({ url, position: 50 }, previous, sha);
+      if (coverChange) await audit('pages:page.cover_set', coverChange);
       await ClassmojiService.page.quickUpdate(pageId, {
         updated_at: new Date(),
       });

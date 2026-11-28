@@ -55,6 +55,10 @@ import {
 import getPrisma from '@classmoji/database';
 import { reportError } from '@classmoji/utils/error-report';
 import { requireClassroomTeachingTeam } from '@classmoji/auth/server';
+import { auditActor } from '@classmoji/auth/audit-actor';
+import { auditLabel } from '@classmoji/services/audit-label';
+import type { Role } from '@classmoji/database/client';
+import { recordAudit } from '~/utils/audit.server';
 import { ClassmojiService } from '@classmoji/services';
 import {
   SLIDE_FILE_EXTENSIONS,
@@ -299,6 +303,28 @@ export const action = async ({
   }
 };
 
+/**
+ * The audit row of a file or link slide this route created (SLIDES / CREATE
+ * on it), for the caller the classroom gate admitted, written after the
+ * slide exists; a failed write is reported (`audit_miss`), never thrown. A
+ * deck is recorded by `slideService.createSlide` itself.
+ */
+const recordSlideCreated = (
+  request: Request,
+  caller: { userId: string; role: Role; classroomId: string },
+  slide: { id: string; title: string },
+  data: Record<string, unknown>
+) =>
+  recordAudit(request, {
+    user_id: caller.userId,
+    classroom_id: caller.classroomId,
+    role: caller.role,
+    resource_type: 'SLIDES',
+    resource_id: slide.id,
+    action: 'CREATE',
+    data: { tool: 'slides:slide.create', title: auditLabel(slide.title, 200), ...data },
+  });
+
 /** Everything the action does once it has a caller who is allowed to do it. */
 async function createFromForm({
   request,
@@ -309,7 +335,7 @@ async function createFromForm({
   request: Request;
   classroomSlug: string;
   userId: string;
-  membership: { role?: string | null } | null | undefined;
+  membership: { role: Role } | null | undefined;
 }) {
   // `Content-Length` is checked before the body is touched, and the bytes are
   // counted as they arrive, so a lying or absent header cannot get past it.
@@ -372,12 +398,20 @@ async function createFromForm({
     const mediaId = formData.get('mediaId');
     if (typeof mediaId === 'string' && mediaId) {
       try {
-        await slideFileService.createFileSlideFromMedia({
+        const { slide } = await slideFileService.createFileSlideFromMedia({
           classroomId: classroom.id,
           title,
           createdBy: userId,
           mediaId,
         });
+        if (membership) {
+          await recordSlideCreated(
+            request,
+            { userId, role: membership.role, classroomId: classroom.id },
+            slide,
+            { kind: 'FILE', media_id: mediaId }
+          );
+        }
         return redirect(slidesListUrl);
       } catch (error: unknown) {
         console.error('Failed to create file slide from media:', error);
@@ -407,7 +441,7 @@ async function createFromForm({
     }
 
     try {
-      await slideFileService.createFileSlide({
+      const created = await slideFileService.createFileSlide({
         classroomId: classroom.id,
         title,
         createdBy: userId,
@@ -416,6 +450,14 @@ async function createFromForm({
         // second copy of it — `arrayBuffer()` above is the one allocation.
         file: Buffer.from(await file.arrayBuffer()),
       });
+      if (membership) {
+        await recordSlideCreated(
+          request,
+          { userId, role: membership.role, classroomId: classroom.id },
+          created.slide,
+          { kind: 'FILE', path: created.path, sha: created.sha, size: file.size }
+        );
+      }
       return redirect(slidesListUrl);
     } catch (error: unknown) {
       console.error('Failed to create file slide:', error);
@@ -434,12 +476,21 @@ async function createFromForm({
     }
 
     try {
-      await slideFileService.createLinkSlide({
+      const created = await slideFileService.createLinkSlide({
         classroomId: classroom.id,
         title,
         createdBy: userId,
         url: link.url,
       });
+      // The link's host, never its address (a query may carry a token).
+      if (membership) {
+        await recordSlideCreated(
+          request,
+          { userId, role: membership.role, classroomId: classroom.id },
+          created.slide,
+          { kind: 'LINK', host: created.host }
+        );
+      }
       return redirect(slidesListUrl);
     } catch (error: unknown) {
       console.error('Failed to create link slide:', error);
@@ -454,10 +505,12 @@ async function createFromForm({
     // Orchestrated creation (content-tools plan §5.3): repo ensure → canonical
     // starter deck via saveDeck (deck.json + index.html in one commit) → DB
     // row → manifest refresh.
+    // The service records the new deck for the caller.
     const { slide } = await slideService.createSlide({
       classroomId: classroom.id,
       title,
       createdBy: userId,
+      actor: await auditActor(request, { userId, membership }, 'slides:slide.create'),
     });
 
     // Redirect to the new slide in edit mode

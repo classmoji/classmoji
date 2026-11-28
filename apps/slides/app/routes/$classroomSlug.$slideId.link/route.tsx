@@ -16,6 +16,7 @@ import { useLoaderData, useNavigation, Form, redirect, useActionData, data } fro
 import getPrisma from '@classmoji/database';
 import { reportError } from '@classmoji/utils/error-report';
 import { assertSlideAccess } from '@classmoji/auth/server';
+import { recordAudit } from '~/utils/audit.server';
 import { SlideKindError, slideFileService, validateSlideLinkUrl } from '@classmoji/services/slides';
 import { assertSlideInClassroom, assertSlideKind } from '~/utils/slideRouteGuards';
 import { webappClassUrl } from '~/utils/webappLinks';
@@ -31,7 +32,7 @@ async function authorizeLinkSlide(request: Request, classroomSlug: string, slide
   });
   if (!slide) throw new Response('Slide not found', { status: 404 });
 
-  const { membership } = await assertSlideAccess({
+  const { membership, userId } = await assertSlideAccess({
     request,
     slideId,
     slide,
@@ -42,7 +43,7 @@ async function authorizeLinkSlide(request: Request, classroomSlug: string, slide
   assertSlideInClassroom(slide, classroomSlug);
   assertSlideKind(slide, 'LINK', 'This slide has no link to edit.');
 
-  return { slide, membership };
+  return { slide, membership, userId };
 }
 
 export const loader = async ({
@@ -83,7 +84,7 @@ export const action = async ({
   }
 
   // Its own gate. The loader's is not a mutation boundary.
-  const { slide, membership } = await authorizeLinkSlide(request, classroomSlug, slideId);
+  const { slide, membership, userId } = await authorizeLinkSlide(request, classroomSlug, slideId);
   // Changing the link writes: in a LOCKED or UNPUBLISHED classroom only the
   // owner may.
   const locked = classroomWriteRefusal(slide.classroom?.status, membership?.role);
@@ -95,8 +96,9 @@ export const action = async ({
     return data({ error: link.error }, { status: 400 });
   }
 
+  let updated: Awaited<ReturnType<typeof slideFileService.updateSlideLink>>;
   try {
-    await slideFileService.updateSlideLink({ slideId, url: link.url });
+    updated = await slideFileService.updateSlideLink({ slideId, url: link.url });
   } catch (error: unknown) {
     console.error('Failed to update slide link:', error);
     const status =
@@ -106,6 +108,20 @@ export const action = async ({
     if (status === 500) reportError(error, { surface: 'slides.link.update' });
     const message = error instanceof Error ? error.message : 'Failed to update the link';
     return data({ error: message }, { status });
+  }
+
+  // The link's host, never its address (a query may carry a token); none
+  // when the address is what it was. `edit` access always resolves a role.
+  if (link.url !== slide.source_url && userId && membership?.role) {
+    await recordAudit(request, {
+      user_id: userId,
+      classroom_id: slide.classroom_id,
+      role: membership.role,
+      resource_type: 'SLIDES',
+      resource_id: slideId,
+      action: 'UPDATE',
+      data: { tool: 'slides:slide.link', fields: ['source_url'], host: updated.host },
+    });
   }
 
   return redirect(

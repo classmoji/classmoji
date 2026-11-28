@@ -391,7 +391,13 @@ async function readPreviewDecks(slide: SlideTarget) {
 }
 
 export type LiveAcceptResult =
-  | { ok: true }
+  | {
+      ok: true;
+      /** The live deck's version the merge produced, when collab says. */
+      version?: number;
+      /** The chooser's picks the merge applied (empty for a plain accept). */
+      resolutions: MergeResolution[];
+    }
   | { ok: false; conflicts: DeckMergeConflict[] }
   | { ok: false; status: number; error: string };
 
@@ -423,8 +429,9 @@ export async function acceptDeckPreviewLive({
     };
   }
 
+  let answer: { applied: boolean; version?: unknown } | null = null;
   try {
-    await collabInternalRequest<{ applied: boolean; version: number }>(
+    answer = await collabInternalRequest<{ applied: boolean; version: number }>(
       env,
       'POST',
       deckInternalPath(slide.id, 'merge-preview'),
@@ -455,9 +462,20 @@ export async function acceptDeckPreviewLive({
     }
     throw error;
   }
-  await discardDeckPreview(slide as never);
+  // The accept's own row records the merge, branch and all.
+  await discardDeckPreview(slide as never, { actor: null });
   await notifyPreviewChanged(env, slide.id);
-  return { ok: true };
+  return {
+    ok: true,
+    ...(typeof answer?.version === 'number' ? { version: answer.version } : {}),
+    // Only well-formed picks, as the merge applied them.
+    resolutions: (resolutions ?? [])
+      .filter(
+        (pick): pick is MergeResolution =>
+          typeof pick?.id === 'string' && (pick.choose === 'ours' || pick.choose === 'theirs')
+      )
+      .map(({ id, choose }) => ({ id, choose })),
+  };
 }
 
 /**

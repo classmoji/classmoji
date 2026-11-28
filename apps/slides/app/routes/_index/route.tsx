@@ -15,6 +15,8 @@ import { enqueueDeckThumbnail } from '~/utils/deckThumbnailEnqueue.server';
 import { deckOnlyMessage, isDeckKind } from '~/utils/slideKind';
 import { classroomWriteRefusal } from '~/utils/classroomWrites';
 import { liveEditingEnv, notifyDeckMeta } from '~/utils/collab/collab.server';
+import { auditActor } from '@classmoji/auth/audit-actor';
+import { recordAudit } from '~/utils/audit.server';
 
 /**
  * What ONE card is built from — the whole of what this page sends the browser.
@@ -175,6 +177,34 @@ const writeRefusal = (access: Awaited<ReturnType<typeof assertSlideAccess>>, int
     { intent }
   );
 
+/**
+ * The audit row of a change this list made to a deck (SLIDES), for the caller
+ * the deck's gate admitted, written after the change; a failed write is
+ * reported (`audit_miss`), never thrown. `edit` access always resolves a role.
+ */
+const auditSlideChange = async (
+  request: Request,
+  access: Awaited<ReturnType<typeof assertSlideAccess>>,
+  row: {
+    action: 'CREATE' | 'UPDATE';
+    tool: `slides:${string}`;
+    slideId: string;
+    data: Record<string, unknown>;
+  }
+) => {
+  const role = access.membership?.role;
+  if (!access.userId || !role) return;
+  await recordAudit(request, {
+    user_id: access.userId,
+    classroom_id: access.slide.classroom_id,
+    role,
+    resource_type: 'SLIDES',
+    resource_id: row.slideId,
+    action: row.action,
+    data: { tool: row.tool, ...row.data },
+  });
+};
+
 export const action = async ({ request }: { request: Request }) => {
   // A session before the body is touched. Every intent needs one — each is
   // gated by `assertSlideAccess` below, which refuses an anonymous caller — and
@@ -220,9 +250,18 @@ export const action = async ({ request }: { request: Request }) => {
     const locked = writeRefusal(access, 'delete');
     if (locked) return locked;
 
-    // Delete the slide (no theme cleanup for simple deletion).
+    // Delete the slide (no theme cleanup for simple deletion). The service
+    // records the deleted deck for the caller.
     try {
-      await slideService.deleteSlide({ slideId, deleteTheme: false });
+      await slideService.deleteSlide({
+        slideId,
+        deleteTheme: false,
+        actor: await auditActor(
+          request,
+          { userId: access.userId as string, membership: access.membership },
+          'slides:slide.delete'
+        ),
+      });
       return { success: true, intent: 'delete', deletedSlideId: slideId };
     } catch (error: unknown) {
       console.error('Failed to delete slide:', error);
@@ -311,6 +350,16 @@ export const action = async ({ request }: { request: Request }) => {
         },
       });
       const { classroom, kind, ...slide } = updated;
+
+      // As MCP `slide_update` records it: the field, never the title.
+      if (slide.title !== access.slide.title) {
+        await auditSlideChange(request, access, {
+          action: 'UPDATE',
+          tool: 'slides:slide.rename',
+          slideId: slide.id,
+          data: { fields: ['title'] },
+        });
+      }
 
       // Update the content manifest
       await ClassmojiService.contentManifest.saveManifest(slide.classroom_id);
@@ -567,6 +616,14 @@ export const action = async ({ request }: { request: Request }) => {
       // Same contract as every other enqueue: after the row lands, never
       // awaited, and unable to fail a duplication that has already committed.
       void ClassmojiService.deckThumbnail.enqueueDeckThumbnail(newSlide.id, slide.classroom_id);
+
+      // The copy is a new deck: recorded on it, naming the deck it copies.
+      await auditSlideChange(request, access, {
+        action: 'CREATE',
+        tool: 'slides:slide.duplicate',
+        slideId: newSlide.id,
+        data: { source_slide_id: slideId, kind: copyKind },
+      });
 
       // Update the content manifest
       await ClassmojiService.contentManifest.saveManifest(slide.classroom_id);
