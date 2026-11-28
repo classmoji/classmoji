@@ -19,6 +19,13 @@ import { REPO_REST_MAX_BYTES } from '@classmoji/utils';
 // No cycle — contentDelivery reaches media through `mediaLookup.ts`, which
 // imports nothing from here.
 import { canServeSignedContent } from '../classmoji/contentDelivery.service.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  type AuditActor,
+  type ServiceAudit,
+} from '../classmoji/audit.service.ts';
+import { auditFilename } from '../classmoji/auditLabel.ts';
 import { getProStateForClassroomId } from '../classmoji/subscription.service.ts';
 import { MediaError } from './MediaError.ts';
 import {
@@ -973,11 +980,18 @@ export async function completeUpload({
   classroom,
   mediaId,
   parts,
+  actor = null,
 }: {
   classroom: MediaClassroom;
   mediaId: string;
   parts: { partNumber: number; etag: string }[];
-}): Promise<{ mediaId: string; ref: string; sizeBytes: number }> {
+  /**
+   * Who finished the upload, for its MEDIA / CREATE row: written only by the
+   * call that makes the row READY, never by a repeat that answers from a row
+   * already READY. Null (the default) writes nothing.
+   */
+  actor?: AuditActor | null;
+}): Promise<{ mediaId: string; ref: string; sizeBytes: number; audit: ServiceAudit }> {
   const { client, bucket } = requireClient();
 
   // Idempotent by status, before anything touches R2. A complete whose
@@ -990,7 +1004,7 @@ export async function completeUpload({
   if (!current || current.status === 'DELETED') {
     throw new MediaError('NOT_FOUND', 'No such media object');
   }
-  if (current.status === 'READY') return completedResult(current);
+  if (current.status === 'READY') return { ...completedResult(current), audit: NO_SERVICE_AUDIT };
   // Positive, not "has an upload id": an agent upload (STAGING) can carry a
   // multipart id too — a URL import streams through one — and it is finished by
   // its own placement, never by this browser-upload call.
@@ -1049,7 +1063,7 @@ export async function completeUpload({
     // an assembled object behind with nothing to bill or find it.
     if (!(await markDeleted(row.id, 'UPLOADING'))) {
       const done = await finishedElsewhere(classroom, row.id);
-      if (done) return completedResult(done);
+      if (done) return { ...completedResult(done), audit: NO_SERVICE_AUDIT };
       await deleteObjectsQuietly(client, bucket, [key]);
       throw new MediaError('NOT_FOUND', 'This upload was cancelled before it finished');
     }
@@ -1076,7 +1090,7 @@ export async function completeUpload({
     // the READY write below.
     if (!(await markDeleted(row.id, 'UPLOADING'))) {
       const done = await finishedElsewhere(classroom, row.id);
-      if (done) return completedResult(done);
+      if (done) return { ...completedResult(done), audit: NO_SERVICE_AUDIT };
       await deleteObjectsQuietly(client, bucket, [key]);
       throw new MediaError('NOT_FOUND', 'This upload was cancelled before it finished');
     }
@@ -1112,13 +1126,27 @@ export async function completeUpload({
 
   if (count === 0) {
     const done = await finishedElsewhere(classroom, row.id);
-    if (done) return completedResult(done);
+    if (done) return { ...completedResult(done), audit: NO_SERVICE_AUDIT };
     // Cancelled underneath us: the object was assembled for a row that no
     // longer exists, so nothing will ever serve it, bill it or delete it. It
     // goes now, and the caller hears what an abort would have told them.
     await deleteObjectsQuietly(client, bucket, [key]);
     throw new MediaError('NOT_FOUND', 'This upload was cancelled before it finished');
   }
+
+  // This call made the file READY: its one row. The bytes are the class's
+  // now, whatever the rendition job does next. Names and sizes only.
+  const audit = await recordForActor(actor, {
+    classroomId: classroom.id,
+    resourceType: 'MEDIA',
+    resourceId: row.id,
+    action: 'CREATE',
+    data: {
+      filename: auditFilename(row.filename),
+      size: Number(row.size_bytes),
+      ref: mediaRef(row.id),
+    },
+  });
 
   const ready: MediaRow = {
     ...row,
@@ -1129,7 +1157,7 @@ export async function completeUpload({
   };
   await onMediaReady(toMediaRecord(ready));
 
-  return completedResult(ready);
+  return { ...completedResult(ready), audit };
 }
 
 /**
@@ -1169,12 +1197,21 @@ export async function abortUpload({
   classroom,
   mediaId,
   userId,
+  actor = null,
 }: {
   classroom: MediaClassroom;
   mediaId: string;
   /** The caller. Required to touch an agent upload still STAGING — see `stagedRowOf`. */
   userId?: string | null;
-}): Promise<{ mediaId: string; aborted: boolean }> {
+  /**
+   * Who cancelled it, for a MEDIA / DELETE row (`aborted: true`): written only
+   * when this call tombstones an agent upload still STAGING, the upload whose
+   * start `file_upload_start` / `file_import_url` recorded as MEDIA / CREATE.
+   * Cancelling a browser upload (UPLOADING) writes none: nothing recorded its
+   * start, and it never became a file. Null (the default) writes nothing.
+   */
+  actor?: AuditActor | null;
+}): Promise<{ mediaId: string; aborted: boolean; audit: ServiceAudit }> {
   const { client, bucket } = requireClient();
   const row = stagedRowOf(await findMediaRow(classroom.id, mediaId), userId);
   if (!row) throw new MediaError('NOT_FOUND', 'No such media object');
@@ -1186,11 +1223,28 @@ export async function abortUpload({
     const staged = stageKey(classroom.id, row.id);
     if (row.upload_id) await abortQuietly(client, bucket, staged, row.upload_id);
     const aborted = await markDeleted(row.id, 'STAGING');
+    // The call whose tombstone landed records the cancel, before the staged
+    // bytes go. Names and sizes only.
+    const audit = aborted
+      ? await recordForActor(actor, {
+          classroomId: classroom.id,
+          resourceType: 'MEDIA',
+          resourceId: row.id,
+          action: 'DELETE',
+          data: {
+            filename: auditFilename(row.filename),
+            size: Number(row.size_bytes),
+            aborted: true,
+          },
+        })
+      : NO_SERVICE_AUDIT;
     if (aborted) await deleteObjectsQuietly(client, bucket, [staged]);
-    return { mediaId: row.id, aborted };
+    return { mediaId: row.id, aborted, audit };
   }
 
-  if (row.status !== 'UPLOADING' || !row.upload_id) return { mediaId: row.id, aborted: false };
+  if (row.status !== 'UPLOADING' || !row.upload_id) {
+    return { mediaId: row.id, aborted: false, audit: NO_SERVICE_AUDIT };
+  }
 
   const key = mediaKey(classroom.id, row.id, `orig.${row.ext}`);
   await abortQuietly(client, bucket, key, row.upload_id);
@@ -1199,7 +1253,7 @@ export async function abortUpload({
   // be able to delete the file that upload produced.
   const aborted = await markDeleted(row.id, 'UPLOADING');
 
-  return { mediaId: row.id, aborted };
+  return { mediaId: row.id, aborted, audit: NO_SERVICE_AUDIT };
 }
 
 /**
@@ -1238,12 +1292,19 @@ export async function deleteMedia({
   classroom,
   mediaId,
   userId,
+  actor = null,
 }: {
   classroom: MediaClassroom;
   mediaId: string;
   /** The caller. Required to touch an agent upload still STAGING — see `stagedRowOf`. */
   userId?: string | null;
-}): Promise<{ mediaId: string }> {
+  /**
+   * Who deleted it, for its MEDIA / DELETE row: written only by the call
+   * whose tombstone landed, never by a repeat on a row already DELETED (or
+   * the loser of two at once). Null (the default) writes nothing.
+   */
+  actor?: AuditActor | null;
+}): Promise<{ mediaId: string; audit: ServiceAudit }> {
   const { client, bucket } = requireClient();
   const row = stagedRowOf(await findMediaRow(classroom.id, mediaId), userId);
   if (!row) throw new MediaError('NOT_FOUND', 'No such media object');
@@ -1256,9 +1317,22 @@ export async function deleteMedia({
   // every page that referenced it. Conditional, so a delete racing another one
   // does not double-tombstone; the loser simply goes on to the object deletes,
   // which are safe to repeat.
-  if (row.status !== 'DELETED') {
-    await markDeleted(row.id, ['UPLOADING', 'READY', 'STAGING']);
-  }
+  const tombstoned =
+    row.status !== 'DELETED' && (await markDeleted(row.id, ['UPLOADING', 'READY', 'STAGING']));
+
+  // The tombstone is the delete, so its row goes now, before any storage
+  // call: a process that stops during the cleanup below leaves the delete
+  // recorded, and a retry (which finds the row DELETED) writes none. Only the
+  // call whose tombstone landed records it. Names and sizes only.
+  const audit = tombstoned
+    ? await recordForActor(actor, {
+        classroomId: classroom.id,
+        resourceType: 'MEDIA',
+        resourceId: row.id,
+        action: 'DELETE',
+        data: { filename: auditFilename(row.filename), size: Number(row.size_bytes) },
+      })
+    : NO_SERVICE_AUDIT;
 
   if (row.status === 'UPLOADING' && row.upload_id) {
     await abortQuietly(client, bucket, origKey, row.upload_id);
@@ -1290,7 +1364,7 @@ export async function deleteMedia({
   }
   await deleteObjectsQuietly(client, bucket, [...named, ...(staged ? [staged] : [])]);
 
-  return { mediaId: row.id };
+  return { mediaId: row.id, audit };
 }
 
 /**

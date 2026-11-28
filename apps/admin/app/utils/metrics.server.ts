@@ -413,6 +413,15 @@ export const describeAdminAction = (action: string, data: unknown): string => {
       const n = typeof d.classrooms === 'number' ? d.classrooms : 0;
       return `removed ${n} sandbox classroom${n === 1 ? '' : 's'}`;
     }
+    // The Gitlab instance switches (routes/_shell.ops.gitlab).
+    case 'gitlab_instance.approve':
+      return `approved the Gitlab instance ${d.host ?? ''}`.trim();
+    case 'gitlab_instance.reject':
+      return `declined the Gitlab instance ${d.host ?? ''}`.trim();
+    case 'gitlab_instance.toggle':
+      return `turned the Gitlab instance ${d.host ? `${d.host} ` : ''}${d.disabled ? 'off' : 'on'}`;
+    case 'gitlab_instance.credentials':
+      return `replaced the credentials of the Gitlab instance ${d.host ?? ''}`.trim();
     default:
       return action;
   }

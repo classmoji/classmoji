@@ -55,6 +55,10 @@ describe('reserved registries', () => {
     expect(isReservedSubdomain('collab')).toBe(true);
   });
 
+  it('refuses the Sentry relay host (errors.classmoji.io, errors.staging.classmoji.io)', () => {
+    expect(isReservedSubdomain('errors')).toBe(true);
+  });
+
   it('refuses the platform-owned first path segments', () => {
     expect(isReservedPageSlug('schedule')).toBe(true);
     expect(isReservedPageSlug('sign-in')).toBe(true);

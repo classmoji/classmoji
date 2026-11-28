@@ -179,7 +179,8 @@ const WRITES: Record<string, Entry> = {
   form_delete: TOOL,
   form_response_create: TOOL,
   form_response_update: TOOL,
-  media_delete: TOOL,
+  // The media service writes the MEDIA / DELETE row, as for the web routes.
+  media_delete: { kind: 'service', fn: 'media.deleteMedia', actor: 'serviceActor' },
   file_upload_start: TOOL,
   file_upload_finish: TOOL,
   file_import_url: TOOL,

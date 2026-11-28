@@ -32,6 +32,7 @@
  */
 
 import { ClassmojiService } from '@classmoji/services';
+import { auditFilename, auditLabel } from '@classmoji/services/audit-label';
 import { z } from 'zod';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
@@ -41,9 +42,11 @@ import {
   holdsRole,
   loadPageWithRepoInClassroom,
   loadSlideInClassroom,
+  noteServiceAudit,
   ok,
   requireClassroomCtx,
   scopedNotFound,
+  serviceActor,
   TEACHING_TEAM,
   writeAudit,
 } from './shared.ts';
@@ -226,20 +229,19 @@ export const mediaDeleteTool: ToolDefinition<MediaDeleteArgs> = {
   },
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
+    // The media service writes the MEDIA / DELETE row for the caller, the
+    // same row the web, pages and slides delete routes write, and only for
+    // the call that deleted the file (a repeat writes none).
     const result = await callMedia(() =>
       ClassmojiService.media.deleteMedia({
         classroom: { id: classroomId },
         mediaId: args.media_id,
         // An agent upload still staging is its uploader's to delete.
         userId: ctx.viewer.userId,
+        actor: serviceActor(ctx, 'media_delete'),
       })
     );
-    await writeAudit(ctx, {
-      resource_type: 'MEDIA',
-      resource_id: result.mediaId,
-      action: 'DELETE',
-      data: { tool: 'media_delete' },
-    });
+    noteServiceAudit(ctx, result.audit);
     return ok({ success: true, media_id: result.mediaId, deleted: true });
   },
 };
@@ -305,8 +307,9 @@ export const fileUploadStartTool: ToolDefinition<FileUploadStartArgs> = {
         tool: 'file_upload_start',
         target_type: target.type,
         target_id: target.id,
-        filename: args.filename,
-        ...(args.folder !== undefined ? { folder: args.folder } : {}),
+        // As typed: without control characters, and bounded.
+        filename: auditFilename(args.filename),
+        ...(args.folder !== undefined ? { folder: auditLabel(args.folder, 160) } : {}),
         size: args.size,
         destination: started.destination,
       },
@@ -479,7 +482,7 @@ export const fileImportUrlTool: ToolDefinition<FileImportUrlArgs> = {
         // carries its credential there, and the audit log is not the place
         // to keep one.
         url: auditableUrl(args.url),
-        filename: started.filename,
+        filename: auditFilename(started.filename),
       },
     });
     return ok({

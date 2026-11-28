@@ -173,6 +173,17 @@ describe('file_upload_start', () => {
     );
   });
 
+  it('records the file name and folder without control characters, bounded', async () => {
+    const filename = `a\u0000b\u001b[31m${'x'.repeat(250)}.png`;
+    await start({ slide_id: SLIDE_ID, filename, folder: 'games\u0007/minions' });
+
+    // The service gets the name as typed; only the audit row is cleaned.
+    expect(mocks.startStagedUpload).toHaveBeenCalledWith(expect.objectContaining({ filename }));
+    const data = mocks.auditCreate.mock.calls.at(-1)![0].data;
+    expect(data.filename).toBe(`ab[31m${'x'.repeat(250)}`.slice(0, 200));
+    expect(data.folder).toBe('games/minions');
+  });
+
   it('needs exactly one of page_id and slide_id', async () => {
     await expect(start({})).rejects.toMatchObject({ kind: 'invalid_params' });
     await expect(start({ page_id: PAGE_ID, slide_id: SLIDE_ID })).rejects.toMatchObject({
@@ -357,6 +368,20 @@ describe('file_import_url: the audit row', () => {
     expect(audited).not.toContain('X-Amz');
   });
 
+  it('records the file name without control characters, bounded', async () => {
+    mocks.startUrlImport.mockResolvedValue({
+      uploadId: UPLOAD_ID,
+      filename: `clip\r\n${'y'.repeat(300)}.mp4`,
+      maxBytes: 1,
+    });
+    await fileImportUrlTool.handler(
+      { classroom: 'org/cs', page_id: PAGE_ID, url: 'https://x.test/clip.mp4' },
+      TEACHER
+    );
+    const data = mocks.auditCreate.mock.calls.at(-1)![0].data;
+    expect(data.filename).toBe(`clip${'y'.repeat(196)}`);
+  });
+
   it('auditableUrl drops query, fragment and credentials', () => {
     expect(auditableUrl('https://u:p@x.test/a/b.mp4?sig=1#f')).toBe('https://x.test/a/b.mp4');
     expect(auditableUrl('not a url?sig=1')).toBe('not a url');
@@ -440,16 +465,35 @@ describe('media_list / media_delete', () => {
     expect(Buffer.byteLength(mediaListTool.description, 'utf8')).toBeLessThan(1500);
   });
 
-  it('deletes in this classroom and audits it', async () => {
-    mocks.deleteMedia.mockResolvedValue({ mediaId: UPLOAD_ID });
-    await mediaDeleteTool.handler({ classroom: 'org/cs', media_id: UPLOAD_ID }, TEACHER);
+  it('deletes in this classroom, the service recording it for the caller', async () => {
+    mocks.deleteMedia.mockResolvedValue({ mediaId: UPLOAD_ID, audit: { written: 1, missed: 0 } });
+    const ctx = makeCtx('TEACHER');
+    const payload = parse(
+      await mediaDeleteTool.handler({ classroom: 'org/cs', media_id: UPLOAD_ID }, ctx)
+    );
     expect(mocks.deleteMedia).toHaveBeenCalledWith({
       classroom: { id: 'class-1' },
       mediaId: UPLOAD_ID,
       userId: TEACHER.viewer.userId,
+      actor: {
+        userId: 'user-1',
+        role: 'TEACHER',
+        tool: 'media_delete',
+        impersonatedBy: null,
+        clientId: 'c',
+        via: 'mcp',
+      },
     });
-    expect(mocks.auditCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ resource_type: 'MEDIA', action: 'DELETE' })
-    );
+    expect(payload).toEqual({ success: true, media_id: UPLOAD_ID, deleted: true });
+    // The service wrote the row: the tool writes none of its own.
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect((ctx as { auditIncomplete?: boolean }).auditIncomplete).toBeUndefined();
+  });
+
+  it('marks the call when the service could not write its row', async () => {
+    mocks.deleteMedia.mockResolvedValue({ mediaId: UPLOAD_ID, audit: { written: 0, missed: 1 } });
+    const ctx = makeCtx('TEACHER');
+    await mediaDeleteTool.handler({ classroom: 'org/cs', media_id: UPLOAD_ID }, ctx);
+    expect((ctx as { auditIncomplete?: boolean }).auditIncomplete).toBe(true);
   });
 });
