@@ -14,7 +14,9 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { tasks } from '@trigger.dev/sdk';
 import getPrisma from '@classmoji/database';
+import type { Prisma } from '@classmoji/database/client';
 import { escapeHtml, appUrl } from '../emails/escape.ts';
+import type { PlatformAuditRow } from './audit.service.ts';
 import {
   GITLAB_COM,
   GITLAB_PROJECTS_SUBGROUP,
@@ -625,21 +627,57 @@ export function list() {
   });
 }
 
-export function setDisabled(instanceId: string, disabled: boolean) {
-  return getPrisma().gitLabInstance.update({
-    where: { id: instanceId },
-    data: { disabled_at: disabled ? new Date() : null },
-    select: { id: true },
-  });
+/**
+ * What a platform admin's change to an instance is recorded as: the
+ * `platform_audit_logs` row the caller (apps/admin) builds. Given one, the
+ * change and its row are saved in ONE transaction, so a change whose row
+ * cannot be written does not happen (and a change that fails writes none).
+ */
+export interface PlatformAuditOption {
+  audit?: PlatformAuditRow;
+}
+
+/**
+ * `change`, alone or with the platform row `audit` in one transaction (both
+ * saved or neither); the change's own result either way.
+ */
+async function withPlatformAudit<T>(
+  change: Prisma.PrismaPromise<T>,
+  audit: PlatformAuditRow | undefined
+): Promise<T> {
+  if (!audit) return change;
+  const [result] = await getPrisma().$transaction([
+    change,
+    getPrisma().platformAuditLog.create({ data: audit }),
+  ]);
+  return result;
+}
+
+export function setDisabled(
+  instanceId: string,
+  disabled: boolean,
+  { audit }: PlatformAuditOption = {}
+) {
+  return withPlatformAudit(
+    getPrisma().gitLabInstance.update({
+      where: { id: instanceId },
+      data: { disabled_at: disabled ? new Date() : null },
+      select: { id: true },
+    }),
+    audit
+  );
 }
 
 /** Approve a pending instance: sign-in through it opens, and the requester is told. */
-export async function approve(instanceId: string) {
-  const row = await getPrisma().gitLabInstance.update({
-    where: { id: instanceId },
-    data: { approved_at: new Date() },
-    select: { host: true, requester_email: true, requester_name: true },
-  });
+export async function approve(instanceId: string, { audit }: PlatformAuditOption = {}) {
+  const row = await withPlatformAudit(
+    getPrisma().gitLabInstance.update({
+      where: { id: instanceId },
+      data: { approved_at: new Date() },
+      select: { host: true, requester_email: true, requester_name: true },
+    }),
+    audit
+  );
   await emailRequester(row, true);
   return row;
 }
@@ -649,7 +687,7 @@ export async function approve(instanceId: string) {
  * users, connections or classrooms), so the host can be requested again, and
  * the requester is told. An approved instance is turned off instead.
  */
-export async function reject(instanceId: string) {
+export async function reject(instanceId: string, { audit }: PlatformAuditOption = {}) {
   const row = await getPrisma().gitLabInstance.findUnique({
     where: { id: instanceId },
     select: { host: true, approved_at: true, requester_email: true, requester_name: true },
@@ -658,7 +696,7 @@ export async function reject(instanceId: string) {
   if (row.approved_at) {
     throw new GitLabInstanceError('exists', `${row.host} is approved; turn it off instead`);
   }
-  await getPrisma().gitLabInstance.delete({ where: { id: instanceId } });
+  await withPlatformAudit(getPrisma().gitLabInstance.delete({ where: { id: instanceId } }), audit);
   await emailRequester(row, false);
   return row;
 }
@@ -735,12 +773,20 @@ async function emailRequester(
 }
 
 /** Replace an instance's OAuth application (e.g. after the old one was deleted). */
-export function updateCredentials(instanceId: string, clientId: string, clientSecret: string) {
-  return getPrisma().gitLabInstance.update({
-    where: { id: instanceId },
-    data: { client_id: clientId, client_secret: encryptSecret(clientSecret) },
-    select: { id: true },
-  });
+export function updateCredentials(
+  instanceId: string,
+  clientId: string,
+  clientSecret: string,
+  { audit }: PlatformAuditOption = {}
+) {
+  return withPlatformAudit(
+    getPrisma().gitLabInstance.update({
+      where: { id: instanceId },
+      data: { client_id: clientId, client_secret: encryptSecret(clientSecret) },
+      select: { id: true },
+    }),
+    audit
+  );
 }
 
 // ─── Webhooks ────────────────────────────────────────────────────────────────

@@ -20,6 +20,10 @@ const ACTION_CHIP: Record<string, { label: string; className: string }> = {
   export: { label: 'Export', className: 'chip chip-submitted' },
   'classroom.delete': { label: 'Classroom deleted', className: 'chip chip-late' },
   'classroom.delete_sandboxes': { label: 'Sandboxes removed', className: 'chip chip-ghost' },
+  'gitlab_instance.approve': { label: 'Gitlab approved', className: 'chip chip-submitted' },
+  'gitlab_instance.reject': { label: 'Gitlab declined', className: 'chip chip-late' },
+  'gitlab_instance.toggle': { label: 'Gitlab on/off', className: 'chip chip-lect' },
+  'gitlab_instance.credentials': { label: 'Gitlab credentials', className: 'chip chip-lect' },
 };
 
 const ActivityLog = () => {

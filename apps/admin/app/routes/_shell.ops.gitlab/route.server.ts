@@ -1,5 +1,6 @@
 import * as gitlabInstanceService from '@classmoji/services/gitlab-instance';
-import { requirePlatformAdmin } from '~/utils/db.server';
+import { platformAuditRow, type PlatformAuditEntry } from '~/utils/audit.server';
+import { prisma, requirePlatformAdmin } from '~/utils/db.server';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 
 /**
@@ -72,25 +73,55 @@ export async function loadGitLabInstances({ request }: LoaderFunctionArgs) {
   };
 }
 
+/**
+ * Approve, decline, turn on or off, and replace credentials each save the
+ * change and its platform audit row in ONE transaction (the service runs it):
+ * a change that cannot be recorded does not happen, and one that fails (an
+ * instance already gone, a decline of an approved one) records nothing. The
+ * row names the instance and its host; for credentials, the Application ID
+ * and that a secret was set, never the secret. A health check reads only.
+ */
 export async function gitLabInstancesAction({ request }: ActionFunctionArgs) {
-  await requirePlatformAdmin(request);
+  const { user: admin } = await requirePlatformAdmin(request);
   const form = await request.formData();
   const intent = String(form.get('intent') ?? '');
   const instanceId = String(form.get('instanceId') ?? '');
   if (!instanceId) return { error: 'No instance named.' };
   const svc = gitlabInstanceService;
 
+  /** The platform row of a change to this instance, by this admin. */
+  const audit = async (
+    action: PlatformAuditEntry['action'],
+    data: Record<string, string | boolean> = {}
+  ) => {
+    // The host, so a declined instance (its row deleted) is still named.
+    const instance = await prisma.gitLabInstance.findUnique({
+      where: { id: instanceId },
+      select: { host: true },
+    });
+    return platformAuditRow({
+      actorId: admin.id,
+      action,
+      targetType: 'gitlab_instance',
+      targetId: instanceId,
+      data: { host: instance?.host ?? null, ...data },
+    });
+  };
+
   try {
     if (intent === 'approve') {
-      await svc.approve(instanceId);
+      await svc.approve(instanceId, { audit: await audit('gitlab_instance.approve') });
       return { ok: true };
     }
     if (intent === 'reject') {
-      await svc.reject(instanceId);
+      await svc.reject(instanceId, { audit: await audit('gitlab_instance.reject') });
       return { ok: true };
     }
     if (intent === 'toggle') {
-      await svc.setDisabled(instanceId, form.get('disabled') === 'true');
+      const disabled = form.get('disabled') === 'true';
+      await svc.setDisabled(instanceId, disabled, {
+        audit: await audit('gitlab_instance.toggle', { disabled }),
+      });
       return { ok: true };
     }
     if (intent === 'check') {
@@ -101,7 +132,12 @@ export async function gitLabInstancesAction({ request }: ActionFunctionArgs) {
       const clientSecret = String(form.get('clientSecret') ?? '').trim();
       if (!clientId || !clientSecret)
         return { error: 'Both the Application ID and Secret are needed.' };
-      await svc.updateCredentials(instanceId, clientId, clientSecret);
+      await svc.updateCredentials(instanceId, clientId, clientSecret, {
+        audit: await audit('gitlab_instance.credentials', {
+          client_id: clientId,
+          client_secret_set: true,
+        }),
+      });
       return { ok: true };
     }
   } catch (error: unknown) {
