@@ -69,6 +69,7 @@ test.describe('which cover references a row names', () => {
       'pages/syllabus/assets/1700000000000-hero.png',
       'media://11111111-1111-4111-8111-111111111111',
       'hero.png',
+      'pages/week 1/assets/my cover.png',
     ]) {
       expect(isOwnCoverRef(ref), ref).toBe(true);
       expect(coverRefData(ref, 'url')).toEqual({ url: ref });
@@ -89,7 +90,7 @@ test.describe('which cover references a row names', () => {
       'pages/x.png?sig=abc',
       'pages/x.png#frag',
       'pages\\x.png',
-      'pages/my cover.png',
+      'pages/x.png\nnext',
       'media://11111111-1111-4111-8111-111111111111?sig=abc',
       `pages/${'a'.repeat(COVER_REF_MAX)}.png`,
     ]) {

@@ -18,9 +18,10 @@ const MEDIA_REF = /^media:\/\/[0-9A-Za-z-]{1,64}$/;
 
 /**
  * A plain relative repository path: no scheme or other `:`, no `//`, not
- * rooted, no query, fragment, backslash, whitespace or control character.
+ * rooted, no query, fragment, backslash or control character (a space, which
+ * a kept file name may hold, is allowed).
  */
-const REPO_PATH = /^(?![/\\])(?!.*\/\/)[^\s:?#\\\p{Cc}]+$/u;
+const REPO_PATH = /^(?![/\\ ])(?!.*\/\/)[^:?#\\\p{Cc}]+$/u;
 
 /** Whether a stored cover reference is one of the class's own, as a row may name it. */
 export function isOwnCoverRef(url: string): boolean {

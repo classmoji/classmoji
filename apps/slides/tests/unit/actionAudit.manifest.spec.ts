@@ -11,7 +11,7 @@
  * ACTIONS with one class: `service:` (a shared service writes the row for the
  * actor the route passes, built by `auditActor(…)`), `route:` (the route
  * writes it through the funnel, `recordAudit` in app/utils/audit.server.ts,
- * and names its tool), `both:` (one path each) or `exempt:` (no row, for the
+ * and names its tool), `both:` (a service row and a route row, on separate paths or for separate facts) or `exempt:` (no row, for the
  * reason given).
  *
  * The checks read the code, comments left out: a check of the text, not of a

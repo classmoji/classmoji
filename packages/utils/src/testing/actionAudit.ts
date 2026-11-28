@@ -11,11 +11,12 @@
  *                         intent calls the service and writes no row itself.
  *   route:<tool>        — the route writes the row itself, through the app's
  *                         funnel, and names its tool.
- *   both:<fn>|<tool>    — one path of the intent is `service:<fn>`, another
- *                         `route:<tool>` (a live editor's accept writes its own
- *                         row, the git editor's accept is the service's): the
- *                         intent calls the service with an actor, and writes
- *                         a row naming the tool.
+ *   both:<fn>|<tool>    — a service row and a route row, on separate paths
+ *                         or for separate facts (a live editor's accept writes
+ *                         its own row, the git editor's is the service's; an
+ *                         upload's file is the service's, the cover it sets
+ *                         the route's): the intent calls the service with an
+ *                         actor, and writes a row naming the tool.
  *   task:<task id>      — a background run writes it, for the actor its
  *                         payload carries (`auditActor(…)`).
  *   exempt:<reason>     — writes no row, for the reason given.

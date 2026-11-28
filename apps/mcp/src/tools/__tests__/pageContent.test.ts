@@ -1329,9 +1329,9 @@ describe('page_preview_accept', () => {
     expect(payload.message).toContain('5 change(s) auto-merge cleanly');
     expect(payload.message).toContain('1 conflict(s)');
 
-    // Nothing was merged, so nothing is recorded as changed.
+    // Nothing was merged, so nothing is recorded as changed, and no row is owed.
     expect(mocks.auditCreate).not.toHaveBeenCalled();
-    expect(payload).not.toHaveProperty('audit_incomplete');
+    expect(CTX.auditIncomplete).toBeUndefined();
   });
 
   it('a semantic auto-merge surfaces semantic + auto_merged in payload and audit', async () => {
