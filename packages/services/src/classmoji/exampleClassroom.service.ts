@@ -30,7 +30,13 @@ import getPrisma from '@classmoji/database';
 import { canonicalTimeZone, defaultContentRepoName } from '@classmoji/utils';
 import { createWithUniqueClassroomSlug } from './classroomSlug.ts';
 import { purgeClassroomMedia } from '../media/index.ts';
-import { recordPlatformAudit } from './audit.service.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  recordPlatformAudit,
+  type AuditActor,
+  type ServiceAudit,
+} from './audit.service.ts';
 
 const EXAMPLE_ORG = {
   provider: 'GITHUB' as const,
@@ -89,8 +95,14 @@ export async function provisionExampleClassroom(params: {
   ownerLogin: string;
   /** The creator's browser zone; validated here, dropped when invalid. */
   timezone?: string | null;
-}): Promise<{ id: string; slug: string } | null> {
-  const { ownerUserId, ownerLogin } = params;
+  /**
+   * Who asked for it, for the new sandbox's CLASSROOM / CREATE row (its
+   * owner). Written only when this call built the sandbox: an existing one is
+   * handed back with no row. Null (the default) writes nothing.
+   */
+  actor?: AuditActor | null;
+}): Promise<{ id: string; slug: string; audit: ServiceAudit } | null> {
+  const { ownerUserId, ownerLogin, actor = null } = params;
   const timezone = canonicalTimeZone(params.timezone);
   const prisma = getPrisma();
 
@@ -128,7 +140,7 @@ export async function provisionExampleClassroom(params: {
     },
     select: { id: true, slug: true },
   });
-  if (existing) return existing;
+  if (existing) return { ...existing, audit: NO_SERVICE_AUDIT };
 
   // Build the entire sandbox in ONE interactive transaction so it's all-or-
   // nothing: any failure rolls back every write, leaving no partial classroom to
@@ -150,7 +162,15 @@ export async function provisionExampleClassroom(params: {
         timezone,
       })
   );
-  return result;
+  // The sandbox is built and committed, its owner a member: its first row.
+  const audit = await recordForActor(actor, {
+    classroomId: result.id,
+    resourceType: 'CLASSROOM',
+    resourceId: result.id,
+    action: 'CREATE',
+    data: { is_example: true },
+  });
+  return { ...result, audit };
 }
 
 /**

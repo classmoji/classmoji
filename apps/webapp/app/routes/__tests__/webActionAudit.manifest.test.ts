@@ -67,8 +67,8 @@ const REFUSES = 'exempt:refuses an intent it does not know';
 /** Every (route, intent) the webapp handles, classified. Keys: `<route id>#<intent>`. */
 const ACTIONS: Record<string, Entry> = {
   // ── account and platform ──
-  '_user.create-classroom#create-gitlab': 'unclassified:classroom creation',
-  '_user.create-classroom#*': 'unclassified:classroom creation',
+  '_user.create-classroom#create-gitlab': 'route:web:classroom.create',
+  '_user.create-classroom#*': 'route:web:classroom.create',
   '_user.import-classroom#*': 'route:web:github_classroom.import',
   '_user.select-organization#*': 'route:select-organization',
   '_user.settings.billing#createCheckoutSession':
@@ -97,7 +97,7 @@ const ACTIONS: Record<string, Entry> = {
   'api.survey.answer#*': 'exempt:own survey answers',
   'api.unsplash#*': 'exempt:read-only image search',
   'api.content.token#*': 'exempt:read-only content token',
-  'api.example-classroom#*': 'unclassified:example course provisioning',
+  'api.example-classroom#*': 'service:provisionExampleClassroom',
   'api.classrooms.$id.pin#*': OWN_PINS,
   'api.classrooms.reorder-pins#*': OWN_PINS,
   'api.classrooms.$id.archive#*': 'service:classroomLifecycle.setLifecycle',
@@ -316,11 +316,8 @@ const ACTIONS: Record<string, Entry> = {
  * is added, never added here. This list only shrinks.
  */
 const UNCLASSIFIED = new Set([
-  '_user.create-classroom#create-gitlab',
-  '_user.create-classroom#*',
   'admin.$class.repos_.$title#createProjects',
   'admin.$class.settings.repos#repairWebhooks',
-  'api.example-classroom#*',
   'api.import-jobs.$jobId#*',
   'api.pages.batch#batch-init',
   'api.quiz#startQuiz',
@@ -358,6 +355,9 @@ const OWN_ACTOR_TASKS = new Set(['update_regrade_request']);
 
 /** Intents whose writer is in a helper file of their own, read with them. */
 const WRITER_IN: Record<string, string> = {
+  // A Gitlab classroom is made, and its CREATE row written, by its own helper.
+  '_user.create-classroom#create-gitlab':
+    'apps/webapp/app/routes/_user.create-classroom/createGitLabClassroom.server.ts',
   // The calendars' rows (and their tool names) come from one builder.
   'admin.$class.calendar#create': 'apps/webapp/app/utils/calendarAudit.ts',
   'admin.$class.calendar#update': 'apps/webapp/app/utils/calendarAudit.ts',
