@@ -522,7 +522,19 @@ export function splitIntents(action: string, source = ''): IntentSplit {
     compared = true;
     const guarded = guardedBlock(action, m.index);
     if (guarded && !guards.some(([from]) => from === guarded[0])) guards.push(guarded);
-    if (marks.some(mark => mark.intent === m[3])) continue;
+    // A value compared again inside its own block (`x === 'a' ? … : …`), or
+    // outside any `if`, is the same intent; compared again in a block of its
+    // own (a live path, then a git path, for one intent) it is a second place
+    // that intent runs, and its text is added to the first's.
+    const earlier = marks.filter(mark => mark.intent === m[3]);
+    if (
+      earlier.some(mark => {
+        const block = guardedBlock(action, mark.at);
+        return !block || !guarded || (m.index >= block[0] && m.index < block[1]);
+      })
+    ) {
+      continue;
+    }
     marks.push({ intent: m[3], at: m.index });
   }
   if (marks.length === 0) {
