@@ -669,15 +669,29 @@ export function setDisabled(
   );
 }
 
-/** Approve a pending instance: sign-in through it opens, and the requester is told. */
+/**
+ * Approve a pending instance: sign-in through it opens, and the requester is
+ * told. The platform row `audit` is written only when the instance was still
+ * pending: approving one already approved saves and sends as before (the
+ * approval time is stamped again, the requester told again) but records no
+ * second approval. Nothing ever clears `approved_at`, so an instance read as
+ * approved stays approved through the update; one that cannot be read (gone)
+ * keeps its row in the batch, which then fails as the update does.
+ */
 export async function approve(instanceId: string, { audit }: PlatformAuditOption = {}) {
+  const before = audit
+    ? await getPrisma().gitLabInstance.findUnique({
+        where: { id: instanceId },
+        select: { approved_at: true },
+      })
+    : null;
   const row = await withPlatformAudit(
     getPrisma().gitLabInstance.update({
       where: { id: instanceId },
       data: { approved_at: new Date() },
       select: { host: true, requester_email: true, requester_name: true },
     }),
-    audit
+    before?.approved_at ? undefined : audit
   );
   await emailRequester(row, true);
   return row;

@@ -77,7 +77,8 @@ export async function loadGitLabInstances({ request }: LoaderFunctionArgs) {
  * Approve, decline, turn on or off, and replace credentials each save the
  * change and its platform audit row in ONE transaction (the service runs it):
  * a change that cannot be recorded does not happen, and one that fails (an
- * instance already gone, a decline of an approved one) records nothing. The
+ * instance already gone, a decline of an approved one) records nothing, nor
+ * does approving an instance already approved (saved and sent as before). The
  * row names the instance and its host; for credentials, the Application ID
  * and that a secret was set, never the secret. A health check reads only.
  */

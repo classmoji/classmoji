@@ -85,6 +85,24 @@ describe('Gitlab instance changes with their platform row', () => {
     expect(mocks.order).toEqual(['transaction', 'email']);
   });
 
+  it('approve of an instance already approved: saved and sent as before, no second row', async () => {
+    mocks.findUnique.mockResolvedValue({ approved_at: new Date('2026-11-01T00:00:00Z') });
+    const row = await svc.approve('inst-1', { audit: ROW });
+    // The update alone, its approval time stamped again.
+    expect(row).toEqual(UPDATED);
+    expect(mocks.findUnique).toHaveBeenCalledWith({
+      where: { id: 'inst-1' },
+      select: { approved_at: true },
+    });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('approve of an instance that cannot be read keeps the row in the batch', async () => {
+    mocks.findUnique.mockResolvedValue(null);
+    await svc.approve('inst-1', { audit: ROW });
+    expect(batch()).toEqual(['update', 'audit']);
+  });
+
   it('decline: the delete and the row in one transaction; an approved one writes none', async () => {
     mocks.findUnique.mockResolvedValue({ ...UPDATED, approved_at: null });
     await svc.reject('inst-1', { audit: { ...ROW, action: 'gitlab_instance.reject' } });
