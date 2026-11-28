@@ -892,7 +892,8 @@ async function commitToRepo(row: MediaRow, buffer: Buffer): Promise<string> {
       page as unknown as PageWithContentRepo,
       buffer,
       row.filename,
-      { storedName }
+      // The agent upload's own rows record it (its start, and its finish).
+      { storedName, actor: null }
     );
     return uploaded.url;
   }

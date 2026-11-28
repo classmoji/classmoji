@@ -30,8 +30,10 @@ import { MEMBER, isStaff } from '../resources/shape.ts';
 import {
   assertSlideEditable,
   loadSlideInClassroom,
+  noteServiceAudit,
   ok,
   requireClassroomCtx,
+  serviceActor,
   TEACHING_TEAM,
   writeAudit,
 } from './shared.ts';
@@ -141,18 +143,14 @@ export const slideCreateTool: ToolDefinition<SlideCreateArgs> = {
     const classroom = requireClassroomCtx(ctx);
 
     try {
-      const { slide, sha } = await slideService.createSlide({
+      // The service records the new deck for this caller.
+      const { slide, sha, audit } = await slideService.createSlide({
         classroomId: classroom.classroomId,
         title: args.title,
         createdBy: ctx.viewer.userId,
+        actor: serviceActor(ctx, 'slide_create'),
       });
-
-      await writeAudit(ctx, {
-        resource_type: 'SLIDES',
-        resource_id: slide.id,
-        action: 'CREATE',
-        data: { tool: 'slide_create', title: args.title },
-      });
+      noteServiceAudit(ctx, audit);
 
       return ok({
         success: true,
@@ -312,19 +310,13 @@ export const slideDeleteTool: ToolDefinition<SlideDeleteArgs> = {
     // A live-edited deck: checkpoint it and close its editors first.
     await closeLiveDocBeforeDelete('deck', slide.id, slide.classroom_id);
 
-    // Orchestrated delete. Shared themes are never deleted from MCP.
-    const result = await slideService.deleteSlide({ slideId: slide.id });
-
-    await writeAudit(ctx, {
-      resource_type: 'SLIDES',
-      resource_id: slide.id,
-      action: 'DELETE',
-      data: {
-        tool: 'slide_delete',
-        title: slide.title,
-        ...(result.themeName ? { shared_theme: result.themeName } : {}),
-      },
+    // Orchestrated delete. Shared themes are never deleted from MCP. The
+    // service records the deleted deck for this caller.
+    const result = await slideService.deleteSlide({
+      slideId: slide.id,
+      actor: serviceActor(ctx, 'slide_delete'),
     });
+    noteServiceAudit(ctx, result.audit);
 
     return ok({
       success: true,

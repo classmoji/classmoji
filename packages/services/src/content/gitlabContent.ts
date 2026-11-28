@@ -413,9 +413,11 @@ interface MergeRequest {
  * of `base`'s history, which is what "is the preview fully merged?" checks
  * (compareBranches' `ahead_by`) rely on.
  *
- * Same answers as the Github path: `{ merged: true, sha }`, `{ merged: true }`
- * when `base` already has everything, `{ merged: false, conflict: true }` when
- * git cannot merge the two (the merge request is closed again).
+ * Same answers as the Github path: `{ merged: true, sha }`, `{ merged: true,
+ * noop: true }` when `base` already has everything, `{ merged: false, conflict:
+ * true }` when git cannot merge the two (the merge request is closed again). A
+ * merge Gitlab made without a merge commit (a project that merges by fast
+ * forward) is `{ merged: true }` with no `sha`: main moved all the same.
  */
 export async function mergeBranch(
   org: GitLabOrgRecord,
@@ -423,7 +425,7 @@ export async function mergeBranch(
   base: string,
   head: string,
   message?: string
-): Promise<{ merged: boolean; sha?: string; conflict?: boolean }> {
+): Promise<{ merged: boolean; sha?: string; conflict?: boolean; noop?: true }> {
   org = await owned(org, repo);
   const [baseSha, headSha] = await Promise.all([
     branchHead(org, repo, base),
@@ -433,7 +435,7 @@ export async function mergeBranch(
   if (!headSha) throw statusError(404, `Branch not found: ${head}`);
 
   const incoming = await compare(org, repo, baseSha, headSha);
-  if (incoming.commits.length === 0) return { merged: true };
+  if (incoming.commits.length === 0) return { merged: true, noop: true };
 
   const api = provider(org);
   const mrApi = `${projectApi(org, repo)}/merge_requests`;

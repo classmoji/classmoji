@@ -158,6 +158,29 @@ const WRITES: Record<string, Entry> = {
   // Only when a column changed (old and new values).
   repo_update: { kind: 'service', fn: 'repository.update', actor: 'serviceActor' },
   repo_delete: { kind: 'service', fn: 'repository.deleteIfUnprovisioned', actor: 'serviceActor' },
+  // Content shared with the pages and slides apps: the page and deck services
+  // write the row of a merge, a discarded branch, an uploaded page file and a
+  // created or deleted deck. A preview accepted into a LIVE document goes
+  // through the collab server, not the service, and the tool writes that row.
+  page_preview_accept: {
+    kind: 'both',
+    fn: 'pageContent.acceptPreview',
+    actor: 'serviceActor',
+  },
+  page_preview_discard: {
+    kind: 'service',
+    fn: 'pageContent.discardPreview',
+    actor: 'serviceActor',
+  },
+  page_asset_upload: {
+    kind: 'service',
+    fn: 'pageContent.uploadPageAsset',
+    actor: 'serviceActor',
+  },
+  deck_preview_accept: { kind: 'both', fn: 'acceptDeckPreview', actor: 'serviceActor' },
+  deck_preview_discard: { kind: 'service', fn: 'discardDeckPreview', actor: 'serviceActor' },
+  slide_create: { kind: 'service', fn: 'slideService.createSlide', actor: 'serviceActor' },
+  slide_delete: { kind: 'service', fn: 'slideService.deleteSlide', actor: 'serviceActor' },
   // ── the tool writes its own row ──
   assignment_create: TOOL,
   // grades_released is one of its fields: still the tool's row (the web's
@@ -169,8 +192,6 @@ const WRITES: Record<string, Entry> = {
   calendar_event_delete: TOOL,
   calendar_event_links_set: TOOL,
   deck_apply: TOOL,
-  deck_preview_accept: TOOL,
-  deck_preview_discard: TOOL,
   form_teams_run: TOOL,
   form_teams_create: TOOL,
   form_create: TOOL,
@@ -190,9 +211,6 @@ const WRITES: Record<string, Entry> = {
   page_comment_react: TOOL,
   page_comment_resolve: TOOL,
   page_content_apply: TOOL,
-  page_preview_accept: TOOL,
-  page_preview_discard: TOOL,
-  page_asset_upload: TOOL,
   page_cover_set: TOOL,
   page_section_unlock: TOOL,
   page_section_check: TOOL,
@@ -209,9 +227,7 @@ const WRITES: Record<string, Entry> = {
   repo_unpublish: TOOL,
   resource_link_add: TOOL,
   resource_link_remove: TOOL,
-  slide_create: TOOL,
   slide_update: TOOL,
-  slide_delete: TOOL,
   // ── no row ──
   feedback_write: {
     kind: 'exempt',

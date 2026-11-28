@@ -32,7 +32,9 @@
     "./sentry-server": "./src/sentryServer.ts",
     "./sentry-scrub": "./src/sentryScrub.ts",
     "./sentry-node": "./src/sentryNode.ts",
-    "./error-report": "./src/errorReport.ts"
+    "./error-report": "./src/errorReport.ts",
+    "./testing/route-actions": "./src/testing/routeActions.ts",
+    "./testing/action-audit": "./src/testing/actionAudit.ts"
   },
   "dependencies": {
     "@sentry/core": "11.11.0",
