@@ -19,9 +19,6 @@
  *   task:<task id>      — a background run writes it, for the actor its
  *                         payload carries (`auditActor(…)`).
  *   exempt:<reason>     — writes no row, for the reason given.
- *   unclassified:<what> — what the action does, for an action still to
- *                         classify. Only the entries of UNCLASSIFIED may say
- *                         so, and that list may only shrink.
  *
  * The checks read the intent's own code (the local functions it calls, the
  * code the action runs before its intents, and a file WRITER_IN names),
@@ -56,13 +53,14 @@ type Entry =
   | `service:${string}`
   | `route:${string}`
   | `task:${string}`
-  | `exempt:${string}`
-  | `unclassified:${string}`;
+  | `exempt:${string}`;
 
 const OWN_ACCOUNT = 'exempt:own account (sign-in, password, email, school id)';
 const OWN_PINS = 'exempt:own classroom pins';
 const FEEDBACK = 'exempt:the feedback board writes no audit rows (decided for #739)';
 const REFUSES = 'exempt:refuses an intent it does not know';
+const QUIZ_TIMING =
+  "exempt:the student's own attempt timing (its two durations and the modal-closed time), written many times a minute";
 
 /** Every (route, intent) the webapp handles, classified. Keys: `<route id>#<intent>`. */
 const ACTIONS: Record<string, Entry> = {
@@ -218,11 +216,11 @@ const ACTIONS: Record<string, Entry> = {
   'assistant.$class_.regrade-requests#*': 'service:regradeRequest.resolveQuiz',
   'student.$class.quizzes.$quizId.attempt.$attemptId#*':
     'service:regradeRequest.createForQuizAttempt',
-  'api.quiz#startQuiz': 'unclassified:quiz attempt start',
-  'api.quiz#restartQuiz': 'unclassified:quiz attempt start',
-  'api.quiz#updateMetrics': 'unclassified:quiz attempt timing',
-  'api.quiz#recordModalClose': 'unclassified:quiz attempt timing',
-  'api.quiz#recordModalOpen': 'unclassified:quiz attempt timing',
+  'api.quiz#startQuiz': 'route:web:quiz.start',
+  'api.quiz#restartQuiz': 'route:web:quiz.restart',
+  'api.quiz#updateMetrics': QUIZ_TIMING,
+  'api.quiz#recordModalClose': QUIZ_TIMING,
+  'api.quiz#recordModalOpen': QUIZ_TIMING,
   'api.quiz-chat.session#*': 'route:web:quiz_chat.session',
   'api.quizLateWaiver.$class#*': 'route:web:quiz_late_waiver',
 
@@ -311,18 +309,6 @@ const ACTIONS: Record<string, Entry> = {
   'api.ask-moji.$class.token#*': 'exempt:own conversation token',
   'api.ask-moji.$class.state#*': 'exempt:read-only own conversation state',
 };
-
-/**
- * The `unclassified` entries there may be. A new action is classified when it
- * is added, never added here. This list only shrinks.
- */
-const UNCLASSIFIED = new Set([
-  'api.quiz#startQuiz',
-  'api.quiz#restartQuiz',
-  'api.quiz#updateMetrics',
-  'api.quiz#recordModalClose',
-  'api.quiz#recordModalOpen',
-]);
 
 /**
  * Services that take the caller in their own shape (an actor id, a tool name,
@@ -966,19 +952,9 @@ describe('web action audit manifest', () => {
 
   it('gives every entry a known class and a reason', () => {
     const bad = Object.entries(ACTIONS).filter(
-      ([, entry]) => !/^(service|route|task|exempt|unclassified):\S/.test(entry)
+      ([, entry]) => !/^(service|route|task|exempt):\S/.test(entry)
     );
     expect(bad).toEqual([]);
-  });
-
-  it('the list of actions still to classify only shrinks', () => {
-    const unclassified = Object.entries(ACTIONS)
-      .filter(([, entry]) => entry.startsWith('unclassified:'))
-      .map(([key]) => key)
-      .sort();
-    expect(unclassified.filter(key => !UNCLASSIFIED.has(key))).toEqual([]);
-    // An allow-list entry whose action is now classified otherwise goes too.
-    expect([...UNCLASSIFIED].filter(key => !unclassified.includes(key))).toEqual([]);
   });
 
   it('names a helper file only for an intent that exists', () => {

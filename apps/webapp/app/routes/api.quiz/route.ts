@@ -29,7 +29,7 @@
  * - recordModalOpen: Calculates gap time and adds to unfocused duration when modal reopens
  * The timing actions answer 409 for an `ai_agent` attempt too.
  */
-import { assertClassroomAccess } from '~/utils/helpers';
+import { addClassroomAuditLog, assertClassroomAccess } from '~/utils/helpers';
 import { sessionImpersonator } from '@classmoji/auth/request-impersonator';
 import { assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
@@ -366,6 +366,33 @@ export async function action({ request }: Route.ActionArgs) {
       return configured > 0 && startable === 0 ? sourceMaterialUnavailableResponse() : null;
     };
 
+    /**
+     * The audit row of an attempt `createNew` just made for the caller (a
+     * student's, or a staff member's preview): QUIZ_ATTEMPT / CREATE on it, in
+     * the classroom the gate authorized. Resuming an attempt records nothing,
+     * and the timing actions are not recorded at all.
+     */
+    const recordNewAttempt = (
+      tool: 'web:quiz.start' | 'web:quiz.restart',
+      created: { attemptId?: string; attemptCount?: number },
+      previewRepoSet = false
+    ) =>
+      addClassroomAuditLog({
+        request,
+        classroomId: access.classroom.id,
+        userId,
+        role: access.membership!.role,
+        action: 'CREATE',
+        resourceType: 'QUIZ_ATTEMPT',
+        resourceId: created.attemptId,
+        metadata: {
+          tool,
+          quiz_id: context.quiz!.id,
+          attempt_number: created.attemptCount,
+          ...(previewRepoSet ? { preview_repo_set: true } : {}),
+        },
+      });
+
     // The caller's session, for the GitHub user token a staff preview's
     // repository is checked with. While an admin views as a student ("View
     // As"), the session and `userId` above are that student's, so the
@@ -440,6 +467,9 @@ export async function action({ request }: Route.ActionArgs) {
                 headers: { 'Content-Type': 'application/json' },
               });
             }
+
+            // The new attempt is the caller's own: one row, on it.
+            await recordNewAttempt('web:quiz.start', result);
 
             // Fetch the full attempt with quiz data
             const attemptData = await ClassmojiService.quizAttempt.findWithMessages(
@@ -684,6 +714,9 @@ export async function action({ request }: Route.ActionArgs) {
               instructorRepoName: previewRepo,
             });
           }
+
+          // The new attempt is the caller's own: one row, on it.
+          await recordNewAttempt('web:quiz.restart', result, previewRepo !== null);
 
           return new Response(JSON.stringify(result), {
             headers: { 'Content-Type': 'application/json' },
