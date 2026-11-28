@@ -1,5 +1,40 @@
 import type { Prisma } from '@classmoji/database/client';
+import type { PlatformAuditRow } from '@classmoji/services/audit';
 import { prisma } from '~/utils/db.server';
+
+/** One platform audit row, as the admin app names its parts. */
+export interface PlatformAuditEntry {
+  actorId: string;
+  action:
+    | 'impersonate.request'
+    | 'delivery.toggle'
+    | 'delivery.bulk'
+    | 'user.view'
+    | 'classroom.view'
+    | 'export'
+    | 'gitlab_instance.approve'
+    | 'gitlab_instance.reject'
+    | 'gitlab_instance.toggle'
+    | 'gitlab_instance.credentials';
+  targetType: 'user' | 'users' | 'classroom' | 'classrooms' | 'gitlab_instance';
+  targetId?: string | null;
+  classroomId?: string | null;
+  data?: Prisma.InputJsonValue;
+}
+
+/**
+ * The `platform_audit_logs` row `entry` stands for, for a service that saves
+ * it in one transaction with the change it records (the Gitlab instance
+ * switches: `gitlabInstance.approve(id, { audit })`).
+ */
+export const platformAuditRow = (entry: PlatformAuditEntry): PlatformAuditRow => ({
+  actor_id: entry.actorId,
+  action: entry.action,
+  target_type: entry.targetType,
+  target_id: entry.targetId ?? null,
+  classroom_id: entry.classroomId ?? null,
+  data: entry.data ?? {},
+});
 
 /**
  * Writes one platform audit row (see PlatformAuditLog). Awaited by callers:
@@ -8,20 +43,7 @@ import { prisma } from '~/utils/db.server';
  * to `prisma.$transaction([...])`: both are saved or neither is. Feedback
  * actions never come through here (decided for #739).
  */
-export const platformAudit = (entry: {
-  actorId: string;
-  action:
-    | 'impersonate.request'
-    | 'delivery.toggle'
-    | 'delivery.bulk'
-    | 'user.view'
-    | 'classroom.view'
-    | 'export';
-  targetType: 'user' | 'users' | 'classroom' | 'classrooms';
-  targetId?: string | null;
-  classroomId?: string | null;
-  data?: Prisma.InputJsonValue;
-}) =>
+export const platformAudit = (entry: PlatformAuditEntry) =>
   prisma.platformAuditLog.create({
     data: {
       actor_id: entry.actorId,

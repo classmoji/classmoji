@@ -9,6 +9,7 @@
   "exports": {
     "./server": "./src/server.ts",
     "./request-impersonator": "./src/requestImpersonator.ts",
+    "./audit-actor": "./src/auditActor.ts",
     "./client": "./src/client.ts",
     "./predicates": "./src/predicates.ts",
     "./classroom-role": "./src/classroomRole.ts",

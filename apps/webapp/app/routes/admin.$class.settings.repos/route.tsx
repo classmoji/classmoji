@@ -2,7 +2,11 @@ import { Select, Switch, Alert, Button } from 'antd';
 import { useParams } from 'react-router';
 import { useNotifiedFetcher } from '~/hooks';
 
-import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
+import {
+  addClassroomAuditLog,
+  assertClassroomAccess,
+  assertClassroomMutationAllowed,
+} from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import { clearRevokedToken, getAuthSession } from '@classmoji/auth/server';
 import { ClassmojiService, getGitProvider, OrgRepoSettingsError } from '@classmoji/services';
@@ -332,6 +336,25 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   if (isGitLabClassroom(classroom)) {
     if ((input as { intent?: unknown } | null)?.intent === 'repairWebhooks') {
       await Tasks.repairGitlabWebhooksTask.trigger({ classroomId: classroom.id });
+      // One row per repair, once its run is queued: how many projects it
+      // checks (the student and team projects, and the content project).
+      const projects = await ClassmojiService.gitRepo
+        .countInClassroom(classroom.id, 'GITLAB')
+        .then(count => count + (classroom.content_repo ? 1 : 0))
+        .catch((error: unknown) => {
+          console.error('[repairWebhooks] Could not count the projects for the audit row:', error);
+          return null;
+        });
+      await addClassroomAuditLog({
+        request,
+        classroomId: classroom.id,
+        userId,
+        role: membership!.role,
+        action: 'UPDATE',
+        resourceType: 'REPO_SETTINGS',
+        resourceId: classroom.id,
+        metadata: { tool: 'web:settings.repos.repair_webhooks', projects },
+      });
       return {
         success: 'Repairing webhooks. Every repository will be fixed within a few minutes.',
         action: 'REPAIR_GITLAB_WEBHOOKS',

@@ -91,12 +91,29 @@ async function batchAction({ request }: Route.ActionArgs, slot: { held: boolean 
 
   // Initialize batch import - creates repo if needed
   if (intent === 'batch-init') {
+    let repoName: string;
+    let created: boolean;
     try {
-      const { repoName } = await ClassmojiService.page.ensureContentRepo(classroom.id);
-      return Response.json({ initialized: true, repoName });
+      ({ repoName, created } = await ClassmojiService.page.ensureContentRepo(classroom.id));
     } catch (error: unknown) {
       return Response.json({ error: error instanceof Error ? error.message : String(error) });
     }
+    // A row only when this call made the content repository; one already
+    // there is the usual case and changes nothing. A repository row, on the
+    // classroom: the content repository has no Repository row of its own.
+    if (created) {
+      await addClassroomAuditLog({
+        request,
+        classroomId: classroom.id,
+        userId,
+        role: membership!.role,
+        action: 'CREATE',
+        resourceType: 'REPOSITORIES',
+        resourceId: classroom.id,
+        metadata: { tool: 'web:pages.batch_init', content_repo_created: true },
+      });
+    }
+    return Response.json({ initialized: true, repoName });
   }
 
   // Import a single page
