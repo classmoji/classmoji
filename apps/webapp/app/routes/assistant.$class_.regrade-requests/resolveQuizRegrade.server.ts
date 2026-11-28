@@ -13,6 +13,7 @@
  * request's own classroom and writes the status, the reply and its own audit
  * rows (`regrade_resolve`, plus `quiz_attempt_adjust` when adjusting).
  */
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { data } from 'react-router';
 import { tasks } from '@trigger.dev/sdk';
 import {
@@ -35,6 +36,11 @@ export const resolveQuizRegradeAction = async (request: Request, classSlug: stri
     action: 'resolve_regrade_request',
   });
   // Read-only classroom: the refusal comes back as data for the modal.
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:regrade_requests.resolve_quiz'
+  );
   const blocked = mutationRefusal(classroom, membership?.role);
   if (blocked) return blocked;
 

@@ -13,7 +13,7 @@ import {
   assertClassroomMutationAllowed,
 } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
-import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { userId } = await requireStudentAccess(request, params.class!, {
@@ -136,6 +136,21 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     repositoryAssignment.git_repo.classroom_id !== classroom.id ||
     repositoryAssignment.git_repo.student_id !== userId
   ) {
+    // Recorded when the submission exists: another classroom's, or another
+    // student's (the same answer either way, and for a missing one).
+    if (repositoryAssignment) {
+      await recordRefusal(
+        request,
+        { userId, classroom, role: membership?.role },
+        {
+          tool: 'web:student.regrade-requests.new',
+          reason:
+            repositoryAssignment.git_repo.classroom_id !== classroom.id
+              ? 'other_classroom'
+              : 'not_owner',
+        }
+      );
+    }
     throw new Response('Assignment not found or not yours', { status: 403 });
   }
 

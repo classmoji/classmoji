@@ -37,6 +37,7 @@ export const WEB_REFUSAL_REASONS = [
   'plan',
   'feature_off',
   'not_owner',
+  'other_classroom',
   'self',
   'impersonating',
 ] as const;
@@ -99,6 +100,36 @@ export async function recordRefusal(
           ? caller.impersonatedBy
           : await requestImpersonator(request)
       ),
+    });
+  } catch (error: unknown) {
+    console.error(`[audit] refusal row (${row.tool}) failed`, error);
+    reportError(error, { surface: 'audit.refusal', tags: { tool: row.tool } });
+  }
+}
+
+/**
+ * Record a refusal of a signed-in caller who may hold no role in the
+ * classroom (a gate of its own, such as the pages app's page access): a
+ * member's ACCESS_DENIED row as `recordRefusal` writes it, else the day's one
+ * non-member row (`recordNonMemberRefusal`, the shape every gate writes).
+ * Writes nothing without a signed-in caller. Never throws.
+ */
+export async function recordMemberOrNonMemberRefusal(
+  request: Request,
+  caller: RefusedCaller,
+  row: RefusalRow
+): Promise<void> {
+  if (caller.role) return recordRefusal(request, caller, row);
+  try {
+    if (!caller.userId || !caller.classroom?.id) return;
+    const impersonatedBy =
+      caller.impersonatedBy !== undefined
+        ? caller.impersonatedBy
+        : await requestImpersonator(request);
+    await auditService.recordNonMemberRefusal({
+      userId: caller.userId,
+      classroomId: caller.classroom.id,
+      ...(impersonatedBy ? { impersonatedBy } : {}),
     });
   } catch (error: unknown) {
     console.error(`[audit] refusal row (${row.tool}) failed`, error);

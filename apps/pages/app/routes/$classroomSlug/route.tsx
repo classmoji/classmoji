@@ -1,4 +1,8 @@
-import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import {
+  recordMemberOrNonMemberRefusal,
+  recordMutationRefusal,
+  recordRefusal,
+} from '@classmoji/auth/refusal-audit';
 import {
   useLoaderData,
   useRouteLoaderData,
@@ -250,6 +254,11 @@ export const action = async ({
   const role = await findClassroomRole({ userId: authData.userId, classroomId: classroom.id });
 
   if (!role || !['OWNER', 'TEACHER'].includes(role)) {
+    await recordMemberOrNonMemberRefusal(
+      request,
+      { userId: authData.userId, classroom, role },
+      { tool: 'pages.list', reason: 'role' }
+    );
     return Response.json({ error: 'Unauthorized' }, { status: 403 });
   }
 
@@ -340,6 +349,11 @@ export const action = async ({
       return redirect(`/${classroomSlug}/${page.id}`);
     } catch (error: unknown) {
       if (ClassmojiService.planLimits.isContentLimitError(error)) {
+        await recordRefusal(
+          request,
+          { userId: authData.userId, classroom, role },
+          { tool: 'pages.list.create', reason: 'plan' }
+        );
         return Response.json({ error: error.message }, { status: 403 });
       }
       reportError(error, { surface: 'pages.list_action', tags: { intent: 'create' } });

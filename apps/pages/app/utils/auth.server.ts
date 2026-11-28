@@ -1,3 +1,4 @@
+import { recordMemberOrNonMemberRefusal } from '@classmoji/auth/refusal-audit';
 import { assertClassroomMutationAllowed, type ClassroomStatusInput } from '@classmoji/auth/server';
 import { getAuthSession } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
@@ -111,12 +112,30 @@ export async function assertPageAccess({
     result.canView = true;
   }
 
-  // Enforce access
+  // Enforce access. A signed-in caller refused editing is recorded (their
+  // role, or the day's non-member row); refused viewing only when they hold
+  // no role here: a member refused a draft is a page they cannot see yet.
   if (accessType === 'edit' && !result.canEdit) {
+    await recordMemberOrNonMemberRefusal(
+      request,
+      {
+        userId: result.userId,
+        classroom: { id: page.classroom_id },
+        role: result.membership?.role,
+      },
+      { tool: 'pages.edit', reason: 'role' }
+    );
     throw new Response('You do not have permission to edit this page', { status: 403 });
   }
 
   if (accessType === 'view' && !result.canView) {
+    if (!result.membership) {
+      await recordMemberOrNonMemberRefusal(
+        request,
+        { userId: result.userId, classroom: { id: page.classroom_id }, role: null },
+        { tool: 'pages.view', reason: 'role' }
+      );
+    }
     throw new Response('You do not have permission to view this page', { status: 403 });
   }
 

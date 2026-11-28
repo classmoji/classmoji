@@ -1,4 +1,7 @@
-import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import {
+  recordMemberOrNonMemberRefusal,
+  recordMutationRefusal,
+} from '@classmoji/auth/refusal-audit';
 import { redirect } from 'react-router';
 import { gitWeb } from '@classmoji/utils';
 import {
@@ -249,6 +252,12 @@ export const loader = async ({
 
   // For non-public pages, check if user is enrolled in the classroom
   if (!page.is_public && !userRole) {
+    // A signed-in caller with no role here: the day's non-member row.
+    await recordMemberOrNonMemberRefusal(
+      request,
+      { userId: authData?.userId ?? null, classroom: { id: page.classroom.id }, role: null },
+      { tool: 'pages.view', reason: 'role' }
+    );
     throw new Response('Page is not public', { status: 403 });
   }
 
@@ -847,6 +856,11 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
   });
 
   if (!role || !['OWNER', 'TEACHER'].includes(role)) {
+    await recordMemberOrNonMemberRefusal(
+      request,
+      { userId: authData.userId, classroom: { id: page.classroom.id }, role },
+      { tool: 'pages.edit', reason: 'role' }
+    );
     return Response.json({ error: 'Unauthorized' }, { status: 403 });
   }
 

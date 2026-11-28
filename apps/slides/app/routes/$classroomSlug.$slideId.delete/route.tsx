@@ -6,6 +6,7 @@
  * Requires edit permission (same as editing slides).
  */
 
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useState } from 'react';
 import { useLoaderData, useNavigation, Form, data, redirect, useActionData } from 'react-router';
 import { assertSlideAccess } from '@classmoji/auth/server';
@@ -128,6 +129,18 @@ export const action = async ({
   }
 
   // Deleting writes: in a LOCKED or UNPUBLISHED classroom only the owner may.
+  await recordMutationRefusal(
+    request,
+    {
+      userId,
+      classroom: {
+        id: slide.classroom_id,
+        status: (slide as { classroom?: { status?: string } }).classroom?.status,
+      },
+      role: membership?.role,
+    },
+    'slides:delete'
+  );
   const locked = classroomWriteRefusal(
     (slide as { classroom?: { status?: string } }).classroom?.status,
     membership?.role

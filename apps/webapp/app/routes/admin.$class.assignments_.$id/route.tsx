@@ -29,7 +29,7 @@ import { classroomForClient } from '~/utils/classroomForClient';
 import { auditActor } from '~/utils/auditActor.server';
 import { withContributions } from '~/utils/repoContributions.server';
 import { recordView } from '~/utils/viewAudit.server';
-import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * The assignment page: one REPO assignment, every student (or team) copy of
@@ -176,6 +176,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   if (membership!.role !== 'OWNER' && membership!.role !== 'TEACHER') {
+    await recordRefusal(
+      request,
+      { userId: gate.userId, classroom, role: membership?.role },
+      { tool: 'web:admin.assignments_.$id', reason: 'role' }
+    );
     throw new Response('Only owners and teachers can change graders', { status: 403 });
   }
 

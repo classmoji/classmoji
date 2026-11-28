@@ -14,6 +14,7 @@
  * the gate, the size limit, and saying no in a sentence a person can act on.
  */
 
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useCallback, useRef, useState, type FormEvent } from 'react';
 import {
   useLoaderData,
@@ -187,6 +188,15 @@ export const action = async ({
   const { slide, membership, userId } = await authorizeFileSlide(request, classroomSlug, slideId);
   // Replacing the file writes: in a LOCKED or UNPUBLISHED classroom only the
   // owner may. Refused before the body is read.
+  await recordMutationRefusal(
+    request,
+    {
+      userId,
+      classroom: { id: slide.classroom_id, status: slide.classroom?.status },
+      role: membership?.role,
+    },
+    'slides:replace'
+  );
   const locked = classroomWriteRefusal(slide.classroom?.status, membership?.role);
   if (locked) return locked;
   const caller: Replacer = { userId, role: membership?.role, classroomId: slide.classroom_id };

@@ -45,7 +45,7 @@ import EventLinks from '~/components/features/calendar/EventLinks';
 import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
 import { buildMovePayload } from '~/components/features/calendar/eventScope';
 import { useClassroomStatusModals } from '~/utils/classroomStatusModals';
-import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -157,6 +157,13 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     'web:assistant.calendar'
   );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
+  // A refusal below is recorded (an ACCESS_DENIED row with its reason code).
+  const refuse = (reason: 'role' | 'not_owner' | 'other_classroom') =>
+    recordRefusal(
+      request,
+      { userId, classroom, role: membership?.role },
+      { tool: 'web:assistant.calendar', reason }
+    );
 
   // Each write is recorded once it has landed, as the owner/teacher calendar
   // records it (the same rows, `calendarAudit.ts`), with the role this
@@ -181,6 +188,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
     // Assistants can only create Office Hours events
     if (!assistantMayCreateEventType(eventData.event_type)) {
+      await refuse('role');
       return data({ success: false, error: ASSISTANT_EVENT_TYPE_MESSAGE }, { status: 403 });
     }
 
@@ -251,6 +259,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
       // Compare as strings (UUIDs)
       if (String(event.created_by) !== String(userId)) {
+        await refuse('not_owner');
         return data(
           { success: false, error: 'Unauthorized - you can only edit your own events' },
           { status: 403 }
@@ -274,6 +283,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       // the event as a lecture. This route serves assistants only, so the check
       // is unconditional here.
       if (!assistantMayChangeEventType(updateData.event_type, event.event_type)) {
+        await refuse('role');
         return data({ success: false, error: ASSISTANT_EVENT_TYPE_MESSAGE }, { status: 403 });
       }
 
@@ -364,6 +374,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
       // Compare as strings (UUIDs)
       if (String(event.created_by) !== String(userId)) {
+        await refuse('not_owner');
         return data(
           { success: false, error: 'Unauthorized - you can only delete your own events' },
           { status: 403 }

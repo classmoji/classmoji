@@ -11,6 +11,7 @@
  * to the webapp's slides list in the acting role's tree.
  */
 
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useState, type FormEvent } from 'react';
 import { useLoaderData, useNavigation, Form, redirect, useActionData, data } from 'react-router';
 import getPrisma from '@classmoji/database';
@@ -87,6 +88,15 @@ export const action = async ({
   const { slide, membership, userId } = await authorizeLinkSlide(request, classroomSlug, slideId);
   // Changing the link writes: in a LOCKED or UNPUBLISHED classroom only the
   // owner may.
+  await recordMutationRefusal(
+    request,
+    {
+      userId,
+      classroom: { id: slide.classroom_id, status: slide.classroom?.status },
+      role: membership?.role,
+    },
+    'slides:link'
+  );
   const locked = classroomWriteRefusal(slide.classroom?.status, membership?.role);
   if (locked) return locked;
 

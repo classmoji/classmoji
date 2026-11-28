@@ -41,6 +41,7 @@
  * their hidden `source` field and everything the action accepts are unchanged.
  */
 
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   useLoaderData,
@@ -280,6 +281,7 @@ export const action = async ({
   );
   // Creating a slide writes: in a LOCKED or UNPUBLISHED classroom only the
   // owner may. Refused before the body (an upload, maybe) is read.
+  await recordMutationRefusal(request, { userId, classroom, role: membership?.role }, 'slides:new');
   const locked = classroomWriteRefusal(classroom.status, membership?.role);
   if (locked) return locked;
 

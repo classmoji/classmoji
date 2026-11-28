@@ -10,19 +10,26 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   record: vi.fn(),
+  nonMember: vi.fn(),
   getAuthSession: vi.fn(),
 }));
 
 vi.mock('@classmoji/services/audit', async importOriginal => ({
   ...(await importOriginal<typeof import('@classmoji/services/audit')>()),
   record: (...a: unknown[]) => mocks.record(...a),
+  recordNonMemberRefusal: (...a: unknown[]) => mocks.nonMember(...a),
 }));
 vi.mock('../server.ts', () => ({
   getAuthSession: (...a: unknown[]) => mocks.getAuthSession(...a),
 }));
 
-const { recordMutationRefusal, recordRefusal, recordReturnedRefusal, refusalRecorded } =
-  await import('../refusalAudit.ts');
+const {
+  recordMemberOrNonMemberRefusal,
+  recordMutationRefusal,
+  recordRefusal,
+  recordReturnedRefusal,
+  refusalRecorded,
+} = await import('../refusalAudit.ts');
 const { rememberSessionImpersonator } = await import('../requestImpersonator.ts');
 
 const CLASS_X = { id: 'class-x', status: 'ACTIVE' };
@@ -54,6 +61,7 @@ beforeEach(() => {
   mocks.record.mockReset();
   mocks.record.mockResolvedValue({ written: true });
   mocks.getAuthSession.mockReset();
+  mocks.nonMember.mockReset();
 });
 
 describe('recordMutationRefusal', () => {
@@ -217,5 +225,44 @@ describe('recordReturnedRefusal and recordRefusal', () => {
         data: { tool: 'web:z', reason: 'not_owner' },
       }),
     ]);
+  });
+});
+
+describe('recordMemberOrNonMemberRefusal', () => {
+  it("a member's row, or the day's non-member row, or nothing for an anonymous caller", async () => {
+    await recordMemberOrNonMemberRefusal(
+      request(),
+      { userId: 'stu-1', classroom: CLASS_X, role: 'STUDENT' },
+      { tool: 'pages.edit', reason: 'role' }
+    );
+    await recordMemberOrNonMemberRefusal(
+      request('admin-1'),
+      { userId: 'stranger', classroom: CLASS_X, role: null },
+      { tool: 'pages.edit', reason: 'role' }
+    );
+    await recordMemberOrNonMemberRefusal(
+      request(),
+      { userId: null, classroom: CLASS_X, role: null },
+      { tool: 'pages.view', reason: 'role' }
+    );
+    expect(mocks.record.mock.calls.map(c => c[0])).toEqual([
+      row({ user_id: 'stu-1', role: 'STUDENT', data: { tool: 'pages.edit', reason: 'role' } }),
+    ]);
+    expect(mocks.nonMember.mock.calls).toEqual([
+      [{ userId: 'stranger', classroomId: 'class-x', impersonatedBy: 'admin-1' }],
+    ]);
+  });
+
+  it('never throws when the non-member write fails', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.nonMember.mockRejectedValue(new Error('database away'));
+    await expect(
+      recordMemberOrNonMemberRefusal(
+        request(),
+        { userId: 'stranger', classroom: CLASS_X, role: null },
+        { tool: 'pages.view', reason: 'role' }
+      )
+    ).resolves.toBeUndefined();
+    quiet.mockRestore();
   });
 });

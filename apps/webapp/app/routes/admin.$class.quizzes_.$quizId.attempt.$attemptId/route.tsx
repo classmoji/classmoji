@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useMemo, useState } from 'react';
 import { data as reply, useLocation, useNavigate, useParams } from 'react-router';
 import { Drawer, ConfigProvider, theme, Modal } from 'antd';
@@ -350,6 +351,11 @@ export async function action({ params, request }: Route.ActionArgs) {
       action: 'adjust_quiz_attempt',
       metadata: { quiz_id: quizId, attempt_id: attemptId },
     }
+  );
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.quizzes_.$quizId.attempt.$attemptId'
   );
   const blocked = mutationRefusal(classroom, membership?.role);
   if (blocked) return blocked;

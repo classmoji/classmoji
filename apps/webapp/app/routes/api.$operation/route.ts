@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { tasks } from '@trigger.dev/sdk';
 import { data } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
@@ -152,6 +153,11 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
 
       // Read-only classroom (LOCKED / UNPUBLISHED, non-owner): the refusal
       // comes back as data for the queue to show in place.
+      await recordMutationRefusal(
+        request,
+        { userId, classroom, role: membership?.role },
+        'web:api.$operation'
+      );
       const blocked = mutationRefusal(classroom, membership?.role, {
         action: 'UPDATE_REGRADE_REQUEST',
       });
