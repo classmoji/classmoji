@@ -2078,8 +2078,8 @@ async function repairMergedContent(
  * `actor` (PAGES / UPDATE: `outcome`, `new_sha`, and `semantic` with
  * `auto_merged`, `preview_kept` with `reason` when they apply) after it is
  * committed: `outcome: 'merged'`, or `'no_changes'` when main already held
- * everything the preview had (the git merge made no commit). A conflict merged
- * nothing and writes none, nor does `actor: null`.
+ * everything the preview had (the provider answered that there was nothing to
+ * merge). A conflict merged nothing and writes none, nor does `actor: null`.
  */
 export async function acceptPreview(
   page: PageWithContentRepo,
@@ -2101,9 +2101,11 @@ export async function acceptPreview(
 }
 
 /**
- * The accept itself, and whether its git merge made a commit (`mergeCommit`:
- * false when main already held the preview, or when the git merge conflicted
- * and the semantic merge ran instead, whose result says `semantic`).
+ * The accept itself, and whether its git merge changed main (`mergeCommit`:
+ * false when the provider answered that main already held the preview, or when
+ * the git merge conflicted and the semantic merge ran instead, whose result
+ * says `semantic`). A merge without a merge commit sha (a Gitlab fast forward)
+ * still changed main.
  */
 async function mergePreviewIntoMain(
   page: PageWithContentRepo
@@ -2230,7 +2232,7 @@ async function mergePreviewIntoMain(
         sha: newSha,
         ...(previewKept ? { preview_kept: true, reason } : {}),
       },
-      mergeCommit: Boolean(result.sha),
+      mergeCommit: !result.noop,
     };
   }
 

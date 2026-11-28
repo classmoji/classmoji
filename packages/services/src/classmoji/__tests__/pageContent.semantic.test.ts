@@ -396,7 +396,7 @@ describe('acceptPreview and resolvePreviewConflicts — the audit row', () => {
     });
     return row.data;
   };
-  const cleanMerge = (merge: { merged: true; sha?: string }) => {
+  const cleanMerge = (merge: { merged: true; sha?: string; noop?: true }) => {
     mergeBranchMock.mockResolvedValue(merge);
     getContentMock.mockResolvedValue({ content: wrapper([]), sha: 'merged-blob-sha' });
     compareBranchesMock.mockResolvedValue({
@@ -419,11 +419,21 @@ describe('acceptPreview and resolvePreviewConflicts — the audit row', () => {
   });
 
   it('a merge that found main already holding the preview is recorded as no_changes', async () => {
-    cleanMerge({ merged: true });
+    cleanMerge({ merged: true, noop: true });
 
-    await acceptPreview(target, { actor });
+    const result = await acceptPreview(target, { actor });
 
     expect(rowData()).toEqual({ outcome: 'no_changes', new_sha: 'merged-blob-sha' });
+    expect(result).not.toHaveProperty('noop');
+  });
+
+  it('a merge made without a merge commit (a fast forward) is recorded as merged', async () => {
+    cleanMerge({ merged: true });
+
+    const result = await acceptPreview(target, { actor });
+
+    expect(rowData()).toEqual({ outcome: 'merged', new_sha: 'merged-blob-sha' });
+    expect(result).not.toHaveProperty('noop');
   });
 
   it('an auto-merged accept is recorded with semantic and auto_merged', async () => {

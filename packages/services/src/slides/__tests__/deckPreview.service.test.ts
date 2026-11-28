@@ -431,7 +431,7 @@ describe('acceptDeckPreview (clean merge)', () => {
   });
 
   it('204 no-op merge (base already contains head) still regenerates + cleans up', async () => {
-    mergeBranchMock.mockResolvedValue({ merged: true }); // no sha — HTTP 204
+    mergeBranchMock.mockResolvedValue({ merged: true, noop: true }); // HTTP 204
 
     const result = await acceptDeckPreview(slide, { actor: null });
 
@@ -489,14 +489,43 @@ describe('acceptDeckPreview (its audit row)', () => {
   });
 
   it('a merge that found main already holding the preview is recorded as no_changes', async () => {
-    mergeBranchMock.mockResolvedValue({ merged: true }); // no merge commit
+    mergeBranchMock.mockResolvedValue({ merged: true, noop: true });
 
-    await acceptDeckPreview(target, { actor });
+    const result = await acceptDeckPreview(target, { actor });
 
     expect(rowData()).toEqual({
       outcome: 'no_changes',
       new_sha: 'merged-deck-sha',
       html_regenerated: true,
+    });
+    expect(result).not.toHaveProperty('noop');
+  });
+
+  it('a merge made without a merge commit (a fast forward) is recorded as merged', async () => {
+    mergeBranchMock.mockResolvedValue({ merged: true }); // no merge commit sha
+
+    const result = await acceptDeckPreview(target, { actor });
+
+    expect(rowData()).toEqual({
+      outcome: 'merged',
+      new_sha: 'merged-deck-sha',
+      html_regenerated: true,
+    });
+    expect(result).not.toHaveProperty('noop');
+  });
+
+  it('a step that fails after a merge without a merge commit sha still records the merge', async () => {
+    mergeBranchMock.mockResolvedValue({ merged: true }); // a fast forward
+    const failure = new Error('GitHub answered 500');
+    uploadBatchMock.mockRejectedValue(failure);
+
+    await expect(acceptDeckPreview(target, { actor })).rejects.toBe(failure);
+
+    expect(rowData()).toEqual({
+      outcome: 'merged',
+      new_sha: 'merged-deck-sha',
+      html_regenerated: false,
+      step_failed: 'regenerate_html',
     });
   });
 
@@ -580,8 +609,8 @@ describe('acceptDeckPreview (its audit row)', () => {
     });
   });
 
-  it('a step that fails after a merge with no commit records nothing', async () => {
-    mergeBranchMock.mockResolvedValue({ merged: true });
+  it('a step that fails after a merge that changed nothing records nothing', async () => {
+    mergeBranchMock.mockResolvedValue({ merged: true, noop: true });
     const failure = new Error('GitHub answered 500');
     uploadBatchMock.mockRejectedValue(failure);
 

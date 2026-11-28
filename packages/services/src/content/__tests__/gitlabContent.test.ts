@@ -26,6 +26,11 @@ class FakeGitLab {
   n = 0;
   /** A file larger than this comes back from the files API with no content (a size cap). */
   contentLimit = Infinity;
+  /**
+   * The project merges by fast forward: a merge moves the target to the
+   * source's head and answers with no merge commit sha, as Gitlab does.
+   */
+  fastForward = false;
 
   constructor(files: Record<string, string>) {
     const map = new Map<string, FakeFile>();
@@ -244,6 +249,12 @@ class FakeGitLab {
         return json(200, { iid: Number(m[1]) });
       }
       if (conflict) return json(406, { message: 'Branch cannot be merged' });
+      if (this.fastForward) {
+        if (ours.length) return json(406, { message: 'Branch must be rebased' });
+        this.branches.set(mr.target, { head: source.head, files: source.files });
+        mr.state = 'merged';
+        return json(200, { iid: Number(m[1]), merge_commit_sha: null, squash_commit_sha: null });
+      }
       const files = new Map(target.files);
       for (const p of theirs) {
         const f = source.files.get(p);
@@ -515,6 +526,53 @@ describe('ContentService on a Gitlab content project', () => {
     });
     expect(conflicted).toEqual({ merged: false, conflict: true });
     expect([...gitlab.mrs.values()][1]!.state).toBe('closed');
+  });
+
+  it('a fast-forward merge is a merge without a sha, not a no-op', async () => {
+    gitlab.fastForward = true;
+    await ContentService.createBranch({
+      gitOrganization,
+      repo,
+      branch: 'preview/f',
+      fromSha: gitlab.branches.get('main')!.head,
+    });
+    await ContentService.put({
+      gitOrganization,
+      repo,
+      path: 'pages/a/content.json',
+      content: '{"v":"ff"}',
+      branch: 'preview/f',
+    });
+
+    const merged = await ContentService.mergeBranch({
+      gitOrganization,
+      repo,
+      base: 'main',
+      head: 'preview/f',
+    });
+
+    expect(merged).toEqual({ merged: true });
+    expect(gitlab.branches.get('main')!.head).toBe(gitlab.branches.get('preview/f')!.head);
+    expect([...gitlab.mrs.values()][0]!.state).toBe('merged');
+  });
+
+  it('a head main already holds is a merge that changed nothing, with no merge request', async () => {
+    await ContentService.createBranch({
+      gitOrganization,
+      repo,
+      branch: 'preview/same',
+      fromSha: gitlab.branches.get('main')!.head,
+    });
+
+    const merged = await ContentService.mergeBranch({
+      gitOrganization,
+      repo,
+      base: 'main',
+      head: 'preview/same',
+    });
+
+    expect(merged).toEqual({ merged: true, noop: true });
+    expect(gitlab.mrs.size).toBe(0);
   });
 
   it('reports a missing branch as null from compareBranches', async () => {

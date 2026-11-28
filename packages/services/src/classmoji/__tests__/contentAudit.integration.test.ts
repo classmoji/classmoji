@@ -330,7 +330,7 @@ describe.skipIf(!RUN)('page and deck services write their audit rows (integratio
   });
 
   it('acceptPreview: a merge that found main already holding the preview is `no_changes`', async () => {
-    git.mergeBranch.mockResolvedValue({ merged: true });
+    git.mergeBranch.mockResolvedValue({ merged: true, noop: true });
     const page = pageIn(X);
     const { x } = await newRows(() =>
       pageContent.acceptPreview(page, { actor: pagesActor(X, 'pages:page.preview_accept') })

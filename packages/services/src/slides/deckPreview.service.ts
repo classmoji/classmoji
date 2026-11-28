@@ -288,9 +288,10 @@ export async function acceptDeckPreview(
      * `html_regenerated`, and `semantic` with `auto_merged`, `preview_kept`
      * with `reason` when they apply), after it is committed: `outcome:
      * 'merged'`, or `'no_changes'` when main already held everything the
-     * preview had (the git merge made no commit). A step that fails after the
-     * commit still writes the row, with `step_failed` naming the step, and its
-     * error is then thrown as it came. A conflict merged nothing and writes
+     * preview had (the provider answered that there was nothing to merge; a
+     * merge without a merge commit sha still changed main). A step that fails
+     * after the commit still writes the row, with `step_failed` naming the
+     * step, and its error is then thrown as it came. A conflict merged nothing and writes
      * none, nor does `null`.
      */
     actor: AuditActor | null;
@@ -327,7 +328,10 @@ type DeckMergeStep = 'read_merged_deck' | 'regenerate_html' | 'record_commit';
  * step failing after the commit still leaves the row that commit owes.
  */
 interface DeckMergeProgress {
-  /** The git merge made a commit (false: main already held the preview). */
+  /**
+   * The git merge changed main (false: the provider answered that main
+   * already held the preview).
+   */
   mergeCommit: boolean;
   /** A commit of this merge stands on main. */
   committed: boolean;
@@ -441,7 +445,7 @@ async function mergeDeckPreviewIntoMain(
 
   // The merge is on main (unless main already held the preview): from here a
   // failing step still owes its row.
-  progress.mergeCommit = Boolean(result.sha);
+  progress.mergeCommit = !result.noop;
   progress.committed = progress.mergeCommit;
   progress.step = 'read_merged_deck';
 

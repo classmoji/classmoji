@@ -2281,7 +2281,7 @@ describe('pageContent.acceptPreview', () => {
   });
 
   it('already-merged (204): still deletes the branch, sha from a fresh main read', async () => {
-    mergeBranchMock.mockResolvedValue({ merged: true });
+    mergeBranchMock.mockResolvedValue({ merged: true, noop: true });
     deleteBranchMock.mockResolvedValue({ deleted: true });
     getContentMock.mockResolvedValue(null); // no content.json on main
     branchFullyMerged();
