@@ -36,7 +36,10 @@ const COUNTED_ACTIONS: ReadonlySet<AuditLogAction> = new Set<AuditLogAction>([
 /** How long after a read's FIRST occurrence a repeat still counts on its row. */
 export const REPEAT_WINDOW_MS = 5 * 1000;
 
-/** One `audit_logs` row, as `create` and `record` take it. */
+/**
+ * One `audit_logs` row, as `create` and `record` take it: always a person's
+ * (a row without a user is a system row, written only by `recordSystem`).
+ */
 export interface AuditLogData {
   user_id: string;
   classroom_id: string;
@@ -101,7 +104,9 @@ type RefusalCode =
   | 'invalid_action'
   | 'missing_role'
   | 'invalid_role'
-  | 'invalid_input';
+  | 'invalid_input'
+  | 'system_marker'
+  | 'missing_source';
 
 /**
  * A row that should exist was dropped for its input (a bug in the caller,
@@ -311,7 +316,7 @@ export function isAuditInputError(error: unknown): error is AuditInputError {
  * reported as `audit.skipped` (a row that should exist does not), and the
  * call returns null.
  */
-function refuse(reason: string, code: RefusalCode, row: AuditLogData): null {
+function refuse(reason: string, code: RefusalCode, row: AuditLogData | SystemAuditLogData): null {
   if (process.env.NODE_ENV !== 'production') {
     throw new AuditInputError(reason);
   }
@@ -362,14 +367,25 @@ function jsonEqual(a: unknown, b: unknown): boolean {
  * an extra row; neither is ever dropped.
  *
  * Invalid input (no classroom or user, an unknown role or action, a missing
- * role on anything but ACCESS_DENIED) throws outside production and, in
- * production, logs one `audit_miss` line and returns null.
+ * role on anything but ACCESS_DENIED, a `data.actor` of 'system', which only
+ * a system row carries) throws outside production and, in production, logs
+ * one `audit_miss` line and returns null. A row without a user is written only
+ * by `recordSystem`.
  */
 export const create = async (data: AuditLogData) => {
   const { user_id, classroom_id, role, resource_type, resource_id, action } = data;
 
   if (!classroom_id) return refuse('missing classroom_id', 'missing_classroom', data);
+  // Always refused here, marker or not: only `recordSystem` writes a row
+  // without a user.
   if (!user_id) return refuse('missing user_id', 'missing_user', data);
+  if (hasSystemMarker(data.data)) {
+    return refuse(
+      `a row with a user cannot carry data.actor "${SYSTEM_ACTOR}"`,
+      'system_marker',
+      data
+    );
+  }
   if (!VALID_ACTIONS.includes(action)) {
     return refuse(`invalid action "${action}"`, 'invalid_action', data);
   }
@@ -404,7 +420,9 @@ export const create = async (data: AuditLogData) => {
   if (!COUNTED_ACTIONS.has(action)) return prisma.auditLog.create({ data: auditData });
 
   // Only the newest row inside the window can take the repeat: a newest row
-  // older than the window means a new row anyway. Two rows sharing the
+  // older than the window means a new row anyway. `user_id` is a non-empty
+  // string here (refused above otherwise), so this is `user_id = $1` and never
+  // matches a system row, whose user is null. Two rows sharing the
   // newest timestamp have no order between them, so neither is "the last".
   const recent = await prisma.auditLog.findMany({
     where: {
@@ -509,6 +527,143 @@ export async function recordWith<Row>(
  * is recorded before its data is handed over).
  */
 export const record = (data: AuditLogData): Promise<AuditRecordResult> => recordWith(create, data);
+
+// ─── Rows a scheduled job or a webhook writes (no user) ──────────────────────
+
+/**
+ * `data.actor` on a system row: one written by a scheduled job or a webhook,
+ * with no person acting. Such a row has a null `user_id` and `role`, and
+ * `data.tool` names the job or webhook. The database holds the rule both
+ * ways (CHECK audit_logs_system_actor_check: a null user if and only if this
+ * marker).
+ */
+export const SYSTEM_ACTOR = 'system';
+
+/** Whether `data` carries `actor: 'system'` (the system-row marker). */
+function hasSystemMarker(data: unknown): boolean {
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    !Array.isArray(data) &&
+    (data as { actor?: unknown }).actor === SYSTEM_ACTOR
+  );
+}
+
+/**
+ * Whether a stored row is a system row (by its `data`, as the database
+ * enforces it). Readers use it to print "System" and the row's `data.tool`
+ * instead of a person.
+ */
+export const isSystemAuditData = (data: unknown): boolean => hasSystemMarker(data);
+
+/**
+ * The actions a system row may carry: changes only. A system row is never a
+ * counted read, so it is always inserted and never merged with another row.
+ */
+const SYSTEM_ACTIONS: ReadonlySet<AuditLogAction> = new Set<AuditLogAction>([
+  'CREATE',
+  'UPDATE',
+  'DELETE',
+  'COLLAB_CHECKPOINT',
+]);
+
+/** One system row, as `recordSystem` takes it. */
+export interface SystemAuditInput {
+  classroomId: string;
+  action: AuditLogAction;
+  resourceType: AuditResourceType;
+  resourceId?: string | number | null;
+  /** The Trigger.dev task id or the webhook's name; stored as `data.tool`. */
+  source: string;
+  /** Ids, codes, values and counts only: never names, emails or free text. */
+  data?: Record<string, unknown>;
+}
+
+/** The `audit_logs` row of a system write: no user, no role, the marker in `data`. */
+export interface SystemAuditLogData {
+  user_id: null;
+  classroom_id: string;
+  role: null;
+  resource_type: AuditResourceType;
+  resource_id: string | null;
+  action: AuditLogAction;
+  data: Record<string, unknown>;
+}
+
+/**
+ * The row `input` stands for: `data` is the caller's, then `actor: 'system'`
+ * and `tool: <source>`, which the caller's data cannot override.
+ */
+export function systemAuditRow(input: SystemAuditInput): SystemAuditLogData {
+  const extra: Record<string, unknown> =
+    input.data === undefined || input.data === null
+      ? {}
+      : typeof input.data === 'object' && !Array.isArray(input.data)
+        ? input.data
+        : { value: input.data };
+  return {
+    user_id: null,
+    classroom_id: input.classroomId,
+    role: null,
+    resource_type: input.resourceType,
+    resource_id:
+      input.resourceId === null || input.resourceId === undefined ? null : String(input.resourceId),
+    action: input.action,
+    data: { ...extra, actor: SYSTEM_ACTOR, tool: input.source },
+  };
+}
+
+/**
+ * Insert one system row: always a new row (never merged). Invalid input (no
+ * classroom or source, an action that is not a change, a row not built by
+ * `systemAuditRow`) is refused as `create` refuses: it throws outside
+ * production and, in production, logs one `audit_miss` line and returns null.
+ */
+export const createSystem = async (row: SystemAuditLogData) => {
+  if (!row.classroom_id) return refuse('missing classroom_id', 'missing_classroom', row);
+  const tool = row.data && typeof row.data === 'object' ? row.data.tool : undefined;
+  if (typeof tool !== 'string' || !tool) {
+    return refuse('missing source on a system row', 'missing_source', row);
+  }
+  if (!SYSTEM_ACTIONS.has(row.action)) {
+    return refuse(`invalid action "${row.action}" on a system row`, 'invalid_action', row);
+  }
+  if (row.user_id !== null || row.role !== null || !hasSystemMarker(row.data)) {
+    return refuse('not a system row', 'invalid_input', row);
+  }
+  return getPrisma().auditLog.create({
+    data: {
+      user_id: null,
+      classroom_id: row.classroom_id,
+      role: null,
+      resource_type: row.resource_type,
+      resource_id: row.resource_id,
+      action: row.action,
+      data: row.data as Prisma.InputJsonObject,
+    },
+  });
+};
+
+/**
+ * `recordSystem` over any writer with `createSystem`'s contract (see
+ * `recordWith`), so tests can run the real rule over a writer that fails.
+ */
+export const recordSystemWith = (
+  write: (row: SystemAuditLogData) => Promise<unknown>,
+  input: SystemAuditInput
+): Promise<AuditRecordResult> => recordWith(write, systemAuditRow(input));
+
+/**
+ * Record one row for a change a scheduled job or a webhook has ALREADY made,
+ * with no person acting: `user_id` and `role` null, `data.actor` 'system' and
+ * `data.tool` the `source` (the task id or webhook name). The one way to
+ * write a row without a user; `create`, `record` and every surface's funnel
+ * refuse one. The same failure policy as `record`: a database error is tried
+ * once more, then one `audit_miss` line and `{ written: false }`; it never
+ * throws for a failed write. Invalid input throws outside production.
+ */
+export const recordSystem = (input: SystemAuditInput): Promise<AuditRecordResult> =>
+  recordSystemWith(createSystem, input);
 
 // ─── Rows a shared service writes for its caller ─────────────────────────────
 
