@@ -11,15 +11,16 @@
   // No Node APIs and no compatibility flags: the Worker is plain fetch.
   "compatibility_date": "2026-10-19",
   "workers_dev": false,
-  // Our own console lines only: the lines we write hold each refusal's status
-  // and reason, never an address, User-Agent, body or DSN. Invocation logs are
-  // OFF: Cloudflare would otherwise record every request's metadata and
-  // headers, the visitor's IP and User-Agent included, and keep them for days.
-  // Traces are pinned off for the same reason. An env that sets `observability` replaces this whole
+  // The lines we write hold each refusal's status and reason, never an address,
+  // User-Agent, body or DSN. Invocation logs are ON, as for the other Workers:
+  // Cloudflare records each request's metadata and headers (the caller's IP
+  // and User-Agent) in our own short-lived Workers logs, which is where to
+  // look when someone abuses the relay. Nothing of that reaches Sentry.
+  // Traces stay off. An env that sets `observability` replaces this whole
   // object (wrangler does not merge it), so each env repeats it in full.
   "observability": {
     "enabled": true,
-    "logs": { "enabled": true, "invocation_logs": false },
+    "logs": { "enabled": true, "invocation_logs": true },
     "traces": { "enabled": false }
   },
 
@@ -51,7 +52,7 @@
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "observability": {
         "enabled": true,
-        "logs": { "enabled": true, "invocation_logs": false },
+        "logs": { "enabled": true, "invocation_logs": true },
         "traces": { "enabled": false }
       }
     },
@@ -71,10 +72,10 @@
       // Responses carry the version id (X-Worker-Version) so CI can tell the
       // new deploy is the one answering.
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
-      // As the top level: our console lines, no invocation logs, no traces.
+      // As the top level: console and invocation logs, no traces.
       "observability": {
         "enabled": true,
-        "logs": { "enabled": true, "invocation_logs": false },
+        "logs": { "enabled": true, "invocation_logs": true },
         "traces": { "enabled": false }
       }
     },
@@ -93,10 +94,10 @@
         { "name": "ERRORS_RATE_LIMIT", "namespace_id": "2612201", "simple": { "limit": 600, "period": 60 } }
       ],
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
-      // As the top level: our console lines, no invocation logs, no traces.
+      // As the top level: console and invocation logs, no traces.
       "observability": {
         "enabled": true,
-        "logs": { "enabled": true, "invocation_logs": false },
+        "logs": { "enabled": true, "invocation_logs": true },
         "traces": { "enabled": false }
       }
     }

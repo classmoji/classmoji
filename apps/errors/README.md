@@ -76,11 +76,12 @@ Retry-After`, `Cache-Control: no-store`, and `X-Worker-Version`.
 - **Logs.** The lines the Worker writes are one per refusal (status and
   reason, e.g. `[errors] 403 dsn-not-allowed`) and, for an unexpected error,
   the error's name only: they hold no address, User-Agent, body, DSN or error
-  message. Cloudflare's invocation logs are off
-  (`observability.logs.invocation_logs: false` in every environment): left on,
-  they would record each request's metadata and headers, the visitor's IP and
-  User-Agent included. Traces are pinned off (`observability.traces.enabled:
-false`) for the same reason.
+  message. Cloudflare's invocation logs are on
+  (`observability.logs.invocation_logs: true` in every environment, as for the
+  other Workers): they record each request's metadata and headers, the caller's
+  IP and User-Agent included, in our own Workers logs, which is where to look
+  when the relay is abused. None of it is forwarded to Sentry. Traces are off
+  (`observability.traces.enabled: false`).
 
 `errors` is in `RESERVED_SUBDOMAINS`, so no class site can claim the host.
 
