@@ -650,6 +650,9 @@ export const shouldReap = ({
   return hasAnyRun || age >= REAP_UNTAGGED_AGE_MS;
 };
 
+/** The reaper's task id, and the source of the rows of the videos it fails. */
+const REAPER_SOURCE = 'media-video-reaper';
+
 /**
  * Rows the video job left at PENDING ("Optimising") when the platform ended it
  * from outside: a crash, an out-of-memory kill, the disk limit. `onFailure`
@@ -657,9 +660,6 @@ export const shouldReap = ({
  * Marked FAILED here, which the page shows as "Couldn't optimise" with the
  * original still served.
  */
-/** The reaper's task id, and the source of the rows of the videos it fails. */
-const REAPER_SOURCE = 'media-video-reaper';
-
 export const mediaVideoReaper = schedules.task({
   id: REAPER_SOURCE,
   // Hourly; the next run is the retry.

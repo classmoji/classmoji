@@ -228,12 +228,16 @@ export function realCheckpointDeps(): CheckpointDeps {
         });
         return;
       }
-      ClassmojiService.audit.logAuditMiss('no editor holds a role in the classroom', {
-        classroom_id: classroomId,
+      // No editor holds a role here (none at all, e.g. the checkpoint of a
+      // merged outside edit, or every editor has left): a system row, the
+      // editors listed by id. Never both: the person's row returned above.
+      await ClassmojiService.audit.recordSystem({
+        classroomId,
         action: 'COLLAB_CHECKPOINT',
-        resource_type: resourceType,
-        resource_id: docId,
-        data: { tool, commit, version, runId, editors },
+        resourceType,
+        resourceId: docId,
+        source: CHECKPOINT_TASK_ID,
+        data: { commit, version, kind, runId, editors },
       });
     },
     repoSizeKb: async classroom => {

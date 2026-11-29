@@ -330,9 +330,11 @@ async function convertDeck(
     event: 'html_blocks_converted',
     slide_id: deck.id,
     commit: committed.commit,
+    // The file inside the deck (`blocks/…`): the deck's own path is the
+    // row's resource, so it is not repeated per block.
     blocks: plan.files.slice(0, CONVERTED_BLOCKS_MAX).map(file => ({
       block_id: file.blockId,
-      path: `${deck.content_path}/${file.src}`,
+      file: file.src,
     })),
     blocks_count: plan.files.length,
   });

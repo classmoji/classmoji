@@ -316,8 +316,9 @@ describe('runHtmlBlockConvert', () => {
       slide_id: 'd1',
       commit: 'commit-1',
       blocks: [
-        { block_id: 'old1', path: paths[0] },
-        { block_id: 'old2', path: paths[1] },
+        // The file inside the deck, without the deck's own path.
+        { block_id: 'old1', file: paths[0].slice('slides/d1/'.length) },
+        { block_id: 'old2', file: paths[1].slice('slides/d1/'.length) },
       ],
       blocks_count: 2,
     });
