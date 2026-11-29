@@ -161,6 +161,13 @@ export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set([
   // The browsers' Sentry relay (apps/errors): errors.classmoji.io and
   // errors.staging.classmoji.io, inside both site base domains.
   'errors',
+  // The content delivery Worker (apps/content): content.classmoji.io in
+  // production and content-staging.classmoji.io for staging, both inside the
+  // production site base domain.
+  'content',
+  'content-staging',
+  // The staging Gitlab instance (infra/gitlab-staging): gitlab.classmoji.io.
+  'gitlab',
 ]);
 
 /**
