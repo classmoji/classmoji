@@ -34,6 +34,21 @@ import { auditLabel, auditSender } from './auditLabel.ts';
 type Db = Prisma.TransactionClient;
 
 /**
+ * Options for the webhook transactions that lock a submission row (a push, an
+ * issue closed, reopened or deleted), the same as a grade transaction's
+ * (GRADE_TX in helper/index.ts): read committed, which lock-then-read relies
+ * on; up to 5 s to get a pooled connection (Prisma's default is 2 s); and up
+ * to 15 s for the transaction, the longest a grade transaction may run, so a
+ * wait behind another writer of the same row fails only when that writer
+ * itself would have.
+ */
+const SUBMISSION_WEBHOOK_TX = {
+  isolationLevel: 'ReadCommitted' as Prisma.TransactionIsolationLevel,
+  maxWait: 5_000,
+  timeout: 15_000,
+};
+
+/**
  * The system source of a submission change no person in Classmoji made (a
  * webhook's task or a scheduled poll): the task id, and the Github login of
  * the webhook's sender when there is one.
@@ -578,16 +593,23 @@ export const recordPush = async (
   // before). A push that only moves the time of an ungraded submission is not
   // recorded: the submission keeps one time, and the provider keeps the
   // pushes.
+  //
+  // FOR NO KEY UPDATE, the lock the UPDATE itself takes, not FOR UPDATE: it
+  // waits for another write of these rows (so `closed_at` cannot change
+  // between the read and the write) but not for a transaction that inserts a
+  // row referencing one (a grade, a token purchase, a grader), whose key-share
+  // lock FOR UPDATE would wait behind. A grade that has not committed yet is
+  // decided by the write's own WHERE, as without the lock.
   const ids = [...inTime, ...lateFirst].sort();
   const { held, changed } = await prisma.$transaction(async tx => {
-    await tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ANY(${ids}::text[]) ORDER BY id FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ANY(${ids}::text[]) ORDER BY id FOR NO KEY UPDATE`;
     const before = await tx.gitRepoAssignment.findMany({
       where: { id: { in: ids } },
       select: { id: true, closed_at: true },
     });
     const changed = await write(tx);
     return { held: new Set(before.filter(row => row.closed_at).map(row => row.id)), changed };
-  });
+  }, SUBMISSION_WEBHOOK_TX);
   const classroomId = candidates[0]?.git_repo?.classroom_id;
   if (classroomId) {
     const sender = auditSender(system.sender);
@@ -788,15 +810,18 @@ export const recordIssueSubmissionState = async (
   updates: GitRepoAssignmentUpdateData,
   system: SubmissionSystemSource & { event: IssueSubmissionEvent }
 ) => {
+  // FOR NO KEY UPDATE, as the update itself takes: two webhooks of this row
+  // run one after the other, but neither waits for a transaction that only
+  // inserts a row referencing it (a grade, a token purchase).
   const { before, updated } = await getPrisma().$transaction(async tx => {
-    await tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ${id} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ${id} FOR NO KEY UPDATE`;
     const before = await tx.gitRepoAssignment.findUnique({
       where: { id },
       select: { status: true, closed_at: true },
     });
     const updated = await update(id, updates, tx);
     return { before, updated };
-  });
+  }, SUBMISSION_WEBHOOK_TX);
   const time = (value: Date | null) => (value ? value.getTime() : null);
   if (
     before &&
@@ -1160,6 +1185,8 @@ export function submissionDeletedAuditData(row: DeletedSubmissionSnapshot, sende
  * throws, and records nothing).
  */
 export const deleteForDeletedIssue = async (id: string, system: SubmissionSystemSource) => {
+  // FOR UPDATE, the lock the DELETE takes anyway: it waits for every open
+  // insert that references the row, so the snapshot counts what goes with it.
   const { deleted, snapshot } = await getPrisma().$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ${id} FOR UPDATE`;
     const snapshot = await tx.gitRepoAssignment.findUnique({
@@ -1178,7 +1205,7 @@ export const deleteForDeletedIssue = async (id: string, system: SubmissionSystem
     });
     const deleted = await deleteById(id, tx);
     return { deleted, snapshot };
-  });
+  }, SUBMISSION_WEBHOOK_TX);
   if (snapshot) {
     await recordSystem({
       classroomId: snapshot.git_repo.classroom_id,

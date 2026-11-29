@@ -21,6 +21,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 
 import getPrisma from '@classmoji/database';
+import type { Prisma } from '@classmoji/database/client';
 
 /** Set to make the next system rows' inserts fail (the real retry-then-miss policy). */
 const auditDown = vi.hoisted(() => ({ on: false }));
@@ -623,6 +624,253 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
       expect(await rowsIn(x.classroom.id)).toEqual([]);
     });
   });
+
+  /**
+   * The row locks of the webhook transactions, against another transaction
+   * held open on the same submission. A grade insert takes a key-share lock
+   * on the submission it references (its foreign key), as every insert of a
+   * grade, token transaction, grader or regrade request does: a push and an
+   * issue close lock the row FOR NO KEY UPDATE, the strength their UPDATE
+   * takes, so they go through while it is held, and two of them on one row
+   * still run one after the other. A deleted issue's DELETE (FOR UPDATE)
+   * waits for it.
+   */
+  // Each test may let a held transaction go only after HOLD_BOUND_MS (a lock
+  // that waits): long enough to fail on its assertions, not on the timeout.
+  describe(
+    'webhook row locks against an open transaction on the submission',
+    { timeout: 20_000 },
+    () => {
+      /** Longest a held transaction stays open before it is let go regardless. */
+      const HOLD_BOUND_MS = 4_000;
+
+      /** A transaction kept open after `body` ran in it, until `release()`. */
+      const holdOpen = async (body: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+        let release!: () => void;
+        const released = new Promise<void>(resolve => (release = resolve));
+        let ready!: () => void;
+        const started = new Promise<void>(resolve => (ready = resolve));
+        const done = prisma.$transaction(
+          async tx => {
+            await body(tx);
+            ready();
+            await released;
+          },
+          { maxWait: 10_000, timeout: HOLD_BOUND_MS + 20_000 }
+        );
+        await Promise.race([started, done]);
+        return { release, done };
+      };
+
+      /** Hold a grade insert on `submissionId` open (its key-share lock on the row). */
+      const holdGradeInsert = (submissionId: string) =>
+        holdOpen(tx =>
+          tx.assignmentGrade.create({
+            data: { git_repo_assignment_id: submissionId, emoji: 'score-100' },
+          })
+        );
+
+      /**
+       * Does a FOR UPDATE on the row fail at once (lock_timeout, 55P03)? The
+       * check that the held transaction really holds a lock FOR UPDATE waits
+       * behind.
+       */
+      const forUpdateRefused = async (submissionId: string) => {
+        try {
+          await prisma.$transaction(async tx => {
+            await tx.$executeRaw`SET LOCAL lock_timeout = '300ms'`;
+            await tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ${submissionId} FOR UPDATE`;
+          });
+          return false;
+        } catch (error) {
+          const text = `${(error as Error)?.message ?? ''} ${JSON.stringify(error)}`;
+          return /55P03|lock timeout/.test(text);
+        }
+      };
+
+      /**
+       * Run `call` while `holder` is open; let the holder go once `call` settles,
+       * or after HOLD_BOUND_MS. Answers the result, how long it took, and whether
+       * it settled while the holder was still open.
+       */
+      const whileHeld = async <T>(
+        holder: { release: () => void; done: Promise<unknown> },
+        call: () => Promise<T>
+      ) => {
+        let letGo = false;
+        const bound = setTimeout(() => {
+          letGo = true;
+          holder.release();
+        }, HOLD_BOUND_MS);
+        const start = performance.now();
+        try {
+          const value = await call();
+          return { value, ms: performance.now() - start, settledWhileHeld: !letGo };
+        } finally {
+          clearTimeout(bound);
+          holder.release();
+          await holder.done;
+        }
+      };
+
+      const pushSubmission = async (closedAt: Date | null) => {
+        const x = await makeClassroom((await makeOrg()).id);
+        const { userId } = await makeStudent(x.classroom.id);
+        const assignment = await makeAssignment(x.moduleId, x.repositoryId, null);
+        const repo = await makeRepo(x.classroom.id, x.repositoryId, userId);
+        const sub = await makeSubmission(repo.id, assignment.id, closedAt);
+        return { x, repo, sub };
+      };
+
+      const openIssueSubmission = async () => {
+        const x = await makeClassroom((await makeOrg()).id);
+        const { userId } = await makeStudent(x.classroom.id);
+        const assignment = await makeAssignment(x.moduleId, x.repositoryId, null, 'ISSUE');
+        const repo = await makeRepo(x.classroom.id, x.repositoryId, userId);
+        const sub = await makeSubmission(repo.id, assignment.id, null, `issue-${randomUUID()}`);
+        return { x, sub };
+      };
+
+      const close = {
+        source: 'webhook-git_repo_assignment_closed_handler',
+        event: 'issue_closed' as const,
+      };
+
+      it('a push sets a submission while a grade insert on it is open, without waiting', async () => {
+        const { x, repo, sub } = await pushSubmission(null);
+        const pushedAt = new Date(Date.now() - HOUR);
+        const holder = await holdGradeInsert(sub.id);
+        expect(await forUpdateRefused(sub.id)).toBe(true);
+
+        const { value, ms, settledWhileHeld } = await whileHeld(holder, () =>
+          gitRepoAssignmentService.recordPush(repo.id, pushedAt, {
+            source: 'webhook-git_repo_push_handler',
+          })
+        );
+
+        expect(settledWhileHeld).toBe(true);
+        expect(ms).toBeLessThan(HOLD_BOUND_MS / 2);
+        expect(value).toEqual([{ id: sub.id }]);
+        const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({ where: { id: sub.id } });
+        expect(saved).toMatchObject({ status: 'CLOSED', closed_at: pushedAt });
+        expect((await rowsIn(x.classroom.id)).map(row => row.resource_id)).toEqual([sub.id]);
+      });
+
+      it('an issue close goes through while a grade insert on it is open, without waiting', async () => {
+        const { x, sub } = await openIssueSubmission();
+        const closedAt = '2026-11-20T10:00:00.000Z';
+        const holder = await holdGradeInsert(sub.id);
+        expect(await forUpdateRefused(sub.id)).toBe(true);
+
+        const { value, ms, settledWhileHeld } = await whileHeld(holder, () =>
+          gitRepoAssignmentService.recordIssueSubmissionState(
+            sub.id,
+            { status: 'CLOSED', closed_at: closedAt },
+            close
+          )
+        );
+
+        expect(settledWhileHeld).toBe(true);
+        expect(ms).toBeLessThan(HOLD_BOUND_MS / 2);
+        expect(value).toMatchObject({ status: 'CLOSED', closed_at: new Date(closedAt) });
+        const rows = await rowsIn(x.classroom.id);
+        expect(rows.map(row => row.data)).toMatchObject([
+          { event: 'issue_closed', previous_status: 'OPEN', status: 'CLOSED' },
+        ]);
+      });
+
+      it('two closes of one row still run one after the other: one row for the one transition', async () => {
+        const { x, sub } = await openIssueSubmission();
+        const closedAt = '2026-11-20T10:00:00.000Z';
+        // Another writer of the row holds its lock: both closes queue behind it.
+        const holder = await holdOpen(
+          tx =>
+            tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ${sub.id} FOR NO KEY UPDATE`
+        );
+        const settled: string[] = [];
+        const run = (name: string) =>
+          gitRepoAssignmentService
+            .recordIssueSubmissionState(sub.id, { status: 'CLOSED', closed_at: closedAt }, close)
+            .finally(() => settled.push(name));
+        const both = Promise.all([run('a'), run('b')]);
+        await new Promise(resolve => setTimeout(resolve, 500));
+        expect(settled).toEqual([]);
+        holder.release();
+        await holder.done;
+        await both;
+
+        const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({ where: { id: sub.id } });
+        expect(saved).toMatchObject({ status: 'CLOSED', closed_at: new Date(closedAt) });
+        const rows = await rowsIn(x.classroom.id);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].data).toMatchObject({ previous_status: 'OPEN', status: 'CLOSED' });
+      });
+
+      it('a later push beside an uncommitted grade: its WHERE decides, as without the lock', async () => {
+        // Submitted and ungraded; a grade is being inserted when a later push lands.
+        const first = new Date(Date.now() - 2 * HOUR);
+        const later = new Date(Date.now() - HOUR);
+        const { x, repo, sub } = await pushSubmission(first);
+        const holder = await holdGradeInsert(sub.id);
+
+        const { value, settledWhileHeld } = await whileHeld(holder, () =>
+          gitRepoAssignmentService.recordPush(repo.id, later, {
+            source: 'webhook-git_repo_push_handler',
+          })
+        );
+
+        // The grade was not committed, so the write's `grades: none` still held:
+        // the push moved the time (and, as a moved time, wrote no row).
+        expect(settledWhileHeld).toBe(true);
+        expect(value).toEqual([{ id: sub.id }]);
+        const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({
+          where: { id: sub.id },
+          include: { _count: { select: { grades: true } } },
+        });
+        expect(saved.closed_at).toEqual(later);
+        expect(saved._count.grades).toBe(1);
+        expect(await rowsIn(x.classroom.id)).toEqual([]);
+      });
+
+      it('a later push after a committed grade: the graded submission stays frozen', async () => {
+        const first = new Date(Date.now() - 2 * HOUR);
+        const { x, repo, sub } = await pushSubmission(first);
+        await prisma.assignmentGrade.create({
+          data: { git_repo_assignment_id: sub.id, emoji: 'score-100' },
+        });
+
+        expect(
+          await gitRepoAssignmentService.recordPush(repo.id, new Date(Date.now() - HOUR), {
+            source: 'webhook-git_repo_push_handler',
+          })
+        ).toEqual([]);
+        const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({ where: { id: sub.id } });
+        expect(saved.closed_at).toEqual(first);
+        expect(await rowsIn(x.classroom.id)).toEqual([]);
+      });
+
+      it("a deleted issue's delete waits for the open grade insert, then counts it", async () => {
+        const { x, sub } = await openIssueSubmission();
+        const holder = await holdGradeInsert(sub.id);
+        let settled = false;
+        const deleting = gitRepoAssignmentService
+          .deleteForDeletedIssue(sub.id, { source: 'webhook-git_repo_assignment_deleted_handler' })
+          .finally(() => {
+            settled = true;
+          });
+        await new Promise(resolve => setTimeout(resolve, 500));
+        expect(settled).toBe(false);
+        holder.release();
+        await holder.done;
+        await deleting;
+
+        expect(await prisma.gitRepoAssignment.count({ where: { id: sub.id } })).toBe(0);
+        const [row] = await rowsIn(x.classroom.id);
+        expect(row).toMatchObject({ action: 'DELETE', resource_id: sub.id });
+        expect(row.data).toMatchObject({ grades_count: 1 });
+      });
+    }
+  );
 
   describe('acceptPendingInvite', () => {
     it('accepts a pending invite once and records it on the person', async () => {
