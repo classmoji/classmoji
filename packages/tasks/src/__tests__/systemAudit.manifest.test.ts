@@ -14,10 +14,16 @@
  *             through `writer`, a call its code reaches (its own `run`, and
  *             the functions of its own file that it calls, two levels down).
  *             A writer other than `recordSystem` itself is declared in
- *             `writerIn`, whose text calls `recordSystem`. The run's code
- *             names the row's source (its task id's constant or literal,
- *             outside its `id:`), unless `source: 'payload'` (its starters
- *             hand it one: see `task`).
+ *             `writerIn`, whose text calls `recordSystem`, or calls `via`'s
+ *             writer, declared in `via`'s file, whose text calls it. The
+ *             run's code names the row's source (its task id's constant or
+ *             literal, outside its `id:`), unless `source: 'payload'` (its
+ *             starters hand it one: see `task`).
+ *   either  — one row per change, for a person or as the system, never
+ *             both: the run reaches `person` (the payload's actor through
+ *             `parseAuditActor`, or a service that writes the person's row,
+ *             declared in `personIn`) and `writer` as for `system`, and names
+ *             its own source.
  *   actor   — the run records for the person its payload names
  *             (`parseAuditActor`), never as the system.
  *   service — a service it calls (`fn`, as the code calls it) writes the row
@@ -29,9 +35,11 @@
  * Hook-station events are read from its route files: the handler map keys
  * of routes/github.ts (and `push`), the events routes/gitlab.ts compares
  * `x-gitlab-event` with, the handler map keys of routes/stripe.ts, and the
- * single-purpose routes. Hook-station never writes a classroom's data
- * itself: each event either triggers tasks (all classified above, and every
- * trigger its handler reaches is listed) or is exempt.
+ * single-purpose routes. Hook-station writes no audit row itself: each event
+ * either triggers tasks (all classified above, and every trigger its handler
+ * reaches is listed) or is exempt. The one row it saves itself is an email's
+ * delivery state on a form link (`resend`), never a classroom's coursework,
+ * roster or content.
  *
  * A check of the text, not of a run; the rows themselves are pinned by the
  * tasks' and services' own tests.
@@ -42,8 +50,16 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { REPO_ROOT, matchingClose, stripComments } from '@classmoji/utils/testing/route-actions';
 
+interface Writer {
+  writer: string;
+  writerIn?: string;
+  /** The writer `writerIn`'s text calls, when it does not call `recordSystem` itself. */
+  via?: { writer: string; writerIn: string };
+}
+
 type TaskEntry =
-  | { kind: 'system'; writer: string; writerIn?: string; source?: 'payload' }
+  | ({ kind: 'system'; source?: 'payload' } & Writer)
+  | ({ kind: 'either'; person: string; personIn?: string } & Writer)
   | { kind: 'actor' }
   | { kind: 'service'; fn: string; fnIn: string }
   | { kind: 'task'; task: string }
@@ -51,8 +67,10 @@ type TaskEntry =
 
 const SERVICES = 'packages/services/src/classmoji';
 
-const system = (writer = 'recordSystem', writerIn?: string): TaskEntry =>
-  writerIn ? { kind: 'system', writer, writerIn } : { kind: 'system', writer };
+const system = (writer = 'recordSystem', writerIn?: string, via?: Writer['via']): TaskEntry =>
+  writerIn
+    ? { kind: 'system', writer, writerIn, ...(via ? { via } : {}) }
+    : { kind: 'system', writer };
 const exempt = (reason: string): TaskEntry => ({ kind: 'exempt', reason });
 
 const STARTED_BY_A_PERSON =
@@ -62,6 +80,8 @@ const DERIVED =
 
 const TASKS: Record<string, TaskEntry> = {
   // ── Webhooks: no person in Classmoji acting ──
+  // A row per submission whose time the push FIRST set (with `late`); a push
+  // that only moves an existing, ungraded submission's time writes none.
   'webhook-git_repo_push_handler': system('recordPush', `${SERVICES}/gitRepoAssignment.service.ts`),
   'webhook-git_repo_assignment_closed_handler': {
     kind: 'task',
@@ -71,7 +91,10 @@ const TASKS: Record<string, TaskEntry> = {
     kind: 'task',
     task: 'update_git_repo_assignment',
   },
-  'webhook-git_repo_assignment_deleted_handler': system(),
+  'webhook-git_repo_assignment_deleted_handler': system(
+    'deleteForDeletedIssue',
+    `${SERVICES}/gitRepoAssignment.service.ts`
+  ),
   update_git_repo_assignment: {
     kind: 'system',
     writer: 'recordIssueSubmissionState',
@@ -79,7 +102,7 @@ const TASKS: Record<string, TaskEntry> = {
     source: 'payload',
   },
   'webhook-member_added_handler': system(
-    'acceptInviteForSystem',
+    'acceptPendingInvite',
     `${SERVICES}/classroomMembership.service.ts`
   ),
   'webhook-new_installation_handler': system(
@@ -108,9 +131,10 @@ const TASKS: Record<string, TaskEntry> = {
     'ReleaseAudit',
     'packages/tasks/src/helpers/systemAudit.ts'
   ),
+  // As the push webhook: a row per submission whose time a polled push first set.
   'gitlab-poll-pushes': system('recordPush', `${SERVICES}/gitRepoAssignment.service.ts`),
   'git-org-installation-repair': system(
-    'recordInstallationChange',
+    'recordInstallationRepair',
     `${SERVICES}/gitOrganization.service.ts`
   ),
   'media-video-process': system(),
@@ -137,15 +161,14 @@ const TASKS: Record<string, TaskEntry> = {
   'autograde-reprovision-all': exempt(
     'operator rollout: commits the autograding workflow (the Classmoji bot, never a submission) to repos'
   ),
-  'cloudinary-migrate': exempt(
-    'operator migration bound to a reviewed plan hash: moves stored files, the content served stays the same'
-  ),
+  'cloudinary-migrate': system(),
 
   // ── Runs whose rows are written for the person who acted ──
   'content-checkpoint': {
-    kind: 'service',
-    fn: 'audit.record',
-    fnIn: `${SERVICES}/audit.service.ts`,
+    kind: 'either',
+    person: 'audit.record',
+    personIn: `${SERVICES}/audit.service.ts`,
+    writer: 'recordSystem',
   },
   assign_tokens_to_student: { kind: 'actor' },
   remove_user_from_organization: { kind: 'actor' },
@@ -156,9 +179,12 @@ const TASKS: Record<string, TaskEntry> = {
     fn: 'regradeRequest.resolveRepo',
     fnIn: `${SERVICES}/regradeRequest.service.ts`,
   },
-  activate_membership: exempt(
-    "started by a person's request (a join, adding a student or staff member, accepting an invite)"
-  ),
+  activate_membership: {
+    kind: 'either',
+    person: 'parseAuditActor',
+    writer: 'acceptPendingInvite',
+    writerIn: `${SERVICES}/classroomMembership.service.ts`,
+  },
   'team-set-apply': exempt("the team set's create is recorded where a person asked for it"),
   'team-set-solve': exempt('started by a person whose request is recorded; stores the run result'),
   'media-place-staged': exempt("an agent upload's own rows record it (its start and its finish)"),
@@ -171,15 +197,32 @@ const TASKS: Record<string, TaskEntry> = {
   'import-templates': exempt(STARTED_BY_A_PERSON),
   'import-content': exempt(STARTED_BY_A_PERSON),
   'import-modules': exempt(STARTED_BY_A_PERSON),
-  create_git_repos: exempt(`${STARTED_BY_A_PERSON}, or the release job's row`),
-  'gh-create_git_repo': exempt(`${STARTED_BY_A_PERSON}, or the release job's row`),
+  // An installation id its check repairs (the run's other changes are the
+  // person's request, or the release job's row).
+  create_git_repos: system(
+    'ensureGitInstallation',
+    'packages/tasks/src/helpers/gitInstallation.ts',
+    { writer: 'recordInstallationRepair', writerIn: `${SERVICES}/gitOrganization.service.ts` }
+  ),
+  // A submission time it sets from a repo's history (as below).
+  'gh-create_git_repo': system(
+    'addAssignmentToRepo',
+    'packages/tasks/src/workflows/gitRepoAssignment.ts',
+    { writer: 'recordExistingPush', writerIn: `${SERVICES}/gitRepoAssignment.service.ts` }
+  ),
   'gh-add_collaborator_to_repo': exempt(STARTED_BY_A_PERSON),
   'cf-create_git_repo': exempt('no caller'),
   delete_git_repo: exempt('no caller'),
   update_git_repo: exempt(STARTED_BY_A_PERSON),
   'gh-create_project_for_repo': exempt(STARTED_BY_A_PERSON),
   'gh-create_projects_for_repository': exempt(STARTED_BY_A_PERSON),
-  'gh-create_git_repo_assignment': exempt(`${STARTED_BY_A_PERSON}, or the release job's row`),
+  // A submission time it sets from a repo's history: the student's latest
+  // push, when the repo already held work (the run's other changes are the
+  // person's request, or the release job's row).
+  'gh-create_git_repo_assignment': system(
+    'recordExistingPush',
+    `${SERVICES}/gitRepoAssignment.service.ts`
+  ),
   'cf-create_git_repo_assignment': exempt('no caller'),
   add_grader_to_git_repo_assignment: exempt(
     "the bulk grader assignment's own row (gitRepoAssignmentGrader.assignGradersToAssignment)"
@@ -399,6 +442,24 @@ const calls = (text: string, fn: string) =>
 const declares = (source: string, name: string) =>
   new RegExp(`(?:function|const|class)\\s+${name}\\b`).test(source);
 
+/** `text` reaches the entry's writer, which writes `recordSystem` rows (directly or via its own writer). */
+function expectWriter(id: string, text: string, entry: Writer): void {
+  expect(calls(text, entry.writer), `${id} must reach ${entry.writer}`).toBe(true);
+  if (entry.writer === 'recordSystem') return;
+  const writerSource = read(resolve(REPO_ROOT, entry.writerIn ?? ''));
+  expect(declares(writerSource, entry.writer), `${entry.writerIn}`).toBe(true);
+  if (!entry.via) {
+    expect(calls(writerSource, 'recordSystem'), `${entry.writerIn}`).toBe(true);
+    return;
+  }
+  expect(calls(writerSource, entry.via.writer), `${entry.writerIn} → ${entry.via.writer}`).toBe(
+    true
+  );
+  const viaSource = read(resolve(REPO_ROOT, entry.via.writerIn));
+  expect(declares(viaSource, entry.via.writer), `${entry.via.writerIn}`).toBe(true);
+  expect(calls(viaSource, 'recordSystem'), `${entry.via.writerIn}`).toBe(true);
+}
+
 describe('Trigger.dev tasks: who writes the audit rows of their changes', () => {
   it('reads every task of src/workflows, each id once', () => {
     expect(tasks.length).toBeGreaterThan(60);
@@ -426,17 +487,21 @@ describe('Trigger.dev tasks: who writes the audit rows of their changes', () => 
       const writesSystem = calls(text, 'recordSystem');
       switch (entry.kind) {
         case 'system': {
-          expect(calls(text, entry.writer), `${id} must reach ${entry.writer}`).toBe(true);
-          if (entry.writer !== 'recordSystem') {
-            const writerFile = resolve(REPO_ROOT, entry.writerIn ?? '');
-            const writerSource = read(writerFile);
-            expect(declares(writerSource, entry.writer), `${entry.writerIn}`).toBe(true);
-            expect(calls(writerSource, 'recordSystem'), `${entry.writerIn}`).toBe(true);
-          }
+          expectWriter(id, text, entry);
           if (entry.source !== 'payload') {
             expect(namesSource(task, text), `${id} must pass its own source`).toBe(true);
           }
           expect(calls(text, 'parseAuditActor'), `${id} is a system run`).toBe(false);
+          break;
+        }
+        case 'either': {
+          expect(calls(text, entry.person), `${id} must reach ${entry.person}`).toBe(true);
+          if (entry.personIn) {
+            const name = entry.person.split('.').at(-1) ?? entry.person;
+            expect(declares(read(resolve(REPO_ROOT, entry.personIn)), name)).toBe(true);
+          }
+          expectWriter(id, text, entry);
+          expect(namesSource(task, text), `${id} must pass its own source`).toBe(true);
           break;
         }
         case 'actor':
