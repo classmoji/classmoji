@@ -924,6 +924,70 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
       expect(row.data).not.toHaveProperty('actor');
     });
 
+    it("records for another person only in their gate's classroom; a system row elsewhere", async () => {
+      // One organization, two classrooms: the owner of X starts the run, and
+      // the student holds a pending membership in both.
+      const org = await makeOrg();
+      const x = await makeClassroom(org.id);
+      const y = await makeClassroom(org.id);
+      const { userId, membershipId: inX } = await makeStudent(x.classroom.id);
+      const inY = (
+        await prisma.classroomMembership.create({
+          data: { classroom_id: y.classroom.id, user_id: userId, role: 'STUDENT' },
+        })
+      ).id;
+      const owner = await prisma.user.create({
+        data: { email: `sysprod-owner-${randomUUID().slice(0, 8)}-${suite}@example.test` },
+        select: { id: true },
+      });
+      userIds.push(owner.id);
+      const audit = {
+        source: 'activate_membership',
+        actor: { userId: owner.id, role: 'OWNER' as const, tool: 'web:students.add' },
+        actorClassroomId: x.classroom.id,
+      };
+
+      expect(await classroomMembershipService.acceptPendingInvite(inX, audit)).toEqual({
+        accepted: true,
+      });
+      expect(await classroomMembershipService.acceptPendingInvite(inY, audit)).toEqual({
+        accepted: true,
+      });
+
+      const [rowX, ...moreX] = await rowsIn(x.classroom.id);
+      expect(moreX).toEqual([]);
+      expect(rowX).toMatchObject({ user_id: owner.id, role: 'OWNER', resource_id: userId });
+      expect(rowX.data).toMatchObject({ tool: 'web:students.add', membership_id: inX });
+      // Y: the owner of X holds no role there, so the row names no one.
+      const [rowY, ...moreY] = await rowsIn(y.classroom.id);
+      expect(moreY).toEqual([]);
+      expect(rowY).toMatchObject({ user_id: null, role: null, resource_id: userId });
+      expect(rowY.data).toMatchObject({
+        actor: 'system',
+        tool: 'activate_membership',
+        event: 'invite_accepted',
+        membership_id: inY,
+      });
+    });
+
+    it('records a system row for another person whose gate classroom is unknown', async () => {
+      const x = await makeClassroom((await makeOrg()).id);
+      const { membershipId } = await makeStudent(x.classroom.id);
+      const owner = await prisma.user.create({
+        data: { email: `sysprod-owner-${randomUUID().slice(0, 8)}-${suite}@example.test` },
+        select: { id: true },
+      });
+      userIds.push(owner.id);
+      await classroomMembershipService.acceptPendingInvite(membershipId, {
+        source: 'activate_membership',
+        actor: { userId: owner.id, role: 'OWNER', tool: 'web:students.add' },
+      });
+      const [row, ...more] = await rowsIn(x.classroom.id);
+      expect(more).toEqual([]);
+      expect(row).toMatchObject({ user_id: null, role: null });
+      expect(row.data).toMatchObject({ actor: 'system', tool: 'activate_membership' });
+    });
+
     it('a failed audit write leaves the invite accepted and the answer the same', async () => {
       const x = await makeClassroom((await makeOrg()).id);
       const { membershipId } = await makeStudent(x.classroom.id);

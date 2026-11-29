@@ -33,6 +33,12 @@ interface ActivateMembershipPayload {
   gitOrganizationId: string;
   /** The person the run acts for (`auditActor(…)`), when its starter names one. */
   auditActor?: unknown;
+  /**
+   * The classroom whose gate resolved `auditActor`'s role. A membership the run
+   * flips in another classroom (or in any, without this) is recorded as a
+   * system row, unless the actor is the member.
+   */
+  classroomId?: string;
 }
 
 /** The activation task's id, and the source of its system rows. */
@@ -86,10 +92,16 @@ async function activateMembership(
   /**
    * Who each invite this run accepts is recorded for (one row per membership
    * it flips, in that membership's classroom): `actor` when the run acts for
-   * a person, else a system row under `source` (the member-added webhook, or
-   * an activation run whose starter named no person).
+   * a person (in `actorClassroomId`, the classroom of their gate, or wherever
+   * they are the member), else a system row under `source` (the member-added
+   * webhook, or an activation run whose starter named no person).
    */
-  audit: { source: string; sender?: unknown; actor?: AuditActor | null }
+  audit: {
+    source: string;
+    sender?: unknown;
+    actor?: AuditActor | null;
+    actorClassroomId?: string | null;
+  }
 ) {
   const gitOrganization = await ClassmojiService.gitOrganization.findById(gitOrganizationId);
   if (!gitOrganization) {
@@ -308,6 +320,7 @@ export const activateMembershipTask = task({
     await activateMembership(payload, {
       source: ACTIVATE_MEMBERSHIP_SOURCE,
       actor: parseAuditActor(payload.auditActor),
+      actorClassroomId: typeof payload.classroomId === 'string' ? payload.classroomId : null,
     });
   },
 });

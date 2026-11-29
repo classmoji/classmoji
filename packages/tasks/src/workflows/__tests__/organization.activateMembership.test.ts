@@ -494,6 +494,7 @@ describe('the invite acceptance a webhook makes', () => {
     expect(mocks.acceptPendingInvite).toHaveBeenCalledWith('m-1', {
       source: 'activate_membership',
       actor: null,
+      actorClassroomId: null,
     });
     expect(mocks.updateMembershipById).toHaveBeenCalledWith('m-1', { has_accepted_invite: true });
   });
@@ -503,10 +504,26 @@ describe('the invite acceptance a webhook makes', () => {
       login: 'newstudent',
       gitOrganizationId: GIT_ORG_ID,
       auditActor: { userId: 'owner-1', role: 'OWNER', tool: 'web:students.add' },
+      classroomId: 'class-x',
+    });
+    // The service records for the actor in the classroom of their gate only.
+    expect(mocks.acceptPendingInvite).toHaveBeenCalledWith('m-1', {
+      source: 'activate_membership',
+      actor: { userId: 'owner-1', role: 'OWNER', tool: 'web:students.add' },
+      actorClassroomId: 'class-x',
+    });
+  });
+
+  it('an actor without the classroom of their gate is passed with none', async () => {
+    await (activateMembershipTask as unknown as { run: (p: unknown) => Promise<void> }).run({
+      login: 'newstudent',
+      gitOrganizationId: GIT_ORG_ID,
+      auditActor: { userId: 'owner-1', role: 'OWNER', tool: 'web:students.add' },
     });
     expect(mocks.acceptPendingInvite).toHaveBeenCalledWith('m-1', {
       source: 'activate_membership',
       actor: { userId: 'owner-1', role: 'OWNER', tool: 'web:students.add' },
+      actorClassroomId: null,
     });
   });
 
