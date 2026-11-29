@@ -488,7 +488,7 @@ describe.skipIf(!RUN)('people services write their audit rows (integration)', ()
   });
 
   describe('staff removal', () => {
-    it('removeStaff carries the owner for the hand-off, and no actor for a row of the run', async () => {
+    it("removeStaff carries the owner for the hand-off and for the run's completion row", async () => {
       const taId = await makeMember(X, 'leaving-ta', 'ASSISTANT');
       await staff.removeStaff({
         classroomId: X.classroomId,
@@ -508,8 +508,9 @@ describe.skipIf(!RUN)('people services write their audit rows (integration)', ()
         actorUserId: X.ownerId,
         impersonatedBy: ADMIN,
       });
-      // A staff removal's row is written by the caller once it knows the outcome.
-      expect(payload).not.toHaveProperty('auditActor');
+      // The run records the deleted membership for this actor; the caller's
+      // own row (the outcome) comes once it knows it. Nothing is written yet.
+      expect(payload.auditActor).toEqual(mcpActor(X, 'staff_remove'));
       expect(await rowsFor(taId)).toHaveLength(0);
     });
 
@@ -535,6 +536,50 @@ describe.skipIf(!RUN)('people services write their audit rows (integration)', ()
       });
       expect(removed).toEqual({ count: 1, audit: { written: 0, missed: 0 } });
       expect(await rowsFor(taId)).toHaveLength(0);
+    });
+
+    it("the run records a staff removal's completion for the payload's actor, never read back as pending", async () => {
+      const taId = await makeMember(X, 'run-done', 'ASSISTANT');
+      await makeSlot(X, taId);
+      // What the run passes once removeStaff put the actor in its payload.
+      const removed = await membershipService.remove(X.classroomId, taId, 'ASSISTANT', {
+        actorUserId: X.ownerId,
+        audit: mcpActor(X, 'staff_remove'),
+        hadAcceptedInvite: true,
+      });
+
+      expect(removed).toEqual({ count: 1, audit: { written: 1, missed: 0 } });
+      expect(await membershipOf(X, taId, 'ASSISTANT')).toBeNull();
+      expect(await rowsFor(taId)).toEqual([
+        {
+          user_id: X.ownerId,
+          classroom_id: X.classroomId,
+          role: 'OWNER',
+          resource_type: 'STAFF',
+          resource_id: taId,
+          action: 'DELETE',
+          data: {
+            via: 'mcp',
+            tool: 'staff_remove',
+            user_id: taId,
+            role: 'ASSISTANT',
+            had_accepted_invite: true,
+            removal: 'completed',
+            client_id: 'client-1',
+            impersonated_by: ADMIN,
+          },
+        },
+      ]);
+      // Under staff_remove, but no follow-up marker: not an open removal.
+      await expect(
+        staff.previewLeftoverSlots({
+          classroomId: X.classroomId,
+          login: login('run-done'),
+          role: 'ASSISTANT',
+        })
+      ).rejects.toMatchObject({ code: 'staff_not_found' });
+      // Nothing in Y.
+      expect(await rowsIn(Y.classroomId, taId)).toEqual([]);
     });
 
     it('a web removal: one truthful row, no follow-up marker, never read back as pending', async () => {
@@ -663,7 +708,8 @@ describe.skipIf(!RUN)('people services write their audit rows (integration)', ()
             user_id: otherId,
             login: login('mcp-deferred'),
             role: 'ASSISTANT',
-            removal: 'completed',
+            // The run's row says completed; the caller's adds the marker.
+            removal: 'settled',
             settle_deferred: true,
             ungraded_submissions: { choice: 'unassign', pending: true, count: 1 },
             client_id: 'client-1',
@@ -698,7 +744,7 @@ describe.skipIf(!RUN)('people services write their audit rows (integration)', ()
           userId: taId,
           role: 'ASSISTANT',
           choice: null,
-          removal: 'completed',
+          removal: 'in_progress',
           ungraded: null,
         });
       expect(await record(null)).toEqual({ written: 0, missed: 0 });
@@ -707,6 +753,72 @@ describe.skipIf(!RUN)('people services write their audit rows (integration)', ()
       expect(misses).toHaveLength(1);
       expect(await rowsFor(taId)).toHaveLength(0);
     });
+
+    it.each([
+      ['web', () => webActor(X, 'web:staff.remove')],
+      ['MCP', () => mcpActor(X, 'staff_remove')],
+    ])(
+      'a %s removal seen complete: one completed row (the run’s), at most one settled row',
+      async (_surface, actorOf) => {
+        const actor = actorOf();
+        const rowsOf = async (userId: string) =>
+          (await rowsFor(userId)).map(r => (r.data as { removal: string }).removal).sort();
+
+        // Nothing at stake: the run's row alone.
+        const plainId = await makeMember(X, `seen-plain-${_surface}`, 'ASSISTANT');
+        await membershipService.remove(X.classroomId, plainId, 'ASSISTANT', {
+          actorUserId: X.ownerId,
+          audit: actor,
+          hadAcceptedInvite: true,
+        });
+        expect(
+          await staff.recordStaffRemoval(actor, {
+            classroomId: X.classroomId,
+            userId: plainId,
+            role: 'ASSISTANT',
+            choice: null,
+            removal: 'completed',
+            ungraded: null,
+          })
+        ).toEqual({ written: 0, missed: 0 });
+        expect(await rowsOf(plainId)).toEqual(['completed']);
+
+        // Slots at stake and settled: the run's row and the caller's outcome.
+        const slotsId = await makeMember(X, `seen-slots-${_surface}`, 'ASSISTANT');
+        await makeSlot(X, slotsId);
+        await membershipService.remove(X.classroomId, slotsId, 'ASSISTANT', {
+          actorUserId: X.ownerId,
+          audit: actor,
+          hadAcceptedInvite: true,
+        });
+        expect(
+          await staff.recordStaffRemoval(actor, {
+            classroomId: X.classroomId,
+            userId: slotsId,
+            role: 'ASSISTANT',
+            choice: 'keep',
+            removal: 'completed',
+            ungraded: { choice: 'keep', total: 1, reassigned: 0, unassigned: 0, kept: 1 },
+          })
+        ).toEqual({ written: 1, missed: 0 });
+        expect(await rowsOf(slotsId)).toEqual(['completed', 'settled']);
+        const settled = (await rowsFor(slotsId)).find(
+          r => (r.data as { removal: string }).removal === 'settled'
+        );
+        expect(settled).toMatchObject({
+          action: 'DELETE',
+          resource_type: 'STAFF',
+          data: {
+            tool: actor.tool,
+            value: 'ASSISTANT:keep',
+            ungraded_submissions: { choice: 'keep', total: 1, kept: 1 },
+          },
+        });
+        // Neither row in Y.
+        expect(await rowsIn(Y.classroomId, plainId)).toEqual([]);
+        expect(await rowsIn(Y.classroomId, slotsId)).toEqual([]);
+      }
+    );
 
     it('the follow-up’s row, and none for actor null or a row that cannot be written', async () => {
       const taId = await makeMember(X, 'leftover', 'ASSISTANT');

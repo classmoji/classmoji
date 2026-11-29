@@ -44,6 +44,8 @@ export interface MembershipActor {
   actorUserId?: string | null;
   /** The platform admin viewing as the actor ("View as"), for that row. */
   impersonatedBy?: string | null;
+  /** The surface the change came from, as that row's `data.tool`. */
+  tool?: string | null;
 }
 
 /**
@@ -73,7 +75,7 @@ const leaveOwnership = async <T>(
   classroomId: string,
   userId: string,
   write: (tx: Prisma.TransactionClient) => Promise<T>,
-  { actorUserId, impersonatedBy }: MembershipActor = {}
+  { actorUserId, impersonatedBy, tool }: MembershipActor = {}
 ): Promise<T> => {
   const { result, change } = await getPrisma().$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${classroomId} FOR UPDATE`;
@@ -86,6 +88,7 @@ const leaveOwnership = async <T>(
       actorUserId,
       impersonatedBy,
       reason: 'owner_left',
+      tool,
     });
   }
   return result;
@@ -574,7 +577,11 @@ export const remove = async (
     });
     if (!ownerMembership) return deleteRows(getPrisma());
 
-    return leaveOwnership(classroomId, userId, deleteRows, actor);
+    // The hand-off's row names the removal's surface when its actor has one.
+    return leaveOwnership(classroomId, userId, deleteRows, {
+      ...actor,
+      tool: actor.tool ?? actor.audit?.tool,
+    });
   })();
 
   // Recorded after the delete has committed, and only when it deleted a row.
@@ -778,6 +785,23 @@ export const isMember = async (classroomId: string, userId: string) => {
     select: { id: true },
   });
   return Boolean(membership);
+};
+
+/**
+ * Every role `userId` holds in `classroomId`, pending invitations included (a
+ * pending role is held, as the gates read it), or null when there is no such
+ * classroom. One read.
+ */
+export const rolesInClassroom = async (
+  classroomId: string,
+  userId: string
+): Promise<Role[] | null> => {
+  if (!classroomId || !userId) return null;
+  const classroom = await getPrisma().classroom.findUnique({
+    where: { id: classroomId },
+    select: { memberships: { where: { user_id: userId }, select: { role: true } } },
+  });
+  return classroom ? classroom.memberships.map(m => m.role) : null;
 };
 
 /**

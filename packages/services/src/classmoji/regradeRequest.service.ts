@@ -445,7 +445,7 @@ const auditRegrade = async (
       tool: actor.tool,
       ...row.data,
       ...(actor.impersonatedBy ? { impersonated_by: actor.impersonatedBy } : {}),
-    } as Prisma.InputJsonValue,
+    } as audit.AuditRowData,
   });
 };
 

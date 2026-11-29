@@ -473,7 +473,9 @@ describe.skipIf(!RUN)('repository services write their audit rows (integration)'
           actor: webActor(X, 'web:repos.delete_student_repo'),
         })
       );
-      expect(value.audit).toEqual({ written: 1, missed: 0 });
+      // The answer is the audit outcome only: what went is in the row (a run
+      // that returns this stores it).
+      expect(value).toEqual({ audit: { written: 1, missed: 0 } });
       expect(rows).toEqual([
         {
           user_id: X.ownerId,
@@ -486,6 +488,13 @@ describe.skipIf(!RUN)('repository services write their audit rows (integration)'
             tool: 'web:repos.delete_student_repo',
             repository_id: repo.id,
             deleted_from_provider: false,
+            submissions_count: 0,
+            grades: [],
+            grades_count: 0,
+            graders_count: 0,
+            regrade_requests_count: 0,
+            token_transactions_count: 0,
+            analytics_snapshot_count: 0,
           },
         },
       ]);
@@ -706,5 +715,30 @@ describe.skipIf(!RUN)('repository services write their audit rows (integration)'
       expect(value.audit).toEqual({ written: 0, missed: 1 });
       expect(await lost.stood()).toBe(true);
     });
+  });
+  it('setPublished says whether its write flipped the flag; another classroom throws', async () => {
+    const repo = await makeRepository(X, 'Publish');
+    const flagOf = async () =>
+      (await prisma.repository.findUniqueOrThrow({ where: { id: repo.id } })).is_published;
+
+    expect((await repository.setPublished(repo.id, true, X.classroomId)).changed).toBe(true);
+    expect(await flagOf()).toBe(true);
+    expect((await repository.setPublished(repo.id, true, X.classroomId)).changed).toBe(false);
+    expect((await repository.setPublished(repo.id, false, X.classroomId)).changed).toBe(true);
+    expect((await repository.setPublished(repo.id, false, X.classroomId)).changed).toBe(false);
+    expect(await flagOf()).toBe(false);
+    // Two publishes at once: exactly one of them flipped it.
+    const both = await Promise.all([
+      repository.setPublished(repo.id, true, X.classroomId),
+      repository.setPublished(repo.id, true, X.classroomId),
+    ]);
+    expect(both.map(result => result.changed).sort()).toEqual([false, true]);
+    await repository.setPublished(repo.id, false, X.classroomId);
+
+    // Classroom Y's owner names X's repository: nothing is written.
+    await expect(repository.setPublished(repo.id, true, Y.classroomId)).rejects.toThrow(
+      'Repository not found in classroom'
+    );
+    expect(await flagOf()).toBe(false);
   });
 });

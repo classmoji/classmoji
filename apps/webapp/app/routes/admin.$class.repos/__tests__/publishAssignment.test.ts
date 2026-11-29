@@ -109,7 +109,7 @@ beforeEach(() => {
 
   mocks.classroomFindById.mockResolvedValue({ id: CLASSROOM_ID, slug: CLASSROOM_SLUG });
   mocks.repositoryFindById.mockResolvedValue(repositoryRow());
-  mocks.setPublished.mockResolvedValue(undefined);
+  mocks.setPublished.mockResolvedValue({ changed: true });
   mocks.checkTemplate.mockResolvedValue({ ok: true });
   mocks.findUsersByRole.mockResolvedValue([]);
   mocks.findTeamsByTag.mockResolvedValue([]);
@@ -226,6 +226,26 @@ describe('publishAssignment — populated roster (no regression)', () => {
 
     expect(result.success).toContain('re-published');
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+  });
+
+  it('says whether a publish changed the flag: a repeat on a published repository did not', async () => {
+    mocks.findGitReposByRepository.mockResolvedValue([{ id: 'gitrepo-1' }]);
+    const first = { changed: false };
+    await publishAssignment(CLASSROOM_SLUG, CLASSROOM_ID, REPOSITORY_ID, 'user-1', first);
+    expect(first.changed).toBe(true);
+
+    mocks.setPublished.mockResolvedValue({ changed: false });
+    const repeat = { changed: false };
+    const result = await publishAssignment(
+      CLASSROOM_SLUG,
+      CLASSROOM_ID,
+      REPOSITORY_ID,
+      'user-1',
+      repeat
+    );
+    expect(repeat.changed).toBe(false);
+    // The answer is the same either way.
+    expect(result).toMatchObject({ success: expect.stringContaining('re-published') });
   });
 
   it('refuses a repository belonging to another classroom', async () => {

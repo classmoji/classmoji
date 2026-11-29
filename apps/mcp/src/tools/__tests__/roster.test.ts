@@ -66,7 +66,8 @@ vi.mock('@trigger.dev/sdk', () => ({
   tasks: { trigger: (...a: unknown[]) => mocks.taskTrigger(...a) },
 }));
 
-const { rosterAddStudentTool, rosterRemoveStudentTool } = await import('../roster.ts');
+const { rosterAddStudentTool, rosterRemoveStudentTool, REMOVAL_TRIGGER_TIMEOUT_MS } =
+  await import('../roster.ts');
 
 const CTX: ToolContext = {
   viewer: { userId: 'owner-1', clientId: 'c', scopes: new Set(['read', 'write']) },
@@ -286,9 +287,9 @@ describe('roster_remove_student', () => {
     expect(payload).toMatchObject({ success: true, queued: true });
     expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
     expect(mocks.taskTrigger).toHaveBeenCalledTimes(1);
-    // The row is written before the task is triggered (it is never awaited),
-    // so it records the request, not the removal.
-    expect(mocks.auditCreate.mock.invocationCallOrder[0]).toBeLessThan(
+    // The row is written once the run was accepted, and records the request,
+    // not the removal (the run is not waited for).
+    expect(mocks.auditCreate.mock.invocationCallOrder[0]).toBeGreaterThan(
       mocks.taskTrigger.mock.invocationCallOrder[0]
     );
     expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
@@ -297,6 +298,115 @@ describe('roster_remove_student', () => {
       action: 'DELETE',
       data: { tool: 'roster_remove_student', user_id: 'stu-1', removal: 'requested' },
     });
+  });
+
+  const enrolled = () => {
+    mocks.findByGitUsername.mockResolvedValue({ id: 'stu-1', login: 'alice' });
+    mocks.findByClassroomAndUser.mockResolvedValue({
+      id: 'm-stu-1',
+      has_accepted_invite: true,
+      user: { id: 'stu-1', login: 'alice', name: 'Alice' },
+    });
+  };
+
+  it('triggers once (no SDK retries), keyed to the membership', async () => {
+    enrolled();
+    mocks.taskTrigger.mockResolvedValue({ id: 'run-1' });
+
+    await rosterRemoveStudentTool.handler(ARGS, CTX);
+
+    const [, , options, requestOptions] = mocks.taskTrigger.mock.calls[0];
+    expect(options).toEqual({
+      idempotencyKey: 'roster-remove-student:class-1:m-stu-1',
+      idempotencyKeyTTL: '2m',
+    });
+    expect(requestOptions).toEqual({ retry: { maxAttempts: 1 } });
+  });
+
+  it('a trigger that fails: an error saying nothing was started, and no row', async () => {
+    enrolled();
+    mocks.taskTrigger.mockRejectedValue(new Error('Trigger.dev unavailable'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      // A definite rejection: nothing was started, and it says so.
+      await expect(rosterRemoveStudentTool.handler(ARGS, CTX)).rejects.toMatchObject({
+        kind: 'internal',
+        message:
+          'The removal was not started: the background job service did not accept it. Nothing ' +
+          'was changed and the student is still enrolled. Call roster_remove_student again; a ' +
+          'repeat starts at most one removal.',
+      });
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledWith(
+        '[mcp] remove_user_from_organization trigger failed:',
+        expect.any(Error)
+      );
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('a trigger that does not answer in time says the removal may have started, and writes no row', async () => {
+    enrolled();
+    mocks.taskTrigger.mockImplementation(() => new Promise(() => {}));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      const pending = rosterRemoveStudentTool.handler(ARGS, CTX);
+      const settled = expect(pending).rejects.toMatchObject({
+        kind: 'internal',
+        message:
+          'The background job service did not answer in time, so the removal may or may not ' +
+          'have started. Check get_roster in a minute; calling roster_remove_student again ' +
+          'within two minutes will not start a second removal.',
+      });
+      await vi.advanceTimersByTimeAsync(REMOVAL_TRIGGER_TIMEOUT_MS);
+      await settled;
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      logged.mockRestore();
+    }
+  });
+
+  it('a trigger that does not answer in time fails within the budget; a retry within the key gets the same run', async () => {
+    enrolled();
+    // Trigger.dev as the idempotency key makes it: one run per key. The first
+    // request reaches it but its answer never comes back in time.
+    const runs = new Map<string, string>();
+    let calls = 0;
+    mocks.taskTrigger.mockImplementation(
+      (_id: string, _payload: unknown, options: { idempotencyKey: string }) => {
+        if (!runs.has(options.idempotencyKey)) {
+          runs.set(options.idempotencyKey, `run-${runs.size + 1}`);
+        }
+        const run = { id: runs.get(options.idempotencyKey) };
+        return ++calls === 1 ? new Promise(() => {}) : Promise.resolve(run);
+      }
+    );
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      const first = rosterRemoveStudentTool.handler(ARGS, CTX);
+      const settled = expect(first).rejects.toMatchObject({
+        kind: 'internal',
+        message: expect.stringMatching(/^The background job service did not answer in time/),
+      });
+      await vi.advanceTimersByTimeAsync(REMOVAL_TRIGGER_TIMEOUT_MS);
+      await settled;
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+
+      const retry = parse(await rosterRemoveStudentTool.handler(ARGS, CTX));
+      expect(retry).toMatchObject({ success: true, queued: true });
+      expect(mocks.taskTrigger).toHaveBeenCalledTimes(2);
+      // Exactly one removal run, and one request row (the retry's).
+      expect([...runs.values()]).toEqual(['run-1']);
+      expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      logged.mockRestore();
+    }
   });
 
   it('sends the task only the fields it reads', async () => {

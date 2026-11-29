@@ -84,8 +84,14 @@ vi.mock('@classmoji/tasks/repo-sync', () => ({
   syncRepository: (...a: unknown[]) => mocks.syncRepository(...a),
 }));
 
-const { repoCreateTool, repoPublishTool, repoSyncTool, repoUpdateTool, repoDeleteTool } =
-  await import('../repos.ts');
+const {
+  repoCreateTool,
+  repoPublishTool,
+  repoSyncTool,
+  repoUnpublishTool,
+  repoUpdateTool,
+  repoDeleteTool,
+} = await import('../repos.ts');
 const { RepositorySyncNotFoundError, RepositorySyncPartialError } =
   await import('@classmoji/tasks/repo-sync');
 
@@ -261,7 +267,7 @@ describe('repo_publish — publishing before students enrol', () => {
 
   beforeEach(() => {
     mocks.repositoryFindById.mockResolvedValue(repositoryRow());
-    mocks.setPublished.mockResolvedValue(undefined);
+    mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: true });
     mocks.findUsersByRole.mockResolvedValue([]);
     mocks.findTeamsByTag.mockResolvedValue([]);
     mocks.findGitReposByRepository.mockResolvedValue([]);
@@ -388,6 +394,78 @@ describe('repo_publish — publishing before students enrol', () => {
 
     expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, 'class-1');
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      resource_id: 'repo-1',
+      action: 'UPDATE',
+      data: { tool: 'repo_publish', is_published: true, republished: true },
+    });
+  });
+
+  it('re-publish of a repo already published: the same answer, no row', async () => {
+    mocks.findGitReposByRepository.mockResolvedValue([{ id: 'gitrepo-1' }]);
+    mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: false });
+
+    const changed = parse(await repoPublishTool.handler(PUBLISH_ARGS, CTX));
+
+    expect(changed).toEqual({
+      success: true,
+      is_published: true,
+      message: 'Repository re-published. Use repo_sync to update repositories.',
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an empty roster', {}, (): void => {}],
+    [
+      'a self-formed group repo',
+      { type: 'GROUP', team_formation_mode: 'SELF_FORMED' },
+      (): void => {},
+    ],
+    [
+      'an instructor-assigned group repo with no teams',
+      { type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: 'tag-1' },
+      (): void => {},
+    ],
+    [
+      'a repo waiting for its first release',
+      { assignments: [{ id: 'a-1', is_published: true, release_at: new Date('2999-01-01') }] },
+      (): void => {
+        mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
+      },
+    ],
+  ])(
+    'a publish of %s already published: the same answer, no row',
+    async (_label, overrides, arrange) => {
+      mocks.repositoryFindById.mockResolvedValue(repositoryRow(overrides));
+      arrange();
+
+      mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: true });
+      const first = parse(await repoPublishTool.handler(PUBLISH_ARGS, CTX));
+      expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+
+      mocks.auditCreate.mockClear();
+      mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: false });
+      const repeat = parse(await repoPublishTool.handler(PUBLISH_ARGS, CTX));
+
+      expect(repeat).toEqual(first);
+      expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+    }
+  );
+
+  it('a publish that queues provisioning writes its row even when the flag was already set', async () => {
+    mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
+    mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: false });
+
+    await repoPublishTool.handler(PUBLISH_ARGS, CTX);
+
+    expect(mocks.createRepositoriesTrigger).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      data: { tool: 'repo_publish', provisioning_triggered: true, repos_to_create: 1 },
+    });
   });
 
   it('refuses a repository belonging to another classroom (S1)', async () => {
@@ -831,7 +909,7 @@ describe('template check', () => {
 
   beforeEach(() => {
     mocks.repositoryFindById.mockResolvedValue(storedRepo({ id: 'repo-1', type: 'INDIVIDUAL' }));
-    mocks.setPublished.mockResolvedValue(undefined);
+    mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: true });
     mocks.findGitReposByRepository.mockResolvedValue([]);
     mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
     mocks.createRepositoriesTrigger.mockResolvedValue({ id: 'run-1' });
@@ -1083,7 +1161,7 @@ describe('repo_sync', () => {
     });
   });
 
-  it('says so when nothing was missing (still audited)', async () => {
+  it('says so when nothing was missing, and writes no row (nothing changed)', async () => {
     mocks.syncRepository.mockResolvedValue({
       sessionId: 'sess-1',
       reposToCreate: 0,
@@ -1092,10 +1170,27 @@ describe('repo_sync', () => {
 
     const payload = parse(await repoSyncTool.handler(ARGS, CTX));
 
-    expect(payload).toMatchObject({ repos_to_create: 0, assignments_to_add: 0 });
-    expect(payload.message).toMatch(/^Already in sync/);
+    expect(payload).toEqual({
+      success: true,
+      repos_to_create: 0,
+      assignments_to_add: 0,
+      message: 'Already in sync: every repository exists and has every released assignment.',
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('one count above zero is a change: audited', async () => {
+    mocks.syncRepository.mockResolvedValue({
+      sessionId: 'sess-1',
+      reposToCreate: 0,
+      assignmentsToAdd: 1,
+    });
+
+    await repoSyncTool.handler(ARGS, CTX);
+
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
     expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
-      data: { tool: 'repo_sync', repos_to_create: 0, assignments_to_add: 0 },
+      data: { tool: 'repo_sync', repos_to_create: 0, assignments_to_add: 1 },
     });
   });
 
@@ -1158,6 +1253,63 @@ describe('repo_sync', () => {
     mocks.syncRepository.mockRejectedValue(new RepositorySyncNotFoundError());
 
     await expect(repoSyncTool.handler(ARGS, CTX)).rejects.toMatchObject({ kind: 'not_found' });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('repo_unpublish', () => {
+  const ARGS = { classroom: 'dev-org/cs1-w26', repository_id: 'repo-1' };
+
+  beforeEach(() => {
+    mocks.repositoryFindById.mockResolvedValue({
+      id: 'repo-1',
+      classroom_id: 'class-1',
+      title: 'Lab 1',
+      type: 'INDIVIDUAL',
+      is_published: true,
+    });
+  });
+
+  it('hides the repo and records the flip', async () => {
+    mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: true });
+
+    const payload = parse(await repoUnpublishTool.handler(ARGS, CTX));
+
+    expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', false, 'class-1');
+    expect(payload).toEqual({
+      success: true,
+      is_published: false,
+      message: 'Repository unpublished',
+    });
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      resource_type: 'REPOSITORIES',
+      resource_id: 'repo-1',
+      action: 'UPDATE',
+      data: { tool: 'repo_unpublish', is_published: false },
+    });
+  });
+
+  it('a repo already unpublished: the same answer, no row', async () => {
+    mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: false });
+
+    const payload = parse(await repoUnpublishTool.handler(ARGS, CTX));
+
+    expect(payload).toEqual({
+      success: true,
+      is_published: false,
+      message: 'Repository unpublished',
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("refuses another classroom's repository as not found, and writes nothing", async () => {
+    mocks.repositoryFindById.mockResolvedValue({ id: 'repo-1', classroom_id: 'class-other' });
+
+    await expect(repoUnpublishTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'not_found',
+    });
+    expect(mocks.setPublished).not.toHaveBeenCalled();
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 });

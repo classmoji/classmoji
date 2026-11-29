@@ -652,16 +652,6 @@ export const deleteIfUnprovisioned = async (
 };
 
 /**
- * Publish or unpublish a Repository.
- *
- * `classroomId` is REQUIRED and scopes the write — see `deleteById` above.
- *
- * @param {string} id - UUID of the Repository
- * @param {boolean} isPublished - Whether to publish
- * @param {string} classroomId - UUID of the authorized Classroom
- * @returns {Promise<Object>}
- */
-/**
  * Whether the classroom has a published repository that no published
  * assignment submits through: one handed out as it is. Its copies appear on no
  * Assignments row, so the student Repositories page is the only place that
@@ -676,22 +666,44 @@ export const hasStandalonePublished = async (classroomId: string) =>
     },
   })) > 0;
 
+/**
+ * Options for `setPublished`'s transaction, the house values (GRADE_TX in
+ * helper/index.ts): read committed, which lock-then-read relies on; up to 5 s
+ * to get a pooled connection; up to 15 s for the transaction.
+ */
+const SET_PUBLISHED_TX = {
+  isolationLevel: 'ReadCommitted' as Prisma.TransactionIsolationLevel,
+  maxWait: 5_000,
+  timeout: 15_000,
+};
+
+/**
+ * Publish or unpublish a repository of the classroom, and notify its students
+ * when the flag flipped. Answers the repository row with `changed`: whether
+ * this write flipped the flag, from the value it replaced, read under the
+ * row's lock in the write's own transaction. A repository not in this
+ * classroom throws.
+ *
+ * `classroomId` is REQUIRED and scopes the write — see `deleteById` above.
+ */
 export const setPublished = async (id: string, isPublished: boolean, classroomId: string) => {
-  // Before the read as well as the write: an unusable id would make the lookup
-  // below return an arbitrary repository in the classroom, and the notification
-  // would then be decided by one row while another was flipped.
+  // Before the writes: an unusable id must never reach a filter that could
+  // match an arbitrary repository in the classroom.
   assertScopedIds(id, classroomId);
 
-  const previous = await getPrisma().repository.findFirst({
-    where: { id, classroom_id: classroomId },
-    select: { is_published: true },
-  });
-
-  const { count } = await getPrisma().repository.updateMany({
-    where: { id, classroom_id: classroomId },
-    data: { is_published: isPublished },
-  });
-  if (count !== 1) throw new Error('Repository not found in classroom');
+  // FOR NO KEY UPDATE, the lock the UPDATE takes: it waits for another write
+  // of the row, not for an open insert of a row that references it.
+  const changed = await getPrisma().$transaction(async tx => {
+    const [before] = await tx.$queryRaw<{ is_published: boolean }[]>`
+      SELECT is_published FROM repositories
+      WHERE id = ${id} AND classroom_id = ${classroomId} FOR NO KEY UPDATE`;
+    const { count } = await tx.repository.updateMany({
+      where: { id, classroom_id: classroomId },
+      data: { is_published: isPublished },
+    });
+    if (count !== 1 || !before) throw new Error('Repository not found in classroom');
+    return before.is_published !== isPublished;
+  }, SET_PUBLISHED_TX);
 
   // `updateMany` returns a count, not the row, and the notification below needs
   // the record. The scoped write above has already proven it exists.
@@ -699,7 +711,7 @@ export const setPublished = async (id: string, isPublished: boolean, classroomId
     where: { id },
   });
 
-  if (previous && previous.is_published !== isPublished) {
+  if (changed) {
     await notificationService.runSafely('repository publish notification', async () => {
       const studentIds = await notificationService.getStudentsInClassroom(mod.classroom_id);
       // "Project" on Gitlab, "Repository" on Github (also the email subject).
@@ -733,7 +745,7 @@ export const setPublished = async (id: string, isPublished: boolean, classroomId
     });
   }
 
-  return mod;
+  return { ...mod, changed };
 };
 
 /**

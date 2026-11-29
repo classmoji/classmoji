@@ -3,8 +3,10 @@
  * publish, unpublish, sync and delete on a repository, and publishing one
  * assignment from the module card. Rows are bound to the classroom the caller
  * was authorized for, never the body, and a refused publish writes none. A
- * sync is never deduplicated, and one that fails after queuing part of its
- * work still writes a `partial` row with what was queued.
+ * publish, unpublish or sync that changed nothing and queued nothing writes
+ * none (MCP repo_publish / repo_unpublish / repo_sync's rule); one that fails
+ * after queuing part of its work still writes a `partial` row with what was
+ * queued.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -89,6 +91,7 @@ beforeEach(() => {
     membership: { role: 'OWNER' },
   });
   mocks.repositoryFindByIdInClassroom.mockResolvedValue({ id: 'repo-1', title: 'lab-1' });
+  mocks.repositorySetPublished.mockResolvedValue({ changed: true });
 });
 
 describe('repositories page audit rows', () => {
@@ -111,6 +114,27 @@ describe('repositories page audit rows', () => {
     });
   });
 
+  it('publish that flipped the flag but queued nothing: one row', async () => {
+    mocks.publishAssignment.mockImplementation(async (...a: unknown[]) => {
+      (a[4] as { changed: boolean }).changed = true;
+      return { success: 'Repository published! Students can now form teams.' };
+    });
+
+    await run('publish', { assignment_id: 'repo-1' });
+
+    expect(mocks.addClassroomAuditLog).toHaveBeenCalledTimes(1);
+    expect(row().metadata).toEqual({ tool: 'web:repos.publish', is_published: true });
+  });
+
+  it('publish of a repository already published, queuing nothing: the same answer, no row', async () => {
+    mocks.publishAssignment.mockResolvedValue({ success: 'Repository re-published.' });
+
+    const result = await run('publish', { assignment_id: 'repo-1' });
+
+    expect(result).toEqual({ success: 'Repository re-published.' });
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
   it('publish refused (missing template): no row', async () => {
     mocks.publishAssignment.mockResolvedValue({ error: 'Template not found' });
 
@@ -128,6 +152,26 @@ describe('repositories page audit rows', () => {
       resourceId: 'repo-1',
       metadata: { tool: 'web:repos.unpublish', is_published: false },
     });
+  });
+
+  it('unpublish of a repository already unpublished: the same answer, no row', async () => {
+    mocks.repositorySetPublished.mockResolvedValue({ changed: false });
+
+    const result = await run('unpublish', { assignment_id: 'repo-1' });
+
+    expect(result).toEqual({ success: 'Repository unpublished' });
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('sync that found everything in sync: the same answer, no row', async () => {
+    mocks.syncAssignment.mockResolvedValue({
+      triggerSession: { accessToken: 't', id: 's', numReposToCreate: 0, numIssuesToCreate: 0 },
+    });
+
+    const result = await run('sync', { assignment_id: 'repo-1' });
+
+    expect(result).toEqual({ info: 'No missing repo or issue' });
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 
   it('sync: one row with what it queued, counted per repo and per assignment', async () => {

@@ -44,8 +44,9 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       : undefined;
   if (typeof assignmentId !== 'string' || !assignmentId) return { error: 'Invalid request.' };
 
-  // One audit row per repository action (CLAUDE.md rule 2), named like the
-  // MCP repo tools' rows so both surfaces read together.
+  // One audit row per repository action that changed something or queued work
+  // (CLAUDE.md rule 2), named like the MCP repo tools' rows, and written on the
+  // same rule, so both surfaces read together.
   const auditRepository = (
     action: 'UPDATE' | 'DELETE',
     tool: string,
@@ -80,13 +81,24 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     },
 
     async publish() {
-      const result = await publishAssignment(classSlug, classroom.id, assignmentId, userId);
+      const outcome = { changed: false };
+      const result = await publishAssignment(
+        classSlug,
+        classroom.id,
+        assignmentId,
+        userId,
+        outcome
+      );
       if (!('error' in result)) {
         const session = 'triggerSession' in result ? result.triggerSession : null;
-        await auditRepository('UPDATE', 'web:repos.publish', {
-          is_published: true,
-          ...(session ? { repos_to_create: session.numReposToCreate / 2 } : {}),
-        });
+        // A row only when this publish changed something or queued
+        // provisioning (MCP repo_publish's rule); a repeat answers the same.
+        if (outcome.changed || session) {
+          await auditRepository('UPDATE', 'web:repos.publish', {
+            is_published: true,
+            ...(session ? { repos_to_create: session.numReposToCreate / 2 } : {}),
+          });
+        }
       }
       return result;
     },
@@ -130,8 +142,13 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     },
 
     async unpublish() {
-      await ClassmojiService.repository.setPublished(assignmentId, false, classroom.id);
-      await auditRepository('UPDATE', 'web:repos.unpublish', { is_published: false });
+      const { changed } = await ClassmojiService.repository.setPublished(
+        assignmentId,
+        false,
+        classroom.id
+      );
+      // Already unpublished: nothing changed, so no row (the answer is the same).
+      if (changed) await auditRepository('UPDATE', 'web:repos.unpublish', { is_published: false });
       return { success: `${terms.Repo} unpublished` };
     },
 
@@ -157,10 +174,13 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         triggerSession: { numReposToCreate, numIssuesToCreate },
       } = res;
       // The session counts two runs per repo and per issue (Github + database).
-      await auditRepository('UPDATE', 'web:repos.sync', {
-        repos_to_create: numReposToCreate / 2,
-        assignments_to_add: numIssuesToCreate / 2,
-      });
+      // Already in sync: nothing was queued, so no row (MCP repo_sync's rule).
+      if (numReposToCreate + numIssuesToCreate > 0) {
+        await auditRepository('UPDATE', 'web:repos.sync', {
+          repos_to_create: numReposToCreate / 2,
+          assignments_to_add: numIssuesToCreate / 2,
+        });
+      }
 
       if (numReposToCreate + numIssuesToCreate == 0)
         return {

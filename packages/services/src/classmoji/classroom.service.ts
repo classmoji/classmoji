@@ -10,7 +10,6 @@ import * as entitlementService from './entitlement.service.ts';
 import {
   NO_SERVICE_AUDIT,
   recordForActor,
-  recordPlatformAudit,
   type AuditActor,
   type AuditResourceType,
   type ServiceAudit,
@@ -276,6 +275,21 @@ export const update = async (id: string, updates: Prisma.ClassroomUpdateInput) =
   });
 };
 
+/**
+ * Options for a transaction that deletes whole classrooms (`deleteById`, each
+ * chunk of the sandbox sweep). The delete cascades through every row of the
+ * classroom, and a large one takes far longer than Prisma's 5 s default: each
+ * deleted submission, for one, scans the grades that reference it, so a class
+ * with thousands of submissions needs tens of seconds or more. Up to 10 s to
+ * get a pooled connection, and up to 10 minutes for the transaction, so a
+ * large classroom can still be deleted. Without a limit this long, every retry
+ * would fail the same way, after its media is already gone.
+ */
+export const CLASSROOM_DELETE_TX = {
+  maxWait: 10_000,
+  timeout: 10 * 60_000,
+};
+
 /** Who is deleting a classroom (`deleteById`), and why when it is not their choice. */
 export interface ClassroomDeleteActor {
   actorId: string;
@@ -294,13 +308,19 @@ export interface ClassroomDeleteActor {
  * an R2 outage cannot block deleting a classroom with nothing in the bucket.
  *
  * The delete cascades through the classroom's rows, its `audit_logs` among
- * them. What is left of it is one `platform_audit_logs` row, `classroom.delete`,
- * written after the delete: who deleted it (`by.actorId`), its slug, name, git
- * organization and provider, and how many audit rows, memberships and
- * assignments it had (counted just before the delete). `by.reason` marks a
- * delete that is not a person's choice (`create_rollback`: a create that did
- * not finish). The classroom is gone either way, so a failure writing that row
- * is logged (`audit_miss`) and never makes the delete fail.
+ * them. What is left of it is one `platform_audit_logs` row, `classroom.delete`:
+ * who deleted it (`by.actorId`), its slug, name, git organization and
+ * provider, and how many audit rows, memberships and assignments it had
+ * (counted just before the delete). `by.reason` marks a delete that is not a
+ * person's choice (`create_rollback`: a create that did not finish).
+ *
+ * All or nothing: the delete and that row are saved in one transaction, like
+ * the admin app's content-delivery switches. A row that cannot be written
+ * fails the delete, which throws, and the classroom stays (its media, purged
+ * first, is not put back; the purge is idempotent, so the delete can simply be
+ * retried). An unknown id throws as `classroom.delete` does, and writes no row.
+ * The transaction may run as long as a large classroom's delete takes
+ * (`CLASSROOM_DELETE_TX`).
  *
  * @param {string} id - UUID of the Classroom
  * @param by - who is deleting it, and why when it is not their choice
@@ -321,28 +341,35 @@ export const deleteById = async (id: string, by: ClassroomDeleteActor) => {
     }),
     prisma.assignment.count({ where: { module: { classroom_id: id } } }),
   ]);
-  const deleted = await prisma.classroom.delete({
-    where: { id },
-  });
-  await recordPlatformAudit({
-    actor_id: by.actorId,
-    action: 'classroom.delete',
-    target_type: 'classroom',
-    target_id: id,
-    classroom_id: id,
-    data: {
-      slug: facts?.slug ?? deleted.slug,
-      name: facts?.name ?? deleted.name,
-      git_organization: facts?.git_organization?.login ?? null,
-      provider: facts?.git_organization?.provider ?? null,
-      counts: {
-        audit_rows: facts?._count.audit_logs ?? 0,
-        members: facts?._count.memberships ?? 0,
-        assignments,
-      },
-      ...(by.reason ? { reason: by.reason } : {}),
-    },
-  });
+  // Nothing to record: the delete answers (throws) as it always has.
+  if (!facts) return prisma.classroom.delete({ where: { id } });
+  const [deleted] = await prisma.$transaction(
+    [
+      prisma.classroom.delete({ where: { id } }),
+      prisma.platformAuditLog.create({
+        data: {
+          actor_id: by.actorId,
+          action: 'classroom.delete',
+          target_type: 'classroom',
+          target_id: id,
+          classroom_id: id,
+          data: {
+            slug: facts.slug,
+            name: facts.name,
+            git_organization: facts.git_organization?.login ?? null,
+            provider: facts.git_organization?.provider ?? null,
+            counts: {
+              audit_rows: facts._count.audit_logs,
+              members: facts._count.memberships,
+              assignments,
+            },
+            ...(by.reason ? { reason: by.reason } : {}),
+          },
+        },
+      }),
+    ],
+    CLASSROOM_DELETE_TX
+  );
   return deleted;
 };
 
