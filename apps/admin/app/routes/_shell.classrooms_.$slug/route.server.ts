@@ -3,7 +3,7 @@ import { GIT_IDENTITY } from '@classmoji/database';
 import { gitUsername } from '@classmoji/utils';
 import { prisma, requirePlatformAdmin } from '~/utils/db.server';
 import { auditView, platformAudit } from '~/utils/audit.server';
-import { auditTool, classroomActivityText } from '~/utils/auditRows';
+import { auditSystemSource, auditTool, classroomActivityText } from '~/utils/auditRows';
 import { healthOf, loadPlans, loadSignals } from '~/utils/classroomHealth.server';
 import { describeAdminAction } from '~/utils/metrics.server';
 import { safeReturn } from '~/utils/url';
@@ -288,27 +288,60 @@ export async function loadClassroom({ request, params }: LoaderFunctionArgs) {
       },
     }),
   ]);
-  const activity = [
-    ...audit.map(r => ({
-      at: r.timestamp.toISOString(),
-      admin: false,
-      actor: r.user,
-      text: classroomActivityText(r),
-      tool: auditTool(r.data),
-      // A repeated read (or a member's refusal) counted on one row, within
-      // seconds; a non-member's refusals counted on one row per UTC day.
-      count: r.count,
-    })),
+  const activity = classroomActivity(audit, adminRows);
+  return { ...base, activity };
+}
+
+/** A classroom audit row as the activity tab selects it. */
+interface ActivityAuditRow {
+  action: string;
+  resource_type: string;
+  timestamp: Date;
+  data: unknown;
+  count: number;
+  user: { id: string; name: string | null } | null;
+}
+
+/** A platform audit row about the classroom, as the activity tab selects it. */
+interface ActivityAdminRow {
+  action: string;
+  data: unknown;
+  created_at: Date;
+  actor: { id: string; name: string | null } | null;
+}
+
+/**
+ * The activity tab's lines, newest first: the classroom's audit rows and the
+ * platform rows about it. A row a scheduled job or a webhook wrote has no
+ * user: it carries `system` (its source), never a person, and its source is
+ * not repeated as the tool.
+ */
+export function classroomActivity(audit: ActivityAuditRow[], adminRows: ActivityAdminRow[]) {
+  return [
+    ...audit.map(r => {
+      const system = auditSystemSource(r.data);
+      return {
+        at: r.timestamp.toISOString(),
+        admin: false,
+        actor: system ? null : r.user,
+        system,
+        text: classroomActivityText(r),
+        tool: system ? null : auditTool(r.data),
+        // A repeated read (or a member's refusal) counted on one row, within
+        // seconds; a non-member's refusals counted on one row per UTC day.
+        count: r.count,
+      };
+    }),
     ...adminRows.map(r => ({
       at: r.created_at.toISOString(),
       admin: true,
       actor: r.actor,
+      system: null,
       text: describeAdminAction(r.action, r.data),
       tool: null,
       count: 1,
     })),
   ].sort((a, b) => b.at.localeCompare(a.at));
-  return { ...base, activity };
 }
 
 /**
