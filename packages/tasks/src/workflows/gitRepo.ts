@@ -201,8 +201,12 @@ const withoutQueuedToken = ({
   ...payload
 }: StandardCreateRepositoryTaskPayload): StandardCreateRepositoryTaskPayload => payload;
 
+/** The task ids, and the sources of the system rows their changes get. */
+const CREATE_REPOS_SOURCE = 'create_git_repos';
+const CREATE_REPO_SOURCE = 'gh-create_git_repo';
+
 export const createRepositoriesTask = task({
-  id: 'create_git_repos',
+  id: CREATE_REPOS_SOURCE,
   queue: {
     concurrencyLimit: 1,
   },
@@ -254,7 +258,9 @@ export const createRepositoriesTask = task({
     // runs all failing on "GitHub provider requires github_installation_id".
     let gitOrganization: typeof loadedClassroom.git_organization;
     try {
-      gitOrganization = await ensureGitInstallation(loadedClassroom.git_organization);
+      gitOrganization = await ensureGitInstallation(loadedClassroom.git_organization, {
+        source: CREATE_REPOS_SOURCE,
+      });
     } catch (error: unknown) {
       if (error instanceof GitAppNotInstalledError) {
         logger.error('Github App installation missing; no repositories created', {
@@ -397,7 +403,7 @@ export const createRepositoriesTask = task({
 });
 
 export const createRepositoryTask = task({
-  id: 'gh-create_git_repo',
+  id: CREATE_REPO_SOURCE,
   // Per classroom (the batch passes `concurrencyKey: org`). Was 6: 90 days of
   // production (Nov 2026) showed ~19s per repo, no Github rate limiting, and
   // big classes waiting in the queue (170 repos took 9 minutes). 8 keeps an
@@ -579,12 +585,15 @@ export const createRepositoryTask = task({
         const failures: unknown[] = [];
         for (const assignment of filteredAssignments) {
           try {
-            await addAssignmentToRepo({
-              assignment,
-              studentRepo,
-              repoName: normalizedPayload.repoName,
-              organization: normalizedPayload.classroom.git_organization,
-            });
+            await addAssignmentToRepo(
+              {
+                assignment,
+                studentRepo,
+                repoName: normalizedPayload.repoName,
+                organization: normalizedPayload.classroom.git_organization,
+              },
+              { source: CREATE_REPO_SOURCE }
+            );
           } catch (error: unknown) {
             failures.push(error);
           }
@@ -789,7 +798,8 @@ export const deleteRepoTask = task({
     concurrencyLimit: 6,
   },
   run: async (payload: DeleteRepositoryTaskPayload) => {
-    return HelperService.deleteRepository(payload);
+    // No caller triggers this run today; a delete it makes records nothing.
+    return HelperService.deleteRepository({ ...payload, actor: null });
   },
 });
 

@@ -20,6 +20,7 @@
 import { createHash } from 'node:crypto';
 import { resolveCollabUrls } from '@classmoji/collab/env';
 import { GENERATED_DOC_SCRIPT_HASHES } from '@classmoji/services/slides';
+import { sentryTunnelOrigin } from '@classmoji/utils/sentry';
 
 type Env = Record<string, string | undefined>;
 
@@ -91,6 +92,10 @@ export function appContentSecurityPolicy({ nonce, url, env = process.env }: AppC
   const content = contentDeliveryOrigin(env);
   const slides = originOf(env.SLIDES_URL) ?? url.origin;
   const collabWs = originOf(resolveCollabUrls(env)?.wsUrl);
+  // The browser's Sentry relay (SENTRY_TUNNEL_URL), named where the ingest is
+  // allowed today (`https:` covers both; named so a narrower list keeps it).
+  // Null, and nothing added, without a tunnel.
+  const sentryTunnel = sentryTunnelOrigin(env);
 
   const entries: Array<[string, Array<string | null | false>]> = [
     ['default-src', ["'self'"]],
@@ -102,7 +107,15 @@ export function appContentSecurityPolicy({ nonce, url, env = process.env }: AppC
     ['worker-src', ["'self'", 'blob:']],
     [
       'connect-src',
-      ["'self'", socketOrigin(slides), collabWs, 'https:', dev && DEV_HTTP, dev && DEV_WS],
+      [
+        "'self'",
+        socketOrigin(slides),
+        collabWs,
+        sentryTunnel,
+        'https:',
+        dev && DEV_HTTP,
+        dev && DEV_WS,
+      ],
     ],
     ['img-src', ["'self'", 'data:', 'blob:', 'https:', dev && DEV_HTTP]],
     ['media-src', ["'self'", 'blob:', 'https:', dev && DEV_HTTP]],

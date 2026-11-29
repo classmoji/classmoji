@@ -102,9 +102,11 @@ import {
 import type { Prisma } from '@classmoji/database/client';
 import { z } from 'zod';
 import { isoDateTime, uuidString } from '@classmoji/utils/zod-formats';
+import { reportError } from '@classmoji/utils/error-report';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
 import {
+  assertRowInClassroom,
   holdsRole,
   loadAssignmentInClassroom,
   loadCourseworkAssignmentInClassroom,
@@ -142,6 +144,10 @@ async function releaseIntoRepos(
     return { opened_in_repos: 0, release_note: releaseNote(reason, isPublished, releaseAt) };
   } catch (error) {
     console.error('[mcp] opening an assignment in student repos failed:', error);
+    reportError(error, {
+      surface: 'mcp.trigger.open_assignment_in_repos',
+      tags: { assignment_id: assignmentId },
+    });
     return {
       opened_in_repos: 0,
       failed: true,
@@ -403,9 +409,7 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     let movedFromModuleId: string | null = null;
     if (args.module_id !== undefined && args.module_id !== assignment.module_id) {
       const target = await ClassmojiService.module.findById(args.module_id);
-      if (!target || target.classroom_id !== classroom.classroomId) {
-        throw scopedNotFound('Module');
-      }
+      assertRowInClassroom(target, target?.classroom_id, ctx, 'Module');
       let result;
       try {
         result = await ClassmojiService.assignment.moveToModuleEnd(
@@ -489,8 +493,7 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
         resource_type: 'ASSIGNMENT',
         resource_id: assignment.id,
         action: 'UPDATE',
-        // `value` is what keeps two different edits inside audit's 5s dedup window
-        // from collapsing into one row; an identical re-send still dedups.
+        // `value`: a digest of what was written, to tell edits apart in the log.
         data: {
           tool: 'assignment_update',
           fields,
@@ -608,9 +611,7 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
     // repository it submits through. Never trust request input for scope.
     const classroom = requireClassroomCtx(ctx);
     const module = await ClassmojiService.module.findById(args.module_id);
-    if (!module || module.classroom_id !== classroom.classroomId) {
-      throw scopedNotFound('Module');
-    }
+    assertRowInClassroom(module, module?.classroom_id, ctx, 'Module');
     const repository = await loadRepositoryInClassroom(args.repository_id, ctx);
 
     // The tool creates REPO assignments only (quiz/form assignments are a

@@ -17,8 +17,13 @@
  *      only when the classroom is ACTIVE; `readerState` tools skip it and keep
  *      only the entry gate of step 3)
  *
- * and AFTER it, for classroom-bound surfaces, adds a `<field>_local` rendering
- * in the classroom's time zone next to every timestamp (see localTimes.ts).
+ * and AFTER it records a staff read (`auditRead`), adds `audit_incomplete: true`
+ * to a write whose change is saved but whose audit row could not be written
+ * (`writeAudit`), and, for classroom-bound surfaces, adds a `<field>_local`
+ * rendering in the classroom's time zone next to every timestamp (see
+ * localTimes.ts). A call refused in a classroom (not a member, the role, the
+ * classroom's state, the plan, …) writes its ACCESS_DENIED row on the way out
+ * (refusalAudit.ts), without changing the answer.
  *
  * Handlers are wrapped so ANY thrown error becomes a structured `isError`
  * tool result (S5) — never a hung request or a crashed process.
@@ -29,7 +34,9 @@
  *   3. In the handler, do S1 target-ownership checks by comparing ids
  *      against `ctx.classroom.classroomId`, route mutations through
  *      packages/services orchestrators, and write an audit-log entry for
- *      every mutation (ClassmojiService.audit.create).
+ *      every mutation with `writeAudit` (mcp/audit.ts), awaited, after the
+ *      change. A row that cannot be written does not fail the call: the
+ *      registry adds `audit_incomplete: true` to its result (step 6).
  *      Exception: the platform-wide feedback board (tools/feedback.ts) writes
  *      no audit rows, by decision, matching the webapp.
  * Resources follow the same shape via `ResourceDefinition` (scope is always
@@ -45,6 +52,7 @@ import {
 } from '@modelcontextprotocol/server';
 import { ClassmojiService } from '@classmoji/services';
 import { ASK_MOJI_CLIENT_ID } from '@classmoji/auth/mcp-token';
+import { reportError } from '@classmoji/utils/error-report';
 import type { Role } from '@classmoji/database/client';
 import type { z } from 'zod';
 import type { Viewer } from '../auth/resolveViewer.ts';
@@ -54,7 +62,8 @@ import { ToolError, type ToolErrorKind } from './errors.ts';
 import { DEFAULT_RATE_LIMIT, tryConsume, type RateLimitConfig } from './rateLimit.ts';
 import { localizePayload, localizeToolResult, renderZone } from './localTimes.ts';
 import { jsonText } from './jsonText.ts';
-import { auditRead, type ReadAudit } from './audit.ts';
+import { auditRead, withAuditIncomplete, type ReadAudit } from './audit.ts';
+import { recordRefusal } from './refusalAudit.ts';
 import { toolInputSchema, type ToolInputSchema } from './toolInputSchema.ts';
 import { MAX_TOOL_INPUT_ELEMENTS, type HandlerTracker } from './inputLimits.ts';
 
@@ -68,6 +77,12 @@ export interface ToolContext {
   viewer: Viewer;
   /** Present iff the tool declared a non-null `roles` (classroom-bound). */
   classroom?: ClassroomContext;
+  /**
+   * Set by `writeAudit` when a row of this call could not be written (the
+   * change it describes is saved). The registry then adds
+   * `audit_incomplete: true` to a write's successful result.
+   */
+  auditIncomplete?: boolean;
 }
 
 export interface ToolResult {
@@ -295,6 +310,33 @@ function callerErrorOf(error: unknown): { kind: ToolErrorKind; code: string } | 
   return null;
 }
 
+/**
+ * Hand a tool's or resource's failure to the error reporter (Sentry when the
+ * server started it; nothing otherwise). Reported: an unknown error, and a
+ * ToolError of kind `internal` (its `cause` when it has one, so the report
+ * points at the real failure; without one it is a refusal the code chose, sent
+ * as a warning). Every other ToolError kind is an answer to the caller, not a
+ * fault, and is never reported. Tags carry the surface's name, the kind and
+ * the code only: never arguments, results, or the message of a caller error.
+ */
+export function reportSurfaceFailure(
+  failure: unknown,
+  surface: { kind: 'tool' | 'resource'; name: string }
+): void {
+  const tags = { [surface.kind]: surface.name };
+  const reportSurface = `mcp.${surface.kind}`;
+  if (failure instanceof ToolError) {
+    if (failure.kind !== 'internal') return;
+    reportError(failure.cause ?? failure, {
+      surface: reportSurface,
+      level: failure.cause === undefined ? 'warning' : 'error',
+      tags: { ...tags, error_kind: 'internal', ...(failure.code ? { code: failure.code } : {}) },
+    });
+    return;
+  }
+  reportError(failure, { surface: reportSurface, tags: { ...tags, error_kind: 'unknown' } });
+}
+
 /** Serialize a caught error into a structured isError tool result (S5). */
 function toErrorResult(error: unknown, toolName: string): ToolResult {
   // A service refusal carrying a known code is reported as the ToolError it
@@ -303,6 +345,8 @@ function toErrorResult(error: unknown, toolName: string): ToolResult {
   const failure = caller
     ? new ToolError(caller.kind, (error as Error).message, caller.code)
     : error;
+
+  reportSurfaceFailure(failure, { kind: 'tool', name: toolName });
 
   if (failure instanceof ToolError) {
     return {
@@ -393,6 +437,9 @@ function wrapHandler(def: ToolDefinition<never>, viewer: Viewer, tracker?: Handl
 
 function runHandler(def: ToolDefinition<never>, viewer: Viewer) {
   return async (args: Record<string, unknown>): Promise<ToolResult> => {
+    // Outside the try, so a refusal after the classroom is resolved is
+    // recorded in it (step 8).
+    const ctx: ToolContext = { viewer };
     try {
       // 1. Scope and client (defense in depth — registration already filters
       //    both).
@@ -407,8 +454,6 @@ function runHandler(def: ToolDefinition<never>, viewer: Viewer) {
       if (!tryConsume(`${viewer.userId}:${def.name}`, def.rateLimit ?? DEFAULT_RATE_LIMIT)) {
         throw new ToolError('rate_limited', `Rate limit exceeded for '${def.name}' — retry later`);
       }
-
-      const ctx: ToolContext = { viewer };
 
       // 3. Classroom + role resolution for classroom-bound tools.
       if (def.roles) {
@@ -427,17 +472,26 @@ function runHandler(def: ToolDefinition<never>, viewer: Viewer) {
         }
       }
 
-      const result = await (def.handler as ToolDefinition['handler'])(args, ctx);
+      let result = await (def.handler as ToolDefinition['handler'])(args, ctx);
       // 5. Record a staff read of student data (successful calls only).
       if (def.auditRead && !result.isError) {
         await auditRead(def.name, def.auditRead, args ?? {}, ctx);
       }
-      // 6. Class-zone renderings next to every timestamp (mcp/localTimes.ts).
+      // 6. A write whose change is saved but whose audit row is not: the
+      //    normal answer, flagged, so the client neither reports a failure
+      //    nor retries a change that already took effect. Never on a read.
+      if (def.scope === 'write' && ctx.auditIncomplete && !result.isError) {
+        result = withAuditIncomplete(result);
+      }
+      // 7. Class-zone renderings next to every timestamp (mcp/localTimes.ts).
       //    Classroom-bound tools only: without a classroom there is no zone.
       return ctx.classroom
         ? localizeToolResult(result, renderZone(ctx.classroom.effectiveTimezone))
         : result;
     } catch (error) {
+      // 8. A refused call in a classroom is recorded (mcp/refusalAudit.ts);
+      //    the answer below is the same whatever that write does.
+      await recordRefusal(error, { surface: def.name, viewer, classroom: ctx.classroom });
       return toErrorResult(error, def.name);
     }
   };
@@ -460,6 +514,7 @@ const RESOURCE_ERROR_CODES: Record<ToolErrorKind, number> = {
 /** Serialize a caught error into a ProtocolError (resources have no isError result). */
 function toResourceError(error: unknown, resourceName: string): ProtocolError {
   if (error instanceof ProtocolError) return error;
+  reportSurfaceFailure(error, { kind: 'resource', name: resourceName });
   if (error instanceof ToolError) {
     return new ProtocolError(RESOURCE_ERROR_CODES[error.kind], error.message, {
       kind: error.kind,
@@ -483,6 +538,7 @@ function normalizeVars(variables: Record<string, string | string[]>): Record<str
 
 function wrapResourceRead(def: ResourceDefinition, viewer: Viewer) {
   return async (uri: URL, variables: Record<string, string | string[]>) => {
+    const ctx: ToolContext = { viewer };
     try {
       // 1. Scope and client (defense in depth — registration already filters
       //    both).
@@ -505,7 +561,6 @@ function wrapResourceRead(def: ResourceDefinition, viewer: Viewer) {
       }
 
       const vars = normalizeVars(variables);
-      const ctx: ToolContext = { viewer };
 
       // 3. Classroom + role resolution for classroom-bound resources.
       if (def.roles) {
@@ -535,6 +590,8 @@ function wrapResourceRead(def: ResourceDefinition, viewer: Viewer) {
         ],
       };
     } catch (error) {
+      // A refused read in a classroom is recorded, as a tool's is.
+      await recordRefusal(error, { surface: def.name, viewer, classroom: ctx.classroom });
       throw toResourceError(error, def.name);
     }
   };

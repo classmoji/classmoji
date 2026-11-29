@@ -13,6 +13,7 @@ import {
   scopeGitlabId,
 } from '@classmoji/utils';
 import { ActionTypes } from '~/constants';
+import { addClassroomAuditLog } from '~/utils/helpers';
 import { slugify } from './utils';
 import { pickContentNamespace } from './contentNamespace.server';
 import { prepareClassroomImport, runClassroomImport } from './importFlow.server';
@@ -37,6 +38,15 @@ export async function createGitLabClassroom(
     timezone?: unknown;
     importConfig?: unknown;
     archiveClassroomId?: unknown;
+  },
+  {
+    impersonatedBy = null,
+    request,
+  }: {
+    /** The platform admin viewing as the user ("View as"), for the audit rows. */
+    impersonatedBy?: string | null;
+    /** The action's request, for the classroom's CREATE row. */
+    request: Request;
   }
 ) {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
@@ -178,9 +188,15 @@ export async function createGitLabClassroom(
       data: { git_namespace: subgroup.full_path, git_namespace_created: true },
     });
   } catch (error: unknown) {
-    await getPrisma()
-      .classroom.delete({ where: { id: classroom.id } })
-      .catch(() => {});
+    // Recorded like any classroom delete, marked as a create that did not finish.
+    await ClassmojiService.classroom
+      .deleteById(classroom.id, { actorId: userId, reason: 'create_rollback' })
+      .catch((rollbackError: unknown) => {
+        console.error(
+          '[create-classroom] Could not remove the unfinished classroom',
+          rollbackError
+        );
+      });
     if ((error as { status?: number }).status === 422) {
       return {
         error: `A subgroup named '${classroom.slug}' already exists in ${group.full_path} on Gitlab. Pick a different classroom name, or rename or remove that subgroup.`,
@@ -192,6 +208,27 @@ export async function createGitLabClassroom(
       }`,
     };
   }
+
+  // The classroom exists, in its own subgroup, with its creator as OWNER: its
+  // first row. (A create undone above was recorded as a delete, not this.)
+  await addClassroomAuditLog({
+    request,
+    classroomId: classroom.id,
+    userId,
+    role: 'OWNER',
+    action: 'CREATE',
+    resourceType: 'CLASSROOM',
+    resourceId: classroom.id,
+    metadata: {
+      tool: 'web:classroom.create',
+      provider: 'GITLAB',
+      git_organization_id: gitOrg.id,
+      status: gate.status,
+      ...(prepared.state.importRequested && prepared.state.sourceClassroomId
+        ? { import_source_classroom_id: prepared.state.sourceClassroomId }
+        : {}),
+    },
+  });
 
   // `<group>/templates`: where template projects live, shared by every class
   // in the group and kept apart from student work (GitLab's free plan has no
@@ -240,6 +277,7 @@ export async function createGitLabClassroom(
         newClassroomId: classroom.id,
         archiveClassroomId: gate.archiveClassroomId,
         userId,
+        impersonatedBy,
       })
     : null;
 

@@ -17,6 +17,7 @@ import {
   releaseUploadSlot,
 } from '@classmoji/utils/upload-concurrency';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * API route for batch page imports - always returns JSON
@@ -49,6 +50,11 @@ async function batchAction({ request }: Route.ActionArgs, slot: { held: boolean 
     resourceType: 'PAGES',
     attemptedAction: 'create_page',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:api.pages.batch'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   // One slot per request in flight: the body cap bounds one page of a batch,
@@ -91,12 +97,29 @@ async function batchAction({ request }: Route.ActionArgs, slot: { held: boolean 
 
   // Initialize batch import - creates repo if needed
   if (intent === 'batch-init') {
+    let repoName: string;
+    let created: boolean;
     try {
-      const { repoName } = await ClassmojiService.page.ensureContentRepo(classroom.id);
-      return Response.json({ initialized: true, repoName });
+      ({ repoName, created } = await ClassmojiService.page.ensureContentRepo(classroom.id));
     } catch (error: unknown) {
       return Response.json({ error: error instanceof Error ? error.message : String(error) });
     }
+    // A row only when this call made the content repository; one already
+    // there is the usual case and changes nothing. A repository row, on the
+    // classroom: the content repository has no Repository row of its own.
+    if (created) {
+      await addClassroomAuditLog({
+        request,
+        classroomId: classroom.id,
+        userId,
+        role: membership!.role,
+        action: 'CREATE',
+        resourceType: 'REPOSITORIES',
+        resourceId: classroom.id,
+        metadata: { tool: 'web:pages.batch_init', content_repo_created: true },
+      });
+    }
+    return Response.json({ initialized: true, repoName });
   }
 
   // Import a single page
@@ -170,6 +193,7 @@ async function batchAction({ request }: Route.ActionArgs, slot: { held: boolean 
       // the single blank/import case. Same 'PAGES'/'CREATE' shape as that
       // action and as the MCP page_create tool.
       await addClassroomAuditLog({
+        request,
         classroomId: classroom.id,
         userId,
         role: membership!.role,

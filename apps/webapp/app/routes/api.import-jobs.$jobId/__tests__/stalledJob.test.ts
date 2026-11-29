@@ -28,7 +28,15 @@ vi.mock('@classmoji/database', () => ({
 vi.mock('@classmoji/tasks', () => ({
   default: { classroomImportTask: { trigger: (...a: unknown[]) => mocks.trigger(...a) } },
 }));
-vi.mock('~/utils/routeAuth.server', () => ({ assertClassroomAccess: vi.fn() }));
+vi.mock('~/utils/routeAuth.server', () => ({
+  assertClassroomAccess: vi.fn(async () => ({
+    userId: 'owner-1',
+    classroom: { id: 'class-1' },
+    membership: { role: 'OWNER' },
+  })),
+}));
+// The retry's row has its own tests (retryAudit.test.ts).
+vi.mock('~/utils/helpers', () => ({ addClassroomAuditLog: vi.fn(async () => {}) }));
 
 const { action, loader, isStalled, STALLED_AFTER_MS } = await import('../route');
 

@@ -99,7 +99,13 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     return data({ error: 'Too many attempts. Wait a few minutes and try again.' }, 429);
   }
 
-  const result = await ClassmojiService.joinLink.joinByCode({ userId, code });
+  const result = await ClassmojiService.joinLink.joinByCode({
+    userId,
+    code,
+    // A roster invite for another class matched on the way is recorded as
+    // their claim; this class's membership is the join row below.
+    inviteClaim: { tool: 'web:roster.invite_email' },
+  });
   if (result.status === 'inactive') {
     return data({ error: 'This invite link is no longer active. Ask your instructor.' }, 404);
   }
@@ -115,18 +121,22 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   let membershipId: string;
   if (result.status === 'joined') {
     membershipId = result.membershipId;
-    await ClassmojiService.audit.create(
-      {
-        user_id: userId,
-        classroom_id: classroom.id,
-        role: 'STUDENT',
-        action: 'CREATE',
-        resource_type: 'CLASSROOM_MEMBERSHIP',
-        resource_id: membershipId,
-        data: { tool: 'web:roster.join_link', matched_roster_invite: result.matchedRosterInvite },
+    // The join is saved: a failed write is reported (`audit_miss`), and the
+    // student goes on to the git step as they would have.
+    await ClassmojiService.audit.record({
+      user_id: userId,
+      classroom_id: classroom.id,
+      role: 'STUDENT',
+      action: 'CREATE',
+      resource_type: 'CLASSROOM_MEMBERSHIP',
+      // The person, by user id; their new membership beside it.
+      resource_id: userId,
+      data: {
+        tool: 'web:roster.join_link',
+        membership_id: membershipId,
+        matched_roster_invite: result.matchedRosterInvite,
       },
-      { dedupe: false }
-    );
+    });
   } else {
     // Already here. Only a pending student goes on to the git step again.
     const pending = await getPrisma().classroomMembership.findFirst({

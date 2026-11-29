@@ -158,7 +158,9 @@ export function applyRoleCeiling<M extends MembershipLike>(
     throw new ToolError(
       'forbidden',
       `Not available in the ${ceiling.toLowerCase()} view of this classroom`,
-      'INSUFFICIENT_ROLE'
+      'INSUFFICIENT_ROLE',
+      undefined,
+      { refusal: 'role_ceiling' }
     );
   }
   return kept;

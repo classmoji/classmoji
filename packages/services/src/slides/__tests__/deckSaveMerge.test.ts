@@ -185,6 +185,41 @@ describe('saveDeckWithMerge — clean 3-way', () => {
     expect(result).toMatchObject({ merged: true, concurrent: 0 });
     expect(batchCall().deck?.slides).toEqual([{ id: 'aaa', html: '<h1>Edited</h1>' }]);
   });
+
+  it('tells the caller of the commit, with the concurrent count, before a later step throws', async () => {
+    primeSave({
+      base: deckWith([
+        { id: 'aaa', html: '<p>one</p>' },
+        { id: 'bbb', html: '<p>two</p>' },
+      ]),
+      ours: deckWith([
+        { id: 'aaa', html: '<p>one</p>' },
+        { id: 'bbb', html: '<h2>Concurrent edit</h2>' },
+      ]),
+    });
+    const failure = new Error('database is down');
+    slideUpdateMock.mockRejectedValue(failure);
+    const onCommitted = vi.fn();
+
+    await expect(
+      saveDeckWithMerge({
+        slide,
+        theirs: deckWith([
+          { id: 'aaa', html: '<h1>My edit</h1>' },
+          { id: 'bbb', html: '<p>two</p>' },
+        ]),
+        baseSha: BASE_SHA,
+        onCommitted,
+      })
+    ).rejects.toBe(failure);
+
+    expect(onCommitted).toHaveBeenCalledTimes(1);
+    expect(onCommitted).toHaveBeenCalledWith({
+      sha: 'merged-deck-sha',
+      commit: 'merge-commit',
+      concurrent: 1,
+    });
+  });
 });
 
 describe('saveDeckWithMerge — browser-serialization tolerance (the two-tab phantom conflict)', () => {

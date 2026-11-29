@@ -275,6 +275,7 @@ async function seedKitchenSinkPage(createdBy: string, plainPageId: string): Prom
   for (const [key, buffer, filename] of uploads) {
     const uploaded = await ClassmojiService.pageContent.uploadPageAsset(page, buffer, filename, {
       storedName: filename,
+      actor: null,
     });
     urls[key] = uploaded.url;
     log('pages', `asset ${filename} → ${uploaded.url}`);
@@ -322,7 +323,13 @@ async function ensureDeck(title: string, createdBy: string): Promise<string> {
     log('decks', `"${title}" exists (${existing.id})`);
     return existing.id;
   }
-  const { slide } = await slideService.createSlide({ classroomId: CLASSROOM_ID, title, createdBy });
+  // A seed script has no person acting: no audit row.
+  const { slide } = await slideService.createSlide({
+    classroomId: CLASSROOM_ID,
+    title,
+    createdBy,
+    actor: null,
+  });
   log('decks', `created "${title}" (${slide.id})`);
   return slide.id;
 }

@@ -7,6 +7,13 @@ import getPrisma, {
 import { withLogin, withLogins } from '@classmoji/utils';
 import { findClassroomGitProvider, findClassroomGitScope } from './classroomGitProvider.ts';
 import * as planOwnerService from './planOwner.service.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  recordSystem,
+  type AuditActor,
+} from './audit.service.ts';
+import { auditSender } from './auditLabel.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
 
 interface ClassroomMembershipUpsertData {
@@ -35,7 +42,20 @@ const resolveRoleUpdate = (
 /** Who is acting on a membership, for the audit row a plan-owner change writes. */
 export interface MembershipActor {
   actorUserId?: string | null;
+  /** The platform admin viewing as the actor ("View as"), for that row. */
+  impersonatedBy?: string | null;
 }
+
+/**
+ * The View as admin for the rows of an accepted owner's claims, which are
+ * audited as the accepted user: only when that user is the actor, since the
+ * admin was viewing as the actor.
+ */
+const acceptedBy = (
+  { actorUserId, impersonatedBy }: MembershipActor,
+  acceptedUserId: string
+): { impersonatedBy?: string | null } =>
+  actorUserId === acceptedUserId && impersonatedBy ? { impersonatedBy } : {};
 
 /**
  * Run `write`, the step that ends `userId`'s OWNER membership (a removal or a
@@ -53,7 +73,7 @@ const leaveOwnership = async <T>(
   classroomId: string,
   userId: string,
   write: (tx: Prisma.TransactionClient) => Promise<T>,
-  { actorUserId }: MembershipActor = {}
+  { actorUserId, impersonatedBy }: MembershipActor = {}
 ): Promise<T> => {
   const { result, change } = await getPrisma().$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${classroomId} FOR UPDATE`;
@@ -62,7 +82,11 @@ const leaveOwnership = async <T>(
     return { result: await write(tx), change };
   });
   if (change) {
-    await planOwnerService.auditPlanOwnerChange(change, { actorUserId, reason: 'owner_left' });
+    await planOwnerService.auditPlanOwnerChange(change, {
+      actorUserId,
+      impersonatedBy,
+      reason: 'owner_left',
+    });
   }
   return result;
 };
@@ -332,8 +356,66 @@ export const update = async (
       : await write(getPrisma());
 
   if (updated.role === 'OWNER' && acceptsInvite(updates))
-    await planOwnerService.onOwnerAccepted(userId);
+    await planOwnerService.onOwnerAccepted(userId, acceptedBy(actor, userId));
   return withLogins(updated);
+};
+
+/**
+ * Accept a pending membership (its invite), only while it is still pending,
+ * and record that as one row (CLASSROOM_MEMBERSHIP / UPDATE on the person,
+ * `event: 'invite_accepted'`, in the membership's own classroom) straight
+ * after the write: for `audit.actor` when the run acts for a person, else a
+ * system row under `audit.source` (Github's `member_added`, or an activation
+ * run with no person named). An actor who is not the member holds a role only
+ * in the classroom their gate was resolved for (`audit.actorClassroomId`):
+ * the row is theirs there, and a system row in every other classroom (and in
+ * every classroom when that classroom is not known). The member accepting
+ * their own invite is recorded for themselves, with this membership's role,
+ * wherever it is. Answers whether this call accepted it: an
+ * accepted membership, or a redelivered event, changes nothing and records
+ * nothing. The caller's own `updateById` then writes the same flag (and runs
+ * its owner hand-off).
+ */
+export const acceptPendingInvite = async (
+  membershipId: string,
+  audit: {
+    source: string;
+    sender?: unknown;
+    actor?: AuditActor | null;
+    /** The classroom whose gate resolved `actor.role`. */
+    actorClassroomId?: string | null;
+  }
+): Promise<{ accepted: boolean }> => {
+  const [row] = await getPrisma().classroomMembership.updateManyAndReturn({
+    where: { id: membershipId, has_accepted_invite: false },
+    data: { has_accepted_invite: true },
+    select: { id: true, classroom_id: true, user_id: true, role: true },
+  });
+  if (!row) return { accepted: false };
+  const change = {
+    classroomId: row.classroom_id,
+    action: 'UPDATE' as const,
+    resourceType: 'CLASSROOM_MEMBERSHIP' as const,
+    resourceId: row.user_id,
+    data: { event: 'invite_accepted', membership_id: row.id, role: row.role },
+  };
+  const { actor } = audit;
+  if (actor && actor.userId === row.user_id) {
+    // The person accepting their own invite holds this membership's role here.
+    await recordForActor({ ...actor, role: row.role }, change);
+    return { accepted: true };
+  }
+  if (actor && audit.actorClassroomId && audit.actorClassroomId === row.classroom_id) {
+    await recordForActor(actor, change);
+    return { accepted: true };
+  }
+  const sender = auditSender(audit.sender);
+  await recordSystem({
+    ...change,
+    source: audit.source,
+    data: { ...change.data, ...(sender ? { sender } : {}) },
+  });
+  return { accepted: true };
 };
 
 /**
@@ -369,7 +451,7 @@ export const updateById = async (
       : await write(getPrisma());
 
   if (updated.role === 'OWNER' && acceptsInvite(updates))
-    await planOwnerService.onOwnerAccepted(updated.user_id);
+    await planOwnerService.onOwnerAccepted(updated.user_id, acceptedBy(actor, updated.user_id));
   return withLogins(updated);
 };
 
@@ -436,6 +518,34 @@ export const updateInClassroom = async (
 };
 
 /**
+ * The user a membership of `classroomId` belongs to, or null when `id` is no
+ * membership of that classroom: bound to both, like `updateInClassroom`.
+ */
+export const findUserIdInClassroom = async (
+  id: string,
+  classroomId: string
+): Promise<string | null> => {
+  const row = await getPrisma().classroomMembership.findFirst({
+    where: { id, classroom_id: classroomId },
+    select: { user_id: true },
+  });
+  return row?.user_id ?? null;
+};
+
+/** `remove`'s actor: the plan-owner hand-off's, and the removal's own row. */
+export interface MembershipRemovalActor extends MembershipActor {
+  /**
+   * Who the removal of a named role is recorded for, once its row is deleted
+   * (STUDENT_ROSTER for a student, STAFF for a staff role; DELETE, on the
+   * person): the person who asked for it. None records nothing, and neither
+   * does a call that deleted nothing.
+   */
+  audit?: AuditActor | null;
+  /** Whether the membership removed had been accepted, for that row. */
+  hadAcceptedInvite?: boolean;
+}
+
+/**
  * Delete a membership
  * @param {string} classroomId - UUID of the Classroom
  * @param {string} userId - UUID of the User
@@ -446,24 +556,46 @@ export const remove = async (
   classroomId: string,
   userId: string,
   role?: Role,
-  actor: MembershipActor = {}
+  actor: MembershipRemovalActor = {}
 ) => {
   const deleteRows = (db: Prisma.TransactionClient) =>
     db.classroomMembership.deleteMany({
       where: { classroom_id: classroomId, user_id: userId, ...(role ? { role } : {}) },
     });
 
-  // Removing a named non-owner role cannot change the owners, so it takes the
-  // plain delete.
-  if (role && role !== 'OWNER') return deleteRows(getPrisma());
+  const deleted = await (async () => {
+    // Removing a named non-owner role cannot change the owners, so it takes
+    // the plain delete.
+    if (role && role !== 'OWNER') return deleteRows(getPrisma());
 
-  const ownerMembership = await getPrisma().classroomMembership.findFirst({
-    where: { classroom_id: classroomId, user_id: userId, role: 'OWNER' },
-    select: { id: true },
-  });
-  if (!ownerMembership) return deleteRows(getPrisma());
+    const ownerMembership = await getPrisma().classroomMembership.findFirst({
+      where: { classroom_id: classroomId, user_id: userId, role: 'OWNER' },
+      select: { id: true },
+    });
+    if (!ownerMembership) return deleteRows(getPrisma());
 
-  return leaveOwnership(classroomId, userId, deleteRows, actor);
+    return leaveOwnership(classroomId, userId, deleteRows, actor);
+  })();
+
+  // Recorded after the delete has committed, and only when it deleted a row.
+  const audit =
+    role && deleted.count > 0
+      ? await recordForActor(actor.audit ?? null, {
+          classroomId,
+          resourceType: role === 'STUDENT' ? 'STUDENT_ROSTER' : 'STAFF',
+          resourceId: userId,
+          action: 'DELETE',
+          data: {
+            user_id: userId,
+            role,
+            ...(actor.hadAcceptedInvite !== undefined
+              ? { had_accepted_invite: actor.hadAcceptedInvite }
+              : {}),
+            removal: 'completed',
+          },
+        })
+      : NO_SERVICE_AUDIT;
+  return { count: deleted.count, audit };
 };
 
 /**
