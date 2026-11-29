@@ -1,7 +1,8 @@
 /**
  * System rows (written by a scheduled job or a webhook: no user) against a
- * REAL Postgres: what `recordSystem` writes, the two CHECKs that hold the
- * shape (audit_logs_system_actor_check, audit_logs_role_required_check), that
+ * REAL Postgres: what `recordSystem` writes, the CHECKs that hold the shape
+ * (audit_logs_system_actor_check, audit_logs_role_required_check,
+ * audit_logs_system_role_check, audit_logs_system_action_check), that
  * a counted read never merges into or with a system row, and what deleting a
  * classroom or a user does to them.
  *
@@ -172,6 +173,41 @@ describe.skipIf(!RUN)('system audit rows (integration)', () => {
       );
       await expect(rawInsert(userA, 'OWNER', 'UPDATE', { actor: 'teacher' })).resolves.toBe(1);
       await expect(rawInsert(userA, null, 'ACCESS_DENIED', null)).resolves.toBe(1);
+    });
+
+    const marker = { actor: 'system', tool: 't' };
+
+    it.each(['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'])(
+      'refuse a system row with the role %s',
+      async role => {
+        await expect(rawInsert(null, role, 'UPDATE', marker)).rejects.toThrow(
+          /audit_logs_system_role_check/
+        );
+      }
+    );
+
+    it.each(['VIEW', 'ACCESS_DENIED', 'COLLAB_JOIN', 'COLLAB_LEAVE'])(
+      'refuse a system row whose action is %s',
+      async action => {
+        await expect(rawInsert(null, null, action, marker)).rejects.toThrow(
+          /audit_logs_system_action_check/
+        );
+      }
+    );
+
+    it.each(['CREATE', 'UPDATE', 'DELETE', 'COLLAB_CHECKPOINT'])(
+      'accept a system row whose action is %s',
+      async action => {
+        await expect(rawInsert(null, null, action, marker)).resolves.toBe(1);
+      }
+    );
+
+    it('leave rows with a user as they were: reads, refusals and changes', async () => {
+      await expect(rawInsert(userA, 'TEACHER', 'VIEW', { tool: 'x' })).resolves.toBe(1);
+      await expect(rawInsert(userA, 'STUDENT', 'COLLAB_JOIN', { tool: 'x' })).resolves.toBe(1);
+      await expect(rawInsert(userA, 'OWNER', 'ACCESS_DENIED', null)).resolves.toBe(1);
+      await expect(rawInsert(userA, null, 'ACCESS_DENIED', { tool: 'gate' })).resolves.toBe(1);
+      await expect(rawInsert(userA, 'TEACHER', 'DELETE', { tool: 'x' })).resolves.toBe(1);
     });
   });
 

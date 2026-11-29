@@ -1764,7 +1764,10 @@ model TokenTransaction {
 /// CHECK constraints). A system row is written by a scheduled job or a webhook
 /// through `recordSystem`: `user_id` null, `data.actor` 'system' and `data.tool`
 /// the job or webhook; a null user if and only if that marker (CHECK
-/// audit_logs_system_actor_check).
+/// audit_logs_system_actor_check). A system row has no role (CHECK
+/// audit_logs_system_role_check) and records a change, never a read or a
+/// refusal: CREATE, UPDATE, DELETE or COLLAB_CHECKPOINT (CHECK
+/// audit_logs_system_action_check, the audit service's `SYSTEM_ACTIONS`).
 model AuditLog {
   id            String         @id @default(uuid())
   classroom_id  String

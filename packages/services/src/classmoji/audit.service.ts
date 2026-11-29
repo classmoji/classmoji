@@ -559,6 +559,9 @@ export const isSystemAuditData = (data: unknown): boolean => hasSystemMarker(dat
 /**
  * The actions a system row may carry: changes only. A system row is never a
  * counted read, so it is always inserted and never merged with another row.
+ * The database holds the same list (CHECK audit_logs_system_action_check,
+ * migration 20261128120100_audit_logs_system_rows_shape): a change to it
+ * needs a migration too.
  */
 const SYSTEM_ACTIONS: ReadonlySet<AuditLogAction> = new Set<AuditLogAction>([
   'CREATE',
