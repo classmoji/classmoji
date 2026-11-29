@@ -689,10 +689,17 @@ export const updateRepositoryAssignmentTask = task({
     // An issue webhook's change: written first only where the row differs,
     // and recorded then (a redelivery, or a retry after it landed, records
     // nothing); the update below writes the same values, as it always did.
-    if (audit && (updates.status === 'OPEN' || updates.status === 'CLOSED')) {
+    // Only a payload that sets both fields, as the issue webhooks' do: one
+    // without `closed_at` leaves that column alone, so detection would not
+    // describe the update below.
+    if (
+      audit &&
+      (updates.status === 'OPEN' || updates.status === 'CLOSED') &&
+      updates.closed_at !== undefined
+    ) {
       await ClassmojiService.gitRepoAssignment.recordIssueSubmissionState(
         gitRepoAssignmentId,
-        { status: updates.status, closed_at: updates.closed_at ?? null },
+        { status: updates.status, closed_at: updates.closed_at },
         { source: audit.source, event: audit.event, sender: audit.sender }
       );
     }

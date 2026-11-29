@@ -187,6 +187,15 @@ describe('update_git_repo_assignment', () => {
     expect(result).toEqual({ id: 'sub-1' });
   });
 
+  it('a payload that leaves closed_at alone is not detected, only updated', async () => {
+    await run(workflows.updateRepositoryAssignmentTask, {
+      payload: { gitRepoAssignmentId: 'sub-1', status: 'CLOSED' },
+      audit,
+    });
+    expect(mocks.recordIssueSubmissionState).not.toHaveBeenCalled();
+    expect(mocks.update).toHaveBeenCalledWith('sub-1', { status: 'CLOSED' });
+  });
+
   it('a run without the webhook context records nothing', async () => {
     await run(workflows.updateRepositoryAssignmentTask, {
       payload: { gitRepoAssignmentId: 'sub-1', status: 'CLOSED', closed_at: null },
