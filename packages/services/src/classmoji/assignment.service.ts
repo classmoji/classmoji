@@ -491,9 +491,10 @@ export const update = async (id: string, updates: Prisma.AssignmentUpdateInput) 
 
 /**
  * `update`, also answering the fields it read just before writing (under the
- * row lock), so a caller can tell what its own write changed.
+ * row lock), so a caller can tell what its own write changed (the release
+ * job: whether its write is the one that published a draft).
  */
-const updateWithPrevious = async (id: string, updates: Prisma.AssignmentUpdateInput) => {
+export const updateWithPrevious = async (id: string, updates: Prisma.AssignmentUpdateInput) => {
   // One transaction: a QUIZ row's quiz is mirrored from the row as written
   // (read back, so any update shape the caller used is covered). The row is
   // locked before the previous values are read, so two writes at once see

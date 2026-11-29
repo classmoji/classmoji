@@ -25,6 +25,20 @@ export function auditFilename(filename: string): string {
   return auditLabel(filename, AUDIT_FILENAME_MAX);
 }
 
+/** The longest webhook sender login a system row records. */
+export const AUDIT_SENDER_MAX = 100;
+
+/**
+ * The login of a webhook's sender (the account that acted on the provider's
+ * side) as a system row records it: a non-empty string through `auditLabel`,
+ * else null (the row then carries no `sender`).
+ */
+export function auditSender(login: unknown): string | null {
+  if (typeof login !== 'string') return null;
+  const label = auditLabel(login.trim(), AUDIT_SENDER_MAX);
+  return label ? label : null;
+}
+
 /** The most conflict picks a merge's row lists (the MCP's cap on one accept). */
 export const AUDIT_RESOLUTIONS_MAX = 100;
 

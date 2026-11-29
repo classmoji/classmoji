@@ -22,6 +22,8 @@ Handlers are keyed `${X-GitHub-Event}.${action}` because GitHub reuses action wo
 
 Every Trigger.dev run is billed, and the App is installed on organizations that never created a classroom or stopped using one. GitHub sends their events regardless, so the route decides what is ours **before** triggering, with one indexed read each: a `push` must match a `GitRepo` or a classroom content repo, an `issues.*` event must match a `GitRepoAssignment` by issue id, and `organization.member_added` must match an org that has at least one classroom (a `GitOrganization` row alone, which every install creates, is not enough). A miss returns 200 and starts nothing. Installation events are not gated; they are rare and always about us.
 
+Hook-station writes no audit row: the tasks it starts record what they change as system rows (AGENTS.md, "Writing audit rows"), and every event here is classified in `packages/tasks/src/__tests__/systemAudit.manifest.test.ts`. A push passes its sender's Github login on for that row.
+
 Pushes and `ISSUE`-mode events only affect `GitRepoAssignment` rows (the submission, unique per git repo + assignment). Autograding results arrive separately, through Trigger.dev's public API (`ingest_autograde_result`), not through this service.
 
 ## Local development

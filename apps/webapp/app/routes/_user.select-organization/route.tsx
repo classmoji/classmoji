@@ -13,7 +13,7 @@ import { getAuthSession } from '@classmoji/auth/server';
 import { verifyInviteToken } from '@classmoji/auth/invite-token';
 import { authClient } from '@classmoji/auth/client';
 import GitHubIcon from '../_index/github.svg';
-import { checkAuth } from '~/utils/helpers';
+import { addClassroomAuditLog, checkAuth } from '~/utils/helpers';
 import { hashHue } from '~/utils/hue';
 import { connectGithub, connectGitlabAt } from '~/utils/connectGitAccount';
 
@@ -216,21 +216,23 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     // Flipped here first so a reload never re-triggers; the task then creates
     // their projects. Runs after the invite claim so a just-claimed invite
     // counts. Not during impersonation: an admin must not enroll on the user's
-    // behalf.
+    // behalf. Not for a HEAD request either: only a page load changes the
+    // memberships (and writes their rows).
     try {
       const impersonatingNow = !!(
         authData.session as { session?: { impersonatedBy?: string | null } } | undefined
       )?.session?.impersonatedBy;
-      const pendingGitLab = impersonatingNow
-        ? []
-        : await getPrisma().classroomMembership.findMany({
-            where: {
-              user_id: typedUser.id,
-              has_accepted_invite: false,
-              classroom: { git_organization: { provider: 'GITLAB' } },
-            },
-            select: { id: true, classroom: { select: { git_org_id: true } } },
-          });
+      const pendingGitLab =
+        impersonatingNow || request.method === 'HEAD'
+          ? []
+          : await getPrisma().classroomMembership.findMany({
+              where: {
+                user_id: typedUser.id,
+                has_accepted_invite: false,
+                classroom: { git_organization: { provider: 'GITLAB' } },
+              },
+              select: { id: true, classroom: { select: { git_org_id: true } } },
+            });
       const gitlabUsername =
         pendingGitLab.length > 0
           ? (await ClassmojiService.user.findProviderUsernames([typedUser.id], 'GITLAB')).get(
@@ -238,14 +240,36 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
             )
           : undefined;
       if (gitlabUsername) {
-        await getPrisma().classroomMembership.updateMany({
-          where: { id: { in: pendingGitLab.map(m => m.id) } },
+        const accepted = await getPrisma().classroomMembership.updateManyAndReturn({
+          where: { id: { in: pendingGitLab.map(m => m.id) }, has_accepted_invite: false },
           data: { has_accepted_invite: true },
+          select: { id: true, classroom_id: true, role: true },
         });
         // An owner invitation among them may fill a classroom with no plan owner.
         await ClassmojiService.planOwner.onOwnerAccepted(typedUser.id);
         for (const gitOrganizationId of new Set(pendingGitLab.map(m => m.classroom.git_org_id))) {
           await tasks.trigger('activate_membership', { login: gitlabUsername, gitOrganizationId });
+        }
+        // One row per membership this load accepted, in its own classroom,
+        // for the person as their own actor (a membership another load
+        // accepted first is not this one's), once the activation runs are
+        // queued.
+        for (const membership of accepted) {
+          await addClassroomAuditLog({
+            request,
+            classroomId: membership.classroom_id,
+            userId: typedUser.id,
+            role: membership.role,
+            action: 'UPDATE',
+            resourceType: 'CLASSROOM_MEMBERSHIP',
+            resourceId: typedUser.id,
+            metadata: {
+              tool: 'web:roster.gitlab_accept',
+              event: 'invite_accepted',
+              membership_id: membership.id,
+              role: membership.role,
+            },
+          });
         }
         const refreshedUser = await ClassmojiService.user.findById(typedUser.id, {
           includeMemberships: true,
