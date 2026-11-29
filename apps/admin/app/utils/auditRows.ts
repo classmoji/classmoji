@@ -5,6 +5,7 @@
  * about the same thing ("assignment", whether the row says ASSIGNMENTS or
  * ASSIGNMENT).
  */
+import { isSystemAuditData } from '@classmoji/services/audit';
 import { auditResourceLabel } from '@classmoji/services/audit-resource-types';
 
 interface StoredRow {
@@ -22,13 +23,12 @@ export const auditTool = (data: unknown): string | null =>
 /**
  * The job or webhook a system row was written by (`data.actor` 'system', no
  * user; its `data.tool` names the source), or null for a person's row. The
- * marker is the one the audit service writes (`SYSTEM_ACTOR`) and the
- * database ties to a null user.
+ * marker is recognised by the audit service's own `isSystemAuditData`; the
+ * database ties the same marker to a null user.
  */
 export const auditSystemSource = (data: unknown): string | null => {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  const { actor, tool } = data as { actor?: unknown; tool?: unknown };
-  if (actor !== 'system') return null;
+  if (!isSystemAuditData(data)) return null;
+  const { tool } = data as { tool?: unknown };
   return typeof tool === 'string' && tool ? tool : 'unknown';
 };
 
