@@ -12,6 +12,7 @@ import {
   applyPhaseUpdates,
   buildInitialProgress,
   buildSummaryParts,
+  importFinishedAuditData,
   withCounts,
   withIdMaps,
   type ImportPhaseCounts,
@@ -22,6 +23,8 @@ import {
 import Tasks from '@classmoji/tasks';
 import getPrisma from '@classmoji/database';
 import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
+import { auditActor } from '~/utils/auditActor.server';
+import { addClassroomAuditLog } from '~/utils/helpers';
 // Background work needs Trigger.dev; without it the async phases can't run.
 import { isTriggerConfigured } from '@classmoji/services/trigger-config';
 import { resolveSourceAccess, SOURCE_ROLES, API_KEYS_STRIPPED_WARNING } from './sourceAccess';
@@ -237,18 +240,28 @@ export interface ImportRunResult {
   unreachableSourceOrg: string | null;
 }
 
+/** The surface the import's finished row names. */
+const IMPORT_TOOL = 'web:classroom.import';
+
 /**
  * The import itself, once the classroom exists. `beforeBackground` runs after
  * the synchronous copy and the default grading scale, before the background
  * job is handed off (the Github path makes its classroom teams there).
+ *
+ * The background run records how the job ended (IMPORT_JOB / UPDATE,
+ * `event: 'import_finished'`) for the creator, whose `auditActor` its payload
+ * carries; a job this request itself ends FAILED (no worker, or the hand-off
+ * failed) gets the same row here, since no run will.
  */
 export async function runClassroomImport({
+  request,
   state,
   classroom,
   gitOrgLogin,
   userId,
   beforeBackground,
 }: {
+  request: Request;
   state: ImportRequestState;
   classroom: { id: string; slug: string };
   gitOrgLogin: string;
@@ -467,6 +480,8 @@ export async function runClassroomImport({
     });
     progress = withCounts(progress, syncCounts);
 
+    /** The job, when this request itself ended it FAILED (no run will record it). */
+    let endedHere: FinishedJob | null = null;
     try {
       const job = await getPrisma().importJob.create({
         data: {
@@ -490,7 +505,7 @@ export async function runClassroomImport({
       if (!isTriggerConfigured()) {
         // No worker to pick this up. Fail the job immediately rather than leave
         // a PENDING row the banner would poll forever.
-        await getPrisma().importJob.update({
+        const failed = await getPrisma().importJob.update({
           where: { id: job.id },
           data: {
             status: 'FAILED',
@@ -498,15 +513,25 @@ export async function runClassroomImport({
           },
         });
         importWarnings.push('background import service unavailable — import not started');
+        endedHere = failed;
       } else {
-        await Tasks.classroomImportTask.trigger({ importJobId: job.id });
+        // The creator is OWNER of the classroom just made: the run records
+        // how the job ended for them.
+        await Tasks.classroomImportTask.trigger({
+          importJobId: job.id,
+          auditActor: await auditActor(
+            request,
+            { userId, membership: { role: 'OWNER' } },
+            IMPORT_TOOL
+          ),
+        });
       }
     } catch (error: unknown) {
       // The classroom itself is fine and everything synchronous already landed,
       // so this is a warning on a successful create — never an error response.
       console.error('Error starting the background import:', error);
       if (importJobId) {
-        await getPrisma()
+        endedHere = await getPrisma()
           .importJob.update({
             where: { id: importJobId },
             data: {
@@ -514,10 +539,13 @@ export async function runClassroomImport({
               error: error instanceof Error ? error.message : String(error),
             },
           })
-          .catch(() => {});
+          .catch(() => null);
       }
       importWarnings.push('could not start the background import');
     }
+    // After the hand-off's try, so nothing the row's write does is ever taken
+    // for a failed hand-off.
+    if (endedHere) await recordImportEndedHere(request, classroom.id, userId, endedHere);
   }
 
   // Build success message — only what this request actually imported. The
@@ -548,4 +576,33 @@ export async function runClassroomImport({
   }
 
   return { successMessage, importJobId, importWarnings, unreachableSourceOrg };
+}
+
+/**
+ * The finished row of a job this request ended FAILED before any run started
+ * (the row the run writes otherwise), in the new classroom, for its creator.
+ */
+type FinishedJob = Parameters<typeof importFinishedAuditData>[0] & {
+  id: string;
+  classroom_id: string;
+};
+
+async function recordImportEndedHere(
+  request: Request,
+  classroomId: string,
+  userId: string,
+  job: FinishedJob
+) {
+  const data = importFinishedAuditData(job);
+  if (!data || job.classroom_id !== classroomId) return;
+  await addClassroomAuditLog({
+    request,
+    classroomId,
+    userId,
+    role: 'OWNER',
+    action: 'UPDATE',
+    resourceType: 'IMPORT_JOB',
+    resourceId: job.id,
+    metadata: { tool: IMPORT_TOOL, ...data },
+  });
 }

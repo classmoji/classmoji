@@ -71,7 +71,11 @@ vi.mock('@classmoji/services', () => ({
   ensureClassroomTeam: vi.fn(),
 }));
 
-vi.mock('@classmoji/services/import-progress', () => ({
+vi.mock('@classmoji/services/import-progress', async importOriginal => ({
+  // The note's text, as sourceAccess re-exports it.
+  API_KEYS_STRIPPED_NOTE: (
+    await importOriginal<typeof import('@classmoji/services/import-progress')>()
+  ).API_KEYS_STRIPPED_NOTE,
   applyPhaseUpdates: vi.fn(),
   buildInitialProgress: vi.fn(),
   buildSummaryParts: vi.fn(),

@@ -6,12 +6,35 @@ const findFirst = vi.fn();
 const findUniqueOrThrow = vi.fn();
 const tagFindFirst = vi.fn();
 const queryRaw = vi.fn();
+const assignmentCount = vi.fn();
+const gitRepoCount = vi.fn();
+const submissionCount = vi.fn();
+const gradeCount = vi.fn();
+const graderCount = vi.fn();
+const regradeCount = vi.fn();
+const tokenCount = vi.fn();
+const countCalls = () => [
+  assignmentCount,
+  gitRepoCount,
+  submissionCount,
+  gradeCount,
+  graderCount,
+  regradeCount,
+  tokenCount,
+];
 
 // Writes that read what they replace run in one interactive transaction: the
 // client it hands over is this same one, with the row lock.
 const client: Record<string, unknown> = {
   repository: { deleteMany, updateMany, findFirst, findUniqueOrThrow },
   tag: { findFirst: tagFindFirst },
+  assignment: { count: assignmentCount },
+  gitRepo: { count: gitRepoCount },
+  gitRepoAssignment: { count: submissionCount },
+  assignmentGrade: { count: gradeCount },
+  gitRepoAssignmentGrader: { count: graderCount },
+  regradeRequest: { count: regradeCount },
+  tokenTransaction: { count: tokenCount },
   $queryRaw: queryRaw,
 };
 const transactionOptions = vi.fn();
@@ -36,6 +59,7 @@ const {
   createFromFormData,
   deleteById,
   deleteIfUnprovisioned,
+  REPOSITORY_DELETE_TX,
   findDependents,
   setPublished,
   update,
@@ -58,33 +82,68 @@ beforeEach(() => {
   vi.clearAllMocks();
   // Reset implementations too, so no test inherits another's resolved values.
   for (const fn of allPrismaCalls()) fn.mockReset();
+  for (const fn of [queryRaw, ...countCalls()]) fn.mockReset();
 });
 
 describe('deleteById', () => {
+  const NONE = { written: 0, missed: 0 };
+
   it.each(unusableIds)('rejects %s as an id before issuing any query', async (_label, id) => {
-    await expect(deleteById(id as string, 'classroom-1')).rejects.toThrow('Invalid repository id');
+    await expect(deleteById(id as string, 'classroom-1', null)).rejects.toThrow(
+      'Invalid repository id'
+    );
     for (const fn of allPrismaCalls()) expect(fn).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
   });
 
   it.each(unusableIds)('rejects %s as a classroom id before any query', async (_label, cid) => {
-    await expect(deleteById('repo-1', cid as string)).rejects.toThrow('Invalid classroom id');
+    await expect(deleteById('repo-1', cid as string, null)).rejects.toThrow('Invalid classroom id');
     for (const fn of allPrismaCalls()) expect(fn).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
   });
 
-  it('scopes the delete to the authorized classroom', async () => {
+  it('locks the scoped row, counts, then deletes in the classroom, with the long limits', async () => {
+    queryRaw.mockResolvedValueOnce([{ title: 'Lab', is_published: true }]).mockResolvedValue([]);
+    for (const count of countCalls()) count.mockResolvedValue(0);
     deleteMany.mockResolvedValue({ count: 1 });
-    await expect(deleteById('repo-1', 'classroom-1')).resolves.toEqual({ id: 'repo-1' });
+
+    await expect(deleteById('repo-1', 'classroom-1', null)).resolves.toEqual({
+      id: 'repo-1',
+      audit: NONE,
+    });
+    // The repository row first, scoped by id AND classroom.
+    expect(queryRaw.mock.calls[0].slice(1)).toEqual(['repo-1', 'classroom-1']);
+    expect(queryRaw.mock.calls[0][0].join('?')).toMatch(/FOR UPDATE$/);
+    // Repository, its git repos, its assignments, then their submissions.
+    expect(queryRaw).toHaveBeenCalledTimes(4);
+    expect(queryRaw.mock.calls.map(call => call[0].join('?').match(/FROM (\w+)/)?.[1])).toEqual([
+      'repositories',
+      'git_repos',
+      'assignments',
+      'git_repo_assignments',
+    ]);
     expect(deleteMany).toHaveBeenCalledExactlyOnceWith({
       where: { id: 'repo-1', classroom_id: 'classroom-1' },
     });
+    for (const count of countCalls()) {
+      expect(count.mock.invocationCallOrder[0]).toBeLessThan(
+        deleteMany.mock.invocationCallOrder[0]
+      );
+    }
+    expect(transactionOptions).toHaveBeenLastCalledWith(REPOSITORY_DELETE_TX);
+    expect(REPOSITORY_DELETE_TX).toEqual({
+      isolationLevel: 'ReadCommitted',
+      maxWait: 10_000,
+      timeout: 10 * 60_000,
+    });
   });
 
-  it('throws when the id did not belong to the classroom', async () => {
-    deleteMany.mockResolvedValue({ count: 0 });
-    await expect(deleteById('repo-1', 'other-classroom')).rejects.toThrow(
+  it('throws when the id did not belong to the classroom, deleting nothing', async () => {
+    queryRaw.mockResolvedValue([]);
+    await expect(deleteById('repo-1', 'other-classroom', null)).rejects.toThrow(
       'Repository not found in classroom'
     );
-    expect(deleteMany).toHaveBeenCalledTimes(1);
+    expect(deleteMany).not.toHaveBeenCalled();
   });
 });
 

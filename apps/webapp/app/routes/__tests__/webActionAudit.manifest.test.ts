@@ -138,7 +138,7 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.assignments#create': 'route:web:assignments.create',
   'admin.$class.assignments#update': 'route:web:assignments.update',
   'admin.$class.assignments#delete': 'route:web:assignments.delete',
-  'admin.$class.repos#delete': 'route:web:repos.delete',
+  'admin.$class.repos#delete': 'service:repository.deleteById',
   'admin.$class.repos#publish': 'route:web:repos.publish',
   'admin.$class.repos#publishAssignment': 'route:web:repos.publish_assignment',
   'admin.$class.repos#unpublish': 'route:web:repos.unpublish',

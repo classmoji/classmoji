@@ -267,31 +267,42 @@ const nonMemberRefusalData = (impersonatedBy: string | null) =>
   );
 
 /**
- * The id of a person's refusal row in a classroom on one UTC day: a SHA-256
- * of the three, laid out as a UUID (version 8), so every refusal that day
- * lands on the same row. A refusal while a platform admin was viewing as the
- * person also hashes that admin's id, so it lands on a row of its own (one
- * per person, classroom, day and admin); without one the key is the three
- * alone, as it always was.
+ * A deterministic row id for `key`: a SHA-256 of its JSON, laid out as a UUID
+ * (version 8), so every write with the same key lands on the same row (with
+ * `ON CONFLICT (id)`). The audit tables' ids are text holding UUIDs; this
+ * keeps that shape. Web Crypto only, so it runs on Node and on Workers.
  */
-async function nonMemberRefusalId(
-  userId: string,
-  classroomId: string,
-  day: string,
-  impersonatedBy: string | null
-) {
-  const key = JSON.stringify(
-    impersonatedBy
-      ? ['not_classroom_member', userId, classroomId, day, impersonatedBy]
-      : ['not_classroom_member', userId, classroomId, day]
+export async function deterministicAuditId(key: readonly unknown[]): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(JSON.stringify(key))
   );
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join(
     ''
   );
   const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
+
+/**
+ * The id of a person's refusal row in a classroom on one UTC day
+ * (`deterministicAuditId` of the three), so every refusal that day lands on
+ * the same row. A refusal while a platform admin was viewing as the person
+ * also hashes that admin's id, so it lands on a row of its own (one per
+ * person, classroom, day and admin); without one the key is the three alone,
+ * as it always was.
+ */
+const nonMemberRefusalId = (
+  userId: string,
+  classroomId: string,
+  day: string,
+  impersonatedBy: string | null
+) =>
+  deterministicAuditId(
+    impersonatedBy
+      ? ['not_classroom_member', userId, classroomId, day, impersonatedBy]
+      : ['not_classroom_member', userId, classroomId, day]
+  );
 
 /**
  * Record that a signed-in person who holds no role in a classroom was

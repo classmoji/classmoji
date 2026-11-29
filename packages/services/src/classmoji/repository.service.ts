@@ -9,6 +9,7 @@ import {
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
+import { auditLabel } from './auditLabel.ts';
 
 interface RepositoryQueryOptions {
   includeAssignments?: boolean;
@@ -524,8 +525,29 @@ export const updateFromForm = async (
   return updateRecorded(id, classroomId, data, actor);
 };
 
+/** The longest repository title an audit row records. */
+const AUDIT_TITLE_MAX = 200;
+
 /**
- * Delete a Repository.
+ * Options for `deleteById`'s transaction, the classroom delete's limits
+ * (`CLASSROOM_DELETE_TX`): read committed, which lock-then-read relies on; up
+ * to 10 s to get a pooled connection; up to 10 minutes for the transaction.
+ * The delete cascades through every assignment, student and team repository,
+ * submission and grade of the repository, and each deleted submission scans
+ * the grades that reference it, so a large repository takes far longer than
+ * Prisma's 5 s default, which would leave it undeletable on every retry.
+ */
+export const REPOSITORY_DELETE_TX = {
+  isolationLevel: 'ReadCommitted' as Prisma.TransactionIsolationLevel,
+  maxWait: 10_000,
+  timeout: 10 * 60_000,
+};
+
+/**
+ * Delete a Repository with everything under it in Classmoji: its assignments,
+ * its student and team repositories' rows, their submissions, grades, grader
+ * assignments, regrade requests and token transactions (onDelete: Cascade).
+ * Nothing on the git provider is touched.
  *
  * `classroomId` is REQUIRED and is part of the write itself rather than a check
  * performed beforehand: `delete({ where: { id } })` would destroy any repository
@@ -534,22 +556,90 @@ export const updateFromForm = async (
  *
  * `assertScopedIds` runs FIRST because the compound only narrows the write while
  * both halves are real strings — see its docblock. Past that guard `id` is the
- * primary key, so the compound matches at most one row: a count other than 1
- * means zero rows matched, the id did not belong to the authorized classroom,
- * and nothing was written — which throws rather than passing as a silent no-op.
+ * primary key, so the compound matches at most one row: anything else means
+ * the id did not belong to the authorized classroom, and nothing was written —
+ * which throws rather than passing as a silent no-op.
+ *
+ * Recorded for `actor` after the commit: REPOSITORIES / DELETE on the
+ * repository, with its `title`, whether it was `published`, and how many of
+ * each row the delete removed (`assignments`, `student_repositories`, of them
+ * `team_repositories`, `submissions`, `grades`, `grader_assignments`,
+ * `regrade_requests`, `token_transactions`). They are counted in the delete's
+ * own transaction under locks on the repository row, its git repos and their
+ * submissions (in id order, as `gitRepo.deleteInClassroomWithSnapshot` locks),
+ * so no git repo, submission or grade lands between the count and the delete.
+ * `actor: null`: no row.
  *
  * @param {string} id - UUID of the Repository
  * @param {string} classroomId - UUID of the authorized Classroom
- * @returns {Promise<Object>}
+ * @param actor - who the delete is recorded for (`null`: no row)
  */
-export const deleteById = async (id: string, classroomId: string) => {
+export const deleteById = async (
+  id: string,
+  classroomId: string,
+  actor: AuditActor | null
+): Promise<{ id: string; audit: ServiceAudit }> => {
   assertScopedIds(id, classroomId);
 
-  const { count } = await getPrisma().repository.deleteMany({
-    where: { id, classroom_id: classroomId },
+  const removed = await getPrisma().$transaction(async tx => {
+    const [locked] = await tx.$queryRaw<{ title: string; is_published: boolean }[]>`
+      SELECT title, is_published FROM repositories
+      WHERE id = ${id} AND classroom_id = ${classroomId} FOR UPDATE`;
+    if (!locked) throw new Error('Repository not found in classroom');
+    await tx.$queryRaw`
+      SELECT id FROM git_repos WHERE repository_id = ${id} ORDER BY id FOR UPDATE`;
+    // Assignments before their submissions: the order an assignment delete
+    // takes them in, so the two deletes queue instead of crossing.
+    await tx.$queryRaw`
+      SELECT id FROM assignments WHERE repository_id = ${id} ORDER BY id FOR UPDATE`;
+    await tx.$queryRaw`
+      SELECT id FROM git_repo_assignments
+      WHERE git_repo_id IN (SELECT id FROM git_repos WHERE repository_id = ${id})
+         OR assignment_id IN (SELECT id FROM assignments WHERE repository_id = ${id})
+      ORDER BY id FOR UPDATE`;
+
+    // A submission goes with its git repo or with its assignment (both cascade).
+    const submission: Prisma.GitRepoAssignmentWhereInput = {
+      OR: [{ git_repo: { repository_id: id } }, { assignment: { repository_id: id } }],
+    };
+    const removed = {
+      title: auditLabel(locked.title, AUDIT_TITLE_MAX),
+      published: locked.is_published,
+      assignments: await tx.assignment.count({ where: { repository_id: id } }),
+      student_repositories: await tx.gitRepo.count({ where: { repository_id: id } }),
+      team_repositories: await tx.gitRepo.count({
+        where: { repository_id: id, team_id: { not: null } },
+      }),
+      submissions: await tx.gitRepoAssignment.count({ where: submission }),
+      grades: await tx.assignmentGrade.count({ where: { git_repo_assignment: submission } }),
+      grader_assignments: await tx.gitRepoAssignmentGrader.count({
+        where: { git_repo_assignment: submission },
+      }),
+      regrade_requests: await tx.regradeRequest.count({
+        where: { git_repo_assignment: submission },
+      }),
+      // Only those of a submission go: one tied to an assignment alone is kept
+      // (its assignment link is set null).
+      token_transactions: await tx.tokenTransaction.count({
+        where: { git_repo_assignment: submission },
+      }),
+    };
+
+    const { count } = await tx.repository.deleteMany({
+      where: { id, classroom_id: classroomId },
+    });
+    if (count !== 1) throw new Error('Repository not found in classroom');
+    return removed;
+  }, REPOSITORY_DELETE_TX);
+
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'REPOSITORIES',
+    resourceId: id,
+    action: 'DELETE',
+    data: removed,
   });
-  if (count !== 1) throw new Error('Repository not found in classroom');
-  return { id };
+  return { id, audit };
 };
 
 /**

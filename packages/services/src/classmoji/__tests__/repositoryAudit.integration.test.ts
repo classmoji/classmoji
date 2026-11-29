@@ -9,7 +9,7 @@
  * refuses). An owner of classroom X cannot edit classroom Y's repository, and
  * rows stay in the classroom changed.
  *
- * Covers repository.create, update, updateFromForm and deleteIfUnprovisioned,
+ * Covers repository.create, update, updateFromForm, deleteById and deleteIfUnprovisioned,
  * autogradingTest.replaceForRepository, HelperService.deleteRepository (a
  * student repo, kept on the provider here) and repoAnalytics.linkContributor.
  *
@@ -24,6 +24,19 @@ import { randomUUID } from 'node:crypto';
 
 import getPrisma from '@classmoji/database';
 import type { AuditActor } from '../audit.service.ts';
+
+// The git provider, passed through, so a test can say it was never reached.
+const gitProvider = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+vi.mock('../../git/index.ts', async importOriginal => {
+  const real = await importOriginal<typeof import('../../git/index.ts')>();
+  return {
+    ...real,
+    getGitProvider: (...args: Parameters<typeof real.getGitProvider>) => {
+      gitProvider.calls.push(args);
+      return real.getGitProvider(...args);
+    },
+  };
+});
 
 const repository = await import('../repository.service.ts');
 const autogradingTest = await import('../autogradingTest.service.ts');
@@ -511,6 +524,212 @@ describe.skipIf(!RUN)('repository services write their audit rows (integration)'
         })
       ).rejects.toThrow();
       expect(await prisma.gitRepo.findUnique({ where: { id: theirs.id } })).not.toBeNull();
+    });
+
+    /**
+     * A repository with two assignments, a student and a team repository, a
+     * submission of each to the first assignment (grades, a grader, a regrade
+     * request, a token transaction of the student's submission), and a token
+     * transaction tied to the assignment alone, which the delete keeps.
+     */
+    const makeHandedOut = async (f: Fixture, title: string) => {
+      const repo = await makeRepository(f, title);
+      const module = await prisma.module.create({
+        data: { classroom_id: f.classroomId, title: `Mod ${++serial} ${suite}` },
+        select: { id: true },
+      });
+      const [first] = await Promise.all(
+        ['One', 'Two'].map(name =>
+          prisma.assignment.create({
+            data: {
+              module_id: module.id,
+              type: 'REPO',
+              repository_id: repo.id,
+              title: `${name} ${suite}`,
+            },
+            select: { id: true },
+          })
+        )
+      );
+      const team = await prisma.team.create({
+        data: { classroom_id: f.classroomId, name: `Team ${suite}`, slug: `team-${++serial}` },
+        select: { id: true },
+      });
+      const studentRepo = await makeGitRepo(f, repo.id);
+      const teamRepo = await prisma.gitRepo.create({
+        data: {
+          classroom_id: f.classroomId,
+          repository_id: repo.id,
+          name: `team-lab-${++serial}-${suite}`,
+          provider: 'GITHUB',
+          provider_id: `${suite}-${serial}`,
+          team_id: team.id,
+        },
+        select: { id: true },
+      });
+      const [mine, ours] = await Promise.all(
+        [studentRepo.id, teamRepo.id].map(gitRepoId =>
+          prisma.gitRepoAssignment.create({
+            data: { provider: 'GITHUB', git_repo_id: gitRepoId, assignment_id: first.id },
+            select: { id: true },
+          })
+        )
+      );
+      await prisma.assignmentGrade.createMany({
+        data: [
+          { git_repo_assignment_id: mine.id, grader_id: f.ownerId, emoji: 'score-90' },
+          { git_repo_assignment_id: mine.id, grader_id: f.ownerId, emoji: 'score-80' },
+          { git_repo_assignment_id: ours.id, grader_id: f.ownerId, emoji: 'score-70' },
+        ],
+      });
+      await prisma.gitRepoAssignmentGrader.create({
+        data: { git_repo_assignment_id: mine.id, grader_id: f.ownerId },
+      });
+      await prisma.regradeRequest.create({
+        data: {
+          git_repo_assignment_id: mine.id,
+          classroom_id: f.classroomId,
+          student_id: f.studentId,
+        },
+      });
+      await prisma.tokenTransaction.create({
+        data: {
+          classroom_id: f.classroomId,
+          student_id: f.studentId,
+          git_repo_assignment_id: mine.id,
+          amount: -10,
+          type: 'PURCHASE',
+          hours_purchased: 1,
+          balance_after: 90,
+        },
+      });
+      const kept = await prisma.tokenTransaction.create({
+        data: {
+          classroom_id: f.classroomId,
+          student_id: f.studentId,
+          assignment_id: first.id,
+          amount: 5,
+          type: 'GAIN',
+          balance_after: 95,
+        },
+        select: { id: true },
+      });
+      return { repo, gitRepoIds: [studentRepo.id, teamRepo.id], keptTokenId: kept.id };
+    };
+
+    const REMOVED = {
+      assignments: 2,
+      student_repositories: 2,
+      team_repositories: 1,
+      submissions: 2,
+      grades: 3,
+      grader_assignments: 1,
+      regrade_requests: 1,
+      token_transactions: 1,
+    };
+
+    it('deleteById: the repository with everything under it, one row with counts of what went', async () => {
+      const { repo, gitRepoIds, keptTokenId } = await makeHandedOut(X, 'Handed out');
+      gitProvider.calls.length = 0;
+
+      const { value, rows } = await newRows(X, () =>
+        repository.deleteById(repo.id, X.classroomId, webActor(X, 'web:repos.delete'))
+      );
+
+      expect(value).toEqual({ id: repo.id, audit: { written: 1, missed: 0 } });
+      expect(rows).toEqual([
+        {
+          user_id: X.ownerId,
+          classroom_id: X.classroomId,
+          role: 'OWNER',
+          resource_type: 'REPOSITORIES',
+          resource_id: repo.id,
+          action: 'DELETE',
+          data: {
+            tool: 'web:repos.delete',
+            title: `Handed out ${suite}`,
+            published: false,
+            ...REMOVED,
+          },
+        },
+      ]);
+      expect(await prisma.repository.count({ where: { id: repo.id } })).toBe(0);
+      expect(await prisma.gitRepo.count({ where: { id: { in: gitRepoIds } } })).toBe(0);
+      expect(
+        await prisma.gitRepoAssignment.count({ where: { git_repo_id: { in: gitRepoIds } } })
+      ).toBe(0);
+      // Kept, unlinked: it was tied to the assignment alone.
+      expect(
+        await prisma.tokenTransaction.findUnique({
+          where: { id: keptTokenId },
+          select: { assignment_id: true },
+        })
+      ).toEqual({ assignment_id: null });
+      // Students' repositories on the provider are not touched.
+      expect(gitProvider.calls).toEqual([]);
+    });
+
+    it('deleteById: a published repository deletes the same way', async () => {
+      const { repo } = await makeHandedOut(X, 'Published');
+      await prisma.repository.update({ where: { id: repo.id }, data: { is_published: true } });
+
+      const { value, rows } = await newRows(X, () =>
+        // Under View as: the viewing admin rides on the row.
+        repository.deleteById(repo.id, X.classroomId, {
+          ...webActor(X, 'web:repos.delete'),
+          impersonatedBy: ADMIN,
+        })
+      );
+
+      expect(value.audit).toEqual({ written: 1, missed: 0 });
+      expect(rows.map(r => r.data)).toEqual([
+        {
+          impersonated_by: ADMIN,
+          tool: 'web:repos.delete',
+          title: `Published ${suite}`,
+          published: true,
+          ...REMOVED,
+        },
+      ]);
+      expect(await prisma.repository.count({ where: { id: repo.id } })).toBe(0);
+    });
+
+    it("deleteById: classroom X cannot delete Y's repository; nothing deleted, no row in either", async () => {
+      const { repo, gitRepoIds } = await makeHandedOut(Y, 'Theirs');
+      const beforeY = (await rowsIn(Y.classroomId)).length;
+
+      const { value, rows } = await newRows(X, () =>
+        repository.deleteById(repo.id, X.classroomId, webActor(X, 'web:repos.delete')).then(
+          () => 'deleted',
+          (e: Error) => e.message
+        )
+      );
+
+      expect(value).toBe('Repository not found in classroom');
+      expect(rows).toEqual([]);
+      expect((await rowsIn(Y.classroomId)).length).toBe(beforeY);
+      expect(await prisma.repository.count({ where: { id: repo.id } })).toBe(1);
+      expect(await prisma.gitRepo.count({ where: { id: { in: gitRepoIds } } })).toBe(2);
+    });
+
+    it('deleteById: actor null deletes and writes no row; a row that cannot be written leaves the delete', async () => {
+      const silent = await makeHandedOut(X, 'Silent');
+      const quiet = await newRows(X, () =>
+        repository.deleteById(silent.repo.id, X.classroomId, null)
+      );
+      expect(quiet.value).toEqual({ id: silent.repo.id, audit: { written: 0, missed: 0 } });
+      expect(quiet.rows).toEqual([]);
+      expect(await prisma.repository.count({ where: { id: silent.repo.id } })).toBe(0);
+
+      const missed = await makeHandedOut(X, 'Missed');
+      const lost = await newRows(X, () =>
+        quietly(() =>
+          repository.deleteById(missed.repo.id, X.classroomId, ghost('web:repos.delete'))
+        )
+      );
+      expect(lost.value).toEqual({ id: missed.repo.id, audit: { written: 0, missed: 1 } });
+      expect(lost.rows).toEqual([]);
+      expect(await prisma.repository.count({ where: { id: missed.repo.id } })).toBe(0);
     });
 
     it('linkContributor records a mapping that changed, and nothing for the same one', async () => {
