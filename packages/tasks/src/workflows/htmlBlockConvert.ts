@@ -253,6 +253,9 @@ async function takenBlockNames(deps: ConvertDeps, deck: ConvertDeck): Promise<Se
   return new Set(listing.map(entry => `blocks/${entry.name}`));
 }
 
+/** The most converted blocks a deck's row lists (it also has the count). */
+export const CONVERTED_BLOCKS_MAX = 50;
+
 /** One deck: plan, and (not a dry run) commit, record and audit. */
 async function convertDeck(
   deps: ConvertDeps,
@@ -324,13 +327,16 @@ async function convertDeck(
   }
   await deps.record(deck, committed, written);
   await deps.audit(deck, {
-    tool: 'task:html_block.convert',
+    event: 'html_blocks_converted',
     slide_id: deck.id,
     commit: committed.commit,
-    blocks: plan.files.map(file => ({
+    // The file inside the deck (`blocks/…`): the deck's own path is the
+    // row's resource, so it is not repeated per block.
+    blocks: plan.files.slice(0, CONVERTED_BLOCKS_MAX).map(file => ({
       block_id: file.blockId,
-      path: `${deck.content_path}/${file.src}`,
+      file: file.src,
     })),
+    blocks_count: plan.files.length,
   });
   counts.converted++;
   return { ...report, status: 'converted', commit: committed.commit };
@@ -383,28 +389,6 @@ export async function runHtmlBlockConvert(
 
 // ─── Live deps ───────────────────────────────────────────────────────────────
 
-const ROLE_RANK: Record<string, number> = { OWNER: 4, TEACHER: 3, ASSISTANT: 2, STUDENT: 1 };
-
-/**
- * Who the audit row names: the deck's creator (their highest role in the
- * classroom) when they are still a member, else the classroom's owner. A
- * task has no user of its own, and the audit log needs one.
- */
-async function auditActor(deck: ConvertDeck): Promise<{ userId: string; role: string } | null> {
-  const prisma = getPrisma();
-  const own = await prisma.classroomMembership.findMany({
-    where: { classroom_id: deck.classroom_id, user_id: deck.created_by },
-    select: { role: true },
-  });
-  const best = own.map(row => row.role).sort((a, b) => ROLE_RANK[b] - ROLE_RANK[a])[0];
-  if (best) return { userId: deck.created_by, role: best };
-  const owner = await prisma.classroomMembership.findFirst({
-    where: { classroom_id: deck.classroom_id, role: 'OWNER' },
-    select: { user_id: true },
-  });
-  return owner ? { userId: owner.user_id, role: 'OWNER' } : null;
-}
-
 export function liveConvertDeps(): ConvertDeps {
   return {
     listDecks: async ({ classroomId }) => {
@@ -444,21 +428,18 @@ export function liveConvertDeps(): ConvertDeps {
         folders: [deck.content_path, `${deck.content_path}/blocks`],
       });
     },
+    // After the commit, as a system row: an operator's run, with no person
+    // in Classmoji acting (its payload takes no actor). A failed write is
+    // reported (`audit_miss`) and the deck still counts as converted.
     audit: async (deck, data) => {
-      const actor = await auditActor(deck);
-      if (!actor) return;
-      await ClassmojiService.audit.create(
-        {
-          classroom_id: deck.classroom_id,
-          user_id: actor.userId,
-          role: actor.role,
-          resource_type: 'SLIDES',
-          resource_id: deck.id,
-          action: 'UPDATE',
-          data: data as never,
-        },
-        { dedupe: false }
-      );
+      await ClassmojiService.audit.recordSystem({
+        classroomId: deck.classroom_id,
+        action: 'UPDATE',
+        resourceType: 'SLIDES',
+        resourceId: deck.id,
+        source: HTML_BLOCK_CONVERT_TASK_ID,
+        data,
+      });
     },
     log: (message, detail) => logger.info(message, detail ?? {}),
   };

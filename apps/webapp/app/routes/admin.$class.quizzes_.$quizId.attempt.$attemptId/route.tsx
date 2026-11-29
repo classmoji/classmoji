@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useMemo, useState } from 'react';
 import { data as reply, useLocation, useNavigate, useParams } from 'react-router';
 import { Drawer, ConfigProvider, theme, Modal } from 'antd';
@@ -24,7 +25,7 @@ import {
   quizDrawerView,
   staffAttemptGradePanel,
 } from '~/utils/quizPayloads';
-import { impersonatedBy } from '~/routes/admin.$class.ask-moji/impersonation.server';
+import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import { resolveQuizRequest } from '~/routes/assistant.$class_.regrade-requests/resolveQuizRegrade.server';
 import { isTriggerChatAttempt } from '@classmoji/utils';
 import { attemptAnswerRules } from '@classmoji/utils/quiz-agent';
@@ -82,6 +83,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   if (
     membership &&
     (await closeIfExpired(attemptData.attempt, {
+      request,
       userId: String(userId),
       role: membership.role,
       surface:
@@ -131,10 +133,10 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   // the same way the quiz results page audits its VIEW. The attempt is bound to
   // this classroom by steps 2 and 3, so the row names the classroom the gate
   // authorized and the role it enforced. Reading one's own attempt is not
-  // logged. Repeated loads within the audit service's dedup window fold into
-  // one row.
+  // logged. Repeated loads within seconds are counted on one row.
   if (!viewerOwnsAttempt) {
     await addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId: String(userId),
       role: membership?.role,
@@ -350,6 +352,11 @@ export async function action({ params, request }: Route.ActionArgs) {
       metadata: { quiz_id: quizId, attempt_id: attemptId },
     }
   );
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.quizzes_.$quizId.attempt.$attemptId'
+  );
   const blocked = mutationRefusal(classroom, membership?.role);
   if (blocked) return blocked;
 
@@ -377,7 +384,7 @@ export async function action({ params, request }: Route.ActionArgs) {
       userId,
       body,
       tool: RESOLVE_IN_DRAWER_TOOL,
-      impersonatedBy: await impersonatedBy(request),
+      impersonatedBy: await requestImpersonator(request),
       attemptId: attempt.id,
     });
   }
@@ -392,7 +399,7 @@ export async function action({ params, request }: Route.ActionArgs) {
           : {}),
         actorUserId: userId,
         tool: 'web:quiz_attempt.adjust',
-        impersonatedBy: await impersonatedBy(request),
+        impersonatedBy: await requestImpersonator(request),
       });
       return { ok: true, success: result.changed ? 'Saved' : 'No changes to save' };
     } else if (body?._action === 'revert') {
@@ -400,7 +407,7 @@ export async function action({ params, request }: Route.ActionArgs) {
         attemptId: attempt.id,
         actorUserId: userId,
         tool: 'web:quiz_attempt.revert',
-        impersonatedBy: await impersonatedBy(request),
+        impersonatedBy: await requestImpersonator(request),
       });
       return { ok: true, success: 'Adjustment reverted' };
     }
@@ -501,8 +508,8 @@ export default function AdminQuizAttemptViewDrawer({ loaderData }: Route.Compone
         }
         open={opened}
         onClose={handleClose}
-        maskClosable={false}
-        width="90%"
+        mask={{ closable: false }}
+        size="90%"
         styles={{
           header: {
             backgroundColor: isDarkMode ? '#1f2937' : '#f9f9f9',

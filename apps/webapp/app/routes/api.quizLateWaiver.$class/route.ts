@@ -1,3 +1,4 @@
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { data as errorResponse } from 'react-router';
 
 import { ClassmojiService, QuizLateWaiverError } from '@classmoji/services';
@@ -5,7 +6,6 @@ import { ActionTypes } from '~/constants';
 import { addClassroomAuditLog, assertClassroomAccess } from '~/utils/helpers';
 import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import { mutationRefusal } from '~/utils/mutationRefusal.server';
-import { impersonationAuditFields } from '~/routes/admin.$class.ask-moji/impersonation.server';
 import type { Route } from './+types/route';
 
 /** The audit `data.tool` of this surface (the MCP's is `submission_late_override`). */
@@ -39,12 +39,12 @@ export const QUIZ_LATE_WAIVER_TOOL = 'web:quiz_late_waiver';
  * Nobody waives their own late penalty (the service's `self`, 403).
  *
  * Impersonation: allowed and recorded, as the quiz grade adjustment does
- * (`impersonated_by` on the audit row), and as the repo shield (which records
- * nothing) does not refuse either.
+ * (`impersonated_by` on the audit row, added by the audit funnel), and as the
+ * repo shield (which records nothing) does not refuse either.
  *
- * Audit: one row per actual change (`changed`), never deduped, since the
- * resource id names the assignment and not the student: two students waived
- * on one quiz within seconds are two rows. The MCP writes the same row shape.
+ * Audit: one row per actual change (`changed`); the resource id names the
+ * assignment and not the student, so two students waived on one quiz are
+ * two rows. The MCP writes the same row shape.
  */
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const classSlug = params.class!;
@@ -63,6 +63,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   const refusal = (error: string, status: number) =>
     errorResponse({ action: ActionTypes.UPDATE_QUIZ_LATE_WAIVER, error }, { status });
 
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:api.quizLateWaiver'
+  );
   const blocked = mutationRefusal(classroom, membership?.role, {
     action: ActionTypes.UPDATE_QUIZ_LATE_WAIVER,
   });
@@ -97,6 +102,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
             400
           );
         case 'self':
+          await recordRefusal(
+            request,
+            { userId, classroom, role: membership?.role },
+            { tool: 'web:api.quizLateWaiver', reason: 'self' }
+          );
           return refusal('You cannot waive your own late penalty.', 403);
         case 'not_student':
           return refusal('Student not found for this classroom.', 404);
@@ -109,6 +119,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
   if (result.changed) {
     await addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId,
       role: membership!.role,
@@ -123,9 +134,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         assignment_id: assignmentId,
         quiz_id: result.quizId,
         student_id: studentId,
-        ...(await impersonationAuditFields(request)),
       },
-      dedupe: false,
     });
   }
 

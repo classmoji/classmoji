@@ -11,6 +11,7 @@ import {
   TABLE_HEAD,
   withParams,
 } from '~/components/ui';
+import { ActivityActor } from '~/components/ActivityActor';
 import { ViewAsButton } from '~/components/ViewAsButton';
 import { useNow } from '~/hooks/useNow';
 import { formatDate, relativeTime } from '~/utils/time';
@@ -315,14 +316,10 @@ const ActivityTab = ({ data }: { data: Extract<Data, { activity: unknown }> }) =
           />
           <span className="text-xs text-ink-4 tabular-nums pt-0.5">{relativeTime(a.at, now)}</span>
           <span className="text-ink-1">
-            {a.actor ? (
-              <Link to={`/people/${a.actor.id}`} className="font-medium text-ink-0 hover:underline">
-                {a.actor.name ?? 'Someone'}
-              </Link>
-            ) : (
-              <b className="font-medium text-ink-0">Someone</b>
-            )}{' '}
-            {a.text}
+            <ActivityActor actor={a.actor} system={a.system} /> {a.text}
+            {a.count > 1 ? (
+              <span className="text-xs text-ink-4 tabular-nums"> ×{a.count}</span>
+            ) : null}
             {a.tool ? <span className="text-xs text-ink-4"> · {a.tool}</span> : null}
           </span>
         </li>

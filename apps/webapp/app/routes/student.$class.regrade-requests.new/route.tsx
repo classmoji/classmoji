@@ -12,10 +12,12 @@ import {
   waitForRunCompletion,
   assertClassroomMutationAllowed,
 } from '~/utils/helpers';
+import { auditActor } from '~/utils/auditActor.server';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { userId } = await requireStudentAccess(request, params.class!, {
-    resourceType: 'REGRADE_REQUESTS',
+    resourceType: 'REGRADE_REQUEST',
     action: 'view_new_regrade_form',
   });
 
@@ -80,7 +82,7 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
         disabled: !comment || !assignment,
       }}
     >
-      <Alert message="Explain your regrade/resubmit request below." type="info" showIcon banner />
+      <Alert title="Explain your regrade/resubmit request below." type="info" showIcon banner />
 
       <p className="my-4 text-sm text-gray-500">
         If you want a regrade or to resubmit your assignment, you can use this form to contact the
@@ -89,7 +91,9 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
 
       <Form layout="vertical">
         <Form.Item label="Assignment" name="assignment" required>
+          {/* Starting focus: antd 6's modal would otherwise focus its Close button. */}
           <Select
+            autoFocus
             onChange={setAssignment}
             value={assignment}
             defaultValue={assignment}
@@ -109,10 +113,16 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
 };
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
-  const { userId, classroom, membership } = await requireStudentAccess(request, params.class!, {
-    resourceType: 'REGRADE_REQUESTS',
+  const gate = await requireStudentAccess(request, params.class!, {
+    resourceType: 'REGRADE_REQUEST',
     action: 'submit_regrade_request',
   });
+  const { userId, classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:student.regrade-requests.new'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();
@@ -126,8 +136,35 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     repositoryAssignment.git_repo.classroom_id !== classroom.id ||
     repositoryAssignment.git_repo.student_id !== userId
   ) {
+    // Recorded when the submission exists: another classroom's, or another
+    // student's (the same answer either way, and for a missing one). A
+    // submission of the caller's own team is refused the same way (a team
+    // repository has no single student) and records nothing: it is theirs.
+    if (repositoryAssignment) {
+      const otherClassroom = repositoryAssignment.git_repo.classroom_id !== classroom.id;
+      const ownTeam =
+        !otherClassroom &&
+        // A failed read never changes the refusal; it only leaves the row out.
+        (await ClassmojiService.teamMembership
+          .isTeamMember(repositoryAssignment.git_repo.team_id, userId)
+          .catch(() => true));
+      if (!ownTeam) {
+        await recordRefusal(
+          request,
+          { userId, classroom, role: membership?.role },
+          {
+            tool: 'web:student.regrade-requests.new',
+            reason: otherClassroom ? 'other_classroom' : 'not_owner',
+          }
+        );
+      }
+    }
     throw new Response('Assignment not found or not yours', { status: 403 });
   }
+
+  // The run records the request (REGRADE_REQUEST, CREATE) for the student
+  // the gate admitted, once it is saved.
+  const actor = await auditActor(request, gate, 'web:regrade_requests.create');
 
   try {
     // Payload key must match the task's contract (`gitRepoAssignment` —
@@ -141,6 +178,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       student_id: userId, // Use authenticated userId, NOT data.student_id
       student_comment: data.student_comment,
       previous_grade: repositoryAssignment.grades.map(grade => grade.emoji),
+      auditActor: actor,
     });
 
     await waitForRunCompletion(run.id);

@@ -19,7 +19,7 @@
  * so importing the real service module never touches git/prisma providers.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolContext } from '../../mcp/registry.ts';
 
 const mocks = vi.hoisted(() => ({
@@ -38,6 +38,8 @@ const mocks = vi.hoisted(() => ({
   canonicalizePageCoverRef: vi.fn(),
   compareBranches: vi.fn(),
   auditCreate: vi.fn(),
+  classroomFindAll: vi.fn(),
+  findByClassroomAndUser: vi.fn(),
 }));
 
 // Stub ContentService BEFORE the real pageContent.service module loads, so
@@ -47,6 +49,10 @@ vi.mock('../../../../../packages/services/src/content/ContentService.ts', () => 
 }));
 
 vi.mock('@classmoji/services', async () => {
+  const withAudit = (result: unknown) =>
+    result && typeof result === 'object' && !('audit' in result)
+      ? { ...result, audit: { written: 1, missed: 0 } }
+      : result;
   const pure = await vi.importActual<
     typeof import('../../../../../packages/services/src/classmoji/pageContent.service.ts')
   >('../../../../../packages/services/src/classmoji/pageContent.service.ts');
@@ -66,6 +72,15 @@ vi.mock('@classmoji/services', async () => {
       compareBranches: (...a: unknown[]) => mocks.compareBranches(...a),
     },
     ClassmojiService: {
+      // The classroom lookup a call through the registry makes.
+      classroom: {
+        findAll: (...a: unknown[]) => mocks.classroomFindAll(...a),
+        getClassroomForUI: (c: unknown) => c,
+        getTimeZone: async () => null,
+      },
+      classroomMembership: {
+        findByClassroomAndUser: (...a: unknown[]) => mocks.findByClassroomAndUser(...a),
+      },
       media: { isMediaRoutingError: routing.isMediaRoutingError },
       contentDelivery: {
         uploadFileTypes: (...a: unknown[]) => mocks.uploadFileTypes(...a),
@@ -84,17 +99,28 @@ vi.mock('@classmoji/services', async () => {
         savePageContent: (...a: unknown[]) => mocks.savePageContent(...a),
         getPreviewStatus: (...a: unknown[]) => mocks.getPreviewStatus(...a),
         ensurePreviewBranch: (...a: unknown[]) => mocks.ensurePreviewBranch(...a),
-        acceptPreview: (...a: unknown[]) => mocks.acceptPreview(...a),
-        resolvePreviewConflicts: (...a: unknown[]) => mocks.resolvePreviewConflicts(...a),
-        discardPreview: (...a: unknown[]) => mocks.discardPreview(...a),
-        uploadPageAsset: (...a: unknown[]) => mocks.uploadPageAsset(...a),
+        // The services that write their own audit row answer `audit`; a test
+        // that sets no outcome gets a written row.
+        acceptPreview: async (...a: unknown[]) => withAudit(await mocks.acceptPreview(...a)),
+        resolvePreviewConflicts: async (...a: unknown[]) =>
+          withAudit(await mocks.resolvePreviewConflicts(...a)),
+        discardPreview: async (...a: unknown[]) => withAudit(await mocks.discardPreview(...a)),
+        uploadPageAsset: async (...a: unknown[]) => withAudit(await mocks.uploadPageAsset(...a)),
         resolvePageAssetUrl: (...a: unknown[]) => mocks.resolvePageAssetUrl(...a),
         canonicalizePageCoverRef: (...a: unknown[]) => mocks.canonicalizePageCoverRef(...a),
       },
-      audit: { create: (...a: unknown[]) => mocks.auditCreate(...a) },
+      audit: {
+        create: (...a: unknown[]) => mocks.auditCreate(...a),
+        record: (row: unknown) =>
+          import('../../__tests__/support/auditRecord.ts').then(m =>
+            m.recordThrough(r => mocks.auditCreate(r))(row)
+          ),
+      },
     },
   };
 });
+
+const { callThroughRegistry, resultJson } = await import('../../__tests__/support/registryCall.ts');
 
 const {
   MAX_CONTENT_BASE64_CHARS,
@@ -107,6 +133,19 @@ const {
   pagePreviewAcceptTool,
   pagePreviewDiscardTool,
 } = await import('../pageContent.ts');
+
+/**
+ * The actor the tools hand the services that write their own row: the
+ * caller, its role here, the tool, the MCP's client and `via`.
+ */
+const MCP_ACTOR = (tool: string) => ({
+  userId: 'teacher-1',
+  role: 'TEACHER',
+  tool,
+  impersonatedBy: null,
+  clientId: 'c',
+  via: 'mcp',
+});
 
 const CTX: ToolContext = {
   viewer: { userId: 'teacher-1', clientId: 'c', scopes: new Set(['read', 'write']) },
@@ -204,6 +243,13 @@ beforeEach(() => {
   // service owns the real decision; these tests own the tool's reaction to it.
   mocks.canonicalizePageCoverRef.mockImplementation(async (_page, ref) => ref);
   mocks.compareBranches.mockResolvedValue({ merge_base_sha: 'base-sha' });
+  mocks.classroomFindAll.mockResolvedValue([{ id: 'class-1', status: 'ACTIVE', settings: {} }]);
+  mocks.findByClassroomAndUser.mockResolvedValue({ id: 'm-1', role: 'TEACHER' });
+});
+
+// A handler called directly marks the shared context; no test inherits it.
+afterEach(() => {
+  delete CTX.auditIncomplete;
 });
 
 // ─── S1: cross-classroom pages are invisible to every tool ──────────────────
@@ -1201,16 +1247,27 @@ describe('page_preview_accept', () => {
     );
 
     expect(payload).toEqual({ success: true, merged: true, new_sha: 'merge-sha' });
-    const audit = mocks.auditCreate.mock.calls[0][0] as {
-      action: string;
-      data: Record<string, unknown>;
-    };
-    expect(audit.action).toBe('UPDATE');
-    expect(audit.data).toMatchObject({
-      tool: 'page_preview_accept',
-      outcome: 'merged',
-      new_sha: 'merge-sha',
+    // The service records the merge for the caller; the tool writes no row.
+    expect(mocks.acceptPreview.mock.calls[0][1]).toEqual({
+      actor: MCP_ACTOR('page_preview_accept'),
     });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('a merge whose row the service could not write is marked audit_incomplete', async () => {
+    mocks.getPreviewStatus.mockResolvedValue({ exists: true, commits_ahead: 2 });
+    mocks.acceptPreview.mockResolvedValue({
+      merged: true,
+      sha: 'merge-sha',
+      audit: { written: 0, missed: 1 },
+    });
+
+    const result = await pagePreviewAcceptTool.handler(
+      { classroom: 'org/x', page_id: PAGE_ID },
+      CTX
+    );
+    expect(parse(result)).toEqual({ success: true, merged: true, new_sha: 'merge-sha' });
+    expect(CTX.auditIncomplete).toBe(true);
   });
 
   it('preview_kept (concurrent stacking apply during accept) surfaces in payload + audit', async () => {
@@ -1234,11 +1291,10 @@ describe('page_preview_accept', () => {
       message: expect.stringContaining('preview branch was retained'),
     });
 
-    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(audit.data).toMatchObject({ preview_kept: true, reason: expect.any(String) });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
-  it('conflict: structured per-unit report as a NON-error payload, with guidance + audit', async () => {
+  it('conflict: structured per-unit report as a NON-error payload, with guidance, no row', async () => {
     const units = [
       { id: 'h1', index: 0, ours: { id: 'h1' }, theirs: { id: 'h1' }, base: { id: 'h1' } },
     ];
@@ -1273,15 +1329,9 @@ describe('page_preview_accept', () => {
     expect(payload.message).toContain('5 change(s) auto-merge cleanly');
     expect(payload.message).toContain('1 conflict(s)');
 
-    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(audit.data).toMatchObject({
-      tool: 'page_preview_accept',
-      outcome: 'conflict',
-      conflict_unit_ids: ['h1'],
-      auto_merged: 5,
-      ours_sha: 'ours-sha',
-      theirs_sha: 'theirs-sha',
-    });
+    // Nothing was merged, so nothing is recorded as changed, and no row is owed.
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(CTX.auditIncomplete).toBeUndefined();
   });
 
   it('a semantic auto-merge surfaces semantic + auto_merged in payload and audit', async () => {
@@ -1304,8 +1354,7 @@ describe('page_preview_accept', () => {
       auto_merged: 7,
       new_sha: 'merge-sha',
     });
-    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(audit.data).toMatchObject({ outcome: 'merged', semantic: true, auto_merged: 7 });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('a 409 during the semantic merge maps to CONTENT_CONFLICT', async () => {
@@ -1363,17 +1412,12 @@ describe('page_preview_accept with resolutions', () => {
 
     expect(mocks.acceptPreview).not.toHaveBeenCalled();
     expect(mocks.resolvePreviewConflicts).toHaveBeenCalledTimes(1);
-    expect(mocks.resolvePreviewConflicts.mock.calls[0][1]).toEqual({ resolutions: RESOLUTIONS });
-
-    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(audit.data).toMatchObject({
-      tool: 'page_preview_accept',
-      outcome: 'merged',
-      semantic: true,
+    // The service records the resolved merge for the caller.
+    expect(mocks.resolvePreviewConflicts.mock.calls[0][1]).toEqual({
       resolutions: RESOLUTIONS,
-      auto_merged: 4,
-      new_sha: 'resolved-sha',
+      actor: MCP_ACTOR('page_preview_accept'),
     });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('maps PreviewResolutionError to invalid_params carrying its code AND ids — no audit', async () => {
@@ -1415,6 +1459,7 @@ describe('page_preview_accept with resolutions', () => {
       resolutions: RESOLUTIONS,
       expectedOursSha: 'report-ours-sha',
       expectedTheirsSha: 'report-theirs-sha',
+      actor: MCP_ACTOR('page_preview_accept'),
     });
   });
 
@@ -1465,15 +1510,14 @@ describe('page_preview_discard', () => {
     );
 
     expect(payload).toEqual({ success: true, discarded: true });
-    const audit = mocks.auditCreate.mock.calls[0][0] as {
-      action: string;
-      data: Record<string, unknown>;
-    };
-    expect(audit.action).toBe('DELETE');
-    expect(audit.data).toMatchObject({ tool: 'page_preview_discard', existed: true });
+    // The service records the deleted branch for the caller.
+    expect(mocks.discardPreview.mock.calls[0][1]).toEqual({
+      actor: MCP_ACTOR('page_preview_discard'),
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
-  it('is tolerant of an already-gone preview (still success, with a note)', async () => {
+  it('is tolerant of an already-gone preview (still success, with a note, no DELETE row)', async () => {
     mocks.discardPreview.mockResolvedValue({ discarded: true, existed: false });
 
     const payload = parse(
@@ -1485,7 +1529,80 @@ describe('page_preview_discard', () => {
       discarded: true,
       note: expect.stringMatching(/already gone/),
     });
+    // Nothing was deleted: the service writes no DELETE row, nor does the tool.
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
+});
+
+// ─── The service's missed row, as a client sees it ───────────────────────────
+
+describe('a missed service row through the registry', () => {
+  const WRITTEN = { written: 1, missed: 0 };
+  const MISSED = { written: 0, missed: 1 };
+  const NONE = { written: 0, missed: 0 };
+  const RESOLUTIONS = [{ id: 'h1', choose: 'ours' as const }];
+
+  const cases = [
+    {
+      tool: pagePreviewDiscardTool,
+      args: { classroom: 'org/x', page_id: PAGE_ID },
+      answer: (audit: typeof WRITTEN) =>
+        mocks.discardPreview.mockResolvedValue({ discarded: true, existed: true, audit }),
+    },
+    {
+      tool: pagePreviewAcceptTool,
+      args: { classroom: 'org/x', page_id: PAGE_ID, resolutions: RESOLUTIONS },
+      answer: (audit: typeof WRITTEN) => {
+        mocks.getPreviewStatus.mockResolvedValue({ exists: true, commits_ahead: 1 });
+        mocks.resolvePreviewConflicts.mockResolvedValue({
+          merged: true,
+          semantic: true,
+          auto_merged: 1,
+          resolved: RESOLUTIONS,
+          sha: 'resolved-sha',
+          audit,
+        });
+      },
+    },
+    {
+      tool: pageAssetUploadTool,
+      args: {
+        classroom: 'org/x',
+        page_id: PAGE_ID,
+        filename: 'hero.png',
+        content_base64: PNG_BASE64,
+      },
+      answer: (audit: typeof WRITTEN) =>
+        mocks.uploadPageAsset.mockResolvedValue({
+          url: 'pages/syllabus/assets/1700000000000-hero.png',
+          path: 'pages/syllabus/assets/1700000000000-hero.png',
+          sha: 'blob-sha',
+          displayUrl: SIGNED_COVER_URL,
+          audit,
+        }),
+    },
+  ];
+
+  it.each(cases.map(c => [c.tool.name, c] as const))(
+    '%s: the same answer, with audit_incomplete only when the row was missed',
+    async (_name, { tool, args, answer }) => {
+      answer(WRITTEN);
+      const written = await callThroughRegistry(tool, args, 'teacher-1');
+      expect(written.isError).toBeFalsy();
+      expect(resultJson(written)).not.toHaveProperty('audit_incomplete');
+
+      answer(MISSED);
+      const missed = await callThroughRegistry(tool, args, 'teacher-1');
+      expect(missed.isError).toBeFalsy();
+      expect(resultJson(missed)).toEqual({ ...resultJson(written), audit_incomplete: true });
+
+      // A call that owed no row (a branch already gone) gets no field.
+      answer(NONE);
+      expect(resultJson(await callThroughRegistry(tool, args, 'teacher-1'))).toEqual(
+        resultJson(written)
+      );
+    }
+  );
 });
 
 // ─── Cover image on the read side ────────────────────────────────────────────
@@ -1628,22 +1745,13 @@ describe('page_asset_upload', () => {
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
-  it('audits the upload against the page', async () => {
+  it('hands the service the caller, which records the upload against the page', async () => {
     await upload();
 
-    expect(mocks.auditCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        classroom_id: 'class-1',
-        resource_type: 'PAGES',
-        resource_id: PAGE_ID,
-        action: 'UPDATE',
-        data: expect.objectContaining({
-          tool: 'page_asset_upload',
-          path: 'pages/syllabus/assets/1700000000000-hero.png',
-          sha: 'blob-sha',
-        }),
-      })
-    );
+    expect(mocks.uploadPageAsset.mock.calls[0][3]).toEqual({
+      actor: MCP_ACTOR('page_asset_upload'),
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('accepts a whole data: URL, not just the payload', async () => {

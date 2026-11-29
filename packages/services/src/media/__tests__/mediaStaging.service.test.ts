@@ -532,7 +532,10 @@ describe('placeStagedObject', () => {
     });
     expect(uploadPageAsset.mock.calls[0][2]).toBe('diagram.png');
     // Deterministic per upload, so a retried placement finds its own file.
-    expect(uploadPageAsset.mock.calls[0][3]).toEqual({ storedName: 'diagram-77777777.png' });
+    expect(uploadPageAsset.mock.calls[0][3]).toEqual({
+      storedName: 'diagram-77777777.png',
+      actor: null,
+    });
     expect((uploadPageAsset.mock.calls[0][1] as Buffer).length).toBe(4096);
     expect(prisma.mediaObject.updateMany.mock.calls.at(-1)?.[0]).toMatchObject({
       where: { id: MEDIA_ID, status: 'STAGING' },
@@ -828,8 +831,8 @@ describe('placeStagedObject: a retry after the commit landed', () => {
       ref: 'pages/lab-1/assets/diagram-77777777.png',
     });
     expect(uploadPageAsset.mock.calls.map(call => call[3])).toEqual([
-      { storedName: 'diagram-77777777.png' },
-      { storedName: 'diagram-77777777.png' },
+      { storedName: 'diagram-77777777.png', actor: null },
+      { storedName: 'diagram-77777777.png', actor: null },
     ]);
   });
 });

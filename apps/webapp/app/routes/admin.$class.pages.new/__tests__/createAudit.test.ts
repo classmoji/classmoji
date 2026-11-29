@@ -10,11 +10,15 @@
  *   than through the form action above.
  *
  * All three write the same 'PAGES'/'CREATE' shape the MCP page_create tool
- * writes, differing only in `tool` — which names the flow and, because the
- * audit service dedups on it, keeps two quick creates from collapsing.
+ * writes, differing only in `tool`, which names the flow.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { sameObject } from '../../../__tests__/support/sameObject.ts';
+
+/** The request the route under test was last called with. */
+let routeRequest: Request;
 
 const mocks = vi.hoisted(() => ({
   assertClassroomAccess: vi.fn(),
@@ -92,7 +96,7 @@ const CLASSROOM = {
 const formRequest = (url: string, body: Record<string, string | Blob>) => {
   const formData = new FormData();
   for (const [key, value] of Object.entries(body)) formData.append(key, value);
-  return new Request(url, { method: 'POST', body: formData });
+  return (routeRequest = new Request(url, { method: 'POST', body: formData }));
 };
 
 /** The single audit entry the action wrote. */
@@ -135,6 +139,7 @@ describe('admin.$class.pages.new — audit rows', () => {
 
     expect(result).toMatchObject({ created: true });
     expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith({
+      request: sameObject(routeRequest),
       classroomId: 'class-1',
       userId: 'owner-1',
       role: 'OWNER',
@@ -228,11 +233,43 @@ describe('api.pages.batch — audit rows', () => {
     expect(auditEntry().metadata).toMatchObject({ linked_repository_id: 'repo-7' });
   });
 
-  it('writes no row for batch-init, which creates no page', async () => {
-    mocks.ensureContentRepo.mockResolvedValue({ repoName: 'cs52-content' });
+  it('writes no row for a batch-init whose content repository was already there', async () => {
+    mocks.ensureContentRepo.mockResolvedValue({ repoName: 'cs52-content', created: false });
 
-    await submit({ intent: 'batch-init', classSlug: CLASS_SLUG });
+    const res = (await submit({ intent: 'batch-init', classSlug: CLASS_SLUG })) as Response;
 
+    await expect(res.json()).resolves.toEqual({ initialized: true, repoName: 'cs52-content' });
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('records a batch-init that made the content repository, in the gate classroom', async () => {
+    mocks.ensureContentRepo.mockResolvedValue({ repoName: 'cs52-content', created: true });
+
+    const res = (await submit({ intent: 'batch-init', classSlug: CLASS_SLUG })) as Response;
+
+    await expect(res.json()).resolves.toEqual({ initialized: true, repoName: 'cs52-content' });
+    expect(mocks.ensureContentRepo).toHaveBeenCalledWith('class-1');
+    expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith({
+      request: sameObject(routeRequest),
+      classroomId: 'class-1',
+      userId: 'owner-1',
+      role: 'OWNER',
+      action: 'CREATE',
+      resourceType: 'REPOSITORIES',
+      resourceId: 'class-1',
+      metadata: {
+        tool: 'web:pages.batch_init',
+        content_repo_created: true,
+      },
+    });
+  });
+
+  it('writes no row when the content repository could not be made', async () => {
+    mocks.ensureContentRepo.mockRejectedValue(new Error('no permission'));
+
+    const res = (await submit({ intent: 'batch-init', classSlug: CLASS_SLUG })) as Response;
+
+    await expect(res.json()).resolves.toEqual({ error: 'no permission' });
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 

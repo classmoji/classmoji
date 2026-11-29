@@ -1,7 +1,7 @@
 import { useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
-import { Table, Button, Tag, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
+import { App, Table, Button, Tag, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
 import { useCallout } from '@classmoji/ui-components';
 import { IconEye, IconArrowLeft, IconClock, IconTrophy } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
@@ -25,6 +25,7 @@ import {
 } from '~/utils/quizPayloads';
 import { namedAction } from '~/utils/namedAction.server';
 import { assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 dayjs.extend(relativeTime);
 
@@ -179,12 +180,13 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
         }
       : null;
 
-  addAuditLog({
+  await addAuditLog({
     request,
     params,
     action: 'VIEW',
     resourceType: 'QUIZ_DETAILS',
     resourceId: quiz.id.toString(),
+    metadata: { tool: 'web:quiz.view' },
   });
 
   // Rows carry the fields this page renders and nothing else — see
@@ -270,6 +272,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   });
   // Every branch of this action mutates, so the classroom-status check belongs
   // with the gate rather than inside a branch.
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.quizzes_.$quizId'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   if (!(await quizzesVisibleOrThrow(classroom.id))) {
@@ -289,20 +296,32 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     async clearMyAttempts() {
       // Delete only this authenticated user's attempts for this specific quiz
       // The userId from assertClassroomAccess ensures we only clear the authenticated user's attempts
-      await ClassmojiService.quizAttempt.clearForUserAndQuiz(userId, quizId, classroom.id);
+      const result = await ClassmojiService.quizAttempt.clearForUserAndQuiz(
+        userId,
+        quizId,
+        classroom.id
+      );
 
       // This route's loader already logs a VIEW; the mutation logged nothing.
       // Scoped to one quiz, so the quiz is the affected resource — which is
       // what distinguishes it from the classroom-wide clear on the quiz list.
-      await addClassroomAuditLog({
-        classroomId: classroom.id,
-        userId,
-        role: membership!.role,
-        action: 'DELETE',
-        resourceType: 'QUIZ',
-        resourceId: quizId,
-        metadata: { tool: 'web:quiz.clear_my_attempts', scope: 'quiz' },
-      });
+      // Nothing deleted, nothing to record.
+      if (result.deletedCount > 0) {
+        await addClassroomAuditLog({
+          request,
+          classroomId: classroom.id,
+          userId,
+          role: membership!.role,
+          action: 'DELETE',
+          resourceType: 'QUIZ',
+          resourceId: quizId,
+          metadata: {
+            tool: 'web:quiz.clear_my_attempts',
+            scope: 'quiz',
+            deleted_count: result.deletedCount,
+          },
+        });
+      }
 
       return new Response(
         JSON.stringify({ success: 'Your preview attempts for this quiz have been cleared' }),
@@ -317,6 +336,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
 const QuizView = ({ loaderData }: Route.ComponentProps) => {
   const callout = useCallout();
+  const { modal } = App.useApp();
   const { quiz, students, stats, adminAttempt, lateWaiver } = loaderData;
   const waivable = new Set(lateWaiver?.studentIds ?? []);
   useAskMojiViewing({ kind: 'quiz', id: quiz.id, title: quiz.name });
@@ -385,7 +405,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       const result = await response.json().catch(() => null);
 
       if (!result?.success) {
-        Modal.error({
+        modal.error({
           title: 'Cannot Start Preview',
           content:
             typeof result?.message === 'string' && result.message
@@ -399,7 +419,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       navigate(`/${rolePrefix}/${classSlug}/quizzes/${quizId}/preview/${result.attemptId}`);
     } catch (error: unknown) {
       console.error('[Preview] Error creating attempt:', error);
-      Modal.error({
+      modal.error({
         title: 'Error',
         content: 'Failed to create preview attempt. Please try again.',
       });
@@ -419,7 +439,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       // Check for existing in-progress attempt to determine action. An
       // unfinished one from the retired ai-agent runtime can't be resumed.
       if (adminAttempt?.open) {
-        Modal.confirm({
+        modal.confirm({
           title: 'Resume or Start New?',
           content:
             'You have an in-progress preview attempt. Would you like to resume or start fresh?',
@@ -445,7 +465,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
     } else {
       // Non-code-aware quiz - proceed without repo selection
       if (adminAttempt?.open) {
-        Modal.confirm({
+        modal.confirm({
           title: 'Resume or Start New?',
           content:
             'You have an in-progress preview attempt. Would you like to resume or start fresh?',
@@ -482,12 +502,12 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
   };
 
   const handleClearMyAttempts = () => {
-    Modal.confirm({
+    modal.confirm({
       title: 'Clear Your Preview Attempts',
       content:
         'This will delete all your preview attempts for this quiz. This action cannot be undone.',
       okText: 'Clear',
-      okType: 'danger',
+      okButtonProps: { danger: true },
       onOk: () => {
         fetcher.submit(
           { _action: 'clearMyAttempts' },
@@ -845,10 +865,10 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             placeholder={`Select a ${terms.repo}`}
             value={selectedRepo}
             onChange={setSelectedRepo}
-            showSearch
-            filterOption={(input, option) =>
-              option!.label.toLowerCase().includes(input.toLowerCase())
-            }
+            showSearch={{
+              filterOption: (input, option) =>
+                option!.label.toLowerCase().includes(input.toLowerCase()),
+            }}
             options={repos.map((r: Record<string, unknown>) => ({
               value: ((r.ref as string | undefined) ?? r.name) as string,
               label: r.name as string,

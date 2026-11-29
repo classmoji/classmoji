@@ -20,6 +20,7 @@ vi.mock('@classmoji/services', () => ({ ClassmojiService: {}, ContentService: {}
 const {
   gitBlobSha,
   htmlBlockConvert,
+  liveConvertDeps,
   parseConvertPayload,
   planDeckConversion,
   runHtmlBlockConvert,
@@ -311,13 +312,15 @@ describe('runHtmlBlockConvert', () => {
       treeSha: 'tree-1',
     });
     expect(deps.audit).toHaveBeenCalledWith(deckRow('d1'), {
-      tool: 'task:html_block.convert',
+      event: 'html_blocks_converted',
       slide_id: 'd1',
       commit: 'commit-1',
       blocks: [
-        { block_id: 'old1', path: paths[0] },
-        { block_id: 'old2', path: paths[1] },
+        // The file inside the deck, without the deck's own path.
+        { block_id: 'old1', file: paths[0].slice('slides/d1/'.length) },
+        { block_id: 'old2', file: paths[1].slice('slides/d1/'.length) },
       ],
+      blocks_count: 2,
     });
 
     // Run again: nothing left to convert.
@@ -352,5 +355,36 @@ describe('runHtmlBlockConvert', () => {
     const capped = await runHtmlBlockConvert({ dryRun: true, limit: 1 }, limited.deps);
     expect(capped.decks).toHaveLength(1);
     expect(capped.counts.scanned).toBe(1);
+  });
+});
+
+describe('the live audit row, after the commit', () => {
+  it('is a system row in the deck classroom, naming no person', async () => {
+    const { ClassmojiService } = await import('@classmoji/services');
+    const recordSystem = vi.fn(async () => ({ written: true }));
+    const record = vi.fn(async () => ({ written: true }));
+    Object.assign(ClassmojiService, { audit: { recordSystem, record } });
+
+    const data = { event: 'html_blocks_converted', slide_id: 'd1', commit: 'c1' };
+    await expect(liveConvertDeps().audit(deckRow('d1'), data)).resolves.toBeUndefined();
+    expect(recordSystem).toHaveBeenCalledWith({
+      classroomId: deckRow('d1').classroom_id,
+      action: 'UPDATE',
+      resourceType: 'SLIDES',
+      resourceId: 'd1',
+      source: 'html-block-convert',
+      data,
+    });
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('resolves when the row is not written, so the deck still counts as converted', async () => {
+    const { ClassmojiService } = await import('@classmoji/services');
+    const recordSystem = vi.fn(async () => ({ written: false }));
+    Object.assign(ClassmojiService, { audit: { recordSystem } });
+    await expect(
+      liveConvertDeps().audit(deckRow('d1'), { event: 'html_blocks_converted' })
+    ).resolves.toBeUndefined();
+    expect(recordSystem).toHaveBeenCalledTimes(1);
   });
 });

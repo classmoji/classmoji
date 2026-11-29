@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useFetcher, useParams } from 'react-router';
-import { Button, Input, Popconfirm, Select, Switch, Tooltip } from 'antd';
+import { Button, Input, Popconfirm, Select, Space, Switch, Tooltip } from 'antd';
 import { IconCrown, IconExternalLink } from '@tabler/icons-react';
 import { namedAction } from '~/utils/namedAction.server';
 
@@ -32,7 +32,9 @@ import {
   type DnsRow,
 } from './customDomain.ts';
 import type { SubdomainAvailabilityResponse } from '../api.site.availability/availability.ts';
+import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal, refusalRecorded } from '@classmoji/auth/refusal-audit';
 
 /**
  * Class Settings › Website — where an instructor turns the public course site
@@ -230,13 +232,21 @@ const provisionCert = async (domain: string): Promise<{ certError?: string }> =>
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const classSlug = params.class!;
 
-  const { classroom, membership } = await assertClassroomAccess({
+  const gate = await assertClassroomAccess({
     request,
     classroomSlug: classSlug,
     allowedRoles: ['OWNER'],
     resourceType: 'SITE_SETTINGS',
     attemptedAction: 'modify',
   });
+  const { classroom, membership } = gate;
+  // Who the site service records each change for.
+  const actor = (tool: string) => auditActor(request, gate, tool);
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.settings.website'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = (await request.json()) as {
@@ -252,9 +262,10 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   return namedAction(request, {
     async claimSubdomain() {
       try {
-        const site = await ClassmojiService.site.validateAndClaimSubdomain(
+        const { site } = await ClassmojiService.site.validateAndClaimSubdomain(
           classroom.id,
-          data.subdomain ?? ''
+          data.subdomain ?? '',
+          await actor('web:settings.website.claim_subdomain')
         );
         return { success: `Claimed ${site.subdomain}` };
       } catch (error: unknown) {
@@ -266,11 +277,15 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       try {
         // Only the keys actually submitted reach the service — `undefined`
         // means "leave it alone", and each control submits one key.
-        await ClassmojiService.site.upsertSiteSettings(classroom.id, {
-          ...(data.is_enabled === undefined ? {} : { is_enabled: data.is_enabled }),
-          ...(data.home_page_id === undefined ? {} : { home_page_id: data.home_page_id }),
-          ...(data.show_schedule === undefined ? {} : { show_schedule: data.show_schedule }),
-        });
+        await ClassmojiService.site.upsertSiteSettings(
+          classroom.id,
+          {
+            ...(data.is_enabled === undefined ? {} : { is_enabled: data.is_enabled }),
+            ...(data.home_page_id === undefined ? {} : { home_page_id: data.home_page_id }),
+            ...(data.show_schedule === undefined ? {} : { show_schedule: data.show_schedule }),
+          },
+          await actor('web:settings.website.save')
+        );
         return { success: 'Website settings updated' };
       } catch (error: unknown) {
         return siteErrorPayload(error) ?? unexpected('save', error);
@@ -279,7 +294,10 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
     async removeSite() {
       try {
-        const removed = await ClassmojiService.site.deleteSiteForClassroom(classroom.id);
+        const { removed } = await ClassmojiService.site.deleteSiteForClassroom(
+          classroom.id,
+          await actor('web:settings.website.remove_site')
+        );
         return { success: `Site removed — ${removed.subdomain} is free again` };
       } catch (error: unknown) {
         return siteErrorPayload(error) ?? unexpected('remove', error);
@@ -298,7 +316,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
      */
     async saveCustomDomain() {
       try {
-        await assertProTier(classSlug);
+        await refusalRecorded(
+          request,
+          { userId: gate.userId, classroom, role: membership?.role },
+          { tool: 'web:settings.website.custom_domain', reason: 'plan' },
+          () => assertProTier(classSlug)
+        );
       } catch {
         return {
           error: 'Custom domains require an active Pro subscription.',
@@ -307,9 +330,10 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
 
       try {
-        const updated = await ClassmojiService.site.setCustomDomain(
+        const { site: updated } = await ClassmojiService.site.setCustomDomain(
           classroom.id,
-          data.custom_domain ?? ''
+          data.custom_domain ?? '',
+          await actor('web:settings.website.custom_domain')
         );
         const domain = updated.custom_domain!;
         const { certError } = await provisionCert(domain);
@@ -374,7 +398,10 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
      */
     async removeCustomDomain() {
       try {
-        const { released } = await ClassmojiService.site.clearCustomDomain(classroom.id);
+        const { released } = await ClassmojiService.site.clearCustomDomain(
+          classroom.id,
+          await actor('web:settings.website.remove_custom_domain')
+        );
         return {
           success: released
             ? `Disconnected ${released} — you can remove its DNS records now`
@@ -654,15 +681,17 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
         {editing || !site ? (
           <>
             <div className="flex flex-wrap items-center gap-3">
-              <Input
-                value={subdomain}
-                onChange={event => setSubdomain(event.target.value)}
-                onPressEnter={() => claimable && claim()}
-                addonAfter={`.${baseDomain}`}
-                placeholder="cs52"
-                aria-label="Subdomain"
-                className="max-w-sm"
-              />
+              <Space.Compact block className="max-w-sm">
+                <Input
+                  value={subdomain}
+                  onChange={event => setSubdomain(event.target.value)}
+                  onPressEnter={() => claimable && claim()}
+                  placeholder="cs52"
+                  aria-label="Subdomain"
+                  className="min-w-0"
+                />
+                <Space.Addon>{`.${baseDomain}`}</Space.Addon>
+              </Space.Compact>
               {availability && availability.status !== 'empty' && (
                 <span className={`text-sm font-medium ${statusTone[availability.status] ?? ''}`}>
                   {availability.status === 'available'
@@ -761,9 +790,8 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
             disabled={!site}
             loading={homePageFetcher.state !== 'idle'}
             placeholder="Choose a page"
-            showSearch
+            showSearch={{ optionFilterProp: 'label' }}
             allowClear
-            optionFilterProp="label"
             aria-label="Home page"
             onChange={value => saveSetting(homePageFetcher, { home_page_id: value ?? null })}
             options={pageOptions.map(page => ({ value: page.id, label: page.title }))}

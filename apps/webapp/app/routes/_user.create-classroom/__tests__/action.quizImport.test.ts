@@ -43,6 +43,8 @@ vi.mock('@classmoji/auth/server', () => ({
 // injects, so the wrapper is the identity.
 vi.mock('~/utils/helpers', () => ({
   checkAuth: (fn: (args: unknown) => unknown) => fn,
+  // The classroom's CREATE row has its own tests (createAudit.test.ts).
+  addClassroomAuditLog: vi.fn(async () => {}),
 }));
 
 vi.mock('@classmoji/services', () => ({

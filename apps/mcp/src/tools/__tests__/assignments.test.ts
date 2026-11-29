@@ -44,7 +44,13 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: {
       findByClassroomAndUser: (...a: unknown[]) => mocks.membershipFindByClassroomAndUser(...a),
     },
-    audit: { create: (...a: unknown[]) => mocks.auditCreate(...a) },
+    audit: {
+      create: (...a: unknown[]) => mocks.auditCreate(...a),
+      record: (row: unknown) =>
+        import('../../__tests__/support/auditRecord.ts').then(m =>
+          m.recordThrough(r => mocks.auditCreate(r))(row)
+        ),
+    },
   },
 }));
 
@@ -324,6 +330,8 @@ describe('assignment_update: grader_deadline and release_at', () => {
     const audit = mocks.auditCreate.mock.calls[0][0] as { data: unknown };
     expect(audit.data).toEqual({
       tool: 'assignment_update',
+      via: 'mcp',
+      client_id: 'c',
       fields: ['grader_deadline', 'release_at'],
       values: {
         grader_deadline: new Date(GRADER).toISOString(),
@@ -332,8 +340,7 @@ describe('assignment_update: grader_deadline and release_at', () => {
       value: expect.any(String),
       opened_in_repos: 0,
     });
-    // The dedup key: a digest of what was written, so two different edits
-    // inside audit's 5s window stay two rows.
+    // `value`: a digest of what was written.
     const data = audit.data as { values: unknown; value: string };
     expect(data.value).toBe(JSON.stringify(data.values));
   });
@@ -352,6 +359,8 @@ describe('assignment_update: grader_deadline and release_at', () => {
     const audit = mocks.auditCreate.mock.calls[0][0] as { data: unknown };
     expect(audit.data).toEqual({
       tool: 'assignment_update',
+      via: 'mcp',
+      client_id: 'c',
       fields: ['grader_deadline', 'release_at'],
       values: { grader_deadline: null, release_at: null },
       value: expect.any(String),
@@ -373,6 +382,8 @@ describe('assignment_update: grader_deadline and release_at', () => {
     const audit = mocks.auditCreate.mock.calls[0][0] as { data: unknown };
     expect(audit.data).toEqual({
       tool: 'assignment_update',
+      via: 'mcp',
+      client_id: 'c',
       fields: ['student_deadline', 'weight', 'grades_released', 'release_at'],
       values: {
         student_deadline: new Date('2026-07-21T23:59:00-04:00').toISOString(),
@@ -531,8 +542,7 @@ describe('assignment_update: module_id (moving an assignment to another module)'
         fields: ['module_id'],
         values: { module_id: 'mod-2' },
         from_module_id: 'mod-1',
-        // Both ends are in the dedup key: a move here from somewhere else
-        // inside audit's 5s window is a different row.
+        // Both ends of the move.
         value: JSON.stringify({ module_id: 'mod-2', from_module_id: 'mod-1' }),
       },
     });
@@ -556,6 +566,8 @@ describe('assignment_update: module_id (moving an assignment to another module)'
     expect(auditData(0)).toMatchObject({ fields: ['module_id'], from_module_id: 'mod-1' });
     expect(auditData(1)).toEqual({
       tool: 'assignment_update',
+      via: 'mcp',
+      client_id: 'c',
       fields: ['weight'],
       values: { weight: 40 },
       value: JSON.stringify({ weight: 40 }),

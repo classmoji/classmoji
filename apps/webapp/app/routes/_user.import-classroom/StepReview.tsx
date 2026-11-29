@@ -80,8 +80,8 @@ export default function StepReview({
   return (
     <div>
       <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">
-        Review and confirm. Imported classrooms start GitHub-free; install the Classmoji app later
-        to enable live syncing and grading.
+        Review and confirm. Each classroom&apos;s Github organization must have the Classmoji Github
+        app installed, and you must be one of its owners.
       </p>
 
       {bundleWarnings.length > 0 && (
@@ -89,7 +89,7 @@ export default function StepReview({
           className="mb-4"
           type="warning"
           showIcon
-          message="Some items were skipped while reading the export"
+          title="Some items were skipped while reading the export"
           description={
             <ul className="list-disc ml-5">
               {bundleWarnings.slice(0, 8).map((w, i) => (

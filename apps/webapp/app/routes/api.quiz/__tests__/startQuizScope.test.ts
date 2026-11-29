@@ -36,13 +36,15 @@ vi.mock('@classmoji/services', () => ({
     },
     gitRepo: { findByStudent: vi.fn() },
     aiConversation: { addMessage: vi.fn() },
-    audit: { create: vi.fn() },
+    audit: { create: vi.fn(), record: vi.fn(async () => ({ written: true })) },
   },
   QuizAttemptNotFoundError: class QuizAttemptNotFoundError extends Error {},
 }));
 
 vi.mock('~/utils/helpers', () => ({
   assertClassroomAccess: (...a: unknown[]) => assertAccessMock(...a),
+  // A new attempt's row has its own tests (attemptAudit.test.ts).
+  addClassroomAuditLog: async () => {},
 }));
 
 vi.mock('~/utils/classroomProFlag.server', () => ({
@@ -186,6 +188,11 @@ describe('api.quiz startQuiz — writes stay inside the authorized classroom', (
   it('creates a new attempt when none is named, leaving the resume path alone', async () => {
     await start(undefined);
 
-    expect(createNewMock).toHaveBeenCalledWith(QUIZ_ID, 'student-1', { role: 'STUDENT' });
+    expect(createNewMock).toHaveBeenCalledWith(
+      QUIZ_ID,
+      'student-1',
+      { role: 'STUDENT' },
+      { impersonatedBy: null }
+    );
   });
 });

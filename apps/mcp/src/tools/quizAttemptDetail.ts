@@ -81,7 +81,7 @@ import {
   QUIZ_STAFF,
   requireClassroomCtx,
   scopedNotFound,
-  writeAudit,
+  writeAuditOrFail,
 } from './shared.ts';
 
 interface GetQuizAttemptArgs {
@@ -708,7 +708,13 @@ export const getQuizAttemptTool: ToolDefinition<GetQuizAttemptArgs> = {
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
     if (!(await ClassmojiService.entitlement.quizzesVisibleOrThrow(classroomId))) {
-      throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+      throw new ToolError(
+        'forbidden',
+        'Quizzes are not available in this classroom',
+        undefined,
+        undefined,
+        { refusal: 'feature_off' }
+      );
     }
 
     const quiz = await loadQuizInClassroom(args.quiz_id, ctx);
@@ -842,10 +848,9 @@ export const getQuizAttemptTool: ToolDefinition<GetQuizAttemptArgs> = {
         : null;
 
     // Reading one's own attempt (a preview) is not logged, as on the web. A
-    // transcript read is always its own row: the audit service's 5-second
-    // window would otherwise fold it into a plain read just before it.
+    // transcript read is told apart from a plain read by include_transcript.
     if (!ownsAttempt)
-      await writeAudit(ctx, {
+      await writeAuditOrFail(ctx, {
         resource_type: 'QUIZ_ATTEMPT',
         resource_id: attempt.id,
         action: 'VIEW',
@@ -855,7 +860,6 @@ export const getQuizAttemptTool: ToolDefinition<GetQuizAttemptArgs> = {
           student_id: userId,
           include_transcript: includeTranscript,
         },
-        ...(includeTranscript ? { dedupe: false } : {}),
       });
 
     return ok({

@@ -5,8 +5,11 @@ import { gitTerms } from '~/utils/gitWeb';
 import { ClassmojiService, HelperService } from '@classmoji/services';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { ActionTypes } from '~/constants';
+import { auditActor } from '~/utils/auditActor.server';
+import { addClassroomAuditLog } from '~/utils/helpers';
 import { tasks } from '@trigger.dev/sdk/v3';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 const REPO_NOT_FOUND = 'Repository not found.';
 const SUBMISSION_NOT_FOUND = 'Submission not found.';
@@ -19,10 +22,16 @@ const SUBMISSION_NOT_FOUND = 'Submission not found.';
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
 
-  const { classroom, userId, membership } = await requireClassroomAdmin(request, classSlug, {
+  const gate = await requireClassroomAdmin(request, classSlug, {
     resourceType: 'REPOSITORIES',
     action: 'repository_action',
   });
+  const { classroom, userId, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.repos_.$title'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();
@@ -43,6 +52,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       if (!repository) return { action: 'CALCULATE_REPO_CONTRIBUTIONS', error: REPO_NOT_FOUND };
 
       return startContributionsCalculation({
+        request,
         classroom,
         repositoryId: repository.id,
         userId,
@@ -58,13 +68,16 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         : null;
       if (!gitRepo) return { action: ActionTypes.DELETE_REPO, error: REPO_NOT_FOUND };
 
-      // The stored name, in this classroom's organization.
+      // The stored name, in this classroom's organization. The service
+      // records the delete (REPOSITORY / DELETE on the student repo).
       await HelperService.deleteRepository({
         id: gitRepo.id,
         name: gitRepo.name,
         gitOrganization: classroom.git_organization,
         classroomId: classroom.id,
         deleteFromGithub: true,
+        repositoryId: pageRepository?.id ?? null,
+        actor: await auditActor(request, gate, 'web:repos.delete_student_repo'),
       });
       return {
         action: ActionTypes.DELETE_REPO,
@@ -82,6 +95,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         gitRepoAssignmentId: data?.repoAssignmentId,
         graderId: data?.graderId,
         repositoryId: pageRepository.id,
+        actor: await auditActor(request, gate, 'web:graders.add'),
       });
       if (result.status === 'submission_not_found') {
         return { action: ActionTypes.ADD_GRADER, error: SUBMISSION_NOT_FOUND };
@@ -111,6 +125,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         gitRepoAssignmentId: data?.repoAssignmentId,
         graderId: data?.graderId,
         repositoryId: pageRepository.id,
+        actor: await auditActor(request, gate, 'web:graders.remove'),
       });
       if (result.status === 'submission_not_found') {
         return { action: ActionTypes.REMOVE_GRADER, error: SUBMISSION_NOT_FOUND };
@@ -143,11 +158,36 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       );
       if (!repository) return { action: 'CREATE_PROJECTS', error: REPO_NOT_FOUND };
 
+      // The repos the run will make a board for, counted before it starts
+      // (it sets each one's project as it goes). Unknown if it cannot be read.
+      const repos = await ClassmojiService.gitRepo
+        .countForRepository(classroom.id, repository.id, { withoutProject: true })
+        .catch((error: unknown) => {
+          console.error('[createProjects] Could not count the repos for the audit row:', error);
+          return null;
+        });
+
       // Trigger the backfill task to create projects for repos without them
       const handle = await tasks.trigger('gh-create_projects_for_repository', {
         repositoryId: repository.id,
         classroomSlug: classSlug,
       });
+
+      // One row per backfill, once its run is queued. When every repo has a
+      // board already the run makes none, and nothing is recorded; a count
+      // that cannot be read leaves it unknown and the row is written.
+      if (repos !== 0) {
+        await addClassroomAuditLog({
+          request,
+          classroomId: classroom.id,
+          userId,
+          role: membership!.role,
+          action: 'CREATE',
+          resourceType: 'GITHUB_PROJECTS',
+          resourceId: repository.id,
+          metadata: { tool: 'web:repos.create_projects', repos },
+        });
+      }
 
       return {
         action: 'CREATE_PROJECTS',
