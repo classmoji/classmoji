@@ -137,6 +137,8 @@ const POLL_GRACE_MS = 2 * 24 * 60 * 60 * 1000;
 /** How far back a deadline can be and still be extended into the poll window. */
 const POLL_EXTENSION_HORIZON_MS = 30 * 24 * 60 * 60 * 1000;
 const POLL_MAX_REPOS = 500;
+/** The poll's task id, and the source of the submission rows its pushes get. */
+const POLL_PUSHES_SOURCE = 'gitlab-poll-pushes';
 
 const ACTIVE_ASSIGNMENT = {
   type: 'REPO',
@@ -253,7 +255,10 @@ export async function pollGitlabPushes(): Promise<{
       for (const push of pushes) {
         if (setupUser && push.author === setupUser) continue;
         await ClassmojiService.gitRepo.recordPushTime(repo.id, push.at);
-        await ClassmojiService.gitRepoAssignment.recordPush(repo.id, push.at);
+        // Each submission this push set or moved gets a system row.
+        await ClassmojiService.gitRepoAssignment.recordPush(repo.id, push.at, {
+          source: POLL_PUSHES_SOURCE,
+        });
         result.recorded += 1;
       }
     } catch (error: unknown) {
@@ -278,7 +283,7 @@ export async function pollGitlabPushes(): Promise<{
  * shows up, never whether it was on time.
  */
 export const pollGitlabPushesTask = schedules.task({
-  id: 'gitlab-poll-pushes',
+  id: POLL_PUSHES_SOURCE,
   // Runs again on its schedule, and that next run is the retry.
   retry: { maxAttempts: 1 },
   cron: '*/30 * * * *',
