@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
   updateMany: vi.fn(),
   getInstallation: vi.fn(),
+  findClassrooms: vi.fn(),
+  auditCreate: vi.fn(),
 }));
 
 // `task()` normally returns a trigger handle; return the config so the test can
@@ -47,6 +49,9 @@ vi.mock('@classmoji/database', async () => ({
       upsert: (...a: unknown[]) => mocks.upsert(...a),
       updateMany: (...a: unknown[]) => mocks.updateMany(...a),
     },
+    // The system rows: the org's classrooms, and the rows themselves.
+    classroom: { findMany: (...a: unknown[]) => mocks.findClassrooms(...a) },
+    auditLog: { create: (...a: unknown[]) => mocks.auditCreate(...a) },
   }),
 }));
 
@@ -92,7 +97,7 @@ const runCreated = (p = payload()) =>
     }
   ).run(p);
 
-const runDeleted = (p = payload()) =>
+const runDeleted = (p: ReturnType<typeof payload> & { sender?: unknown } = payload()) =>
   (
     appUninstalledHandlerTask as unknown as {
       run: (payload: unknown) => Promise<{ success: boolean; cleared: number }>;
@@ -117,6 +122,8 @@ beforeEach(() => {
   mocks.upsert.mockReset().mockResolvedValue({});
   mocks.updateMany.mockReset().mockResolvedValue({ count: 0 });
   mocks.getInstallation.mockReset();
+  mocks.findClassrooms.mockReset().mockResolvedValue([]);
+  mocks.auditCreate.mockReset().mockResolvedValue({ id: 'row' });
   process.env.GITHUB_APP_ID = APP_ID;
   process.env.GITHUB_APP_NAME = APP_SLUG;
   vi.spyOn(GitHubProvider, 'getAppOctokit').mockReturnValue({
@@ -373,5 +380,115 @@ describe('appUnsuspendedHandlerTask', () => {
 
     await expect(runUnsuspended()).rejects.toThrow('boom');
     expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe('system rows of installation changes', () => {
+  const CLASSROOMS = [
+    { id: 'class-a', git_org_id: 'org-1' },
+    { id: 'class-b', git_org_id: 'org-1' },
+  ];
+  const rows = () =>
+    mocks.auditCreate.mock.calls.map(
+      ([arg]) =>
+        (arg as { data: { classroom_id: string; resource_id: string; data: unknown } }).data
+    );
+
+  beforeEach(() => {
+    mocks.findClassrooms.mockResolvedValue(CLASSROOMS);
+  });
+
+  it('an uninstall that cleared the id records one row in each classroom of the org', async () => {
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+
+    expect(await runDeleted({ ...payload(), sender: { login: 'org-owner' } })).toEqual({
+      success: true,
+      cleared: 1,
+    });
+
+    // The org's classrooms, found by its Github account id, never another's.
+    expect(mocks.findClassrooms).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { git_organization: { provider: 'GITHUB', provider_id: String(ACCOUNT_ID) } },
+      })
+    );
+    expect(rows()).toEqual([
+      expect.objectContaining({
+        classroom_id: 'class-a',
+        user_id: null,
+        role: null,
+        action: 'UPDATE',
+        resource_type: 'GIT_ORGANIZATION',
+        resource_id: 'org-1',
+        data: {
+          event: 'installation_deleted',
+          installation_id: String(INSTALLATION_ID),
+          sender: 'org-owner',
+          actor: 'system',
+          tool: 'webhook-app_uninstalled_handler',
+        },
+      }),
+      expect.objectContaining({ classroom_id: 'class-b' }),
+    ]);
+  });
+
+  it('a stale or redelivered uninstall that cleared nothing records nothing', async () => {
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await runDeleted();
+    await runSuspended();
+    expect(mocks.findClassrooms).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('a suspension that cleared the id is recorded under its own task', async () => {
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    await runSuspended();
+    expect(rows()[0]).toMatchObject({
+      data: { event: 'installation_suspended', tool: 'webhook-app_suspended_handler' },
+    });
+    expect(rows()[0].data).not.toHaveProperty('sender');
+  });
+
+  it('an adoption that changed the id records it, then upserts as before', async () => {
+    mocks.getInstallation.mockResolvedValue({ data: liveInstallation() });
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+
+    await runUnsuspended();
+
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: {
+        provider: 'GITHUB',
+        provider_id: String(ACCOUNT_ID),
+        OR: [
+          { github_installation_id: null },
+          { github_installation_id: { not: String(INSTALLATION_ID) } },
+        ],
+      },
+      data: { github_installation_id: String(INSTALLATION_ID) },
+    });
+    expect(mocks.upsert).toHaveBeenCalledTimes(1);
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toMatchObject({
+      data: { event: 'installation_unsuspended', tool: 'webhook-app_unsuspended_handler' },
+    });
+  });
+
+  it('a redelivered adoption (the id already held) records nothing and still upserts', async () => {
+    mocks.getInstallation.mockResolvedValue({ data: liveInstallation() });
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+
+    expect(await runCreated()).toEqual({ success: true });
+    expect(mocks.upsert).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('a failed audit write leaves the webhook result as it was', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    mocks.auditCreate.mockRejectedValue(new Error('database down'));
+    expect(await runDeleted()).toEqual({ success: true, cleared: 1 });
+
+    mocks.findClassrooms.mockRejectedValue(new Error('database down'));
+    expect(await runSuspended()).toEqual({ success: true, cleared: 1 });
   });
 });

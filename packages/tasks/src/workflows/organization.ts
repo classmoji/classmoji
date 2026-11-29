@@ -17,8 +17,13 @@ import invariant from 'tiny-invariant';
 interface MemberAddedPayload {
   membership: { user: { id?: number; login: string }; [key: string]: unknown };
   organization: { id: number; login: string; [key: string]: unknown };
+  /** Who acted on Github (only the login is read, for the system rows). */
+  sender?: { login?: unknown } | null;
   [key: string]: unknown;
 }
+
+/** The member-added webhook's task id, and the source of its system rows. */
+const MEMBER_ADDED_SOURCE = 'webhook-member_added_handler';
 
 interface ActivateMembershipPayload {
   /** The user's username on the organization's provider (older payloads carry only this). */
@@ -71,11 +76,15 @@ interface RemoveUserPayload {
  *  - the self-join / add-assistant flows when the user is ALREADY in the org, where
  *    no `member_added` webhook ever fires and they'd otherwise be stuck pending.
  */
-async function activateMembership({
-  login,
-  githubUserId,
-  gitOrganizationId,
-}: ActivateMembershipPayload) {
+async function activateMembership(
+  { login, githubUserId, gitOrganizationId }: ActivateMembershipPayload,
+  /**
+   * Set by the member-added webhook: no person in Classmoji acted, so each
+   * invite this run accepts is recorded as a system row under `source`. The
+   * `activate_membership` task passes none: a person's request started it.
+   */
+  system?: { source: string; sender?: unknown }
+) {
   const gitOrganization = await ClassmojiService.gitOrganization.findById(gitOrganizationId);
   if (!gitOrganization) {
     console.log(`[activateMembership] GitOrganization not found: ${gitOrganizationId}`);
@@ -111,6 +120,12 @@ async function activateMembership({
   }
 
   for (const membership of relevantMemberships) {
+    // A webhook's acceptance is written first only while the invite is still
+    // pending, and recorded then (a redelivery, or an invite already
+    // accepted, records nothing); the update below writes the same flag.
+    if (system) {
+      await ClassmojiService.classroomMembership.acceptInviteForSystem(membership.id, system);
+    }
     // By id: the loop already holds each membership row, and a user may hold
     // several roles in one classroom — resolving by (classroom, user) again
     // would activate whichever row came back first, once per iteration.
@@ -291,7 +306,7 @@ export const activateMembershipTask = task({
 });
 
 export const memberAddedHandlerTask = task({
-  id: 'webhook-member_added_handler',
+  id: MEMBER_ADDED_SOURCE,
   // Github does not redeliver a webhook whose task failed; same activation as above.
   ...retryOnGitBlip,
   run: async (payload: MemberAddedPayload) => {
@@ -311,11 +326,14 @@ export const memberAddedHandlerTask = task({
       return;
     }
 
-    await activateMembership({
-      login: githubUser.login,
-      githubUserId: githubUser.id != null ? String(githubUser.id) : undefined,
-      gitOrganizationId: gitOrganization.id,
-    });
+    await activateMembership(
+      {
+        login: githubUser.login,
+        githubUserId: githubUser.id != null ? String(githubUser.id) : undefined,
+        gitOrganizationId: gitOrganization.id,
+      },
+      { source: MEMBER_ADDED_SOURCE, sender: payload.sender?.login }
+    );
   },
 });
 

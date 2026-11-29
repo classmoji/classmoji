@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   listAppInstallations: vi.fn(),
   repairInstallation: vi.fn(),
   getAppOctokit: vi.fn(),
+  recordInstallationChange: vi.fn(),
 }));
 
 interface SchemaTaskConfig {
@@ -73,6 +74,7 @@ vi.mock('@classmoji/services', async importOriginal => {
     lookupInstallationForOrg: (...a: unknown[]) => mocks.lookupInstallationForOrg(...a),
     listAppInstallations: (...a: unknown[]) => mocks.listAppInstallations(...a),
     repairInstallation: (...a: unknown[]) => mocks.repairInstallation(...a),
+    recordInstallationChange: (...a: unknown[]) => mocks.recordInstallationChange(...a),
   };
 });
 
@@ -135,6 +137,7 @@ beforeEach(() => {
   mocks.listAppInstallations.mockReset().mockResolvedValue(INSTALLATIONS);
   mocks.repairInstallation.mockReset();
   mocks.getAppOctokit.mockReset().mockReturnValue(APP_OCTOKIT);
+  mocks.recordInstallationChange.mockReset().mockResolvedValue({ written: 1, missed: 0 });
 });
 
 afterEach(() => {
@@ -476,5 +479,35 @@ describe('report', () => {
     const report = await runTask();
 
     expect(report.results[0]).toMatchObject({ outcome: 'error', message: 'boom' });
+  });
+});
+
+describe('system rows of the installations the sweep saves', () => {
+  it('records an id this run claimed, in the classrooms of that org', async () => {
+    mocks.findManyOrgs.mockResolvedValue([orgRow(1), orgRow(2)]);
+    mocks.repairInstallation
+      .mockResolvedValueOnce({
+        status: 'connected',
+        claimed: true,
+        org: { github_installation_id: '55501' },
+      })
+      .mockResolvedValueOnce({ status: 'already-connected', claimed: false, org: null });
+
+    await runTask({ dryRun: false });
+
+    expect(mocks.recordInstallationChange).toHaveBeenCalledTimes(1);
+    expect(mocks.recordInstallationChange).toHaveBeenCalledWith({
+      providerId: '9001',
+      source: 'git-org-installation-repair',
+      event: 'installation_repaired',
+      installationId: '55501',
+    });
+  });
+
+  it('a dry run records nothing', async () => {
+    mocks.findManyOrgs.mockResolvedValue([orgRow(1)]);
+    mocks.lookupInstallationForOrg.mockResolvedValue(foundLookup('55501'));
+    await runTask();
+    expect(mocks.recordInstallationChange).not.toHaveBeenCalled();
   });
 });
