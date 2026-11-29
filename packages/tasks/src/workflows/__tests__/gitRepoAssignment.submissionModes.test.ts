@@ -105,7 +105,10 @@ describe('gh-create_git_repo_assignment in REPO mode', () => {
       organization: ORG,
     });
 
-    expect(mocks.recordExistingPush).toHaveBeenCalledWith('ra-new');
+    // Recorded as the task's own system row: its runs name no person.
+    expect(mocks.recordExistingPush).toHaveBeenCalledWith('ra-new', {
+      source: 'gh-create_git_repo_assignment',
+    });
   });
 
   it('a history read failure leaves the row for the next push instead of failing the release', async () => {

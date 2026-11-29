@@ -1,13 +1,16 @@
 /**
- * The hourly release job's system rows: one per classroom in which a run
- * released something (ASSIGNMENT / UPDATE, `event: 'release'`, ids and counts
- * only), written when the run ends, before a failure fails it.
+ * The hourly release job's system rows (ASSIGNMENT / UPDATE,
+ * `event: 'release'`, ids and counts only): a classroom's row is written as
+ * soon as its work in a phase is done (its drafts and repositories; then the
+ * published assignments it queued runs to open in existing repos), and the
+ * run's `finally` writes the row of a classroom an error interrupted.
  *
- * Pinned: drafts it published, repositories whose creation it ran and
- * published assignments it opened in existing repos land on their own
- * classroom's row; a run that released nothing writes none; a run that ends
- * failed still writes its rows first; a failed audit write changes nothing
- * about the run.
+ * Pinned: each kind of work lands on its own classroom's row, under its own
+ * name; a draft counts as released only when this run's write published it;
+ * a repository's first release lists the drafts its creation run published;
+ * a creation run that made nothing is not listed; a classroom's row is
+ * written before the next classroom's work starts; a run that released
+ * nothing writes none; a failed audit write changes nothing about the run.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +19,8 @@ const mocks = vi.hoisted(() => ({
   findReadyForRelease: vi.fn(),
   findPublishedReleasedSince: vi.fn(),
   findUsersByRole: vi.fn(),
-  updateAssignment: vi.fn(),
+  updateWithPrevious: vi.fn(),
+  findPublishedAssignments: vi.fn(),
   findGitReposByRepository: vi.fn(),
   ensureGitInstallation: vi.fn(),
   openAssignmentInExistingRepos: vi.fn(),
@@ -36,7 +40,7 @@ vi.mock('@classmoji/services', () => ({
     assignment: {
       findReadyForRelease: (...a: unknown[]) => mocks.findReadyForRelease(...a),
       findPublishedReleasedSince: (...a: unknown[]) => mocks.findPublishedReleasedSince(...a),
-      update: (...a: unknown[]) => mocks.updateAssignment(...a),
+      updateWithPrevious: (...a: unknown[]) => mocks.updateWithPrevious(...a),
     },
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
     organizationTag: { findTeamsByTag: vi.fn() },
@@ -52,7 +56,11 @@ vi.mock('@classmoji/services/audit', async importOriginal => ({
   recordSystem: (...a: unknown[]) => mocks.recordSystem(...a),
 }));
 
-vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
+vi.mock('@classmoji/database', () => ({
+  default: () => ({
+    assignment: { findMany: (...a: unknown[]) => mocks.findPublishedAssignments(...a) },
+  }),
+}));
 vi.mock('@classmoji/utils', () => ({
   titleToIdentifier: (title: string) => title.toLowerCase().replace(/\s+/g, '-'),
 }));
@@ -122,15 +130,18 @@ beforeEach(() => {
   // An empty roster: the drafts path publishes without any fanout.
   mocks.findUsersByRole.mockResolvedValue([]);
   mocks.findGitReposByRepository.mockResolvedValue([]);
-  mocks.updateAssignment.mockResolvedValue(undefined);
+  // The draft was unpublished just before this run's write.
+  mocks.updateWithPrevious.mockResolvedValue({ previous: { is_published: false }, updated: {} });
+  mocks.findPublishedAssignments.mockResolvedValue([]);
   mocks.ensureGitInstallation.mockImplementation(async (gitOrg: unknown) => gitOrg);
   mocks.openAssignmentInExistingRepos.mockResolvedValue({ queued: 3, sessionId: 's' });
-  mocks.createRepositoriesTriggerAndWait.mockResolvedValue({ ok: true });
+  // The full path: repos made and the repository published (no output).
+  mocks.createRepositoriesTriggerAndWait.mockResolvedValue({ ok: true, output: undefined });
   mocks.recordSystem.mockResolvedValue({ written: true });
 });
 
 describe('release job system rows', () => {
-  it('writes one row per classroom with what it released there, ids and counts only', async () => {
+  it('writes each classroom its row, ids and counts only, each kind under its own name', async () => {
     mocks.findReadyForRelease.mockResolvedValue([
       assignmentRow('a1', { classroomId: 'class-x' }),
       assignmentRow('a2', { classroomId: 'class-y', repoPublished: false }),
@@ -141,11 +152,17 @@ describe('release job system rows', () => {
     mocks.findUsersByRole.mockImplementation(async (classroomId: string) =>
       classroomId === 'class-y' ? [{ login: 'student-1' }] : []
     );
+    // The first release of Y's repository published its due draft inside the creation run.
+    mocks.findPublishedAssignments.mockResolvedValue([{ id: 'a2' }]);
 
     await runCron();
 
-    expect(mocks.recordSystem).toHaveBeenCalledTimes(2);
-    expect(rowFor('class-x')).toEqual({
+    const rows = mocks.recordSystem.mock.calls.map(
+      ([row]) => row as { classroomId: string; data: Record<string, unknown> }
+    );
+    // X's drafts, Y's repository, then X's assignments queued to open.
+    expect(rows.map(row => row.classroomId)).toEqual(['class-x', 'class-y', 'class-x']);
+    expect(rows[0]).toEqual({
       classroomId: 'class-x',
       action: 'UPDATE',
       resourceType: 'ASSIGNMENT',
@@ -157,17 +174,75 @@ describe('release job system rows', () => {
         released_count: 1,
         repository_ids: [],
         repositories_count: 0,
-        opened_assignment_ids: ['p1'],
-        opened_count: 1,
-        queued_runs: 3,
+        issue_runs_queued: 0,
+        queued_to_open_assignment_ids: [],
+        queued_to_open_count: 0,
+        open_runs_queued: 0,
         failures: 0,
       },
     });
-    // The unpublished repository's creation ran (and published it): on Y's row.
-    expect(rowFor('class-y')?.data).toMatchObject({
-      released_assignment_ids: [],
+    expect(rows[1].data).toMatchObject({
+      released_assignment_ids: ['a2'],
       repository_ids: ['repo-a2'],
       repositories_count: 1,
+    });
+    expect(mocks.findPublishedAssignments).toHaveBeenCalledWith({
+      where: { id: { in: ['a2'] }, is_published: true },
+      select: { id: true },
+    });
+    expect(rows[2].data).toMatchObject({
+      released_assignment_ids: [],
+      queued_to_open_assignment_ids: ['p1'],
+      queued_to_open_count: 1,
+      open_runs_queued: 3,
+    });
+  });
+
+  it("a classroom's row is written before the next classroom's work starts", async () => {
+    mocks.findReadyForRelease.mockResolvedValue([
+      assignmentRow('a1', { classroomId: 'class-x' }),
+      assignmentRow('a2', { classroomId: 'class-y' }),
+    ]);
+    const order: string[] = [];
+    mocks.updateWithPrevious.mockImplementation(async (id: string) => {
+      order.push(`publish ${id}`);
+      return { previous: { is_published: false }, updated: {} };
+    });
+    mocks.recordSystem.mockImplementation(async (row: { classroomId: string }) => {
+      order.push(`row ${row.classroomId}`);
+      return { written: true };
+    });
+    await runCron();
+    expect(order).toEqual(['publish a1', 'row class-x', 'publish a2', 'row class-y']);
+  });
+
+  it('a draft published by someone else meanwhile is not recorded as released by the run', async () => {
+    mocks.findReadyForRelease.mockResolvedValue([assignmentRow('a1', { classroomId: 'class-x' })]);
+    mocks.updateWithPrevious.mockResolvedValue({ previous: { is_published: true }, updated: {} });
+    await runCron();
+    // The same write still ran (same final state).
+    expect(mocks.updateWithPrevious).toHaveBeenCalledWith('a1', { is_published: true });
+    expect(mocks.recordSystem).not.toHaveBeenCalled();
+  });
+
+  it('a creation run that reported nothing created or published is not listed', async () => {
+    mocks.findReadyForRelease.mockResolvedValue([
+      assignmentRow('a2', { classroomId: 'class-y', repoPublished: false }),
+    ]);
+    mocks.findUsersByRole.mockResolvedValue([{ login: 'student-1' }]);
+    mocks.createRepositoriesTriggerAndWait.mockResolvedValue({ ok: true, output: { created: 0 } });
+    await runCron();
+    expect(mocks.recordSystem).not.toHaveBeenCalled();
+
+    // Deferred: the repository was published (its repos wait): listed.
+    mocks.createRepositoriesTriggerAndWait.mockResolvedValue({
+      ok: true,
+      output: { created: 0, deferred: true },
+    });
+    await runCron();
+    expect(rowFor('class-y')?.data).toMatchObject({
+      repository_ids: ['repo-a2'],
+      released_assignment_ids: [],
     });
   });
 
@@ -178,7 +253,7 @@ describe('release job system rows', () => {
     expect(mocks.recordSystem).not.toHaveBeenCalled();
   });
 
-  it('a run that ends failed writes its rows first', async () => {
+  it('a run that ends failed has written its rows first', async () => {
     mocks.findReadyForRelease.mockResolvedValue([assignmentRow('a1', { classroomId: 'class-x' })]);
     mocks.findPublishedReleasedSince.mockResolvedValue([
       assignmentRow('p1', { classroomId: 'class-x', published: true }),
@@ -186,11 +261,8 @@ describe('release job system rows', () => {
     mocks.openAssignmentInExistingRepos.mockRejectedValue(new Error('Github is down'));
 
     await expect(runCron()).rejects.toThrow('1 failure(s)');
-    expect(rowFor('class-x')?.data).toMatchObject({
-      released_assignment_ids: ['a1'],
-      opened_assignment_ids: [],
-      failures: 1,
-    });
+    expect(mocks.recordSystem).toHaveBeenCalledTimes(1);
+    expect(rowFor('class-x')?.data).toMatchObject({ released_assignment_ids: ['a1'] });
   });
 
   it('an unexpected failure mid-run still writes the rows of what was released', async () => {
@@ -205,6 +277,6 @@ describe('release job system rows', () => {
     mocks.findReadyForRelease.mockResolvedValue([assignmentRow('a1', { classroomId: 'class-x' })]);
     mocks.recordSystem.mockResolvedValue({ written: false });
     await expect(runCron()).resolves.toBeUndefined();
-    expect(mocks.updateAssignment).toHaveBeenCalledWith('a1', { is_published: true });
+    expect(mocks.updateWithPrevious).toHaveBeenCalledWith('a1', { is_published: true });
   });
 });

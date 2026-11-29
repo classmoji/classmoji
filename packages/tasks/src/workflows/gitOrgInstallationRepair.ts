@@ -5,7 +5,7 @@ import {
   GitHubRateLimitedError,
   listAppInstallations,
   lookupInstallationForOrg,
-  recordInstallationChange,
+  recordInstallationRepair,
   repairInstallation,
 } from '@classmoji/services';
 import type { InstallationLike } from '@classmoji/services';
@@ -377,18 +377,10 @@ export const gitOrgInstallationRepairTask = schemaTask({
         });
 
         // THIS call saved the installation id (its conditional claim
-        // changed the row, whatever the status after it): one system row per
-        // classroom of the org. An operator's sweep, with no person in
-        // Classmoji acting.
-        if (repair.claimed) {
-          await recordInstallationChange({
-            providerId: org.provider_id,
-            source: REPAIR_SOURCE,
-            event: 'installation_repaired',
-            installationId:
-              'org' in repair && repair.org ? (repair.org.github_installation_id ?? null) : null,
-          });
-        }
+        // changed the row): one system row per classroom of the org, with
+        // the id it saved. An operator's sweep, with no person in Classmoji
+        // acting.
+        if (repair.claimed) await recordInstallationRepair(org.id, repair, REPAIR_SOURCE);
 
         if (repair.status === 'rate-limited') {
           results.push({ ...base, outcome: 'rate-limited' });

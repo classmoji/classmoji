@@ -7,7 +7,7 @@ import {
   type GitLabProvider,
 } from '@classmoji/services';
 import type { IssueSubmissionEvent, MoveGraderSlotPayload } from '@classmoji/services';
-import { parseAuditActor, recordSystem } from '@classmoji/services/audit';
+import { parseAuditActor } from '@classmoji/services/audit';
 import {
   GITLAB_PROJECTS_SUBGROUP,
   gitTerms,
@@ -20,7 +20,7 @@ import { ensureGitInstallation, GitAppNotInstalledError } from '../helpers/gitIn
 import { retryOnDatabaseBlip, withDatabaseRetry } from '../helpers/databaseRetry.ts';
 import { retryOnGitBlip } from '../helpers/gitRetry.ts';
 import { publishAssignment } from '../helpers/publishAssignment.ts';
-import { ReleaseAudit, submissionDeletedAuditData } from '../helpers/systemAudit.ts';
+import { ReleaseAudit } from '../helpers/systemAudit.ts';
 import { nanoid } from 'nanoid';
 import dayjs from 'dayjs';
 
@@ -60,6 +60,15 @@ export interface CreateGithubRepositoryAssignmentTaskPayload {
   classroom?: {
     git_organization: GitOrganizationLike;
   };
+}
+
+/**
+ * The source of the system row of a submission time `addAssignmentToRepo`
+ * sets from the repo's history: the calling task's id (its runs carry no
+ * person to record it for).
+ */
+export interface AddAssignmentAudit {
+  source: string;
 }
 
 interface CreateDatabaseRepositoryAssignmentTaskPayload {
@@ -341,7 +350,10 @@ const ensureReposForLogins = async (
  * submission row either way. Called directly by the repo-creation run, and by
  * the task below everywhere else (Sync, the daily release).
  */
-export const addAssignmentToRepo = async (payload: CreateGithubRepositoryAssignmentTaskPayload) => {
+export const addAssignmentToRepo = async (
+  payload: CreateGithubRepositoryAssignmentTaskPayload,
+  audit: AddAssignmentAudit
+) => {
   const { repoName, assignment, studentRepo } = payload;
   const organization = payload.organization || payload.classroom?.git_organization;
 
@@ -390,7 +402,7 @@ export const addAssignmentToRepo = async (payload: CreateGithubRepositoryAssignm
         assignment_id: assignment.id,
         git_repo_id: studentRepo.id,
       });
-      if (row) await ClassmojiService.gitRepoAssignment.recordExistingPush(row.id);
+      if (row) await ClassmojiService.gitRepoAssignment.recordExistingPush(row.id, audit);
     } catch (error) {
       logger.warn(
         'Could not read the repo history for an existing push; the next push will count',
@@ -553,15 +565,19 @@ export const addAssignmentToRepo = async (payload: CreateGithubRepositoryAssignm
   );
 };
 
+/** The task's id, and the source of the submission rows it writes. */
+const CREATE_ASSIGNMENT_SOURCE = 'gh-create_git_repo_assignment';
+
 export const createGithubRepositoryAssignmentTask = task({
-  id: 'gh-create_git_repo_assignment',
+  id: CREATE_ASSIGNMENT_SOURCE,
   queue: {
     concurrencyLimit: 4,
   },
   // A lost attempt left the student without the assignment. Safe to repeat:
   // an existing row is skipped and an issue a failed attempt left is adopted.
   ...retryOnGitBlip,
-  run: addAssignmentToRepo,
+  run: (payload: CreateGithubRepositoryAssignmentTaskPayload) =>
+    addAssignmentToRepo(payload, { source: CREATE_ASSIGNMENT_SOURCE }),
 });
 
 /** The submission row for one assignment in one student repo. */
@@ -686,20 +702,13 @@ export const updateRepositoryAssignmentTask = task({
   ...retryOnDatabaseBlip,
   run: async ({ payload, audit }: UpdateRepositoryAssignmentTaskPayload) => {
     const { gitRepoAssignmentId, ...updates } = payload;
-    // An issue webhook's change: written first only where the row differs,
-    // and recorded then (a redelivery, or a retry after it landed, records
-    // nothing); the update below writes the same values, as it always did.
-    // Only a payload that sets both fields, as the issue webhooks' do: one
-    // without `closed_at` leaves that column alone, so detection would not
-    // describe the update below.
-    if (
-      audit &&
-      (updates.status === 'OPEN' || updates.status === 'CLOSED') &&
-      updates.closed_at !== undefined
-    ) {
-      await ClassmojiService.gitRepoAssignment.recordIssueSubmissionState(
+    // An issue webhook's change: the same update, under a lock on the row,
+    // recorded once it has committed when it changed the submission's state
+    // (a redelivery, or a retry after it landed, records nothing).
+    if (audit) {
+      return ClassmojiService.gitRepoAssignment.recordIssueSubmissionState(
         gitRepoAssignmentId,
-        { status: updates.status, closed_at: updates.closed_at },
+        updates,
         { source: audit.source, event: audit.event, sender: audit.sender }
       );
     }
@@ -792,9 +801,9 @@ export const repositoryPushHandlerTask = task({
       : delivered;
     // The repo's own "last push", whatever it does to submissions below.
     await ClassmojiService.gitRepo.recordPushTime(payload.gitRepoId, pushedAt);
-    // The service records each submission this push set or moved (a system
-    // row each), straight after its write; a push that changed none records
-    // nothing.
+    // The service records each submission whose time this push first set (a
+    // system row each), straight after its write; a push that only moves an
+    // existing submission's time, or changes none, records nothing.
     const touched = await ClassmojiService.gitRepoAssignment.recordPush(
       payload.gitRepoId,
       pushedAt,
@@ -843,22 +852,14 @@ export const repositoryAssignmentDeletedHandlerTask = task({
     );
 
     if (repoAssignment?.assignment) {
-      const deleted = await ClassmojiService.gitRepoAssignment.deleteById(repoAssignment.id);
-      // The delete above succeeded, so this run removed it: one system row in
-      // the submission's classroom, with the grades it took along (codes and
-      // grader ids, bounded). A redelivery finds no row and records nothing.
-      const classroomId = repoAssignment.assignment.repository?.classroom_id;
-      if (classroomId) {
-        await recordSystem({
-          classroomId,
-          action: 'DELETE',
-          resourceType: 'GIT_REPO_ASSIGNMENT',
-          resourceId: repoAssignment.id,
-          source: ISSUE_DELETED_SOURCE,
-          data: submissionDeletedAuditData(repoAssignment, senderLogin(payload)),
-        });
-      }
-      return deleted;
+      // Deleted under a lock on the row, and recorded once the delete has
+      // committed: one system row in the submission's classroom, with the
+      // grades it took along (codes and grader ids, bounded) and counts of its
+      // other rows. A redelivery finds no row and records nothing.
+      return ClassmojiService.gitRepoAssignment.deleteForDeletedIssue(repoAssignment.id, {
+        source: ISSUE_DELETED_SOURCE,
+        sender: senderLogin(payload),
+      });
     }
   },
 });
@@ -869,6 +870,18 @@ const MISSING_INSTALLATION_REPORT_HOUR_UTC = 4;
 
 /** The release job's id, and the source of its system rows. */
 const RELEASE_SOURCE = 'daily_git_repo_assignments_release';
+
+/**
+ * Whether a `create_git_repos` run reported that it created and published
+ * nothing (no student or team it could make a repo for). Its other answers
+ * (no output: repos made and the repository published; `deferred`: the
+ * repository published, its repos waiting) did something.
+ */
+const createdNothing = (output: unknown): boolean =>
+  typeof output === 'object' &&
+  output !== null &&
+  (output as { created?: unknown }).created === 0 &&
+  (output as { deferred?: unknown }).deferred !== true;
 
 export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
   id: RELEASE_SOURCE,
@@ -883,9 +896,10 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
   // The id keeps its "daily" name: renaming it would register a new schedule.
   cron: '1 * * * *',
   run: async (payload: ScheduleTaskPayload, { ctx }: GitRepoAssignmentTaskContext) => {
-    // What this run released, per classroom: one system row each, written
-    // when the run ends, before a failure below fails it (the next scheduled
-    // run, its retry, finds those drafts already published).
+    // What this run released, per classroom: a classroom's system row is
+    // written as soon as its work in each phase below is done, and the
+    // `finally` writes the row of a classroom an error interrupted (the next
+    // scheduled run, its retry, finds those drafts already published).
     const release = new ReleaseAudit();
     try {
       // One clock for the whole run: the drafts query, the published query and
@@ -921,32 +935,34 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
         const key = (gitOrg as { id?: string }).id ?? gitOrg.login ?? classroom.id;
         let check = installationChecks.get(key);
         if (!check) {
-          check = ensureGitInstallation(gitOrg).catch((error: unknown) => {
-            const message = getErrorMessage(error);
-            if (error instanceof GitAppNotInstalledError) {
-              // An uninstalled app stays uninstalled for weeks. As an error on
-              // every hourly run that was 24 identical errors a day per org, so
-              // it is an error once a day and an info line the other 23 runs.
-              const detail = {
-                org: gitOrg.login,
-                classroomSlug: classroom.slug,
-                status: error.status,
-                message,
-              };
-              if (reportMissingInstallation) {
-                logger.error('Skipping assignment release: Github App not installed', detail);
+          check = ensureGitInstallation(gitOrg, { source: RELEASE_SOURCE }).catch(
+            (error: unknown) => {
+              const message = getErrorMessage(error);
+              if (error instanceof GitAppNotInstalledError) {
+                // An uninstalled app stays uninstalled for weeks. As an error on
+                // every hourly run that was 24 identical errors a day per org, so
+                // it is an error once a day and an info line the other 23 runs.
+                const detail = {
+                  org: gitOrg.login,
+                  classroomSlug: classroom.slug,
+                  status: error.status,
+                  message,
+                };
+                if (reportMissingInstallation) {
+                  logger.error('Skipping assignment release: Github App not installed', detail);
+                } else {
+                  logger.info('Skipping assignment release: Github App not installed', detail);
+                }
               } else {
-                logger.info('Skipping assignment release: Github App not installed', detail);
+                logger.warn('Skipping assignment release: installation check failed', {
+                  org: gitOrg.login,
+                  classroomSlug: classroom.slug,
+                  message,
+                });
               }
-            } else {
-              logger.warn('Skipping assignment release: installation check failed', {
-                org: gitOrg.login,
-                classroomSlug: classroom.slug,
-                message,
-              });
+              return null;
             }
-            return null;
-          });
+          );
           installationChecks.set(key, check);
         }
         return check;
@@ -964,6 +980,13 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
       // failure no longer stops the release for the repositories after it, and
       // the run still ends failed so the failure is seen.
       const failures: string[] = [];
+
+      // The last repository of each classroom, in the order the loop takes
+      // them: that classroom's drafts row is written once it is done.
+      const lastRepositoryOf = new Map<string, string>();
+      for (const repositoryId in moduleGroups) {
+        lastRepositoryOf.set(moduleGroups[repositoryId][0].repository.classroom.id, repositoryId);
+      }
 
       for (const repositoryId in moduleGroups) {
         const moduleAssignments = moduleGroups[repositoryId];
@@ -1007,8 +1030,22 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
               if (result && !result.ok) {
                 failures.push(`${classroom.slug}/${repository.title}: repository creation failed`);
                 release.failed(classroom.id);
-              } else {
-                release.repository(classroom.id, repository.id);
+              } else if (!createdNothing(result?.output)) {
+                // A repository's first release publishes its due drafts
+                // inside the creation runs: read which of them are published
+                // now, for the row (a read only).
+                const published = await getPrisma().assignment.findMany({
+                  where: {
+                    id: { in: moduleAssignments.map(assignment => assignment.id) },
+                    is_published: true,
+                  },
+                  select: { id: true },
+                });
+                release.repository(
+                  classroom.id,
+                  repository.id,
+                  published.map(assignment => assignment.id)
+                );
               }
             }
             continue;
@@ -1059,11 +1096,15 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
 
             // Published even when some students failed: holding it back would
             // hide the assignment from the whole class. Those students are
-            // reported below and fixed with Sync.
-            await ClassmojiService.assignment.update(assignment.id, {
-              is_published: true,
-            });
-            release.released(classroom.id, assignment.id, payloads.length);
+            // reported below and fixed with Sync. Recorded as released only
+            // when this write is the one that published it (read under the
+            // row's lock): a draft an owner published meanwhile is theirs.
+            const { previous } = await ClassmojiService.assignment.updateWithPrevious(
+              assignment.id,
+              { is_published: true }
+            );
+            release.issueRuns(classroom.id, payloads.length);
+            if (previous && !previous.is_published) release.released(classroom.id, assignment.id);
 
             if (missing.length > 0 || failedRuns > 0) {
               logger.error('Assignment released with students missing it', {
@@ -1089,6 +1130,10 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
           });
           failures.push(`${classroom.slug}/${repository.title}: ${getErrorMessage(error)}`);
           release.failed(classroom.id);
+        } finally {
+          if (lastRepositoryOf.get(classroom.id) === repositoryId) {
+            await release.flush(RELEASE_SOURCE, classroom.id);
+          }
         }
       }
 
@@ -1124,6 +1169,10 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
         let queuedRuns = 0;
         let skippedNoInstallation = 0;
         const skipped: Record<string, number> = {};
+        // The last assignment of each classroom: its row is written once it is done.
+        const lastToOpenOf = new Map(
+          publishedToOpen.map(assignment => [assignment.repository.classroom.id, assignment.id])
+        );
 
         for (const assignment of publishedToOpen) {
           const classroom = assignment.repository.classroom;
@@ -1144,7 +1193,9 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
             } else {
               opened++;
               queuedRuns += result.queued;
-              if (result.queued > 0) release.opened(classroom.id, assignment.id, result.queued);
+              if (result.queued > 0) {
+                release.queuedToOpen(classroom.id, assignment.id, result.queued);
+              }
               logger.info('Opened published assignment in existing repos', {
                 classroomSlug: classroom.slug,
                 assignmentId: assignment.id,
@@ -1161,6 +1212,10 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
             });
             failures.push(`${classroom.slug}/${assignment.title}: ${getErrorMessage(error)}`);
             release.failed(classroom.id);
+          } finally {
+            if (lastToOpenOf.get(classroom.id) === assignment.id) {
+              await release.flush(RELEASE_SOURCE, classroom.id);
+            }
           }
         }
 
@@ -1179,6 +1234,7 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
         );
       }
     } finally {
+      // Only a classroom an error interrupted is still unwritten here.
       await release.record(RELEASE_SOURCE);
     }
   },

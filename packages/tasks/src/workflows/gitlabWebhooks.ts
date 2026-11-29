@@ -255,7 +255,7 @@ export async function pollGitlabPushes(): Promise<{
       for (const push of pushes) {
         if (setupUser && push.author === setupUser) continue;
         await ClassmojiService.gitRepo.recordPushTime(repo.id, push.at);
-        // Each submission this push set or moved gets a system row.
+        // Each submission whose time this push first set gets a system row.
         await ClassmojiService.gitRepoAssignment.recordPush(repo.id, push.at, {
           source: POLL_PUSHES_SOURCE,
         });

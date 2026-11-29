@@ -9,7 +9,7 @@ import {
   type GitHubProvider,
   type GitLabProvider,
 } from '@classmoji/services';
-import { parseAuditActor } from '@classmoji/services/audit';
+import { parseAuditActor, type AuditActor } from '@classmoji/services/audit';
 import { nanoid } from 'nanoid';
 import { addCollaboratorsToRepoTask, createRepositoriesTask } from './gitRepo.ts';
 import invariant from 'tiny-invariant';
@@ -31,7 +31,12 @@ interface ActivateMembershipPayload {
   /** The Github user id (`Account.account_id`), preferred when present. */
   githubUserId?: string;
   gitOrganizationId: string;
+  /** The person the run acts for (`auditActor(…)`), when its starter names one. */
+  auditActor?: unknown;
 }
+
+/** The activation task's id, and the source of its system rows. */
+const ACTIVATE_MEMBERSHIP_SOURCE = 'activate_membership';
 
 interface GitOrgData {
   id: string;
@@ -79,11 +84,12 @@ interface RemoveUserPayload {
 async function activateMembership(
   { login, githubUserId, gitOrganizationId }: ActivateMembershipPayload,
   /**
-   * Set by the member-added webhook: no person in Classmoji acted, so each
-   * invite this run accepts is recorded as a system row under `source`. The
-   * `activate_membership` task passes none: a person's request started it.
+   * Who each invite this run accepts is recorded for (one row per membership
+   * it flips, in that membership's classroom): `actor` when the run acts for
+   * a person, else a system row under `source` (the member-added webhook, or
+   * an activation run whose starter named no person).
    */
-  system?: { source: string; sender?: unknown }
+  audit: { source: string; sender?: unknown; actor?: AuditActor | null }
 ) {
   const gitOrganization = await ClassmojiService.gitOrganization.findById(gitOrganizationId);
   if (!gitOrganization) {
@@ -120,12 +126,10 @@ async function activateMembership(
   }
 
   for (const membership of relevantMemberships) {
-    // A webhook's acceptance is written first only while the invite is still
+    // The acceptance is written first only while the invite is still
     // pending, and recorded then (a redelivery, or an invite already
     // accepted, records nothing); the update below writes the same flag.
-    if (system) {
-      await ClassmojiService.classroomMembership.acceptInviteForSystem(membership.id, system);
-    }
+    await ClassmojiService.classroomMembership.acceptPendingInvite(membership.id, audit);
     // By id: the loop already holds each membership row, and a user may hold
     // several roles in one classroom — resolving by (classroom, user) again
     // would activate whichever row came back first, once per iteration.
@@ -296,12 +300,15 @@ async function leaveGitLabClassAsStudent(
 }
 
 export const activateMembershipTask = task({
-  id: 'activate_membership',
+  id: ACTIVATE_MEMBERSHIP_SOURCE,
   // On failure the student stayed pending with no repository. Safe to repeat:
   // activation is idempotent and its children resume.
   ...retryOnGitBlip,
   run: async (payload: ActivateMembershipPayload) => {
-    await activateMembership(payload);
+    await activateMembership(payload, {
+      source: ACTIVATE_MEMBERSHIP_SOURCE,
+      actor: parseAuditActor(payload.auditActor),
+    });
   },
 });
 

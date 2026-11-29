@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => ({
   findGitOrgById: vi.fn(),
   findMembershipsByUserId: vi.fn(),
   updateMembershipById: vi.fn(),
-  acceptInviteForSystem: vi.fn(),
+  acceptPendingInvite: vi.fn(),
   findGitOrgByProviderId: vi.fn(),
   findByGitAccountId: vi.fn(),
   findRepositoriesByClassroomSlug: vi.fn(),
@@ -60,7 +60,7 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: {
       findByUserId: (...a: unknown[]) => mocks.findMembershipsByUserId(...a),
       updateById: (...a: unknown[]) => mocks.updateMembershipById(...a),
-      acceptInviteForSystem: (...a: unknown[]) => mocks.acceptInviteForSystem(...a),
+      acceptPendingInvite: (...a: unknown[]) => mocks.acceptPendingInvite(...a),
     },
     repository: {
       findByClassroomSlug: (...a: unknown[]) => mocks.findRepositoriesByClassroomSlug(...a),
@@ -459,12 +459,12 @@ describe('the invite acceptance a webhook makes', () => {
   beforeEach(() => {
     mocks.findGitOrgByProviderId.mockResolvedValue({ id: GIT_ORG_ID, login: 'dev-org' });
     mocks.findByGitAccountId.mockResolvedValue({ id: 'user-1', login: 'newstudent' });
-    mocks.acceptInviteForSystem.mockResolvedValue({ accepted: true });
+    mocks.acceptPendingInvite.mockResolvedValue({ accepted: true });
   });
 
   it('member_added accepts each membership as a system change, before the update', async () => {
     const order: string[] = [];
-    mocks.acceptInviteForSystem.mockImplementation(async () => {
+    mocks.acceptPendingInvite.mockImplementation(async () => {
       order.push('accept');
       return { accepted: true };
     });
@@ -474,7 +474,7 @@ describe('the invite acceptance a webhook makes', () => {
 
     await runMemberAdded(memberAdded);
 
-    expect(mocks.acceptInviteForSystem).toHaveBeenCalledWith('m-1', {
+    expect(mocks.acceptPendingInvite).toHaveBeenCalledWith('m-1', {
       source: 'webhook-member_added_handler',
       sender: 'org-admin',
     });
@@ -486,12 +486,46 @@ describe('the invite acceptance a webhook makes', () => {
   it('an org with no matching membership accepts nothing', async () => {
     mocks.findMembershipsByUserId.mockResolvedValue([]);
     await runMemberAdded(memberAdded);
-    expect(mocks.acceptInviteForSystem).not.toHaveBeenCalled();
+    expect(mocks.acceptPendingInvite).not.toHaveBeenCalled();
   });
 
-  it('activate_membership, which a person starts, records no system row', async () => {
+  it('activate_membership accepts each membership under its own source, as the system', async () => {
     await run();
+    expect(mocks.acceptPendingInvite).toHaveBeenCalledWith('m-1', {
+      source: 'activate_membership',
+      actor: null,
+    });
     expect(mocks.updateMembershipById).toHaveBeenCalledWith('m-1', { has_accepted_invite: true });
-    expect(mocks.acceptInviteForSystem).not.toHaveBeenCalled();
+  });
+
+  it("activate_membership records for the run's person when its payload names one", async () => {
+    await (activateMembershipTask as unknown as { run: (p: unknown) => Promise<void> }).run({
+      login: 'newstudent',
+      gitOrganizationId: GIT_ORG_ID,
+      auditActor: { userId: 'owner-1', role: 'OWNER', tool: 'web:students.add' },
+    });
+    expect(mocks.acceptPendingInvite).toHaveBeenCalledWith('m-1', {
+      source: 'activate_membership',
+      actor: { userId: 'owner-1', role: 'OWNER', tool: 'web:students.add' },
+    });
+  });
+
+  it('every membership in the git organization is accepted, each on its own', async () => {
+    mocks.findMembershipsByUserId.mockResolvedValue([
+      {
+        id: 'm-1',
+        classroom_id: 'class-x',
+        role: 'TEACHER',
+        classroom: { git_org_id: GIT_ORG_ID, slug: 'class-x' },
+      },
+      {
+        id: 'm-2',
+        classroom_id: 'class-y',
+        role: 'TEACHER',
+        classroom: { git_org_id: GIT_ORG_ID, slug: 'class-y' },
+      },
+    ]);
+    await run();
+    expect(mocks.acceptPendingInvite.mock.calls.map(([id]) => id)).toEqual(['m-1', 'm-2']);
   });
 });
