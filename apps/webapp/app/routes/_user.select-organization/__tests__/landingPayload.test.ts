@@ -110,7 +110,7 @@ vi.mock('@classmoji/services', () => ({
       claimPendingInvites: vi.fn(async () => ({ claimed: 0 })),
       claimInviteByToken: vi.fn(async () => ({ claimed: false })),
     },
-    audit: { create: vi.fn(async () => null) },
+    audit: { record: vi.fn(async () => ({ written: true })) },
   },
   GitHubProvider: { getUserOctokit: vi.fn() },
   getGitProvider: vi.fn(),
@@ -252,12 +252,34 @@ describe('select-organization before a Github or Gitlab account is connected', (
     vi.mocked(ClassmojiService.classroomInvite.claimPendingInvites).mockResolvedValueOnce({
       claimed: 1,
       classroomIds: ['class-1'],
+      audit: { written: 1, missed: 0 },
     });
 
     const data = await runLoader();
 
-    expect(ClassmojiService.classroomInvite.claimPendingInvites).toHaveBeenCalledWith('user-1');
+    // Each membership the claim creates is recorded for the person themselves.
+    expect(ClassmojiService.classroomInvite.claimPendingInvites).toHaveBeenCalledWith('user-1', {
+      tool: 'web:roster.invite_email',
+      impersonatedBy: null,
+    });
     expect(data.memberships).toHaveLength(1);
+  });
+
+  it('under View as, the claim names the admin viewing as them', async () => {
+    const { getAuthSession } = await import('@classmoji/auth/server');
+    const { ClassmojiService } = await import('@classmoji/services');
+    vi.mocked(getAuthSession).mockResolvedValueOnce({
+      userId: 'user-1',
+      token: 'ghu_token',
+      session: { session: { id: 'sess-1', impersonatedBy: 'admin-1' } },
+    } as never);
+
+    await runLoader();
+
+    expect(ClassmojiService.classroomInvite.claimPendingInvites).toHaveBeenCalledExactlyOnceWith(
+      'user-1',
+      { tool: 'web:roster.invite_email', impersonatedBy: 'admin-1' }
+    );
   });
 
   it('asks them to connect when they belong to no classroom', async () => {
@@ -313,20 +335,18 @@ describe('select-organization with an invite link for another address', () => {
       'user-1',
       TOKEN
     );
-    expect(ClassmojiService.audit.create).toHaveBeenCalledWith(
-      {
-        user_id: 'user-1',
-        classroom_id: 'class-x',
-        role: 'STUDENT',
-        action: 'CREATE',
-        resource_type: 'CLASSROOM_MEMBERSHIP',
-        resource_id: 'mem-x',
-        data: { tool: 'web:roster.invite_token' },
-      },
-      { dedupe: false }
-    );
+    expect(ClassmojiService.audit.record).toHaveBeenCalledWith({
+      user_id: 'user-1',
+      classroom_id: 'class-x',
+      role: 'STUDENT',
+      action: 'CREATE',
+      resource_type: 'CLASSROOM_MEMBERSHIP',
+      // The person by user id; their new membership beside it.
+      resource_id: 'user-1',
+      data: { tool: 'web:roster.invite_token', membership_id: 'mem-x' },
+    });
     // No address in the audit row.
-    expect(JSON.stringify(vi.mocked(ClassmojiService.audit.create).mock.calls)).not.toContain(
+    expect(JSON.stringify(vi.mocked(ClassmojiService.audit.record).mock.calls)).not.toContain(
       'ada@school.edu'
     );
     expect(data.memberships).toHaveLength(2);
@@ -338,7 +358,7 @@ describe('select-organization with an invite link for another address', () => {
 
     const data = await runWithInvite();
 
-    expect(ClassmojiService.audit.create).not.toHaveBeenCalled();
+    expect(ClassmojiService.audit.record).not.toHaveBeenCalled();
     expect(data.inviteEmailMismatch).toBe('ada@school.edu');
   });
 

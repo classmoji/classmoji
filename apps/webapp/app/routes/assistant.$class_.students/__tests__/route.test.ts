@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => ({
   waitForRunCompletion: vi.fn(),
 }));
 
+// The screen's VIEW row is pinned by staffViewAudit.test.ts.
+vi.mock('~/utils/viewAudit.server', () => ({ recordView: async () => {} }));
 vi.mock('~/utils/routeAuth.server', () => ({
   requireClassroomTeachingTeam: (...a: unknown[]) => mocks.requireClassroomTeachingTeam(...a),
   requireClassroomAdmin: (...a: unknown[]) => mocks.requireClassroomAdmin(...a),

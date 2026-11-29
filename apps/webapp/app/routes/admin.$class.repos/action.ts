@@ -13,6 +13,7 @@ import { ActionTypes } from '~/constants';
 import { addClassroomAuditLog } from '~/utils/helpers';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
@@ -21,6 +22,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'REPOSITORIES',
     action: 'manage_repositories',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.repos'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const terms = gitTerms(isGitLabClassroom(classroom));
@@ -43,10 +49,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   const auditRepository = (
     action: 'UPDATE' | 'DELETE',
     tool: string,
-    metadata: Record<string, unknown> = {},
-    options: { dedupe?: boolean } = {}
+    metadata: Record<string, unknown> = {}
   ) =>
     addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId,
       role: membership!.role,
@@ -54,7 +60,6 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       resourceType: 'REPOSITORIES',
       resourceId: assignmentId,
       metadata: { tool, ...metadata },
-      ...options,
     });
 
   return namedAction(request, {
@@ -99,11 +104,12 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       if (!('error' in result)) {
         const session = 'triggerSession' in result ? result.triggerSession : null;
         await addClassroomAuditLog({
+          request,
           classroomId: classroom.id,
           userId,
           role: membership!.role,
           action: 'UPDATE',
-          resourceType: 'ASSIGNMENTS',
+          resourceType: 'ASSIGNMENT',
           resourceId: assignmentId,
           metadata: {
             tool: 'web:repos.publish_assignment',
@@ -130,8 +136,6 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     },
 
     async sync() {
-      // Two syncs a few seconds apart are two actions: never folded into one row.
-      const once = { dedupe: false };
       let res: Awaited<ReturnType<typeof syncAssignment>>;
       try {
         res = await syncAssignment(classSlug, classroom.id, assignmentId, userId);
@@ -141,16 +145,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         console.error('[admin.repos] Sync failed:', error);
         // Part of the work was queued before the failure: record what was.
         if (error instanceof RepositorySyncPartialError) {
-          await auditRepository(
-            'UPDATE',
-            'web:repos.sync',
-            {
-              partial: true,
-              repos_to_create: error.reposToCreate,
-              assignments_to_add: error.assignmentsToAdd,
-            },
-            once
-          );
+          await auditRepository('UPDATE', 'web:repos.sync', {
+            partial: true,
+            repos_to_create: error.reposToCreate,
+            assignments_to_add: error.assignmentsToAdd,
+          });
         }
         return { error: 'Sync could not finish. Try again in a minute.' };
       }
@@ -158,15 +157,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         triggerSession: { numReposToCreate, numIssuesToCreate },
       } = res;
       // The session counts two runs per repo and per issue (Github + database).
-      await auditRepository(
-        'UPDATE',
-        'web:repos.sync',
-        {
-          repos_to_create: numReposToCreate / 2,
-          assignments_to_add: numIssuesToCreate / 2,
-        },
-        once
-      );
+      await auditRepository('UPDATE', 'web:repos.sync', {
+        repos_to_create: numReposToCreate / 2,
+        assignments_to_add: numIssuesToCreate / 2,
+      });
 
       if (numReposToCreate + numIssuesToCreate == 0)
         return {
@@ -186,6 +180,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         return { action: 'CALCULATE_REPO_CONTRIBUTIONS', error: 'Repository not found.' };
       }
       return startContributionsCalculation({
+        request,
         classroom,
         repositoryId: repository.id,
         userId,

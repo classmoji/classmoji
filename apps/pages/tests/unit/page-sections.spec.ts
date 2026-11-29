@@ -1212,7 +1212,7 @@ test.describe('POST /api/page-sections', () => {
       block_id: 'h-top',
       checked,
     });
-    // Check rows skip the dedup window: each one is a real change.
+    // Each check row is a real change.
     expect(calls.audit).toEqual([
       {
         userId: 'student-1',
@@ -1221,7 +1221,6 @@ test.describe('POST /api/page-sections', () => {
         pageId: 'page-a',
         action: 'CREATE',
         data: checkRow(true),
-        dedupe: false,
       },
       {
         userId: 'ta-1',
@@ -1230,7 +1229,6 @@ test.describe('POST /api/page-sections', () => {
         pageId: 'page-a',
         action: 'CREATE',
         data: checkRow(true),
-        dedupe: false,
       },
       {
         userId: 'ta-1',
@@ -1239,7 +1237,6 @@ test.describe('POST /api/page-sections', () => {
         pageId: 'page-a',
         action: 'DELETE',
         data: checkRow(false),
-        dedupe: false,
       },
     ]);
   });
@@ -1270,7 +1267,6 @@ test.describe('POST /api/page-sections', () => {
       'DELETE',
       'CREATE',
     ]);
-    expect(calls.audit.every(row => (row as { dedupe?: boolean }).dedupe === false)).toBe(true);
   });
 
   test('audit: a repeat check or a repeat uncheck writes no audit row', async () => {
@@ -1317,10 +1313,9 @@ test.describe('POST /api/page-sections', () => {
     );
     expect(calls.audit).toEqual([]);
 
+    // The audit service's `record` answers a failed write; it does not throw.
     const { deps: noAudit, calls: noAuditCalls } = makeDeps({
-      audit: async () => {
-        throw new Error('audit down');
-      },
+      audit: async () => ({ written: false, reason: 'audit write failed: audit down' }),
     });
     const res = await call(
       handleSectionsPost(
@@ -1451,10 +1446,9 @@ test.describe('GET /api/page-sections', () => {
   });
 
   test('a failed audit does not fail the list', async () => {
+    // The audit service's `record` answers a failed write; it does not throw.
     const { deps } = makeDeps({
-      audit: async () => {
-        throw new Error('audit down');
-      },
+      audit: async () => ({ written: false, reason: 'audit write failed: audit down' }),
     });
     expect(
       (await call(handleSectionsGet(get('pageId=page-a&blockId=solo', 'teacher-1'), deps))).status
@@ -2351,9 +2345,8 @@ test.describe('student check lists: POST /api/page-sections', () => {
           block_id: 'item-1',
           checked: true,
         },
-        dedupe: false,
       }),
-      expect.objectContaining({ action: 'DELETE', dedupe: false }),
+      expect.objectContaining({ action: 'DELETE' }),
     ]);
   });
 

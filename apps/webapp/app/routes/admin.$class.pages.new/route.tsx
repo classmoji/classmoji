@@ -31,6 +31,7 @@ import { useRouteDrawer } from '~/hooks';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import ContentLimitModal from '~/components/features/plan/ContentLimitModal';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -95,6 +96,11 @@ async function createPage({ request, params }: Route.ActionArgs, slot: { held: b
     resourceType: 'PAGES',
     attemptedAction: 'create_page',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.pages.new'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   // One slot per import in flight: the body cap bounds one import, this bounds
@@ -219,9 +225,9 @@ async function createPage({ request, params }: Route.ActionArgs, slot: { held: b
 
     // Audited after the page exists, with the same 'PAGES'/'CREATE' shape the
     // MCP page_create tool writes. The two creation flows this action serves
-    // differ in what they put on disk, so `tool` distinguishes them — and,
-    // because the audit service dedups on it, keeps two quick creates apart.
+    // differ in what they put on disk, so `tool` distinguishes them.
     await addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId,
       role: membership!.role,
@@ -514,9 +520,9 @@ function NewPageForm({ loaderData }: Route.ComponentProps) {
       width={700}
       centered
       closable={false}
-      maskClosable={!isCreating}
+      mask={{ closable: !isCreating }}
       styles={{
-        content: { padding: 0, borderRadius: 16, overflow: 'hidden', maxWidth: '90vw' },
+        container: { padding: 0, borderRadius: 16, overflow: 'hidden', maxWidth: '90vw' },
         body: { padding: 0 },
         header: { display: 'none' },
         footer: { display: 'none' },
@@ -564,7 +570,7 @@ function NewPageForm({ loaderData }: Route.ComponentProps) {
           <>
             {createError && (
               <Alert
-                message="Error"
+                title="Error"
                 description={createError}
                 type="error"
                 closable

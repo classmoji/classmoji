@@ -96,6 +96,7 @@ export {
   getTeamNameForClassroom,
   ensureClassroomTeam,
   describeTokenMintError,
+  tokenMintErrorStatus,
   redactAccessTokens,
   Octokit,
 } from './git/index.ts';
@@ -136,9 +137,13 @@ export {
   listAppInstallations,
   claimInstallationIfNull,
   clearInstallationIfMatches,
+  setInstallationIdIfDifferent,
+  recordInstallationChange,
+  recordInstallationRepair,
   repairInstallation,
 } from './classmoji/gitOrganization.service.ts';
 export type {
+  InstallationAuditEvent,
   InstallationLike,
   InstallationAccountLike,
   InstallationRejection,
@@ -162,6 +167,13 @@ export type {
   StaffRemovalStart,
   UngradedSlotsOutcome,
 } from './helper/index.ts';
+export { ungradedCountsBeforeSettling, ungradedOutcomeCounts } from './classmoji/staffAudit.ts';
+export type {
+  IssueSubmissionEvent,
+  LateOverrideMode,
+  LateOverrideOutcome,
+  SubmissionSystemSource,
+} from './classmoji/gitRepoAssignment.service.ts';
 export { waitForRunOutcome } from './helper/runWait.ts';
 export { isTriggerConfigured } from './helper/triggerConfig.ts';
 export type { RunOutcome } from './helper/runWait.ts';

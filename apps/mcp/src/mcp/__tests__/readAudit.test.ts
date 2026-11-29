@@ -46,7 +46,14 @@ vi.mock('@classmoji/services', () => ({
       findByClassroomAndUser: (...args: unknown[]) => mocks.findByClassroomAndUser(...args),
       findUsersByRole: (...args: unknown[]) => mocks.findUsersByRole(...args),
     },
-    audit: { create: (...args: unknown[]) => mocks.auditCreate(...args) },
+    audit: {
+      create: (...args: unknown[]) => mocks.auditCreate(...args),
+      recordNonMemberRefusal: async () => {},
+      record: (row: unknown) =>
+        import('../../__tests__/support/auditRecord.ts').then(m =>
+          m.recordThrough(r => mocks.auditCreate(r))(row)
+        ),
+    },
   },
 }));
 
@@ -121,7 +128,12 @@ beforeAll(() => {
         action: 'UPDATE',
         data: { tool: 't_staff_write' },
       });
-      await writeAudit(ctx, { resource_type: 'GIT_REPO_ASSIGNMENT', action: 'UPDATE' });
+      await writeAudit(ctx, {
+        resource_type: 'GIT_REPO_ASSIGNMENT',
+        action: 'UPDATE',
+        // A tool's own `via` stands; its own `client_id` does not.
+        data: { tool: 't_staff_write.second', via: 'web', client_id: 'from-the-tool' },
+      });
       return text({ ok: true });
     },
   });
@@ -287,7 +299,7 @@ describe('auditRead registration', () => {
         description: 'x',
         scope: 'write',
         roles: TEACHING_TEAM,
-        auditRead: { resourceType: 'X' },
+        auditRead: { resourceType: 'GRADES' },
         inputSchema: { classroom: z.string() },
         handler: async () => text({}),
       })
@@ -299,7 +311,7 @@ describe('auditRead registration', () => {
         description: 'x',
         scope: 'read',
         roles: null,
-        auditRead: { resourceType: 'X' },
+        auditRead: { resourceType: 'GRADES' },
         inputSchema: {},
         handler: async () => text({}),
       })
@@ -315,7 +327,7 @@ describe('auditRead registration', () => {
         description: 'x',
         scope: 'read',
         roles: null,
-        auditRead: { resourceType: 'X' },
+        auditRead: { resourceType: 'GRADES' },
         handler: async () => ({}),
       })
     ).toThrow(/auditRead/);
@@ -379,14 +391,14 @@ describe('audited reads', () => {
     ]);
   });
 
-  it('writes nothing on a refusal', async () => {
+  it('writes no VIEW row on a refusal (the refusal is its own row: refusalAudit.registry.test.ts)', async () => {
     const insufficient = await call(viewer('stu-1'), 't_staff_read', { classroom: 'org/x' });
     expect(insufficient.isError).toBe(true);
     const notMember = await call(viewer('stranger'), 't_staff_read', { classroom: 'org/x' });
     expect(notMember.isError).toBe(true);
     const unknown = await call(viewer('ta-a'), 't_staff_read', { classroom: 'org/nope' });
     expect(unknown.isError).toBe(true);
-    expect(rows()).toHaveLength(0);
+    expect(rows().filter(r => r.action === 'VIEW')).toHaveLength(0);
   });
 
   it('writes nothing when the handler throws or answers isError', async () => {
@@ -440,14 +452,19 @@ describe('audited reads', () => {
     ]);
   });
 
-  it('a failed audit write is logged and the read still answers', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    mocks.auditCreate.mockRejectedValueOnce(new Error('db down'));
+  it('a failed audit write is logged and the read still answers, with no field added', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.auditCreate.mockRejectedValue(new Error('db down'));
     const result = await call(viewer('ta-a'), 't_staff_read', { classroom: 'org/x' });
     expect(result.isError).toBeFalsy();
+    // The read's answer exactly: no audit_incomplete on a read.
     expect(JSON.parse(result.content[0].text)).toEqual({ students: ['SECRET-NAME'] });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('t_staff_read'), expect.any(Error));
-    warn.mockRestore();
+    // Tried once more, then one audit_miss line naming the row.
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(2);
+    const misses = error.mock.calls.filter(c => c[0] === 'audit_miss');
+    expect(misses).toHaveLength(1);
+    expect(String(misses[0][1])).toContain('t_staff_read');
+    error.mockRestore();
   });
 });
 
@@ -466,12 +483,12 @@ describe('audited resources', () => {
     });
   });
 
-  it('a refused resources/read writes nothing', async () => {
+  it('a refused resources/read writes no VIEW row', async () => {
     const client = await connect(viewer('stu-1'));
     await expect(
       client.readResource({ uri: 'classmoji-test://org/x/detail/sub-9' })
     ).rejects.toThrow();
-    expect(rows()).toHaveLength(0);
+    expect(rows().filter(r => r.action === 'VIEW')).toHaveLength(0);
   });
 });
 
@@ -498,47 +515,23 @@ describe('the real roster read', () => {
 
 // ─── Filtered reads ─────────────────────────────────────────────────────────
 
-/**
- * The audit service's 5-second merge, reduced to the fields these rows vary
- * in (packages/services audit.service.ts keys on them, filter_key included).
- */
-function mergedRows() {
-  const kept: Array<Record<string, unknown>> = [];
-  const key = (row: Record<string, unknown>) => {
-    const data = (row.data ?? {}) as Record<string, unknown>;
-    return JSON.stringify([
-      row.user_id,
-      row.classroom_id,
-      row.role,
-      row.resource_type,
-      row.resource_id,
-      row.action,
-      data.tool,
-      data.client_id,
-      data.filter_key,
-    ]);
-  };
-  const seen = new Set<string>();
-  for (const row of rows()) {
-    if (seen.has(key(row))) continue;
-    seen.add(key(row));
-    kept.push(row);
-  }
-  return kept;
-}
-
 describe('filter_key', () => {
-  it('two different filters inside the window are two rows; the same filter twice is one', async () => {
+  it('a read’s filters are in its data, so two different filters are never the same read', async () => {
     await call(viewer('ta-a'), 't_filtered_read', { classroom: 'org/x', grader_id: 'g-1' });
     await call(viewer('ta-a'), 't_filtered_read', { classroom: 'org/x', grader_id: 'g-2' });
     await call(viewer('ta-a'), 't_filtered_read', { classroom: 'org/x' });
     await call(viewer('ta-a'), 't_filtered_read', { classroom: 'org/x', grader_id: 'g-1' });
     expect(rows()).toHaveLength(4);
-    expect(mergedRows().map(r => (r.data as { filter_key: string }).filter_key)).toEqual([
+    expect(rows().map(r => (r.data as { filter_key: string }).filter_key)).toEqual([
       '{"grader_id":"g-1"}',
       '{"grader_id":"g-2"}',
       '{}',
+      '{"grader_id":"g-1"}',
     ]);
+    // The audit service counts a read on an earlier row only when the whole
+    // `data` is equal: the same filter twice is, a different one never is.
+    expect(rows()[3].data).toEqual(rows()[0].data);
+    expect(rows()[1].data).not.toEqual(rows()[0].data);
     // The classroom is the row's resource.
     expect(new Set(rows().map(r => r.resource_id))).toEqual(new Set(['class-x']));
   });
@@ -616,8 +609,18 @@ describe('impersonated_by', () => {
   it("is on every row a tool's own writeAudit calls write", async () => {
     await call(askMoji({ impersonatedBy: 'admin-1' }), 't_staff_write', { classroom: 'org/x' });
     expect(rows().map(r => r.data)).toEqual([
-      { tool: 't_staff_write', impersonated_by: 'admin-1' },
-      { impersonated_by: 'admin-1' },
+      {
+        tool: 't_staff_write',
+        via: 'mcp',
+        client_id: ASK_MOJI_CLIENT_ID,
+        impersonated_by: 'admin-1',
+      },
+      {
+        tool: 't_staff_write.second',
+        via: 'web',
+        client_id: ASK_MOJI_CLIENT_ID,
+        impersonated_by: 'admin-1',
+      },
     ]);
   });
 
@@ -626,7 +629,18 @@ describe('impersonated_by', () => {
     await call(askMoji({ impersonatedBy: null }), 't_staff_write', { classroom: 'org/x' });
     expect(rows()).toHaveLength(3);
     for (const row of rows()) expect(JSON.stringify(row)).not.toContain('impersonated_by');
-    expect(rows()[2]).not.toHaveProperty('data');
+  });
+
+  it('names the client and the MCP on a write row; a tool keeps its own via, never its own client_id', async () => {
+    await call(
+      viewer('ta-a', { clientId: 'personal-client', scopes: new Set(['read', 'write']) }),
+      't_staff_write',
+      { classroom: 'org/x' }
+    );
+    expect(rows().map(r => r.data)).toEqual([
+      { tool: 't_staff_write', via: 'mcp', client_id: 'personal-client' },
+      { tool: 't_staff_write.second', via: 'web', client_id: 'personal-client' },
+    ]);
   });
 });
 

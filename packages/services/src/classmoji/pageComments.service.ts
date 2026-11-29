@@ -1205,7 +1205,8 @@ export interface CommentAuditRow {
   resource_type: 'PAGES';
   resource_id: string;
   action: AuditLogAction;
-  data: Prisma.InputJsonObject;
+  /** `tool` names the surface (`page_comment`, `page_comment_reaction`, `page_comment_thread`). */
+  data: Prisma.InputJsonObject & { tool: PageCommentEvent['tool'] };
 }
 
 /**
@@ -1214,7 +1215,7 @@ export interface CommentAuditRow {
  * (`page_comment`, `page_comment_reaction`, `page_comment_thread`); ids, the
  * body's LENGTH and the emoji only, never the body or quote text. Null when
  * the event is null (nothing changed) or the actor has no accepted role.
- * Callers write it with `{ dedupe: false }`: every row is a distinct event.
+ * Every row is a distinct event.
  */
 export function commentAuditRow({
   ctx,

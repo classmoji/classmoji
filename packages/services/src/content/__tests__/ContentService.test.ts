@@ -744,7 +744,7 @@ describe('branch lifecycle wrappers', () => {
     expect(result).toEqual({ merged: true, sha: 'merge-commit-sha' });
   });
 
-  it('mergeBranch treats 204 (already merged) as merged with no sha', async () => {
+  it('mergeBranch treats 204 (already merged) as a merge that changed nothing', async () => {
     requestMock.mockResolvedValue({ status: 204, data: undefined });
 
     const result = await ContentService.mergeBranch({
@@ -754,7 +754,7 @@ describe('branch lifecycle wrappers', () => {
       head: 'preview/slides/intro',
     });
 
-    expect(result).toEqual({ merged: true });
+    expect(result).toEqual({ merged: true, noop: true });
   });
 
   it('mergeBranch surfaces a 409 merge conflict distinctly instead of throwing', async () => {

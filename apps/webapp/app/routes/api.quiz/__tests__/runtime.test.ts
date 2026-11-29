@@ -39,13 +39,21 @@ vi.mock('@classmoji/services', () => ({
       deleteAttempt: vi.fn(),
     },
     quizSourceMaterial: { countStartable: vi.fn() },
-    audit: { create: (...a: unknown[]) => auditCreateMock(...a) },
+    audit: {
+      create: (...a: unknown[]) => auditCreateMock(...a),
+      record: (row: unknown) =>
+        import('../../../__tests__/support/auditRecord.ts').then(m =>
+          m.recordThrough(r => auditCreateMock(r))(row)
+        ),
+    },
   },
   QuizAttemptNotFoundError: class QuizAttemptNotFoundError extends Error {},
 }));
 
 vi.mock('~/utils/helpers', () => ({
   assertClassroomAccess: (...a: unknown[]) => assertAccessMock(...a),
+  // A new attempt's row has its own tests (attemptAudit.test.ts).
+  addClassroomAuditLog: async () => {},
 }));
 
 vi.mock('~/utils/classroomProFlag.server', () => ({
@@ -131,7 +139,9 @@ describe('api.quiz — new attempts', () => {
 
     expect(response.status).toBe(200);
     expect(createNewMock).toHaveBeenCalledTimes(1);
-    expect(createNewMock).toHaveBeenCalledWith(QUIZ_ID, STUDENT, MEMBERSHIP);
+    expect(createNewMock).toHaveBeenCalledWith(QUIZ_ID, STUDENT, MEMBERSHIP, {
+      impersonatedBy: null,
+    });
   });
 
   it('startQuiz without an attempt id creates one and answers its id', async () => {
@@ -139,7 +149,9 @@ describe('api.quiz — new attempts', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ attemptId: 'attempt-new' });
-    expect(createNewMock).toHaveBeenCalledWith(QUIZ_ID, STUDENT, MEMBERSHIP);
+    expect(createNewMock).toHaveBeenCalledWith(QUIZ_ID, STUDENT, MEMBERSHIP, {
+      impersonatedBy: null,
+    });
   });
 
   it("a student's code-aware quiz without a repository still gets an attempt", async () => {

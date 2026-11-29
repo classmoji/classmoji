@@ -14,7 +14,8 @@
  * connection failed": it retries only a failure that proves the statement did
  * not take effect. Either it could not connect (P1001, a refused connection,
  * the connect timed out (`timeout expired`), no free pooled connection, 57P03 the server is
- * starting), or the server ended the session itself (57P01), which aborts the
+ * starting, an interactive transaction that could not start within its
+ * `maxWait`), or the server ended the session itself (57P01), which aborts the
  * statement that was running. A connection that dropped under a statement in
  * flight (the socket closed or timed out: `ConnectionClosed`, `SocketTimeout`,
  * "Connection terminated unexpectedly", an errno raised by read/write on an
@@ -65,6 +66,19 @@ const PG_CONNECT_FAILURE = /^Connection failed while connecting$/;
 
 /** node-postgres: the socket closed, possibly with a statement in flight. */
 const PG_CONNECTION_DROPPED = /^Connection terminated unexpectedly$/;
+
+/**
+ * Prisma's interactive transaction that could not START within `maxWait`
+ * (P2028, raised by its transaction manager while it waits for a connection
+ * and its BEGIN; a BEGIN that wins the race afterwards is rolled back):
+ * nothing in the transaction ran, so it is retried, as a pool timeout is.
+ * Every other P2028 is not: "A query/commit cannot be executed on an expired
+ * transaction" is a transaction that ran past its `timeout` (its work ran
+ * and was rolled back; a retry would run it again blind), and "Transaction
+ * already closed" or "not found" is a misuse.
+ */
+const PRISMA_TX_START_TIMEOUT =
+  /^Transaction API error: Unable to start a transaction in the given time\.$/;
 
 /**
  * What a transaction reports when its connection died under it: a query sent
@@ -137,6 +151,13 @@ export function isTransientDatabaseError(error: unknown, depth = 0): boolean {
     e.name === 'Error' &&
     typeof e.message === 'string' &&
     (PG_CONNECT_TIMEOUT.test(e.message) || PG_CONNECT_FAILURE.test(e.message))
+  ) {
+    return true;
+  }
+  if (
+    e.code === 'P2028' &&
+    typeof e.message === 'string' &&
+    PRISMA_TX_START_TIMEOUT.test(e.message)
   ) {
     return true;
   }

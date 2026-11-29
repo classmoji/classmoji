@@ -1,3 +1,4 @@
+import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, { USER_PUBLIC_SELECT } from '@classmoji/database';
 import { titleToIdentifier, RESERVED_PAGE_SLUGS, withLogins } from '@classmoji/utils';
 import { uniqueViolationTarget } from './uniqueViolation.ts';
@@ -322,7 +323,12 @@ async function deletePreviewBranchBestEffort({
   }
 }
 
-async function ensureContentRepoExists({ classroom, gitOrgLogin, repoName }: ContentRepoContext) {
+/** Returns whether this call created the repository (false: it was there already). */
+async function ensureContentRepoExists({
+  classroom,
+  gitOrgLogin,
+  repoName,
+}: ContentRepoContext): Promise<boolean> {
   // Where the content project lives: the org on Github, the classroom's own
   // subgroup on GitLab (next to its student projects).
   const contentOwner =
@@ -375,6 +381,7 @@ async function ensureContentRepoExists({ classroom, gitOrgLogin, repoName }: Con
         );
       } catch (error: unknown) {
         console.error('Failed to register the content project push hook:', error);
+        reportError(error, { surface: 'page.gitlab_push_hook' });
       }
     }
   }
@@ -382,16 +389,17 @@ async function ensureContentRepoExists({ classroom, gitOrgLogin, repoName }: Con
   // No GitHub Pages, ever. The delivery layer serves content for gated
   // classrooms, and legacy ones read through raw URLs / the authenticated
   // proxy. GitHub Pages sites on OLD repos are the Phase 4 teardown's business.
+  return !repoExists;
 }
 
 /**
  * Make sure the classroom's shared content repo exists on GitHub (creating it
- * when missing). Idempotent.
+ * when missing). Idempotent. `created` says whether this call made it.
  */
 export async function ensureContentRepo(classroomId: string) {
   const ctx = await resolveContentRepo(classroomId);
-  await ensureContentRepoExists(ctx);
-  return { repoName: ctx.repoName };
+  const created = await ensureContentRepoExists(ctx);
+  return { repoName: ctx.repoName, created };
 }
 
 /**

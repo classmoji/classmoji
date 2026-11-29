@@ -20,7 +20,8 @@
  * lists team assignments in the dropdown — MCP mirrors the action. The
  * `previous_grade` String[] snapshot is built HERE from the submission's
  * current grades, exactly as the route builds it (plan §5.1). The task's run
- * is regradeRequest.create (fires the in-app grader notifications); its
+ * is regradeRequest.create (fires the in-app grader notifications, and writes
+ * the REGRADE_REQUEST row for the actor this tool puts in the payload); its
  * onSuccess emails the assigned graders.
  *
  * regrade_resolve mirrors api.$operation?action=updateRegradeRequest:
@@ -41,9 +42,11 @@
  * grader_comment), then triggers `quiz_regrade_resolved`, which emails the
  * student from the database. Both services write their own audit rows
  * (`data.tool` = the tool name, impersonation included), so the quiz paths
- * write none here; a repo resolution is audited by `regradeRequest.resolveRepo`
- * in the task, which gets this tool's name beside its data. Asking and
- * resolving are both refused where the classroom shows no quizzes (the
+ * write none here; a repo request is audited by `regradeRequest.create` in the
+ * `request_regrade` run, for the `serviceActor` this tool puts in its payload,
+ * and a repo resolution by `regradeRequest.resolveRepo` in the task, which
+ * gets this tool's name beside its data. No tool here writes a row itself.
+ * Asking and resolving are both refused where the classroom shows no quizzes (the
  * service's refusal, the one every quiz tool gives); such a classroom lists no
  * quiz requests either. A request already resolved is reported as such
  * before its arguments are checked, so a retry reads as already_resolved.
@@ -55,17 +58,20 @@ import { QUIZ_REGRADE_REPLY_MAX_LENGTH } from '@classmoji/utils';
 import { runs, tasks } from '@trigger.dev/sdk';
 import { z } from 'zod';
 import { uuidString } from '@classmoji/utils/zod-formats';
+import { reportError } from '@classmoji/utils/error-report';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import {
+  assertRowInClassroom,
   loadGitRepoAssignmentInClassroom,
   loadRegradeRequestInClassroom,
+  noteServiceAudit,
   ok,
   requireClassroomCtx,
   scopedNotFound,
+  serviceActor,
   submissionIdSchema,
   TEACHING_TEAM,
-  writeAudit,
 } from './shared.ts';
 import { mapQuizGradeError } from './quizAttemptAdjust.ts';
 
@@ -140,11 +146,17 @@ async function quizTarget(attemptId: string) {
 async function createQuizRegrade(attemptId: string, comment: string, ctx: ToolContext) {
   const { classroomId } = requireClassroomCtx(ctx);
   if (!(await ClassmojiService.entitlement.quizzesVisibleOrThrow(classroomId))) {
-    throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+    throw new ToolError(
+      'forbidden',
+      'Quizzes are not available in this classroom',
+      undefined,
+      undefined,
+      { refusal: 'feature_off' }
+    );
   }
   // S1: an attempt of another classroom is the same not_found as no attempt.
   const target = await quizTarget(attemptId);
-  if (!target || target.classroom_id !== classroomId) throw scopedNotFound('Quiz attempt');
+  assertRowInClassroom(target, target?.classroom_id, ctx, 'Quiz attempt');
 
   let result: Awaited<ReturnType<typeof ClassmojiService.regradeRequest.createForQuizAttempt>>;
   try {
@@ -268,12 +280,27 @@ export const regradeCreateTool: ToolDefinition<RegradeCreateArgs> = {
       student_id: ctx.viewer.userId,
       student_comment: args.comment,
       previous_grade: previousGrade,
+      // The run's regradeRequest.create records the request for this caller.
+      auditActor: serviceActor(ctx, 'regrade_create'),
     });
     const output = (await waitForRunCompletion(run.id)) as {
       id?: string;
       status?: string;
       previous_grade?: string[];
+      audit?: { written?: unknown; missed?: unknown };
     } | null;
+    // The run says whether the row it owed was written. A request the run
+    // returned without `audit` came from a worker that records none, so the
+    // row is missing; no output at all (read back from the database below)
+    // says nothing either way and leaves the call unmarked.
+    if (output && typeof output.audit?.missed === 'number') {
+      noteServiceAudit(ctx, {
+        written: Number(output.audit.written) || 0,
+        missed: output.audit.missed,
+      });
+    } else if (output && output.id) {
+      noteServiceAudit(ctx, { written: 0, missed: 1 });
+    }
 
     // The run returns the created RegradeRequest; fall back to the DB if the
     // output was not materialized in the retrieve response.
@@ -291,13 +318,6 @@ export const regradeCreateTool: ToolDefinition<RegradeCreateArgs> = {
       }
       request = { id: newest.id, status: newest.status, previous_grade: newest.previous_grade };
     }
-
-    await writeAudit(ctx, {
-      resource_type: 'REGRADE_REQUEST',
-      resource_id: request.id,
-      action: 'CREATE',
-      data: { tool: 'regrade_create', git_repo_assignment_id: gra.id },
-    });
 
     return ok({
       success: true,
@@ -381,6 +401,10 @@ async function resolveQuizRegrade(
       console.error('[mcp regrade_resolve] resolution email enqueue failed', {
         requestId: request.id,
         error,
+      });
+      reportError(error, {
+        surface: 'mcp.trigger.quiz_regrade_resolved',
+        tags: { request_id: request.id },
       });
     }
   }
