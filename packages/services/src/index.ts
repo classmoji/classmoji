@@ -139,6 +139,7 @@ export {
   clearInstallationIfMatches,
   setInstallationIdIfDifferent,
   recordInstallationChange,
+  recordInstallationRepair,
   repairInstallation,
 } from './classmoji/gitOrganization.service.ts';
 export type {

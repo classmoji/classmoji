@@ -1,27 +1,45 @@
 /**
  * The system rows the webhook tasks get from the services that save their
- * changes, against a REAL Postgres: a push setting or moving a REPO-mode
- * submission (`recordPush`), an issue webhook's submission state
- * (`recordIssueSubmissionState`), a member-added webhook accepting an invite
- * (`acceptInviteForSystem`), and an installation change in every classroom of
- * the organization (`setInstallationIdIfDifferent`, `recordInstallationChange`).
+ * changes, against a REAL Postgres: a push setting a REPO-mode submission's
+ * first time (`recordPush`), an issue webhook's submission state
+ * (`recordIssueSubmissionState`), a deleted issue's submission
+ * (`deleteForDeletedIssue`), an accepted invite (`acceptPendingInvite`), and
+ * an installation change in every classroom of the organization
+ * (`setInstallationIdIfDifferent`, `recordInstallationChange`).
  *
  * For each: the row's exact shape next to the saved state, a redelivery that
- * writes no second row, a change of nothing that writes none, and a classroom
- * of another organization that never gets one.
+ * writes no second row, a change of nothing that writes none, a classroom of
+ * another organization that never gets one, and a failed audit write that
+ * leaves the change and the answer as they were.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * (deleting the classrooms cascades their audit rows). Skipped unless
  * DATABASE_URL names a LOCAL, non-shared database.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 
 import getPrisma from '@classmoji/database';
-import * as gitRepoAssignmentService from '../gitRepoAssignment.service.ts';
-import * as classroomMembershipService from '../classroomMembership.service.ts';
-import * as gitOrganizationService from '../gitOrganization.service.ts';
+
+/** Set to make the next system rows' inserts fail (the real retry-then-miss policy). */
+const auditDown = vi.hoisted(() => ({ on: false }));
+vi.mock('../audit.service.ts', async importOriginal => {
+  const real = await importOriginal<typeof import('../audit.service.ts')>();
+  return {
+    ...real,
+    recordSystem: (input: Parameters<typeof real.recordSystem>[0]) =>
+      auditDown.on
+        ? real.recordSystemWith(async () => {
+            throw new Error('audit insert refused');
+          }, input)
+        : real.recordSystem(input),
+  };
+});
+
+const gitRepoAssignmentService = await import('../gitRepoAssignment.service.ts');
+const classroomMembershipService = await import('../classroomMembership.service.ts');
+const gitOrganizationService = await import('../gitOrganization.service.ts');
 
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
@@ -143,6 +161,18 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
       orderBy: { timestamp: 'asc' },
     });
 
+  /** Run `fn` with system-row inserts failing; answers its result and the audit_miss lines. */
+  const withAuditDown = async <T>(fn: () => Promise<T>) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    auditDown.on = true;
+    try {
+      return { value: await fn(), misses: logged.mock.calls.filter(c => c[0] === 'audit_miss') };
+    } finally {
+      auditDown.on = false;
+      logged.mockRestore();
+    }
+  };
+
   beforeAll(async () => {
     // Nothing to set up beyond the per-test fixtures.
   });
@@ -233,6 +263,47 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
       expect(rows[0].data).toMatchObject({ tool: 'gitlab-poll-pushes' });
     });
 
+    it('a push that moves an ungraded submission writes no row; its first time did', async () => {
+      const x = await makeClassroom((await makeOrg()).id);
+      const { userId } = await makeStudent(x.classroom.id);
+      const assignment = await makeAssignment(x.moduleId, x.repositoryId, null);
+      const repo = await makeRepo(x.classroom.id, x.repositoryId, userId);
+      const sub = await makeSubmission(repo.id, assignment.id, null);
+      const system = { source: 'webhook-git_repo_push_handler' };
+      const first = new Date(Date.now() - 2 * HOUR);
+      const later = new Date(Date.now() - HOUR);
+
+      expect(await gitRepoAssignmentService.recordPush(repo.id, first, system)).toHaveLength(1);
+      // The later push moves the time (the submission keeps one time) and is answered.
+      expect(await gitRepoAssignmentService.recordPush(repo.id, later, system)).toEqual([
+        { id: sub.id },
+      ]);
+      const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({ where: { id: sub.id } });
+      expect(saved.closed_at).toEqual(later);
+
+      const rows = await rowsIn(x.classroom.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].data).toMatchObject({ closed_at: first.toISOString(), late: false });
+    });
+
+    it('a failed audit write leaves the submission set and the answer the same', async () => {
+      const x = await makeClassroom((await makeOrg()).id);
+      const { userId } = await makeStudent(x.classroom.id);
+      const assignment = await makeAssignment(x.moduleId, x.repositoryId, null);
+      const repo = await makeRepo(x.classroom.id, x.repositoryId, userId);
+      const sub = await makeSubmission(repo.id, assignment.id, null);
+      const pushedAt = new Date(Date.now() - HOUR);
+
+      const { value, misses } = await withAuditDown(() =>
+        gitRepoAssignmentService.recordPush(repo.id, pushedAt, { source: 'gitlab-poll-pushes' })
+      );
+      expect(value).toEqual([{ id: sub.id }]);
+      expect(misses).toHaveLength(1);
+      const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({ where: { id: sub.id } });
+      expect(saved).toMatchObject({ status: 'CLOSED', closed_at: pushedAt });
+      expect(await rowsIn(x.classroom.id)).toEqual([]);
+    });
+
     it('writes nothing without a system source', async () => {
       const x = await makeClassroom((await makeOrg()).id);
       const { userId } = await makeStudent(x.classroom.id);
@@ -248,31 +319,56 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
   });
 
   describe('recordIssueSubmissionState', () => {
-    const closedSystem = {
+    const closed = (sender?: string) => ({
       source: 'webhook-git_repo_assignment_closed_handler',
       event: 'issue_closed' as const,
-      sender: 'octo-student',
+      ...(sender ? { sender } : {}),
+    });
+    const reopened = {
+      source: 'webhook-git_repo_assignment_reopened_handler',
+      event: 'issue_reopened' as const,
     };
 
-    it('closes an open submission once and records it; a redelivery records nothing', async () => {
+    const issueSubmission = async (state: { status: 'OPEN' | 'CLOSED'; closedAt: Date | null }) => {
       const x = await makeClassroom((await makeOrg()).id);
-      const y = await makeClassroom((await makeOrg()).id);
       const { userId } = await makeStudent(x.classroom.id);
       const assignment = await makeAssignment(x.moduleId, x.repositoryId, null, 'ISSUE');
       const repo = await makeRepo(x.classroom.id, x.repositoryId, userId);
-      const sub = await makeSubmission(repo.id, assignment.id, null, `issue-${randomUUID()}`);
+      const sub = await prisma.gitRepoAssignment.create({
+        data: {
+          provider: 'GITHUB',
+          provider_id: `issue-${randomUUID()}`,
+          git_repo_id: repo.id,
+          assignment_id: assignment.id,
+          status: state.status,
+          closed_at: state.closedAt,
+        },
+      });
+      return { x, repo, assignment, sub };
+    };
+
+    it('closes an open submission, records the transition, and answers the update', async () => {
+      const { x, repo, assignment, sub } = await issueSubmission({
+        status: 'OPEN',
+        closedAt: null,
+      });
+      const y = await makeClassroom((await makeOrg()).id);
       const closedAt = '2026-11-20T10:00:00.000Z';
 
-      const state = { status: 'CLOSED' as const, closed_at: closedAt };
-      expect(
-        await gitRepoAssignmentService.recordIssueSubmissionState(sub.id, state, closedSystem)
-      ).toEqual({ changed: true });
-      expect(
-        await gitRepoAssignmentService.recordIssueSubmissionState(sub.id, state, closedSystem)
-      ).toEqual({ changed: false });
+      const updated = await gitRepoAssignmentService.recordIssueSubmissionState(
+        sub.id,
+        { status: 'CLOSED', closed_at: closedAt },
+        closed('octo-student')
+      );
 
-      const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({ where: { id: sub.id } });
-      expect(saved).toMatchObject({ status: 'CLOSED', closed_at: new Date(closedAt) });
+      // What `update` answers: the row with its assignment and repo.
+      expect(updated).toMatchObject({
+        id: sub.id,
+        status: 'CLOSED',
+        closed_at: new Date(closedAt),
+        assignment: { id: assignment.id },
+        git_repo: { id: repo.id },
+      });
       const rows = await rowsIn(x.classroom.id);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
@@ -287,7 +383,9 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
           event: 'issue_closed',
           git_repo_id: repo.id,
           assignment_id: assignment.id,
+          previous_status: 'OPEN',
           status: 'CLOSED',
+          previous_closed_at: null,
           closed_at: closedAt,
           sender: 'octo-student',
         },
@@ -295,65 +393,224 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
       expect(await rowsIn(y.classroom.id)).toEqual([]);
     });
 
-    it('reopens a closed submission (closed_at cleared) and records it', async () => {
-      const x = await makeClassroom((await makeOrg()).id);
-      const { userId } = await makeStudent(x.classroom.id);
-      const assignment = await makeAssignment(x.moduleId, x.repositoryId, null, 'ISSUE');
-      const repo = await makeRepo(x.classroom.id, x.repositoryId, userId);
-      const sub = await makeSubmission(repo.id, assignment.id, new Date(), `issue-${randomUUID()}`);
-
-      const reopened = await gitRepoAssignmentService.recordIssueSubmissionState(
+    it('a repeated close changes nothing and records nothing', async () => {
+      const closedAt = new Date('2026-11-20T10:00:00.000Z');
+      const { x, sub } = await issueSubmission({ status: 'CLOSED', closedAt });
+      const again = await gitRepoAssignmentService.recordIssueSubmissionState(
         sub.id,
-        { status: 'OPEN', closed_at: null },
-        { source: 'webhook-git_repo_assignment_reopened_handler', event: 'issue_reopened' }
+        { status: 'CLOSED', closed_at: closedAt.toISOString() },
+        closed()
       );
-      expect(reopened).toEqual({ changed: true });
-      const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({ where: { id: sub.id } });
-      expect(saved).toMatchObject({ status: 'OPEN', closed_at: null });
-      const [row] = await rowsIn(x.classroom.id);
-      expect(row.data).toMatchObject({ event: 'issue_reopened', status: 'OPEN', closed_at: null });
-      expect(row.data).not.toHaveProperty('sender');
+      expect(again).toMatchObject({ status: 'CLOSED', closed_at: closedAt });
+      expect(await rowsIn(x.classroom.id)).toEqual([]);
     });
 
-    it('treats a NULL closed_at as different from a new close time', async () => {
-      const x = await makeClassroom((await makeOrg()).id);
-      const { userId } = await makeStudent(x.classroom.id);
-      const assignment = await makeAssignment(x.moduleId, x.repositoryId, null, 'ISSUE');
-      const repo = await makeRepo(x.classroom.id, x.repositoryId, userId);
-      // CLOSED with no time: only closed_at differs from the event.
-      const sub = await prisma.gitRepoAssignment.create({
-        data: {
-          provider: 'GITHUB',
-          provider_id: `issue-${randomUUID()}`,
-          git_repo_id: repo.id,
-          assignment_id: assignment.id,
-          status: 'CLOSED',
+    it('close, reopen, close: one row each, each from the state it replaced', async () => {
+      const { x, sub } = await issueSubmission({ status: 'OPEN', closedAt: null });
+      const first = '2026-11-20T10:00:00.000Z';
+      const second = '2026-11-21T09:00:00.000Z';
+      const run = gitRepoAssignmentService.recordIssueSubmissionState;
+
+      await run(sub.id, { status: 'CLOSED', closed_at: first }, closed());
+      await run(sub.id, { status: 'OPEN', closed_at: null }, reopened);
+      await run(sub.id, { status: 'CLOSED', closed_at: second }, closed());
+
+      const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({ where: { id: sub.id } });
+      expect(saved).toMatchObject({ status: 'CLOSED', closed_at: new Date(second) });
+      const rows = await rowsIn(x.classroom.id);
+      expect(rows.map(row => row.data)).toMatchObject([
+        { event: 'issue_closed', previous_status: 'OPEN', status: 'CLOSED', closed_at: first },
+        {
+          event: 'issue_reopened',
+          previous_status: 'CLOSED',
+          status: 'OPEN',
+          previous_closed_at: first,
           closed_at: null,
         },
+        { event: 'issue_closed', previous_status: 'OPEN', status: 'CLOSED', closed_at: second },
+      ]);
+    });
+
+    it('a close and a reopen delivered together leave rows that agree with the final state', async () => {
+      const { x, sub } = await issueSubmission({ status: 'OPEN', closedAt: null });
+      const run = gitRepoAssignmentService.recordIssueSubmissionState;
+      await Promise.all([
+        run(sub.id, { status: 'CLOSED', closed_at: '2026-11-20T10:00:00.000Z' }, closed()),
+        run(sub.id, { status: 'OPEN', closed_at: null }, reopened),
+      ]);
+      const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({ where: { id: sub.id } });
+      const rows = (await rowsIn(x.classroom.id)).map(
+        row => row.data as { previous_status: string; status: string }
+      );
+      // However they interleave: each row starts where the last one ended,
+      // and the last one ends at the stored state.
+      let state = 'OPEN';
+      for (const row of rows) {
+        expect(row.previous_status).toBe(state);
+        state = row.status;
+      }
+      expect(state).toBe(saved.status);
+    });
+
+    it('CLOSED without a closed_at leaves the time alone and records the status change', async () => {
+      const { x, sub } = await issueSubmission({ status: 'OPEN', closedAt: null });
+      await gitRepoAssignmentService.recordIssueSubmissionState(
+        sub.id,
+        { status: 'CLOSED' },
+        closed()
+      );
+      const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({ where: { id: sub.id } });
+      expect(saved).toMatchObject({ status: 'CLOSED', closed_at: null });
+      const [row] = await rowsIn(x.classroom.id);
+      expect(row.data).toMatchObject({
+        previous_status: 'OPEN',
+        status: 'CLOSED',
+        previous_closed_at: null,
+        closed_at: null,
       });
 
-      expect(
-        await gitRepoAssignmentService.recordIssueSubmissionState(
-          sub.id,
-          { status: 'CLOSED', closed_at: '2026-11-21T09:00:00.000Z' },
-          closedSystem
-        )
-      ).toEqual({ changed: true });
+      // The same again: nothing changes, nothing more is recorded.
+      await gitRepoAssignmentService.recordIssueSubmissionState(
+        sub.id,
+        { status: 'CLOSED' },
+        closed()
+      );
       expect(await rowsIn(x.classroom.id)).toHaveLength(1);
+    });
+
+    it('a NULL closed_at is not the same as a new close time', async () => {
+      const { x, sub } = await issueSubmission({ status: 'CLOSED', closedAt: null });
+      await gitRepoAssignmentService.recordIssueSubmissionState(
+        sub.id,
+        { status: 'CLOSED', closed_at: '2026-11-21T09:00:00.000Z' },
+        closed()
+      );
+      const [row] = await rowsIn(x.classroom.id);
+      expect(row.data).toMatchObject({
+        previous_status: 'CLOSED',
+        status: 'CLOSED',
+        previous_closed_at: null,
+        closed_at: '2026-11-21T09:00:00.000Z',
+      });
+    });
+
+    it('an unknown id fails as the update does, and records nothing', async () => {
+      await expect(
+        gitRepoAssignmentService.recordIssueSubmissionState(
+          randomUUID(),
+          { status: 'CLOSED', closed_at: null },
+          closed()
+        )
+      ).rejects.toMatchObject({ code: 'P2025' });
+    });
+
+    it('a failed audit write leaves the update and its answer as they were', async () => {
+      const { x, sub } = await issueSubmission({ status: 'OPEN', closedAt: null });
+      const { value, misses } = await withAuditDown(() =>
+        gitRepoAssignmentService.recordIssueSubmissionState(
+          sub.id,
+          { status: 'CLOSED', closed_at: '2026-11-20T10:00:00.000Z' },
+          closed()
+        )
+      );
+      expect(value).toMatchObject({ id: sub.id, status: 'CLOSED' });
+      expect(misses).toHaveLength(1);
+      expect(await rowsIn(x.classroom.id)).toEqual([]);
     });
   });
 
-  describe('acceptInviteForSystem', () => {
+  describe('deleteForDeletedIssue', () => {
+    const system = { source: 'webhook-git_repo_assignment_deleted_handler', sender: 'octo' };
+
+    const gradedSubmission = async () => {
+      const x = await makeClassroom((await makeOrg()).id);
+      const { userId } = await makeStudent(x.classroom.id);
+      const grader = await prisma.user.create({
+        data: { email: `sysprod-grader-${randomUUID().slice(0, 8)}@example.test` },
+        select: { id: true },
+      });
+      userIds.push(grader.id);
+      const assignment = await makeAssignment(x.moduleId, x.repositoryId, null, 'ISSUE');
+      const repo = await makeRepo(x.classroom.id, x.repositoryId, userId);
+      const closedAt = new Date('2026-11-20T10:00:00.000Z');
+      const sub = await makeSubmission(repo.id, assignment.id, closedAt, `issue-${randomUUID()}`);
+      await prisma.assignmentGrade.create({
+        data: { git_repo_assignment_id: sub.id, grader_id: grader.id, emoji: 'score-90' },
+      });
+      await prisma.gitRepoAssignmentGrader.create({
+        data: { git_repo_assignment_id: sub.id, grader_id: grader.id },
+      });
+      return { x, repo, assignment, sub, graderId: grader.id, closedAt };
+    };
+
+    it('deletes, then records what went with it in its own classroom', async () => {
+      const { x, repo, assignment, sub, graderId, closedAt } = await gradedSubmission();
+      const y = await makeClassroom((await makeOrg()).id);
+
+      const deleted = await gitRepoAssignmentService.deleteForDeletedIssue(sub.id, system);
+
+      expect(deleted).toMatchObject({ id: sub.id });
+      expect(await prisma.gitRepoAssignment.count({ where: { id: sub.id } })).toBe(0);
+      const rows = await rowsIn(x.classroom.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        user_id: null,
+        role: null,
+        action: 'DELETE',
+        resource_type: 'GIT_REPO_ASSIGNMENT',
+        resource_id: sub.id,
+      });
+      expect(rows[0].data).toEqual({
+        actor: 'system',
+        tool: 'webhook-git_repo_assignment_deleted_handler',
+        event: 'issue_deleted',
+        git_repo_id: repo.id,
+        assignment_id: assignment.id,
+        status: 'CLOSED',
+        closed_at: closedAt.toISOString(),
+        grades: [{ emoji: 'score-90', grader_id: graderId }],
+        grades_count: 1,
+        graders_count: 1,
+        regrade_requests_count: 0,
+        token_transactions_count: 0,
+        analytics_snapshot_count: 0,
+        sender: 'octo',
+      });
+      expect(await rowsIn(y.classroom.id)).toEqual([]);
+    });
+
+    it('a submission already gone fails as the delete does, and records nothing', async () => {
+      const { x, sub } = await gradedSubmission();
+      await gitRepoAssignmentService.deleteForDeletedIssue(sub.id, system);
+      await expect(
+        gitRepoAssignmentService.deleteForDeletedIssue(sub.id, system)
+      ).rejects.toMatchObject({ code: 'P2025' });
+      expect(await rowsIn(x.classroom.id)).toHaveLength(1);
+    });
+
+    it('a failed audit write leaves the delete and its answer as they were', async () => {
+      const { x, sub } = await gradedSubmission();
+      const { value, misses } = await withAuditDown(() =>
+        gitRepoAssignmentService.deleteForDeletedIssue(sub.id, system)
+      );
+      expect(value).toMatchObject({ id: sub.id });
+      expect(misses).toHaveLength(1);
+      expect(await prisma.gitRepoAssignment.count({ where: { id: sub.id } })).toBe(0);
+      expect(await rowsIn(x.classroom.id)).toEqual([]);
+    });
+  });
+
+  describe('acceptPendingInvite', () => {
     it('accepts a pending invite once and records it on the person', async () => {
       const x = await makeClassroom((await makeOrg()).id);
       const y = await makeClassroom((await makeOrg()).id);
       const { userId, membershipId } = await makeStudent(x.classroom.id);
       const system = { source: 'webhook-member_added_handler', sender: 'org-admin' };
 
-      expect(await classroomMembershipService.acceptInviteForSystem(membershipId, system)).toEqual({
+      expect(await classroomMembershipService.acceptPendingInvite(membershipId, system)).toEqual({
         accepted: true,
       });
-      expect(await classroomMembershipService.acceptInviteForSystem(membershipId, system)).toEqual({
+      expect(await classroomMembershipService.acceptPendingInvite(membershipId, system)).toEqual({
         accepted: false,
       });
 
@@ -381,11 +638,41 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
       expect(await rowsIn(y.classroom.id)).toEqual([]);
     });
 
+    it("records for the run's person instead, when it names one", async () => {
+      const x = await makeClassroom((await makeOrg()).id);
+      const { userId, membershipId } = await makeStudent(x.classroom.id);
+      await classroomMembershipService.acceptPendingInvite(membershipId, {
+        source: 'activate_membership',
+        actor: { userId, role: 'OWNER', tool: 'web:join.accept' },
+      });
+      const [row] = await rowsIn(x.classroom.id);
+      // The person's own membership: their role here, not the one the actor carried.
+      expect(row).toMatchObject({ user_id: userId, role: 'STUDENT', resource_id: userId });
+      expect(row.data).toMatchObject({ tool: 'web:join.accept', event: 'invite_accepted' });
+      expect(row.data).not.toHaveProperty('actor');
+    });
+
+    it('a failed audit write leaves the invite accepted and the answer the same', async () => {
+      const x = await makeClassroom((await makeOrg()).id);
+      const { membershipId } = await makeStudent(x.classroom.id);
+      const { value, misses } = await withAuditDown(() =>
+        classroomMembershipService.acceptPendingInvite(membershipId, {
+          source: 'webhook-member_added_handler',
+        })
+      );
+      expect(value).toEqual({ accepted: true });
+      expect(misses).toHaveLength(1);
+      const saved = await prisma.classroomMembership.findUniqueOrThrow({
+        where: { id: membershipId },
+      });
+      expect(saved.has_accepted_invite).toBe(true);
+    });
+
     it('records nothing for a membership already accepted', async () => {
       const x = await makeClassroom((await makeOrg()).id);
       const { membershipId } = await makeStudent(x.classroom.id, true);
       expect(
-        await classroomMembershipService.acceptInviteForSystem(membershipId, {
+        await classroomMembershipService.acceptPendingInvite(membershipId, {
           source: 'webhook-member_added_handler',
         })
       ).toEqual({ accepted: false });
@@ -444,6 +731,62 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
         });
       }
       expect(await rowsIn(y.classroom.id)).toEqual([]);
+    });
+
+    it('by the organization row too; never a row of an installation repair without an id', async () => {
+      const org = await makeOrg();
+      const a = await makeClassroom(org.id);
+      expect(
+        await gitOrganizationService.recordInstallationChange({
+          orgId: org.id,
+          source: 'create_git_repos',
+          event: 'installation_repaired',
+          installationId: '77',
+        })
+      ).toEqual({ written: 1, missed: 0 });
+      expect((await rowsIn(a.classroom.id))[0].data).toMatchObject({
+        tool: 'create_git_repos',
+        installation_id: '77',
+      });
+
+      // A claim whose follow-up read failed answers no id: no row.
+      expect(
+        await gitOrganizationService.recordInstallationRepair(
+          org.id,
+          { status: 'error', message: 'read failed', claimed: true },
+          'create_git_repos'
+        )
+      ).toEqual({ written: 0, missed: 0 });
+      expect(await rowsIn(a.classroom.id)).toHaveLength(1);
+    });
+
+    it('records the non-archived classrooms first, then the newest, at most 100', async () => {
+      const org = await makeOrg();
+      const archived = await makeClassroom(org.id);
+      await prisma.classroom.update({
+        where: { id: archived.classroom.id },
+        data: { is_archived: true },
+      });
+      // Older first, so the cap leaves out the oldest non-archived ones and the archived one.
+      const live: string[] = [];
+      for (let i = 0; i < gitOrganizationService.INSTALLATION_AUDIT_CLASSROOMS_MAX + 1; i++) {
+        const c = await makeClassroom(org.id);
+        await prisma.classroom.update({
+          where: { id: c.classroom.id },
+          data: { created_at: new Date(Date.UTC(2026, 0, 1, 0, i)) },
+        });
+        live.push(c.classroom.id);
+      }
+      const result = await gitOrganizationService.recordInstallationChange({
+        providerId: org.provider_id,
+        source: 'webhook-app_suspended_handler',
+        event: 'installation_suspended',
+        installationId: '5',
+      });
+      expect(result).toEqual({ written: 100, missed: 0 });
+      expect(await rowsIn(live[0])).toEqual([]);
+      expect(await rowsIn(archived.classroom.id)).toEqual([]);
+      expect(await rowsIn(live[live.length - 1])).toHaveLength(1);
     });
 
     it('records nothing for an organization with no classroom', async () => {

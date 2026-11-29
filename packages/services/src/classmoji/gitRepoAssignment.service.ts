@@ -23,13 +23,15 @@ import { getGitProvider } from '../git/index.ts';
 import {
   addServiceAudit,
   NO_SERVICE_AUDIT,
-  logAuditMiss,
   recordForActor,
   recordSystem,
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
-import { auditSender } from './auditLabel.ts';
+import { auditLabel, auditSender } from './auditLabel.ts';
+
+/** The Prisma client, or an interactive transaction's client. */
+type Db = Prisma.TransactionClient;
 
 /**
  * The system source of a submission change no person in Classmoji made (a
@@ -500,6 +502,11 @@ const recoverFromCreateConflict = async (
  * student at "Not submitted". An on-time submission is never replaced by a
  * late push, a row with grades is frozen too, and a late-delivered older
  * webhook never moves the time backwards. Returns the rows that changed.
+ *
+ * With a `system` source (a push webhook's task, the Gitlab poll), each
+ * submission whose time this push FIRST set gets one system row
+ * (GIT_REPO_ASSIGNMENT / UPDATE, with `late`); a push that moves an existing
+ * submission's time is not recorded.
  */
 export const recordPush = async (
   gitRepoId: string,
@@ -545,30 +552,50 @@ export const recordPush = async (
   // lands between the two wins: this push never moves a submission back in
   // time, never unfreezes a graded row, and a late push never replaces a
   // submission that appeared meanwhile.
-  const changed = await prisma.gitRepoAssignment.updateManyAndReturn({
-    where: {
-      OR: [
-        ...(inTime.length
-          ? [
-              {
-                id: { in: inTime },
-                OR: [{ closed_at: null }, { closed_at: { lt: pushedAt }, grades: { none: {} } }],
-              },
-            ]
-          : []),
-        ...(lateFirst.length ? [{ id: { in: lateFirst }, closed_at: null }] : []),
-      ],
-    },
-    data: { status: 'CLOSED', closed_at: pushedAt },
-    select: { id: true, assignment_id: true },
+  const write = (db: Db) =>
+    db.gitRepoAssignment.updateManyAndReturn({
+      where: {
+        OR: [
+          ...(inTime.length
+            ? [
+                {
+                  id: { in: inTime },
+                  OR: [{ closed_at: null }, { closed_at: { lt: pushedAt }, grades: { none: {} } }],
+                },
+              ]
+            : []),
+          ...(lateFirst.length ? [{ id: { in: lateFirst }, closed_at: null }] : []),
+        ],
+      },
+      data: { status: 'CLOSED', closed_at: pushedAt },
+      select: { id: true, assignment_id: true },
+    });
+  if (!system) return (await write(prisma)).map(row => ({ id: row.id }));
+
+  // With a system source the same write runs under a lock on the rows it may
+  // change (in id order), after reading their submission time: a row is
+  // recorded only when this write FIRST set its time (it held none just
+  // before). A push that only moves the time of an ungraded submission is not
+  // recorded: the submission keeps one time, and the provider keeps the
+  // pushes.
+  const ids = [...inTime, ...lateFirst].sort();
+  const { held, changed } = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ANY(${ids}::text[]) ORDER BY id FOR UPDATE`;
+    const before = await tx.gitRepoAssignment.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, closed_at: true },
+    });
+    const changed = await write(tx);
+    return { held: new Set(before.filter(row => row.closed_at).map(row => row.id)), changed };
   });
-  // One system row per submission THIS write changed (a push that moved
-  // nothing, or a redelivered one, writes none), straight after the write.
-  const classroomId = system ? candidates[0]?.git_repo?.classroom_id : undefined;
-  if (system && classroomId) {
+  const classroomId = candidates[0]?.git_repo?.classroom_id;
+  if (classroomId) {
     const sender = auditSender(system.sender);
     const late = new Set(lateFirst);
+    // The rows the write changed, never the candidates: a row a newer push
+    // or a grade claimed between the read and the write is not this push's.
     for (const row of changed) {
+      if (held.has(row.id)) continue;
       await recordSystem({
         classroomId,
         action: 'UPDATE',
@@ -610,18 +637,31 @@ export { CLASSMOJI_BOT_EMAIL };
  * `closed_at`; a push after the deadline is recorded as a late submission,
  * as the webhook path does. Returns the time recorded, or null.
  */
-export const recordExistingPush = async (gitRepoAssignmentId: string) => {
+export const recordExistingPush = async (
+  gitRepoAssignmentId: string,
+  /**
+   * Who the submission time this call sets is recorded for: `actor` when the
+   * run acts for a person, else a system row under `source` (the calling
+   * task's id). Absent (an operator's backfill script): nothing is recorded.
+   */
+  audit?: { source: string; actor?: AuditActor | null }
+) => {
   const prisma = getPrisma();
   const row = await prisma.gitRepoAssignment.findUnique({
     where: { id: gitRepoAssignmentId },
     select: {
       id: true,
       closed_at: true,
+      assignment_id: true,
       assignment: { select: { submission_mode: true, student_deadline: true } },
+      // Every row, refunds included: whether the time is late (the row's only).
+      token_transactions: { select: { hours_purchased: true } },
       git_repo: {
         select: {
+          id: true,
           name: true,
           created_at: true,
+          classroom_id: true,
           classroom: { select: { git_namespace: true, git_organization: true } },
         },
       },
@@ -644,7 +684,27 @@ export const recordExistingPush = async (gitRepoAssignmentId: string) => {
     where: { id: row.id, closed_at: null },
     data: { status: 'CLOSED', closed_at: pushedAt },
   });
-  return result.count > 0 ? pushedAt : null;
+  if (result.count === 0) return null;
+  // This write set the submission's first time (it held none): one row.
+  if (audit) {
+    const cutoff = extendedDeadlineMs(row.assignment.student_deadline, row.token_transactions);
+    const auditRow = {
+      classroomId: row.git_repo.classroom_id,
+      action: 'UPDATE' as const,
+      resourceType: 'GIT_REPO_ASSIGNMENT' as const,
+      resourceId: row.id,
+      data: {
+        event: 'existing_push_submission',
+        git_repo_id: row.git_repo.id,
+        assignment_id: row.assignment_id,
+        closed_at: pushedAt.toISOString(),
+        late: cutoff !== null && pushedAt.getTime() > cutoff,
+      },
+    };
+    if (audit.actor) await recordForActor(audit.actor, auditRow);
+    else await recordSystem({ ...auditRow, source: audit.source });
+  }
+  return pushedAt;
 };
 
 /**
@@ -711,67 +771,57 @@ export const recordPushAfterExtension = async (gitRepoAssignmentId: string) => {
 export type IssueSubmissionEvent = 'issue_closed' | 'issue_reopened';
 
 /**
- * Set an ISSUE-mode submission's `status` and `closed_at` as an issue webhook
- * reports them, only where the row holds something else, and record the
- * change as one system row (GIT_REPO_ASSIGNMENT / UPDATE) straight after it.
- * Answers whether this call changed the row: a redelivered event, or one
- * whose state another run already wrote, changes nothing and records nothing.
- * The webhook's task then runs its own `update` with the same values.
+ * An issue webhook's change to an ISSUE-mode submission (`issues.closed`,
+ * `issues.reopened`): runs `update` with `updates` unchanged, in one
+ * transaction that first locks the row and reads its `status` and
+ * `closed_at`, and answers what `update` answers (it fails as `update` does,
+ * e.g. for an unknown id). Once that has committed, writes one system row
+ * (GIT_REPO_ASSIGNMENT / UPDATE) when the stored `status` or `closed_at` is
+ * not what was read: the transition this run made (`previous_status` →
+ * `status`, both times). A redelivered event, or one whose state another run
+ * already wrote, changes neither and records nothing; a close and a reopen
+ * delivered together are applied one after the other, each recorded against
+ * the state it replaced.
  */
 export const recordIssueSubmissionState = async (
   id: string,
-  state: { status: 'OPEN' | 'CLOSED'; closed_at: string | Date | null },
+  updates: GitRepoAssignmentUpdateData,
   system: SubmissionSystemSource & { event: IssueSubmissionEvent }
-): Promise<{ changed: boolean }> => {
-  const closedAt = state.closed_at === null ? null : new Date(state.closed_at);
-  if (closedAt && Number.isNaN(closedAt.getTime())) return { changed: false };
-  const prisma = getPrisma();
-  const changed = await prisma.gitRepoAssignment.updateManyAndReturn({
-    where: {
-      id,
-      // "Differs" with its NULL branches spelled out: `{ not: x }` never
-      // matches a NULL column.
-      OR: [
-        { status: { not: state.status } },
-        closedAt
-          ? { OR: [{ closed_at: null }, { closed_at: { not: closedAt } }] }
-          : { closed_at: { not: null } },
-      ],
-    },
-    data: { status: state.status, closed_at: closedAt },
-    select: { id: true, assignment_id: true, git_repo_id: true },
-  });
-  const row = changed[0];
-  if (!row) return { changed: false };
-  const repo = await prisma.gitRepo
-    .findUnique({ where: { id: row.git_repo_id }, select: { classroom_id: true } })
-    .catch(() => null);
-  if (!repo) {
-    logAuditMiss('submission classroom lookup failed', {
-      resource_type: 'GIT_REPO_ASSIGNMENT',
-      resource_id: row.id,
-      action: 'UPDATE',
-      data: { event: system.event, tool: system.source },
+) => {
+  const { before, updated } = await getPrisma().$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ${id} FOR UPDATE`;
+    const before = await tx.gitRepoAssignment.findUnique({
+      where: { id },
+      select: { status: true, closed_at: true },
     });
-    return { changed: true };
-  }
-  const sender = auditSender(system.sender);
-  await recordSystem({
-    classroomId: repo.classroom_id,
-    action: 'UPDATE',
-    resourceType: 'GIT_REPO_ASSIGNMENT',
-    resourceId: row.id,
-    source: system.source,
-    data: {
-      event: system.event,
-      git_repo_id: row.git_repo_id,
-      assignment_id: row.assignment_id,
-      status: state.status,
-      closed_at: closedAt ? closedAt.toISOString() : null,
-      ...(sender ? { sender } : {}),
-    },
+    const updated = await update(id, updates, tx);
+    return { before, updated };
   });
-  return { changed: true };
+  const time = (value: Date | null) => (value ? value.getTime() : null);
+  if (
+    before &&
+    (before.status !== updated.status || time(before.closed_at) !== time(updated.closed_at))
+  ) {
+    const sender = auditSender(system.sender);
+    await recordSystem({
+      classroomId: updated.git_repo.classroom_id,
+      action: 'UPDATE',
+      resourceType: 'GIT_REPO_ASSIGNMENT',
+      resourceId: updated.id,
+      source: system.source,
+      data: {
+        event: system.event,
+        git_repo_id: updated.git_repo_id,
+        assignment_id: updated.assignment_id,
+        previous_status: before.status,
+        status: updated.status,
+        previous_closed_at: before.closed_at ? before.closed_at.toISOString() : null,
+        closed_at: updated.closed_at ? updated.closed_at.toISOString() : null,
+        ...(sender ? { sender } : {}),
+      },
+    });
+  }
+  return updated;
 };
 
 /**
@@ -780,13 +830,19 @@ export const recordIssueSubmissionState = async (
  * @param {Object} updates - Fields to update
  * @returns {Promise<Object>}
  */
-export const update = async (id: string, updates: GitRepoAssignmentUpdateData) => {
+export const update = async (
+  id: string,
+  updates: GitRepoAssignmentUpdateData,
+  // An interactive transaction's client, for a caller that runs this same
+  // update under a row lock (`recordIssueSubmissionState`).
+  db: Db = getPrisma()
+) => {
   const repositoryAssignmentData = {
     ...updates,
     ...(updates.status && { status: updates.status as IssueStatus }),
   } as Prisma.GitRepoAssignmentUncheckedUpdateInput;
 
-  return getPrisma().gitRepoAssignment.update({
+  return db.gitRepoAssignment.update({
     where: { id },
     data: repositoryAssignmentData,
     include: {
@@ -1042,10 +1098,98 @@ export const setLateOverrideForSubmission = async ({
  * @param {string} id - UUID of the GitRepoAssignment
  * @returns {Promise<Object>}
  */
-export const deleteById = async (id: string) => {
-  return getPrisma().gitRepoAssignment.delete({
+export const deleteById = async (id: string, db: Db = getPrisma()) => {
+  return db.gitRepoAssignment.delete({
     where: { id },
   });
+};
+
+/** The most grades a deleted submission's row lists (it also has their count). */
+export const DELETED_GRADES_MAX = 20;
+
+/** The longest grade code a row records (an emoji shortcode or `score-N`). */
+const GRADE_CODE_MAX = 40;
+
+/** A submission as `deleteForDeletedIssue` reads it under the lock. */
+interface DeletedSubmissionSnapshot {
+  git_repo_id: string;
+  assignment_id: string;
+  status: string;
+  closed_at: Date | null;
+  grades: Array<{ emoji: string; grader_id: string | null }>;
+  _count: { graders: number; regrade_requests: number; token_transactions: number };
+  analytics_snapshot: { id: string } | null;
+}
+
+/**
+ * The data of a deleted submission's row: which submission went, its state,
+ * the grades the delete removed with it (each grade's code and grader id, at
+ * most `DELETED_GRADES_MAX`, and their count), and how many of its other rows
+ * the delete removed with it (grader assignments, regrade requests, token
+ * transactions, the analytics snapshot). Never a name, a comment, an amount or
+ * anything else from those rows.
+ */
+export function submissionDeletedAuditData(row: DeletedSubmissionSnapshot, sender?: unknown) {
+  const login = auditSender(sender);
+  return {
+    event: 'issue_deleted',
+    git_repo_id: row.git_repo_id,
+    assignment_id: row.assignment_id,
+    status: row.status,
+    closed_at: row.closed_at ? row.closed_at.toISOString() : null,
+    grades: row.grades.slice(0, DELETED_GRADES_MAX).map(grade => ({
+      emoji: auditLabel(grade.emoji, GRADE_CODE_MAX),
+      grader_id: grade.grader_id,
+    })),
+    grades_count: row.grades.length,
+    graders_count: row._count.graders,
+    regrade_requests_count: row._count.regrade_requests,
+    token_transactions_count: row._count.token_transactions,
+    analytics_snapshot_count: row.analytics_snapshot ? 1 : 0,
+    ...(login ? { sender: login } : {}),
+  };
+}
+
+/**
+ * Delete the submission of an issue that was deleted on the provider (the
+ * `issues.deleted` webhook), and record it as one system row
+ * (GIT_REPO_ASSIGNMENT / DELETE) in its classroom once the delete has
+ * committed. The row is locked first and read in the same transaction as the
+ * delete, so the row describes exactly what the delete removed. Answers what
+ * `deleteById` answers, and fails as it does (a submission already gone
+ * throws, and records nothing).
+ */
+export const deleteForDeletedIssue = async (id: string, system: SubmissionSystemSource) => {
+  const { deleted, snapshot } = await getPrisma().$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ${id} FOR UPDATE`;
+    const snapshot = await tx.gitRepoAssignment.findUnique({
+      where: { id },
+      select: {
+        git_repo_id: true,
+        assignment_id: true,
+        status: true,
+        closed_at: true,
+        git_repo: { select: { classroom_id: true } },
+        grades: { select: { emoji: true, grader_id: true }, orderBy: { created_at: 'asc' } },
+        // Every row the schema deletes with the submission (onDelete: Cascade).
+        _count: { select: { graders: true, regrade_requests: true, token_transactions: true } },
+        analytics_snapshot: { select: { id: true } },
+      },
+    });
+    const deleted = await deleteById(id, tx);
+    return { deleted, snapshot };
+  });
+  if (snapshot) {
+    await recordSystem({
+      classroomId: snapshot.git_repo.classroom_id,
+      action: 'DELETE',
+      resourceType: 'GIT_REPO_ASSIGNMENT',
+      resourceId: id,
+      source: system.source,
+      data: submissionDeletedAuditData(snapshot, system.sender),
+    });
+  }
+  return deleted;
 };
 
 /**

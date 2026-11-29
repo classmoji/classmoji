@@ -10,6 +10,9 @@ const findFirstMock = vi.fn();
 const updateMock = vi.fn();
 const listCommitsMock = vi.fn();
 const auditLogCreateMock = vi.fn();
+// The lock and the read under it, inside the transaction a system source runs.
+const queryRawMock = vi.fn(async () => []);
+const lockedFindManyMock = vi.fn();
 // `create` checks the repo and the assignment share a classroom before linking
 // them; both lookups resolve to the same classroom here so the write proceeds.
 const gitRepoFindUniqueMock = vi.fn(async () => ({ classroom_id: 'cls-1' }));
@@ -30,6 +33,14 @@ vi.mock('@classmoji/database', () => ({
     gitRepo: { findUnique: gitRepoFindUniqueMock },
     assignment: { findUnique: assignmentFindUniqueMock },
     auditLog: { create: auditLogCreateMock },
+    $transaction: async (fn: (tx: unknown) => unknown) =>
+      fn({
+        $queryRaw: queryRawMock,
+        gitRepoAssignment: {
+          findMany: lockedFindManyMock,
+          updateManyAndReturn: updateManyAndReturnMock,
+        },
+      }),
   }),
 }));
 
@@ -46,6 +57,7 @@ const {
   recordPush,
   recordExistingPush,
   recordPushAfterExtension,
+  submissionDeletedAuditData,
 } = await import('../gitRepoAssignment.service.ts');
 
 type Row = {
@@ -484,10 +496,17 @@ describe('recordPush', () => {
 
     beforeEach(() => {
       auditLogCreateMock.mockReset();
+      queryRawMock.mockClear();
+      // Under the lock, every candidate still holds no submission time.
+      lockedFindManyMock.mockReset();
+      lockedFindManyMock.mockImplementation(
+        async ({ where }: { where: { id: { in: string[] } } }) =>
+          where.id.in.map(id => ({ id, closed_at: null }))
+      );
       vi.spyOn(console, 'error').mockImplementation(() => {});
     });
 
-    it('records each changed submission once, after the write, and none for an unchanged one', async () => {
+    it('records each submission the write changed, never a candidate it did not', async () => {
       findManyMock.mockResolvedValue([
         withClassroom(candidate('ra-1', null)),
         withClassroom(candidate('ra-2', null)),
@@ -497,6 +516,12 @@ describe('recordPush', () => {
       auditLogCreateMock.mockResolvedValue({ id: 'row-1' });
 
       expect(await recordPush('gitrepo-1', pushedAt, system)).toEqual([{ id: 'ra-1' }]);
+      // The rows are locked (in id order) before they are read and written.
+      expect(queryRawMock).toHaveBeenCalledTimes(1);
+      expect(lockedFindManyMock).toHaveBeenCalledWith({
+        where: { id: { in: ['ra-1', 'ra-2'] } },
+        select: { id: true, closed_at: true },
+      });
       expect(auditLogCreateMock).toHaveBeenCalledTimes(1);
       expect(auditLogCreateMock.mock.calls[0][0].data).toMatchObject({
         user_id: null,
@@ -527,6 +552,43 @@ describe('recordPush', () => {
       expect(console.error).toHaveBeenCalledWith('audit_miss', expect.any(String));
     });
 
+    it('records only a FIRST submission time, not a push that moves one', async () => {
+      const earlier = new Date(pushedAt.getTime() - 3_600_000);
+      findManyMock.mockResolvedValue([
+        withClassroom(candidate('ra-first', null)),
+        withClassroom(candidate('ra-moved', earlier)),
+      ]);
+      lockedFindManyMock.mockResolvedValue([
+        { id: 'ra-first', closed_at: null },
+        { id: 'ra-moved', closed_at: earlier },
+      ]);
+      updateManyAndReturnMock.mockResolvedValue([
+        { id: 'ra-first', assignment_id: 'asg-1' },
+        { id: 'ra-moved', assignment_id: 'asg-2' },
+      ]);
+      auditLogCreateMock.mockResolvedValue({ id: 'row-1' });
+
+      // Both rows changed and are answered; only the first time is recorded.
+      expect(await recordPush('gitrepo-1', pushedAt, system)).toEqual([
+        { id: 'ra-first' },
+        { id: 'ra-moved' },
+      ]);
+      expect(auditLogCreateMock).toHaveBeenCalledTimes(1);
+      expect(auditLogCreateMock.mock.calls[0][0].data.resource_id).toBe('ra-first');
+    });
+
+    it("a time another push set between the read and the lock is not this push's first", async () => {
+      findManyMock.mockResolvedValue([withClassroom(candidate('ra-1', null))]);
+      // Read as unsubmitted, but submitted by the time the lock is held.
+      lockedFindManyMock.mockResolvedValue([
+        { id: 'ra-1', closed_at: new Date(pushedAt.getTime() - 60_000) },
+      ]);
+      updateManyAndReturnMock.mockResolvedValue([{ id: 'ra-1', assignment_id: 'asg-1' }]);
+
+      expect(await recordPush('gitrepo-1', pushedAt, system)).toEqual([{ id: 'ra-1' }]);
+      expect(auditLogCreateMock).not.toHaveBeenCalled();
+    });
+
     it('records nothing when the write changed no row', async () => {
       findManyMock.mockResolvedValue([withClassroom(candidate('ra-1', null))]);
       updateManyAndReturnMock.mockResolvedValue([]);
@@ -534,6 +596,14 @@ describe('recordPush', () => {
       expect(await recordPush('gitrepo-1', pushedAt, system)).toEqual([]);
       expect(auditLogCreateMock).not.toHaveBeenCalled();
     });
+  });
+
+  it('without a system source, takes no lock', async () => {
+    queryRawMock.mockClear();
+    findManyMock.mockResolvedValue([candidate('ra-1', null)]);
+    updateManyAndReturnMock.mockResolvedValue([{ id: 'ra-1', assignment_id: 'asg-1' }]);
+    expect(await recordPush('gitrepo-1', pushedAt)).toEqual([{ id: 'ra-1' }]);
+    expect(queryRawMock).not.toHaveBeenCalled();
   });
 
   it('writes nothing when every candidate is past the cutoff with a submission', async () => {
@@ -558,10 +628,14 @@ describe('recordExistingPush', () => {
   const rowFor = (deadline: Date | null, mode = 'REPO', closed: Date | null = null) => ({
     id: 'ra-1',
     closed_at: closed,
+    assignment_id: 'asg-1',
     assignment: { submission_mode: mode, student_deadline: deadline },
+    token_transactions: [],
     git_repo: {
+      id: 'repo-1',
       name: 'lab-1-alice',
       created_at: created,
+      classroom_id: 'cls-1',
       classroom: { git_organization: { login: 'acme', provider: 'GITHUB' } },
     },
   });
@@ -614,6 +688,65 @@ describe('recordExistingPush', () => {
     expect(updateManyMock).toHaveBeenCalledWith({
       where: { id: 'ra-1', closed_at: null },
       data: { status: 'CLOSED', closed_at: new Date('2026-09-18T10:00:00.000Z') },
+    });
+  });
+
+  describe('the row of the time it sets', () => {
+    beforeEach(() => {
+      auditLogCreateMock.mockReset();
+      auditLogCreateMock.mockResolvedValue({ id: 'row-1' });
+    });
+
+    it('a system row under the calling task, with whether the time is late', async () => {
+      findUniqueMock.mockResolvedValue(rowFor(new Date('2026-09-10T00:00:00.000Z')));
+      listCommitsMock.mockResolvedValue([commit('2026-09-18T10:00:00.000Z')]);
+
+      await recordExistingPush('ra-1', { source: 'gh-create_git_repo' });
+
+      expect(auditLogCreateMock).toHaveBeenCalledTimes(1);
+      expect(auditLogCreateMock.mock.calls[0][0].data).toEqual({
+        user_id: null,
+        classroom_id: 'cls-1',
+        role: null,
+        resource_type: 'GIT_REPO_ASSIGNMENT',
+        resource_id: 'ra-1',
+        action: 'UPDATE',
+        data: {
+          event: 'existing_push_submission',
+          git_repo_id: 'repo-1',
+          assignment_id: 'asg-1',
+          closed_at: '2026-09-18T10:00:00.000Z',
+          late: true,
+          actor: 'system',
+          tool: 'gh-create_git_repo',
+        },
+      });
+    });
+
+    it("the payload's person instead, when the run names one", async () => {
+      findUniqueMock.mockResolvedValue(rowFor(null));
+      listCommitsMock.mockResolvedValue([commit('2026-09-18T10:00:00.000Z')]);
+
+      await recordExistingPush('ra-1', {
+        source: 'gh-create_git_repo',
+        actor: { userId: 'owner-1', role: 'OWNER', tool: 'web:repos.publish' },
+      });
+
+      expect(auditLogCreateMock.mock.calls[0][0].data).toMatchObject({
+        user_id: 'owner-1',
+        role: 'OWNER',
+        data: { tool: 'web:repos.publish', late: false },
+      });
+      expect(auditLogCreateMock.mock.calls[0][0].data.data).not.toHaveProperty('actor');
+    });
+
+    it('nothing when another run set the time first, or without a source', async () => {
+      findUniqueMock.mockResolvedValue(rowFor(null));
+      listCommitsMock.mockResolvedValue([commit('2026-09-18T10:00:00.000Z')]);
+      updateManyMock.mockResolvedValueOnce({ count: 0 });
+      expect(await recordExistingPush('ra-1', { source: 'gh-create_git_repo' })).toBeNull();
+      expect(await recordExistingPush('ra-1')).toEqual(new Date('2026-09-18T10:00:00.000Z'));
+      expect(auditLogCreateMock).not.toHaveBeenCalled();
     });
   });
 
@@ -727,5 +860,47 @@ describe('recordPushAfterExtension', () => {
     findUniqueMock.mockResolvedValueOnce(null);
     expect(await recordPushAfterExtension('missing')).toBeNull();
     expect(updateManyMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('submissionDeletedAuditData', () => {
+  const snapshot = (grades: Array<{ emoji: string; grader_id: string | null }>) => ({
+    git_repo_id: 'repo-1',
+    assignment_id: 'asg-1',
+    status: 'OPEN',
+    closed_at: null,
+    grades,
+    _count: { graders: 2, regrade_requests: 1, token_transactions: 3 },
+    analytics_snapshot: { id: 'snap-1' },
+  });
+
+  it('keeps grade codes and grader ids, bounded, with the counts of what went with it', () => {
+    const data = submissionDeletedAuditData(
+      snapshot([{ emoji: `score-${'9'.repeat(60)}`, grader_id: 'g1' }]),
+      '  octo  '
+    );
+    expect(data).toEqual({
+      event: 'issue_deleted',
+      git_repo_id: 'repo-1',
+      assignment_id: 'asg-1',
+      status: 'OPEN',
+      closed_at: null,
+      grades: [{ emoji: `score-${'9'.repeat(34)}`, grader_id: 'g1' }],
+      grades_count: 1,
+      graders_count: 2,
+      regrade_requests_count: 1,
+      token_transactions_count: 3,
+      analytics_snapshot_count: 1,
+      sender: 'octo',
+    });
+  });
+
+  it('lists at most 20 grades, counts them all, and carries no sender without one', () => {
+    const data = submissionDeletedAuditData(
+      snapshot(Array.from({ length: 25 }, (_, i) => ({ emoji: `score-${i}`, grader_id: null })))
+    );
+    expect(data.grades).toHaveLength(20);
+    expect(data.grades_count).toBe(25);
+    expect(data).not.toHaveProperty('sender');
   });
 });

@@ -361,17 +361,19 @@ export const update = async (
 };
 
 /**
- * Accept a pending membership for a webhook (Github's `member_added`: the
- * person joined the organization, so their invite is accepted), only when it
- * is still pending, and record that as one system row (CLASSROOM_MEMBERSHIP /
- * UPDATE on the person, `event: 'invite_accepted'`) straight after the write.
- * Answers whether this call accepted it: an accepted membership, or a
- * redelivered event, changes nothing and records nothing. The caller's own
- * `updateById` then writes the same flag (and runs its owner hand-off).
+ * Accept a pending membership (its invite), only while it is still pending,
+ * and record that as one row (CLASSROOM_MEMBERSHIP / UPDATE on the person,
+ * `event: 'invite_accepted'`, in the membership's own classroom) straight
+ * after the write: for `audit.actor` when the run acts for a person, else a
+ * system row under `audit.source` (Github's `member_added`, or an activation
+ * run with no person named). Answers whether this call accepted it: an
+ * accepted membership, or a redelivered event, changes nothing and records
+ * nothing. The caller's own `updateById` then writes the same flag (and runs
+ * its owner hand-off).
  */
-export const acceptInviteForSystem = async (
+export const acceptPendingInvite = async (
   membershipId: string,
-  system: { source: string; sender?: unknown }
+  audit: { source: string; sender?: unknown; actor?: AuditActor | null }
 ): Promise<{ accepted: boolean }> => {
   const [row] = await getPrisma().classroomMembership.updateManyAndReturn({
     where: { id: membershipId, has_accepted_invite: false },
@@ -379,19 +381,24 @@ export const acceptInviteForSystem = async (
     select: { id: true, classroom_id: true, user_id: true, role: true },
   });
   if (!row) return { accepted: false };
-  const sender = auditSender(system.sender);
-  await recordSystem({
+  const change = {
     classroomId: row.classroom_id,
-    action: 'UPDATE',
-    resourceType: 'CLASSROOM_MEMBERSHIP',
+    action: 'UPDATE' as const,
+    resourceType: 'CLASSROOM_MEMBERSHIP' as const,
     resourceId: row.user_id,
-    source: system.source,
-    data: {
-      event: 'invite_accepted',
-      membership_id: row.id,
-      role: row.role,
-      ...(sender ? { sender } : {}),
-    },
+    data: { event: 'invite_accepted', membership_id: row.id, role: row.role },
+  };
+  if (audit.actor) {
+    // The person accepting their own invite holds this membership's role here.
+    const role = audit.actor.userId === row.user_id ? row.role : audit.actor.role;
+    await recordForActor({ ...audit.actor, role }, change);
+    return { accepted: true };
+  }
+  const sender = auditSender(audit.sender);
+  await recordSystem({
+    ...change,
+    source: audit.source,
+    data: { ...change.data, ...(sender ? { sender } : {}) },
   });
   return { accepted: true };
 };

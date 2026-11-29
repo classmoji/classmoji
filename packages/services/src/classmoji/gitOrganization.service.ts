@@ -707,20 +707,23 @@ export type InstallationAuditEvent =
 
 /**
  * One system row (GIT_ORGANIZATION / UPDATE, on the organization) in each
- * classroom of the Github organization `providerId`, for an installation
- * change a webhook or the repair sweep has ALREADY saved: `event`, the
- * installation id, and the Github sender's login when there is one. An
- * organization with no classroom gets none. Never throws: a failed classroom
- * read is logged as one `audit_miss`, a failed write as `recordSystem` logs it.
+ * classroom of a Github organization (by its Github id `providerId`, or its
+ * row `orgId`), for an installation change a webhook, the repair sweep or a
+ * task's installation check has ALREADY saved: `event`, the installation id,
+ * and the Github sender's login when there is one. At most
+ * `INSTALLATION_AUDIT_CLASSROOMS_MAX` classrooms, the non-archived first, then
+ * the newest. An organization with no classroom gets none. Never throws: a
+ * failed classroom read is logged as one `audit_miss`, a failed write as
+ * `recordSystem` logs it.
  */
 export const recordInstallationChange = async ({
   providerId,
+  orgId,
   source,
   event,
   installationId,
   sender,
-}: {
-  providerId: string;
+}: ({ providerId: string; orgId?: undefined } | { orgId: string; providerId?: undefined }) & {
   source: string;
   event: InstallationAuditEvent;
   installationId: string | null;
@@ -735,9 +738,11 @@ export const recordInstallationChange = async ({
   let classrooms: Array<{ id: string; git_org_id: string }>;
   try {
     classrooms = await getPrisma().classroom.findMany({
-      where: { git_organization: { provider: 'GITHUB', provider_id: providerId } },
+      where: orgId
+        ? { git_org_id: orgId, git_organization: { provider: 'GITHUB' } }
+        : { git_organization: { provider: 'GITHUB', provider_id: providerId } },
       select: { id: true, git_org_id: true },
-      orderBy: { id: 'asc' },
+      orderBy: [{ is_archived: 'asc' }, { created_at: 'desc' }, { id: 'asc' }],
       take: INSTALLATION_AUDIT_CLASSROOMS_MAX,
     });
   } catch (error) {
@@ -762,6 +767,28 @@ export const recordInstallationChange = async ({
     else missed += 1;
   }
   return { written, missed };
+};
+
+/**
+ * The rows of an installation id a repair saved (`repair.claimed`): one per
+ * classroom of the organization, `event: 'installation_repaired'`, with the id
+ * the repair answers. A claim whose follow-up read failed answers no id; it
+ * gets no row rather than one without the id. Never throws.
+ */
+export const recordInstallationRepair = async (
+  orgId: string,
+  repair: RepairInstallationResult,
+  source: string
+): Promise<{ written: number; missed: number }> => {
+  const installationId =
+    repair.claimed && 'org' in repair ? (repair.org?.github_installation_id ?? null) : null;
+  if (!installationId) return { written: 0, missed: 0 };
+  return recordInstallationChange({
+    orgId,
+    source,
+    event: 'installation_repaired',
+    installationId,
+  });
 };
 
 /** What a repair found, before `claimed` is added. */
