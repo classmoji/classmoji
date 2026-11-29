@@ -14,7 +14,11 @@ const client: Record<string, unknown> = {
   tag: { findFirst: tagFindFirst },
   $queryRaw: queryRaw,
 };
-client.$transaction = (run: (tx: unknown) => unknown) => run(client);
+const transactionOptions = vi.fn();
+client.$transaction = (run: (tx: unknown) => unknown, options?: unknown) => {
+  transactionOptions(options);
+  return run(client);
+};
 vi.mock('@classmoji/database', () => ({ default: () => client }));
 
 vi.mock('@classmoji/utils', async importOriginal => ({
@@ -85,24 +89,24 @@ describe('deleteById', () => {
 });
 
 describe('setPublished', () => {
-  it.each(unusableIds)('rejects %s as an id before the pre-read', async (_label, id) => {
+  it.each(unusableIds)('rejects %s as an id before any query', async (_label, id) => {
     await expect(setPublished(id as string, true, 'classroom-1')).rejects.toThrow(
       'Invalid repository id'
     );
-    // The pre-read matters as much as the write: an unusable id would make it
-    // return an arbitrary repository in the classroom.
+    // An unusable id in the filtered write could match an arbitrary
+    // repository in the classroom.
     for (const fn of allPrismaCalls()) expect(fn).not.toHaveBeenCalled();
   });
 
-  it.each(unusableIds)('rejects %s as a classroom id before the pre-read', async (_label, cid) => {
+  it.each(unusableIds)('rejects %s as a classroom id before any query', async (_label, cid) => {
     await expect(setPublished('repo-1', true, cid as string)).rejects.toThrow(
       'Invalid classroom id'
     );
     for (const fn of allPrismaCalls()) expect(fn).not.toHaveBeenCalled();
   });
 
-  it('scopes the flip to the authorized classroom', async () => {
-    findFirst.mockResolvedValue({ is_published: false });
+  it('reads the flag under the row lock, flips it in the classroom, and says it changed', async () => {
+    queryRaw.mockResolvedValue([{ is_published: false }]);
     updateMany.mockResolvedValue({ count: 1 });
     findUniqueOrThrow.mockResolvedValue({
       id: 'repo-1',
@@ -112,20 +116,54 @@ describe('setPublished', () => {
 
     await expect(setPublished('repo-1', true, 'classroom-1')).resolves.toMatchObject({
       id: 'repo-1',
+      changed: true,
+    });
+    expect(queryRaw.mock.calls[0].slice(1)).toEqual(['repo-1', 'classroom-1']);
+    // The strength the UPDATE takes, so an open insert referencing the row
+    // does not hold it up; and the house transaction limits.
+    expect(queryRaw.mock.calls[0][0].join('?')).toMatch(/FOR NO KEY UPDATE$/);
+    expect(transactionOptions).toHaveBeenLastCalledWith({
+      isolationLevel: 'ReadCommitted',
+      maxWait: 5_000,
+      timeout: 15_000,
     });
     expect(updateMany).toHaveBeenCalledExactlyOnceWith({
       where: { id: 'repo-1', classroom_id: 'classroom-1' },
       data: { is_published: true },
     });
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      updateMany.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('a repository already so: the same write, changed false, no notice', async () => {
+    const notifications = await import('../notification.service.ts');
+    queryRaw.mockResolvedValue([{ is_published: false }]);
+    updateMany.mockResolvedValue({ count: 1 });
+    findUniqueOrThrow.mockResolvedValue({
+      id: 'repo-1',
+      classroom_id: 'classroom-1',
+      title: 'HW1',
+    });
+
+    await expect(setPublished('repo-1', false, 'classroom-1')).resolves.toMatchObject({
+      id: 'repo-1',
+      changed: false,
+    });
+    expect(notifications.runSafely).not.toHaveBeenCalled();
   });
 
   it('throws without reading the row back when the repo was another classroom', async () => {
-    findFirst.mockResolvedValue(null);
+    queryRaw.mockResolvedValue([]);
     updateMany.mockResolvedValue({ count: 0 });
 
     await expect(setPublished('repo-1', true, 'other-classroom')).rejects.toThrow(
       'Repository not found in classroom'
     );
+    expect(updateMany.mock.calls[0][0].where).toEqual({
+      id: 'repo-1',
+      classroom_id: 'other-classroom',
+    });
     expect(findUniqueOrThrow).not.toHaveBeenCalled();
   });
 });

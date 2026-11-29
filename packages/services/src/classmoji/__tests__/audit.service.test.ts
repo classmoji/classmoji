@@ -35,6 +35,7 @@ const baseEntry = {
   resource_type: 'SLIDES' as const,
   resource_id: 'slide-1',
   action: 'UPDATE' as const,
+  data: { tool: 'web:slides.save' },
 };
 
 beforeEach(() => {
@@ -64,6 +65,22 @@ const invalid = [
     'an unknown action',
     { ...baseEntry, action: 'EXPORT' as unknown as 'UPDATE' },
     'invalid action "EXPORT"',
+  ],
+  [
+    'no data',
+    { ...baseEntry, data: undefined as unknown as { tool: string } },
+    'missing data.tool',
+  ],
+  [
+    'data without a tool',
+    { ...baseEntry, data: { field: 'x' } as unknown as { tool: string } },
+    'missing data.tool',
+  ],
+  ['an empty tool', { ...baseEntry, data: { tool: '' } }, 'missing data.tool'],
+  [
+    'data that is not an object',
+    { ...baseEntry, data: 'web:slides.save' as unknown as { tool: string } },
+    'missing data.tool',
   ],
 ] as const;
 

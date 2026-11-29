@@ -920,9 +920,13 @@ export const removeStaff = async ({
   login: string;
   role: StaffRole;
   /**
-   * The owner asking. The run audits a plan-owner hand-off the removal causes
-   * as them (and the admin viewing as them); the removal's own row is written
-   * by the caller once it knows the outcome (`recordStaffRemoval`).
+   * The owner asking. The run records the membership it deleted for them
+   * (STAFF / DELETE, `removal: 'completed'`, written by
+   * classroomMembership.remove once the row is gone, as for a student) and a
+   * plan-owner hand-off the removal causes (with the admin viewing as them).
+   * The caller's own row, with what became of the ungraded submissions, is
+   * written once it knows the outcome (`recordStaffRemoval`; none for a
+   * removal it saw complete with nothing at stake).
    */
   actor: AuditActor | null;
 }): Promise<RemoveStaffResult> => {
@@ -963,6 +967,9 @@ export const removeStaff = async ({
       role,
       actorUserId: actor?.userId ?? null,
       impersonatedBy: actor?.impersonatedBy ?? null,
+      // Optional in the payload: a worker that predates it records no
+      // completion row and removes the same.
+      auditActor: actor,
     }),
   });
 

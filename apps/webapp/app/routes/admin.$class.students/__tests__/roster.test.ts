@@ -559,7 +559,11 @@ describe('students action — mutations stay owner-only', () => {
       classroom: CLASSROOM,
       membership: { id: 'm-1', role: 'OWNER' },
     });
-    mocks.updateJoinLink.mockResolvedValue({ enabled: false, code: 'secretcode123456' });
+    mocks.updateJoinLink.mockResolvedValue({
+      enabled: false,
+      code: 'secretcode123456',
+      changed: true,
+    });
     mocks.auditCreate.mockRejectedValue(new Error('audit down'));
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -570,6 +574,54 @@ describe('students action — mutations stay owner-only', () => {
     // The row was attempted (and once more), without the code in it.
     expect(mocks.auditCreate).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(mocks.auditCreate.mock.calls)).not.toContain('secretcode123456');
+  });
+
+  it('records an invite-link change once, without the code', async () => {
+    mocks.requireClassroomAdmin.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: CLASSROOM,
+      membership: { id: 'm-1', role: 'OWNER' },
+    });
+    mocks.updateJoinLink.mockResolvedValue({
+      enabled: true,
+      code: 'secretcode123456',
+      changed: true,
+    });
+    mocks.auditCreate.mockResolvedValue({});
+
+    const result = await action(actionArgs({ enabled: true }, 'updateJoinLink'));
+
+    expect(result).toEqual({ joinLink: { enabled: true, code: 'secretcode123456' } });
+    expect(mocks.updateJoinLink).toHaveBeenCalledWith(CLASSROOM.id, {
+      enabled: true,
+      reset: false,
+    });
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      classroom_id: CLASSROOM.id,
+      action: 'UPDATE',
+      resource_type: 'CLASSROOM_JOIN_LINK',
+      data: { tool: 'web:roster.join_link', enabled: true, reset: false },
+    });
+    expect(JSON.stringify(mocks.auditCreate.mock.calls)).not.toContain('secretcode123456');
+  });
+
+  it('saving the invite link as it already was: the same answer, no row', async () => {
+    mocks.requireClassroomAdmin.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: CLASSROOM,
+      membership: { id: 'm-1', role: 'OWNER' },
+    });
+    mocks.updateJoinLink.mockResolvedValue({
+      enabled: false,
+      code: 'secretcode123456',
+      changed: false,
+    });
+
+    const result = await action(actionArgs({ enabled: false }, 'updateJoinLink'));
+
+    expect(result).toEqual({ joinLink: { enabled: false, code: 'secretcode123456' } });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('still says so when the invite link itself could not be changed', async () => {

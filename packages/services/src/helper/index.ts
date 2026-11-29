@@ -18,6 +18,12 @@ import {
   type StaffRole,
 } from '../classmoji/staff.service.ts';
 import type { PlannedMove, UngradedChoice } from '../classmoji/graderReassignPlan.ts';
+import type { deletedSubmissionRowsAuditData } from '../classmoji/gitRepoAssignment.service.ts';
+
+/** What a submission's delete took with it, as its audit row records it. */
+type RemovedSubmissionRows = ReturnType<typeof deletedSubmissionRowsAuditData>;
+/** What a student repository's delete took with it: its submissions and their rows. */
+type RemovedRepositoryRows = RemovedSubmissionRows & { submissions_count: number };
 
 /**
  * At or below this many slots the move runs inside the request; above it, one
@@ -436,10 +442,29 @@ async function clearStaleGradesInScope(
 }
 
 class HelperService {
+  /**
+   * Delete a student repository (on the provider when asked, then its row,
+   * which takes its submissions, their grades and the rest with it), and one
+   * audit row for `actor` (REPOSITORY, DELETE) with what went: how many
+   * submissions, their grades (codes and grader ids, at most
+   * `DELETED_GRADES_MAX`) and totals, read under the row locks in the delete's
+   * own transaction (`gitRepo.deleteInClassroomWithSnapshot`). Answers the
+   * audit outcome only: what went is in the row, not in the answer (a run that
+   * returns this stores it).
+   */
   static async deleteRepository(
     payload: DeleteRepositoryPayload
   ): Promise<{ audit: ServiceAudit }> {
+    const { audit } = await this.deleteRepositoryAndSnapshot(payload);
+    return { audit };
+  }
+
+  /** `deleteRepository`, also answering what went, for `deleteSubmission`'s row. */
+  private static async deleteRepositoryAndSnapshot(
+    payload: DeleteRepositoryPayload
+  ): Promise<{ audit: ServiceAudit; removed: RemovedRepositoryRows | null }> {
     let deleted = false;
+    let removed: RemovedRepositoryRows | null = null;
     try {
       const { name: repoName, gitOrganization, deleteFromGithub } = payload;
       if (deleteFromGithub) {
@@ -459,7 +484,10 @@ class HelperService {
         await gitProvider.deleteRepository(owner, repoName);
       }
       if (payload?.id && payload.classroomId) {
-        await ClassmojiService.gitRepo.deleteInClassroom(payload.id, payload.classroomId);
+        ({ removed } = await ClassmojiService.gitRepo.deleteInClassroomWithSnapshot(
+          payload.id,
+          payload.classroomId
+        ));
         deleted = true;
       } else if (payload?.id) {
         await ClassmojiService.gitRepo.deleteById(payload.id);
@@ -468,7 +496,9 @@ class HelperService {
       console.error('Error deleting git_repo:', error);
       throw error;
     }
-    if (!deleted || !payload.id || !payload.classroomId) return { audit: NO_SERVICE_AUDIT };
+    if (!deleted || !payload.id || !payload.classroomId) {
+      return { audit: NO_SERVICE_AUDIT, removed };
+    }
     const audit = await recordForActor(payload.actor, {
       classroomId: payload.classroomId,
       resourceType: 'REPOSITORY',
@@ -477,24 +507,30 @@ class HelperService {
       data: {
         repository_id: payload.repositoryId ?? null,
         deleted_from_provider: Boolean(payload.deleteFromGithub),
+        ...removed,
       },
     });
-    return { audit };
+    return { audit, removed };
   }
 
   /**
    * Delete one submission (Classmoji's record of an assignment on a student's
    * repository; its grades go with it by cascade), or, with `repository`, the
    * whole student repository. Then one audit row for `actor`
-   * (GIT_REPO_ASSIGNMENT, DELETE: the assignment, the repository row and
-   * whether the repository went too).
+   * (GIT_REPO_ASSIGNMENT, DELETE: the assignment, the repository row, whether
+   * the repository went too, and what the delete took with it: the grades
+   * (codes and grader ids, at most `DELETED_GRADES_MAX`) and counts of grades,
+   * grader assignments, regrade requests, token transactions and analytics
+   * snapshots, read under the row lock in the delete's own transaction; for a
+   * repository, the totals over all of its submissions and their count).
    */
   static async deleteSubmission(
     payload: DeleteSubmissionPayload
   ): Promise<{ audit: ServiceAudit }> {
     const { classroomId, submission, repository, actor } = payload;
+    let removed: RemovedSubmissionRows | null;
     if (repository) {
-      await this.deleteRepository({
+      ({ removed } = await this.deleteRepositoryAndSnapshot({
         id: submission.git_repo.id,
         name: submission.git_repo.name,
         gitOrganization: repository.gitOrganization,
@@ -503,9 +539,9 @@ class HelperService {
         classroomId,
         // The submission's own row below records the repository's delete.
         actor: null,
-      });
+      }));
     } else {
-      await ClassmojiService.gitRepoAssignment.deleteById(submission.id);
+      ({ removed } = await ClassmojiService.gitRepoAssignment.deleteWithSnapshot(submission.id));
     }
     const audit = await recordForActor(actor, {
       classroomId,
@@ -516,6 +552,7 @@ class HelperService {
         assignment_id: submission.assignment_id,
         git_repo_id: submission.git_repo.id,
         repository_deleted: Boolean(repository),
+        ...removed,
       },
     });
     return { audit };
@@ -1054,9 +1091,13 @@ class HelperService {
     ungradedSubmissions?: UngradedChoice | null;
     requireChoice?: boolean;
     /**
-     * The owner asking for the removal, for the audit of any plan-owner
-     * hand-off it causes. The removal's own row is the caller's, written with
-     * `staff.recordStaffRemoval` once it knows the outcome.
+     * The owner asking for the removal. The run records the deleted
+     * membership for them (STAFF / DELETE, `removal: 'completed'`) and any
+     * plan-owner hand-off it causes. The caller then writes its own row with
+     * `staff.recordStaffRemoval` once it knows the outcome: none for a removal
+     * it saw complete with nothing at stake, `removal: 'settled'` with the
+     * ungraded outcome and follow-up markers for one it saw complete with
+     * something at stake, and where the run stood otherwise.
      */
     actor: AuditActor | null;
   }): Promise<StaffRemovalStart> {

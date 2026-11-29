@@ -17,9 +17,15 @@
  * request, and builds the task payload server-side (buildRemoveUserPayload).
  * It is destructive and requires confirm: true, because when the student
  * belongs to no other class in the GitHub org the task removes them from the
- * org (revoking access and deleting their private forks). Fire-and-forget: a
- * dropped job leaves the student in place (fails safe) and there is no
- * wait-timeout window for a retry to re-fire.
+ * org (revoking access and deleting their private forks). The trigger is
+ * awaited, with a short budget (one attempt, `REMOVAL_TRIGGER_TIMEOUT_MS`);
+ * the run is not. A trigger that fails answers an error saying the removal
+ * was not started, writes no row, and leaves the student in place. One that
+ * runs out of time writes no row either, but may still reach Trigger.dev, so
+ * its error says the removal may or may not have started. The trigger carries
+ * an idempotency key for this membership, held for two minutes: a retry within
+ * them gets the run the timed-out trigger started, if it did, rather than a
+ * second one.
  */
 
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
@@ -120,6 +126,36 @@ export const rosterAddStudentTool: ToolDefinition<RosterAddStudentArgs> = {
   },
 };
 
+/**
+ * How long roster_remove_student waits for Trigger.dev to accept the removal
+ * run before answering that it was not started. One attempt, no retries: an
+ * outage answers within this budget, not after the SDK's backoff.
+ */
+export const REMOVAL_TRIGGER_TIMEOUT_MS = 5_000;
+
+/**
+ * How long a removal's idempotency key holds. It only has to cover a retry of
+ * a trigger that timed out here but reached Trigger.dev after all, so it is
+ * short: Trigger.dev clears the key of a run that failed but keeps it for one
+ * that completed or was cancelled, and a long key would hand a later retry
+ * that old run instead of a new one. The key names the membership, which a
+ * completed removal deletes, so a removal of the same person after they join
+ * again is a new run.
+ */
+const REMOVAL_IDEMPOTENCY_TTL = '2m';
+
+/** Thrown when the trigger did not answer within the budget. */
+class TriggerTimeoutError extends Error {}
+
+/** Answer `promise`, or throw TriggerTimeoutError after `ms`. */
+const withinBudget = <T>(promise: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TriggerTimeoutError(`no answer in ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+};
+
 interface RosterRemoveStudentArgs {
   classroom: string;
   student_login?: string;
@@ -191,9 +227,75 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
     });
     const targetLogin = gitUsername(identity, provider);
 
-    // Audit the request BEFORE firing the async removal: the row records that
-    // the removal was asked for (`removal: 'requested'`), not that it happened;
-    // the task removes the membership later, and this call does not wait.
+    // Trigger the single-source-of-truth removal task with a payload built
+    // ENTIRELY from resolved DB records — never from client input — and field
+    // by field, so it carries only what the task reads. The trigger is awaited
+    // (not the run), once and within a short budget: the request's row is
+    // written only once the run was accepted. A trigger that fails or runs out
+    // of time is logged and reported and writes no row. A rejection answers
+    // that the removal was not started (the student stays); a timeout, that
+    // it may or may not have started, since the request may still land. The
+    // run itself is not waited for, so there is no wait window for a client
+    // retry to re-fire a destructive GitHub op, and the idempotency key (this
+    // membership, `REMOVAL_IDEMPOTENCY_TTL`) hands a retry within its window
+    // the run a timed-out trigger started instead of starting a second.
+    try {
+      await withinBudget(
+        tasks.trigger(
+          'remove_user_from_organization',
+          {
+            payload: buildRemoveUserPayload({
+              user: {
+                id: target.id,
+                login: targetLogin,
+                has_accepted_invite: hasAcceptedInvite,
+              },
+              classroom: classroomRecord,
+              role: 'STUDENT',
+              // The run records the completed removal (STUDENT_ROSTER, DELETE)
+              // for this caller once it has deleted the membership; the row
+              // below records the request.
+              auditActor: serviceActor(ctx, 'roster_remove_student'),
+            }),
+          },
+          {
+            idempotencyKey: `roster-remove-student:${classroom.classroomId}:${membership.id}`,
+            idempotencyKeyTTL: REMOVAL_IDEMPOTENCY_TTL,
+          },
+          { retry: { maxAttempts: 1 } }
+        ),
+        REMOVAL_TRIGGER_TIMEOUT_MS
+      );
+    } catch (error: unknown) {
+      console.error('[mcp] remove_user_from_organization trigger failed:', error);
+      reportError(error, {
+        surface: 'mcp.trigger.remove_user_from_organization',
+        tags: { user_id: target.id },
+      });
+      if (error instanceof TriggerTimeoutError) {
+        throw new ToolError(
+          'internal',
+          'The background job service did not answer in time, so the removal may or may not ' +
+            'have started. Check get_roster in a minute; calling roster_remove_student again ' +
+            'within two minutes will not start a second removal.',
+          undefined,
+          undefined,
+          { cause: error }
+        );
+      }
+      throw new ToolError(
+        'internal',
+        'The removal was not started: the background job service did not accept it. Nothing ' +
+          'was changed and the student is still enrolled. Call roster_remove_student again; a ' +
+          'repeat starts at most one removal.',
+        undefined,
+        undefined,
+        { cause: error }
+      );
+    }
+
+    // The request, once the run has it (`removal: 'requested'`): not that the
+    // removal happened; the run's own row says that.
     await writeAudit(ctx, {
       resource_type: 'STUDENT_ROSTER',
       resource_id: target.id,
@@ -206,35 +308,6 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
         removal: 'requested',
       },
     });
-
-    // Trigger the single-source-of-truth removal task with a payload built
-    // ENTIRELY from resolved DB records — never from client input — and field
-    // by field, so it carries only what the task reads. Fire-and-forget: a
-    // dropped job fails safe (student stays), and there is no wait window for a
-    // client retry to re-fire a destructive GitHub op.
-    void tasks
-      .trigger('remove_user_from_organization', {
-        payload: buildRemoveUserPayload({
-          user: {
-            id: target.id,
-            login: targetLogin,
-            has_accepted_invite: hasAcceptedInvite,
-          },
-          classroom: classroomRecord,
-          role: 'STUDENT',
-          // The run records the completed removal (STUDENT_ROSTER, DELETE)
-          // for this caller once it has deleted the membership; the row above
-          // records the request.
-          auditActor: serviceActor(ctx, 'roster_remove_student'),
-        }),
-      })
-      .catch((error: unknown) => {
-        console.error('[mcp] remove_user_from_organization trigger failed:', error);
-        reportError(error, {
-          surface: 'mcp.trigger.remove_user_from_organization',
-          tags: { user_id: target.id },
-        });
-      });
 
     return ok({
       success: true,

@@ -15,6 +15,17 @@ import * as classroomInviteService from './classroomInvite.service.ts';
  * the code names, never an id the client sent.
  */
 
+/**
+ * Options for the invite-link write's transaction, the house values
+ * (GRADE_TX in helper/index.ts): read committed, which lock-then-read relies
+ * on; up to 5 s to get a pooled connection; up to 15 s for the transaction.
+ */
+const JOIN_LINK_TX = {
+  isolationLevel: 'ReadCommitted' as Prisma.TransactionIsolationLevel,
+  maxWait: 5_000,
+  timeout: 15_000,
+};
+
 /** 16 url-safe characters, 96 random bits: not guessable, short enough to paste. */
 export const generateJoinCode = (): string => randomBytes(12).toString('base64url');
 
@@ -41,24 +52,44 @@ export const getJoinLink = async (classroomId: string): Promise<JoinLinkState> =
  * time mints a code; `reset` mints a new one, so the old link stops working at
  * once. Turning it off keeps the code, so turning it back on revives the same
  * link (reset if it leaked).
+ *
+ * The stored state is read under the classroom row's lock in the write's own
+ * transaction, so `changed` says what this write did (the switch flipped, or
+ * the code replaced), even when two owners save at once. A repeat of the same
+ * switch changes nothing and answers `changed: false`. FOR NO KEY UPDATE, the
+ * lock a plain UPDATE of the switch takes: it waits for another write of the
+ * classroom row, not for an open insert of a row that references the
+ * classroom (a team-set run, a form response).
  */
 export const updateJoinLink = async (
   classroomId: string,
   { enabled, reset = false }: { enabled?: boolean; reset?: boolean }
-): Promise<JoinLinkState> => {
-  const current = await getJoinLink(classroomId);
-  const nextEnabled = enabled ?? current.enabled;
-  const needsCode = reset || (nextEnabled && !current.code);
-  const updated = await getPrisma().classroom.update({
-    where: { id: classroomId },
-    data: {
-      join_link_enabled: nextEnabled,
-      ...(needsCode ? { join_code: generateJoinCode() } : {}),
-    },
-    select: { join_code: true, join_link_enabled: true },
-  });
-  return { enabled: updated.join_link_enabled, code: updated.join_code };
-};
+): Promise<JoinLinkState & { changed: boolean }> =>
+  getPrisma().$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${classroomId} FOR NO KEY UPDATE`;
+    const current = await tx.classroom.findUnique({
+      where: { id: classroomId },
+      select: { join_code: true, join_link_enabled: true },
+    });
+    if (!current) throw new Error(`[joinLink] classroom ${classroomId} not found`);
+    const nextEnabled = enabled ?? current.join_link_enabled;
+    const needsCode = reset || (nextEnabled && !current.join_code);
+    const updated = await tx.classroom.update({
+      where: { id: classroomId },
+      data: {
+        join_link_enabled: nextEnabled,
+        ...(needsCode ? { join_code: generateJoinCode() } : {}),
+      },
+      select: { join_code: true, join_link_enabled: true },
+    });
+    return {
+      enabled: updated.join_link_enabled,
+      code: updated.join_code,
+      changed:
+        updated.join_link_enabled !== current.join_link_enabled ||
+        updated.join_code !== current.join_code,
+    };
+  }, JOIN_LINK_TX);
 
 const JOINABLE_CLASSROOM = {
   id: true,

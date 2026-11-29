@@ -501,13 +501,20 @@ export const updateWithPrevious = async (id: string, updates: Prisma.AssignmentU
   // each other's result and a publish is announced once.
   const { previous, updated } = await getPrisma().$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM assignments WHERE id = ${id} FOR UPDATE`;
+    // Every column a caller of this path writes, so a caller can tell which
+    // of them its write changed (MCP assignment_update's audit row).
     const previous = await tx.assignment.findUnique({
       where: { id },
       select: {
+        title: true,
         student_deadline: true,
+        grader_deadline: true,
+        weight: true,
         grades_released: true,
         is_published: true,
         release_at: true,
+        closes_at: true,
+        tokens_per_hour: true,
       },
     });
     const updated = await tx.assignment.update({
@@ -535,9 +542,8 @@ export const updateWithPrevious = async (id: string, updates: Prisma.AssignmentU
  * caller has checked the assignment belongs to `classroomId`.
  *
  * When the flag changed, one audit row is written for `actor` after the
- * write, in `assignment_update`'s shape (ASSIGNMENT, UPDATE: `fields`,
- * `values`, `value`) plus the previous value. A repeat that changes nothing
- * records nothing.
+ * write (`recordGradesReleased`). A repeat that changes nothing records
+ * nothing.
  */
 export const setGradesReleased = async ({
   assignmentId,
@@ -554,6 +560,31 @@ export const setGradesReleased = async ({
   const { previous, updated } = await updateWithPrevious(assignmentId, {
     grades_released: released,
   });
+  return recordGradesReleased({ assignmentId, classroomId, previous, updated, actor });
+};
+
+/**
+ * The audit row of a grades release, for a write that has already been made
+ * through `updateWithPrevious` (by `setGradesReleased`, or by a caller whose
+ * one write also sets other fields: MCP assignment_update): from the value it
+ * replaced and the value it wrote. When the flag changed, one row for
+ * `actor` (ASSIGNMENT, UPDATE: `fields: ['grades_released']`, `values`,
+ * `value` and `previous`), the same whichever caller made the write; when it
+ * did not, none.
+ */
+export const recordGradesReleased = async ({
+  assignmentId,
+  classroomId,
+  previous,
+  updated,
+  actor,
+}: {
+  assignmentId: string;
+  classroomId: string;
+  previous: { grades_released: boolean } | null;
+  updated: { grades_released: boolean };
+  actor: AuditActor | null;
+}): Promise<{ changed: boolean; audit: ServiceAudit }> => {
   if (previous?.grades_released === updated.grades_released) {
     return { changed: false, audit: NO_SERVICE_AUDIT };
   }

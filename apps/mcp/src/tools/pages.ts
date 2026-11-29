@@ -8,9 +8,9 @@
  * Backbone (plan §5.2 gap 2, extract-first — Phase 3): page.createPage is the
  * choreography extracted from admin.$class.pages.new + api.pages.batch
  * (content-repo ensure → content.json upload → DB row → manifest refresh); both
- * webapp paths and this tool now share it. page.quickUpdate (metadata-only DB
- * update; fires PAGE_PUBLISHED/PAGE_UNPUBLISHED notifications on an is_draft
- * flip) and page.deletePage (orchestrated: removes the page's folder from the
+ * webapp paths and this tool now share it. page.quickUpdateRecorded
+ * (metadata-only DB update that answers the fields it changed; fires
+ * PAGE_PUBLISHED/PAGE_UNPUBLISHED notifications on an is_draft flip) and page.deletePage (orchestrated: removes the page's folder from the
  * shared per-classroom content repo via ContentService.deleteFolder —
  * tolerating GitHub failure — then deletes the DB row and refreshes the
  * content manifest) were already orchestrated.
@@ -23,7 +23,6 @@
  */
 
 import { ClassmojiService } from '@classmoji/services';
-import type { Prisma } from '@classmoji/database/client';
 import { z } from 'zod';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { closeLiveDocBeforeDelete, notifyLiveMetaChanged } from '../collab/lifecycle.ts';
@@ -220,7 +219,7 @@ export const pageUpdateTool: ToolDefinition<PageUpdateArgs> = {
   handler: async (args, ctx) => {
     const page = await loadPageInClassroom(args.page_id, ctx);
 
-    const updates: Prisma.PageUncheckedUpdateInput = {
+    const updates: Parameters<typeof ClassmojiService.page.quickUpdateRecorded>[1] = {
       ...(args.title !== undefined ? { title: args.title } : {}),
       ...(args.width !== undefined ? { width: args.width } : {}),
       ...(args.is_draft !== undefined ? { is_draft: args.is_draft } : {}),
@@ -236,14 +235,22 @@ export const pageUpdateTool: ToolDefinition<PageUpdateArgs> = {
     }
 
     try {
-      const updated = await ClassmojiService.page.quickUpdate(page.id, updates);
+      // Which fields this write changed, from the values it replaced (read
+      // under the page row's lock): a row only for a change, naming those
+      // fields, as the web toggles do. The answer is the same either way.
+      const { page: updated, changedFields } = await ClassmojiService.page.quickUpdateRecorded(
+        page.id,
+        updates
+      );
 
-      await writeAudit(ctx, {
-        resource_type: 'PAGES',
-        resource_id: page.id,
-        action: 'UPDATE',
-        data: { tool: 'page_update', fields },
-      });
+      if (changedFields.length > 0) {
+        await writeAudit(ctx, {
+          resource_type: 'PAGES',
+          resource_id: page.id,
+          action: 'UPDATE',
+          data: { tool: 'page_update', fields: changedFields },
+        });
+      }
       // Open live editors show the new title / width at once.
       await notifyLiveMetaChanged('page', page.id, page.classroom_id, {
         ...(args.title !== undefined ? { title: updated.title } : {}),
