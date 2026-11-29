@@ -58,11 +58,105 @@ describe('createRequestScope', () => {
     expect(s.made()).toBe(1);
   });
 
-  it('builds a fresh client for every request', async () => {
+  it('builds a fresh client for every request that uses one', async () => {
     const s = scope();
-    await s.run('a', async () => {});
-    await s.run('a', async () => {});
+    await s.run('a', async () => s.client.name);
+    await s.run('a', async () => s.client.name);
     expect(s.made()).toBe(2);
+  });
+
+  describe('built on first use', () => {
+    it('builds nothing for a request that never touches the client', async () => {
+      const s = scope();
+      const results = await Promise.all(
+        Array.from({ length: 5 }, (_, i) => s.run(`r${i}`, async () => i))
+      );
+      expect(results).toEqual([0, 1, 2, 3, 4]);
+      expect(s.made()).toBe(0);
+    });
+
+    it('builds nothing for a promise-resolution probe inside a request', async () => {
+      const s = scope();
+      await s.run('a', async () => {
+        expect((s.client as unknown as { then?: unknown }).then).toBeUndefined();
+        await expect(Promise.resolve(s.client)).resolves.toBe(s.client);
+      });
+      expect(s.made()).toBe(0);
+    });
+
+    it('builds exactly one client per request and reuses it across awaits and traps', async () => {
+      const s = scope();
+      const seen = await s.run('a', async () => {
+        const first = s.client.whoAmI();
+        await tick();
+        const second = s.client.user.who();
+        const has = 'name' in s.client;
+        (s.client as { name: string }).name = 'a-renamed';
+        await tick();
+        return [first, second, has, s.client.name];
+      });
+      expect(seen).toEqual(['a', 'a', true, 'a-renamed']);
+      expect(s.made()).toBe(1);
+    });
+
+    it('builds one client per concurrent request, each on its own adapter', async () => {
+      const s = scope();
+      const names = await Promise.all(
+        ['a', 'b', 'c'].map(name =>
+          s.run(name, async () => {
+            await tick();
+            const first = s.client.name;
+            await tick();
+            return [first, s.client.name];
+          })
+        )
+      );
+      expect(names).toEqual([
+        ['a', 'a'],
+        ['b', 'b'],
+        ['c', 'c'],
+      ]);
+      expect(s.made()).toBe(3);
+    });
+
+    it('builds a client first used in work that outlives the response, and reuses it there', async () => {
+      const s = scope();
+      const handed: Promise<unknown>[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => (release = resolve));
+      await s.run(
+        'a',
+        async () => {
+          // Not awaited, handed to waitUntil: it runs on after `run` resolved.
+          s.waitUntil(
+            (async () => {
+              await gate;
+              return [s.client.name, s.client.whoAmI()];
+            })()
+          );
+        },
+        { waitUntil: promise => handed.push(promise) }
+      );
+      expect(s.made()).toBe(0);
+      release();
+      await expect(handed[0]).resolves.toEqual(['a', 'a']);
+      expect(s.made()).toBe(1);
+    });
+
+    it('stores nothing when building fails, and tries again on the next use', async () => {
+      let attempts = 0;
+      const s = createRequestScope<{ name: string }, string>(adapter => {
+        attempts++;
+        if (attempts === 1) throw new Error('adapter refused');
+        return { name: adapter };
+      });
+      const result = await s.run('a', async () => {
+        expect(() => s.client.name).toThrow('adapter refused');
+        return s.client.name;
+      });
+      expect(result).toBe('a');
+      expect(attempts).toBe(2);
+    });
   });
 
   it('keeps concurrent requests isolated across awaits', async () => {

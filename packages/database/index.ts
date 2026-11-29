@@ -334,23 +334,32 @@ const disconnectPrisma = async () => {
 // On workerd a connection belongs to the request that opened it, so there is
 // no client at import and no process handlers: every request runs inside
 // runWithPrisma(adapter, fn) (@classmoji/workers/runtime), and getPrisma()
-// returns a stand-in that forwards to the running request's client (see
-// requestScope.ts). Off workerd nothing below runs and nothing is created.
+// returns a stand-in that forwards to the running request's client, built on
+// the request's first database call (see requestScope.ts). Off workerd
+// nothing below runs and nothing is created.
 
 /** True on Cloudflare Workers (read once, at import). */
 export const IS_WORKERD = isWorkerd();
 
+// The adapter may come as a function that makes it, so a request that never
+// touches the database builds no adapter either.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const workerScope = (): RequestScope<PrismaClient, any> => sharedWorkerScope(createPrismaClient);
+const workerClient = (adapter: any): PrismaClient =>
+  createPrismaClient(typeof adapter === 'function' ? adapter() : adapter);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const workerScope = (): RequestScope<PrismaClient, any> => sharedWorkerScope(workerClient);
 
 export { waitUntil } from './requestContext.ts';
 
 /**
- * Workers only: run `fn` with a fresh Prisma client on `adapter` (a driver
- * adapter, e.g. PrismaPg over Hyperdrive) as the client getPrisma() hands
- * out, and `options.waitUntil` (the request's ctx.waitUntil) as what
- * `waitUntil()` hands work to. Throws on Node, where the process-wide client
- * is the only one.
+ * Workers only: run `fn` as a request whose Prisma client (what getPrisma()
+ * hands out inside it) is built on `adapter` at its first database call, and
+ * not at all without one. `adapter` is a driver adapter (e.g. PrismaPg over
+ * Hyperdrive) or a function returning one, called only then.
+ * `options.waitUntil` (the request's ctx.waitUntil) is what `waitUntil()`
+ * hands work to. Throws on Node, where the process-wide client is the only
+ * one.
  */
 export function runWithPrisma<T>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

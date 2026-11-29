@@ -167,6 +167,44 @@ describe('on Cloudflare Workers', () => {
     ]);
   });
 
+  it('builds no client, and never calls the adapter factory, for a request without a database call', async () => {
+    const db = await import('../index.ts');
+    const makeAdapter = vi.fn(() => ({ name: 'never' }));
+    const prisma = db.getPrisma();
+    const results = await Promise.all(
+      Array.from({ length: 3 }, (_, i) =>
+        db.runWithPrisma(makeAdapter, async () => {
+          // A promise-resolution probe is not a database call.
+          await Promise.resolve(prisma);
+          return i;
+        })
+      )
+    );
+    expect(results).toEqual([0, 1, 2]);
+    expect(makeAdapter).not.toHaveBeenCalled();
+    expect(fake.constructed).toHaveLength(0);
+  });
+
+  it("builds one client per request at its first database call, on the factory's adapter", async () => {
+    const db = await import('../index.ts');
+    const makeAdapter = vi.fn(() => ({ name: 'lazy' }));
+    const prisma = db.getPrisma() as unknown as {
+      adapterName?: string;
+      user: { findMany(): Promise<unknown[]> };
+    };
+    const seen = await db.runWithPrisma(makeAdapter, async () => {
+      expect(fake.constructed).toHaveLength(0);
+      const rows = await prisma.user.findMany();
+      await new Promise(resolve => setTimeout(resolve, 1));
+      return [rows, prisma.adapterName, await prisma.user.findMany()];
+    });
+    expect(seen).toEqual([[], 'lazy', []]);
+    expect(makeAdapter).toHaveBeenCalledOnce();
+    expect(fake.constructed.map(c => c.options)).toEqual([{ adapter: { name: 'lazy' } }]);
+    // Still a stand-in: outside the request it refuses again.
+    expect(() => prisma.user).toThrow(/outside a request/);
+  });
+
   it("waitUntil hands work to the running request's ctx.waitUntil, and only inside one", async () => {
     const db = await import('../index.ts');
     // The subpath auth uses is the same scope.
