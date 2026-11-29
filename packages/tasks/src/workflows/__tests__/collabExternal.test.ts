@@ -19,11 +19,15 @@ vi.mock('@trigger.dev/sdk', () => {
   };
 });
 
+const recordSystem = vi.hoisted(() => vi.fn(async () => ({ written: true })));
+vi.mock('@classmoji/services/audit', () => ({ recordSystem }));
+
 const {
   collabExternal,
   CollabExternalRefused,
   COLLAB_EXTERNAL_TASK,
   isRetryableStatus,
+  outsideEditAuditRow,
   postCollabExternal,
 } = await import('../collabExternal.ts');
 
@@ -150,6 +154,88 @@ describe('the task', () => {
 
       vi.stubGlobal('fetch', respond(200, { action: 'reseeded', epoch: 3 }));
       await expect(definition.run(payload)).resolves.toEqual({ action: 'reseeded', epoch: 3 });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe('the system row of an outside edit', () => {
+  const definition = collabExternal as unknown as {
+    run: (p: typeof payload) => Promise<unknown>;
+  };
+
+  it('a merged edit is one row on the doc, in the classroom of the push', () => {
+    expect(
+      outsideEditAuditRow(payload, {
+        action: 'merged',
+        version: 12,
+        conflicts: 1,
+        conflictIds: ['block-1', 7],
+      })
+    ).toEqual({
+      classroomId: 'c1',
+      action: 'UPDATE',
+      resourceType: 'PAGES',
+      resourceId: 'page-1',
+      source: 'collab-external',
+      data: {
+        event: 'outside_edit_merged',
+        kind: 'page',
+        commit: payload.sha,
+        before: payload.before,
+        version: 12,
+        conflicts: 1,
+        conflict_ids: ['block-1'],
+        conflict_ids_count: 1,
+      },
+    });
+    expect(outsideEditAuditRow({ ...payload, kind: 'deck' }, { action: 'merged' })).toMatchObject({
+      resourceType: 'SLIDES',
+    });
+  });
+
+  it('an open doc reset to the pushed file is recorded with its reason', () => {
+    expect(
+      outsideEditAuditRow(payload, { action: 'reseeded', epoch: 2, closed: 1, reason: 'legacy-html' })
+    ).toMatchObject({ data: { event: 'outside_edit_reseeded', reason: 'legacy-html' } });
+  });
+
+  it('an answer that changed no live doc records nothing', () => {
+    expect(outsideEditAuditRow(payload, { action: 'none', reason: 'already-merged' })).toBeNull();
+    expect(outsideEditAuditRow(payload, { action: 'none', reason: 'own-push' })).toBeNull();
+    expect(outsideEditAuditRow(payload, { action: 'reseeded', epoch: 3 })).toBeNull();
+    expect(outsideEditAuditRow(payload, null)).toBeNull();
+  });
+
+  it('the run writes the row once collab merged, and returns collab’s answer either way', async () => {
+    vi.stubEnv('COLLAB_URL', 'http://collab.test');
+    vi.stubEnv('COLLAB_INTERNAL_SECRET', 's3');
+    try {
+      recordSystem.mockClear();
+      vi.stubGlobal('fetch', respond(200, { action: 'merged', version: 4, conflicts: 0 }));
+      await expect(definition.run(payload)).resolves.toEqual({
+        action: 'merged',
+        version: 4,
+        conflicts: 0,
+      });
+      expect(recordSystem).toHaveBeenCalledTimes(1);
+
+      // The same push notified again: collab answers `none`, nothing recorded.
+      vi.stubGlobal('fetch', respond(200, { action: 'none', reason: 'already-merged' }));
+      await definition.run(payload);
+      expect(recordSystem).toHaveBeenCalledTimes(1);
+
+      // A refused merge records nothing either.
+      vi.stubGlobal('fetch', respond(409, { error: 'no-merge-base' }));
+      await expect(definition.run(payload)).rejects.toMatchObject({ name: 'AbortTaskRunError' });
+      expect(recordSystem).toHaveBeenCalledTimes(1);
+
+      // A failed audit write leaves the run's answer as it was.
+      recordSystem.mockResolvedValueOnce({ written: false });
+      vi.stubGlobal('fetch', respond(200, { action: 'merged', version: 5 }));
+      await expect(definition.run(payload)).resolves.toEqual({ action: 'merged', version: 5 });
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();

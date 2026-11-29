@@ -1,5 +1,6 @@
 import { AbortTaskRunError, logger, runs, schedules, tags, task, usage } from '@trigger.dev/sdk';
 import getPrisma from '@classmoji/database';
+import { recordSystem } from '@classmoji/services/audit';
 import { mediaKey, posterVariant, renditionVariant } from '@classmoji/content-signing';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -454,6 +455,30 @@ const ROW_SELECT = {
   poster_key: true,
 } as const;
 
+/**
+ * The system row of a video whose optimising this write finished: what
+ * students are served changes (the rendition, or the original kept after a
+ * failure). One per file, only for the write that matched its PENDING row, so
+ * a retry or a late duplicate records nothing. Ids and the outcome only.
+ */
+async function recordVideoOutcome(
+  rows: Array<{ id: string; classroom_id: string }>,
+  processing: 'DONE' | 'FAILED',
+  source: string
+): Promise<number> {
+  for (const row of rows) {
+    await recordSystem({
+      classroomId: row.classroom_id,
+      action: 'UPDATE',
+      resourceType: 'MEDIA',
+      resourceId: row.id,
+      source,
+      data: { event: 'video_processed', processing },
+    });
+  }
+  return rows.length;
+}
+
 /** `deadline` kills ffmpeg/ffprobe when it fires (see "The deadline"). */
 export function liveDeps(deadline?: AbortSignal): VideoJobDeps {
   return {
@@ -477,12 +502,15 @@ export function liveDeps(deadline?: AbortSignal): VideoJobDeps {
         })
       ).count,
     commitDone: async (mediaId, fields) =>
-      (
-        await getPrisma().mediaObject.updateMany({
+      recordVideoOutcome(
+        await getPrisma().mediaObject.updateManyAndReturn({
           where: { id: mediaId, status: 'READY', processing: 'PENDING' },
           data: { ...fields, processing: 'DONE', processing_error: null },
-        })
-      ).count,
+          select: { id: true, classroom_id: true },
+        }),
+        'DONE',
+        VIDEO_TASK_ID
+      ),
     markOriginalDropped: async (mediaId, renditionKey) =>
       (
         await getPrisma().mediaObject.updateMany({
@@ -497,12 +525,15 @@ export function liveDeps(deadline?: AbortSignal): VideoJobDeps {
         })
       ).count,
     recordFailure: async (mediaId, reason) =>
-      (
-        await getPrisma().mediaObject.updateMany({
+      recordVideoOutcome(
+        await getPrisma().mediaObject.updateManyAndReturn({
           where: { id: mediaId, status: 'READY', processing: 'PENDING' },
           data: { processing: 'FAILED', processing_error: reason },
-        })
-      ).count,
+          select: { id: true, classroom_id: true },
+        }),
+        'FAILED',
+        VIDEO_TASK_ID
+      ),
 
     download: (key, file, expectedBytes) =>
       downloadToFile(requireStore(), key, file, expectedBytes),
@@ -626,8 +657,11 @@ export const shouldReap = ({
  * Marked FAILED here, which the page shows as "Couldn't optimise" with the
  * original still served.
  */
+/** The reaper's task id, and the source of the rows of the videos it fails. */
+const REAPER_SOURCE = 'media-video-reaper';
+
 export const mediaVideoReaper = schedules.task({
-  id: 'media-video-reaper',
+  id: REAPER_SOURCE,
   // Hourly; the next run is the retry.
   retry: { maxAttempts: 1 },
   cron: '35 * * * *',
@@ -662,10 +696,15 @@ export const mediaVideoReaper = schedules.task({
       ) {
         continue;
       }
-      const { count } = await prisma.mediaObject.updateMany({
-        where: { id: row.id, status: 'READY', processing: 'PENDING' },
-        data: { processing: 'FAILED', processing_error: REAPED_MESSAGE },
-      });
+      const count = await recordVideoOutcome(
+        await prisma.mediaObject.updateManyAndReturn({
+          where: { id: row.id, status: 'READY', processing: 'PENDING' },
+          data: { processing: 'FAILED', processing_error: REAPED_MESSAGE },
+          select: { id: true, classroom_id: true },
+        }),
+        'FAILED',
+        REAPER_SOURCE
+      );
       if (count > 0) {
         reaped += 1;
         logger.warn('Marked a stuck video as failed', { mediaId: row.id });
