@@ -267,6 +267,7 @@ export async function createGitLabClassroom(
   // grading scale either way.
   const { successMessage, importJobId, importWarnings, unreachableSourceOrg } =
     await runClassroomImport({
+      request,
       state: prepared.state,
       classroom,
       gitOrgLogin: gitOrg.login,

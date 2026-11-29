@@ -1,7 +1,6 @@
 import { AbortTaskRunError, task, logger } from '@trigger.dev/sdk';
 import {
   ClassmojiService,
-  HelperService,
   getGitProvider,
   ensureClassroomTeam,
   type GitHubProvider,
@@ -39,7 +38,6 @@ import {
 } from '../helpers/gitErrors.ts';
 
 type GitOrganizationLike = Parameters<typeof getGitProvider>[0] & { login: string | null };
-type StrictGitOrganizationLike = Parameters<typeof getGitProvider>[0] & { login: string };
 type RepositoryType = 'INDIVIDUAL' | 'GROUP';
 
 interface RepositoryAssignmentRecord {
@@ -164,13 +162,6 @@ interface AddCollaboratorsToRepoTaskPayload {
 
 interface CreateRepoInDatabaseTaskPayload extends StandardCreateRepositoryTaskPayload {
   repoId: string;
-}
-
-interface DeleteRepositoryTaskPayload {
-  id?: string;
-  name: string;
-  gitOrganization: StrictGitOrganizationLike;
-  deleteFromGithub?: boolean;
 }
 
 interface CreateProjectForRepoTaskPayload {
@@ -535,7 +526,7 @@ export const createRepositoryTask = task({
       await addCollaboratorsToRepo(normalizedPayload);
 
       await reportStatus(`Saving ${normalizedPayload.repoName}`);
-      // Retried on a database blip, as its own task (cf-create_git_repo) was.
+      // Retried on a database blip.
       // The repository row can still go away between the check above and here;
       // its foreign key then refuses the write, and no retry changes that.
       const studentRepo = await withDatabaseRetry(() =>
@@ -782,26 +773,6 @@ export const createRepoInDatabase = async (payload: CreateRepoInDatabaseTaskPayl
     throw error;
   }
 };
-
-export const createRepoInDatabaseTask = task({
-  id: 'cf-create_git_repo',
-  // No caller today; repo rows are written inline by gh-create_git_repo.
-  retry: { maxAttempts: 1 },
-  run: createRepoInDatabase,
-});
-
-export const deleteRepoTask = task({
-  id: 'delete_git_repo',
-  // Not safe to repeat: a re-run after the repo is gone throws on Github's 404.
-  retry: { maxAttempts: 1 },
-  queue: {
-    concurrencyLimit: 6,
-  },
-  run: async (payload: DeleteRepositoryTaskPayload) => {
-    // No caller triggers this run today; a delete it makes records nothing.
-    return HelperService.deleteRepository({ ...payload, actor: null });
-  },
-});
 
 export const updateRepositoryTask = task({
   id: 'update_git_repo',

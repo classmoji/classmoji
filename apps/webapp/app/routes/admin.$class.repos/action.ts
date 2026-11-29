@@ -11,6 +11,7 @@ import { publishAssignment, publishAssignmentAndRepository, syncAssignment } fro
 import { startContributionsCalculation } from '~/utils/repoContributions.server';
 import { ActionTypes } from '~/constants';
 import { addClassroomAuditLog } from '~/utils/helpers';
+import { auditActor } from '~/utils/auditActor.server';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
@@ -18,10 +19,11 @@ import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
 
-  const { classroom, userId, membership } = await requireClassroomAdmin(request, classSlug, {
+  const gate = await requireClassroomAdmin(request, classSlug, {
     resourceType: 'REPOSITORIES',
     action: 'manage_repositories',
   });
+  const { classroom, userId, membership } = gate;
   await recordMutationRefusal(
     request,
     { userId, classroom, role: membership?.role },
@@ -65,14 +67,12 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
   return namedAction(request, {
     async delete() {
-      const repository = await ClassmojiService.repository.findByIdInClassroom(
+      // The service records the delete with counts of what it removed.
+      await ClassmojiService.repository.deleteById(
         assignmentId,
-        classroom.id
+        classroom.id,
+        await auditActor(request, gate, 'web:repos.delete')
       );
-      await ClassmojiService.repository.deleteById(assignmentId, classroom.id);
-      await auditRepository('DELETE', 'web:repos.delete', {
-        title: repository?.title ?? null,
-      });
 
       return {
         success: `${terms.Repo} deleted`,

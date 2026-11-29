@@ -338,31 +338,6 @@ export const publishReleased = async (repositoryId: string) => {
   });
 };
 
-export const findForReleaseByRepository = async (
-  repositoryId: string,
-  assignmentIds?: string[]
-) => {
-  return getPrisma().assignment.findMany({
-    where: {
-      type: 'REPO',
-      repository_id: repositoryId,
-      is_published: false,
-      ...(assignmentIds && assignmentIds.length > 0 ? { id: { in: assignmentIds } } : {}),
-    },
-    include: {
-      repository: {
-        include: {
-          classroom: {
-            include: {
-              git_organization: true,
-            },
-          },
-        },
-      },
-    },
-  });
-};
-
 /**
  * Create an Assignment
  * @param {Object} data - Assignment data
