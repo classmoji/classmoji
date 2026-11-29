@@ -246,6 +246,41 @@ describe('release job system rows', () => {
     });
   });
 
+  it('a failed read of what a creation run published never fails the run', async () => {
+    mocks.findReadyForRelease.mockResolvedValue([
+      assignmentRow('a2', { classroomId: 'class-y', repoPublished: false }),
+    ]);
+    mocks.findUsersByRole.mockResolvedValue([{ login: 'student-1' }]);
+    mocks.findPublishedAssignments.mockRejectedValue(new Error('database blip'));
+    await expect(runCron()).resolves.toBeUndefined();
+    expect(rowFor('class-y')?.data).toMatchObject({
+      repository_ids: ['repo-a2'],
+      released_assignment_ids: [],
+      failures: 0,
+    });
+  });
+
+  it("each classroom's work runs together, so its row is written before the next one starts", async () => {
+    // X, Y, X in the order the drafts come back.
+    mocks.findReadyForRelease.mockResolvedValue([
+      assignmentRow('a1', { classroomId: 'class-x' }),
+      assignmentRow('a2', { classroomId: 'class-y' }),
+      assignmentRow('a3', { classroomId: 'class-x' }),
+    ]);
+    const order: string[] = [];
+    mocks.updateWithPrevious.mockImplementation(async (id: string) => {
+      order.push(`publish ${id}`);
+      return { previous: { is_published: false }, updated: {} };
+    });
+    mocks.recordSystem.mockImplementation(async (row: { classroomId: string }) => {
+      order.push(`row ${row.classroomId}`);
+      return { written: true };
+    });
+    await runCron();
+    expect(order).toEqual(['publish a1', 'publish a3', 'row class-x', 'publish a2', 'row class-y']);
+    expect(rowFor('class-x')?.data).toMatchObject({ released_assignment_ids: ['a1', 'a3'] });
+  });
+
   it('a run that released nothing writes no row', async () => {
     mocks.findPublishedReleasedSince.mockResolvedValue([assignmentRow('p1', { published: true })]);
     mocks.openAssignmentInExistingRepos.mockResolvedValue({ queued: 0, reason: 'none_missing' });

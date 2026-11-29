@@ -245,9 +245,15 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
           data: { has_accepted_invite: true },
           select: { id: true, classroom_id: true, role: true },
         });
+        // An owner invitation among them may fill a classroom with no plan owner.
+        await ClassmojiService.planOwner.onOwnerAccepted(typedUser.id);
+        for (const gitOrganizationId of new Set(pendingGitLab.map(m => m.classroom.git_org_id))) {
+          await tasks.trigger('activate_membership', { login: gitlabUsername, gitOrganizationId });
+        }
         // One row per membership this load accepted, in its own classroom,
         // for the person as their own actor (a membership another load
-        // accepted first is not this one's).
+        // accepted first is not this one's), once the activation runs are
+        // queued.
         for (const membership of accepted) {
           await addClassroomAuditLog({
             request,
@@ -264,11 +270,6 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
               role: membership.role,
             },
           });
-        }
-        // An owner invitation among them may fill a classroom with no plan owner.
-        await ClassmojiService.planOwner.onOwnerAccepted(typedUser.id);
-        for (const gitOrganizationId of new Set(pendingGitLab.map(m => m.classroom.git_org_id))) {
-          await tasks.trigger('activate_membership', { login: gitlabUsername, gitOrganizationId });
         }
         const refreshedUser = await ClassmojiService.user.findById(typedUser.id, {
           includeMemberships: true,

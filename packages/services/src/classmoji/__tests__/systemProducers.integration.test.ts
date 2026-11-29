@@ -540,6 +540,25 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
       await prisma.gitRepoAssignmentGrader.create({
         data: { git_repo_assignment_id: sub.id, grader_id: grader.id },
       });
+      await prisma.regradeRequest.create({
+        data: {
+          git_repo_assignment_id: sub.id,
+          classroom_id: x.classroom.id,
+          student_id: userId,
+          previous_grade: ['score-90'],
+        },
+      });
+      await prisma.tokenTransaction.createMany({
+        data: [-1, 1].map(sign => ({
+          classroom_id: x.classroom.id,
+          student_id: userId,
+          git_repo_assignment_id: sub.id,
+          amount: 10 * sign,
+          type: sign < 0 ? 'PURCHASE' : 'REFUND',
+          hours_purchased: 2 * sign,
+          balance_after: 0,
+        })),
+      });
       return { x, repo, assignment, sub, graderId: grader.id, closedAt };
     };
 
@@ -551,6 +570,11 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
 
       expect(deleted).toMatchObject({ id: sub.id });
       expect(await prisma.gitRepoAssignment.count({ where: { id: sub.id } })).toBe(0);
+      // The counts are what the schema deleted with it.
+      const where = { git_repo_assignment_id: sub.id };
+      expect(await prisma.regradeRequest.count({ where })).toBe(0);
+      expect(await prisma.tokenTransaction.count({ where })).toBe(0);
+      expect(await prisma.gitRepoAssignmentGrader.count({ where })).toBe(0);
       const rows = await rowsIn(x.classroom.id);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
@@ -571,8 +595,8 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
         grades: [{ emoji: 'score-90', grader_id: graderId }],
         grades_count: 1,
         graders_count: 1,
-        regrade_requests_count: 0,
-        token_transactions_count: 0,
+        regrade_requests_count: 1,
+        token_transactions_count: 2,
         analytics_snapshot_count: 0,
         sender: 'octo',
       });

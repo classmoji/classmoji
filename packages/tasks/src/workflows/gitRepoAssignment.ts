@@ -872,6 +872,21 @@ const MISSING_INSTALLATION_REPORT_HOUR_UTC = 4;
 const RELEASE_SOURCE = 'daily_git_repo_assignments_release';
 
 /**
+ * `items` with each classroom's items next to each other: the classrooms in
+ * the order they first appear, each one's items in their own order.
+ */
+const groupedByClassroom = <T>(items: T[], classroomOf: (item: T) => string): T[] => {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = classroomOf(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return [...groups.values()].flat();
+};
+
+/**
  * Whether a `create_git_repos` run reported that it created and published
  * nothing (no student or team it could make a repo for). Its other answers
  * (no output: repos made and the repository published; `deferred`: the
@@ -981,14 +996,20 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
       // the run still ends failed so the failure is seen.
       const failures: string[] = [];
 
-      // The last repository of each classroom, in the order the loop takes
-      // them: that classroom's drafts row is written once it is done.
+      // Each classroom's repositories one after another (in the order the
+      // classrooms first appear), so its drafts row is written once its last
+      // repository is done and a run cut short loses only the classroom in
+      // progress.
+      const repositoryIds = groupedByClassroom(
+        Object.keys(moduleGroups),
+        repositoryId => moduleGroups[repositoryId][0].repository.classroom.id
+      );
       const lastRepositoryOf = new Map<string, string>();
-      for (const repositoryId in moduleGroups) {
+      for (const repositoryId of repositoryIds) {
         lastRepositoryOf.set(moduleGroups[repositoryId][0].repository.classroom.id, repositoryId);
       }
 
-      for (const repositoryId in moduleGroups) {
+      for (const repositoryId of repositoryIds) {
         const moduleAssignments = moduleGroups[repositoryId];
         const repository = moduleAssignments[0].repository;
         const classroom = repository.classroom;
@@ -1033,14 +1054,24 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
               } else if (!createdNothing(result?.output)) {
                 // A repository's first release publishes its due drafts
                 // inside the creation runs: read which of them are published
-                // now, for the row (a read only).
-                const published = await getPrisma().assignment.findMany({
-                  where: {
-                    id: { in: moduleAssignments.map(assignment => assignment.id) },
-                    is_published: true,
-                  },
-                  select: { id: true },
-                });
+                // now, for the row (a read only, which never fails the run:
+                // without it the row lists the repository alone).
+                const published = await getPrisma()
+                  .assignment.findMany({
+                    where: {
+                      id: { in: moduleAssignments.map(assignment => assignment.id) },
+                      is_published: true,
+                    },
+                    select: { id: true },
+                  })
+                  .catch((error: unknown) => {
+                    logger.warn('Could not read the drafts a repository release published', {
+                      classroomSlug: classroom.slug,
+                      repositoryId: repository.id,
+                      message: getErrorMessage(error),
+                    });
+                    return [];
+                  });
                 release.repository(
                   classroom.id,
                   repository.id,
@@ -1169,12 +1200,17 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
         let queuedRuns = 0;
         let skippedNoInstallation = 0;
         const skipped: Record<string, number> = {};
-        // The last assignment of each classroom: its row is written once it is done.
+        // Each classroom's assignments together, as above: its row is
+        // written once its last one is done.
+        const toOpen = groupedByClassroom(
+          publishedToOpen,
+          assignment => assignment.repository.classroom.id
+        );
         const lastToOpenOf = new Map(
-          publishedToOpen.map(assignment => [assignment.repository.classroom.id, assignment.id])
+          toOpen.map(assignment => [assignment.repository.classroom.id, assignment.id])
         );
 
-        for (const assignment of publishedToOpen) {
+        for (const assignment of toOpen) {
           const classroom = assignment.repository.classroom;
           try {
             const gitOrg = await checkInstallation(classroom);
