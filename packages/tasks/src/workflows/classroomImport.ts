@@ -25,8 +25,14 @@
  * explicit user-driven retry (which resumes, skipping phases already `done`).
  *
  * ALL task input comes from the `ImportJob` row, never the payload — the
- * payload is a bare `{ importJobId }`. That is what makes a run replayable and
- * what lets the retry endpoint resume a half-finished import by editing the row.
+ * payload is `{ importJobId }`, plus the `auditActor` of whoever started this
+ * attempt, which only names whom the finished row is recorded for. That is
+ * what makes a run replayable and what lets the retry endpoint resume a
+ * half-finished import by editing the row.
+ *
+ * When the job reaches a final state the orchestrator writes ONE audit row in
+ * the classroom imported into: IMPORT_JOB / UPDATE, `event: 'import_finished'`
+ * (`recordImportFinished`). The phases write none.
  */
 
 import { task, logger } from '@trigger.dev/sdk';
@@ -34,6 +40,7 @@ import { retryOnGitBlip } from '../helpers/gitRetry.ts';
 import { retryOnDatabaseBlip } from '../helpers/databaseRetry.ts';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, describeTokenMintError, getGitProvider } from '@classmoji/services';
+import { parseAuditActor, type AuditActor } from '@classmoji/services/audit';
 /*
  * The zero-import progress module, via its package subpath export; tsc and the
  * bundler both resolve it.
@@ -41,6 +48,7 @@ import { ClassmojiService, describeTokenMintError, getGitProvider } from '@class
 import {
   applyPhaseUpdates,
   buildSummaryParts,
+  importFinishedAuditData,
   importedSourceIds,
   overallPercent,
   withCounts,
@@ -1044,16 +1052,81 @@ interface PhasePlan {
   keys: ImportPhaseUpdate['phase'][];
 }
 
+/** The orchestrator's id, and the source of its system rows. */
+const CLASSROOM_IMPORT_SOURCE = 'classroom-import';
+
+/**
+ * The orchestrator's payload: the job, and who started this attempt (the
+ * create-classroom action's or the retry's `auditActor`), whose row records
+ * how it ended. Absent on a payload queued before it was added.
+ */
+interface ClassroomImportPayload {
+  importJobId: string;
+  auditActor?: unknown;
+}
+
+/**
+ * The one row of a finished attempt, in the classroom imported INTO (the
+ * job's own `classroom_id`; never the source, where the person may hold
+ * another role or none): IMPORT_JOB / UPDATE on the job with
+ * `importFinishedAuditData`, for the person who started the attempt, or a
+ * system row when the payload names no one. Nothing when the job is gone or
+ * did not reach a final state (the status write itself failed). Never throws.
+ */
+async function recordImportFinished(
+  prisma: PrismaClient,
+  importJobId: string,
+  actor: AuditActor | null
+) {
+  try {
+    const job = await prisma.importJob.findUnique({
+      where: { id: importJobId },
+      select: {
+        id: true,
+        classroom_id: true,
+        source_classroom_id: true,
+        requested_by: true,
+        status: true,
+        phase: true,
+        progress: true,
+        warnings: true,
+      },
+    });
+    const data = job ? importFinishedAuditData(job) : null;
+    if (!job || !data) return;
+    const row = {
+      classroomId: job.classroom_id,
+      resourceType: 'IMPORT_JOB' as const,
+      resourceId: job.id,
+      action: 'UPDATE' as const,
+    };
+    if (actor) {
+      await ClassmojiService.audit.recordForActor(actor, { ...row, data });
+    } else {
+      await ClassmojiService.audit.recordSystem({
+        ...row,
+        source: CLASSROOM_IMPORT_SOURCE,
+        data: { ...data, requested_by: job.requested_by },
+      });
+    }
+  } catch (error: unknown) {
+    logger.error('import: finished row not written', { importJobId, error: errText(error) });
+  }
+}
+
 export const classroomImportTask = task({
-  id: 'classroom-import',
+  id: CLASSROOM_IMPORT_SOURCE,
   // A partial import must never be replayed from the top: the per-item creates
   // are not idempotent. Recovery is the user-driven retry, which resumes.
   retry: { maxAttempts: 1 },
   maxDuration: 3600,
-  run: async ({ importJobId }: { importJobId: string }) => {
+  run: async (payload: ClassroomImportPayload) => {
+    const { importJobId } = payload;
     const prisma = getPrisma();
+    const actor = parseAuditActor(payload.auditActor);
+    let result: Awaited<ReturnType<typeof runImport>>;
     try {
-      return await runImport(prisma, importJobId);
+      result = await runImport(prisma, importJobId);
     } catch (error: unknown) {
       // A throw ANYWHERE in the orchestrator itself — the ownership re-check, a
       // row re-read, a status write, the finalize — would otherwise leave the
@@ -1067,8 +1140,13 @@ export const classroomImportTask = task({
           data: { status: 'FAILED', error: errText(error) },
         })
         .catch(() => {});
+      await recordImportFinished(prisma, importJobId, actor);
       throw error;
     }
+    // Written once the job's final state is saved, outside the try, so a
+    // failed write can never turn a finished import into a failed one.
+    await recordImportFinished(prisma, importJobId, actor);
+    return result;
   },
 });
 

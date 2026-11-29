@@ -2,6 +2,7 @@ import type { LoaderFunctionArgs } from 'react-router';
 import { GIT_IDENTITY } from '@classmoji/database';
 import { displayUsername } from '@classmoji/utils';
 import { prisma, requirePlatformAdmin } from '~/utils/db.server';
+import { auditSearch } from '~/utils/audit.server';
 
 /**
  * The ⌘K palette's search: people, classrooms and feedback posts at once.
@@ -12,9 +13,12 @@ import { prisma, requirePlatformAdmin } from '~/utils/db.server';
 const LIMIT = 6;
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  await requirePlatformAdmin(request);
+  const { user: admin } = await requirePlatformAdmin(request);
   const q = (new URL(request.url).searchParams.get('q') ?? '').trim();
   if (q.length < 2) return Response.json({ people: [], classrooms: [], posts: [] });
+  // A search names people and classrooms: one row per admin and minute (the
+  // palette searches as they type), with neither the text nor the results.
+  await auditSearch(request, admin.id);
   const has = { contains: q, mode: 'insensitive' as const };
 
   const [people, classrooms, posts] = await Promise.all([

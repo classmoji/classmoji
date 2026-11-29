@@ -1,7 +1,8 @@
 /**
  * The repositories page's actions each write one audit row (CLAUDE.md rule 2):
- * publish, unpublish, sync and delete on a repository, and publishing one
- * assignment from the module card. Rows are bound to the classroom the caller
+ * publish, unpublish and sync on a repository, and publishing one assignment
+ * from the module card; a delete goes through `repository.deleteById`, which
+ * writes its row with counts of what went. Rows are bound to the classroom the caller
  * was authorized for, never the body, and a refused publish writes none. A
  * publish, unpublish or sync that changed nothing and queued nothing writes
  * none (MCP repo_publish / repo_unpublish / repo_sync's rule); one that fails
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   assertClassroomMutationAllowed: vi.fn(),
   repositoryFindByIdInClassroom: vi.fn(),
   repositoryDeleteById: vi.fn(),
+  auditActor: vi.fn(),
   repositorySetPublished: vi.fn(),
   publishAssignment: vi.fn(),
   publishAssignmentAndRepository: vi.fn(),
@@ -63,6 +65,10 @@ vi.mock('@classmoji/tasks/repo-sync', () => ({
 
 vi.mock('~/utils/repoContributions.server', () => ({ startContributionsCalculation: vi.fn() }));
 
+vi.mock('~/utils/auditActor.server', () => ({
+  auditActor: (...a: unknown[]) => mocks.auditActor(...a),
+}));
+
 vi.mock('~/utils/helpers', () => ({
   addClassroomAuditLog: (...a: unknown[]) => mocks.addClassroomAuditLog(...a),
 }));
@@ -92,6 +98,18 @@ beforeEach(() => {
   });
   mocks.repositoryFindByIdInClassroom.mockResolvedValue({ id: 'repo-1', title: 'lab-1' });
   mocks.repositorySetPublished.mockResolvedValue({ changed: true });
+  mocks.auditActor.mockImplementation(
+    async (
+      _req: Request,
+      gate: { userId: string; membership: { role: string } },
+      tool: string
+    ) => ({
+      userId: gate.userId,
+      role: gate.membership.role,
+      tool,
+      impersonatedBy: null,
+    })
+  );
 });
 
 describe('repositories page audit rows', () => {
@@ -231,17 +249,65 @@ describe('repositories page audit rows', () => {
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 
-  it('delete: one DELETE row naming the repository it removed', async () => {
-    await run('delete', { assignment_id: 'repo-1' });
+  const WEB_DELETE_ACTOR = {
+    userId: 'owner-1',
+    role: 'OWNER',
+    tool: 'web:repos.delete',
+    impersonatedBy: null,
+  };
 
-    expect(mocks.repositoryFindByIdInClassroom).toHaveBeenCalledWith('repo-1', 'class-1');
-    expect(mocks.repositoryDeleteById).toHaveBeenCalledWith('repo-1', 'class-1');
-    expect(row()).toMatchObject({
-      action: 'DELETE',
-      resourceType: 'REPOSITORIES',
-      resourceId: 'repo-1',
-      metadata: { tool: 'web:repos.delete', title: 'lab-1' },
+  it('delete: through repository.deleteById for the authorized classroom, the service writes the row', async () => {
+    mocks.repositoryDeleteById.mockResolvedValue({
+      id: 'repo-1',
+      audit: { written: 1, missed: 0 },
     });
+
+    // A classroom id in the body is ignored: the gate's classroom is the scope.
+    const result = await run('delete', { assignment_id: 'repo-1', classroom_id: 'class-other' });
+
+    expect(result).toEqual({ success: 'Repository deleted', action: 'delete-assignment' });
+    expect(mocks.repositoryDeleteById).toHaveBeenCalledExactlyOnceWith(
+      'repo-1',
+      'class-1',
+      WEB_DELETE_ACTOR
+    );
+    // One row, the service's: the route writes none of its own.
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('delete whose audit row could not be written: the same answer', async () => {
+    mocks.repositoryDeleteById.mockResolvedValue({
+      id: 'repo-1',
+      audit: { written: 0, missed: 1 },
+    });
+
+    const result = await run('delete', { assignment_id: 'repo-1' });
+
+    expect(result).toEqual({ success: 'Repository deleted', action: 'delete-assignment' });
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('delete of a repository not in the classroom: the service throws, as before, no row', async () => {
+    mocks.repositoryDeleteById.mockRejectedValue(new Error('Repository not found in classroom'));
+
+    await expect(run('delete', { assignment_id: 'repo-other' })).rejects.toThrow(
+      'Repository not found in classroom'
+    );
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('delete is owner-gated: a refused gate reaches no service', async () => {
+    mocks.requireClassroomAdmin.mockRejectedValue(new Response('Forbidden', { status: 403 }));
+
+    await expect(run('delete', { assignment_id: 'repo-1' })).rejects.toBeInstanceOf(Response);
+
+    expect(mocks.requireClassroomAdmin).toHaveBeenCalledWith(
+      expect.any(Request),
+      'cs-1',
+      expect.objectContaining({ resourceType: 'REPOSITORIES' })
+    );
+    expect(mocks.repositoryDeleteById).not.toHaveBeenCalled();
+    expect(mocks.auditActor).not.toHaveBeenCalled();
   });
 
   it('publishAssignment provisioning repos: counts each repo once', async () => {
