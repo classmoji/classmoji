@@ -333,3 +333,39 @@ describe('web loader audit manifest', () => {
     expect(problems).toEqual([]);
   });
 });
+
+/**
+ * Loaders outside the staff and API namespaces that change data on a page
+ * load, each named here: it writes one change row per change through the
+ * funnel (`addClassroomAuditLog` / `addAuditLog`) under `tool`, and makes no
+ * change for a HEAD request.
+ */
+const CHANGING_LOADERS: Record<string, { tool: string; what: string }> = {
+  '_user.select-organization#loader': {
+    tool: 'web:roster.gitlab_accept',
+    what: "accepts a person's pending Gitlab-course memberships once Gitlab is connected",
+  },
+};
+
+describe('loaders that change data', () => {
+  const byKey = new Map<string, string>();
+  for (const module of routeModules(ROUTES_DIR)) {
+    if (!exportsLoader(module.file, ROUTES_DIR)) continue;
+    const source = loaderSource(module.file, ROUTES_DIR);
+    if (!source) continue;
+    const key = `${source.routeId ?? relative(ROUTES_DIR, source.file)}#${source.name}`;
+    if (!(key in CHANGING_LOADERS)) continue;
+    byKey.set(key, reachableText(stripComments(readFileSync(source.file, 'utf8')), source.name));
+  }
+
+  for (const [key, entry] of Object.entries(CHANGING_LOADERS)) {
+    it(`${key}: records its change under ${entry.tool}`, () => {
+      const text = byKey.get(key);
+      expect(text, `${key} is found`).toBeDefined();
+      expect(/(?<![\w$.])(?:addClassroomAuditLog|addAuditLog)\s*\(/.test(text ?? '')).toBe(true);
+      expect(text).toContain(`'${entry.tool}'`);
+      expect(text).toMatch(/request\.method\s*===\s*'HEAD'/);
+      expect(entry.what.length).toBeGreaterThan(0);
+    });
+  }
+});
