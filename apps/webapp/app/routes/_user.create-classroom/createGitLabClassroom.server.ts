@@ -188,7 +188,9 @@ export async function createGitLabClassroom(
       data: { git_namespace: subgroup.full_path, git_namespace_created: true },
     });
   } catch (error: unknown) {
-    // Recorded like any classroom delete, marked as a create that did not finish.
+    // Recorded like any classroom delete, marked as a create that did not
+    // finish (the delete and its row together, or neither: then the
+    // unfinished classroom is left and the error below is still the answer).
     await ClassmojiService.classroom
       .deleteById(classroom.id, { actorId: userId, reason: 'create_rollback' })
       .catch((rollbackError: unknown) => {

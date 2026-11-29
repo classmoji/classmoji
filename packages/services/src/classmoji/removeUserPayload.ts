@@ -44,9 +44,13 @@ export interface RemoveUserPayload {
   impersonatedBy?: string;
   /**
    * Who the run records the membership removal for once it has deleted the
-   * row (`classroomMembership.remove`), copied field by field from the
-   * caller's actor. A student removal names one; a staff removal does not,
-   * because its row is written by the staff flow once it knows the outcome.
+   * row (`classroomMembership.remove`: STUDENT_ROSTER or STAFF / DELETE,
+   * `removal: 'completed'`), copied field by field from the caller's actor.
+   * Every removal names one (web and MCP, student and staff); a staff
+   * removal's caller also writes its own row, with what became of the
+   * ungraded submissions, once it knows the outcome, when it has something
+   * to add (`staff.recordStaffRemoval`). Optional: a run without it records
+   * nothing.
    */
   auditActor?: AuditActor;
 }

@@ -8,6 +8,7 @@
  */
 import {
   create,
+  NO_SERVICE_AUDIT,
   recordForActorWith,
   type AuditActor,
   type AuditLogData,
@@ -27,6 +28,11 @@ export const STAFF_REMOVE_FOLLOWUP_TOOL = 'staff_remove';
 export type StaffRemovalState =
   /** Queued, and the caller did not wait for it. */
   | 'queued'
+  /**
+   * The caller saw the run complete. The run's own row says `completed`; the
+   * caller's, when it has anything to add, says `settled` (see
+   * `recordStaffRemoval`).
+   */
   | 'completed'
   | 'failed'
   /** Still running when the MCP stopped waiting: a follow-up marker. */
@@ -59,6 +65,14 @@ export interface StaffRemovalAudit {
  * what became of their ungraded submissions. Written by the web Teaching
  * Staff action and the MCP staff_remove alike.
  *
+ * Only the run's row (`classroomMembership.remove`, once the membership is
+ * gone) says `removal: 'completed'`. So when the caller saw the run complete
+ * (`record.removal === 'completed'`), it writes no row of its own unless it
+ * has something to add: a choice for ungraded submissions, their counts, or a
+ * follow-up marker. Then its row says `removal: 'settled'`, with those. A
+ * removal the caller did not see complete (`queued`, `pending`,
+ * `in_progress`, `failed`) is written as it stood.
+ *
  * The follow-up markers `previewLeftoverSlots` reads (`removal: 'pending'`,
  * `needs_decision`, `settle_deferred`) are kept only on a row written under
  * STAFF_REMOVE_FOLLOWUP_TOOL: a row of any other surface never leaves a
@@ -70,13 +84,21 @@ export const recordStaffRemoval = (
 ): Promise<ServiceAudit> => recordStaffRemovalWith(create, actor, record);
 
 /** `recordStaffRemoval` over any writer with `create`'s contract (tests). */
-export const recordStaffRemovalWith = (
+export const recordStaffRemovalWith = async (
   write: (row: AuditLogData) => Promise<unknown>,
   actor: AuditActor | null,
   record: StaffRemovalAudit
 ): Promise<ServiceAudit> => {
   const followupAllowed = actor?.tool === STAFF_REMOVE_FOLLOWUP_TOOL;
-  const removal = !followupAllowed && record.removal === 'pending' ? 'in_progress' : record.removal;
+  const marker = followupAllowed && record.followup ? record.followup : null;
+  let removal: string = record.removal;
+  if (record.removal === 'completed') {
+    // The run's row records the completion; nothing at stake, nothing to add.
+    if (record.choice === null && !record.ungraded && !marker) return NO_SERVICE_AUDIT;
+    removal = 'settled';
+  } else if (!followupAllowed && record.removal === 'pending') {
+    removal = 'in_progress';
+  }
   return recordForActorWith(write, actor, {
     classroomId: record.classroomId,
     resourceType: 'STAFF',
@@ -89,7 +111,7 @@ export const recordStaffRemovalWith = (
       ...(record.login !== undefined ? { login: record.login } : {}),
       role: record.role,
       removal,
-      ...(followupAllowed && record.followup ? { [record.followup]: true } : {}),
+      ...(marker ? { [marker]: true } : {}),
       ...(record.ungraded ? { ungraded_submissions: record.ungraded } : {}),
     },
   });

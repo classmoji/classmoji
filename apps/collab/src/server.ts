@@ -65,12 +65,15 @@ import { durationMs, type CheckpointTrigger } from './checkpoint.ts';
 import type { CollabConfig } from './config.ts';
 import { handleRequest } from './http.ts';
 import { reportingHook } from './report.ts';
-import { recordAudit, type AuditSink } from './audit.ts';
+import { flushPendingAudit, noteSkippedAudit, recordAudit, type AuditSink } from './audit.ts';
 import { summarizeStructure, watchDeckStructure, type StructuralOp } from './structureAudit.ts';
 import { currentEpoch, isReseedMarker, type CollabDocStore } from './store/types.ts';
 import { CheckpointWarmer } from './warm.ts';
 
 export { DEFAULT_COLLAB_PORT };
+
+/** How long a shutdown waits for audit rows still being written. */
+const AUDIT_FLUSH_MS = 2_000;
 
 /** The port from COLLAB_PORT, else the default. */
 export function collabPort(env: NodeJS.ProcessEnv = process.env): number {
@@ -353,7 +356,12 @@ export class CollabRuntime {
             this.loaded.delete(documentName);
           },
           onListen: async () => this.rechecker.start(),
-          onDestroy: async () => this.rechecker.stop(),
+          // Runs once every connection has closed, before the process exits
+          // on a signal: the rows still being written get a short while.
+          onDestroy: async () => {
+            this.rechecker.stop();
+            await flushPendingAudit(AUDIT_FLUSH_MS);
+          },
         },
       ],
     });
@@ -610,7 +618,20 @@ export class CollabRuntime {
     context: Partial<CollabConnectionContext>,
     ops: StructuralOp[]
   ): void {
-    if (!context.userId || !context.role) return;
+    if (!context.userId) return;
+    const data = { tool: 'live_editor', ops, value: summarizeStructure(ops) };
+    if (!context.role) {
+      // A person's edit with no role to record it under: the miss is logged.
+      noteSkippedAudit(['role'], {
+        user_id: context.userId,
+        classroom_id: doc.classroomId,
+        action: 'UPDATE',
+        resource_type: 'SLIDES',
+        resource_id: doc.room.id,
+        data,
+      });
+      return;
+    }
     recordAudit(this.deps.audit, {
       userId: context.userId,
       classroomId: doc.classroomId,
@@ -618,15 +639,32 @@ export class CollabRuntime {
       action: 'UPDATE',
       resourceType: 'SLIDES',
       resourceId: doc.room.id,
-      data: { tool: 'live_editor', ops, value: summarizeStructure(ops) },
+      data,
       impersonatedBy: context.impersonatedBy,
     });
   }
 
-  /** A socket's join/leave in the audit log (direct connections carry no role). */
+  /**
+   * A socket's join/leave in the audit log. A direct connection (an agent's
+   * edit, whose tool writes its own row) has no row here; a socket missing
+   * what its row needs leaves an `audit_miss` line instead.
+   */
   private auditConnection(action: 'COLLAB_JOIN' | 'COLLAB_LEAVE', context: unknown): void {
-    const ctx = context as Partial<CollabConnectionContext> | undefined;
-    if (!ctx?.userId || !ctx.classroomId || !ctx.role || !ctx.kind || !ctx.docId) return;
+    const ctx = context as (Partial<CollabConnectionContext> & { agent?: boolean }) | undefined;
+    if (!ctx?.userId || ctx.agent) return;
+    if (!ctx.classroomId || !ctx.role || !ctx.kind || !ctx.docId) {
+      const missing = (['classroomId', 'role', 'kind', 'docId'] as const).filter(k => !ctx[k]);
+      noteSkippedAudit(missing, {
+        user_id: ctx.userId,
+        classroom_id: ctx.classroomId ?? null,
+        role: ctx.role ?? null,
+        action,
+        resource_type: ctx.kind ? COLLAB_AUDIT_RESOURCE[ctx.kind] : null,
+        resource_id: ctx.docId ?? null,
+        data: { tool: 'collab' },
+      });
+      return;
+    }
     recordAudit(this.deps.audit, {
       userId: ctx.userId,
       classroomId: ctx.classroomId,
