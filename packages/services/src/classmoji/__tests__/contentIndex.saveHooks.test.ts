@@ -304,7 +304,7 @@ describe('accepting a page preview', () => {
   });
 
   it('indexes the MERGED bytes at the merge’s sha', async () => {
-    const result = await acceptPreview(page);
+    const result = await acceptPreview(page, { actor: null });
     await settle();
 
     expect(result).toMatchObject({ merged: true, sha: MERGED_SHA });
@@ -322,7 +322,7 @@ describe('accepting a page preview', () => {
   });
 
   it('indexes AFTER the asset row, same as a save', async () => {
-    await acceptPreview(page);
+    await acceptPreview(page, { actor: null });
     await settle();
     expect(events.indexOf('record:pages/lab-1/content.json')).toBeLessThan(events.indexOf('index'));
   });
@@ -334,7 +334,7 @@ describe('accepting a page preview', () => {
     compareBranchesMock.mockResolvedValue(null);
     getContentMock.mockResolvedValue(null);
 
-    await acceptPreview(page).catch(() => undefined);
+    await acceptPreview(page, { actor: null }).catch(() => undefined);
     await settle();
     expect(indexOneFileMock).not.toHaveBeenCalled();
   });
@@ -353,7 +353,7 @@ describe('accepting a deck preview', () => {
   });
 
   it('indexes the REGENERATED artifact at the sha the batch wrote', async () => {
-    await acceptDeckPreview(slide);
+    await acceptDeckPreview(slide, { actor: null });
     await settle();
 
     expect(indexOneFileMock).toHaveBeenCalledTimes(1);
@@ -375,7 +375,7 @@ describe('accepting a deck preview', () => {
     // nothing the index may claim was published.
     getContentMock.mockResolvedValue({ sha: 'merged-deck-sha', content: 'not json' });
 
-    await acceptDeckPreview(slide);
+    await acceptDeckPreview(slide, { actor: null });
     await settle();
     expect(indexOneFileMock).not.toHaveBeenCalled();
   });

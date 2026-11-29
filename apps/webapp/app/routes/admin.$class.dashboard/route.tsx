@@ -8,6 +8,7 @@ import getPrisma from '@classmoji/database';
 
 import { ClassmojiService, getGitProvider } from '@classmoji/services';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
+import { recordView } from '~/utils/viewAudit.server';
 import { EASE_OUT_QUINT } from '~/utils/motion';
 import InstallAppBanner from '~/components/features/InstallAppBanner';
 import ActiveClassLimitNotice, {
@@ -22,10 +23,11 @@ import type { Route } from './+types/route';
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
 
-  const { userId, classroom } = await requireClassroomAdmin(request, classSlug!, {
+  const gate = await requireClassroomAdmin(request, classSlug!, {
     resourceType: 'DASHBOARD',
     action: 'view_dashboard',
   });
+  const { userId, classroom } = gate;
 
   if (!classroom) {
     throw new Response('Classroom not found', { status: 404 });
@@ -80,7 +82,23 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     lateCountPromise.then(({ total }) => total),
     submittedRepoAssignmentsPromise,
     lateCountPromise.then(({ late }) => late),
-  ] as const);
+  ] as const).then(async data => {
+    // Every student's grade (the leaderboard, the MCP's get_leaderboard row),
+    // the students, recent submissions and the graders' progress: recorded
+    // once the data is read, before it is streamed.
+    const [students, leaderboard, , , , recent, , graders] = data;
+    await recordView(request, gate, {
+      resourceType: 'GRADES',
+      tool: 'web:dashboard.view',
+      data: {
+        students: students.length,
+        leaderboard: leaderboard.length,
+        recent_submissions: recent.length,
+        graders: graders.length,
+      },
+    });
+    return data;
+  });
 
   const analyticsPromise = Promise.all([
     ClassmojiService.dashboard.assignmentHealth(classroom.id),

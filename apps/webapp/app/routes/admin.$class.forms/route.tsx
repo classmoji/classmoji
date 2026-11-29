@@ -1,3 +1,4 @@
+import { recordMutationRefusal, refusalRecorded } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher } from 'react-router';
 import { Button, Modal, Select, Table, Tag } from 'antd';
@@ -99,7 +100,13 @@ interface FormRow {
  * not learn a classroom's billing tier. `isProTier` on the nav entry only hides
  * the item; this is what refuses a free-tier classroom.
  */
-const requireFormsAccess = (request: Request, classSlug: string, attemptedAction: string) =>
+const requireFormsAccess = (
+  request: Request,
+  classSlug: string,
+  attemptedAction: string,
+  /** For a write: the tool its plan refusal is recorded under. */
+  refusalTool?: string
+) =>
   assertClassroomAccess({
     request,
     classroomSlug: classSlug,
@@ -107,7 +114,21 @@ const requireFormsAccess = (request: Request, classSlug: string, attemptedAction
     resourceType: 'FORMS',
     attemptedAction,
   }).then(async access => {
-    await assertProTier(classSlug);
+    if (refusalTool) {
+      await refusalRecorded(
+        request,
+        {
+          userId: access.userId,
+          classroom: access.classroom,
+          role: access.membership?.role,
+          impersonatedBy: access.impersonatedBy,
+        },
+        { tool: refusalTool, reason: 'plan' },
+        () => assertProTier(classSlug)
+      );
+    } else {
+      await assertProTier(classSlug);
+    }
     return access;
   });
 
@@ -163,7 +184,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   const { classroom, userId, membership } = await requireFormsAccess(
     request,
     classSlug,
-    'mutate_form'
+    'mutate_form',
+    'web:admin.forms'
   );
 
   // Short fields only, read capped — and only now, after the gate above.
@@ -181,6 +203,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   // LOCKED / UNPUBLISHED classrooms are read-only for everyone but the owner.
   // RETURNED rather than thrown: these arrive by `fetcher.submit`, and a thrown
   // Response escalates to the ErrorBoundary and replaces the list.
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.forms'
+  );
   const blocked = formMutationBlocked(classroom, membership!.role);
   if (blocked) return blocked;
 
@@ -219,6 +246,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       throw error;
     }
     await addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId,
       role: membership!.role,
@@ -243,6 +271,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     // why it is audited: this is the one action here that destroys collected
     // PII, and the row is the only record it happened.
     await addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId,
       role: membership!.role,

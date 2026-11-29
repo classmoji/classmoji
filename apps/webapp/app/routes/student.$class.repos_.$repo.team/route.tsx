@@ -1,4 +1,4 @@
-import { Button, Card, Input, List, Avatar, Tag, Empty } from 'antd';
+import { Button, Card, Input, Avatar, Tag, Empty } from 'antd';
 import { IconUsers, IconUserPlus, IconLogout, IconPlus } from '@tabler/icons-react';
 import { useState, useEffect, useContext } from 'react';
 import { useFetcher, Link } from 'react-router';
@@ -7,14 +7,17 @@ import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider, isReservedSlug } from '@classmoji/services';
 import { useCallout } from '@classmoji/ui-components';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
+import { auditActor } from '~/utils/auditActor.server';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { gitUsername, scopeGitlabId, teamsNamespace, titleToIdentifier } from '@classmoji/utils';
+import { reportError } from '@classmoji/utils/error-report';
 import { tasks } from '@trigger.dev/sdk/v3';
 import { auth } from '@trigger.dev/sdk';
 import { nanoid } from 'nanoid';
 import { FetcherContext } from '~/contexts';
 import { useClassroomStatusModals } from '~/utils/classroomStatusModals';
 import { gitTerms } from '~/utils/gitWeb';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * A student reaches a repository's team page only once the repository is
@@ -34,7 +37,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     request,
     classroomSlug: classSlug,
     allowedRoles: ['STUDENT', 'OWNER', 'TEACHER'],
-    resourceType: 'TEAM',
+    resourceType: 'TEAMS',
     attemptedAction: 'view_teams',
   });
   const terms = gitTerms(classroom.git_organization?.provider === 'GITLAB');
@@ -88,13 +91,19 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
   const moduleSlug = params.repo!;
 
-  const { userId, classroom, membership } = await assertClassroomAccess({
+  const gate = await assertClassroomAccess({
     request,
     classroomSlug: classSlug,
     allowedRoles: ['STUDENT', 'OWNER', 'TEACHER'],
-    resourceType: 'TEAM',
+    resourceType: 'TEAMS',
     attemptedAction: 'modify_team',
   });
+  const { userId, classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:student.repos_.$repo.team'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const terms = gitTerms(classroom.git_organization?.provider === 'GITLAB');
 
@@ -121,8 +130,12 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     return { error: 'Team formation deadline has passed' };
   }
 
-  // Get or create tag for this repository
-  const tag = await ClassmojiService.organizationTag.upsert(classroom.id, repository.slug!);
+  // Get or create tag for this repository (the tag service records one it creates)
+  const { tag } = await ClassmojiService.organizationTag.findOrCreate(
+    classroom.id,
+    repository.slug!,
+    await auditActor(request, gate, 'web:team_formation.tag')
+  );
 
   // Get classroom with git organization for provider operations
   const classroomWithOrg = await ClassmojiService.classroom.findById(classroom.id);
@@ -199,6 +212,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         githubTeam = await gitProvider.createTeam(orgLogin, teamSlug);
       } catch (error: unknown) {
         console.error('Failed to create GitHub team:', error);
+        reportError(error, {
+          surface: 'team.create.github',
+          tags: { classroom_id: classroom.id, provider },
+        });
         return {
           error: `Failed to create team on ${terms.platform}. Please try again or contact your instructor.`,
         };
@@ -216,21 +233,25 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         return { error: 'That team name is not available.' };
       }
 
-      // Create team in database with membership and tag
-      await ClassmojiService.team.createWithMembershipAndTag({
-        name: teamName.trim(),
-        slug: teamSlug,
-        classroomId: classroom.id,
-        providerId: isGitLab
-          ? scopeGitlabId(
-              classroomWithOrg!.git_organization.gitlab_instance_id ?? null,
-              githubTeam.id
-            )
-          : githubTeam.id,
-        provider: isGitLab ? 'GITLAB' : 'GITHUB',
-        userId,
-        tagId: tag.id,
-      });
+      // Create team in database with membership and tag; the team service
+      // records it (TEAMS / CREATE).
+      await ClassmojiService.team.createWithMembershipAndTag(
+        {
+          name: teamName.trim(),
+          slug: teamSlug,
+          classroomId: classroom.id,
+          providerId: isGitLab
+            ? scopeGitlabId(
+                classroomWithOrg!.git_organization.gitlab_instance_id ?? null,
+                githubTeam.id
+              )
+            : githubTeam.id,
+          provider: isGitLab ? 'GITLAB' : 'GITHUB',
+          userId,
+          tagId: tag.id,
+        },
+        await auditActor(request, gate, 'web:team_formation.create')
+      );
 
       // Add user to GitHub team
       try {
@@ -238,6 +259,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       } catch (error: unknown) {
         console.error('Failed to add user to GitHub team:', error);
         // Team was created, but user wasn't added - still return success
+        reportError(error, {
+          surface: 'team.create.add_member',
+          tags: { classroom_id: classroom.id, provider },
+        });
       }
 
       // Trigger repository creation workflow. Keyed by classroom like every
@@ -304,8 +329,13 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         return { error: 'This team is full' };
       }
 
-      // Add user to team — the RESOLVED row's id, not the raw body value.
-      await ClassmojiService.teamMembership.addMemberToTeam(team.id, userId);
+      // Add user to team — the RESOLVED row, not the raw body value. The
+      // membership service records the join (TEAMS / UPDATE).
+      await ClassmojiService.teamMembership.addMemberToTeam(
+        team,
+        userId,
+        await auditActor(request, gate, 'web:team_formation.join')
+      );
 
       // Add user to GitHub team
       try {
@@ -313,6 +343,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       } catch (error: unknown) {
         console.error('Failed to add user to GitHub team:', error);
         // DB was updated, GitHub failed - still return success
+        reportError(error, {
+          surface: 'team.join.github',
+          tags: { classroom_id: classroom.id, team_id: team.id, provider },
+        });
       }
 
       return { success: `You have joined "${team.name}"` };
@@ -326,8 +360,12 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         return { error: 'You are not on a team' };
       }
 
-      // Remove user from team
-      await ClassmojiService.teamMembership.removeMemberFromTeam(userTeam.id, userId);
+      // Remove user from team; the membership service records the leave.
+      await ClassmojiService.teamMembership.removeMemberFromTeam(
+        userTeam,
+        userId,
+        await auditActor(request, gate, 'web:team_formation.leave')
+      );
 
       // Remove user from GitHub team
       try {
@@ -335,12 +373,47 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       } catch (error: unknown) {
         console.error('Failed to remove user from GitHub team:', error);
         // DB was updated, GitHub failed - still return success
+        reportError(error, {
+          surface: 'team.leave.github',
+          tags: { classroom_id: classroom.id, team_id: userTeam.id, provider },
+        });
       }
 
       return { success: `You have left "${userTeam.name}"` };
     },
   });
 };
+
+/**
+ * One team in a list. antd 6 deprecates `List`, so this is the markup and the
+ * spacing antd 5's `List.Item` + `List.Item.Meta` drew: a 12px row padding, a
+ * hairline between rows, a 32px avatar 16px from the text, and the action
+ * 48px clear of it with antd's trailing 8px.
+ */
+const TeamRow = ({
+  title,
+  description,
+  action,
+}: {
+  title: React.ReactNode;
+  description: React.ReactNode;
+  action?: React.ReactNode;
+}) => (
+  // Pixel values, not the spacing scale: the root font size is 17px here, so
+  // `py-3` would be 12.75px rather than antd's 12px.
+  <li className="flex items-center justify-between py-[12px] border-b border-[rgba(5,5,5,0.06)] dark:border-[#404040] last:border-b-0 text-[14px] leading-[1.5714]">
+    <div className="flex flex-1 items-start max-w-full">
+      <div className="me-[16px]">
+        <Avatar icon={<IconUsers size={16} />} />
+      </div>
+      <div className="flex-[1_0] w-0">
+        <div className="mb-[4px] text-[rgba(20,21,26,0.88)] dark:text-[#e5e5e5]">{title}</div>
+        <div className="text-[rgba(20,21,26,0.45)] dark:text-[#a3a3a3]">{description}</div>
+      </div>
+    </div>
+    {action && <div className="flex-none ms-[48px] pe-[8px]">{action}</div>}
+  </li>
+);
 
 const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
   const { repository, teams, userTeam, maxTeamSize, deadlinePassed, deadline, classSlug } =
@@ -525,45 +598,40 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                 <div className="text-sm">Create a new team to get started!</div>
               </div>
             ) : (
-              <List
-                dataSource={availableTeams}
-                renderItem={team => (
-                  <List.Item
-                    actions={[
+              <ul className="m-0 p-0 list-none">
+                {availableTeams.map(team => (
+                  <TeamRow
+                    key={team.id}
+                    title={team.name}
+                    action={
                       <Button
-                        key="join"
                         type="primary"
                         onClick={() => handleJoinTeam(team.id)}
                         loading={isSubmitting}
                         disabled={isFull(team)}
                       >
                         {isFull(team) ? 'Full' : 'Join'}
-                      </Button>,
-                    ]}
-                  >
-                    <List.Item.Meta
-                      avatar={<Avatar icon={<IconUsers size={16} />} />}
-                      title={team.name}
-                      description={
-                        <div className="flex items-center gap-3">
-                          <Tag color={isFull(team) ? 'red' : 'blue'}>
-                            {team.memberships.length}
-                            {maxTeamSize ? `/${maxTeamSize}` : ''} members
-                            {isFull(team) && ' (Full)'}
-                          </Tag>
-                          <div className="flex items-center gap-2">
-                            {team.memberships.map(m => (
-                              <Avatar key={m.user_id} src={m.user.image ?? undefined} size={24}>
-                                {m.user.name?.[0] || m.user.login?.[0]}
-                              </Avatar>
-                            ))}
-                          </div>
+                      </Button>
+                    }
+                    description={
+                      <div className="flex items-center gap-3">
+                        <Tag color={isFull(team) ? 'red' : 'blue'}>
+                          {team.memberships.length}
+                          {maxTeamSize ? `/${maxTeamSize}` : ''} members
+                          {isFull(team) && ' (Full)'}
+                        </Tag>
+                        <div className="flex items-center gap-2">
+                          {team.memberships.map(m => (
+                            <Avatar key={m.user_id} src={m.user.image ?? undefined} size={24}>
+                              {m.user.name?.[0] || m.user.login?.[0]}
+                            </Avatar>
+                          ))}
                         </div>
-                      }
-                    />
-                  </List.Item>
-                )}
-              />
+                      </div>
+                    }
+                  />
+                ))}
+              </ul>
             )}
           </Card>
         </>
@@ -584,18 +652,18 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
 
       {/* All Teams (for reference) */}
       {userTeam && teams.length > 1 && (
-        // The gap lives on this wrapper, not on the Card's own className: antd
-        // v5 injects `.ant-card` styles at runtime, after the Tailwind sheet, so
-        // a same-specificity `mt-*` utility on the Card loses the cascade and
-        // the two cards render flush against each other.
+        // The gap lives on this wrapper, not on the Card's own className: antd's
+        // `.ant-card` styles are unlayered and Tailwind's utilities sit in a
+        // cascade layer, so an `mt-*` utility on the Card loses to antd's margin
+        // and the two cards render flush against each other.
         <div className="mt-6">
           <Card title="All Teams">
-            <List
-              dataSource={teams.filter(t => t.id !== userTeam.id)}
-              renderItem={team => (
-                <List.Item>
-                  <List.Item.Meta
-                    avatar={<Avatar icon={<IconUsers size={16} />} />}
+            <ul className="m-0 p-0 list-none">
+              {teams
+                .filter(t => t.id !== userTeam.id)
+                .map(team => (
+                  <TeamRow
+                    key={team.id}
                     title={team.name}
                     description={
                       <Tag
@@ -609,9 +677,8 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                       </Tag>
                     }
                   />
-                </List.Item>
-              )}
-            />
+                ))}
+            </ul>
           </Card>
         </div>
       )}

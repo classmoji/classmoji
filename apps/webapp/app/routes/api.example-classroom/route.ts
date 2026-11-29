@@ -16,6 +16,7 @@ import { requireAuth } from '@classmoji/auth/server';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { displayUsername } from '@classmoji/utils';
 import { provisionExampleClassroom } from '@classmoji/services';
+import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
 
 export const action = async ({ request }: Route.ActionArgs) => {
@@ -41,10 +42,17 @@ export const action = async ({ request }: Route.ActionArgs) => {
   const form = await request.formData().catch(() => null);
   const timezone = form?.get('timezone');
 
+  // The service records a sandbox it builds (CLASSROOM / CREATE) for the
+  // caller, its owner; handing back an existing one records nothing.
   const sandbox = await provisionExampleClassroom({
     ownerUserId: userId,
     ownerLogin,
     timezone: typeof timezone === 'string' ? timezone : null,
+    actor: await auditActor(
+      request,
+      { userId, membership: { role: 'OWNER' } },
+      'web:classroom.create_example'
+    ),
   });
   if (!sandbox) {
     return Response.json({ error: 'Could not create the example course.' }, { status: 500 });

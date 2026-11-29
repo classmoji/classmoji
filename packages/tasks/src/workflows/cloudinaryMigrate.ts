@@ -3,6 +3,7 @@ import { CopyObjectCommand } from '@aws-sdk/client-s3';
 import getPrisma from '@classmoji/database';
 import { mediaKey } from '@classmoji/content-signing';
 import { ClassmojiService, ContentService } from '@classmoji/services';
+import { recordSystem } from '@classmoji/services/audit';
 import { createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -369,11 +370,30 @@ function liveWriteDeps(cloudName: string): ExecuteDeps {
           },
         });
         await ClassmojiService.contentAssets.recordContentAssets(classroomId, result.files);
-        return 'committed';
+        return { commit: result.commit ?? null };
       } catch (error) {
         if (error instanceof DeckChangedError) return 'conflict';
         throw error;
       }
+    },
+
+    // One system row per deck this run committed: an operator's run, with no
+    // person in Classmoji acting. Ids and counts only.
+    recordDeckRewritten: async entry => {
+      await recordSystem({
+        classroomId: entry.classroomId,
+        action: 'UPDATE',
+        resourceType: 'SLIDES',
+        resourceId: entry.slideId,
+        source: CLOUDINARY_MIGRATE_TASK_ID,
+        data: {
+          event: 'cloudinary_videos_migrated',
+          commit: entry.commit,
+          references_rewritten: entry.referencesRewritten,
+          media_referenced: entry.mediaReferenced,
+          media_created: entry.mediaCreated,
+        },
+      });
     },
 
     log: (message, detail) => logger.info(message, detail ?? {}),

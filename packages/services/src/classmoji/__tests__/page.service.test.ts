@@ -964,15 +964,30 @@ describe('page.ensureContentRepo', () => {
   // may turn a site on.
   it('returns the repo name and touches nothing for an existing repo', async () => {
     const result = await ensureContentRepo('class-1');
-    expect(result).toEqual({ repoName: 'content-test-org-cs101' });
+    expect(result).toEqual({ repoName: 'content-test-org-cs101', created: false });
     expect(createContentRepositoryMock).not.toHaveBeenCalled();
   });
 
   it('is the same with content delivery on for the classroom', async () => {
     classroomFindUniqueMock.mockResolvedValue({ ...classroom, content_delivery_enabled: true });
     const result = await ensureContentRepo('class-1');
-    expect(result).toEqual({ repoName: 'content-test-org-cs101' });
+    expect(result).toEqual({ repoName: 'content-test-org-cs101', created: false });
     expect(createContentRepositoryMock).not.toHaveBeenCalled();
+  });
+
+  it('says when this call made the repository', async () => {
+    vi.useFakeTimers();
+    try {
+      repositoryExistsMock.mockResolvedValue(false);
+      createContentRepositoryMock.mockResolvedValue({});
+      const pending = ensureContentRepo('class-1');
+      // The pause that lets the provider initialise a new repository.
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(pending).resolves.toEqual({ repoName: 'content-test-org-cs101', created: true });
+      expect(createContentRepositoryMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('throws the route-identical message when repo creation fails', async () => {

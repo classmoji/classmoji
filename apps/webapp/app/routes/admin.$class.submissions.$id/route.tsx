@@ -6,6 +6,7 @@ import { IconChevronLeft } from '@tabler/icons-react';
 import { ClassmojiService } from '@classmoji/services';
 import getPrisma from '@classmoji/database';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
+import { recordView } from '~/utils/viewAudit.server';
 import {
   GitHubStatsPanel,
   type GitHubStatsSnapshot,
@@ -17,10 +18,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
   const repoAssignmentId = params.id!;
 
-  const { classroom } = await requireClassroomTeachingTeam(request, classSlug, {
-    resourceType: 'REPOSITORY_ASSIGNMENT',
+  const gate = await requireClassroomTeachingTeam(request, classSlug, {
+    resourceType: 'GIT_REPO_ASSIGNMENT',
     action: 'view_submission_analytics',
   });
+  const { classroom } = gate;
 
   const repoAssignment = await getPrisma().gitRepoAssignment.findUnique({
     where: { id: repoAssignmentId },
@@ -49,6 +51,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   }));
 
   const snapshot = repoAssignment.analytics_snapshot as unknown as GitHubStatsSnapshot | null;
+
+  // One submission (the MCP's get_submission row).
+  await recordView(request, gate, {
+    resourceType: 'GIT_REPO_ASSIGNMENT',
+    resourceId: repoAssignment.id,
+    tool: 'web:submission.view',
+  });
 
   return {
     classSlug,
@@ -120,7 +129,7 @@ const SubmissionAnalytics = ({ loaderData }: Route.ComponentProps) => {
         </h1>
       </div>
 
-      {refreshError ? <Alert type="error" message={refreshError} closable /> : null}
+      {refreshError ? <Alert type="error" title={refreshError} closable /> : null}
 
       <GitHubStatsPanel
         snapshot={snapshot}

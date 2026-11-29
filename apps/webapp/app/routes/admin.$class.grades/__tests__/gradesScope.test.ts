@@ -22,6 +22,11 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { sameObject } from '../../../__tests__/support/sameObject.ts';
+
+/** The request the route under test was last called with. */
+let routeRequest: Request;
+
 const mocks = vi.hoisted(() => ({
   requireClassroomStaff: vi.fn(),
   requireClassroomAdmin: vi.fn(),
@@ -30,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   addAuditLog: vi.fn(),
   addClassroomAuditLog: vi.fn(),
   updateInClassroom: vi.fn(),
+  findUserIdInClassroom: vi.fn(),
   findByClassroomId: vi.fn(),
   findEmojiMappings: vi.fn(),
   findByClassroomSlug: vi.fn(),
@@ -46,6 +52,11 @@ const mocks = vi.hoisted(() => ({
   submittedUserIdsByFormIds: vi.fn(),
   openForGradebook: vi.fn(),
   findTeamsByClassroomId: vi.fn(),
+  requestImpersonator: vi.fn(),
+}));
+
+vi.mock('@classmoji/auth/request-impersonator', () => ({
+  requestImpersonator: (...a: unknown[]) => mocks.requestImpersonator(...a),
 }));
 
 vi.mock('~/utils/routeAuth.server', () => ({
@@ -72,6 +83,7 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     classroomMembership: {
       updateInClassroom: (...a: unknown[]) => mocks.updateInClassroom(...a),
+      findUserIdInClassroom: (...a: unknown[]) => mocks.findUserIdInClassroom(...a),
       findByClassroomId: (...a: unknown[]) => mocks.findByClassroomId(...a),
     },
     emojiMapping: {
@@ -121,6 +133,7 @@ vi.mock('antd', () => ({ Skeleton: () => null }));
 vi.mock('react-router', () => ({ Await: () => null, Outlet: () => null }));
 
 const route = await import('../route.tsx');
+const { expectAwaitsWrite } = await import('../../../__tests__/support/awaitedWrite.ts');
 
 const CLASS_SLUG = 'intro-101';
 const CLASSROOM = { id: 'class-1', slug: CLASS_SLUG, status: 'ACTIVE' };
@@ -164,17 +177,17 @@ const CONTACT_FIELDS = ['email', 'school_id'] as const;
 const actionArgs = (body: unknown) =>
   ({
     params: { class: CLASS_SLUG },
-    request: new Request(`http://localhost/admin/${CLASS_SLUG}/grades`, {
+    request: (routeRequest = new Request(`http://localhost/admin/${CLASS_SLUG}/grades`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    }),
+    })),
   }) as unknown as Parameters<typeof route.action>[0];
 
 const loaderArgs = (prefix: 'admin' | 'teacher' = 'admin') =>
   ({
     params: { class: CLASS_SLUG },
-    request: new Request(`http://localhost/${prefix}/${CLASS_SLUG}/grades`),
+    request: (routeRequest = new Request(`http://localhost/${prefix}/${CLASS_SLUG}/grades`)),
   }) as unknown as Parameters<typeof route.loader>[0];
 
 /**
@@ -205,6 +218,7 @@ beforeEach(() => {
     membership: { id: 'm-1', role: 'TEACHER' },
   });
   mocks.updateInClassroom.mockResolvedValue(true);
+  mocks.findUserIdInClassroom.mockResolvedValue('student-7');
   mocks.findRepositoriesPerStudent.mockResolvedValue([STUDENT_ROW]);
   mocks.findByClassroomId.mockResolvedValue([MEMBERSHIP_ROW]);
   mocks.findEmojiMappings.mockResolvedValue({});
@@ -248,6 +262,14 @@ describe('grades loader — the payload carries only what the table renders', ()
     if (role === 'OWNER') expected.push(...CONTACT_FIELDS);
 
     expect(Object.keys(student).sort()).toEqual(expected.sort());
+  });
+
+  it('waits for its VIEW row before answering', async () => {
+    grantLoader('TEACHER');
+    await expectAwaitsWrite(mocks.addAuditLog, () => route.loader(loaderArgs()));
+    expect(mocks.addAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'VIEW', resourceType: 'CLASS_GRADES_SCREEN' })
+    );
   });
 
   it('pins the membership key set — id, user_id, letter_grade', async () => {
@@ -628,17 +650,24 @@ describe('grades loader — quiz grade items join the totals', () => {
 // ─── Action: the audit row ───────────────────────────────────────────────────
 
 describe('grades action — the letter-grade write is audited', () => {
-  it('records the write against the membership it landed on', async () => {
+  it('records the write against the student it landed on, by user id', async () => {
     await route.action(actionArgs({ membership_id: OWN_MEMBERSHIP, letter_grade: 'A-' }));
 
+    // The student is read bound to the authorized classroom, like the write.
+    expect(mocks.findUserIdInClassroom).toHaveBeenCalledExactlyOnceWith(OWN_MEMBERSHIP, 'class-1');
     expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith({
+      request: sameObject(routeRequest),
       classroomId: 'class-1',
       userId: 'teacher-1',
       role: 'TEACHER',
       action: 'UPDATE',
       resourceType: 'GRADES',
-      resourceId: OWN_MEMBERSHIP,
-      metadata: { tool: 'web:grades.update_letter_grade', letter_grade: 'A-' },
+      resourceId: 'student-7',
+      metadata: {
+        tool: 'web:grades.update_letter_grade',
+        membership_id: OWN_MEMBERSHIP,
+        letter_grade: 'A-',
+      },
     });
   });
 
@@ -793,8 +822,16 @@ describe('grades action — releasing final grades', () => {
     mocks.requireClassroomAdmin.mockResolvedValue(owner);
   };
 
-  it('lets the owner release them, for the whole class, and audits it', async () => {
+  const releaseActor = (tool: string, impersonatedBy: string | null = null) => ({
+    userId: 'owner-1',
+    role: 'OWNER',
+    tool,
+    impersonatedBy,
+  });
+
+  it('lets the owner release them, for the whole class, recorded by the settings service', async () => {
     grantOwner();
+    mocks.requestImpersonator.mockResolvedValue(null);
 
     const result = await route.action(actionArgs(RELEASE));
 
@@ -804,36 +841,33 @@ describe('grades action — releasing final grades', () => {
       CLASS_SLUG,
       expect.objectContaining({ resourceType: 'GRADES', action: 'release_final_grades' })
     );
-    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith('class-1', {
-      final_grades_released: true,
-    });
-    expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith({
-      classroomId: 'class-1',
-      userId: 'owner-1',
-      role: 'OWNER',
-      action: 'UPDATE',
-      resourceType: 'GRADES',
-      resourceId: 'class-1',
-      metadata: { tool: 'web:grades.release_final_grades', final_grades_released: true },
-    });
+    // The GRADES row this intent always wrote, now written by the service.
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith(
+      'class-1',
+      { final_grades_released: true },
+      releaseActor('web:grades.release_final_grades'),
+      { resourceType: 'GRADES', topLevelFields: ['final_grades_released'] }
+    );
+    expect(mocks.requestImpersonator).toHaveBeenCalledWith(sameObject(routeRequest));
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
     // No letter grade is touched.
     expect(mocks.updateInClassroom).not.toHaveBeenCalled();
   });
 
-  it('lets the owner hide them again, and audits that too', async () => {
+  it('lets the owner hide them again, under View as too, recorded the same way', async () => {
     grantOwner();
+    mocks.requestImpersonator.mockResolvedValue('admin-1');
 
     const result = await route.action(actionArgs(HIDE));
 
     expect(result).toEqual({ success: true, final_grades_released: false });
-    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith('class-1', {
-      final_grades_released: false,
-    });
-    expect(mocks.addClassroomAuditLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        metadata: { tool: 'web:grades.hide_final_grades', final_grades_released: false },
-      })
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith(
+      'class-1',
+      { final_grades_released: false },
+      releaseActor('web:grades.hide_final_grades', 'admin-1'),
+      { resourceType: 'GRADES', topLevelFields: ['final_grades_released'] }
     );
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 
   it.each([['TEACHER'], ['ASSISTANT']])('refuses a %s: nothing written or audited', async role => {

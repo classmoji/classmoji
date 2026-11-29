@@ -44,7 +44,7 @@ vi.mock('@classmoji/services', () => ({
     assignment: {
       findReadyForRelease: (...a: unknown[]) => mocks.findReadyForRelease(...a),
       findPublishedReleasedSince: (...a: unknown[]) => mocks.findPublishedReleasedSince(...a),
-      update: vi.fn(),
+      updateWithPrevious: vi.fn(async () => ({ previous: { is_published: false }, updated: {} })),
     },
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
     organizationTag: { findTeamsByTag: vi.fn() },
@@ -53,7 +53,9 @@ vi.mock('@classmoji/services', () => ({
   getGitProvider: vi.fn(),
 }));
 
-vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
+vi.mock('@classmoji/database', () => ({
+  default: () => ({ assignment: { findMany: vi.fn(async () => []) } }),
+}));
 
 vi.mock('../gitRepo.ts', () => ({
   createRepositoriesTask: {

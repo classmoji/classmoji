@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const provision = vi.fn();
 
 vi.mock('@classmoji/auth/server', () => ({ requireAuth: vi.fn(async () => ({ userId: 'u1' })) }));
+vi.mock('@classmoji/auth/request-impersonator', () => ({ requestImpersonator: async () => null }));
 vi.mock('@classmoji/database', async () => ({
   ...(await vi.importActual<typeof import('@classmoji/database/gitIdentity')>(
     '@classmoji/database/gitIdentity'
@@ -42,11 +43,13 @@ describe('POST /api/example-classroom time zone', () => {
     const form = new FormData();
     form.append('timezone', 'America/New_York');
     await post(form);
-    expect(provision).toHaveBeenCalledWith({
-      ownerUserId: 'u1',
-      ownerLogin: 'tim',
-      timezone: 'America/New_York',
-    });
+    expect(provision).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownerUserId: 'u1',
+        ownerLogin: 'tim',
+        timezone: 'America/New_York',
+      })
+    );
   });
 
   it('still provisions with no body at all', async () => {

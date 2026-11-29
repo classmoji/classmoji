@@ -4,7 +4,7 @@ import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { fallbackMode } from '~/utils/sessionMode.server';
 import { useState, useEffect, useRef } from 'react';
 import { useForm, FormProvider } from 'react-hook-form';
-import { Button, Card, Alert, Steps, Spin, message } from 'antd';
+import { App, Button, Card, Alert, Steps, Spin } from 'antd';
 
 import { getAuthSession, clearRevokedToken } from '@classmoji/auth/server';
 import { useGlobalFetcher, useGitHubAppInstallPopup } from '~/hooks';
@@ -23,6 +23,10 @@ import type { ActiveClassLimitData } from '~/components/features/plan/ActiveClas
 import type { GitOrganizationOption, ImportSelections } from './types';
 import { loadGitLabOptions } from './gitlabOptions.server';
 import { loadImportableClassrooms } from './importSources.server';
+import {
+  readViewerOrganizations,
+  type GithubViewerOrganization,
+} from '~/utils/githubOrgAdmin.server';
 import GitLabClassroomForm from './GitLabClassroomForm';
 import type { Route } from './+types/route';
 
@@ -156,39 +160,10 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     providerIds = syncedInstallations.map(i => i.provider_id);
     avatarByProviderId = new Map(syncedInstallations.map(i => [i.provider_id, i.avatar_url]));
   } else {
-    interface GitHubOrgNode {
-      id: string;
-      databaseId: number;
-      login: string;
-      name: string;
-      avatarUrl: string;
-      description: string | null;
-      url: string;
-      viewerCanAdminister: boolean;
-    }
-    let nodes: GitHubOrgNode[] = [];
+    let nodes: GithubViewerOrganization[] = [];
     try {
-      const { viewer } = await octokit.graphql<{
-        viewer: { organizations: { nodes: GitHubOrgNode[] } };
-      }>(`
-        {
-          viewer {
-            organizations(first: 100) {
-              nodes {
-                id
-                databaseId
-                login
-                name
-                avatarUrl
-                description
-                url
-                viewerCanAdminister
-              }
-            }
-          }
-        }
-      `);
-      nodes = viewer.organizations.nodes.filter(org => org.viewerCanAdminister);
+      const organizations = await readViewerOrganizations(octokit);
+      nodes = organizations.filter(org => org.viewerCanAdminister && org.databaseId != null);
     } catch (error: unknown) {
       console.error('Error fetching user orgs:', error instanceof Error ? error.message : error);
     }
@@ -312,7 +287,7 @@ const CreateClassroom = ({ loaderData }: Route.ComponentProps) => {
         <Alert
           type="info"
           showIcon
-          message="Creating a classroom requires Github or Gitlab"
+          title="Creating a classroom requires Github or Gitlab"
           description="Connect an account in Settings to create a classroom."
         />
       </div>
@@ -355,6 +330,7 @@ const CreateClassroomForm = ({
   const { gitOrgs, importableClassrooms, githubAppName, quizzesVisible } = loaderData;
   const navigate = useNavigate();
   const { fetcher, notify } = useGlobalFetcher();
+  const { message } = App.useApp();
   const { openInstallPopup, isRefreshing } = useGitHubAppInstallPopup(githubAppName);
 
   // Post-install wait. After an install the org isn't in the DB / GitHub's
@@ -453,7 +429,7 @@ const CreateClassroomForm = ({
       if (fetcherData.activation_warning) message.warning(fetcherData.activation_warning, 10);
       navigate(`/admin/${fetcherData.classroomSlug}/dashboard`);
     }
-  }, [fetcher!.data, navigate]);
+  }, [fetcher!.data, navigate, message]);
 
   // The last create request, so "Archive X and continue" can send it again.
   const lastSubmission = useRef<Record<string, unknown> | null>(null);
@@ -598,7 +574,7 @@ const CreateClassroomForm = ({
         ) : (
           <Alert
             type="warning"
-            message="No GitHub Organizations Available"
+            title="No GitHub Organizations Available"
             description={
               <div>
                 <p className="mb-4">

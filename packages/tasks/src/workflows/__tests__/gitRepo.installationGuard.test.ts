@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   repairInstallation: vi.fn(),
+  recordInstallationRepair: vi.fn(),
   getGitProvider: vi.fn(),
   findBySlugAndTitle: vi.fn(),
   findClassroomBySlug: vi.fn(),
@@ -60,6 +61,7 @@ vi.mock('@classmoji/services', () => ({
   HelperService: {},
   ensureClassroomTeam: vi.fn(),
   repairInstallation: (...a: unknown[]) => mocks.repairInstallation(...a),
+  recordInstallationRepair: (...a: unknown[]) => mocks.recordInstallationRepair(...a),
   getGitProvider: (...a: unknown[]) => mocks.getGitProvider(...a),
 }));
 
@@ -309,19 +311,44 @@ describe('daily release cron with a missing installation id', () => {
 describe('ensureGitInstallation', () => {
   it('leaves non-Github orgs alone', async () => {
     const org = { id: 'g', provider: 'GITLAB', login: 'group', github_installation_id: null };
-    await expect(ensureGitInstallation(org)).resolves.toBe(org);
+    await expect(ensureGitInstallation(org, { source: 'create_git_repos' })).resolves.toBe(org);
     expect(mocks.repairInstallation).not.toHaveBeenCalled();
   });
 
   it('treats a throttled lookup as transient, not as "not installed"', async () => {
     mocks.repairInstallation.mockResolvedValue({ status: 'rate-limited', retryAfterSeconds: 9 });
-    const error = await ensureGitInstallation(orphanedOrg()).catch((e: unknown) => e);
+    const error = await ensureGitInstallation(orphanedOrg(), { source: 'create_git_repos' }).catch(
+      (e: unknown) => e
+    );
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(GitAppNotInstalledError);
   });
 
+  it("records an id its repair saved under the calling task's source, and only then", async () => {
+    const repaired = {
+      status: 'connected',
+      org: { ...orphanedOrg(), github_installation_id: '987' },
+      claimed: true,
+    };
+    mocks.repairInstallation.mockResolvedValueOnce(repaired);
+    await ensureGitInstallation(orphanedOrg(), { source: 'daily_git_repo_assignments_release' });
+    expect(mocks.recordInstallationRepair).toHaveBeenCalledWith(
+      orphanedOrg().id,
+      repaired,
+      'daily_git_repo_assignments_release'
+    );
+
+    // Another caller's claim (claimed: false) is not this run's to record.
+    mocks.recordInstallationRepair.mockClear();
+    mocks.repairInstallation.mockResolvedValueOnce({ ...repaired, claimed: false });
+    await ensureGitInstallation(orphanedOrg(), { source: 'create_git_repos' });
+    expect(mocks.recordInstallationRepair).not.toHaveBeenCalled();
+  });
+
   it('names suspension explicitly', async () => {
     mocks.repairInstallation.mockResolvedValue({ status: 'suspended' });
-    await expect(ensureGitInstallation(orphanedOrg())).rejects.toThrow(/suspended on/);
+    await expect(
+      ensureGitInstallation(orphanedOrg(), { source: 'create_git_repos' })
+    ).rejects.toThrow(/suspended on/);
   });
 });

@@ -6,9 +6,8 @@
  * 1. Every mutation records an audit row. This surface wrote none, while the
  *    MCP page tools have always audited theirs; the rows here are shaped to
  *    match — resource_type 'PAGES', the page id, CREATE/UPDATE/DELETE — so both
- *    surfaces can be queried together. `tool` distinguishes the intents, which
- *    is also what stops the audit service's 5-second dedup from folding a
- *    status change and a menu toggle on the same page into a single row.
+ *    surfaces can be queried together. `tool` distinguishes the intents (a
+ *    status change and a menu toggle on the same page).
  *
  * 2. Each write is bound to `{ id, classroom_id }` and only counts when it
  *    matched one row. Authorization binds to the classroom in the URL but
@@ -18,6 +17,11 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { sameObject } from '../../../__tests__/support/sameObject.ts';
+
+/** The request the route under test was last called with. */
+let routeRequest: Request;
 
 const mocks = vi.hoisted(() => ({
   assertClassroomAccess: vi.fn(),
@@ -98,10 +102,10 @@ const actionArgs = (body: Record<string, string>) => {
   for (const [key, value] of Object.entries(body)) formData.append(key, value);
   return {
     params: { class: CLASS_SLUG },
-    request: new Request(`http://localhost/admin/${CLASS_SLUG}/pages`, {
+    request: (routeRequest = new Request(`http://localhost/admin/${CLASS_SLUG}/pages`, {
       method: 'POST',
       body: formData,
-    }),
+    })),
   } as unknown as Parameters<typeof route.action>[0];
 };
 
@@ -128,6 +132,7 @@ describe('pages action — audit rows', () => {
 
     expect(result).toEqual({ success: true, intent: 'delete' });
     expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith({
+      request: sameObject(routeRequest),
       classroomId: 'class-1',
       userId: 'owner-1',
       role: 'OWNER',
@@ -179,7 +184,7 @@ describe('pages action — audit rows', () => {
     );
   });
 
-  it('gives the two update intents distinct tool names so neither is deduped away', async () => {
+  it('gives the two update intents distinct tool names', async () => {
     await route.action(actionArgs({ pageId: OWN_PAGE, field: 'status', value: 'draft' }));
     await route.action(
       actionArgs({ pageId: OWN_PAGE, field: 'show_in_student_menu', value: 'true' })

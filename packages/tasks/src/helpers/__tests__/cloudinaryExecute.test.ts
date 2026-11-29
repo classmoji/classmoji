@@ -14,6 +14,7 @@ import {
   DeploymentNotReadyError,
   conflictBackoffMs,
   executeMigration,
+  type DeckRewriteAudit,
   type ExecuteDeps,
 } from '../cloudinaryExecute.ts';
 
@@ -118,6 +119,8 @@ interface World {
   /** Media id → rendition bytes, once the (fake) video job has run. */
   renditions: Map<string, number>;
   deploymentProblems: string[];
+  /** The system rows of the decks committed, in order. */
+  deckRows: DeckRewriteAudit[];
 }
 
 function world(): World {
@@ -131,6 +134,7 @@ function world(): World {
     canServe: new Set(['room-1', 'room-2']),
     renditions: new Map(),
     deploymentProblems: [],
+    deckRows: [],
   };
 }
 
@@ -221,7 +225,11 @@ function fakeDeps(w: World): ExecuteDeps {
         w.repo.set(`${classroomId}:${file.path}`, { text: file.text, sha: `new-${shaCounter++}` });
       }
       w.events.push(`commit ${classroomId} ${files.map(f => f.path).join(',')}`);
-      return 'committed';
+      return { commit: `commit-${classroomId}` };
+    },
+    recordDeckRewritten: async entry => {
+      w.events.push(`audit ${entry.slideId}`);
+      w.deckRows.push(entry);
     },
   };
 }
@@ -275,6 +283,61 @@ describe('executeMigration', () => {
       ['d1', 'rewritten', 4],
       ['d2', 'rewritten', 1],
     ]);
+  });
+
+  it('records one system row per committed deck, after its commit: ids and counts only', async () => {
+    const w = world();
+    await executeMigration(planFor(w.repo), fakeDeps(w));
+    expect(w.deckRows).toEqual([
+      {
+        slideId: 'd1',
+        classroomId: 'room-1',
+        commit: 'commit-room-1',
+        referencesRewritten: 4,
+        mediaReferenced: 2,
+        mediaCreated: 2,
+      },
+      {
+        slideId: 'd2',
+        classroomId: 'room-2',
+        commit: 'commit-room-2',
+        referencesRewritten: 1,
+        mediaReferenced: 1,
+        mediaCreated: 1,
+      },
+    ]);
+    expect(w.events.indexOf('audit d1')).toBeGreaterThan(
+      w.events.findIndex(e => e.startsWith('commit room-1'))
+    );
+
+    // A re-run commits nothing (no Cloudinary URL left) and records nothing.
+    w.deckRows.length = 0;
+    await executeMigration(planFor(w.repo), fakeDeps(w));
+    expect(w.deckRows).toEqual([]);
+  });
+
+  it('a copy an earlier run made counts as referenced, not created', async () => {
+    const w = world();
+    const plan = planFor(w.repo);
+    // The first run makes the copies but commits no deck.
+    await executeMigration(plan, { ...fakeDeps(w), commitDeckFiles: async () => 'conflict' });
+    expect(w.deckRows).toEqual([]);
+    await executeMigration(plan, fakeDeps(w));
+    expect(w.deckRows.map(row => [row.slideId, row.mediaReferenced, row.mediaCreated])).toEqual([
+      ['d1', 2, 0],
+      ['d2', 1, 0],
+    ]);
+  });
+
+  it('a failed row write leaves the deck rewritten', async () => {
+    const w = world();
+    const report = await executeMigration(planFor(w.repo), {
+      ...fakeDeps(w),
+      recordDeckRewritten: async () => {
+        throw new Error('audit down');
+      },
+    });
+    expect(report.decks.map(d => d.outcome)).toEqual(['rewritten', 'rewritten']);
   });
 
   it('HEADs every new copy through the delivery origin before any deck is committed', async () => {

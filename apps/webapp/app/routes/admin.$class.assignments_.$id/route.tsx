@@ -26,7 +26,10 @@ import SubmissionsTable, {
 } from './SubmissionsTable';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
+import { auditActor } from '~/utils/auditActor.server';
 import { withContributions } from '~/utils/repoContributions.server';
+import { recordView } from '~/utils/viewAudit.server';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * The assignment page: one REPO assignment, every student (or team) copy of
@@ -45,7 +48,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { classroom, userId, membership } = await requireClassroomTeachingTeam(
     request,
     classSlug!,
-    { resourceType: 'ASSIGNMENTS', action: 'view_assignment' }
+    { resourceType: 'ASSIGNMENT', action: 'view_assignment' }
   );
 
   const assignment = await ClassmojiService.assignment.findByIdInClassroom(id!, classroom.id);
@@ -89,6 +92,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // submission row (null until the assignment is released to that repo).
   // Team repos also carry who wrote what (the last contributions calculation).
   const { repos: withStats, contributors } = await withContributions({
+    request,
     classroom,
     userId,
     role: membership?.role,
@@ -100,6 +104,18 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     submission: rows.find(ra => ra.assignment_id === assignment.id) ?? null,
     autograding_result: autogradingByRepo.get(repo.id) ?? null,
   }));
+
+  // Every student's submission of this assignment (the MCP's list_submissions
+  // row filtered by assignment_id).
+  await recordView(
+    request,
+    { userId, classroom, membership },
+    {
+      resourceType: 'GIT_REPO_ASSIGNMENT',
+      tool: 'web:assignment.submissions',
+      data: { assignment_id: assignment.id, count: repos.length },
+    }
+  );
 
   // What the assignment modal needs to edit this assignment.
   const [allAssignments, modules, repositories, candidates, students, quizzesVisible] =
@@ -142,17 +158,29 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
 /**
  * Grader changes from the table. Assistants can open the page (they grade
- * here), but only owners and teachers decide who grades what.
+ * here), but only owners and teachers decide who grades what. Each change is
+ * recorded by the helper that makes it, for the gate's user and role.
  */
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
 
-  const { classroom, membership } = await requireClassroomTeachingTeam(request, classSlug, {
-    resourceType: 'ASSIGNMENTS',
+  const gate = await requireClassroomTeachingTeam(request, classSlug, {
+    resourceType: 'ASSIGNMENT',
     action: 'manage_graders',
   });
+  const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.assignments_.$id'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   if (membership!.role !== 'OWNER' && membership!.role !== 'TEACHER') {
+    await recordRefusal(
+      request,
+      { userId: gate.userId, classroom, role: membership?.role },
+      { tool: 'web:admin.assignments_.$id', reason: 'role' }
+    );
     throw new Response('Only owners and teachers can change graders', { status: 403 });
   }
 
@@ -172,7 +200,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
   return namedAction(request, {
     async addGrader() {
-      const result = await HelperService.addGraderInClassroom(scope);
+      const result = await HelperService.addGraderInClassroom({
+        ...scope,
+        actor: await auditActor(request, gate, 'web:graders.add'),
+      });
       if (result.status === 'submission_not_found') {
         return { action: ActionTypes.ADD_GRADER, error: SUBMISSION_NOT_FOUND };
       }
@@ -189,7 +220,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     },
 
     async removeGrader() {
-      const result = await HelperService.removeGraderInClassroom(scope);
+      const result = await HelperService.removeGraderInClassroom({
+        ...scope,
+        actor: await auditActor(request, gate, 'web:graders.remove'),
+      });
       if (result.status === 'submission_not_found') {
         return { action: ActionTypes.REMOVE_GRADER, error: SUBMISSION_NOT_FOUND };
       }
@@ -412,7 +446,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             <span>
               Weight <span className="text-ink-1 font-medium">{assignment.weight}%</span>
               {assignment.is_extra_credit && (
-                <Tag color="green" bordered={false} className="text-xs m-0 ml-1">
+                <Tag color="green" variant="filled" className="text-xs m-0 ml-1">
                   EC
                 </Tag>
               )}

@@ -62,7 +62,13 @@ vi.mock('@classmoji/services', () => ({
     },
     entitlement: { quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisibleOrThrow(...a) },
     emojiMapping: { findScaleByClassroomId: (...a: unknown[]) => mocks.emojiScale(...a) },
-    audit: { create: (...a: unknown[]) => mocks.auditCreate(...a) },
+    audit: {
+      create: (...a: unknown[]) => mocks.auditCreate(...a),
+      record: (row: unknown) =>
+        import('../../__tests__/support/auditRecord.ts').then(m =>
+          m.recordThrough(r => mocks.auditCreate(r))(row)
+        ),
+    },
     regradeRequest: {
       findOpenByQuizAttemptId: (...a: unknown[]) => mocks.findOpenByQuizAttemptId(...a),
     },
@@ -826,10 +832,6 @@ describe('get_quiz_attempt', () => {
     });
     expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject(expected(false));
     expect(mocks.auditCreate.mock.calls[1][0]).toMatchObject(expected(true));
-    // A plain read keeps the service's dedup window; a transcript read skips
-    // it, so a plain read just before cannot absorb it.
-    expect(mocks.auditCreate.mock.calls[0]).toHaveLength(1);
-    expect(mocks.auditCreate.mock.calls[1][1]).toEqual({ dedupe: false });
   });
 
   describe('transcript', () => {

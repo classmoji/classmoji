@@ -12,7 +12,8 @@ import { gitUsername } from '@classmoji/utils';
 import StudentsTable from './StudentsTable';
 import InviteLinkModal from './InviteLinkModal';
 import { ActionTypes } from '~/constants';
-import { waitForRunCompletion } from '~/utils/helpers';
+import { addClassroomAuditLog, waitForRunCompletion } from '~/utils/helpers';
+import { auditActor } from '~/utils/auditActor.server';
 import {
   requireClassroomAdmin,
   requireClassroomTeachingTeam,
@@ -22,6 +23,8 @@ import { SearchInput } from '~/components';
 import { pickOwnerOnlyContactFields } from '~/utils/studentFields.server';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
+import { recordView } from '~/utils/viewAudit.server';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * A roster row as it leaves the loader.
@@ -51,7 +54,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // Reading the roster is a teaching-team right: OWNER, TEACHER and ASSISTANT
   // all need to know who is in the class. The MUTATIONS in this route stay
   // OWNER-only and carry their own gate — see the action below.
-  const { classroom, membership } = await requireClassroomTeachingTeam(request, classSlug, {
+  const { classroom, membership, userId } = await requireClassroomTeachingTeam(request, classSlug, {
     resourceType: 'STUDENT_ROSTER',
     action: 'view_roster',
   });
@@ -137,6 +140,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // The invite link's code is as good as an invitation, so only the people
   // who may manage the roster receive it.
   const joinLink = canManage ? await ClassmojiService.joinLink.getJoinLink(classroom.id) : null;
+
+  // The roster is other people's data: one VIEW row per load (the MCP's
+  // get_roster row, STUDENT_ROSTER).
+  await recordView(
+    request,
+    { userId, classroom, membership },
+    { resourceType: 'STUDENT_ROSTER', tool: 'web:students.view', data: { count: students.length } }
+  );
 
   return {
     students: rosterStudents,
@@ -257,10 +268,16 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   // OWNER-only, deliberately narrower than the loader above: removing a student
   // and revoking an invite are owner operations. This gate is the action's own —
   // widening the roster read must never widen these.
-  const { userId, classroom, membership } = await requireClassroomAdmin(request, classSlug, {
+  const gate = await requireClassroomAdmin(request, classSlug, {
     resourceType: 'STUDENT_ROSTER',
     action: 'remove_student',
   });
+  const { userId, classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.students'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();
@@ -293,6 +310,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
             },
             classroom,
             role: 'STUDENT',
+            // The run records the removal (STUDENT_ROSTER, DELETE) for this
+            // owner once it has deleted the membership; a failed run records
+            // nothing.
+            auditActor: await auditActor(request, gate, 'web:students.remove'),
           }),
         });
 
@@ -317,29 +338,30 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       if (enabled === undefined && !reset) {
         return { error: 'Nothing to change.' };
       }
+      let joinLink: Awaited<ReturnType<typeof ClassmojiService.joinLink.updateJoinLink>>;
       try {
-        const joinLink = await ClassmojiService.joinLink.updateJoinLink(classroom.id, {
+        joinLink = await ClassmojiService.joinLink.updateJoinLink(classroom.id, {
           enabled,
           reset,
         });
-        // The code itself stays out of the row: it is a credential.
-        await ClassmojiService.audit.create(
-          {
-            user_id: userId,
-            classroom_id: classroom.id,
-            role: membership!.role,
-            action: 'UPDATE',
-            resource_type: 'CLASSROOM_JOIN_LINK',
-            resource_id: classroom.id,
-            data: { tool: 'web:roster.join_link', enabled: joinLink.enabled, reset },
-          },
-          { dedupe: false }
-        );
-        return { joinLink };
       } catch (error: unknown) {
         console.error('updateJoinLink failed:', error);
         return { error: 'Could not update the invite link. Please try again.' };
       }
+      // The link is changed either way: a failed audit write is reported
+      // (`audit_miss`), not as a failed change. The code itself stays out of
+      // the row: it is a credential.
+      await addClassroomAuditLog({
+        request,
+        classroomId: classroom.id,
+        userId,
+        role: membership!.role,
+        action: 'UPDATE',
+        resourceType: 'CLASSROOM_JOIN_LINK',
+        resourceId: classroom.id,
+        metadata: { tool: 'web:roster.join_link', enabled: joinLink.enabled, reset },
+      });
+      return { joinLink };
     },
 
     async revokeInvite() {
@@ -347,10 +369,14 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       try {
         // Only an invite of this classroom is deleted; any other id deletes
         // nothing and is answered as not found.
-        revoked = await ClassmojiService.classroomInvite.deleteInviteInClassroom(
+        // The service records the revoke for this owner once the invite is
+        // deleted; an id that deletes nothing records nothing.
+        const result = await ClassmojiService.classroomInvite.deleteInviteInClassroom(
           classroom.id,
-          data.inviteId
+          data.inviteId,
+          await auditActor(request, gate, 'web:roster.revoke_invite')
         );
+        revoked = result.deleted;
       } catch (error: unknown) {
         console.error('revokeInvite failed:', error);
         return {
@@ -360,25 +386,6 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       }
       if (!revoked) {
         return { action: 'REVOKE_INVITE', error: 'That invite was not found in this class.' };
-      }
-
-      // The invite is gone either way: a failed audit write is logged, not
-      // reported as a failed revoke.
-      try {
-        await ClassmojiService.audit.create(
-          {
-            user_id: userId,
-            classroom_id: classroom.id,
-            role: membership!.role,
-            action: 'DELETE',
-            resource_type: 'STUDENT_ROSTER',
-            resource_id: String(data.inviteId),
-            data: { tool: 'web:roster.revoke_invite' },
-          },
-          { dedupe: false }
-        );
-      } catch (error: unknown) {
-        console.error('revokeInvite: audit row not written:', error);
       }
 
       return {

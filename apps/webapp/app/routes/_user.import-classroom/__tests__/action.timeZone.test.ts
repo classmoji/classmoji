@@ -17,9 +17,17 @@ vi.mock('~/utils/helpers', () => ({
     (fn: (args: unknown) => unknown) =>
     ({ request }: { request: Request }) =>
       fn({ request, user: { id: 'owner-1' } }),
+  addClassroomAuditLog: async () => {},
 }));
 
 vi.mock('~/constants', () => ({ ActionTypes: { IMPORT_CLASSROOM: 'import' } }));
+
+// The organization check has its own tests (action.organizations.test.ts).
+vi.mock('../organizations.server', () => ({ verifyImportOrganizations: async () => new Map() }));
+
+vi.mock('@classmoji/auth/request-impersonator', () => ({
+  requestImpersonator: async () => 'admin-1',
+}));
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
@@ -31,7 +39,10 @@ vi.mock('@classmoji/services', () => ({
       updateSettings: (...a: unknown[]) => mocks.updateSettings(...a),
     },
     emojiMapping: { ensureDefaultScale: vi.fn().mockResolvedValue(undefined) },
-    audit: { create: vi.fn().mockResolvedValue(undefined) },
+    audit: {
+      create: vi.fn().mockResolvedValue(undefined),
+      record: vi.fn().mockResolvedValue({ written: true }),
+    },
   },
 }));
 
@@ -70,7 +81,17 @@ describe('import-classroom initial time zone', () => {
   it("keeps an existing classroom's zone and seeds the browser zone on a new one", async () => {
     await importWith('america/new_york');
     expect(mocks.updateSettings).toHaveBeenCalledTimes(1);
-    expect(mocks.updateSettings).toHaveBeenCalledWith('new', { timezone: 'America/New_York' });
+    // Recorded by the settings service for the importer, as the import's OWNER.
+    expect(mocks.updateSettings).toHaveBeenCalledWith(
+      'new',
+      { timezone: 'America/New_York' },
+      {
+        userId: 'owner-1',
+        role: 'OWNER',
+        tool: 'web:github_classroom.import.time_zone',
+        impersonatedBy: 'admin-1',
+      }
+    );
   });
 
   it('seeds nothing when the browser sent no zone, or an invalid one', async () => {

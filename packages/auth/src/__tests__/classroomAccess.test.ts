@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   findBySlug: vi.fn(),
   findByClassroomAndUser: vi.fn(),
   auditCreate: vi.fn(),
+  recordNonMemberRefusal: vi.fn(),
   getClassroomForUI: vi.fn(),
 }));
 
@@ -69,17 +70,26 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: {
       findByClassroomAndUser: (...a: unknown[]) => mocks.findByClassroomAndUser(...a),
     },
-    audit: { create: (...a: unknown[]) => mocks.auditCreate(...a) },
+    audit: {
+      create: (...a: unknown[]) => mocks.auditCreate(...a),
+      record: (row: unknown) =>
+        import('./support/auditRecord.ts').then(m =>
+          m.recordThrough(r => mocks.auditCreate(r))(row)
+        ),
+      recordNonMemberRefusal: (...a: unknown[]) => mocks.recordNonMemberRefusal(...a),
+    },
     githubUserToken: { getGitHubTokenForUser: vi.fn() },
   },
 }));
 
 const {
   assertClassroomAccess,
+  requireAuth,
   requireClassroomAdmin,
   requireClassroomTeachingTeam,
   resolveHighestMembership,
 } = await import('../server.ts');
+const { requestImpersonator } = await import('../requestImpersonator.ts');
 
 type Role = 'OWNER' | 'TEACHER' | 'ASSISTANT' | 'STUDENT';
 
@@ -130,6 +140,7 @@ beforeEach(() => {
   mocks.findBySlug.mockResolvedValue(CLASSROOM);
   mocks.getClassroomForUI.mockImplementation((c: unknown) => c);
   mocks.auditCreate.mockResolvedValue(undefined);
+  mocks.recordNonMemberRefusal.mockResolvedValue(undefined);
 });
 
 // ─── The single-role case is unchanged ───────────────────────────────────────
@@ -244,7 +255,7 @@ describe('assertClassroomAccess — denial wording and audit data for a real mem
     });
   });
 
-  it('still reports no membership, and NONE/false in the audit log, for a true non-member', async () => {
+  it('records a true non-member through recordNonMemberRefusal with only the person and classroom', async () => {
     signedInHolding([]);
 
     const error = await rejection(accessAs(['STUDENT']));
@@ -252,12 +263,235 @@ describe('assertClassroomAccess — denial wording and audit data for a real mem
     expect(error.status).toBe(403);
     await expect(error.text()).resolves.toBe('Not a member of this classroom');
 
-    const [entry] = mocks.auditCreate.mock.calls[0];
-    expect(entry.role).toBe('NONE');
-    expect(entry.data).toMatchObject({
-      has_membership: false,
-      denial_reasons: ['not_classroom_member'],
+    expect(mocks.recordNonMemberRefusal).toHaveBeenCalledTimes(1);
+    expect(mocks.recordNonMemberRefusal.mock.calls[0]).toEqual([
+      { userId: 'user-1', classroomId: CLASSROOM.id },
+    ]);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('passes nothing from the request for a non-member: no action, roles, owner id or metadata', async () => {
+    signedInHolding([]);
+
+    await assertClassroomAccess({
+      request: request(),
+      classroomSlug: CLASS_SLUG,
+      allowedRoles: ['STUDENT'],
+      resourceType: 'TOKEN_BALANCE',
+      attemptedAction: 'purchase_extension',
+      resourceOwnerId: 'an-id-from-the-request',
+      metadata: { hours_requested: 'anything' },
+    }).catch(() => {});
+
+    expect(mocks.recordNonMemberRefusal.mock.calls).toEqual([
+      [{ userId: 'user-1', classroomId: CLASSROOM.id }],
+    ]);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('records a refused member with the full row, request metadata and resource id included', async () => {
+    signedInHolding(['STUDENT']);
+
+    await assertClassroomAccess({
+      request: request(),
+      classroomSlug: CLASS_SLUG,
+      allowedRoles: ['OWNER'],
+      resourceType: 'TOKEN_BALANCE',
+      attemptedAction: 'purchase_extension',
+      resourceOwnerId: 'someone-else',
+      metadata: { hours_requested: 3 },
+    }).catch(() => {});
+
+    expect(mocks.recordNonMemberRefusal).not.toHaveBeenCalled();
+    expect(mocks.auditCreate.mock.calls).toEqual([
+      [
+        {
+          classroom_id: CLASSROOM.id,
+          user_id: 'user-1',
+          role: 'STUDENT',
+          resource_id: 'someone-else',
+          resource_type: 'TOKEN_BALANCE',
+          action: 'ACCESS_DENIED',
+          data: {
+            tool: 'gate',
+            attempted_action: 'purchase_extension',
+            required_roles: ['OWNER'],
+            has_membership: true,
+            denial_reasons: ['insufficient_role', 'not_resource_owner'],
+            is_resource_owner: false,
+            self_access_attempted: true,
+            hours_requested: 3,
+          },
+        },
+      ],
+    ]);
+  });
+
+  it('names the admin viewing as a refused member on their row', async () => {
+    signedInHolding(['STUDENT']);
+    mocks.getSession.mockResolvedValue({
+      user: { id: 'user-1', name: 'user-1' },
+      session: { impersonatedBy: 'admin-1' },
     });
+
+    await accessAs(['OWNER']).catch(() => {});
+
+    expect(mocks.auditCreate.mock.calls).toEqual([
+      [
+        {
+          classroom_id: CLASSROOM.id,
+          user_id: 'user-1',
+          role: 'STUDENT',
+          resource_id: CLASSROOM.id,
+          resource_type: 'STUDENT_ROSTER',
+          action: 'ACCESS_DENIED',
+          data: {
+            tool: 'gate',
+            attempted_action: 'view_roster',
+            required_roles: ['OWNER'],
+            has_membership: true,
+            denial_reasons: ['insufficient_role'],
+            is_resource_owner: false,
+            self_access_attempted: false,
+            impersonated_by: 'admin-1',
+          },
+        },
+      ],
+    ]);
+  });
+
+  it('keeps a caller-named tool on a refused member row', async () => {
+    signedInHolding(['STUDENT']);
+
+    await assertClassroomAccess({
+      request: request(),
+      classroomSlug: CLASS_SLUG,
+      allowedRoles: ['OWNER'],
+      resourceType: 'FORMS',
+      attemptedAction: 'mutate_form',
+      metadata: { tool: 'forms.list' },
+    }).catch(() => {});
+
+    expect(mocks.auditCreate.mock.calls[0][0].data.tool).toBe('forms.list');
+    expect(mocks.auditCreate.mock.calls[0][0].data).not.toHaveProperty('impersonated_by');
+  });
+
+  it('hands a refused non-member under View as to recordNonMemberRefusal with the admin', async () => {
+    signedInHolding([]);
+    mocks.getSession.mockResolvedValue({
+      user: { id: 'user-1', name: 'user-1' },
+      session: { impersonatedBy: 'admin-1' },
+    });
+
+    await accessAs(['STUDENT']).catch(() => {});
+
+    expect(mocks.recordNonMemberRefusal.mock.calls).toEqual([
+      [{ userId: 'user-1', classroomId: CLASSROOM.id, impersonatedBy: 'admin-1' }],
+    ]);
+  });
+
+  it('returns the admin viewing as the caller, and null for their own session', async () => {
+    signedInHolding(['OWNER']);
+    await expect(accessAs(['OWNER'])).resolves.toMatchObject({ impersonatedBy: null });
+
+    mocks.getSession.mockResolvedValue({
+      user: { id: 'user-1', name: 'user-1' },
+      session: { impersonatedBy: 'admin-1' },
+    });
+    await expect(accessAs(['OWNER'])).resolves.toMatchObject({ impersonatedBy: 'admin-1' });
+  });
+
+  it('still answers 403 when writing the refusal fails', async () => {
+    signedInHolding([]);
+    mocks.recordNonMemberRefusal.mockRejectedValue(new Error('database down'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const error = await rejection(accessAs(['STUDENT']));
+
+    expect(mocks.recordNonMemberRefusal).toHaveBeenCalledTimes(1);
+    expect(error.status).toBe(403);
+    await expect(error.text()).resolves.toBe('Not a member of this classroom');
+    logged.mockRestore();
+  });
+
+  it('still answers 403 to a member when writing the refusal fails', async () => {
+    signedInHolding(['STUDENT']);
+    mocks.auditCreate.mockRejectedValue(new Error('database down'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const error = await rejection(accessAs(['OWNER']));
+
+    // Tried once more, then reported as one audit_miss line.
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(2);
+    expect(logged.mock.calls.filter(c => c[0] === 'audit_miss')).toHaveLength(1);
+    expect(error.status).toBe(403);
+    await expect(error.text()).resolves.toBe('Required role: OWNER');
+    logged.mockRestore();
+  });
+
+  it('writes nothing for a request with no session', async () => {
+    mocks.getSession.mockResolvedValue(null);
+
+    const error = await rejection(accessAs(['STUDENT']));
+
+    expect(error.status).toBe(401);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(mocks.recordNonMemberRefusal).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing for a classroom that does not exist', async () => {
+    signedInHolding([]);
+    mocks.findBySlug.mockResolvedValue(null);
+
+    const error = await rejection(accessAs(['STUDENT']));
+
+    expect(error.status).toBe(404);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(mocks.recordNonMemberRefusal).not.toHaveBeenCalled();
+  });
+
+  it("records user A's refusal in classroom X for X only, whatever A holds in classroom Y", async () => {
+    const CLASS_X = { id: 'class-x', slug: 'class-x', status: 'ACTIVE', settings: {} };
+    const CLASS_Y = { id: 'class-y', slug: 'class-y', status: 'ACTIVE', settings: {} };
+    mocks.getSession.mockResolvedValue({ user: { id: 'user-a', name: 'user-a' } });
+    mocks.findBySlug.mockImplementation((slug: unknown) =>
+      Promise.resolve(slug === CLASS_X.slug ? CLASS_X : slug === CLASS_Y.slug ? CLASS_Y : null)
+    );
+    // User A is an OWNER of Y and nothing in X.
+    mocks.findByClassroomAndUser.mockImplementation(
+      (classroomId: unknown, userId: unknown, requested: unknown) => {
+        const held = classroomId === CLASS_Y.id && userId === 'user-a' ? 'OWNER' : null;
+        const wanted = Array.isArray(requested) ? (requested as Role[]) : null;
+        const match = held && (!wanted || wanted.includes(held)) ? held : null;
+        return Promise.resolve(match ? { id: `m-${match}`, role: match } : null);
+      }
+    );
+
+    const error = await rejection(
+      assertClassroomAccess({
+        request: request(),
+        classroomSlug: CLASS_X.slug,
+        allowedRoles: ['OWNER'],
+        resourceType: 'STUDENT_ROSTER',
+        attemptedAction: 'view_roster',
+      })
+    );
+
+    expect(error.status).toBe(403);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(mocks.recordNonMemberRefusal.mock.calls).toEqual([
+      [{ userId: 'user-a', classroomId: CLASS_X.id }],
+    ]);
+  });
+
+  it("records user B's refusal as B's, not as anyone else's", async () => {
+    signedInHolding([], 'user-b');
+
+    await accessAs(['STUDENT']).catch(() => {});
+
+    expect(mocks.recordNonMemberRefusal.mock.calls).toEqual([
+      [{ userId: 'user-b', classroomId: CLASSROOM.id }],
+    ]);
   });
 });
 
@@ -334,5 +568,66 @@ describe('resolveHighestMembership', () => {
     signedInHolding([]);
 
     await expect(resolveHighestMembership('class-1', 'user-1', null)).resolves.toBeNull();
+  });
+});
+
+// ─── Who is viewing as the user, remembered per request ─────────────────────
+
+describe('requestImpersonator — the answer a gate left for its request', () => {
+  const viewedAs = (by: string) =>
+    mocks.getSession.mockResolvedValue({
+      user: { id: 'user-1', name: 'user-1' },
+      session: { impersonatedBy: by },
+    });
+
+  it("answers from the gate's session read, without reading the session again", async () => {
+    signedInHolding(['OWNER']);
+    viewedAs('admin-1');
+    const req = request();
+
+    await assertClassroomAccess({
+      request: req,
+      classroomSlug: CLASS_SLUG,
+      allowedRoles: ['OWNER'],
+      resourceType: 'STUDENT_ROSTER',
+      attemptedAction: 'view_roster',
+    });
+    expect(mocks.getSession).toHaveBeenCalledTimes(1);
+
+    await expect(requestImpersonator(req)).resolves.toBe('admin-1');
+    await expect(requestImpersonator(req)).resolves.toBe('admin-1');
+    expect(mocks.getSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("remembers the user's own session as nobody, after requireAuth too", async () => {
+    signedInHolding(['OWNER']);
+    const req = request();
+
+    await requireAuth(req);
+    await expect(requestImpersonator(req)).resolves.toBeNull();
+    expect(mocks.getSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('keys by the Request object: a clone, or a request no gate read, is read on its own', async () => {
+    signedInHolding(['OWNER']);
+    viewedAs('admin-1');
+    const req = request();
+    await requireAuth(req);
+
+    await expect(requestImpersonator(req.clone())).resolves.toBe('admin-1');
+    await expect(requestImpersonator(request())).resolves.toBe('admin-1');
+    expect(mocks.getSession).toHaveBeenCalledTimes(3);
+  });
+
+  it('answers null and logs when that read fails', async () => {
+    mocks.getSession.mockRejectedValue(new Error('session store away'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(requestImpersonator(request())).resolves.toBeNull();
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to read the session'),
+      expect.any(Error)
+    );
+    error.mockRestore();
   });
 });
