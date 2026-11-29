@@ -49,6 +49,8 @@ export const loader = async ({ request }: { request: Request }) => {
       page: page as unknown as Parameters<typeof assertPageAccess>[0]['page'],
       accessType: 'view',
       acceptedOnly: true,
+      // Answered as a missing file (404), not a refusal.
+      recordRefusal: false,
     });
   } catch (thrown) {
     if (thrown instanceof Response) return notFound();

@@ -3,6 +3,7 @@ import type { Prisma } from '@classmoji/database/client';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { ClassmojiService, getGitProvider, ensureClassroomTeam } from '@classmoji/services';
 import { gitAccountId, gitUsername } from '@classmoji/utils';
+import { reportError } from '@classmoji/utils/error-report';
 import { describeInviteFailure } from '~/routes/_user.select-organization/inviteError.server';
 
 /**
@@ -35,6 +36,19 @@ export type GitJoinResult =
 
 type GitOrganizationRow = Prisma.GitOrganizationGetPayload<Record<string, never>>;
 
+/**
+ * Github answers a join with these when the student, not Classmoji, has to
+ * act: no such account (404), already a member or invited (422), rate limited
+ * (429, or a 403 that says so). The student's message says what to do; they
+ * are not reported as failures. Anything else (no status, 401, other 403s,
+ * 5xx) is our side: a broken installation, Github down.
+ */
+const studentSideInviteFailure = (status: number | null, githubMessage: string | null) =>
+  status === 404 ||
+  status === 422 ||
+  status === 429 ||
+  /rate limit|invitations? limit/i.test(githubMessage ?? '');
+
 export const githubInvitationUrl = (orgLogin: string) =>
   `https://github.com/orgs/${encodeURIComponent(orgLogin)}/invitation`;
 
@@ -43,12 +57,20 @@ export const joinGitOrganization = async ({
   membership,
   classroom,
   tool,
+  impersonatedBy = null,
 }: {
   userId: string;
   membership: { id: string; role: string };
   classroom: { id: string; slug: string; name: string; git_organization: GitOrganizationRow };
   /** `data.tool` on the audit row: which surface the join came from. */
   tool: string;
+  /**
+   * The platform admin viewing as the user ("View as"), for the audit rows
+   * (the join's, and a plan-owner claim's when an owner is accepted).
+   * The join link and the class picker's automatic invites never run under
+   * View as; the picker's Accept can.
+   */
+  impersonatedBy?: string | null;
 }): Promise<GitJoinResult> => {
   const org = classroom.git_organization;
   const courseProvider = org.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB';
@@ -62,31 +84,28 @@ export const joinGitOrganization = async ({
   const studentLogin = gitUsername(identity, courseProvider);
 
   // One audit row per join attempt, success or failure, so staff can see why
-  // a student is stuck pending. A failed write must not fail the join.
+  // a student is stuck pending. A failed write must not fail the join: it is
+  // reported (`audit_miss`) and the join goes on.
   const auditJoin = async (outcome: string, detail: Record<string, unknown> = {}) => {
-    try {
-      await ClassmojiService.audit.create(
-        {
-          user_id: userId,
-          classroom_id: classroom.id,
-          role: membership.role,
-          action: 'UPDATE',
-          resource_type: 'CLASSROOM_MEMBERSHIP',
-          resource_id: membership.id,
-          data: {
-            tool,
-            outcome,
-            provider: courseProvider,
-            organization: org.login,
-            login: studentLogin ?? null,
-            ...detail,
-          } as Prisma.InputJsonValue,
-        },
-        { dedupe: false }
-      );
-    } catch (error: unknown) {
-      console.error('Failed to audit classroom join:', error);
-    }
+    await ClassmojiService.audit.record({
+      user_id: userId,
+      classroom_id: classroom.id,
+      role: membership.role,
+      action: 'UPDATE',
+      resource_type: 'CLASSROOM_MEMBERSHIP',
+      // The person, by user id; the membership the step is for beside it.
+      resource_id: userId,
+      data: {
+        tool,
+        membership_id: membership.id,
+        outcome,
+        provider: courseProvider,
+        organization: org.login,
+        login: studentLogin ?? null,
+        ...detail,
+        ...(impersonatedBy ? { impersonated_by: impersonatedBy } : {}),
+      } as Prisma.InputJsonValue,
+    });
   };
 
   // GitLab course: the student needs GitLab connected (their project is
@@ -117,6 +136,10 @@ export const joinGitOrganization = async ({
         organization: org.login,
         login: studentLogin,
         message,
+      });
+      reportError(error, {
+        surface: 'join.gitlab.activate',
+        tags: { classroom_id: classroom.id, tool },
       });
       await auditJoin('failed', { message: message.slice(0, 200) });
       return {
@@ -186,9 +209,13 @@ export const joinGitOrganization = async ({
       // shows their role, not "Pending invite" until the task gets to it (the
       // task sets the same flag; its job is the repos). After the trigger, so a
       // failed trigger leaves them pending and able to try again.
-      await ClassmojiService.classroomMembership.updateById(membership.id, {
-        has_accepted_invite: true,
-      });
+      await ClassmojiService.classroomMembership.updateById(
+        membership.id,
+        { has_accepted_invite: true },
+        // The user accepts their own invite: a classroom an owner claims on
+        // the way is audited as them, naming any admin viewing as them.
+        { actorUserId: userId, impersonatedBy }
+      );
       await auditJoin('added_to_team');
       return {
         ok: true,
@@ -218,6 +245,12 @@ export const joinGitOrganization = async ({
       status: failure.status,
       githubMessage: failure.githubMessage,
     });
+    if (!studentSideInviteFailure(failure.status, failure.githubMessage)) {
+      reportError(error, {
+        surface: 'join.github.invite',
+        tags: { classroom_id: classroom.id, tool, status: failure.status ?? undefined },
+      });
+    }
     await auditJoin('failed', { status: failure.status, githubMessage: failure.githubMessage });
     return { ok: false, reason: 'failed', message: failure.message };
   }

@@ -27,12 +27,14 @@ import {
   addClassroomAuditLog,
   assertClassroomAccess,
   assertClassroomMutationAllowed,
+  type AuditMetadata,
 } from '~/utils/helpers';
 import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import type { Route } from './+types/route';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import type React from 'react';
 import type { IconProps } from '@tabler/icons-react';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 const { Text } = Typography;
 
@@ -227,6 +229,23 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   };
 }
 
+/** The action names this route answers (the handlers below are typed against it). */
+const QUIZ_ACTIONS = [
+  'createQuiz',
+  'updateQuiz',
+  'deleteQuiz',
+  'publishQuiz',
+  'updateWeight',
+  'clearMyAttempts',
+] as const;
+type QuizAction = (typeof QUIZ_ACTIONS)[number];
+
+/** The body's `_action` when it is one of this route's, else 'unknown'. */
+const knownQuizAction = (value: unknown): QuizAction | 'unknown' =>
+  typeof value === 'string' && (QUIZ_ACTIONS as readonly string[]).includes(value)
+    ? (value as QuizAction)
+    : 'unknown';
+
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const classSlug = params.class!;
 
@@ -237,11 +256,16 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     classroomSlug: classSlug,
     allowedRoles: ['OWNER', 'TEACHER', 'ASSISTANT'],
     resourceType: 'ADMIN_QUIZ_ACTION',
-    attemptedAction: data._action || 'unknown',
+    attemptedAction: knownQuizAction(data._action),
     metadata: {
-      quiz_id: data.id || null,
+      quiz_id: typeof data.id === 'string' ? data.id : null,
     },
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.quizzes'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   // Checked here as well as in the loader: a tab opened before quizzes were
   // hidden can still post, and a publish emails the class.
@@ -258,10 +282,10 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   // Each branch audits once its write has landed, under the MCP quiz tools'
   // resource_type ('QUIZ') and keyed on the quiz id. The AuditLogAction enum
   // has no PUBLISH, so publish and weight changes are UPDATE with the intent
-  // carried in `tool` — which is also what stops the audit service's 5-second
-  // dedup from folding a publish and a weight change into one row.
-  const audit = (action: string, resourceId: string, metadata: Record<string, unknown>) =>
+  // carried in `tool`.
+  const audit = (action: string, resourceId: string, metadata: AuditMetadata) =>
     addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId,
       role: membership!.role,
@@ -525,11 +549,14 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       const result = await ClassmojiService.quizAttempt.clearForUser(userId, classroom.id);
       // Classroom-wide clear of the caller's OWN preview attempts, so it is not
       // keyed on any one quiz — the classroom is the affected resource.
-      await audit('DELETE', classroom.id, {
-        tool: 'web:quizzes.clear_my_attempts',
-        scope: 'classroom',
-        deleted_count: result.deletedCount,
-      });
+      // Nothing deleted, nothing to record.
+      if (result.deletedCount > 0) {
+        await audit('DELETE', classroom.id, {
+          tool: 'web:quizzes.clear_my_attempts',
+          scope: 'classroom',
+          deleted_count: result.deletedCount,
+        });
+      }
       return new Response(
         JSON.stringify({
           success: `Cleared ${result.deletedCount} quiz attempt(s)`,
@@ -541,7 +568,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         }
       );
     },
-  });
+  } satisfies Record<QuizAction, () => Promise<unknown>>);
 };
 
 const STATUS_TAGS: Record<QuizListStatus, { color: string; text: string }> = {
@@ -739,7 +766,7 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       // of its module keeps the attempts already made.
       render: (_: unknown, record: AdminQuiz) =>
         record.attemptsCount > 0 ? (
-          <Space direction="vertical" size={0}>
+          <Space orientation="vertical" size={0}>
             <Text>{record.attemptsCount} attempts</Text>
             {record.avgEmoji && (
               <Text type="secondary" style={{ fontSize: 12 }}>

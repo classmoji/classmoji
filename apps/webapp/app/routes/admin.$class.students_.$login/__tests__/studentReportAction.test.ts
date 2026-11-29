@@ -40,6 +40,7 @@ vi.mock('@classmoji/services', () => ({
 }));
 
 const { action } = await import('../route');
+const { expectAwaitsWrite } = await import('../../../__tests__/support/awaitedWrite.ts');
 
 const call = (body: Record<string, unknown>) =>
   action({
@@ -90,6 +91,29 @@ describe('student report action', () => {
     expect(JSON.stringify(entry.metadata)).not.toContain('private');
   });
 
+  it('names the student by user id on both rows, the membership beside it', async () => {
+    await call({ intent: 'update-comment', comment: 'Extension agreed' });
+    await call({ intent: 'update-letter-grade', letter_grade: 'B+' });
+    expect(mocks.addClassroomAuditLog.mock.calls.map(([row]) => row)).toEqual([
+      expect.objectContaining({
+        action: 'UPDATE',
+        resourceType: 'GRADES',
+        resourceId: 'u-1',
+        metadata: { tool: 'web:student.update_comment', cleared: false, membership_id: 'm-1' },
+      }),
+      expect.objectContaining({
+        action: 'UPDATE',
+        resourceType: 'GRADES',
+        resourceId: 'u-1',
+        metadata: {
+          tool: 'web:student.update_letter_grade',
+          letter_grade: 'B+',
+          membership_id: 'm-1',
+        },
+      }),
+    ]);
+  });
+
   it('sets and clears the letter override', async () => {
     await call({ intent: 'update-letter-grade', letter_grade: 'A' });
     expect(mocks.updateInClassroom).toHaveBeenCalledWith('m-1', 'c-1', { letter_grade: 'A' });
@@ -105,6 +129,24 @@ describe('student report action', () => {
     });
     await call({ intent: 'update-school-id', school_id: ' 12345 ' });
     expect(mocks.userUpdate).toHaveBeenCalledWith('u-1', { school_id: '12345' });
+  });
+
+  it('waits for the school id audit row before answering', async () => {
+    mocks.requireClassroomStaff.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: { id: 'c-1', status: 'ACTIVE' },
+      membership: { role: 'OWNER' },
+    });
+    const result = await expectAwaitsWrite(mocks.addAuditLog, () =>
+      call({ intent: 'update-school-id', school_id: '12345' })
+    );
+    expect(result).toEqual({ ok: true, intent: 'update-school-id' });
+    expect(mocks.addAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'UPDATE',
+        metadata: { tool: 'web:student.update_school_id', field: 'school_id' },
+      })
+    );
   });
 
   it('refuses a school id change from a teacher', async () => {

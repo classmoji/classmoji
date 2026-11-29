@@ -36,13 +36,15 @@ vi.mock('@classmoji/services', () => ({
     },
     gitRepo: { findByStudent: vi.fn() },
     aiConversation: { addMessage: vi.fn() },
-    audit: { create: vi.fn() },
+    audit: { create: vi.fn(), record: vi.fn(async () => ({ written: true })) },
   },
   QuizAttemptNotFoundError: class QuizAttemptNotFoundError extends Error {},
 }));
 
 vi.mock('~/utils/helpers', () => ({
   assertClassroomAccess: (...a: unknown[]) => assertAccessMock(...a),
+  // A new attempt's row has its own tests (attemptAudit.test.ts).
+  addClassroomAuditLog: async () => {},
 }));
 
 vi.mock('~/utils/classroomProFlag.server', () => ({
@@ -129,7 +131,12 @@ describe.each(START_PATHS)('api.quiz %s — a quiz that is not open now', (_path
 
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual(refusal);
-      expect(createNewMock).toHaveBeenCalledWith(QUIZ_ID, 'student-1', { role: 'STUDENT' });
+      expect(createNewMock).toHaveBeenCalledWith(
+        QUIZ_ID,
+        'student-1',
+        { role: 'STUDENT' },
+        { impersonatedBy: null }
+      );
       // No attempt exists to configure, read or start.
       expect(updateAgentConfigMock).not.toHaveBeenCalled();
       expect(findWithMessagesMock).not.toHaveBeenCalled();

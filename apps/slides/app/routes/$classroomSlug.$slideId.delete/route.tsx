@@ -6,10 +6,13 @@
  * Requires edit permission (same as editing slides).
  */
 
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useState } from 'react';
 import { useLoaderData, useNavigation, Form, data, redirect, useActionData } from 'react-router';
 import { assertSlideAccess } from '@classmoji/auth/server';
+import { auditActor } from '@classmoji/auth/audit-actor';
 import { UploadTooLargeError, readLimitedFormData } from '@classmoji/utils/upload-limit';
+import { reportError } from '@classmoji/utils/error-report';
 import { closeLiveDeck, liveEditingEnv } from '~/utils/collab/collab.server';
 import { isMediaBackedFileSlide, slideService } from '@classmoji/services/slides';
 import { useUser } from '~/root';
@@ -114,7 +117,7 @@ export const action = async ({
   if (!classroomSlug || !slideId) return { error: 'Missing parameters' };
 
   // Authorization: require edit permission to delete slides
-  const { slide, membership } = await assertSlideAccess({
+  const { slide, membership, userId } = await assertSlideAccess({
     request,
     slideId,
     accessType: 'edit',
@@ -126,6 +129,18 @@ export const action = async ({
   }
 
   // Deleting writes: in a LOCKED or UNPUBLISHED classroom only the owner may.
+  await recordMutationRefusal(
+    request,
+    {
+      userId,
+      classroom: {
+        id: slide.classroom_id,
+        status: (slide as { classroom?: { status?: string } }).classroom?.status,
+      },
+      role: membership?.role,
+    },
+    'slides:delete'
+  );
   const locked = classroomWriteRefusal(
     (slide as { classroom?: { status?: string } }).classroom?.status,
     membership?.role
@@ -154,12 +169,21 @@ export const action = async ({
       await closeLiveDeck(liveEnv, slideId);
     } catch (error: unknown) {
       console.warn('[slides] Could not close the live deck before deleting it:', error);
+      reportError(error, { surface: 'slides.delete.close_live', level: 'warning' });
     }
   }
 
-  // Delete the slide.
+  // Delete the slide. The service records the deleted deck for the caller.
   try {
-    await slideService.deleteSlide({ slideId, deleteTheme });
+    await slideService.deleteSlide({
+      slideId,
+      deleteTheme,
+      actor: await auditActor(
+        request,
+        { userId: userId as string, membership },
+        'slides:slide.delete'
+      ),
+    });
 
     // Redirect back to webapp slides list, in the acting role's own tree: the
     // webapp's /admin routes are OWNER-only, so a teacher or assistant landing
@@ -168,6 +192,7 @@ export const action = async ({
     return redirect(webappClassUrl(webappUrl, membership?.role, classroomSlug, 'slides'));
   } catch (error: unknown) {
     console.error('Failed to delete slide:', error);
+    reportError(error, { surface: 'slides.delete' });
     const message = error instanceof Error ? error.message : 'Failed to delete slide';
     return { error: message };
   }

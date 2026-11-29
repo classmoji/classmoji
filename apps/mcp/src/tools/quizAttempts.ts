@@ -53,7 +53,13 @@ import type { ToolDefinition } from '../mcp/registry.ts';
 import { orgProvider, sanitizedSettings } from '../resources/shape.ts';
 import getPrisma from '@classmoji/database';
 import { emojiFor, loadQuizEmojiScale } from './quizGradeEmoji.ts';
-import { loadQuizInClassroom, ok, QUIZ_STAFF, requireClassroomCtx, writeAudit } from './shared.ts';
+import {
+  loadQuizInClassroom,
+  ok,
+  QUIZ_STAFF,
+  requireClassroomCtx,
+  writeAuditOrFail,
+} from './shared.ts';
 
 interface ListQuizAttemptsArgs {
   classroom: string;
@@ -127,7 +133,13 @@ export const listQuizAttemptsTool: ToolDefinition<ListQuizAttemptsArgs> = {
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
     if (!(await ClassmojiService.entitlement.quizzesVisibleOrThrow(classroomId))) {
-      throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+      throw new ToolError(
+        'forbidden',
+        'Quizzes are not available in this classroom',
+        undefined,
+        undefined,
+        { refusal: 'feature_off' }
+      );
     }
 
     const quiz = await loadQuizInClassroom(args.quiz_id, ctx);
@@ -292,7 +304,7 @@ export const listQuizAttemptsTool: ToolDefinition<ListQuizAttemptsArgs> = {
     const withStatus = (status: ReturnType<typeof statusOf>) =>
       students.filter(row => statusOf(row) === status).length;
 
-    await writeAudit(ctx, {
+    await writeAuditOrFail(ctx, {
       resource_type: 'QUIZ_DETAILS',
       resource_id: quiz.id,
       action: 'VIEW',

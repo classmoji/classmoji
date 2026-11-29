@@ -6,6 +6,7 @@ import {
 } from '@classmoji/services/import-progress';
 import Tasks from '@classmoji/tasks';
 import { assertClassroomAccess } from '~/utils/routeAuth.server';
+import { addClassroomAuditLog } from '~/utils/helpers';
 import type { Route } from './+types/route';
 
 /** Lifecycle of an `ImportJob` row (mirrors the `ImportJobStatus` enum). */
@@ -134,7 +135,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   }
 
   // Authorize on the row's `classroom_id` — see the loader.
-  await assertClassroomAccess({
+  const gate = await assertClassroomAccess({
     request,
     classroomId: job.classroom_id,
     allowedRoles: ['OWNER'],
@@ -153,12 +154,13 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   const progress = job.progress as unknown as ImportProgress;
   // A stalled run died mid-phase without marking it failed: its `running`
   // phases are the ones to redo.
+  const redo = IMPORT_PHASE_ORDER.filter(key => {
+    const status = progress.phases?.[key]?.status;
+    return status === 'failed' || (stalled && status === 'running');
+  });
   const reset = applyPhaseUpdates(
     progress,
-    IMPORT_PHASE_ORDER.filter(key => {
-      const status = progress.phases?.[key]?.status;
-      return status === 'failed' || (stalled && status === 'running');
-    }).map(phase => ({
+    redo.map(phase => ({
       phase,
       status: 'pending' as const,
       note: null,
@@ -205,6 +207,23 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     });
     return Response.json(toView(failed), { status: 502 });
   }
+
+  // The retry is under way: one row, on the job (a retry whose run could not
+  // start went back to FAILED above and records nothing).
+  await addClassroomAuditLog({
+    request,
+    classroomId: gate.classroom.id,
+    userId: gate.userId,
+    role: gate.membership!.role,
+    action: 'UPDATE',
+    resourceType: 'IMPORT_JOB',
+    resourceId: job.id,
+    metadata: {
+      tool: 'web:import_job.retry',
+      phases_reset: redo.length,
+      stalled,
+    },
+  });
 
   return Response.json(toView(updated));
 };

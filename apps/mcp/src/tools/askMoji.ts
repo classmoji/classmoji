@@ -55,7 +55,11 @@ async function assertAvailable(classroomId: string): Promise<void> {
     throw new ToolError(
       'forbidden',
       ASK_MOJI_AVAILABILITY_COPY[availability.reason] ?? 'Ask Moji is not available here.',
-      availability.reason
+      availability.reason,
+      undefined,
+      // The plan is its own reason; every other one (no Trigger, no key, the
+      // switch off) is the feature being unavailable here.
+      { refusal: availability.reason === 'PRO_REQUIRED' ? 'plan' : 'feature_off' }
     );
   }
 }

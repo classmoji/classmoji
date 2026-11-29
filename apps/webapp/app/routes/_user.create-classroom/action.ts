@@ -1,5 +1,6 @@
 import { getAuthSession } from '@classmoji/auth/server';
-import { checkAuth } from '~/utils/helpers';
+import { addClassroomAuditLog, checkAuth } from '~/utils/helpers';
+import { sessionImpersonator } from '@classmoji/auth/request-impersonator';
 import {
   ClassmojiService,
   ClassroomSlugUnavailableError,
@@ -11,6 +12,7 @@ import {
 import { ActionTypes } from '~/constants';
 import getPrisma from '@classmoji/database';
 import { canonicalTimeZone, defaultContentRepoName, sanitizeRepoName } from '@classmoji/utils';
+import { readOrganizationAdmin } from '~/utils/githubOrgAdmin.server';
 import { slugify } from './utils';
 import { pickContentNamespace } from './contentNamespace.server';
 import { createGitLabClassroom } from './createGitLabClassroom.server';
@@ -27,7 +29,10 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
 
   // A GitLab classroom: its own lean path (connection + group + subgroup).
   if (body?.intent === 'create-gitlab' && authData) {
-    return createGitLabClassroom(authData.userId, body);
+    return createGitLabClassroom(authData.userId, body, {
+      impersonatedBy: sessionImpersonator(authData),
+      request,
+    });
   }
 
   if (!authData?.token) {
@@ -71,21 +76,9 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
     return { error: 'GitHub organization not found' };
   }
 
-  // Verify user is admin in the selected organization using GraphQL
+  // Verify user is admin in the selected organization (githubOrgAdmin.server.ts)
   try {
-    const { organization } = await octokit.graphql<any>(
-      `
-      query($login: String!) {
-        organization(login: $login) {
-          login
-          viewerCanAdminister
-        }
-      }
-    `,
-      {
-        login: gitOrg.login,
-      }
-    );
+    const organization = await readOrganizationAdmin(octokit, gitOrg.login);
 
     if (!organization?.viewerCanAdminister) {
       return {
@@ -298,6 +291,27 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
     throw error;
   }
 
+  // The classroom exists, with its creator as OWNER: its first row. The
+  // import below, the teams and an archive swap record their own.
+  await addClassroomAuditLog({
+    request,
+    classroomId: classroom.id,
+    userId: user.id,
+    role: 'OWNER',
+    action: 'CREATE',
+    resourceType: 'CLASSROOM',
+    resourceId: classroom.id,
+    metadata: {
+      tool: 'web:classroom.create',
+      provider: 'GITHUB',
+      git_organization_id: gitOrg.id,
+      status: gate.status,
+      ...(prepared.state.importRequested && prepared.state.sourceClassroomId
+        ? { import_source_classroom_id: prepared.state.sourceClassroomId }
+        : {}),
+    },
+  });
+
   // Import from a source classroom if configured (see importFlow.server.ts).
   // The classroom teams are made before the background work is handed off.
   const { successMessage, importJobId, importWarnings, unreachableSourceOrg } =
@@ -335,6 +349,7 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
         newClassroomId: classroom.id,
         archiveClassroomId: gate.archiveClassroomId,
         userId: user.id,
+        impersonatedBy: sessionImpersonator(authData),
       })
     : null;
 

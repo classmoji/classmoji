@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { createHash } from 'node:crypto';
 import { data, redirect } from 'react-router';
 import { isTeamSetError } from '@classmoji/services';
@@ -67,6 +68,7 @@ import {
 } from '~/components/forms/teams/types.ts';
 import { webappUrl } from '~/site/env.server.ts';
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
+import { createAudit, recordAudit } from '~/utils/audit.server.ts';
 import {
   assertFormAdmin,
   formMutationBlocked,
@@ -75,6 +77,7 @@ import {
 
 import { formsListUrl } from '../adminLinks.server.ts';
 import { NO_STORE } from '../responsesData.server.ts';
+import type { AuditResourceType } from '@classmoji/services/audit-resource-types';
 
 /**
  * The Teams pages' server half: the gates, the loaders, the set layout's one
@@ -138,7 +141,7 @@ import { NO_STORE } from '../responsesData.server.ts';
  */
 
 /** Audit resource type, shared with the MCP team-set tools. */
-export const TEAM_SETS_RESOURCE = 'TEAM_SETS';
+export const TEAM_SETS_RESOURCE = 'TEAM_SETS' as const satisfies AuditResourceType;
 
 export { NO_STORE };
 
@@ -453,20 +456,17 @@ export async function requireTeamSet(
 
 // ─── Audit ──────────────────────────────────────────────────────────────────
 
-/**
- * One audit row on this surface. `data.tool` names the act (the audit
- * service's five-second dedup keys on it, and on `value` when there is one).
- */
-export async function auditTeamSets(
+/** One audit row on this surface, as `ClassmojiService.audit` takes it. */
+function teamSetsRow(
   context: TeamsFormContext,
   entry: {
-    action: 'VIEW' | 'CREATE' | 'UPDATE' | 'ACCESS_DENIED';
+    action: 'VIEW' | 'CREATE' | 'UPDATE';
     tool: string;
     resourceId: string;
     data?: Record<string, unknown>;
   }
 ) {
-  return ClassmojiService.audit.create({
+  return {
     user_id: context.userId,
     classroom_id: context.classroom.id,
     role: context.membership.role,
@@ -479,13 +479,41 @@ export async function auditTeamSets(
       form_slug: context.form.slug,
       ...(entry.data ?? {}),
     },
-  });
+  };
+}
+
+/**
+ * The audit row of a change on this surface, written after it. `data.tool`
+ * names the act (and `value`, when there is one, what it was about). The
+ * change is saved: a failed write is reported (`audit_miss`) and the page
+ * answers as it would have.
+ */
+export async function auditTeamSets(
+  context: TeamsFormContext,
+  entry: {
+    action: 'CREATE' | 'UPDATE';
+    tool: string;
+    resourceId: string;
+    data?: Record<string, unknown>;
+  }
+) {
+  return recordAudit(teamSetsRow(context, entry), context);
+}
+
+/**
+ * The VIEW row of a read that names people, written BEFORE the data is handed
+ * over: a failed write fails the read, so nothing is shown unrecorded.
+ */
+export async function auditTeamSetsRead(
+  context: TeamsFormContext,
+  entry: { tool: string; resourceId: string; data?: Record<string, unknown> }
+) {
+  return createAudit(teamSetsRow(context, { ...entry, action: 'VIEW' }), context);
 }
 
 /**
  * A short, stable fingerprint of what a row is about (a patch, a refusal's
- * check lines), as its audit `value`: two different ones inside the dedup
- * window are two rows, not one.
+ * check lines), as its audit `value`.
  */
 const fingerprintOf = (value: unknown): string =>
   createHash('sha256')
@@ -1213,8 +1241,7 @@ export async function loadTeamSetLayout(args: TeamsRouteArgs) {
       : []),
   ];
   if (peopleIn.length > 0) {
-    await auditTeamSets(context, {
-      action: 'VIEW',
+    await auditTeamSetsRead(context, {
       tool: 'teams.set.view',
       resourceId: teamSetId,
       data: { team_set_id: teamSetId, people_in: peopleIn },
@@ -1306,8 +1333,7 @@ export async function loadSetupPage(args: TeamsRouteArgs) {
   ]);
 
   // Pitchers, pins and the roster name students; a created set lists its teams.
-  await auditTeamSets(context, {
-    action: 'VIEW',
+  await auditTeamSetsRead(context, {
     tool: 'teams.setup.view',
     resourceId: context.set.id,
     data: { team_set_id: context.set.id, created_teams: landing.createdTeams.length > 0 },
@@ -1385,8 +1411,7 @@ export async function loadRunPage(args: TeamsRouteArgs) {
   // the pinned.
   const peopleIn = runPeopleShown(view, placements.length);
   if (peopleIn.length > 0) {
-    await auditTeamSets(context, {
-      action: 'VIEW',
+    await auditTeamSetsRead(context, {
       tool: 'teams.run.view',
       resourceId: row.id,
       data: {
@@ -1462,8 +1487,7 @@ export async function loadComparePage(args: TeamsRouteArgs) {
   }
   const comparison = compared.comparison;
 
-  await auditTeamSets(context, {
-    action: 'VIEW',
+  await auditTeamSetsRead(context, {
     tool: 'teams.compare.view',
     resourceId: teamSetId,
     data: {
@@ -1592,6 +1616,7 @@ export async function setAction({ params, request, url }: TeamsRouteArgs) {
       { request, url },
       {
         action: `team_set_${intent}`,
+        writeTool: `teams.set.${intent}`,
       }
     );
   } catch (thrown) {
@@ -1605,8 +1630,9 @@ export async function setAction({ params, request, url }: TeamsRouteArgs) {
 
   const refused = intentRefusal(intent, access.membership.role);
   if (refused) {
-    try {
-      await ClassmojiService.audit.create({
+    // The refusal stands whether or not its row is written.
+    await recordAudit(
+      {
         user_id: access.userId,
         classroom_id: access.classroom.id,
         role: access.membership.role,
@@ -1614,8 +1640,7 @@ export async function setAction({ params, request, url }: TeamsRouteArgs) {
         resource_id: access.classroom.id,
         action: 'ACCESS_DENIED',
         data: {
-          // The tool joins the audit dedup key, so refusals of different
-          // intents inside the window each get their own row.
+          // The tool names the intent refused.
           tool: `teams.set.${intent}`,
           attempted_action: `team_set_${intent}`,
           required_roles: ['OWNER'],
@@ -1624,14 +1649,23 @@ export async function setAction({ params, request, url }: TeamsRouteArgs) {
           form_slug: params.formSlug ?? null,
           team_set: params.setSlug ?? null,
         },
-      });
-    } catch (error) {
-      console.error('[teams] could not write the access-denied audit row', error);
-    }
+      },
+      access
+    );
     return data(refused, { status: 403 });
   }
 
   if (WRITE_INTENTS.has(intent)) {
+    await recordMutationRefusal(
+      request,
+      {
+        userId: access.userId,
+        classroom: access.classroom,
+        role: access.membership.role,
+        impersonatedBy: access.impersonatedBy,
+      },
+      `teams.set.${intent}`
+    );
     const blocked = formMutationBlocked(access.classroom, access.membership.role);
     if (blocked) {
       return data({ intent, ...(await blockedFacts(blocked)) } satisfies SetActionData, {
@@ -1698,8 +1732,7 @@ async function runIntent(
         // The refusal lists the checks that stopped the run with the people
         // each names, as Setup's Checks card does: audited like that card.
         if (checkLinesNamePeople(lines)) {
-          await auditTeamSets(context, {
-            action: 'VIEW',
+          await auditTeamSetsRead(context, {
             tool: 'teams.set.run_refused',
             resourceId: teamSetId,
             data: {
@@ -1830,8 +1863,7 @@ async function runIntent(
         teamSetId,
         runRef: runNumber,
       });
-      await auditTeamSets(context, {
-        action: 'VIEW',
+      await auditTeamSetsRead(context, {
         tool: 'teams.run.identity_missed',
         resourceId: teamSetId,
         data: {
@@ -1917,7 +1949,7 @@ export async function listAction({ params, request, url }: TeamsRouteArgs) {
     access = await assertFormAdmin(
       params.classroomSlug ?? '',
       { request, url },
-      { action: 'team_set_new' }
+      { action: 'team_set_new', writeTool: 'teams.list.new_set' }
     );
   } catch (thrown) {
     if (thrown instanceof Response && thrown.status === 403) {
@@ -1925,6 +1957,16 @@ export async function listAction({ params, request, url }: TeamsRouteArgs) {
     }
     throw thrown;
   }
+  await recordMutationRefusal(
+    request,
+    {
+      userId: access.userId,
+      classroom: access.classroom,
+      role: access.membership.role,
+      impersonatedBy: access.impersonatedBy,
+    },
+    'teams.list.new_set'
+  );
   const blocked = formMutationBlocked(access.classroom, access.membership.role);
   if (blocked) {
     return data({ intent: 'new-set', ...(await blockedFacts(blocked)) } satisfies ListActionData, {

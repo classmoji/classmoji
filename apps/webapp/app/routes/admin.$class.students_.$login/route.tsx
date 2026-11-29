@@ -27,13 +27,14 @@ import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
 import UserAvatar from '~/components/shared/UserAvatar';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
-import { addAuditLog, addClassroomAuditLog } from '~/utils/helpers';
+import { addAuditLog, addClassroomAuditLog, type AuditMetadata } from '~/utils/helpers';
 import { requireClassroomStaff, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { canMutate } from '~/utils/mutationRefusal.server';
 import { normalizeSchoolId } from '~/utils/schoolId';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { lateTileSummary, latePillText, quizScoreNote, repoPointsLost } from './reportLateness';
 import type { Route } from './+types/route';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * One student, every assignment: the report a grade appeal or an office-hours
@@ -202,12 +203,13 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     })
   );
 
-  addAuditLog({
+  await addAuditLog({
     request,
     params,
     action: 'VIEW',
     resourceType: 'STUDENT_GRADES_SCREEN',
     resourceId: String(studentId),
+    metadata: { tool: 'web:student.view' },
   });
 
   return {
@@ -284,6 +286,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'STUDENT_GRADES_SCREEN',
     action: 'update_student_report',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.students_.$login'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const body = (await request.json()) as {
@@ -299,15 +306,18 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   );
   if (!enrollment) throw new Response('Student not found', { status: 404 });
 
-  const audit = (resourceType: string, metadata: Record<string, unknown>) =>
+  // A row about a student names them by user id; the membership the change
+  // was written to is kept beside it.
+  const audit = (resourceType: 'GRADES', metadata: AuditMetadata) =>
     addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId,
       role: membership!.role,
       action: 'UPDATE',
       resourceType,
-      resourceId: enrollment.id,
-      metadata,
+      resourceId: enrollment.user.id,
+      metadata: { ...metadata, membership_id: enrollment.id },
     });
 
   switch (body.intent) {
@@ -341,18 +351,23 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     }
     case 'update-school-id': {
       if (membership!.role !== 'OWNER') {
+        await recordRefusal(
+          request,
+          { userId, classroom, role: membership?.role },
+          { tool: 'web:admin.students_.$login', reason: 'role' }
+        );
         throw new Response('Only the owner can change a school id', { status: 403 });
       }
       const schoolId = normalizeSchoolId(body.school_id);
       if (schoolId === undefined) return { error: 'School ID must be 64 characters or fewer.' };
       await ClassmojiService.user.update(enrollment.user.id, { school_id: schoolId });
-      addAuditLog({
+      await addAuditLog({
         request,
         params,
         action: 'UPDATE',
         resourceType: 'STUDENT_ROSTER',
         resourceId: String(enrollment.user.id),
-        metadata: { field: 'school_id' },
+        metadata: { tool: 'web:student.update_school_id', field: 'school_id' },
       });
       return { ok: true, intent: body.intent };
     }

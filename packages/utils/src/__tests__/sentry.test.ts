@@ -3,6 +3,8 @@ import {
   parseSentryConfig,
   sentryBrowserConfig,
   sentryEnvironment,
+  sentryTunnelOrigin,
+  sentryTunnelUrl,
   serializeSentryConfig,
 } from '../sentry.ts';
 
@@ -36,6 +38,79 @@ describe('sentryBrowserConfig', () => {
       })
     ).toEqual({ dsn: DSN, environment: 'staging' });
   });
+
+  it('adds the tunnel when SENTRY_TUNNEL_URL is usable', () => {
+    expect(
+      sentryBrowserConfig({
+        SENTRY_DSN: DSN,
+        SENTRY_TUNNEL_URL: ' https://errors.classmoji.io/e ',
+        FLY_APP_NAME: 'classmoji-webapp',
+      })
+    ).toEqual({ dsn: DSN, environment: 'production', tunnel: 'https://errors.classmoji.io/e' });
+  });
+
+  it('has no tunnel key at all when SENTRY_TUNNEL_URL is unset or unusable', () => {
+    for (const SENTRY_TUNNEL_URL of [
+      undefined,
+      '',
+      '  ',
+      'errors.classmoji.io/e',
+      'http://errors.classmoji.io/e',
+    ]) {
+      const config = sentryBrowserConfig({ SENTRY_DSN: DSN, SENTRY_TUNNEL_URL });
+      expect(config).toEqual({ dsn: DSN, environment: 'development' });
+      expect(config && 'tunnel' in config).toBe(false);
+    }
+  });
+
+  it('is still null without a DSN, whatever the tunnel', () => {
+    expect(sentryBrowserConfig({ SENTRY_TUNNEL_URL: 'https://errors.classmoji.io/e' })).toBeNull();
+  });
+});
+
+describe('sentryTunnelUrl', () => {
+  it.each([
+    ['https://errors.classmoji.io/e', 'https://errors.classmoji.io/e'],
+    ['https://errors.staging.classmoji.io/e', 'https://errors.staging.classmoji.io/e'],
+    ['  https://errors.classmoji.io/e  ', 'https://errors.classmoji.io/e'],
+    ['https://ERRORS.classmoji.io/e', 'https://errors.classmoji.io/e'],
+    ['http://localhost:18920/e', 'http://localhost:18920/e'],
+    ['http://127.0.0.1:18920/e', 'http://127.0.0.1:18920/e'],
+    ['http://[::1]:18920/e', 'http://[::1]:18920/e'],
+    ['http://errors.localhost/e', 'http://errors.localhost/e'],
+  ])('accepts %s', (value, expected) => {
+    expect(sentryTunnelUrl(value)).toBe(expected);
+  });
+
+  it.each([
+    undefined,
+    null,
+    42,
+    '',
+    '   ',
+    '/e',
+    'errors.classmoji.io/e',
+    'http://errors.classmoji.io/e',
+    'http://10.0.0.5/e',
+    'ftp://errors.classmoji.io/e',
+    'javascript:alert(1)',
+    'data:text/plain,x',
+    'https://user:pass@errors.classmoji.io/e',
+    'https://user@errors.classmoji.io/e',
+    'https://errors.classmoji.io/e#x',
+  ])('refuses %s', value => {
+    expect(sentryTunnelUrl(value)).toBeNull();
+  });
+});
+
+describe('sentryTunnelOrigin', () => {
+  it('is the tunnel origin, or null when no tunnel is configured', () => {
+    expect(sentryTunnelOrigin({ SENTRY_TUNNEL_URL: 'https://errors.classmoji.io/e' })).toBe(
+      'https://errors.classmoji.io'
+    );
+    expect(sentryTunnelOrigin({})).toBeNull();
+    expect(sentryTunnelOrigin({ SENTRY_TUNNEL_URL: 'http://errors.classmoji.io/e' })).toBeNull();
+  });
 });
 
 describe('serializeSentryConfig / parseSentryConfig', () => {
@@ -62,5 +137,18 @@ describe('serializeSentryConfig / parseSentryConfig', () => {
       parseSentryConfig('{"dsn":"https://k@o0.ingest.sentry.io/0","environment":""}')
     ).toBeNull();
     expect(parseSentryConfig('[1]')).toBeNull();
+  });
+
+  it('round-trips a tunnel', () => {
+    const config = { dsn: DSN, environment: 'production', tunnel: 'https://errors.classmoji.io/e' };
+    expect(parseSentryConfig(serializeSentryConfig(config))).toEqual(config);
+  });
+
+  it('drops an unusable tunnel but keeps reporting (directly)', () => {
+    for (const tunnel of ['http://evil.example/e', 'javascript:alert(1)', 7, '', null]) {
+      const parsed = parseSentryConfig(JSON.stringify({ dsn: DSN, environment: 'x', tunnel }));
+      expect(parsed).toEqual({ dsn: DSN, environment: 'x' });
+      expect(parsed && 'tunnel' in parsed).toBe(false);
+    }
   });
 });

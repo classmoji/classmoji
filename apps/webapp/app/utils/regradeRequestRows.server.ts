@@ -96,6 +96,8 @@ export const loadStudentRegradeRows = async ({
 
 /** The staff member viewing the queue, as their gate resolved them. */
 export interface RegradeQueueViewer {
+  /** The loader's request, for the audit row. */
+  request: Request;
   userId: string;
   role: string | undefined;
   /** The surface, for the audit row's `data.tool`. */
@@ -105,7 +107,7 @@ export interface RegradeQueueViewer {
 /**
  * Every request in a classroom, for the teaching team. Open quiz requests also
  * carry the attempt's late hours and its counted emoji for the resolve modal.
- * The read is audited as `viewer` (VIEW on REGRADE_REQUESTS): the queue shows
+ * The read is audited as `viewer` (VIEW on REGRADE_REQUEST): the queue shows
  * students' grades.
  */
 export const loadStaffRegradeRows = async ({
@@ -119,11 +121,12 @@ export const loadStaffRegradeRows = async ({
 }): Promise<RegradeRequestRow[]> => {
   const rows = await ClassmojiService.regradeRequest.findManyForDisplay(classroomId, {});
   await addClassroomAuditLog({
+    request: viewer.request,
     classroomId,
     userId: viewer.userId,
     role: viewer.role,
     action: 'VIEW',
-    resourceType: 'REGRADE_REQUESTS',
+    resourceType: 'REGRADE_REQUEST',
     metadata: { tool: viewer.tool, request_count: rows.length },
   });
   const lateness = await ClassmojiService.regradeRequest.openQuizRequestLateness(

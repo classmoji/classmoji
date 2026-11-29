@@ -30,6 +30,13 @@ import getPrisma from '@classmoji/database';
 import { canonicalTimeZone, defaultContentRepoName } from '@classmoji/utils';
 import { createWithUniqueClassroomSlug } from './classroomSlug.ts';
 import { purgeClassroomMedia } from '../media/index.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  recordPlatformAudit,
+  type AuditActor,
+  type ServiceAudit,
+} from './audit.service.ts';
 
 const EXAMPLE_ORG = {
   provider: 'GITHUB' as const,
@@ -88,8 +95,14 @@ export async function provisionExampleClassroom(params: {
   ownerLogin: string;
   /** The creator's browser zone; validated here, dropped when invalid. */
   timezone?: string | null;
-}): Promise<{ id: string; slug: string } | null> {
-  const { ownerUserId, ownerLogin } = params;
+  /**
+   * Who asked for it, for the new sandbox's CLASSROOM / CREATE row (its
+   * owner). Written only when this call built the sandbox: an existing one is
+   * handed back with no row. Null (the default) writes nothing.
+   */
+  actor?: AuditActor | null;
+}): Promise<{ id: string; slug: string; audit: ServiceAudit } | null> {
+  const { ownerUserId, ownerLogin, actor = null } = params;
   const timezone = canonicalTimeZone(params.timezone);
   const prisma = getPrisma();
 
@@ -127,7 +140,7 @@ export async function provisionExampleClassroom(params: {
     },
     select: { id: true, slug: true },
   });
-  if (existing) return existing;
+  if (existing) return { ...existing, audit: NO_SERVICE_AUDIT };
 
   // Build the entire sandbox in ONE interactive transaction so it's all-or-
   // nothing: any failure rolls back every write, leaving no partial classroom to
@@ -149,7 +162,15 @@ export async function provisionExampleClassroom(params: {
         timezone,
       })
   );
-  return result;
+  // The sandbox is built and committed, its owner a member: its first row.
+  const audit = await recordForActor(actor, {
+    classroomId: result.id,
+    resourceType: 'CLASSROOM',
+    resourceId: result.id,
+    action: 'CREATE',
+    data: { is_example: true },
+  });
+  return { ...result, audit };
 }
 
 /**
@@ -505,6 +526,11 @@ export interface ExampleCleanupReport {
  * installation. A sandbox holding media goes through `purgeClassroomMedia`
  * first, as `classroom.deleteById` does, so no R2 object is left unnamed; one
  * whose purge fails stays until the next run.
+ *
+ * A run that deletes at least one sandbox leaves one `platform_audit_logs`
+ * row, `classroom.delete_sandboxes` (no actor: the schedule), with how many
+ * classrooms went and how many audit rows they held (counted just before each
+ * delete). A failure writing it is logged (`audit_miss`), never thrown.
  */
 export async function deleteAbandonedExampleClassrooms(
   options: { olderThanDays?: number; now?: Date } = {}
@@ -520,25 +546,43 @@ export async function deleteAbandonedExampleClassrooms(
   });
 
   const plain = candidates.filter(c => (c._count.media_objects ?? 0) === 0).map(c => c.id);
+  const auditRowsOf = (ids: string[]) =>
+    prisma.auditLog.count({ where: { classroom_id: { in: ids } } });
   let deleted = 0;
+  let auditRows = 0;
   if (plain.length > 0) {
+    const rows = await auditRowsOf(plain);
     const result = await prisma.classroom.deleteMany({
       where: { id: { in: plain }, is_example: true },
     });
     deleted += result.count;
+    if (result.count > 0) auditRows += rows;
   }
 
   for (const c of candidates.filter(c => (c._count.media_objects ?? 0) > 0)) {
     try {
       await purgeClassroomMedia(c.id);
-      await prisma.classroom.deleteMany({ where: { id: c.id, is_example: true } });
-      deleted += 1;
+      const rows = await auditRowsOf([c.id]);
+      const result = await prisma.classroom.deleteMany({ where: { id: c.id, is_example: true } });
+      deleted += result.count;
+      if (result.count > 0) auditRows += rows;
     } catch (error: unknown) {
       console.error('[exampleClassroom] media purge failed; kept until next run', {
         classroomId: c.id,
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  if (deleted > 0) {
+    await recordPlatformAudit({
+      actor_id: null,
+      action: 'classroom.delete_sandboxes',
+      target_type: 'classrooms',
+      target_id: null,
+      classroom_id: null,
+      data: { classrooms: deleted, audit_rows: auditRows },
+    });
   }
 
   return { candidates: candidates.length, deleted, kept: candidates.length - deleted };

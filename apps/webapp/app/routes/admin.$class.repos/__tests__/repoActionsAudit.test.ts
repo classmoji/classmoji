@@ -139,8 +139,6 @@ describe('repositories page audit rows', () => {
 
     expect(row()).toMatchObject({
       metadata: { tool: 'web:repos.sync', repos_to_create: 2, assignments_to_add: 3 },
-      // Two syncs a few seconds apart are two rows.
-      dedupe: false,
     });
     expect(row().metadata).not.toHaveProperty('partial');
   });
@@ -168,7 +166,6 @@ describe('repositories page audit rows', () => {
         repos_to_create: 4,
         assignments_to_add: 0,
       },
-      dedupe: false,
     });
   });
 
@@ -211,7 +208,7 @@ describe('repositories page audit rows', () => {
     await run('publishAssignment', { assignment_id: 'asg-1' });
 
     expect(row()).toMatchObject({
-      resourceType: 'ASSIGNMENTS',
+      resourceType: 'ASSIGNMENT',
       resourceId: 'asg-1',
       metadata: { tool: 'web:repos.publish_assignment', repos_to_create: 25 },
     });
@@ -226,7 +223,7 @@ describe('repositories page audit rows', () => {
     await run('publishAssignment', { assignment_id: 'asg-1' });
 
     expect(row()).toMatchObject({
-      resourceType: 'ASSIGNMENTS',
+      resourceType: 'ASSIGNMENT',
       resourceId: 'asg-1',
       metadata: { tool: 'web:repos.publish_assignment', opened_in_repos: 38 },
     });

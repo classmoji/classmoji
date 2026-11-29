@@ -18,6 +18,8 @@ import * as githubUserTokenService from '@classmoji/services/github-user-token';
 import * as subscriptionService from '@classmoji/services/subscription';
 import { clientIpHeader } from '@classmoji/utils';
 import { noteSeen } from './lastSeen.ts';
+import { onAuthApiError } from './apiErrorHook.ts';
+import { rememberSessionImpersonator, sessionImpersonator } from './requestImpersonator.ts';
 
 // The signing secret and the cookie prefix live in ./secret.ts so that modules
 // which only need to sign something (./siteReturnToken.ts) can share them
@@ -595,7 +597,8 @@ interface AuthSessionResult {
 }
 
 interface AccessOptions {
-  resourceType?: string;
+  /** What a refusal's audit row is about (the audit vocabulary). */
+  resourceType?: auditService.AuditResourceType;
   action?: string;
   metadata?: Record<string, unknown>;
 }
@@ -613,7 +616,8 @@ interface AssertClassroomAccessOptions {
    */
   classroomId?: string;
   allowedRoles?: Role[];
-  resourceType?: string;
+  /** What a refusal's audit row is about (the audit vocabulary). */
+  resourceType?: auditService.AuditResourceType;
   attemptedAction?: string;
   metadata?: Record<string, unknown>;
   resourceOwnerId?: string | null;
@@ -646,6 +650,13 @@ interface AssertSlideAccessOptions {
   slide?: SlideForAccess | null;
   accessType: SlideAccessType;
   shareCode?: string | null;
+  /**
+   * Whether a refusal of a signed-in person who holds no role in the slide's
+   * classroom is recorded there (`recordNonMemberRefusal`). On by default;
+   * off for a check the person did not ask for, such as the deck rows of
+   * other classrooms that share a content path.
+   */
+  recordNonMemberRefusal?: boolean;
 }
 
 interface SlideAccessResult {
@@ -664,6 +675,8 @@ interface SlideAccessResult {
   canEdit: boolean;
   canPresent: boolean;
   canViewSpeakerNotes: boolean;
+  /** The platform admin viewing as `userId` ("View as"), else null: for audit rows. */
+  impersonatedBy: string | null;
 }
 
 type ClassroomRecord = NonNullable<Awaited<ReturnType<typeof classroomService.findBySlug>>>;
@@ -680,6 +693,11 @@ interface ClassroomAccessResult {
   membership: ClassroomMembershipRecord;
   isResourceOwner: boolean;
   accessGrantedVia: 'role' | 'ownership' | null;
+  /**
+   * The platform admin viewing as `userId` ("View as"), else null: for the
+   * `impersonated_by` of the audit rows the caller writes.
+   */
+  impersonatedBy: string | null;
 }
 
 /** Privilege order for deterministic multi-role resolution (highest first). */
@@ -1410,6 +1428,9 @@ export const auth = betterAuth({
     Boolean(o)
   ),
   secret: AUTH_SECRET,
+  // Logs an endpoint's error as better-auth does by default and reports the
+  // faults among them; the response is the router's either way.
+  onAPIError: { onError: onAuthApiError },
   database: prismaAdapter(getPrisma(), {
     provider: 'postgresql',
   }),
@@ -1786,9 +1807,15 @@ export const auth = betterAuth({
    * And the authorization server's endpoints no client or page uses
    * (OAUTH_PATHS_NOT_USED). It keeps authorize, consent, token, register and
    * revoke, its discovery documents and the jwt plugin's `/jwks`.
+   *
+   * `/delete-user` and `/delete-user/callback` are off as well: nothing in the
+   * product deletes a person (they already refuse while `user.deleteUser` is
+   * not enabled, and stay off if it ever is).
    */
   disabledPaths: [
     '/list-sessions',
+    '/delete-user',
+    '/delete-user/callback',
     '/get-access-token',
     '/refresh-token',
     '/verify-password',
@@ -1910,7 +1937,19 @@ async function githubUsernameFor(userId: string): Promise<string> {
   return username;
 }
 
+/**
+ * The signed-in session behind `request`, or null. Each result is remembered
+ * for this `Request` as who is viewing as the user, if anyone
+ * (`requestImpersonator`, ./requestImpersonator.ts), so the audit rows written
+ * for the request after a gate need no second read.
+ */
 export async function getAuthSession(request: Request): Promise<AuthSessionResult | null> {
+  const authData = await readAuthSession(request);
+  rememberSessionImpersonator(request, authData);
+  return authData;
+}
+
+async function readAuthSession(request: Request): Promise<AuthSessionResult | null> {
   // Read by the CONFIGURED cookie name — see `sessionCookieRegexFor` in
   // ./secret.ts for why this must never be a hardcoded `classmoji.`.
   const tokenFromCookie = sessionTokenFromCookieHeader(request.headers.get('cookie') || '');
@@ -2163,6 +2202,7 @@ export const assertClassroomAccess = async ({
       headers: { 'Content-Type': 'text/plain' },
     });
   }
+  const impersonatedBy = sessionImpersonator(authData);
 
   // Resolving by id is what makes the authorization bind to the record the
   // caller is acting on. The 404 body is identical either way, so an id probe
@@ -2256,26 +2296,44 @@ export const assertClassroomAccess = async ({
       }
     }
 
-    try {
-      await auditService.create({
+    // The refusal stands whether or not its row is written: `record` does not
+    // throw for a failed write (it leaves an `audit_miss` line).
+    if (actualMembership) {
+      await auditService.record({
         classroom_id: classroom.id,
         user_id: authData.userId,
-        role: actualMembership?.role || 'NONE',
+        role: actualMembership.role,
         resource_id: resourceOwnerId ? String(resourceOwnerId) : classroom.id,
         resource_type: resourceType,
         action: 'ACCESS_DENIED',
-        data: {
-          attempted_action: attemptedAction,
-          required_roles: rolesArray,
-          has_membership: Boolean(actualMembership),
-          denial_reasons: denialReasons,
-          is_resource_owner: isResourceOwner,
-          self_access_attempted: Boolean(resourceOwnerId),
-          ...metadata,
-        },
+        data: auditService.withImpersonator(
+          {
+            // A caller's own `metadata.tool` names the surface more closely.
+            tool: 'gate',
+            attempted_action: attemptedAction,
+            required_roles: rolesArray,
+            has_membership: Boolean(actualMembership),
+            denial_reasons: denialReasons,
+            is_resource_owner: isResourceOwner,
+            self_access_attempted: Boolean(resourceOwnerId),
+            ...metadata,
+          },
+          impersonatedBy
+        ),
       });
-    } catch (error: unknown) {
-      console.error('[assertClassroomAccess] Failed to write audit log', error);
+    } else {
+      // Someone who holds no role here: one fixed-shape row per person,
+      // classroom and UTC day, counted (nothing from the request); under
+      // View as, one per person, classroom, day and admin.
+      try {
+        await auditService.recordNonMemberRefusal({
+          userId: authData.userId,
+          classroomId: classroom.id,
+          ...(impersonatedBy ? { impersonatedBy } : {}),
+        });
+      } catch (error: unknown) {
+        console.error('[assertClassroomAccess] Failed to write audit log', error);
+      }
     }
 
     // Provide specific error messages
@@ -2311,6 +2369,7 @@ export const assertClassroomAccess = async ({
     membership,
     isResourceOwner,
     accessGrantedVia,
+    impersonatedBy,
   };
 };
 
@@ -2655,6 +2714,7 @@ export async function assertSlideAccess({
   slide = null,
   accessType,
   shareCode = null,
+  recordNonMemberRefusal = true,
 }: AssertSlideAccessOptions): Promise<SlideAccessResult> {
   // Fetch slide if not provided
   if (!slide) {
@@ -2755,23 +2815,39 @@ export async function assertSlideAccess({
     (accessType === 'speakerNotes' && (!canView || !canViewSpeakerNotes));
 
   if (accessDenied) {
-    // Log denied access for audit (only if user is authenticated and a member)
+    // A member's refusal is audited with their role. Someone signed in who
+    // holds no role in the slide's classroom gets the classroom's one
+    // non-member row for the day (unless the caller turned that off). An
+    // anonymous visitor has no user to record.
+    // The refusal stands whether or not its row is written: `record` does not
+    // throw for a failed write (it leaves an `audit_miss` line).
     if (membership) {
-      try {
-        await auditService.create({
-          classroom_id: slide.classroom_id,
-          user_id: userId!,
-          role: role ?? membership.role,
-          resource_id: slideId,
-          resource_type: 'SLIDE',
-          action: 'ACCESS_DENIED',
-          data: {
+      await auditService.record({
+        classroom_id: slide.classroom_id,
+        user_id: userId!,
+        role: role ?? membership.role,
+        resource_id: slideId,
+        resource_type: 'SLIDES',
+        action: 'ACCESS_DENIED',
+        data: auditService.withImpersonator(
+          {
+            tool: 'gate',
             attempted_action: accessType,
             is_draft: slide.is_draft,
             is_public: slide.is_public,
             is_creator: isCreator,
             allow_team_edit: slide.allow_team_edit,
           },
+          sessionImpersonator(authData)
+        ),
+      });
+    } else if (userId && recordNonMemberRefusal) {
+      const impersonatedBy = sessionImpersonator(authData);
+      try {
+        await auditService.recordNonMemberRefusal({
+          userId,
+          classroomId: slide.classroom_id,
+          ...(impersonatedBy ? { impersonatedBy } : {}),
         });
       } catch (error: unknown) {
         console.error('[assertSlideAccess] Failed to write audit log', error);
@@ -2817,5 +2893,6 @@ export async function assertSlideAccess({
     canEdit,
     canPresent,
     canViewSpeakerNotes,
+    impersonatedBy: sessionImpersonator(authData),
   };
 }

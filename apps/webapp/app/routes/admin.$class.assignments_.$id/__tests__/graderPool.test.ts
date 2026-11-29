@@ -21,8 +21,12 @@ const NON_GRADER_ROW = { ...GRADER_ROW, id: 'ta-2', login: 'ta-two', is_grader: 
 const mocks = vi.hoisted(() => ({
   gate: vi.fn(),
   findUsersByRoles: vi.fn(),
+  recordView: vi.fn(),
 }));
 
+vi.mock('~/utils/viewAudit.server', () => ({
+  recordView: (...a: unknown[]) => mocks.recordView(...a),
+}));
 vi.mock('~/utils/routeAuth.server', () => ({
   requireClassroomTeachingTeam: (...a: unknown[]) => mocks.gate(...a),
   requireClassroomAdmin: (...a: unknown[]) => mocks.gate(...a),
@@ -98,6 +102,19 @@ describe('grader pool payload', () => {
     } as unknown as Parameters<typeof assignmentRoute.loader>[0])) as { assistants: unknown };
 
     expectGraderNames(data.assistants);
+    // The roster of submissions is recorded as viewed, for the gate's caller.
+    expect(mocks.recordView).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Request),
+      expect.objectContaining({
+        userId: 'ta-9',
+        classroom: expect.objectContaining({ id: 'class-1' }),
+      }),
+      {
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        tool: 'web:assignment.submissions',
+        data: { assignment_id: 'asg-1', count: 0 },
+      }
+    );
   });
 
   it('the repository page sends each grader as id, login and name', async () => {
@@ -107,5 +124,14 @@ describe('grader pool payload', () => {
     })) as { assistants: unknown };
 
     expectGraderNames(data.assistants);
+    expect(mocks.recordView).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Request),
+      expect.objectContaining({ userId: 'ta-9', membership: { role: 'ASSISTANT' } }),
+      {
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        tool: 'web:repository.submissions',
+        data: { repository_id: 'repo-1', count: 0 },
+      }
+    );
   });
 });

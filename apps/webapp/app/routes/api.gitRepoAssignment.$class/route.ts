@@ -6,8 +6,14 @@ import { nanoid } from 'nanoid';
 
 import { ClassmojiService, HelperService } from '@classmoji/services';
 import { ActionTypes } from '~/constants';
-import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
+import {
+  addClassroomAuditLog,
+  assertClassroomAccess,
+  assertClassroomMutationAllowed,
+} from '~/utils/helpers';
+import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * Load a GitRepoAssignment by id and confirm it belongs to `classroomId`.
@@ -25,13 +31,20 @@ async function loadClassroomScopedGitRepoAssignment(id: unknown, classroomId: st
   return record;
 }
 
+/**
+ * The grading writes. Each grading change is recorded by the service that
+ * makes it, for the actor built from the intent's gate (`auditActor`); the
+ * route writes no audit row of its own. Autograde starts a background run that
+ * commits a workflow file to the student repos; the route records the
+ * dispatch (one row, the repository and its repo count).
+ */
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const classSlug = params.class!;
   const data = await request.json();
 
   return namedAction(request, {
     async autograde() {
-      const { classroom, membership } = await assertClassroomAccess({
+      const { classroom, userId, membership } = await assertClassroomAccess({
         request,
         classroomSlug: classSlug,
         allowedRoles: ['OWNER', 'TEACHER'],
@@ -39,6 +52,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         attemptedAction: 'autograde',
         metadata: { repositoryId: data.repositoryId },
       });
+      await recordMutationRefusal(
+        request,
+        { userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
       // Github: Actions workflow; GitLab: a .gitlab-ci.yml (needs a runner).
 
@@ -62,32 +80,68 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       }
 
-      // Queued, not awaited: one commit per student repo can take minutes, and
-      // the progress callout counts them live from the session's runs.
-      try {
-        const sessionId = nanoid();
-        await tasks.trigger(
-          'dispatch_autograde_workflow',
-          { repositoryId, classroomSlug: classSlug },
-          { tags: [`session_${sessionId}`] }
-        );
-        const accessToken = await auth.createPublicToken({
-          scopes: { read: { tags: [`session_${sessionId}`] } },
-        });
-
-        return { triggerSession: { accessToken, id: sessionId } };
-      } catch (error: unknown) {
+      const provisionFailed = (error: unknown) => {
         console.error('dispatch_autograde_workflow failed:', error);
         return {
           action: 'AUTOGRADE_GIT_REPO_ASSIGNMENT',
           error:
             'Autograding failed to provision. Make sure the Classmoji app has the "workflows" permission for this organization, then try again.',
         };
+      };
+
+      // Queued, not awaited: one commit per student repo can take minutes, and
+      // the progress callout counts them live from the session's runs.
+      const sessionId = nanoid();
+      try {
+        await tasks.trigger(
+          'dispatch_autograde_workflow',
+          { repositoryId, classroomSlug: classSlug },
+          { tags: [`session_${sessionId}`] }
+        );
+      } catch (error: unknown) {
+        return provisionFailed(error);
+      }
+
+      // One row per dispatch, once the run is queued: the repository and how
+      // many of its repos the run commits the workflow to. A repository with
+      // no repos yet gets no workflow, so that dispatch writes none. A count
+      // that cannot be read leaves it unknown and the row is written; the
+      // dispatch stands either way.
+      const repos = await ClassmojiService.gitRepo
+        .countForRepository(classroom.id, repository.id)
+        .catch((error: unknown) => {
+          console.error('[autograde] Could not count the repos for the audit row:', error);
+          return null;
+        });
+      if (repos !== 0) {
+        await addClassroomAuditLog({
+          request,
+          classroomId: classroom.id,
+          userId,
+          role: membership!.role,
+          action: 'UPDATE',
+          resourceType: 'REPOSITORIES',
+          resourceId: repository.id,
+          metadata: {
+            tool: 'web:repos.autograde',
+            repos,
+          },
+        });
+      }
+
+      try {
+        const accessToken = await auth.createPublicToken({
+          scopes: { read: { tags: [`session_${sessionId}`] } },
+        });
+
+        return { triggerSession: { accessToken, id: sessionId } };
+      } catch (error: unknown) {
+        return provisionFailed(error);
       }
     },
 
     async addGrade() {
-      const { userId, classroom, membership } = await assertClassroomAccess({
+      const gate = await assertClassroomAccess({
         request,
         classroomSlug: classSlug,
         allowedRoles: ['OWNER', 'TEACHER', 'ASSISTANT'],
@@ -95,6 +149,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         attemptedAction: 'add_grade',
         metadata: { git_repo_assignment_id: data.gitRepoAssignment?.id },
       });
+      const { userId, classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
       const grade = data.grade;
@@ -131,6 +191,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           grade,
           studentId: gitRepoAssignment.git_repo.student_id ?? undefined,
           teamId: gitRepoAssignment.git_repo.team_id ?? undefined,
+          actor: await auditActor(request, gate, 'web:grades.add'),
         });
       } catch (error) {
         // Outside the classroom's grading scale: the caller's mistake, said
@@ -151,7 +212,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     },
 
     async removeGrade() {
-      const { classroom, membership } = await assertClassroomAccess({
+      const gate = await assertClassroomAccess({
         request,
         classroomSlug: classSlug,
         allowedRoles: ['OWNER', 'TEACHER', 'ASSISTANT'],
@@ -159,6 +220,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         attemptedAction: 'remove_grade',
         metadata: { git_repo_assignment_id: data.gitRepoAssignment?.id },
       });
+      const { classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId: gate.userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
       const gitRepoAssignment = await loadClassroomScopedGitRepoAssignment(
@@ -207,6 +274,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           teamId: gitRepoAssignment.git_repo.team_id ?? undefined,
         },
         grade: gradeRecord,
+        actor: await auditActor(request, gate, 'web:grades.remove'),
       });
 
       return {
@@ -216,7 +284,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     },
 
     async updateLateOverride() {
-      const { classroom, membership } = await assertClassroomAccess({
+      const gate = await assertClassroomAccess({
         request,
         classroomSlug: classSlug,
         allowedRoles: ['OWNER', 'TEACHER'],
@@ -224,6 +292,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         attemptedAction: 'update_late_override',
         metadata: { git_repo_assignment_id: data.git_repo_assignment_id },
       });
+      const { classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId: gate.userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
       const { is_late_override } = data;
@@ -244,8 +318,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
       const message = is_late_override ? 'Added override' : 'Removed override';
 
-      await ClassmojiService.gitRepoAssignment.update(gitRepoAssignment.id, {
-        is_late_override: Boolean(is_late_override),
+      await ClassmojiService.gitRepoAssignment.setLateOverrideForSubmission({
+        classroomId: classroom.id,
+        gitRepoAssignmentId: gitRepoAssignment.id,
+        isLateOverride: Boolean(is_late_override),
+        actor: await auditActor(request, gate, 'web:grades.late_override'),
       });
 
       return {
@@ -260,7 +337,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
      * assignment against it goes, and its grades go with it by cascade.
      */
     async deleteSubmission() {
-      const { classroom, membership } = await assertClassroomAccess({
+      const gate = await assertClassroomAccess({
         request,
         classroomSlug: classSlug,
         allowedRoles: ['OWNER', 'TEACHER'],
@@ -268,6 +345,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         attemptedAction: 'delete_git_repo_assignment',
         metadata: { git_repo_assignment_id: data.git_repo_assignment_id },
       });
+      const { classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId: gate.userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
       const gitRepoAssignment = await loadClassroomScopedGitRepoAssignment(
@@ -284,17 +367,17 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       }
 
+      const actor = await auditActor(request, gate, 'web:grades.delete_submission');
       // Opt-in, mirroring team deletion: Classmoji's record always goes, the
       // GitHub repository only when explicitly asked. Removing the GitRepo
       // cascades to every assignment's submission on it, not just this one.
       if (data.delete_repository) {
         const full = await ClassmojiService.classroom.findById(classroom.id);
-        const gitRepo = gitRepoAssignment.git_repo;
-        await HelperService.deleteRepository({
-          id: gitRepo.id,
-          name: gitRepo.name,
-          gitOrganization: full!.git_organization,
-          deleteFromGithub: true,
+        await HelperService.deleteSubmission({
+          classroomId: classroom.id,
+          submission: gitRepoAssignment,
+          repository: { gitOrganization: full!.git_organization },
+          actor,
         });
         return {
           action: ActionTypes.DELETE_GIT_REPO_ASSIGNMENT,
@@ -302,7 +385,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         };
       }
 
-      await ClassmojiService.gitRepoAssignment.deleteById(gitRepoAssignment.id);
+      await HelperService.deleteSubmission({
+        classroomId: classroom.id,
+        submission: gitRepoAssignment,
+        actor,
+      });
 
       return {
         action: ActionTypes.DELETE_GIT_REPO_ASSIGNMENT,
@@ -311,7 +398,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     },
 
     async updateGradeRelease() {
-      const { classroom, membership } = await assertClassroomAccess({
+      const gate = await assertClassroomAccess({
         request,
         classroomSlug: classSlug,
         allowedRoles: ['OWNER', 'TEACHER'],
@@ -319,6 +406,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         attemptedAction: 'update_grade_release',
         metadata: { assignment_id: data.assignment_id },
       });
+      const { classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId: gate.userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
       const { assignment_id, grades_released } = data;
@@ -344,8 +437,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         ? 'Grades released to students'
         : 'Grades hidden from students';
 
-      await ClassmojiService.assignment.update(assignment.id, {
-        grades_released: Boolean(grades_released),
+      await ClassmojiService.assignment.setGradesReleased({
+        assignmentId: assignment.id,
+        classroomId: classroom.id,
+        released: Boolean(grades_released),
+        actor: await auditActor(request, gate, 'web:grades.release'),
       });
 
       return {

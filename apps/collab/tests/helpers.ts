@@ -17,7 +17,7 @@ import { createAdapterRegistry } from '../src/adapters/registry.ts';
 import { createPageAdapter, type PageRecord } from '../src/adapters/page.ts';
 import type { CollabAdapter } from '../src/adapters/types.ts';
 import type { CollabSession, SessionResolver } from '../src/auth.ts';
-import type { AuditEntry, AuditSink } from '../src/audit.ts';
+import type { AuditEntry, AuditSink, NonMemberRefusal } from '../src/audit.ts';
 import type { CheckpointTrigger, CheckpointTriggerOptions } from '../src/checkpoint.ts';
 import { loadConfig, type CollabConfig } from '../src/config.ts';
 import { createCollabServer, type CollabRuntime } from '../src/server.ts';
@@ -209,13 +209,21 @@ export class MemoryStore implements CollabDocStore {
 export class FakeSessions implements SessionResolver {
   revoked = new Set<string>();
   names = new Map<string, string>();
+  /** userId → the platform admin viewing as them ("View as"). */
+  viewedAs = new Map<string, string>();
 
   async resolve(cookieHeader: string): Promise<CollabSession | null> {
     const match = /(?:^|;\s*)session=([^;]+)/.exec(cookieHeader);
     if (!match) return null;
     const userId = match[1];
     if (this.revoked.has(userId)) return null;
-    return { userId, name: this.names.get(userId) ?? userId, sessionToken: `tok-${userId}` };
+    const impersonatedBy = this.viewedAs.get(userId);
+    return {
+      userId,
+      name: this.names.get(userId) ?? userId,
+      sessionToken: `tok-${userId}`,
+      ...(impersonatedBy ? { impersonatedBy } : {}),
+    };
   }
 }
 
@@ -337,8 +345,16 @@ export function pageAdapterFor(world: FakeWorld) {
 
 export class RecordingAudit implements AuditSink {
   entries: AuditEntry[] = [];
+  /** Every call to `recordNonMemberRefusal`, with exactly what it was given. */
+  nonMemberRefusals: unknown[][] = [];
+  /** Set to make `recordNonMemberRefusal` reject (after recording the call). */
+  failNonMemberRefusals = false;
   async record(entry: AuditEntry) {
     this.entries.push(entry);
+  }
+  async recordNonMemberRefusal(...args: [NonMemberRefusal]) {
+    this.nonMemberRefusals.push(args);
+    if (this.failNonMemberRefusals) throw new Error('database down');
   }
 }
 
