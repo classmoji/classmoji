@@ -61,3 +61,17 @@ describe('audit rows on the classroom and person pages', () => {
     expect(auditTool({})).toBeNull();
   });
 });
+
+describe('auditSystemSource', () => {
+  it('names the source of a system row and nothing for a person’s row', async () => {
+    const { auditSystemSource } = await import('../auditRows.ts');
+    expect(auditSystemSource({ actor: 'system', tool: 'hook:github.push' })).toBe(
+      'hook:github.push'
+    );
+    expect(auditSystemSource({ actor: 'system' })).toBe('unknown');
+    expect(auditSystemSource({ tool: 'web:grades.view' })).toBeNull();
+    expect(auditSystemSource({ actor: 'someone', tool: 'x' })).toBeNull();
+    expect(auditSystemSource(null)).toBeNull();
+    expect(auditSystemSource(['system'])).toBeNull();
+  });
+});
