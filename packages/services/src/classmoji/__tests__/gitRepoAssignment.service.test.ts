@@ -9,6 +9,7 @@ const findUniqueMock = vi.fn();
 const findFirstMock = vi.fn();
 const updateMock = vi.fn();
 const listCommitsMock = vi.fn();
+const auditLogCreateMock = vi.fn();
 // `create` checks the repo and the assignment share a classroom before linking
 // them; both lookups resolve to the same classroom here so the write proceeds.
 const gitRepoFindUniqueMock = vi.fn(async () => ({ classroom_id: 'cls-1' }));
@@ -28,6 +29,7 @@ vi.mock('@classmoji/database', () => ({
     },
     gitRepo: { findUnique: gitRepoFindUniqueMock },
     assignment: { findUnique: assignmentFindUniqueMock },
+    auditLog: { create: auditLogCreateMock },
   }),
 }));
 
@@ -404,7 +406,7 @@ describe('recordPush', () => {
     expect(updateManyAndReturnMock).toHaveBeenCalledWith({
       where: { OR: [inTimeWhere(['ra-1', 'ra-2'])] },
       data: { status: 'CLOSED', closed_at: pushedAt },
-      select: { id: true },
+      select: { id: true, assignment_id: true },
     });
     expect(updateManyMock).not.toHaveBeenCalled();
     expect(touched).toEqual([{ id: 'ra-1' }, { id: 'ra-2' }]);
@@ -427,7 +429,7 @@ describe('recordPush', () => {
     expect(updateManyAndReturnMock).toHaveBeenCalledWith({
       where: { OR: [inTimeWhere(['within-extension', 'no-deadline'])] },
       data: { status: 'CLOSED', closed_at: pushedAt },
-      select: { id: true },
+      select: { id: true, assignment_id: true },
     });
     expect(touched).toEqual([{ id: 'within-extension' }, { id: 'no-deadline' }]);
   });
@@ -445,7 +447,7 @@ describe('recordPush', () => {
     expect(updateManyAndReturnMock).toHaveBeenCalledWith({
       where: { OR: [inTimeWhere(['no-deadline']), lateFirstWhere(['never-submitted'])] },
       data: { status: 'CLOSED', closed_at: pushedAt },
-      select: { id: true },
+      select: { id: true, assignment_id: true },
     });
     expect(touched).toEqual([{ id: 'never-submitted' }, { id: 'no-deadline' }]);
   });
@@ -471,6 +473,67 @@ describe('recordPush', () => {
 
     expect(await recordPush('gitrepo-1', pushedAt)).toEqual([]);
     expect(updateManyAndReturnMock).not.toHaveBeenCalled();
+  });
+
+  describe('with a system source', () => {
+    const system = { source: 'webhook-git_repo_push_handler', sender: 'octo' };
+    const withClassroom = (c: ReturnType<typeof candidate>) => ({
+      ...c,
+      git_repo: { classroom_id: 'cls-1' },
+    });
+
+    beforeEach(() => {
+      auditLogCreateMock.mockReset();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    it('records each changed submission once, after the write, and none for an unchanged one', async () => {
+      findManyMock.mockResolvedValue([
+        withClassroom(candidate('ra-1', null)),
+        withClassroom(candidate('ra-2', null)),
+      ]);
+      // ra-2 was stamped by a newer push meanwhile: the write leaves it alone.
+      updateManyAndReturnMock.mockResolvedValue([{ id: 'ra-1', assignment_id: 'asg-1' }]);
+      auditLogCreateMock.mockResolvedValue({ id: 'row-1' });
+
+      expect(await recordPush('gitrepo-1', pushedAt, system)).toEqual([{ id: 'ra-1' }]);
+      expect(auditLogCreateMock).toHaveBeenCalledTimes(1);
+      expect(auditLogCreateMock.mock.calls[0][0].data).toMatchObject({
+        user_id: null,
+        role: null,
+        classroom_id: 'cls-1',
+        resource_type: 'GIT_REPO_ASSIGNMENT',
+        resource_id: 'ra-1',
+        action: 'UPDATE',
+        data: {
+          actor: 'system',
+          tool: 'webhook-git_repo_push_handler',
+          event: 'push_submission',
+          assignment_id: 'asg-1',
+          late: false,
+          sender: 'octo',
+        },
+      });
+    });
+
+    it('answers the same rows when the audit write fails', async () => {
+      findManyMock.mockResolvedValue([withClassroom(candidate('ra-1', null))]);
+      updateManyAndReturnMock.mockResolvedValue([{ id: 'ra-1', assignment_id: 'asg-1' }]);
+      auditLogCreateMock.mockRejectedValue(new Error('database down'));
+
+      expect(await recordPush('gitrepo-1', pushedAt, system)).toEqual([{ id: 'ra-1' }]);
+      // Tried once more, then left as an audit_miss line.
+      expect(auditLogCreateMock).toHaveBeenCalledTimes(2);
+      expect(console.error).toHaveBeenCalledWith('audit_miss', expect.any(String));
+    });
+
+    it('records nothing when the write changed no row', async () => {
+      findManyMock.mockResolvedValue([withClassroom(candidate('ra-1', null))]);
+      updateManyAndReturnMock.mockResolvedValue([]);
+
+      expect(await recordPush('gitrepo-1', pushedAt, system)).toEqual([]);
+      expect(auditLogCreateMock).not.toHaveBeenCalled();
+    });
   });
 
   it('writes nothing when every candidate is past the cutoff with a submission', async () => {

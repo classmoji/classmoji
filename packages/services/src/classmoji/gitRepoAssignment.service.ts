@@ -23,10 +23,23 @@ import { getGitProvider } from '../git/index.ts';
 import {
   addServiceAudit,
   NO_SERVICE_AUDIT,
+  logAuditMiss,
   recordForActor,
+  recordSystem,
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
+import { auditSender } from './auditLabel.ts';
+
+/**
+ * The system source of a submission change no person in Classmoji made (a
+ * webhook's task or a scheduled poll): the task id, and the Github login of
+ * the webhook's sender when there is one.
+ */
+export interface SubmissionSystemSource {
+  source: string;
+  sender?: unknown;
+}
 
 interface GitRepoAssignmentCreateData extends Omit<
   Prisma.GitRepoAssignmentUncheckedCreateInput,
@@ -488,7 +501,11 @@ const recoverFromCreateConflict = async (
  * late push, a row with grades is frozen too, and a late-delivered older
  * webhook never moves the time backwards. Returns the rows that changed.
  */
-export const recordPush = async (gitRepoId: string, pushedAt: Date) => {
+export const recordPush = async (
+  gitRepoId: string,
+  pushedAt: Date,
+  system?: SubmissionSystemSource
+) => {
   const prisma = getPrisma();
   const candidates = await prisma.gitRepoAssignment.findMany({
     where: {
@@ -511,6 +528,8 @@ export const recordPush = async (gitRepoId: string, pushedAt: Date) => {
       // Every row, not PURCHASE alone: a cancelled purchase leaves a REFUND
       // with negative hours, which takes its extension back.
       token_transactions: { select: { hours_purchased: true } },
+      // The classroom a system row for this push goes to (one repo, one classroom).
+      git_repo: { select: { classroom_id: true } },
     },
   });
   const inTime: string[] = [];
@@ -526,7 +545,7 @@ export const recordPush = async (gitRepoId: string, pushedAt: Date) => {
   // lands between the two wins: this push never moves a submission back in
   // time, never unfreezes a graded row, and a late push never replaces a
   // submission that appeared meanwhile.
-  return prisma.gitRepoAssignment.updateManyAndReturn({
+  const changed = await prisma.gitRepoAssignment.updateManyAndReturn({
     where: {
       OR: [
         ...(inTime.length
@@ -541,8 +560,33 @@ export const recordPush = async (gitRepoId: string, pushedAt: Date) => {
       ],
     },
     data: { status: 'CLOSED', closed_at: pushedAt },
-    select: { id: true },
+    select: { id: true, assignment_id: true },
   });
+  // One system row per submission THIS write changed (a push that moved
+  // nothing, or a redelivered one, writes none), straight after the write.
+  const classroomId = system ? candidates[0]?.git_repo?.classroom_id : undefined;
+  if (system && classroomId) {
+    const sender = auditSender(system.sender);
+    const late = new Set(lateFirst);
+    for (const row of changed) {
+      await recordSystem({
+        classroomId,
+        action: 'UPDATE',
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        resourceId: row.id,
+        source: system.source,
+        data: {
+          event: 'push_submission',
+          git_repo_id: gitRepoId,
+          assignment_id: row.assignment_id,
+          closed_at: pushedAt.toISOString(),
+          late: late.has(row.id),
+          ...(sender ? { sender } : {}),
+        },
+      });
+    }
+  }
+  return changed.map(row => ({ id: row.id }));
 };
 
 /**
@@ -661,6 +705,73 @@ export const recordPushAfterExtension = async (gitRepoAssignmentId: string) => {
     data: { status: 'CLOSED', closed_at: pushedAt },
   });
   return result.count > 0 ? pushedAt : null;
+};
+
+/** What an ISSUE-mode webhook did to a submission, as its system row names it. */
+export type IssueSubmissionEvent = 'issue_closed' | 'issue_reopened';
+
+/**
+ * Set an ISSUE-mode submission's `status` and `closed_at` as an issue webhook
+ * reports them, only where the row holds something else, and record the
+ * change as one system row (GIT_REPO_ASSIGNMENT / UPDATE) straight after it.
+ * Answers whether this call changed the row: a redelivered event, or one
+ * whose state another run already wrote, changes nothing and records nothing.
+ * The webhook's task then runs its own `update` with the same values.
+ */
+export const recordIssueSubmissionState = async (
+  id: string,
+  state: { status: 'OPEN' | 'CLOSED'; closed_at: string | Date | null },
+  system: SubmissionSystemSource & { event: IssueSubmissionEvent }
+): Promise<{ changed: boolean }> => {
+  const closedAt = state.closed_at === null ? null : new Date(state.closed_at);
+  if (closedAt && Number.isNaN(closedAt.getTime())) return { changed: false };
+  const prisma = getPrisma();
+  const changed = await prisma.gitRepoAssignment.updateManyAndReturn({
+    where: {
+      id,
+      // "Differs" with its NULL branches spelled out: `{ not: x }` never
+      // matches a NULL column.
+      OR: [
+        { status: { not: state.status } },
+        closedAt
+          ? { OR: [{ closed_at: null }, { closed_at: { not: closedAt } }] }
+          : { closed_at: { not: null } },
+      ],
+    },
+    data: { status: state.status, closed_at: closedAt },
+    select: { id: true, assignment_id: true, git_repo_id: true },
+  });
+  const row = changed[0];
+  if (!row) return { changed: false };
+  const repo = await prisma.gitRepo
+    .findUnique({ where: { id: row.git_repo_id }, select: { classroom_id: true } })
+    .catch(() => null);
+  if (!repo) {
+    logAuditMiss('submission classroom lookup failed', {
+      resource_type: 'GIT_REPO_ASSIGNMENT',
+      resource_id: row.id,
+      action: 'UPDATE',
+      data: { event: system.event, tool: system.source },
+    });
+    return { changed: true };
+  }
+  const sender = auditSender(system.sender);
+  await recordSystem({
+    classroomId: repo.classroom_id,
+    action: 'UPDATE',
+    resourceType: 'GIT_REPO_ASSIGNMENT',
+    resourceId: row.id,
+    source: system.source,
+    data: {
+      event: system.event,
+      git_repo_id: row.git_repo_id,
+      assignment_id: row.assignment_id,
+      status: state.status,
+      closed_at: closedAt ? closedAt.toISOString() : null,
+      ...(sender ? { sender } : {}),
+    },
+  });
+  return { changed: true };
 };
 
 /**

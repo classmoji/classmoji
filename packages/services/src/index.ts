@@ -137,9 +137,12 @@ export {
   listAppInstallations,
   claimInstallationIfNull,
   clearInstallationIfMatches,
+  setInstallationIdIfDifferent,
+  recordInstallationChange,
   repairInstallation,
 } from './classmoji/gitOrganization.service.ts';
 export type {
+  InstallationAuditEvent,
   InstallationLike,
   InstallationAccountLike,
   InstallationRejection,
@@ -165,8 +168,10 @@ export type {
 } from './helper/index.ts';
 export { ungradedCountsBeforeSettling, ungradedOutcomeCounts } from './classmoji/staffAudit.ts';
 export type {
+  IssueSubmissionEvent,
   LateOverrideMode,
   LateOverrideOutcome,
+  SubmissionSystemSource,
 } from './classmoji/gitRepoAssignment.service.ts';
 export { waitForRunOutcome } from './helper/runWait.ts';
 export { isTriggerConfigured } from './helper/triggerConfig.ts';

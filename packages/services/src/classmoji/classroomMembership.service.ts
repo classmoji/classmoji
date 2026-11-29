@@ -7,7 +7,13 @@ import getPrisma, {
 import { withLogin, withLogins } from '@classmoji/utils';
 import { findClassroomGitProvider, findClassroomGitScope } from './classroomGitProvider.ts';
 import * as planOwnerService from './planOwner.service.ts';
-import { NO_SERVICE_AUDIT, recordForActor, type AuditActor } from './audit.service.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  recordSystem,
+  type AuditActor,
+} from './audit.service.ts';
+import { auditSender } from './auditLabel.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
 
 interface ClassroomMembershipUpsertData {
@@ -352,6 +358,42 @@ export const update = async (
   if (updated.role === 'OWNER' && acceptsInvite(updates))
     await planOwnerService.onOwnerAccepted(userId, acceptedBy(actor, userId));
   return withLogins(updated);
+};
+
+/**
+ * Accept a pending membership for a webhook (Github's `member_added`: the
+ * person joined the organization, so their invite is accepted), only when it
+ * is still pending, and record that as one system row (CLASSROOM_MEMBERSHIP /
+ * UPDATE on the person, `event: 'invite_accepted'`) straight after the write.
+ * Answers whether this call accepted it: an accepted membership, or a
+ * redelivered event, changes nothing and records nothing. The caller's own
+ * `updateById` then writes the same flag (and runs its owner hand-off).
+ */
+export const acceptInviteForSystem = async (
+  membershipId: string,
+  system: { source: string; sender?: unknown }
+): Promise<{ accepted: boolean }> => {
+  const [row] = await getPrisma().classroomMembership.updateManyAndReturn({
+    where: { id: membershipId, has_accepted_invite: false },
+    data: { has_accepted_invite: true },
+    select: { id: true, classroom_id: true, user_id: true, role: true },
+  });
+  if (!row) return { accepted: false };
+  const sender = auditSender(system.sender);
+  await recordSystem({
+    classroomId: row.classroom_id,
+    action: 'UPDATE',
+    resourceType: 'CLASSROOM_MEMBERSHIP',
+    resourceId: row.user_id,
+    source: system.source,
+    data: {
+      event: 'invite_accepted',
+      membership_id: row.id,
+      role: row.role,
+      ...(sender ? { sender } : {}),
+    },
+  });
+  return { accepted: true };
 };
 
 /**

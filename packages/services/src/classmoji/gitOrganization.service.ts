@@ -3,6 +3,8 @@ import getPrisma from '@classmoji/database';
 import type { GitOrganization, GitProvider, Prisma } from '@classmoji/database/client';
 import type { Octokit } from 'octokit';
 import { GitHubProvider } from '../git/GitHubProvider.ts';
+import { logAuditMiss, recordSystem } from './audit.service.ts';
+import { auditSender } from './auditLabel.ts';
 
 /**
  * Find a GitOrganization by its UUID
@@ -663,6 +665,103 @@ export const clearInstallationIfMatches = async ({
   });
 
   return count;
+};
+
+/**
+ * Save `installationId` on the Github organization `providerId` when it holds
+ * another id or none, and answer how many rows that changed (0 or 1). The
+ * adopting webhooks (`installation.created`, `installation.unsuspend`) call it
+ * just before their upsert, which then writes the same id: the count is how a
+ * delivery knows it changed the installation, and a redelivery finds nothing
+ * to change.
+ */
+export const setInstallationIdIfDifferent = async ({
+  providerId,
+  installationId,
+}: {
+  providerId: string;
+  installationId: string;
+}): Promise<number> => {
+  const { count } = await getPrisma().gitOrganization.updateMany({
+    where: {
+      provider: 'GITHUB',
+      provider_id: providerId,
+      // NOT `{ not: id }` alone: that never matches a NULL column.
+      OR: [{ github_installation_id: null }, { github_installation_id: { not: installationId } }],
+    },
+    data: { github_installation_id: installationId },
+  });
+  return count;
+};
+
+/** The most classrooms of one organization that one installation change records. */
+export const INSTALLATION_AUDIT_CLASSROOMS_MAX = 100;
+
+/** What an installation change was, as its system rows name it. */
+export type InstallationAuditEvent =
+  | 'installation_created'
+  | 'installation_deleted'
+  | 'installation_suspended'
+  | 'installation_unsuspended'
+  | 'installation_repaired';
+
+/**
+ * One system row (GIT_ORGANIZATION / UPDATE, on the organization) in each
+ * classroom of the Github organization `providerId`, for an installation
+ * change a webhook or the repair sweep has ALREADY saved: `event`, the
+ * installation id, and the Github sender's login when there is one. An
+ * organization with no classroom gets none. Never throws: a failed classroom
+ * read is logged as one `audit_miss`, a failed write as `recordSystem` logs it.
+ */
+export const recordInstallationChange = async ({
+  providerId,
+  source,
+  event,
+  installationId,
+  sender,
+}: {
+  providerId: string;
+  source: string;
+  event: InstallationAuditEvent;
+  installationId: string | null;
+  sender?: unknown;
+}): Promise<{ written: number; missed: number }> => {
+  const login = auditSender(sender);
+  const data = {
+    event,
+    installation_id: installationId,
+    ...(login ? { sender: login } : {}),
+  };
+  let classrooms: Array<{ id: string; git_org_id: string }>;
+  try {
+    classrooms = await getPrisma().classroom.findMany({
+      where: { git_organization: { provider: 'GITHUB', provider_id: providerId } },
+      select: { id: true, git_org_id: true },
+      orderBy: { id: 'asc' },
+      take: INSTALLATION_AUDIT_CLASSROOMS_MAX,
+    });
+  } catch (error) {
+    logAuditMiss(
+      `classroom lookup failed: ${error instanceof Error ? error.message : String(error)}`,
+      { resource_type: 'GIT_ORGANIZATION', action: 'UPDATE', data: { ...data, tool: source } }
+    );
+    return { written: 0, missed: 1 };
+  }
+  let written = 0;
+  let missed = 0;
+  for (const classroom of classrooms) {
+    const result = await recordSystem({
+      classroomId: classroom.id,
+      action: 'UPDATE',
+      resourceType: 'GIT_ORGANIZATION',
+      resourceId: classroom.git_org_id,
+      source,
+      data,
+    });
+    if (result.written) written += 1;
+    else missed += 1;
+  }
+  return { written, missed };
 };
 
 /** What a repair found, before `claimed` is added. */
