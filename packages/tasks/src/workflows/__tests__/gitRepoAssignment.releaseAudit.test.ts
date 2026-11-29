@@ -7,7 +7,8 @@
  *
  * Pinned: each kind of work lands on its own classroom's row, under its own
  * name; a draft counts as released only when this run's write published it;
- * a repository's first release lists the drafts its creation run published;
+ * a repository's first release lists its due drafts that were published by
+ * the time its creation run finished;
  * a creation run that made nothing is not listed; a classroom's row is
  * written before the next classroom's work starts; a run that released
  * nothing writes none; a failed audit write changes nothing about the run.

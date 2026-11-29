@@ -1054,8 +1054,9 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
               } else if (!createdNothing(result?.output)) {
                 // A repository's first release publishes its due drafts
                 // inside the creation runs: read which of them are published
-                // now, for the row (a read only, which never fails the run:
-                // without it the row lists the repository alone).
+                // now that those runs have finished, for the row (a read
+                // only, which never fails the run: without it the row lists
+                // the repository alone).
                 const published = await getPrisma()
                   .assignment.findMany({
                     where: {
