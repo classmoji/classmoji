@@ -198,7 +198,12 @@ describe('the system row of an outside edit', () => {
 
   it('an open doc reset to the pushed file is recorded with its reason', () => {
     expect(
-      outsideEditAuditRow(payload, { action: 'reseeded', epoch: 2, closed: 1, reason: 'legacy-html' })
+      outsideEditAuditRow(payload, {
+        action: 'reseeded',
+        epoch: 2,
+        closed: 1,
+        reason: 'legacy-html',
+      })
     ).toMatchObject({ data: { event: 'outside_edit_reseeded', reason: 'legacy-html' } });
   });
 

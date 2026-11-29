@@ -62,11 +62,11 @@ const DERIVED =
 
 const TASKS: Record<string, TaskEntry> = {
   // ── Webhooks: no person in Classmoji acting ──
-  'webhook-git_repo_push_handler': system(
-    'recordPush',
-    `${SERVICES}/gitRepoAssignment.service.ts`
-  ),
-  'webhook-git_repo_assignment_closed_handler': { kind: 'task', task: 'update_git_repo_assignment' },
+  'webhook-git_repo_push_handler': system('recordPush', `${SERVICES}/gitRepoAssignment.service.ts`),
+  'webhook-git_repo_assignment_closed_handler': {
+    kind: 'task',
+    task: 'update_git_repo_assignment',
+  },
   'webhook-git_repo_assignment_reopened_handler': {
     kind: 'task',
     task: 'update_git_repo_assignment',
@@ -124,7 +124,9 @@ const TASKS: Record<string, TaskEntry> = {
   ),
   'cleanup-expired-notifications': exempt('deletes notices past their expiry'),
   'gitlab-repair-webhooks-nightly': exempt('rewrites webhooks on Gitlab only'),
-  'reconcile-custom-domain-certs': exempt('certificates at the host only; no classroom row changes'),
+  'reconcile-custom-domain-certs': exempt(
+    'certificates at the host only; no classroom row changes'
+  ),
   'db-backup': exempt('a database dump; changes nothing'),
   'sync-instructor-contacts': exempt('the mailing list at the email provider only'),
   'content-assets-sweep': exempt(DERIVED),
@@ -213,7 +215,10 @@ const EVENTS: Record<string, EventEntry> = {
     kind: 'tasks',
     tasks: ['webhook-git_repo_assignment_reopened_handler'],
   },
-  'github:issues.deleted': { kind: 'tasks', tasks: ['webhook-git_repo_assignment_deleted_handler'] },
+  'github:issues.deleted': {
+    kind: 'tasks',
+    tasks: ['webhook-git_repo_assignment_deleted_handler'],
+  },
   'github:organization.member_added': { kind: 'tasks', tasks: ['webhook-member_added_handler'] },
   'github:installation.created': { kind: 'tasks', tasks: ['webhook-new_installation_handler'] },
   'github:installation.deleted': { kind: 'tasks', tasks: ['webhook-app_uninstalled_handler'] },
@@ -440,7 +445,7 @@ describe('Trigger.dev tasks: who writes the audit rows of their changes', () => 
           break;
         case 'service': {
           expect(calls(text, entry.fn), `${id} must call ${entry.fn}`).toBe(true);
-          const name = entry.fn.split('.').at(-1)!;
+          const name = entry.fn.split('.').at(-1) ?? entry.fn;
           expect(declares(read(resolve(REPO_ROOT, entry.fnIn)), name)).toBe(true);
           expect(writesSystem, `${id} records for a person, never as the system`).toBe(false);
           break;
@@ -467,13 +472,12 @@ describe('Trigger.dev tasks: who writes the audit rows of their changes', () => 
   }
 
   it('the checks see what they look for (a self-test of the reader)', () => {
-    const push = byId.get('webhook-git_repo_push_handler')!;
+    const push = byId.get('webhook-git_repo_push_handler');
+    if (!push) throw new Error('the push task is not read');
     expect(calls(reach(push), 'recordPush')).toBe(true);
     expect(calls('x.recordPushTime(a)', 'recordPush')).toBe(false);
     // The id alone never counts as naming the source.
-    expect(namesSource(push, push.block.replace(/PUSH_SOURCE(?=\s*,\s*sender)/, 'X'))).toBe(
-      false
-    );
+    expect(namesSource(push, push.block.replace(/PUSH_SOURCE(?=\s*,\s*sender)/, 'X'))).toBe(false);
   });
 });
 
@@ -523,9 +527,7 @@ function hookEvents(): Map<string, string> {
   events.set('github:push', withLocalCallees(github, 'handlePush()'));
 
   const gitlab = read(join(HOOK_ROUTES, 'gitlab.ts'));
-  for (const [, event, fn] of gitlab.matchAll(
-    /event === '([^']+)'\)\s*\{\s*await\s+([\w$]+)\(/g
-  )) {
+  for (const [, event, fn] of gitlab.matchAll(/event === '([^']+)'\)\s*\{\s*await\s+([\w$]+)\(/g)) {
     events.set(`gitlab:${event}`, withLocalCallees(gitlab, `${fn}()`));
   }
 

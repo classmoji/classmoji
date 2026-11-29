@@ -172,9 +172,7 @@ describe('release job system rows', () => {
   });
 
   it('a run that released nothing writes no row', async () => {
-    mocks.findPublishedReleasedSince.mockResolvedValue([
-      assignmentRow('p1', { published: true }),
-    ]);
+    mocks.findPublishedReleasedSince.mockResolvedValue([assignmentRow('p1', { published: true })]);
     mocks.openAssignmentInExistingRepos.mockResolvedValue({ queued: 0, reason: 'none_missing' });
     await runCron();
     expect(mocks.recordSystem).not.toHaveBeenCalled();

@@ -92,8 +92,7 @@ describe('the live job', () => {
 });
 
 describe('the reaper', () => {
-  const runReaper = () =>
-    (mediaVideoReaper as unknown as { run: () => Promise<unknown> }).run();
+  const runReaper = () => (mediaVideoReaper as unknown as { run: () => Promise<unknown> }).run();
 
   it('records each video it marks failed, under its own task id', async () => {
     mocks.findMany.mockResolvedValue([{ id: 'media-1', ready_at: new Date(0) }]);

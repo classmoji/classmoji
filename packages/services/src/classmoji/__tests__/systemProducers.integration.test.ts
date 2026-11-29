@@ -63,7 +63,12 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
       data: { classroom_id: classroom.id, title: `Module ${tag}`, is_published: true },
     });
     const repository = await prisma.repository.create({
-      data: { classroom_id: classroom.id, title: `lab-${tag}`, template: 'org/lab', type: 'INDIVIDUAL' },
+      data: {
+        classroom_id: classroom.id,
+        title: `lab-${tag}`,
+        template: 'org/lab',
+        type: 'INDIVIDUAL',
+      },
     });
     return { classroom, moduleId: mod.id, repositoryId: repository.id };
   };
@@ -133,16 +138,17 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
     });
 
   const rowsIn = (classroomId: string) =>
-    prisma.auditLog.findMany({ where: { classroom_id: classroomId }, orderBy: { timestamp: 'asc' } });
+    prisma.auditLog.findMany({
+      where: { classroom_id: classroomId },
+      orderBy: { timestamp: 'asc' },
+    });
 
   beforeAll(async () => {
     // Nothing to set up beyond the per-test fixtures.
   });
 
   afterAll(async () => {
-    await prisma.classroom
-      .deleteMany({ where: { git_org_id: { in: orgIds } } })
-      .catch(() => {});
+    await prisma.classroom.deleteMany({ where: { git_org_id: { in: orgIds } } }).catch(() => {});
     await prisma.gitOrganization.deleteMany({ where: { id: { in: orgIds } } }).catch(() => {});
     await prisma.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => {});
   });
@@ -152,8 +158,16 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
       const x = await makeClassroom((await makeOrg()).id);
       const y = await makeClassroom((await makeOrg()).id);
       const { userId } = await makeStudent(x.classroom.id);
-      const onTime = await makeAssignment(x.moduleId, x.repositoryId, new Date(Date.now() + 24 * HOUR));
-      const late = await makeAssignment(x.moduleId, x.repositoryId, new Date(Date.now() - 24 * HOUR));
+      const onTime = await makeAssignment(
+        x.moduleId,
+        x.repositoryId,
+        new Date(Date.now() + 24 * HOUR)
+      );
+      const late = await makeAssignment(
+        x.moduleId,
+        x.repositoryId,
+        new Date(Date.now() - 24 * HOUR)
+      );
       const repo = await makeRepo(x.classroom.id, x.repositoryId, userId);
       const subOnTime = await makeSubmission(repo.id, onTime.id, null);
       const subLate = await makeSubmission(repo.id, late.id, null);
@@ -165,7 +179,9 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
       });
 
       expect(touched.map(t => t.id).sort()).toEqual([subOnTime.id, subLate.id].sort());
-      const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({ where: { id: subOnTime.id } });
+      const saved = await prisma.gitRepoAssignment.findUniqueOrThrow({
+        where: { id: subOnTime.id },
+      });
       expect(saved).toMatchObject({ status: 'CLOSED', closed_at: pushedAt });
 
       const rows = await rowsIn(x.classroom.id);
@@ -187,7 +203,10 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
           sender: 'octo-student',
         },
       });
-      expect(byResource.get(subLate.id)?.data).toMatchObject({ assignment_id: late.id, late: true });
+      expect(byResource.get(subLate.id)?.data).toMatchObject({
+        assignment_id: late.id,
+        late: true,
+      });
       expect(await rowsIn(y.classroom.id)).toEqual([]);
     });
 

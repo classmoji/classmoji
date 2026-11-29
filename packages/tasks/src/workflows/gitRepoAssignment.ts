@@ -907,7 +907,9 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
       // app was uninstalled spawned one failing create_git_repos run per
       // unreleased repository, every night, all with the same error.
       const installationChecks = new Map<string, Promise<GitOrganizationLike | null>>();
-      const checkInstallation = (classroom: ClassroomRecord): Promise<GitOrganizationLike | null> => {
+      const checkInstallation = (
+        classroom: ClassroomRecord
+      ): Promise<GitOrganizationLike | null> => {
         const gitOrg = classroom.git_organization;
         const key = (gitOrg as { id?: string }).id ?? gitOrg.login ?? classroom.id;
         let check = installationChecks.get(key);
@@ -1043,7 +1045,8 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
 
             let failedRuns = 0;
             if (payloads.length > 0) {
-              const result = await createGithubRepositoryAssignmentTask.batchTriggerAndWait(payloads);
+              const result =
+                await createGithubRepositoryAssignmentTask.batchTriggerAndWait(payloads);
               failedRuns = (result?.runs ?? []).filter(run => !run.ok).length;
             }
 
@@ -1107,7 +1110,8 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
 
         // Imported here, not at the top: the helper imports this file for the
         // task it queues, and nothing else in this file needs it.
-        const { openAssignmentInExistingRepos } = await import('../helpers/openAssignmentInRepos.ts');
+        const { openAssignmentInExistingRepos } =
+          await import('../helpers/openAssignmentInRepos.ts');
 
         let opened = 0;
         let queuedRuns = 0;

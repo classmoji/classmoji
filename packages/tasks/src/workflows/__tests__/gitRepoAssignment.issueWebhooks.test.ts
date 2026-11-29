@@ -102,7 +102,11 @@ describe('issues.closed / issues.reopened', () => {
       sender: { login: 'octo-student', email: 'private@example.test' },
     });
     expect(mocks.updateTrigger).toHaveBeenCalledWith({
-      payload: { gitRepoAssignmentId: 'sub-1', status: 'CLOSED', closed_at: '2026-11-20T10:00:00Z' },
+      payload: {
+        gitRepoAssignmentId: 'sub-1',
+        status: 'CLOSED',
+        closed_at: '2026-11-20T10:00:00Z',
+      },
       audit: {
         source: 'webhook-git_repo_assignment_closed_handler',
         event: 'issue_closed',
@@ -152,7 +156,11 @@ describe('update_git_repo_assignment', () => {
     });
 
     const result = await run(workflows.updateRepositoryAssignmentTask, {
-      payload: { gitRepoAssignmentId: 'sub-1', status: 'CLOSED', closed_at: '2026-11-20T10:00:00Z' },
+      payload: {
+        gitRepoAssignmentId: 'sub-1',
+        status: 'CLOSED',
+        closed_at: '2026-11-20T10:00:00Z',
+      },
       audit,
     });
 
