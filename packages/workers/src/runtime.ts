@@ -1,11 +1,14 @@
 /**
  * The fetch handler a classmoji app exports from its `workers/app.ts`.
  *
- * Every request gets its own Prisma client on a Postgres connection opened
- * through the Worker's Hyperdrive binding (a connection belongs to the request
- * that opened it on workerd, so nothing is shared between requests), and the
- * app's React Router handler runs inside it with `{ env, ctx }` in its load
- * context (`context.get(cloudflareContext)`, ./context.ts).
+ * The app's React Router handler runs inside a Prisma request scope with
+ * `{ env, ctx }` in its load context (`context.get(cloudflareContext)`,
+ * ./context.ts). A request that uses the database gets its own Prisma client,
+ * built at its first database call, on a Postgres connection opened through
+ * the Worker's Hyperdrive binding (a connection belongs to the request that
+ * opened it on workerd, so nothing is shared between requests). One that
+ * doesn't (a 404, the health check, a signed-out page) builds no client and
+ * no adapter.
  */
 import { RouterContextProvider } from 'react-router';
 import { runWithPrisma } from '@classmoji/database';
@@ -58,7 +61,8 @@ export function createWorkerHandler<Env extends ClassmojiWorkerEnv>(
         });
         return new Response('Service misconfigured', { status: 503 });
       }
-      const adapter = new PrismaPg({ connectionString });
+      // Called only if the request touches the database (see runWithPrisma).
+      const adapter = () => new PrismaPg({ connectionString });
       // `waitUntil()` from @classmoji/database hands work to this request's
       // ctx.waitUntil, so un-awaited writes outlive the response.
       const loadContext = new RouterContextProvider();

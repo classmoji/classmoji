@@ -1,7 +1,9 @@
 /**
- * createWorkerHandler (../runtime.ts): one Prisma client per request on the
- * Hyperdrive connection, the React Router handler run inside it with
- * `{ env, ctx }` under `cloudflareContext`, and a clear 503 without a binding.
+ * createWorkerHandler (../runtime.ts): the React Router handler run inside a
+ * Prisma request scope with `{ env, ctx }` under `cloudflareContext`, given a
+ * factory for the request's Hyperdrive adapter (called only at the request's
+ * first database call: @classmoji/database's runWithPrisma, tested there),
+ * and a clear 503 without a binding.
  */
 import { RouterContextProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -59,8 +61,14 @@ describe('createWorkerHandler', () => {
     const response = await handler.fetch(request, env, ctx);
 
     expect(await response.text()).toBe('ok');
-    expect(db.adapters).toEqual([{ connectionString: 'postgres://hyperdrive/db' }]);
-    expect(db.runs).toEqual([db.adapters[0]]);
+    // The run gets a factory, not an adapter: nothing is built up front.
+    expect(db.adapters).toHaveLength(0);
+    expect(db.runs).toHaveLength(1);
+    expect(typeof db.runs[0]).toBe('function');
+    expect((db.runs[0] as () => unknown)()).toEqual({
+      connectionString: 'postgres://hyperdrive/db',
+    });
+    expect(db.adapters).toHaveLength(1);
     expect(requestHandler).toHaveBeenCalledTimes(1);
     const [received, loadContext] = requestHandler.mock.calls[0] as unknown as [
       Request,
@@ -84,13 +92,25 @@ describe('createWorkerHandler', () => {
     expect(ctx.waitUntil).toHaveBeenCalledWith(work);
   });
 
-  it('builds a new adapter for every request', async () => {
+  it('builds no adapter for a request whose run never asks for one', async () => {
+    const handler = createWorkerHandler(async () => new Response('Not Found', { status: 404 }));
+    const env = { HYPERDRIVE: { connectionString: 'postgres://h/db' } };
+    await handler.fetch(new Request('https://a/junk'), env, ctx);
+    await handler.fetch(new Request('https://a/health'), env, ctx);
+    expect(db.runs).toHaveLength(2);
+    expect(db.adapters).toHaveLength(0);
+  });
+
+  it("gives every request its own factory, each making that request's adapter", async () => {
     const handler = createWorkerHandler(async () => new Response('ok'));
     const env = { HYPERDRIVE: { connectionString: 'postgres://h/db' } };
     await handler.fetch(new Request('https://a/'), env, ctx);
     await handler.fetch(new Request('https://a/'), env, ctx);
+    expect(db.runs).toHaveLength(2);
+    expect(db.runs[0]).not.toBe(db.runs[1]);
+    const [first, second] = db.runs.map(run => (run as () => unknown)());
+    expect(first).not.toBe(second);
     expect(db.adapters).toHaveLength(2);
-    expect(db.adapters[0]).not.toBe(db.adapters[1]);
   });
 
   it('answers 503 without a Hyperdrive binding, without touching the database', async () => {

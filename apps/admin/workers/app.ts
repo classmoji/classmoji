@@ -2,8 +2,9 @@
  * apps/admin as a Cloudflare Worker (BUILD_TARGET=cloudflare builds only; on
  * Fly, server.ts serves the same React Router build with Express).
  *
- * Every request gets its own Prisma client over the HYPERDRIVE binding
- * (@classmoji/workers/runtime). Static assets are served by Workers Assets
+ * A request that uses the database gets its own Prisma client over the
+ * HYPERDRIVE binding, built at its first database call
+ * (@classmoji/workers/runtime); one that doesn't builds none. Static assets are served by Workers Assets
  * before the Worker runs. Loaders read the bindings with
  * `context.get(cloudflareContext)` (@classmoji/workers/context).
  *
