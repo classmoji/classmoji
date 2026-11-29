@@ -101,18 +101,36 @@ export interface ExecuteDeps {
   readDeckFile(classroomId: string, path: string): Promise<{ text: string; sha: string } | null>;
   /**
    * Commit `files` in one commit, only if each path's blob sha at the base
-   * commit is still `expectedShas[path]`; 'conflict' otherwise.
+   * commit is still `expectedShas[path]` (answering the commit's sha);
+   * 'conflict' otherwise.
    */
   commitDeckFiles(
     classroomId: string,
     files: { path: string; text: string }[],
     expectedShas: Record<string, string>,
     message: string
-  ): Promise<'conflict' | 'committed'>;
+  ): Promise<'conflict' | { commit: string | null }>;
+  /**
+   * The system row of a deck this run committed (best effort: it never fails
+   * the deck).
+   */
+  recordDeckRewritten(entry: DeckRewriteAudit): Promise<void>;
 
   log?(message: string, detail?: Record<string, unknown>): void;
   /** Wait between conflict retries (tests pass a recorder). */
   sleep?(ms: number): Promise<void>;
+}
+
+/** What a committed deck's system row says: ids and counts only. */
+export interface DeckRewriteAudit {
+  slideId: string;
+  classroomId: string;
+  commit: string | null;
+  /** Cloudinary references the commit replaced with `media://` ones. */
+  referencesRewritten: number;
+  /** Media rows the deck now points at, and how many of them this run created. */
+  mediaReferenced: number;
+  mediaCreated: number;
 }
 
 export type ItemOutcome = 'uploaded' | 'copied' | 'reused' | 'skipped' | 'failed';
@@ -315,6 +333,8 @@ export async function executeMigration(
   };
   /** classroomId → publicId → media id, verified through the delivery origin. */
   const verified = new Map<string, Map<string, string>>();
+  /** classroomId → the public ids whose copy this run created there (uploaded or copied). */
+  const created = new Map<string, Set<string>>();
   const servable = new Map<string, boolean>();
 
   // ── 1 + 2: copies, each verified before anything references it ────────────
@@ -400,6 +420,11 @@ export async function executeMigration(
     verified.set(item.classroomId, map);
     report.bytesByClassroom[item.classroomId] =
       (report.bytesByClassroom[item.classroomId] ?? 0) + (outcome === 'reused' ? 0 : item.bytes);
+    if (outcome === 'uploaded' || outcome === 'copied') {
+      const ids = created.get(item.classroomId) ?? new Set<string>();
+      ids.add(item.publicId);
+      created.set(item.classroomId, ids);
+    }
     record(outcome, mediaId);
   }
 
@@ -429,6 +454,7 @@ export async function executeMigration(
         const changed: { path: string; text: string }[] = [];
         const expected: Record<string, string> = {};
         let replaced = 0;
+        const rewrittenIds = new Set<string>();
         for (const { path } of deck.files) {
           const current = await deps.readDeckFile(deck.classroomId, path);
           if (!current) continue;
@@ -437,6 +463,7 @@ export async function executeMigration(
           changed.push({ path, text: next.text });
           expected[path] = current.sha;
           replaced += next.replaced;
+          for (const publicId of next.publicIds) rewrittenIds.add(publicId);
         }
         if (changed.length === 0) {
           entry.outcome = 'unchanged';
@@ -448,9 +475,23 @@ export async function executeMigration(
           expected,
           COMMIT_MESSAGE
         );
-        if (result === 'committed') {
+        if (result !== 'conflict') {
           entry.outcome = 'rewritten';
           entry.replaced = replaced;
+          // After the commit, and never failing the deck it describes.
+          const createdHere = created.get(deck.classroomId);
+          await deps
+            .recordDeckRewritten({
+              slideId: deck.slideId,
+              classroomId: deck.classroomId,
+              commit: result.commit,
+              referencesRewritten: replaced,
+              mediaReferenced: rewrittenIds.size,
+              mediaCreated: [...rewrittenIds].filter(id => createdHere?.has(id)).length,
+            })
+            .catch(error =>
+              log('Deck audit row failed', { slideId: deck.slideId, error: errText(error) })
+            );
           break;
         }
         log('Deck changed while rewriting; re-reading', { slideId: deck.slideId, attempt });

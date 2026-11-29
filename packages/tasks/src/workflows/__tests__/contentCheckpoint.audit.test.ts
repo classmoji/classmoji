@@ -4,7 +4,9 @@
  * by their highest role in any invite state (the role collab admits an editor
  * by and records on its join rows), naming its surface
  * (`task:content_checkpoint`) and the checkpoint's other editors. When none of
- * them holds a role, no row is written and one `audit_miss` line is left.
+ * them holds a role (or there are none: a merged outside edit's checkpoint),
+ * the row is a system row instead (source `content-checkpoint`, the editors
+ * listed by id). Never both.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -38,12 +40,14 @@ function memberships(
 }
 
 let record: ReturnType<typeof vi.fn>;
+let recordSystem: ReturnType<typeof vi.fn>;
 let consoleError: { mock: { calls: unknown[][] }; mockRestore(): void };
 
 beforeEach(() => {
   findMany.mockReset();
   record = vi.fn(async () => ({ written: true }));
-  Object.assign(ClassmojiService, { audit: { ...ClassmojiService.audit, record } });
+  recordSystem = vi.fn(async () => ({ written: true }));
+  Object.assign(ClassmojiService, { audit: { ...ClassmojiService.audit, record, recordSystem } });
   consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -140,29 +144,47 @@ describe('the checkpoint audit row', () => {
     expect(auditMisses()).toHaveLength(0);
   });
 
-  it('writes no row, and leaves one audit_miss, when no editor holds a role', async () => {
+  it('writes a system row when no editor holds a role, listing them by id', async () => {
     memberships({});
 
     await realCheckpointDeps().audit({ ...entry, editors: ['removed-teacher', 'removed-student'] });
 
     expect(record).not.toHaveBeenCalled();
-    expect(auditMisses()).toHaveLength(1);
-    const [, line] = auditMisses()[0];
-    expect(JSON.parse(line as string)).toEqual({
-      reason: 'no editor holds a role in the classroom',
-      row: {
-        classroom_id: 'class-1',
-        action: 'COLLAB_CHECKPOINT',
-        resource_type: 'PAGES',
-        resource_id: 'page-1',
-        data: {
-          tool: 'task:content_checkpoint',
-          commit: 'abc123',
-          version: 7,
-          runId: 'run_1',
-          editors: ['removed-teacher', 'removed-student'],
-        },
+    expect(recordSystem).toHaveBeenCalledTimes(1);
+    expect(recordSystem).toHaveBeenCalledWith({
+      classroomId: 'class-1',
+      action: 'COLLAB_CHECKPOINT',
+      resourceType: 'PAGES',
+      resourceId: 'page-1',
+      source: 'content-checkpoint',
+      data: {
+        commit: 'abc123',
+        version: 7,
+        kind: 'page',
+        runId: 'run_1',
+        editors: ['removed-teacher', 'removed-student'],
       },
     });
+    expect(auditMisses()).toHaveLength(0);
+  });
+
+  it('writes a system row for a checkpoint with no editors at all', async () => {
+    memberships({});
+    await realCheckpointDeps().audit({ ...entry, kind: 'deck', docId: 'deck-1', editors: [] });
+    expect(findMany).not.toHaveBeenCalled();
+    expect(recordSystem).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resourceType: 'SLIDES',
+        resourceId: 'deck-1',
+        data: expect.objectContaining({ kind: 'deck', editors: [] }),
+      })
+    );
+  });
+
+  it("a person's row is the only row", async () => {
+    memberships({ 'teacher-1': [{ role: 'TEACHER', has_accepted_invite: true }] });
+    await realCheckpointDeps().audit(entry);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(recordSystem).not.toHaveBeenCalled();
   });
 });
