@@ -18,6 +18,7 @@ const late = vi.hoisted(() => ({ reject: (_error: Error) => {} }));
 
 vi.mock('@classmoji/database', () => ({
   runWithPrisma: (_adapter: unknown, fn: () => Promise<unknown>) => fn(),
+  prismaRequestReleaser: () => async () => {},
   waitUntil: () => {},
 }));
 vi.mock('@classmoji/database/pg-adapter', () => ({ PrismaPg: class {} }));

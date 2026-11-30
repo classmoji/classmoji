@@ -9,12 +9,15 @@ import { RouterContextProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setErrorReporter, type ReportContext } from '@classmoji/utils/error-report';
 
-import { cloudflareContext } from '../context.ts';
+import { cloudflareContext, type CloudflareContext } from '../context.ts';
 
 const db = vi.hoisted(() => ({
   runs: [] as unknown[],
   adapters: [] as { connectionString: string }[],
   waitUntils: [] as (((p: Promise<unknown>) => void) | undefined)[],
+  /** What happened, in order: 'release' marks each request's disconnect. */
+  events: [] as string[],
+  releaseError: null as Error | null,
 }));
 
 vi.mock('@classmoji/database', () => ({
@@ -29,6 +32,10 @@ vi.mock('@classmoji/database', () => ({
       return fn();
     }
   ),
+  prismaRequestReleaser: vi.fn(() => async () => {
+    db.events.push('release');
+    if (db.releaseError) throw db.releaseError;
+  }),
 }));
 vi.mock('@classmoji/database/pg-adapter', () => ({
   PrismaPg: class {
@@ -44,13 +51,35 @@ vi.mock('@classmoji/database/pg-adapter', () => ({
 
 const { createWorkerHandler } = await import('../runtime.ts');
 
-const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn() };
+/** The platform's ctx: keeps every promise handed to waitUntil. */
+const handed: Promise<unknown>[] = [];
+const ctx = {
+  waitUntil: vi.fn((promise: Promise<unknown>) => {
+    handed.push(promise);
+  }),
+  passThroughOnException: vi.fn(),
+};
+
+/** Lets every promise handed to the platform's waitUntil, new ones included, settle. */
+async function drain() {
+  for (let i = 0; i < 50; i++) {
+    await Promise.allSettled([...handed]);
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+}
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const env = { HYPERDRIVE: { connectionString: 'postgres://h/db' } };
 
 beforeEach(() => {
   db.runs.length = 0;
   db.adapters.length = 0;
   db.waitUntils.length = 0;
-  ctx.waitUntil.mockReset();
+  db.events.length = 0;
+  db.releaseError = null;
+  handed.length = 0;
+  ctx.waitUntil.mockClear();
+  ctx.passThroughOnException.mockClear();
 });
 
 describe('createWorkerHandler', () => {
@@ -81,7 +110,14 @@ describe('createWorkerHandler', () => {
     expect(received).toBe(request);
     // React Router 8 refuses any load context that is not a provider.
     expect(loadContext).toBeInstanceOf(RouterContextProvider);
-    expect(loadContext.get(cloudflareContext)).toEqual({ env, ctx });
+    const cf = loadContext.get(cloudflareContext);
+    expect(cf?.env).toBe(env);
+    // The request's ctx, its waitUntil tracked (see below), the rest its own.
+    cf?.ctx.passThroughOnException();
+    expect(ctx.passThroughOnException).toHaveBeenCalledOnce();
+    const work = Promise.resolve();
+    cf?.ctx.waitUntil(work);
+    expect(ctx.waitUntil).toHaveBeenCalledWith(work);
   });
 
   it("gives the run the request's ctx.waitUntil", async () => {
@@ -154,5 +190,203 @@ describe('createWorkerHandler', () => {
       setErrorReporter(null);
       error.mockRestore();
     }
+  });
+
+  describe("disconnects the request's client once the request is over", () => {
+    it('after a streamed body has been read to the end, not before', async () => {
+      let push!: (text: string | null) => void;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          push = text =>
+            text === null ? controller.close() : controller.enqueue(new TextEncoder().encode(text));
+        },
+      });
+      const response = await createWorkerHandler(async () => {
+        db.events.push('handler');
+        return new Response(body, { status: 201, statusText: 'Made', headers: { 'x-a': '1' } });
+      }).fetch(new Request('https://a/'), env, ctx);
+      expect([response.status, response.statusText, response.headers.get('x-a')]).toEqual([
+        201,
+        'Made',
+        '1',
+      ]);
+      push('one ');
+      await sleep(5);
+      expect(db.events).toEqual(['handler']);
+      push('two');
+      push(null);
+      expect(await response.text()).toBe('one two');
+      await drain();
+      expect(db.events).toEqual(['handler', 'release']);
+    });
+
+    it('after a body that errors, or that the client cancels', async () => {
+      const failing = await createWorkerHandler(
+        async () =>
+          new Response(
+            new ReadableStream({
+              pull(controller) {
+                controller.error(new Error('render failed'));
+              },
+            })
+          )
+      ).fetch(new Request('https://a/'), env, ctx);
+      await expect(failing.text()).rejects.toThrow('render failed');
+      await drain();
+      expect(db.events).toEqual(['release']);
+
+      const endless = await createWorkerHandler(
+        async () =>
+          new Response(
+            new ReadableStream({
+              pull(controller) {
+                controller.enqueue(new Uint8Array(8));
+              },
+            })
+          )
+      ).fetch(new Request('https://a/'), env, ctx);
+      const reader = (endless.body as ReadableStream<Uint8Array>).getReader();
+      await reader.read();
+      await sleep(5);
+      expect(db.events).toEqual(['release']);
+      await reader.cancel('client went away');
+      await drain();
+      expect(db.events).toEqual(['release', 'release']);
+    });
+
+    it('passes the response on whole: every Set-Cookie, and its Content-Length on workerd', async () => {
+      const lengths: number[] = [];
+      // workerd's FixedLengthStream, as far as watchBody uses it.
+      vi.stubGlobal(
+        'FixedLengthStream',
+        class extends TransformStream<Uint8Array, Uint8Array> {
+          constructor(length: number) {
+            super();
+            lengths.push(length);
+          }
+        }
+      );
+      try {
+        const handler = createWorkerHandler(async request =>
+          request.url.endsWith('/sized')
+            ? new Response('hello', {
+                headers: [
+                  ['set-cookie', 'a=1; Path=/'],
+                  ['set-cookie', 'b=2; Path=/'],
+                  ['content-length', '5'],
+                ],
+              })
+            : new Response('streamed')
+        );
+        const sized = await handler.fetch(new Request('https://a/sized'), env, ctx);
+        expect(sized.headers.getSetCookie()).toEqual(['a=1; Path=/', 'b=2; Path=/']);
+        expect(sized.headers.get('content-length')).toBe('5');
+        expect(await sized.text()).toBe('hello');
+        expect(lengths).toEqual([5]);
+        // No declared length: a plain stream.
+        expect(await (await handler.fetch(new Request('https://a/'), env, ctx)).text()).toBe(
+          'streamed'
+        );
+        expect(lengths).toEqual([5]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      await drain();
+      expect(db.events).toEqual(['release', 'release']);
+    });
+
+    it.each([
+      ['a redirect', () => new Response(null, { status: 302, headers: { location: '/x' } })],
+      ['a 304', () => new Response(null, { status: 304 })],
+    ])('at once for %s (no body), returning that response itself', async (_name, make) => {
+      const original = make();
+      const response = await createWorkerHandler(async () => original).fetch(
+        new Request('https://a/'),
+        env,
+        ctx
+      );
+      expect(response).toBe(original);
+      await drain();
+      expect(db.events).toEqual(['release']);
+    });
+
+    it('when the handler throws, which still reaches the caller', async () => {
+      await expect(
+        createWorkerHandler(async () => {
+          throw new Error('loader crashed');
+        }).fetch(new Request('https://a/'), env, ctx)
+      ).rejects.toThrow('loader crashed');
+      await drain();
+      expect(db.events).toEqual(['release']);
+    });
+
+    it('after all waitUntil work, including work that work started', async () => {
+      const response = await createWorkerHandler(async (_request, loadContext) => {
+        const dbWaitUntil = db.waitUntils.at(-1) as (p: Promise<unknown>) => void;
+        const platform = (loadContext.get(cloudflareContext) as CloudflareContext).ctx;
+        dbWaitUntil(
+          (async () => {
+            await sleep(5);
+            db.events.push('write 1');
+            dbWaitUntil(
+              (async () => {
+                await sleep(5);
+                db.events.push('write 2');
+              })()
+            );
+          })()
+        );
+        platform.waitUntil(
+          (async () => {
+            await sleep(12);
+            db.events.push('ctx work');
+            throw new Error('a failed write is still settled');
+          })()
+        );
+        return new Response('ok');
+      }).fetch(new Request('https://a/'), env, ctx);
+      expect(await response.text()).toBe('ok');
+      await drain();
+      // Whatever order the work finished in, the disconnect came after all of it.
+      expect(db.events.at(-1)).toBe('release');
+      expect(db.events.slice(0, -1).sort()).toEqual(['ctx work', 'write 1', 'write 2']);
+    });
+
+    it('in a promise handed to the platform, so the isolate stays up for it', async () => {
+      await createWorkerHandler(async () => new Response(null, { status: 204 })).fetch(
+        new Request('https://a/'),
+        env,
+        ctx
+      );
+      expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+      await handed[0];
+      expect(db.events).toEqual(['release']);
+    });
+
+    it('reports a failed disconnect and flushes it, without touching the response', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const reported: Array<{ error: unknown; context: ReportContext }> = [];
+      const flush = vi.fn(async () => true);
+      setErrorReporter({ capture: (e, context) => reported.push({ error: e, context }), flush });
+      db.releaseError = new Error('pool end failed');
+      try {
+        const response = await createWorkerHandler(async () => new Response('fine')).fetch(
+          new Request('https://a/'),
+          env,
+          ctx
+        );
+        expect([response.status, await response.text()]).toEqual([200, 'fine']);
+        await drain();
+        expect(reported).toEqual([
+          { error: db.releaseError, context: { surface: 'workers.prisma_disconnect' } },
+        ]);
+        expect(flush).toHaveBeenCalled();
+        // The promise handed to the platform never rejects.
+        await expect(Promise.all(handed)).resolves.toBeDefined();
+      } finally {
+        setErrorReporter(null);
+        error.mockRestore();
+      }
+    });
   });
 });

@@ -1,7 +1,7 @@
 /**
  * The per-request client stand-in Workers builds use (../requestScope.ts).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createRequestScope } from '../requestScope.ts';
 
 interface FakeClient {
@@ -225,6 +225,104 @@ describe('createRequestScope', () => {
         )
       );
       expect(seen).toEqual({ a: 2, b: 20 });
+    });
+  });
+
+  describe('releaser', () => {
+    function releasing() {
+      const released: string[] = [];
+      const late: PropertyKey[] = [];
+      const s = createRequestScope<FakeClient, string>(
+        adapter => ({ name: adapter, user: { who: () => adapter }, whoAmI: () => adapter }),
+        {
+          release: async client => {
+            released.push(client.name);
+          },
+          onLateUse: prop => late.push(prop),
+        }
+      );
+      return { s, released, late };
+    }
+
+    it("releases the request's client once, after the run, from outside its context", async () => {
+      const { s, released } = releasing();
+      const release = await s.run('a', async () => {
+        void s.client.name;
+        return s.releaser();
+      });
+      expect(released).toEqual([]);
+      // Called with no request running: bound when it was made.
+      await release();
+      await release();
+      expect(released).toEqual(['a']);
+    });
+
+    it('releases nothing for a request that built no client', async () => {
+      const { s, released } = releasing();
+      const release = await s.run('a', async () => s.releaser());
+      await release();
+      expect(released).toEqual([]);
+    });
+
+    it('releases a client built late, in work after the run', async () => {
+      const { s, released } = releasing();
+      let late!: Promise<void>;
+      const release = await s.run('a', async () => {
+        late = (async () => {
+          await tick();
+          void s.client.name;
+        })();
+        return s.releaser();
+      });
+      await late;
+      await release();
+      expect(released).toEqual(['a']);
+    });
+
+    it('releases only its own request', async () => {
+      const { s, released } = releasing();
+      const [a, b] = await Promise.all(
+        ['a', 'b'].map(name =>
+          s.run(name, async () => {
+            await tick();
+            void s.client.name;
+            return s.releaser();
+          })
+        )
+      );
+      await b();
+      expect(released).toEqual(['b']);
+      await a();
+      expect(released).toEqual(['b', 'a']);
+    });
+
+    it('reports a use after the release, once per request, and still answers', async () => {
+      const { s, late } = releasing();
+      await s.run('a', async () => {
+        void s.client.name;
+        await s.releaser()();
+        expect(s.client.user.who()).toBe('a');
+        void s.client.name;
+      });
+      expect(late).toEqual(['user']);
+    });
+
+    it("passes the release's rejection to the caller", async () => {
+      const s = createRequestScope<FakeClient, string>(
+        adapter => ({ name: adapter, user: { who: () => adapter }, whoAmI: () => adapter }),
+        { release: vi.fn(async () => Promise.reject(new Error('end failed'))) }
+      );
+      const release = await s.run('a', async () => {
+        void s.client.name;
+        return s.releaser();
+      });
+      await expect(release()).rejects.toThrow('end failed');
+    });
+
+    it('does nothing outside a request', async () => {
+      const { s, released } = releasing();
+      await s.releaser()();
+      expect(released).toEqual([]);
     });
   });
 });
