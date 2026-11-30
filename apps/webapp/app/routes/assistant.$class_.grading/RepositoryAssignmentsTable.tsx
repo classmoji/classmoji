@@ -627,14 +627,6 @@ const RepositoryAssignmentsTable = ({
         <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Grading</h1>
       </div>
 
-      <div className="mb-4">
-        <GradingWidgetsRow
-          gradingProgress={gradingProgress}
-          assignmentHealth={assignmentHealth}
-          taOpsRows={taOpsRows}
-        />
-      </div>
-
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3 mb-4">
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap">
@@ -780,6 +772,14 @@ const RepositoryAssignmentsTable = ({
           </div>
         )}
       </section>
+
+      <div className="mt-4">
+        <GradingWidgetsRow
+          gradingProgress={gradingProgress}
+          assignmentHealth={assignmentHealth}
+          taOpsRows={taOpsRows}
+        />
+      </div>
     </div>
   );
 };
