@@ -653,8 +653,8 @@ const RepositoryAssignmentsTable = ({
           })}
         </div>
 
-        <div className="flex flex-col gap-2 pb-2 shrink-0">
-          <label className="flex items-center justify-between gap-2 w-48 text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap">
+        <div className="flex items-center gap-3 pb-2 shrink-0">
+          <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap">
             <span className="font-medium">My assigned only</span>
             <Switch
               size="small"
