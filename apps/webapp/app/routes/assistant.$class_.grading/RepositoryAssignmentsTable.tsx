@@ -24,14 +24,7 @@ import {
 import { openRepositoryAssignmentInGithub } from '~/utils/helpers.client';
 import dayjs from 'dayjs';
 import useStore from '~/store';
-import {
-  EmojiGrader,
-  UserThumbnailView,
-  SearchInput,
-  Countdown,
-  TableActionButtons,
-  Emoji,
-} from '~/components';
+import { EmojiGrader, UserThumbnailView, Countdown, TableActionButtons, Emoji } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import GradingWidgetsRow from './GradingWidgetsRow';
 import type { TaOpsRow } from '~/components/features/dashboard/TAOpsTable';
@@ -127,7 +120,8 @@ const TAB_ORDER: { key: TabKey; label: string }[] = [
 
 /** What each tab actually filters on, shown above its first group. */
 const tabDescriptions: Record<TabKey, string> = {
-  overview: "Submitted work that's still ungraded, plus anything ungraded past its grading deadline.",
+  overview:
+    "Submitted work that's still ungraded, plus anything ungraded past its grading deadline.",
   submitted: "Everything students have turned in, whether or not it's graded yet.",
   unsubmitted: "Work students haven't turned in yet.",
   ungraded: 'Everything with no grade yet — submitted or not.',
@@ -193,7 +187,6 @@ const RepositoryAssignmentsTable = ({
   const gitCtx = useGitContext();
   const web = useGitWeb();
   const { classroom, role } = useStore();
-  const [userQuery, setUserQuery] = useState('');
   // An owner is rarely a grader themselves, so "My assigned only" would most
   // often start on an empty queue; teachers and assistants, who this screen
   // was built for, keep the narrower default.
@@ -300,21 +293,9 @@ const RepositoryAssignmentsTable = ({
     [loadAnalytics]
   );
 
-  const base = showMyAssignments ? repositoryAssignments : allRepositoryAssignments;
-  const searched = useMemo(() => {
-    if (!userQuery.trim()) return base;
-    const q = userQuery.toLowerCase();
-    return base.filter(a => {
-      const student = a.git_repo?.student;
-      const team = a.git_repo?.team;
-      return (
-        student?.name?.toLowerCase().includes(q) ||
-        student?.login?.toLowerCase().includes(q) ||
-        team?.name?.toLowerCase().includes(q) ||
-        team?.slug?.toLowerCase().includes(q)
-      );
-    });
-  }, [base, userQuery]);
+  // The search box is off for now (removed from the header); no filtering
+  // beyond the My assigned only toggle until it's back.
+  const searched = showMyAssignments ? repositoryAssignments : allRepositoryAssignments;
 
   const counts = useMemo(() => {
     const submitted = searched.filter(a => a.status === 'CLOSED');
@@ -378,15 +359,19 @@ const RepositoryAssignmentsTable = ({
   // The active tab's rows, grouped by assignment in their first-seen order
   // (the service's own order), each group collapsible on its own.
   const groups = useMemo(() => {
-    const byAssignment = new Map<string, { assignmentId: string; title: string; rows: RepoAssignment[] }>();
+    const byAssignment = new Map<
+      string,
+      { assignmentId: string; title: string; rows: RepoAssignment[] }
+    >();
     for (const row of filtered) {
       const existing = byAssignment.get(row.assignment_id);
       if (existing) existing.rows.push(row);
-      else byAssignment.set(row.assignment_id, {
-        assignmentId: row.assignment_id,
-        title: row.assignment.title,
-        rows: [row],
-      });
+      else
+        byAssignment.set(row.assignment_id, {
+          assignmentId: row.assignment_id,
+          title: row.assignment.title,
+          rows: [row],
+        });
     }
     return [...byAssignment.values()];
   }, [filtered]);
@@ -627,62 +612,62 @@ const RepositoryAssignmentsTable = ({
         <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Grading</h1>
       </div>
 
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3 mb-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap">
-            <span className="font-medium">My assigned only</span>
-            <Switch
-              size="small"
-              onChange={value => setShowMyAssignments(value)}
-              checked={showMyAssignments}
-            />
-          </label>
-          <SearchInput
-            query={userQuery}
-            setQuery={setUserQuery}
-            placeholder="Search by name or login..."
-            className="flex-1 min-w-0 sm:flex-initial sm:w-64"
-          />
-        </div>
+      <div className="mb-4">
+        <GradingWidgetsRow
+          gradingProgress={gradingProgress}
+          assignmentHealth={assignmentHealth}
+          taOpsRows={taOpsRows}
+        />
       </div>
 
-      <div className="flex -mb-px relative overflow-x-auto">
-        {TAB_ORDER.map((tab, idx) => {
-          const isActive = tab.key === active;
-          const baseZ = TAB_ORDER.length - idx;
-          const zStyle = { zIndex: isActive ? 10 : baseZ };
-          const count = counts[tab.key];
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              data-testid={`grading-tab-${tab.key}`}
-              aria-selected={isActive}
-              data-active={isActive ? 'true' : 'false'}
-              onClick={() => setActive(tab.key)}
-              style={
-                isActive
-                  ? { ...zStyle, color: 'var(--accent)', borderTopColor: 'var(--accent)' }
-                  : zStyle
-              }
-              className={`relative px-3 py-1.5 text-xs sm:px-4 sm:py-2 sm:text-sm font-medium rounded-t-2xl border whitespace-nowrap transition-colors ${
-                idx > 0 ? '-ml-2' : ''
-              } ${
-                isActive
-                  ? 'bg-panel border-line border-b-transparent'
-                  : 'bg-nav-hover text-ink-3 border-line hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              {tab.label}
-              <span
-                className={`ml-2 text-xs tabular-nums ${isActive ? 'text-ink-3' : 'text-ink-4'}`}
+      <div className="flex items-center justify-between gap-3 -mb-px relative">
+        <div className="flex overflow-x-auto">
+          {TAB_ORDER.map((tab, idx) => {
+            const isActive = tab.key === active;
+            const baseZ = TAB_ORDER.length - idx;
+            const zStyle = { zIndex: isActive ? 10 : baseZ };
+            const count = counts[tab.key];
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                data-testid={`grading-tab-${tab.key}`}
+                aria-selected={isActive}
+                data-active={isActive ? 'true' : 'false'}
+                onClick={() => setActive(tab.key)}
+                style={
+                  isActive
+                    ? { ...zStyle, color: 'var(--accent)', borderTopColor: 'var(--accent)' }
+                    : zStyle
+                }
+                className={`relative px-3 py-1.5 text-xs sm:px-4 sm:py-2 sm:text-sm font-medium rounded-t-2xl border whitespace-nowrap transition-colors ${
+                  idx > 0 ? '-ml-2' : ''
+                } ${
+                  isActive
+                    ? 'bg-panel border-line border-b-transparent'
+                    : 'bg-nav-hover text-ink-3 border-line hover:text-gray-800 dark:hover:text-gray-200'
+                }`}
               >
-                {count}
-              </span>
-            </button>
-          );
-        })}
+                {tab.label}
+                <span
+                  className={`ml-2 text-xs tabular-nums ${isActive ? 'text-ink-3' : 'text-ink-4'}`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap pb-2 shrink-0">
+          <span className="font-medium">My assigned only</span>
+          <Switch
+            size="small"
+            onChange={value => setShowMyAssignments(value)}
+            checked={showMyAssignments}
+          />
+        </label>
       </div>
 
       <section className="rounded-2xl rounded-tl-none bg-panel border border-line p-4 sm:p-5 min-h-[calc(100vh-10rem)] flex flex-col">
@@ -772,14 +757,6 @@ const RepositoryAssignmentsTable = ({
           </div>
         )}
       </section>
-
-      <div className="mt-4">
-        <GradingWidgetsRow
-          gradingProgress={gradingProgress}
-          assignmentHealth={assignmentHealth}
-          taOpsRows={taOpsRows}
-        />
-      </div>
     </div>
   );
 };
