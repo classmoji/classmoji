@@ -11,6 +11,7 @@ import {
   IconClockExclamation,
   IconListDetails,
   IconChevronDown,
+  IconChevronRight,
 } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import {
@@ -187,6 +188,18 @@ const RepositoryAssignmentsTable = ({
 
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   const [analyticsCache, setAnalyticsCache] = useState<Record<string, CacheEntry>>({});
+  // Rows group by assignment (the Assignment column moved into each group's
+  // header), collapsed by assignment id; empty = every group shown, same as
+  // a module card on the Modules page starting expanded.
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  const toggleGroup = useCallback((assignmentId: string) => {
+    setCollapsedGroups(prev => {
+      const next = new Set(prev);
+      if (next.has(assignmentId)) next.delete(assignmentId);
+      else next.add(assignmentId);
+      return next;
+    });
+  }, []);
 
   const loadAnalytics = useCallback(async (repoAssignmentId: string) => {
     setAnalyticsCache(prev => {
@@ -332,6 +345,22 @@ const RepositoryAssignmentsTable = ({
     }
   }, [active, searched]);
 
+  // The active tab's rows, grouped by assignment in their first-seen order
+  // (the service's own order), each group collapsible on its own.
+  const groups = useMemo(() => {
+    const byAssignment = new Map<string, { assignmentId: string; title: string; rows: RepoAssignment[] }>();
+    for (const row of filtered) {
+      const existing = byAssignment.get(row.assignment_id);
+      if (existing) existing.rows.push(row);
+      else byAssignment.set(row.assignment_id, {
+        assignmentId: row.assignment_id,
+        title: row.assignment.title,
+        rows: [row],
+      });
+    }
+    return [...byAssignment.values()];
+  }, [filtered]);
+
   useEffect(() => {
     // When switching data sources, reset page implicitly via key (Table handles this)
   }, [showMyAssignments]);
@@ -385,23 +414,6 @@ const RepositoryAssignmentsTable = ({
         ) : (
           <CommitCount snapshot={record.analytics_snapshot} size="lg" />
         ),
-    },
-    {
-      title: 'Assignment',
-      dataIndex: ['assignment', 'title'],
-      key: 'assignment',
-      render: (title: string, record: RepoAssignment) => {
-        const page = instructionPages[record.assignment_id];
-        if (!page || !classSlug) return title;
-        return (
-          <Link
-            to={`/${rolePrefix}/${classSlug}/pages/${page.id}`}
-            className="text-primary-600 hover:underline dark:text-primary-300"
-          >
-            {title}
-          </Link>
-        );
-      },
     },
     {
       title: 'Grade',
@@ -534,6 +546,43 @@ const RepositoryAssignmentsTable = ({
     },
   ];
 
+  // Shared by every group's table: each row's expand toggle is keyed by its
+  // own id, so it works the same whichever group's table renders it.
+  const expandableConfig = {
+    expandedRowKeys: expandedKeys,
+    showExpandColumn: false,
+    expandedRowClassName: () => 'analytics-expanded-row',
+    expandedRowRender: (record: RepoAssignment) => {
+      const entry = analyticsCache[record.id];
+      return (
+        <div className="px-1 py-2 animate-[fadeSlideIn_240ms_cubic-bezier(0.22,1,0.36,1)_both]">
+          {!entry || entry.status === 'loading' ? (
+            <div className="py-4">
+              <Skeleton active paragraph={{ rows: 4 }} />
+            </div>
+          ) : entry.status === 'error' ? (
+            <Alert
+              type="error"
+              showIcon
+              title="Couldn't load analytics"
+              description={entry.message}
+              closable
+            />
+          ) : (
+            <GitHubStatsPanel
+              snapshot={entry.data.snapshot}
+              deadline={entry.data.deadline}
+              repositoryId={entry.data.repositoryId}
+              students={entry.data.students}
+              refreshing={Boolean(entry.refreshing)}
+              onRefresh={() => refreshAnalytics(record.id)}
+            />
+          )}
+        </div>
+      );
+    },
+  };
+
   return (
     <div className="flex flex-col">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mt-2 mb-4 sm:min-h-8">
@@ -611,55 +660,65 @@ const RepositoryAssignmentsTable = ({
             );
           })()
         ) : (
-          <Table
-            columns={columns}
-            dataSource={filtered}
-            rowKey="id"
-            rowHoverable={false}
-            size="middle"
-            scroll={{ x: 'max-content' }}
-            pagination={{
-              pageSize: 15,
-              showSizeChanger: true,
-              showQuickJumper: true,
-              pageSizeOptions: ['10', '15', '25', '50'],
-              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total}`,
-            }}
-            expandable={{
-              expandedRowKeys: expandedKeys,
-              showExpandColumn: false,
-              expandedRowClassName: () => 'analytics-expanded-row',
-              expandedRowRender: (record: RepoAssignment) => {
-                const entry = analyticsCache[record.id];
-                return (
-                  <div className="px-1 py-2 animate-[fadeSlideIn_240ms_cubic-bezier(0.22,1,0.36,1)_both]">
-                    {!entry || entry.status === 'loading' ? (
-                      <div className="py-4">
-                        <Skeleton active paragraph={{ rows: 4 }} />
-                      </div>
-                    ) : entry.status === 'error' ? (
-                      <Alert
-                        type="error"
-                        showIcon
-                        title="Couldn't load analytics"
-                        description={entry.message}
-                        closable
-                      />
+          <div className="flex flex-col gap-3">
+            {groups.map(group => {
+              const isCollapsed = collapsedGroups.has(group.assignmentId);
+              const page = instructionPages[group.assignmentId];
+              return (
+                <div
+                  key={group.assignmentId}
+                  className="rounded-2xl bg-panel ring-1 ring-line overflow-hidden"
+                >
+                  {/* Group header: borrows the Modules page's module-card
+                      header (chevron + title + count), so an assignment
+                      group collapses the same way a module card does. */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => toggleGroup(group.assignmentId)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' || e.key === ' ') toggleGroup(group.assignmentId);
+                    }}
+                    className="flex items-center gap-2 px-4 sm:px-5 py-3 cursor-pointer select-none"
+                  >
+                    <span className="text-ink-3">
+                      {isCollapsed ? <IconChevronRight size={18} /> : <IconChevronDown size={18} />}
+                    </span>
+                    {page && classSlug ? (
+                      <Link
+                        to={`/${rolePrefix}/${classSlug}/pages/${page.id}`}
+                        onClick={e => e.stopPropagation()}
+                        className="min-w-0 flex-1 truncate font-semibold text-ink-1 hover:underline"
+                      >
+                        {group.title}
+                      </Link>
                     ) : (
-                      <GitHubStatsPanel
-                        snapshot={entry.data.snapshot}
-                        deadline={entry.data.deadline}
-                        repositoryId={entry.data.repositoryId}
-                        students={entry.data.students}
-                        refreshing={Boolean(entry.refreshing)}
-                        onRefresh={() => refreshAnalytics(record.id)}
-                      />
+                      <span className="min-w-0 flex-1 truncate font-semibold text-ink-1">
+                        {group.title}
+                      </span>
                     )}
+                    <span className="text-xs text-ink-3 whitespace-nowrap">
+                      {group.rows.length} submission{group.rows.length === 1 ? '' : 's'}
+                    </span>
                   </div>
-                );
-              },
-            }}
-          />
+                  {!isCollapsed && (
+                    <div className="border-t border-line">
+                      <Table
+                        columns={columns}
+                        dataSource={group.rows}
+                        rowKey="id"
+                        rowHoverable={false}
+                        size="middle"
+                        scroll={{ x: 'max-content' }}
+                        pagination={false}
+                        expandable={expandableConfig}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
       </section>
     </div>
