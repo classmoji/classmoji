@@ -100,7 +100,7 @@ export const resolveOwner = (repo: RepositoryInfo | null | undefined) =>
 type TabKey = 'overview' | 'submitted' | 'unsubmitted' | 'ungraded' | 'graded' | 'overdue' | 'all';
 
 const TAB_ORDER: { key: TabKey; label: string }[] = [
-  { key: 'overview', label: 'Overview' },
+  { key: 'overview', label: 'Needs attention' },
   { key: 'submitted', label: 'Submitted' },
   { key: 'unsubmitted', label: 'Unsubmitted' },
   { key: 'ungraded', label: 'Needs grading' },
@@ -108,6 +108,17 @@ const TAB_ORDER: { key: TabKey; label: string }[] = [
   { key: 'overdue', label: 'Overdue' },
   { key: 'all', label: 'All' },
 ];
+
+/** What each tab actually filters on, shown above its first group. */
+const tabDescriptions: Record<TabKey, string> = {
+  overview: "Submitted work that's still ungraded, plus anything ungraded past its grading deadline.",
+  submitted: "Everything students have turned in, whether or not it's graded yet.",
+  unsubmitted: "Work students haven't turned in yet.",
+  ungraded: 'Everything with no grade yet — submitted or not.',
+  graded: 'Work that already has a grade.',
+  overdue: 'Ungraded work past its grading deadline — submitted or not.',
+  all: 'Every submission in this classroom, whatever its status.',
+};
 
 interface EmptyState {
   icon: React.ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
@@ -380,6 +391,8 @@ const RepositoryAssignmentsTable = ({
       title: 'Owner',
       dataIndex: ['git_repo'],
       key: 'student',
+      width: 220,
+      ellipsis: true,
       render: (repo: RepositoryInfo | null | undefined) => {
         const user = resolveOwner(repo);
         return (
@@ -393,6 +406,8 @@ const RepositoryAssignmentsTable = ({
       title: web.terms.Repo,
       dataIndex: ['git_repo', 'repository', 'title'],
       key: 'repository',
+      width: 150,
+      ellipsis: true,
       filters:
         active === 'all'
           ? repositories.map(({ title }: ModuleItem) => ({ text: title, value: title }))
@@ -419,6 +434,7 @@ const RepositoryAssignmentsTable = ({
       title: 'Grade',
       key: 'grades',
       dataIndex: ['grades'],
+      width: 150,
       filters:
         active === 'all'
           ? [
@@ -441,6 +457,7 @@ const RepositoryAssignmentsTable = ({
       title: 'Status',
       dataIndex: ['status'],
       key: 'status',
+      width: 130,
       filters:
         active === 'all'
           ? [
@@ -467,6 +484,7 @@ const RepositoryAssignmentsTable = ({
       title: 'Grading Deadline',
       dataIndex: ['assignment', 'grader_deadline'],
       key: 'deadline',
+      width: 190,
       render: (deadline: string, record: RepoAssignment) => {
         const isOverdue = dayjs().isAfter(dayjs(deadline));
         return (
@@ -482,6 +500,7 @@ const RepositoryAssignmentsTable = ({
     {
       title: 'Actions',
       key: 'actions',
+      width: 260,
       render: (_: unknown, repoAssignment: RepoAssignment) => (
         <TableActionButtons
           onView={
@@ -646,6 +665,7 @@ const RepositoryAssignmentsTable = ({
       </div>
 
       <section className="rounded-2xl rounded-tl-none bg-panel border border-line p-4 sm:p-5 min-h-[calc(100vh-10rem)] flex flex-col">
+        <p className="mb-3 text-xs text-ink-3">{tabDescriptions[active]}</p>
         {filtered.length === 0 ? (
           (() => {
             const { icon: Icon, title, subtitle } = emptyStates[active];
@@ -665,13 +685,14 @@ const RepositoryAssignmentsTable = ({
               const isCollapsed = collapsedGroups.has(group.assignmentId);
               const page = instructionPages[group.assignmentId];
               return (
-                <div
-                  key={group.assignmentId}
-                  className="rounded-2xl bg-panel ring-1 ring-line overflow-hidden"
-                >
+                <div key={group.assignmentId}>
                   {/* Group header: borrows the Modules page's module-card
                       header (chevron + title + count), so an assignment
-                      group collapses the same way a module card does. */}
+                      group collapses the same way a module card does. No box
+                      of its own — a border around every group inside the
+                      section's own border read as a border within a border,
+                      so a plain rule under the title (only while expanded)
+                      is the only divider here. */}
                   <div
                     role="button"
                     tabIndex={0}
@@ -679,7 +700,7 @@ const RepositoryAssignmentsTable = ({
                     onKeyDown={e => {
                       if (e.key === 'Enter' || e.key === ' ') toggleGroup(group.assignmentId);
                     }}
-                    className="flex items-center gap-2 px-4 sm:px-5 py-3 cursor-pointer select-none"
+                    className="flex items-center gap-2 py-3 cursor-pointer select-none"
                   >
                     <span className="text-ink-3">
                       {isCollapsed ? <IconChevronRight size={18} /> : <IconChevronDown size={18} />}
@@ -703,18 +724,22 @@ const RepositoryAssignmentsTable = ({
                   </div>
                   {!isCollapsed && (
                     // Tabbed in under the header's chevron + title, so the
-                    // rows read as living under the group rather than a
-                    // separate boxed table; the grid lines antd draws between
-                    // rows are dropped for the same reason (the group card's
-                    // own ring is enough structure).
-                    <div className="pl-9 sm:pl-10 pr-4 sm:pr-5 pb-3 [&_.ant-table-thead_th]:!border-b-0 [&_.ant-table-tbody_td]:!border-b-0">
+                    // rows read as living under the group; the grid lines
+                    // antd draws between rows are dropped too.
+                    <div className="pl-9 sm:pl-10 pr-4 sm:pr-5 pt-3 pb-3 [&_.ant-table-thead_th]:!border-b-0 [&_.ant-table-tbody_td]:!border-b-0">
                       <Table
                         columns={columns}
                         dataSource={group.rows}
                         rowKey="id"
                         rowHoverable={false}
                         size="middle"
-                        scroll={{ x: 'max-content' }}
+                        // Fixed per-column widths (every column above sets
+                        // one) plus a fixed layout, so a group's columns line
+                        // up with every other group's and stay put switching
+                        // tabs — 'max-content' let each table's own content
+                        // re-size its columns independently.
+                        tableLayout="fixed"
+                        scroll={{ x: 1200 }}
                         pagination={false}
                         expandable={expandableConfig}
                       />
