@@ -17,6 +17,14 @@ import { reportError } from '@classmoji/utils/error-report';
 
 import { cloudflareContext } from './context.ts';
 
+/**
+ * Connections in one request's pg pool (pg's default is 10). Workers queue a
+ * request's seventh outgoing connection while six wait for a reply; five
+ * leaves one for its other subrequests (Sentry, fetches), as Cloudflare's
+ * Hyperdrive guide does.
+ */
+export const WORKER_POOL_MAX = 5;
+
 /** The Hyperdrive binding's shape (`env.HYPERDRIVE`). */
 export interface HyperdriveBinding {
   connectionString: string;
@@ -62,7 +70,7 @@ export function createWorkerHandler<Env extends ClassmojiWorkerEnv>(
         return new Response('Service misconfigured', { status: 503 });
       }
       // Called only if the request touches the database (see runWithPrisma).
-      const adapter = () => new PrismaPg({ connectionString });
+      const adapter = () => new PrismaPg({ connectionString, max: WORKER_POOL_MAX });
       // `waitUntil()` from @classmoji/database hands work to this request's
       // ctx.waitUntil, so un-awaited writes outlive the response.
       const loadContext = new RouterContextProvider();
