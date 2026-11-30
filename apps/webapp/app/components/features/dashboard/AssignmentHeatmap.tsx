@@ -11,6 +11,8 @@ export interface AssignmentHealthRow {
 
 interface AssignmentHeatmapProps {
   rows: AssignmentHealthRow[];
+  /** No card of its own: for embedding inside another card's own section. */
+  bare?: boolean;
 }
 
 /**
@@ -46,49 +48,55 @@ const Cell = ({ value, goodness }: { value: string; goodness: number | null }) =
   </div>
 );
 
-const AssignmentHeatmap = ({ rows }: AssignmentHeatmapProps) => {
+const AssignmentHeatmap = ({ rows, bare = false }: AssignmentHeatmapProps) => {
+  const body = (
+    <div className="overflow-auto max-h-[420px]">
+      <div className="min-w-[440px]">
+        <div className="grid grid-cols-[1.5fr_1fr_1fr_1fr] gap-2 text-xs uppercase tracking-wide text-ink-3 pb-2 border-b border-gray-100 dark:border-gray-700 mb-2">
+          <div>Assignment</div>
+          <div className="text-center">Sub Rate</div>
+          <div className="text-center">Median</div>
+          <div className="text-center">Regrade</div>
+        </div>
+
+        {rows.length === 0 ? (
+          <div className="text-sm text-ink-3 py-6 text-center">No assignments yet.</div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {rows.map(r => (
+              <div
+                key={r.assignmentId}
+                className="grid grid-cols-[1.5fr_1fr_1fr_1fr] gap-2 items-center"
+              >
+                <div className="text-sm text-ink-1 truncate" title={r.title}>
+                  {r.title}
+                </div>
+                <Cell
+                  value={`${Math.round(r.submissionRate * 100)}%`}
+                  goodness={goodnessSubmissionRate(r.submissionRate)}
+                />
+                <Cell
+                  value={r.medianGrade === null ? '—' : r.medianGrade.toFixed(0)}
+                  goodness={goodnessMedianGrade(r.medianGrade)}
+                />
+                <Cell
+                  value={`${Math.round(r.regradeRate * 100)}%`}
+                  goodness={goodnessRegradeRate(r.regradeRate)}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  if (bare) return body;
+
   return (
     <Card className="h-full !rounded-2xl" data-testid="assignment-heatmap">
       <CardHeader>Assignment Health</CardHeader>
-      <div className="overflow-auto max-h-[420px]">
-        <div className="min-w-[440px]">
-          <div className="grid grid-cols-[1.5fr_1fr_1fr_1fr] gap-2 text-xs uppercase tracking-wide text-ink-3 pb-2 border-b border-gray-100 dark:border-gray-700 mb-2">
-            <div>Assignment</div>
-            <div className="text-center">Sub Rate</div>
-            <div className="text-center">Median</div>
-            <div className="text-center">Regrade</div>
-          </div>
-
-          {rows.length === 0 ? (
-            <div className="text-sm text-ink-3 py-6 text-center">No assignments yet.</div>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              {rows.map(r => (
-                <div
-                  key={r.assignmentId}
-                  className="grid grid-cols-[1.5fr_1fr_1fr_1fr] gap-2 items-center"
-                >
-                  <div className="text-sm text-ink-1 truncate" title={r.title}>
-                    {r.title}
-                  </div>
-                  <Cell
-                    value={`${Math.round(r.submissionRate * 100)}%`}
-                    goodness={goodnessSubmissionRate(r.submissionRate)}
-                  />
-                  <Cell
-                    value={r.medianGrade === null ? '—' : r.medianGrade.toFixed(0)}
-                    goodness={goodnessMedianGrade(r.medianGrade)}
-                  />
-                  <Cell
-                    value={`${Math.round(r.regradeRate * 100)}%`}
-                    goodness={goodnessRegradeRate(r.regradeRate)}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+      {body}
     </Card>
   );
 };

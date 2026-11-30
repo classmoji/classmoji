@@ -33,6 +33,9 @@ import {
   Emoji,
 } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
+import GradingWidgetsRow from './GradingWidgetsRow';
+import type { TaOpsRow } from '~/components/features/dashboard/TAOpsTable';
+import type { AssignmentHealthRow } from '~/components/features/dashboard/AssignmentHeatmap';
 
 interface GradeEntry {
   id: string;
@@ -76,6 +79,14 @@ interface ModuleItem {
   title: string;
 }
 
+interface GradingProgressItem {
+  id?: string;
+  title: string;
+  progress: number;
+  student_deadline: string | Date | null;
+  [key: string]: unknown;
+}
+
 interface RepositoryAssignmentsTableProps {
   allRepositoryAssignments: RepoAssignment[];
   repositoryAssignments: RepoAssignment[];
@@ -85,6 +96,11 @@ interface RepositoryAssignmentsTableProps {
     | { emoji: string; grade: number; [key: string]: unknown }[];
   /** Each assignment's first linked page, keyed by assignment id. */
   instructionPages?: Record<string, { id: string; title: string }>;
+  /** The owner dashboard's own Grading progress / Assignment Health / TA
+   * Operations data. */
+  gradingProgress: GradingProgressItem[];
+  assignmentHealth: AssignmentHealthRow[];
+  taOpsRows: TaOpsRow[];
 }
 
 /**
@@ -170,6 +186,9 @@ const RepositoryAssignmentsTable = ({
   repositories,
   emojiMappings,
   instructionPages = {},
+  gradingProgress,
+  assignmentHealth,
+  taOpsRows,
 }: RepositoryAssignmentsTableProps) => {
   const gitCtx = useGitContext();
   const web = useGitWeb();
@@ -604,9 +623,19 @@ const RepositoryAssignmentsTable = ({
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mt-2 mb-4 sm:min-h-8">
-        <h1 className="text-base font-semibold leading-8 text-ink-2">Grading</h1>
+      <div className="mt-2 mb-4 sm:min-h-8">
+        <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Grading</h1>
+      </div>
 
+      <div className="mb-4">
+        <GradingWidgetsRow
+          gradingProgress={gradingProgress}
+          assignmentHealth={assignmentHealth}
+          taOpsRows={taOpsRows}
+        />
+      </div>
+
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3 mb-4">
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap">
             <span className="font-medium">My assigned only</span>
