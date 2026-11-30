@@ -87,15 +87,19 @@ const TAOpsTable = ({ rows, bare = false, showProgress = false }: TAOpsTableProp
   ];
 
   const table = (
-    <Table<TaOpsRow>
-      rowKey="taId"
-      size="small"
-      pagination={false}
-      dataSource={rows}
-      columns={columns}
-      scroll={{ x: true, y: 340 }}
-      locale={{ emptyText: 'No TAs yet.' }}
-    />
+    // Matches the Grading progress / Assignment Health tabs' own header
+    // style (antd's default header has its own shading, weight and case).
+    <div className="[&_.ant-table-thead_th]:!bg-transparent [&_.ant-table-thead_th]:!text-ink-4 [&_.ant-table-thead_th]:!text-xs [&_.ant-table-thead_th]:!font-semibold [&_.ant-table-thead_th]:!uppercase [&_.ant-table-thead_th]:!tracking-[0.08em] [&_.ant-table-thead_th]:!border-b [&_.ant-table-thead_th]:!border-line [&_.ant-table-thead_th]:before:!hidden">
+      <Table<TaOpsRow>
+        rowKey="taId"
+        size="small"
+        pagination={false}
+        dataSource={rows}
+        columns={columns}
+        scroll={{ x: true, y: 340 }}
+        locale={{ emptyText: 'No TAs yet.' }}
+      />
+    </div>
   );
 
   if (bare) return table;

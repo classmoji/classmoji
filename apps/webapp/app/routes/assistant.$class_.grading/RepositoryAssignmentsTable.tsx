@@ -612,13 +612,17 @@ const RepositoryAssignmentsTable = ({
         <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Grading</h1>
       </div>
 
-      <div className="mb-4">
-        <GradingWidgetsRow
-          gradingProgress={gradingProgress}
-          assignmentHealth={assignmentHealth}
-          taOpsRows={taOpsRows}
-        />
-      </div>
+      {/* Classroom-wide operational data; an assistant's own grading queue
+          stays just the queue, same as the dashboard not existing for them. */}
+      {(role === 'OWNER' || role === 'TEACHER') && (
+        <div className="mb-4">
+          <GradingWidgetsRow
+            gradingProgress={gradingProgress}
+            assignmentHealth={assignmentHealth}
+            taOpsRows={taOpsRows}
+          />
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-3 -mb-px relative">
         <div className="flex overflow-x-auto">
@@ -660,7 +664,7 @@ const RepositoryAssignmentsTable = ({
           })}
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap pb-2 shrink-0">
+        <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap pb-2 pr-4 shrink-0">
           <span className="font-medium">My assigned only</span>
           <Switch
             size="small"

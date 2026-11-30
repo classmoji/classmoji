@@ -52,7 +52,7 @@ const AssignmentHeatmap = ({ rows, bare = false }: AssignmentHeatmapProps) => {
   const body = (
     <div className="overflow-auto max-h-[420px]">
       <div className="min-w-[440px]">
-        <div className="grid grid-cols-[1.5fr_1fr_1fr_1fr] gap-2 text-xs uppercase tracking-wide text-ink-3 pb-2 border-b border-gray-100 dark:border-gray-700 mb-2">
+        <div className="grid grid-cols-[1.5fr_1fr_1fr_1fr] gap-2 text-xs font-semibold tracking-[0.08em] uppercase text-ink-4 pb-2 border-b border-line mb-2">
           <div>Assignment</div>
           <div className="text-center">Sub Rate</div>
           <div className="text-center">Median</div>
