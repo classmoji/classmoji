@@ -702,7 +702,12 @@ const RepositoryAssignmentsTable = ({
                     </span>
                   </div>
                   {!isCollapsed && (
-                    <div className="border-t border-line">
+                    // Tabbed in under the header's chevron + title, so the
+                    // rows read as living under the group rather than a
+                    // separate boxed table; the grid lines antd draws between
+                    // rows are dropped for the same reason (the group card's
+                    // own ring is enough structure).
+                    <div className="pl-9 sm:pl-10 pr-4 sm:pr-5 pb-3 [&_.ant-table-thead_th]:!border-b-0 [&_.ant-table-tbody_td]:!border-b-0">
                       <Table
                         columns={columns}
                         dataSource={group.rows}
