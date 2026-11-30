@@ -1,0 +1,1647 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Dashboard concepts</title>
+<style>
+/* ============ DESIGN PLAN ============
+   Subject: a single-class dashboard (CS 31 — Data Structures) for its owner
+   and for one student, drawn from Timepage + Apple Weather at once rather
+   than switched between them. Both inspirations show up in every layout:
+   Timepage's vertical, date-anchored calendar as the organizing spine, and
+   Weather's elevated self-contained card as the one visual unit everything
+   is built from. Three layouts recompose the same information:
+     Daybook  — a continuous dated spine, today's card sized up, quiet days thin
+     Rail     — Weather's sidebar+detail split, with a date rail standing in
+                for the location list, and a stable card grid as the detail pane
+     Clusters — every day of the week gets a full-width band with its own
+                small card cluster, an even planner rhythm instead of Daybook's
+                hero-weighted one
+   Color + type: Classmoji's own shipped tokens and its real typeface, Mona
+   Sans Variable (embedded below), not a new system. Status color (good/
+   warning/critical) is reserved; there is no class-identity color coding
+   since this view is scoped to one class. The owner's view carries no
+   per-student names, grades, or flags — it's written to be safe to project
+   in front of the whole class; that material lives in a grading tab instead. */
+:root {
+  --accent: #21883d; --accent-hover: #1b7334; --accent-soft: #e6f4ea; --accent-soft-2: #c8e6d2; --accent-ink: #14532d;
+  --paper: #fafaf9; --panel: #ffffff; --panel-tint: #f4f6ff; --sidebar: #ffffff;
+  --line: #dfe4ee; --line-2: #c9d0de; --line-strong: #a7afbf;
+  --ink-0: #14151a; --ink-1: #2b2d35; --ink-2: #5b5f69; --ink-3: #6d707b; --ink-4: #8a8d97;
+  --mint-bg: #e3f3e8; --sky-bg: #e6effb;
+  --amber-bg: #fbf1dc; --amber-ink: #8a5a12;
+  --rose-bg: #fde5ea; --rose-ink: #9a1f3a;
+  --shadow-card: 0 1px 2px rgba(20, 10, 40, 0.06);
+  --shadow-float: 0 10px 30px rgba(20, 25, 50, 0.12), 0 2px 6px rgba(20, 25, 50, 0.06);
+  --r-md: 8px; --r-lg: 12px; --r-xl: 14px; --r-2xl: 16px;
+  --sidebar-hover: rgba(20, 21, 26, 0.08);
+  --nav-hover: #eef1f8;
+  --burst-color: var(--accent);
+  --cal-office-bg: #ede9fe; --cal-office-border: #8b5cf6; --cal-office-ink: #5b21b6;
+  --cal-lecture-bg: #e0f2fe; --cal-lecture-border: #0ea5e9; --cal-lecture-ink: #075985;
+  --cal-lab-bg: #ccfbf1; --cal-lab-border: #14b8a6; --cal-lab-ink: #115e59;
+  --cal-assess-bg: #fef3c7; --cal-assess-border: #f59e0b; --cal-assess-ink: #92400e;
+  --cal-deadline-bg: #ffe4e6; --cal-deadline-border: #f43f5e; --cal-deadline-ink: #9f1239;
+  --font-sans: 'Mona Sans Variable', 'Mona Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --font-display: 'Mona Sans Variable', 'Mona Sans', 'Instrument Serif', 'Cormorant Garamond', Georgia, serif;
+  --grad-warn: linear-gradient(135deg, var(--amber-bg), var(--rose-bg) 65%, var(--panel) 100%);
+  --grad-calm: linear-gradient(135deg, var(--sky-bg), var(--mint-bg) 55%, var(--panel) 100%);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --accent: #3fb950; --accent-hover: #4fc960; --accent-soft: #23204a; --accent-soft-2: #2e2a5e; --accent-ink: #b7b0ff;
+    --paper: #0a0d17; --panel: #171a25; --panel-tint: #1c2030; --sidebar: #121521;
+    --line: #262a38; --line-2: #323648; --line-strong: #474c62;
+    --ink-0: #f1f2f6; --ink-1: #d9dbe3; --ink-2: #a4a9b8; --ink-3: #9398a6; --ink-4: #767c8c;
+    --mint-bg: #132a1f; --sky-bg: #112036;
+    --amber-bg: #362710; --amber-ink: #f3c76a;
+    --rose-bg: #3a1222; --rose-ink: #ff9bb8;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+    --sidebar-hover: rgba(241, 242, 246, 0.08);
+    --nav-hover: #1f2333;
+    --burst-color: #3fb950;
+    --cal-office-bg: #241b3d; --cal-office-border: #8b5cf6; --cal-office-ink: #ddd6fe;
+    --cal-lecture-bg: #0f2a3d; --cal-lecture-border: #0ea5e9; --cal-lecture-ink: #bae6fd;
+    --cal-lab-bg: #0f2e2b; --cal-lab-border: #14b8a6; --cal-lab-ink: #99f6e4;
+    --cal-assess-bg: #3a2a0f; --cal-assess-border: #f59e0b; --cal-assess-ink: #fde68a;
+    --cal-deadline-bg: #3a1420; --cal-deadline-border: #f43f5e; --cal-deadline-ink: #fecdd3;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --accent: #3fb950; --accent-hover: #4fc960; --accent-soft: #23204a; --accent-soft-2: #2e2a5e; --accent-ink: #b7b0ff;
+  --paper: #0a0d17; --panel: #171a25; --panel-tint: #1c2030; --sidebar: #121521;
+  --line: #262a38; --line-2: #323648; --line-strong: #474c62;
+  --ink-0: #f1f2f6; --ink-1: #d9dbe3; --ink-2: #a4a9b8; --ink-3: #9398a6; --ink-4: #767c8c;
+  --mint-bg: #132a1f; --sky-bg: #112036;
+  --amber-bg: #362710; --amber-ink: #f3c76a;
+  --rose-bg: #3a1222; --rose-ink: #ff9bb8;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --sidebar-hover: rgba(241, 242, 246, 0.08);
+  --nav-hover: #1f2333;
+  --burst-color: #3fb950;
+  --cal-office-bg: #241b3d; --cal-office-border: #8b5cf6; --cal-office-ink: #ddd6fe;
+  --cal-lecture-bg: #0f2a3d; --cal-lecture-border: #0ea5e9; --cal-lecture-ink: #bae6fd;
+  --cal-lab-bg: #0f2e2b; --cal-lab-border: #14b8a6; --cal-lab-ink: #99f6e4;
+  --cal-assess-bg: #3a2a0f; --cal-assess-border: #f59e0b; --cal-assess-ink: #fde68a;
+  --cal-deadline-bg: #3a1420; --cal-deadline-border: #f43f5e; --cal-deadline-ink: #fecdd3;
+  color-scheme: dark;
+}
+
+@font-face {
+  font-family: 'Mona Sans Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url('/_blob/24c0f6a258bb903273f2bbad17c3d271') format('woff2-variations');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+* { box-sizing: border-box; }
+html { font-size: 17px; }
+body {
+  background: var(--paper);
+  color: var(--ink-0);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top, 0px);
+  z-index: 30;
+  background: var(--paper);
+}
+h1, h2, h3 { font-weight: 600; margin: 0; }
+p { margin: 0; }
+button { font: inherit; color: inherit; }
+.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.icon--sm { width: 12px; height: 12px; }
+
+/* ---------- app shell: Classmoji's own floating sidebar (blank) + main area ---------- */
+.appshell { display: flex; gap: 1.5rem; min-height: 100vh; padding: 0.5rem 1.5rem 0.5rem 0.5rem; }
+.sidebar-placeholder { display: none; }
+@media (min-width: 1024px) {
+  .sidebar-placeholder {
+    display: flex; flex-direction: column; flex: none;
+    width: 240px;
+    position: sticky; top: 0.5rem; height: calc(100vh - 1rem);
+    background: var(--sidebar);
+    border: 1px solid var(--line);
+    border-radius: var(--r-2xl);
+    overflow: hidden;
+  }
+  .sidebar-placeholder-head {
+    height: 53px; flex: none;
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; padding-inline: 1rem;
+  }
+  .sidebar-placeholder-head span {
+    font-size: 0.6875rem; color: var(--ink-4);
+  }
+  .sidebar-nav { padding-top: 0.5rem; }
+  .sidebar-nav-link {
+    display: flex; align-items: center; gap: 0.6rem;
+    margin: 0 0.375rem; padding: 0.375rem 0.5rem;
+    border-radius: var(--r-md); color: var(--ink-1);
+    text-decoration: none;
+    transition: background-color 0.15s ease;
+  }
+  .sidebar-nav-link:hover { background: var(--sidebar-hover); }
+  .sidebar-nav-link--active { color: var(--ink-0); background: var(--accent-soft); }
+  .sidebar-nav-link--active:hover { background: var(--accent-soft); }
+  .sidebar-nav-link .icon { flex: none; width: 20px; height: 20px; stroke-width: 1.75; }
+}
+.main-area { flex: 1; min-width: 0; }
+.shell {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding-bottom: 3rem;
+}
+.segmented { display: inline-flex; background: var(--panel-tint); border: 1px solid var(--line); border-radius: 999px; padding: 3px; gap: 2px; }
+.segmented button {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  border: none; background: transparent; padding: 0.4rem 0.8rem;
+  border-radius: 999px; font-size: 0.8125rem; font-weight: 500; color: var(--ink-3);
+  cursor: pointer; transition: background 0.15s ease, color 0.15s ease;
+}
+.segmented button[aria-pressed="true"] { background: var(--panel); color: var(--ink-0); box-shadow: var(--shadow-card); }
+.segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.segmented button:hover:not([aria-pressed="true"]) { color: var(--ink-1); }
+
+.concepts-toggle {
+  position: fixed; top: 1rem; right: 1.25rem; z-index: 20;
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 999px;
+  padding: 0.4rem 0.9rem; font-size: 0.75rem; font-weight: 600; color: var(--ink-2);
+  box-shadow: var(--shadow-float); cursor: pointer; transition: color 0.15s ease;
+}
+.concepts-toggle:hover { color: var(--ink-0); }
+
+
+/* ---------- status + badges ---------- */
+.badge { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; flex: none; }
+.badge--good { background: var(--accent-soft); color: var(--accent-ink); }
+.badge--warning { background: var(--amber-bg); color: var(--amber-ink); }
+.badge--critical { background: var(--rose-bg); color: var(--rose-ink); }
+
+/* ---------- card system (shared by every layout) ---------- */
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-2xl); padding: 0.9rem 1.05rem; box-shadow: var(--shadow-card); min-width: 0; }
+.card--sm { flex: 1 1 230px; }
+.card--wide { flex: 1 1 100%; grid-column: span 2; }
+.card--hero, .card--hero-sm { border-radius: var(--r-2xl); box-shadow: none; flex: 1 1 100%; }
+.card--hero { padding: 1.5rem 1.75rem; }
+.card--hero-sm { padding: 1.05rem 1.2rem; flex: 1 1 260px; }
+.card--warn { background: var(--grad-warn); }
+.card--calm { background: var(--grad-calm); }
+.card--quiet { flex: 1 1 230px; background: transparent; border: 1px dashed var(--line-2); box-shadow: none; color: var(--ink-3); font-size: 0.8125rem; padding: 0.7rem 0.95rem; display: flex; align-items: center; gap: 0.4rem; }
+.card-eyebrow { color: var(--ink-2); font-size: 0.8125rem; font-weight: 500; }
+.card-figure { display: flex; align-items: flex-end; gap: 1rem; margin-top: 0.35rem; flex-wrap: wrap; }
+.card-number { font-family: var(--font-display); font-weight: 800; font-size: 3.25rem; line-height: 0.85; color: var(--ink-0); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.card--hero-sm .card-number { font-size: 2.25rem; }
+.card-figtext { padding-bottom: 0.25rem; }
+.card-headline { font-size: 1.0625rem; font-weight: 600; color: var(--ink-0); }
+.card-sub { font-size: 0.8125rem; color: var(--ink-2); margin-top: 0.15rem; }
+.card-head { display: flex; align-items: center; gap: 0.45rem; margin-bottom: 0.7rem; color: var(--ink-2); }
+.card-title { font-size: 0.8125rem; font-weight: 600; color: var(--ink-2); }
+.card-line { font-size: 0.8125rem; color: var(--ink-1); display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+.card-foot { font-size: 0.8125rem; color: var(--ink-3); margin-top: 0.65rem; }
+
+.itemlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+.item { display: flex; align-items: center; gap: 0.55rem; font-size: 0.8125rem; }
+.item-icon { color: var(--ink-3); }
+.item-body { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.item-name { color: var(--ink-0); font-weight: 500; }
+.item-meta { color: var(--ink-3); font-size: 0.75rem; margin-top: 0.1rem; }
+.item-trail { color: var(--ink-3); font-size: 0.75rem; flex: none; margin-left: auto; white-space: nowrap; }
+.item .badge { margin-left: auto; }
+
+/* ---------- heatmap + sparkline (reused across trend/engagement cards) ---------- */
+.heatmap { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 1fr); gap: 3px; height: 72px; }
+.heatmap > i { border-radius: 2px; background: var(--accent); }
+.lvl0 { opacity: 0.08; } .lvl1 { opacity: 0.25; } .lvl2 { opacity: 0.45; } .lvl3 { opacity: 0.7; } .lvl4 { opacity: 0.95; }
+.scale { display: flex; align-items: center; gap: 0.35rem; font-size: 0.75rem; color: var(--ink-3); margin-bottom: 0.6rem; margin-left: auto; }
+.scale-swatches { display: flex; gap: 2px; }
+.scale-swatches span { width: 9px; height: 9px; border-radius: 2px; }
+.card-row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; }
+.sparkline { width: 100%; height: auto; display: block; }
+.sparkline-value { font-weight: 700; color: var(--ink-0); }
+
+/* ---------- Layout 1: Daybook (vertical spine) ---------- */
+.spine { position: relative; margin-top: 1.25rem; display: flex; flex-direction: column; gap: 2.25rem; }
+.spine::before { content: ""; position: absolute; left: 3.25rem; top: 0.4rem; bottom: 0.4rem; width: 2px; background: var(--line); }
+.spine-row { display: grid; grid-template-columns: 3.25rem 1fr; column-gap: 1rem; position: relative; }
+.spine-date { display: flex; flex-direction: column; align-items: center; padding-top: 0.15rem; }
+.spine-weekday { font-size: 0.6875rem; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em; }
+.spine-daynum { font-family: var(--font-display); font-weight: 700; font-size: 1.5rem; color: var(--ink-1); font-variant-numeric: tabular-nums; }
+.spine-row--today .spine-daynum { color: var(--accent-ink); }
+.spine-node { position: absolute; left: calc(3.25rem - 5px); top: 0.55rem; width: 10px; height: 10px; border-radius: 50%; background: var(--panel); border: 2px solid var(--line-strong); }
+.spine-row--today .spine-node { border-color: var(--accent); background: var(--accent); }
+.spine-row--summary .spine-node { border-color: var(--line); }
+.spine-cards { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.weekstrip { display: flex; align-items: center; justify-content: space-between; gap: 1.25rem; flex-wrap: wrap; margin: 0.25rem 0 1rem; }
+.weekstrip-card { display: flex; flex: 1 1 auto; padding: 0.5rem 0.75rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-card); }
+.weekstrip-days { display: flex; flex: 1 1 auto; }
+.weekstrip-day {
+  flex: 1 1 0; display: flex; flex-direction: column; align-items: center; gap: 0.4rem;
+  padding: 0.4rem 0.3rem; border-radius: var(--r-md); min-width: 0;
+}
+
+.weekstrip-dow { font-size: 0.625rem; color: var(--ink-4); text-transform: uppercase; letter-spacing: 0.03em; }
+.weekstrip-day--today .weekstrip-dow { color: var(--accent-ink); }
+.weekstrip-date { font-size: 0.75rem; font-weight: 700; color: var(--ink-1); font-variant-numeric: tabular-nums; }
+.weekstrip-day--today .weekstrip-date { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; }
+.weekstrip-dots { display: flex; gap: 3px; height: 14px; align-items: center; }
+.dot { width: 5px; height: 5px; border-radius: 50%; flex: none; }
+.wk-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+.wk-icon--meeting { color: #0ea5e9; }
+.wk-icon--out { color: var(--accent); }
+.wk-icon--due { color: #f43f5e; }
+.wk-icon--assess { color: #f59e0b; }
+.spine::before { left: 4.5rem; }
+.spine-row { grid-template-columns: 4rem 1fr; column-gap: 1.75rem; }
+.spine-node { left: calc(4.5rem - 5px); top: 2rem; }
+.spine-date { align-items: flex-end; padding-right: 0.5rem; text-align: right; }
+.spine-weekday { white-space: nowrap; font-size: 0.75rem; font-weight: 500; letter-spacing: normal; text-transform: none; }
+.spine-daynum { font-size: 1.75rem; line-height: 1; }
+.spine-weekday { line-height: 1; }
+.spine-date { margin-top: -0.4rem; gap: 0.5rem; }
+.spine-node { top: 1.5625rem; }
+.daycol-cards { margin-top: 0.5rem; }
+.daycols { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.1rem; align-items: start; }
+.daycol-label { display: flex; align-items: center; gap: 0.4rem; margin: 0 0 0.55rem; font-size: 0.75rem; font-weight: 700; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.05em; }
+.daycol-cards { display: flex; flex-direction: column; gap: 0.6rem; }
+.daycol-cards > .card { flex: 0 0 auto; }
+.dashrow { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.9rem; margin-top: 1.75rem; }
+.dashrow .card { flex: 1 1 260px; }
+.dashrow .card-title { font-size: 1rem; }
+.dashrow .card-sub { margin: 0 0 0.85rem; }
+
+.retro-card { flex: 1 1 360px; min-width: 0; display: flex; flex-direction: column; }
+.retro-card--full { flex: 0 1 28rem; }
+.retro-tabs { display: flex; margin-bottom: -1px; position: relative; }
+.retro-tab {
+  position: relative; padding: 0.5rem 1rem; font-size: 0.8125rem; font-weight: 500;
+  border-radius: 15px 15px 0 0; border: 1px solid var(--line); border-bottom-color: var(--line);
+  background: var(--nav-hover); color: var(--ink-3); cursor: pointer; z-index: 1;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.retro-tab + .retro-tab { margin-left: -0.5rem; }
+.retro-tab--active {
+  background: var(--panel); color: var(--accent); border-top-color: var(--accent); border-bottom-color: transparent; z-index: 2;
+}
+.retro-tab:not(.retro-tab--active):hover { color: var(--ink-1); }
+.retro-panel {
+  position: relative; z-index: 1; flex: 1; display: grid;
+  border: 1px solid var(--line); border-radius: 0 var(--r-2xl) var(--r-2xl) var(--r-2xl);
+  background: var(--panel); box-shadow: var(--shadow-card); padding: 1.1rem 1.25rem 3.5rem;
+}
+.retro-panel-content { grid-area: 1 / 1; }
+.retro-panel-content--hidden { visibility: hidden; pointer-events: none; }
+.retro-panel-content .card-head { margin-bottom: 0.15rem; }
+
+/* ---------- shared page header (Calendar / Modules) ---------- */
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin: 2rem 0 1rem; }
+.page-title { font-size: 1.125rem; font-weight: 600; color: var(--ink-1); }
+.page-head-actions { display: flex; align-items: center; gap: 0.6rem; }
+
+/* ---------- Calendar ---------- */
+.cal-shell { border-radius: var(--r-2xl); background: var(--panel); border: 1px solid var(--line); overflow: hidden; }
+.cal-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; padding: 1.1rem 1.4rem 0.9rem; }
+.cal-nav { display: flex; align-items: center; gap: 0.1rem; }
+.cal-nav-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 1.9rem; height: 1.9rem;
+  border-radius: 999px; border: none; background: transparent; color: var(--ink-3); cursor: pointer;
+}
+.cal-nav-btn:hover { background: var(--nav-hover); color: var(--ink-1); }
+.cal-nav-btn .icon { width: 17px; height: 17px; }
+.cal-today-btn {
+  padding: 0.3rem 0.75rem; font-size: 0.8125rem; font-weight: 500; color: var(--ink-2);
+  border-radius: 999px; border: none; background: transparent; cursor: pointer;
+}
+.cal-today-btn:hover { background: var(--nav-hover); }
+.cal-heading { font-size: 1.0625rem; font-weight: 600; color: var(--ink-0); letter-spacing: -0.01em; margin-left: 0.4rem; }
+.cal-heading .cal-range { color: var(--ink-3); font-weight: 500; }
+.cal-view-toggle { display: inline-flex; background: var(--nav-hover); border-radius: 999px; padding: 2px; gap: 2px; }
+.cal-view-toggle button {
+  border: none; background: transparent; padding: 0.3rem 0.85rem; font-size: 0.75rem; font-weight: 500;
+  color: var(--ink-3); border-radius: 999px; cursor: pointer;
+}
+.cal-view-toggle button[aria-pressed="true"] { background: var(--panel); color: var(--ink-0); box-shadow: var(--shadow-card); }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 0.9rem; padding: 0 1.4rem 0.9rem; font-size: 0.75rem; color: var(--ink-2); }
+.cal-legend-item { display: inline-flex; align-items: center; gap: 0.4rem; }
+.cal-legend-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.cal-legend-dot--office { background: var(--cal-office-border); }
+.cal-legend-dot--lecture { background: var(--cal-lecture-border); }
+.cal-legend-dot--lab { background: var(--cal-lab-border); }
+.cal-legend-dot--assess { background: var(--cal-assess-border); }
+.cal-legend-dot--deadline { background: var(--cal-deadline-border); }
+
+.cal-week { border-top: 1px solid var(--line); }
+.cal-week-header { display: flex; border-bottom: 1px solid var(--line); }
+.cal-week-header-cell { flex: 1; min-width: 0; padding: 0.55rem 0.3rem; text-align: center; }
+.cal-week-dow { display: block; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.1em; color: var(--ink-4); text-transform: uppercase; }
+.cal-week-daynum {
+  display: inline-flex; align-items: center; justify-content: center; width: 1.9rem; height: 1.9rem;
+  border-radius: 50%; font-size: 0.875rem; font-weight: 600; color: var(--ink-1); margin-top: 0.3rem;
+}
+.cal-week-daynum--today { background: var(--accent); color: #fff; }
+/* Per-day compression: each day is its own independent agenda, not a shared
+   hour axis — so a quiet Sunday collapses to almost nothing while a busy
+   Thursday runs long, instead of every column being forced to the same
+   height. A gap between two events renders as a small muted range (the
+   "representation of the compressed time") rather than proportional space. */
+.cal-week-body { display: flex; align-items: stretch; }
+.cal-day-col {
+  flex: 1; min-width: 0; border-left: 1px solid var(--line);
+  padding: 0.6rem 0.4rem; display: flex; flex-direction: column; gap: 0.3rem;
+}
+.cal-day-col:first-child { border-left: none; }
+.cal-day-empty {
+  display: flex; align-items: center; gap: 0.4rem; margin: 0;
+  font-size: 0.6875rem; color: var(--ink-4); white-space: nowrap; padding: 0.1rem 0;
+}
+.cal-day-empty::before, .cal-day-empty::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.cal-event {
+  margin: 0; padding: 0.3rem 0.5rem; border-radius: 0 6px 6px 0;
+  border: 1px solid; border-left-width: 4px; box-shadow: var(--shadow-card); overflow: hidden; cursor: pointer;
+}
+.cal-event-title {
+  display: flex; align-items: center; gap: 0.3rem;
+  font-size: 0.75rem; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cal-event-title .icon { width: 11px; height: 11px; flex: none; }
+.cal-event-time { font-weight: 500; opacity: 0.85; }
+.cal-event-meta {
+  display: flex; align-items: center; gap: 0.25rem; font-size: 0.6875rem; opacity: 0.85;
+  margin-top: 0.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cal-event-meta .icon { width: 11px; height: 11px; flex: none; }
+.cal-event--office { background: var(--cal-office-bg); border-color: var(--cal-office-border); color: var(--cal-office-ink); }
+.cal-event--lecture { background: var(--cal-lecture-bg); border-color: var(--cal-lecture-border); color: var(--cal-lecture-ink); }
+.cal-event--lab { background: var(--cal-lab-bg); border-color: var(--cal-lab-border); color: var(--cal-lab-ink); }
+.cal-event--assess { background: var(--cal-assess-bg); border-color: var(--cal-assess-border); color: var(--cal-assess-ink); }
+.cal-event--deadline { background: var(--cal-deadline-bg); border-color: var(--cal-deadline-border); color: var(--cal-deadline-ink); }
+.cal-deadline-chip {
+  margin: 0; padding: 0.3rem 0.5rem; border-radius: 0 6px 6px 0;
+  border: 1px solid; border-left-width: 4px; box-shadow: var(--shadow-card); overflow: hidden; cursor: pointer;
+  background: var(--cal-deadline-bg); color: var(--cal-deadline-ink); border-color: var(--cal-deadline-border);
+}
+.cal-deadline-chip .icon { width: 11px; height: 11px; flex: none; }
+.cal-now-line {
+  display: flex; align-items: center; gap: 0.4rem; margin: 0.1rem 0;
+  font-size: 0.625rem; font-weight: 700; color: #e11d48; white-space: nowrap;
+}
+.cal-now-line::before, .cal-now-line::after { content: ""; flex: 1; height: 2px; background: #e11d48; border-radius: 1px; }
+.cal-now-line--shadow { color: rgba(225, 29, 72, 0.45); font-weight: 600; }
+.cal-now-line--shadow::before, .cal-now-line--shadow::after { background: rgba(225, 29, 72, 0.3); }
+.cal-month { border-top: 1px solid var(--line); }
+.cal-month-header { display: flex; border-bottom: 1px solid var(--line); }
+.cal-month-header-cell {
+  flex: 1; padding: 0.6rem 0.3rem; text-align: center; font-size: 0.6875rem; font-weight: 600;
+  letter-spacing: 0.1em; color: var(--ink-4); text-transform: uppercase;
+}
+.cal-month-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
+.cal-month-cell { height: 9rem; padding: 0.4rem; border-left: 1px solid var(--line); border-top: 1px solid var(--line); overflow: hidden; }
+.cal-month-cell:nth-child(7n+1) { border-left: none; }
+.cal-month-cell:nth-child(-n+7) { border-top: none; }
+.cal-month-cell--pad { background: color-mix(in srgb, var(--ink-4) 6%, var(--panel)); }
+.cal-month-daynum-row { display: flex; justify-content: flex-end; }
+.cal-month-daynum {
+  width: 1.6rem; height: 1.6rem; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; font-size: 0.8125rem; font-weight: 600; color: var(--ink-1);
+}
+.cal-month-daynum--today { background: var(--accent); color: #fff; }
+.cal-month-daynum--pad { color: var(--ink-4); }
+.cal-month-events { display: flex; flex-direction: column; gap: 0.2rem; margin-top: 0.3rem; }
+.cal-month-chip {
+  display: flex; align-items: center; gap: 0.3rem;
+  font-size: 0.6875rem; font-weight: 600; padding: 0.1rem 0.4rem; border-radius: 4px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; border: none;
+}
+.cal-month-chip .icon { width: 11px; height: 11px; flex: none; }
+.cal-month-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Modules ---------- */
+.module-list { display: flex; flex-direction: column; gap: 0.75rem; }
+.module-card { border-radius: var(--r-2xl); background: var(--panel); border: 1px solid var(--line); }
+.module-head {
+  display: flex; align-items: center; gap: 0.75rem; padding: 0.85rem 1.1rem; cursor: pointer; user-select: none;
+}
+.module-head .icon--chevron { color: var(--ink-3); flex: none; transition: transform 0.15s ease; }
+.module-card--collapsed .module-head .icon--chevron { transform: rotate(-90deg); }
+.module-index { width: 1.4rem; flex: none; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink-3); }
+.module-divider { width: 1px; height: 1.1rem; background: var(--line); flex: none; }
+.module-title { flex: 1; min-width: 0; font-weight: 600; color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.module-count { font-size: 0.75rem; color: var(--ink-3); flex: none; }
+.module-body { border-top: 1px solid var(--line); padding: 0 1.1rem 0.75rem; }
+.module-card--collapsed .module-body { display: none; }
+.topic-block { margin-top: 1.25rem; }
+.topic-block:first-child { margin-top: 0.75rem; }
+.topic-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem;
+  padding: 0 0.4rem; margin-bottom: 0.3rem;
+}
+.topic-title { font-size: 0.8125rem; font-weight: 700; color: var(--ink-1); }
+.topic-tree {
+  display: flex; flex-direction: column; position: relative;
+  padding-left: 1.2rem; margin-left: 0.5rem;
+}
+.topic-tree .module-row { position: relative; }
+.topic-tree .module-row::before {
+  content: ""; position: absolute; left: -0.75rem; top: 0; bottom: 0; width: 1px; background: var(--line);
+}
+.topic-tree .module-row:last-child::before { bottom: auto; height: 1.05rem; }
+.topic-tree .module-row::after {
+  content: ""; position: absolute; left: -0.75rem; top: 0; width: 0.75rem; height: 1.05rem;
+  border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); border-bottom-left-radius: 8px;
+}
+.module-col-empty { display: flex; align-items: center; gap: 0.4rem; color: var(--ink-3); font-size: 0.8125rem; padding: 0.4rem; }
+.module-row {
+  display: flex; align-items: center; gap: 0.75rem; padding: 0.55rem 0.4rem; border-radius: var(--r-md);
+  transition: background-color 0.15s ease;
+}
+.module-body > .module-row:first-child { margin-top: 0.75rem; }
+.module-row:hover { background: var(--panel-tint); }
+.module-row .icon { color: var(--ink-4); flex: none; }
+.module-row-title { flex: 1; min-width: 0; font-size: 0.875rem; color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.module-row-title:hover { text-decoration: underline; }
+.module-row-title strong { font-weight: 600; margin-right: 0.3rem; }
+.module-row-due { font-size: 0.8125rem; color: var(--ink-3); flex: none; white-space: nowrap; }
+.module-row-meta { font-size: 0.75rem; color: var(--ink-3); flex: none; white-space: nowrap; margin-left: 0.5rem; }
+.module-status-pill {
+  display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.75rem; font-weight: 600;
+  padding: 0.12rem 0.55rem; border-radius: 999px; white-space: nowrap; flex: none;
+}
+.module-status-pill--not-submitted { background: rgba(212, 162, 137, 0.15); color: #8a5b3a; }
+.module-status-pill--submitted { background: rgba(97, 148, 98, 0.15); color: #3f6a40; }
+.module-status-pill--scheduled { background: rgba(99, 102, 241, 0.1); color: #4338ca; }
+
+.view-link { display: inline-flex; align-items: center; font-size: 0.75rem; font-weight: 500; color: var(--ink-2); padding: 0.25rem 0.5rem; border-radius: 4px; border: 1px solid var(--line); cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease; }
+.view-link:hover { color: var(--ink-0); background: color-mix(in srgb, var(--ink-0) 6%, transparent); }
+.item-trail-group { display: flex; align-items: center; gap: 0.4rem; margin-left: auto; }
+.item-trail-group .badge { margin-left: 0; }
+.duetext { margin: 1.25rem 0 0; }
+.duetext .card-eyebrow { font-size: 0.75rem; font-weight: 500; color: var(--ink-3); text-transform: none; letter-spacing: normal; }
+#dash-iter-1 .duetext .card-eyebrow { font-size: 0.9rem; margin: 0 0 0.5rem; }
+.duetext .card-number { font-size: 4rem; }
+.action-items { list-style: none; margin: 0.9rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; max-width: 42rem; }
+.action-item { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.action-text { font-size: 0.8125rem; color: var(--ink-2); }
+.action-text strong { color: var(--ink-0); font-weight: 600; }
+.action-chip { flex: none; }
+.duetext .card-headline { font-size: 1.3rem; }
+
+/* ---- Iteration 1 (baseline): week strip + summary share one hero card ---- */
+#dash-iter-1 .week-overview {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-2xl);
+  padding: 0.4rem 0 0; margin: 0.25rem 0 1.25rem;
+  overflow: hidden;
+}
+#dash-iter-1 .week-overview .weekstrip { margin: 0; padding: 0 1.1rem; }
+#dash-iter-1 .week-overview .weekstrip-card { border: none; background: transparent; box-shadow: none; padding: 0.35rem 0 0; }
+#dash-iter-1 .week-overview .weekstrip-day { background: transparent; }
+#dash-iter-1 .week-overview .duetext {
+  margin: 0.6rem 0 0; padding: 2.1rem 1.1rem;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+#dash-iter-1 .week-summary {
+  font-size: 1.0625rem; line-height: 1.7; color: var(--ink-1); margin: 0; max-width: 80%;
+}
+#dash-iter-1 .week-summary strong { color: var(--ink-0); font-weight: 700; }
+#dash-iter-1 .week-summary .action-chip {
+  vertical-align: middle; margin: 0 0.15rem; background: var(--panel);
+  font-size: 0.75rem; font-weight: 600;
+}
+
+/* ---- Iteration 2 (current): slim week strip row card + a lighter summary above the daybook ---- */
+#dash-iter-2 .week-overview {
+  margin: 0.25rem 0 1.1rem;
+}
+#dash-iter-2 .week-overview .weekstrip { margin: 0; }
+#dash-iter-2 .today-summary {
+  margin: 0 0 1.5rem 4.5rem; max-width: 85%;
+}
+#dash-iter-2 .today-summary .card-eyebrow {
+  display: block; font-size: 0.75rem; font-weight: 600; color: var(--ink-3);
+  text-transform: uppercase; letter-spacing: 0.04em; margin: 0 0 0.5rem;
+}
+#dash-iter-2 .today-summary .week-summary {
+  font-size: 1.0625rem; line-height: 1.65; color: var(--ink-1); margin: 0;
+}
+#dash-iter-2 .today-summary .week-summary strong { color: var(--ink-0); font-weight: 700; }
+#dash-iter-2 .today-summary .week-summary .action-chip {
+  vertical-align: middle; margin: 0 0.15rem; background: var(--panel);
+  font-size: 0.75rem; font-weight: 600;
+}
+.meeting-card, .assign-card, .assess-card { padding-bottom: 0.85rem; }
+.assign-kind, .meeting-kind, .assess-kind { margin: 0 0 0.5rem; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; display: flex; align-items: center; gap: 0.35rem; }
+.assign-card--due .assign-kind { color: #f43f5e; }
+.assign-card--out .assign-kind { color: var(--accent); }
+.meeting-kind { color: #0ea5e9; }
+.assess-kind { color: #f59e0b; }
+.status-chip { display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; font-size: 0.75rem; font-weight: 600; padding: 0.12rem 0.55rem; border-radius: 999px; white-space: nowrap; }
+.status-chip--submitted { background: rgba(97, 148, 98, 0.15); color: #3f6a40; }
+.kind-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.meeting-kind .dot { background: var(--ink-3); width: 3px; height: 3px; }
+.meeting-time { font-size: 0.625rem; font-weight: 400; text-transform: none; letter-spacing: normal; color: var(--ink-3); }
+.meeting-materials { list-style: none; margin: 0; padding: 0.4rem 0 0; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 0.35rem; }
+.meeting-material { display: flex; align-items: center; gap: 0.4rem; font-size: 0.8125rem; color: var(--ink-1); }
+.cal-event .meeting-materials { gap: 0.35rem; }
+.cal-event .meeting-material { align-items: flex-start; font-size: 0.6875rem; line-height: 1.25; gap: 0.3rem; }
+.cal-event .meeting-material .icon--sm { margin-top: 0.1rem; }
+.meeting-material .badge { margin-left: auto; }
+.meeting-material span, .assign-card .card-title, .assess-card .card-title { cursor: pointer; text-decoration: none; }
+.meeting-material span:hover, .assign-card .card-title:hover, .assess-card .card-title:hover { text-decoration: underline; }
+
+/* ---------- Layout 2: Rail (split pane) ---------- */
+.raillayout { display: grid; grid-template-columns: 92px 1fr; gap: 1.5rem; margin-top: 1.25rem; align-items: start; }
+.dayrail { position: relative; display: flex; flex-direction: column; gap: 0.4rem; }
+.dayrail::before { content: ""; position: absolute; left: 50%; top: 0.4rem; bottom: 0.4rem; width: 2px; background: var(--line); transform: translateX(-50%); }
+.dayrail-item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.05rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 0.5rem 0.2rem; cursor: pointer; }
+.dayrail-item:hover { border-color: var(--line-strong); }
+.dayrail-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dayrail-daynum { font-family: var(--font-display); font-weight: 700; font-size: 1.125rem; color: var(--ink-1); font-variant-numeric: tabular-nums; }
+.dayrail-weekday { font-size: 0.625rem; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.03em; }
+.dayrail-item--active { background: var(--accent-soft); border-color: var(--accent-soft-2); }
+.dayrail-item--active .dayrail-daynum { color: var(--accent-ink); }
+.dayrail-today { font-size: 0.5625rem; color: var(--accent-ink); font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+.raildetail { min-width: 0; display: flex; flex-direction: column; gap: 1.25rem; }
+.cardgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+
+/* ---------- Layout 3: Day clusters (full-week bands) ---------- */
+.clusters { margin-top: 1.1rem; display: flex; flex-direction: column; }
+.cluster { padding-block: 1rem; border-top: 1px solid var(--line); }
+.cluster:first-child { border-top: none; padding-top: 0.25rem; }
+.cluster-date { display: flex; align-items: baseline; gap: 0.55rem; margin-bottom: 0.75rem; }
+.cluster-daynum { font-family: var(--font-display); font-weight: 700; font-size: 1.375rem; color: var(--ink-1); font-variant-numeric: tabular-nums; }
+.cluster-weekday { font-size: 0.875rem; color: var(--ink-2); font-weight: 500; }
+.cluster-tag { font-size: 0.6875rem; color: var(--accent-ink); background: var(--accent-soft); padding: 0.12rem 0.55rem; border-radius: 999px; font-weight: 700; }
+.cluster--today .cluster-daynum { color: var(--accent-ink); }
+.cluster-cards { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .view { animation: fade 0.2s ease; }
+  @keyframes fade { from { opacity: 0.45; } to { opacity: 1; } }
+}
+
+/* ---------- responsive ---------- */
+@media (max-width: 900px) {
+  .raillayout { grid-template-columns: 1fr; }
+  .dayrail { flex-direction: row; overflow-x: auto; }
+  .dayrail::before { left: 0; right: 0; top: 50%; bottom: auto; height: 2px; width: auto; transform: translateY(-50%); }
+  .dayrail-item { min-width: 56px; }
+  .cardgrid { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 620px) {
+  .card-number { font-size: 2.5rem; }
+  .cardgrid { grid-template-columns: 1fr; }
+  .cardgrid .card--wide { grid-column: span 1; }
+  .segmented { flex: 1; justify-content: center; }
+  .item .badge { margin-left: 0; }
+  .item { flex-wrap: wrap; }
+  .daycols { grid-template-columns: 1fr; }
+  .weekstrip { flex-direction: column; align-items: stretch; }
+}
+</style>
+
+<svg style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
+  <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></symbol>
+  <symbol id="i-layout-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+  <symbol id="i-layout-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+  <symbol id="i-square-check" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol>
+  <symbol id="i-graduation-cap" viewBox="0 0 24 24"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></symbol>
+  <symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol>
+  <symbol id="i-book-open" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+  <symbol id="i-presentation" viewBox="0 0 24 24"><path d="M2 3h20"/><path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3"/><path d="m7 21 5-5 5 5"/></symbol>
+  <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/></symbol>
+  <symbol id="i-megaphone" viewBox="0 0 24 24"><path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14"/><path d="M8 6v8"/></symbol>
+  <symbol id="i-message-square" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+  <symbol id="i-trending-up" viewBox="0 0 24 24"><path d="M16 7h6v6"/><path d="m22 7-8.5 8.5-5-5L2 17"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></symbol>
+  <symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-alarm-clock" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/><path d="M6.38 18.7 4 21"/><path d="M17.64 18.67 20 21"/></symbol>
+  <symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-clipboard-check" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+</svg>
+
+<div class="appshell">
+  <aside class="sidebar-placeholder" aria-hidden="true">
+    <div class="sidebar-placeholder-head"><span>Classmoji navigation (placeholder)</span></div>
+    <nav class="sidebar-nav">
+      <a href="#" class="sidebar-nav-link sidebar-nav-link--active" data-view="dashboard"><svg class="icon"><use href="#i-layout-dashboard"/></svg><span>Dashboard</span></a>
+      <a href="#" class="sidebar-nav-link" data-view="calendar"><svg class="icon"><use href="#i-calendar"/></svg><span>Calendar</span></a>
+    </nav>
+  </aside>
+
+  <div class="main-area">
+    <div class="shell">
+      <main>
+
+        <!-- ============ DASHBOARD (Iteration 1 / Iteration 2 compare) ============ -->
+        <section class="view" id="view-dashboard">
+          <button type="button" class="concepts-toggle js-iter-toggle">View Iteration 1</button>
+
+          <div class="dash-iter" id="dash-iter-1" hidden>
+          <div class="week-overview">
+          <div class="weekstrip">
+            <div class="weekstrip-card">
+            <div class="weekstrip-days">
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Sun</span>
+                <span class="weekstrip-date">29</span>
+                <span class="weekstrip-dots"></span>
+              </div>
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Mon</span>
+                <span class="weekstrip-date">30</span>
+                <span class="weekstrip-dots"></span>
+              </div>
+              <div class="weekstrip-day weekstrip-day--today">
+                <span class="weekstrip-dow">Tue</span>
+                <span class="weekstrip-date">1</span>
+                <span class="weekstrip-dots"><svg class="wk-icon wk-icon--meeting"><use href="#i-presentation"/></svg><svg class="wk-icon wk-icon--due"><use href="#i-alarm-clock"/></svg></span>
+              </div>
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Wed</span>
+                <span class="weekstrip-date">2</span>
+                <span class="weekstrip-dots"></span>
+              </div>
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Thu</span>
+                <span class="weekstrip-date">3</span>
+                <span class="weekstrip-dots"><svg class="wk-icon wk-icon--meeting"><use href="#i-presentation"/></svg><svg class="wk-icon wk-icon--assess"><use href="#i-clipboard-check"/></svg><svg class="wk-icon wk-icon--out"><use href="#i-list-checks"/></svg><svg class="wk-icon wk-icon--due"><use href="#i-alarm-clock"/></svg></span>
+              </div>
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Fri</span>
+                <span class="weekstrip-date">4</span>
+                <span class="weekstrip-dots"></span>
+              </div>
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Sat</span>
+                <span class="weekstrip-date">5</span>
+                <span class="weekstrip-dots"></span>
+              </div>
+            </div>
+            </div>
+          </div>
+          <div class="duetext">
+            <p class="card-eyebrow">This week in CS 31</p>
+            <p class="week-summary">You're covering <strong>Hash maps</strong> today in class. Later this week, there's a quiz on <strong>Trees &amp; Traversal</strong>.&nbsp;<span class="view-link action-chip">Are you ready?</span> Remember to submit <strong>Problem Set 4</strong> — it's due tonight.&nbsp;<span class="view-link action-chip">Submit Problem Set 4</span> Grades for <strong>Lab 5</strong> were just released.&nbsp;<span class="view-link action-chip">View grades for Lab 5</span> <strong>Problem Set 5</strong> is due next Monday.&nbsp;<span class="view-link action-chip">Open Problem Set 5</span></p>
+          </div>
+          </div>
+          <div class="spine">
+            <div class="spine-row spine-row--today">
+              <div class="spine-date"><span class="spine-weekday">Tue, Dec</span><span class="spine-daynum">1</span></div>
+              <span class="spine-node"></span>
+              <div class="spine-cards">
+                <div class="daycols">
+                  <div class="daycol">
+                    <p class="daycol-label">Content</p>
+                    <div class="daycol-cards">
+                      <div class="card card--sm meeting-card">
+                        <p class="meeting-kind"><svg class="kind-icon"><use href="#i-presentation"/></svg>Lecture<i class="dot dot--meeting"></i><span class="meeting-time">10:00a</span></p>
+                        <h3 class="card-title">Hash maps</h3>
+                        <ul class="meeting-materials">
+                          <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-presentation"/></svg><span>Slides</span></li>
+                          <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-file-text"/></svg><span>Reading: Collision Resolution</span></li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="daycol">
+                    <p class="daycol-label">Assignments</p>
+                    <div class="daycol-cards">
+                      <div class="card card--sm assign-card assign-card--due">
+                        <p class="assign-kind"><svg class="kind-icon"><use href="#i-alarm-clock"/></svg>Due</p>
+                        <h3 class="card-title">Problem Set 4: Recursion</h3>
+                        <p class="card-line">Tonight, 11:59p</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="spine-row">
+              <div class="spine-date"><span class="spine-weekday">Thu, Dec</span><span class="spine-daynum">3</span></div>
+              <span class="spine-node"></span>
+              <div class="spine-cards">
+                <div class="daycols">
+                  <div class="daycol">
+                    <div class="daycol-cards">
+                      <div class="card card--sm meeting-card">
+                        <p class="meeting-kind"><svg class="kind-icon"><use href="#i-presentation"/></svg>Lecture<i class="dot dot--meeting"></i><span class="meeting-time">10:00a</span></p>
+                        <h3 class="card-title">Trees</h3>
+                        <ul class="meeting-materials">
+                          <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-presentation"/></svg><span>Slides</span></li>
+                          <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-file-text"/></svg><span>Reading: Tree Traversal</span></li>
+                          <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-file-text"/></svg><span>Page: Extra notes on balancing</span></li>
+                        </ul>
+                      </div>
+                      <div class="card card--sm assess-card">
+                        <p class="assess-kind"><svg class="kind-icon"><use href="#i-clipboard-check"/></svg>Assessment</p>
+                        <h3 class="card-title">Quiz 2: Trees &amp; Traversal</h3>
+                        <p class="card-line">7:00p–7:30p, online</p>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="daycol">
+                    <div class="daycol-cards">
+                      <div class="card card--sm assign-card assign-card--due">
+                        <p class="assign-kind"><svg class="kind-icon"><use href="#i-alarm-clock"/></svg>Due</p>
+                        <h3 class="card-title">Lab 6: Hash Maps</h3>
+                        <p class="card-line">Today<span class="status-chip status-chip--submitted"><svg class="icon icon--sm"><use href="#i-check"/></svg>Submitted</span></p>
+                      </div>
+                      <div class="card card--sm assign-card assign-card--out">
+                        <p class="assign-kind"><svg class="kind-icon"><use href="#i-list-checks"/></svg>Out</p>
+                        <h3 class="card-title">Problem Set 5</h3>
+                        <p class="card-line">Opens today, due Mon</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="spine-row">
+              <div class="spine-date"><span class="spine-weekday">Mon, Dec</span><span class="spine-daynum">7</span></div>
+              <span class="spine-node"></span>
+              <div class="spine-cards">
+                <div class="daycols">
+                  <div class="daycol">
+                    <div class="daycol-cards">
+                      <div class="card card--quiet"><svg class="icon icon--sm"><use href="#i-circle-check"/></svg>Nothing new.</div>
+                    </div>
+                  </div>
+                  <div class="daycol">
+                    <div class="daycol-cards">
+                      <div class="card card--sm assign-card assign-card--due">
+                        <p class="assign-kind"><svg class="kind-icon"><use href="#i-alarm-clock"/></svg>Due</p>
+                        <h3 class="card-title">Problem Set 5</h3>
+                        <p class="card-line">Today</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dashrow">
+            <div class="retro-card">
+              <div class="retro-tabs">
+                <button type="button" class="retro-tab retro-tab--active" data-retro-tab="feedback">Feedback</button>
+                <button type="button" class="retro-tab" data-retro-tab="resubmits">Regrade/Resubmit</button>
+              </div>
+              <div class="retro-panel">
+                <div class="retro-panel-content" data-retro-panel="feedback">
+                  <div class="card-head"><h3 class="card-title">Recent feedback</h3></div>
+                  <p class="card-sub">Released grades and quiz results</p>
+                  <ul class="itemlist">
+                    <li class="item"><div class="item-body"><span class="item-name">Lab 5: Linked Lists</span><span class="item-meta">Dr. Okafor · 2d ago</span></div><span class="item-trail view-link">View</span></li>
+                    <li class="item"><div class="item-body"><span class="item-name">Quiz 1: Arrays</span><span class="item-meta">1w ago</span></div><span class="item-trail view-link">View</span></li>
+                  </ul>
+                </div>
+                <div class="retro-panel-content retro-panel-content--hidden" data-retro-panel="resubmits">
+                  <div class="card-head"><h3 class="card-title">Regrade/Resubmit requests</h3></div>
+                  <p class="card-sub">Track your requests and their status</p>
+                  <ul class="itemlist">
+                    <li class="item"><div class="item-body"><span class="item-name">Problem Set 3: Stacks &amp; Queues</span></div><span class="item-trail-group"><span class="badge badge--warning">In review</span><span class="view-link">View</span></span></li>
+                    <li class="item"><div class="item-body"><span class="item-name">Quiz 1: Arrays</span></div><span class="item-trail-group"><span class="badge badge--good">Approved</span><span class="view-link">View</span></span></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+            <div class="retro-card">
+              <div class="retro-tabs">
+                <button type="button" class="retro-tab retro-tab--active" data-retro-tab="repos">Repos</button>
+                <button type="button" class="retro-tab" data-retro-tab="team">Team</button>
+              </div>
+              <div class="retro-panel">
+                <div class="retro-panel-content" data-retro-panel="repos">
+                  <div class="card-head"><h3 class="card-title">Your repos</h3></div>
+                  <p class="card-sub">Your assignment and team repositories</p>
+                  <ul class="itemlist">
+                    <li class="item"><div class="item-body"><span class="item-name">cs31-ps4-recursion</span></div><span class="item-trail view-link">Go to repo</span></li>
+                    <li class="item"><div class="item-body"><span class="item-name">cs31-lab6-hashmaps</span></div><span class="item-trail view-link">Go to repo</span></li>
+                  </ul>
+                </div>
+                <div class="retro-panel-content retro-panel-content--hidden" data-retro-panel="team">
+                  <div class="card-head"><h3 class="card-title">Recursion Rangers</h3></div>
+                  <p class="card-sub">Problem Set 5: Hash Maps</p>
+                  <ul class="itemlist">
+                    <li class="item"><div class="item-body"><span class="item-name">You</span></div></li>
+                    <li class="item"><div class="item-body"><span class="item-name">Priya Nair</span></div></li>
+                    <li class="item"><div class="item-body"><span class="item-name">Marcus Webb</span></div></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+          </div>
+
+          <div class="dash-iter" id="dash-iter-2">
+          <div class="week-overview">
+          <div class="weekstrip">
+            <div class="weekstrip-card">
+            <div class="weekstrip-days">
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Sun</span>
+                <span class="weekstrip-date">29</span>
+                <span class="weekstrip-dots"></span>
+              </div>
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Mon</span>
+                <span class="weekstrip-date">30</span>
+                <span class="weekstrip-dots"></span>
+              </div>
+              <div class="weekstrip-day weekstrip-day--today">
+                <span class="weekstrip-dow">Tue</span>
+                <span class="weekstrip-date">1</span>
+                <span class="weekstrip-dots"><svg class="wk-icon wk-icon--meeting"><use href="#i-presentation"/></svg><svg class="wk-icon wk-icon--due"><use href="#i-alarm-clock"/></svg></span>
+              </div>
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Wed</span>
+                <span class="weekstrip-date">2</span>
+                <span class="weekstrip-dots"></span>
+              </div>
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Thu</span>
+                <span class="weekstrip-date">3</span>
+                <span class="weekstrip-dots"><svg class="wk-icon wk-icon--meeting"><use href="#i-presentation"/></svg><svg class="wk-icon wk-icon--assess"><use href="#i-clipboard-check"/></svg><svg class="wk-icon wk-icon--out"><use href="#i-list-checks"/></svg><svg class="wk-icon wk-icon--due"><use href="#i-alarm-clock"/></svg></span>
+              </div>
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Fri</span>
+                <span class="weekstrip-date">4</span>
+                <span class="weekstrip-dots"></span>
+              </div>
+              <div class="weekstrip-day">
+                <span class="weekstrip-dow">Sat</span>
+                <span class="weekstrip-date">5</span>
+                <span class="weekstrip-dots"></span>
+              </div>
+            </div>
+            </div>
+          </div>
+          </div>
+          <div class="today-summary">
+            <p class="card-eyebrow">This week in CS 31</p>
+            <p class="week-summary">You're covering <strong>Hash maps</strong> today in class. Later this week, there's a quiz on <strong>Trees &amp; Traversal</strong>.&nbsp;<span class="view-link action-chip">Are you ready?</span> Remember to submit <strong>Problem Set 4</strong> — it's due tonight.&nbsp;<span class="view-link action-chip">Submit Problem Set 4</span> Grades for <strong>Lab 5</strong> were just released.&nbsp;<span class="view-link action-chip">View grades for Lab 5</span> <strong>Problem Set 5</strong> is due next Monday.&nbsp;<span class="view-link action-chip">Open Problem Set 5</span></p>
+          </div>
+          <div class="spine">
+            <div class="spine-row spine-row--today">
+              <div class="spine-date"><span class="spine-weekday">Tue, Dec</span><span class="spine-daynum">1</span></div>
+              <span class="spine-node"></span>
+              <div class="spine-cards">
+                <div class="daycols">
+                  <div class="daycol">
+                    <p class="daycol-label">Content</p>
+                    <div class="daycol-cards">
+                      <div class="card card--sm meeting-card">
+                        <p class="meeting-kind"><svg class="kind-icon"><use href="#i-presentation"/></svg>Lecture<i class="dot dot--meeting"></i><span class="meeting-time">10:00a</span></p>
+                        <h3 class="card-title">Hash maps</h3>
+                        <ul class="meeting-materials">
+                          <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-presentation"/></svg><span>Slides</span></li>
+                          <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-file-text"/></svg><span>Reading: Collision Resolution</span></li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="daycol">
+                    <p class="daycol-label">Assignments</p>
+                    <div class="daycol-cards">
+                      <div class="card card--sm assign-card assign-card--due">
+                        <p class="assign-kind"><svg class="kind-icon"><use href="#i-alarm-clock"/></svg>Due</p>
+                        <h3 class="card-title">Problem Set 4: Recursion</h3>
+                        <p class="card-line">Tonight, 11:59p</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="spine-row">
+              <div class="spine-date"><span class="spine-weekday">Thu, Dec</span><span class="spine-daynum">3</span></div>
+              <span class="spine-node"></span>
+              <div class="spine-cards">
+                <div class="daycols">
+                  <div class="daycol">
+                    <div class="daycol-cards">
+                      <div class="card card--sm meeting-card">
+                        <p class="meeting-kind"><svg class="kind-icon"><use href="#i-presentation"/></svg>Lecture<i class="dot dot--meeting"></i><span class="meeting-time">10:00a</span></p>
+                        <h3 class="card-title">Trees</h3>
+                        <ul class="meeting-materials">
+                          <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-presentation"/></svg><span>Slides</span></li>
+                          <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-file-text"/></svg><span>Reading: Tree Traversal</span></li>
+                          <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-file-text"/></svg><span>Page: Extra notes on balancing</span></li>
+                        </ul>
+                      </div>
+                      <div class="card card--sm assess-card">
+                        <p class="assess-kind"><svg class="kind-icon"><use href="#i-clipboard-check"/></svg>Assessment</p>
+                        <h3 class="card-title">Quiz 2: Trees &amp; Traversal</h3>
+                        <p class="card-line">7:00p–7:30p, online</p>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="daycol">
+                    <div class="daycol-cards">
+                      <div class="card card--sm assign-card assign-card--due">
+                        <p class="assign-kind"><svg class="kind-icon"><use href="#i-alarm-clock"/></svg>Due</p>
+                        <h3 class="card-title">Lab 6: Hash Maps</h3>
+                        <p class="card-line">Today<span class="status-chip status-chip--submitted"><svg class="icon icon--sm"><use href="#i-check"/></svg>Submitted</span></p>
+                      </div>
+                      <div class="card card--sm assign-card assign-card--out">
+                        <p class="assign-kind"><svg class="kind-icon"><use href="#i-list-checks"/></svg>Out</p>
+                        <h3 class="card-title">Problem Set 5</h3>
+                        <p class="card-line">Opens today, due Mon</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="spine-row">
+              <div class="spine-date"><span class="spine-weekday">Mon, Dec</span><span class="spine-daynum">7</span></div>
+              <span class="spine-node"></span>
+              <div class="spine-cards">
+                <div class="daycols">
+                  <div class="daycol">
+                    <div class="daycol-cards">
+                      <div class="card card--quiet"><svg class="icon icon--sm"><use href="#i-circle-check"/></svg>Nothing new.</div>
+                    </div>
+                  </div>
+                  <div class="daycol">
+                    <div class="daycol-cards">
+                      <div class="card card--sm assign-card assign-card--due">
+                        <p class="assign-kind"><svg class="kind-icon"><use href="#i-alarm-clock"/></svg>Due</p>
+                        <h3 class="card-title">Problem Set 5</h3>
+                        <p class="card-line">Today</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dashrow">
+            <div class="retro-card">
+              <div class="retro-tabs">
+                <button type="button" class="retro-tab retro-tab--active" data-retro-tab="feedback">Feedback</button>
+                <button type="button" class="retro-tab" data-retro-tab="resubmits">Regrade/Resubmit</button>
+              </div>
+              <div class="retro-panel">
+                <div class="retro-panel-content" data-retro-panel="feedback">
+                  <div class="card-head"><h3 class="card-title">Recent feedback</h3></div>
+                  <p class="card-sub">Released grades and quiz results</p>
+                  <ul class="itemlist">
+                    <li class="item"><div class="item-body"><span class="item-name">Lab 5: Linked Lists</span><span class="item-meta">Dr. Okafor · 2d ago</span></div><span class="item-trail view-link">View</span></li>
+                    <li class="item"><div class="item-body"><span class="item-name">Quiz 1: Arrays</span><span class="item-meta">1w ago</span></div><span class="item-trail view-link">View</span></li>
+                  </ul>
+                </div>
+                <div class="retro-panel-content retro-panel-content--hidden" data-retro-panel="resubmits">
+                  <div class="card-head"><h3 class="card-title">Regrade/Resubmit requests</h3></div>
+                  <p class="card-sub">Track your requests and their status</p>
+                  <ul class="itemlist">
+                    <li class="item"><div class="item-body"><span class="item-name">Problem Set 3: Stacks &amp; Queues</span></div><span class="item-trail-group"><span class="badge badge--warning">In review</span><span class="view-link">View</span></span></li>
+                    <li class="item"><div class="item-body"><span class="item-name">Quiz 1: Arrays</span></div><span class="item-trail-group"><span class="badge badge--good">Approved</span><span class="view-link">View</span></span></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+            <div class="retro-card">
+              <div class="retro-tabs">
+                <button type="button" class="retro-tab retro-tab--active" data-retro-tab="repos">Repos</button>
+                <button type="button" class="retro-tab" data-retro-tab="team">Team</button>
+              </div>
+              <div class="retro-panel">
+                <div class="retro-panel-content" data-retro-panel="repos">
+                  <div class="card-head"><h3 class="card-title">Your repos</h3></div>
+                  <p class="card-sub">Your assignment and team repositories</p>
+                  <ul class="itemlist">
+                    <li class="item"><div class="item-body"><span class="item-name">cs31-ps4-recursion</span></div><span class="item-trail view-link">Go to repo</span></li>
+                    <li class="item"><div class="item-body"><span class="item-name">cs31-lab6-hashmaps</span></div><span class="item-trail view-link">Go to repo</span></li>
+                  </ul>
+                </div>
+                <div class="retro-panel-content retro-panel-content--hidden" data-retro-panel="team">
+                  <div class="card-head"><h3 class="card-title">Recursion Rangers</h3></div>
+                  <p class="card-sub">Problem Set 5: Hash Maps</p>
+                  <ul class="itemlist">
+                    <li class="item"><div class="item-body"><span class="item-name">You</span></div></li>
+                    <li class="item"><div class="item-body"><span class="item-name">Priya Nair</span></div></li>
+                    <li class="item"><div class="item-body"><span class="item-name">Marcus Webb</span></div></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+          </div>
+        </section>
+
+        <!-- ============ CALENDAR (placeholder — being built) ============ -->
+        <section class="view" id="view-calendar" hidden>
+          <div class="page-head">
+            <p class="page-title">Calendar</p>
+            <div class="page-head-actions"><span class="view-link">Subscribe</span></div>
+          </div>
+          <div class="cal-shell">
+            <div class="cal-toolbar">
+              <div class="cal-nav">
+                <button type="button" class="cal-nav-btn" aria-label="Previous"><svg class="icon"><use href="#i-chevron-left"/></svg></button>
+                <button type="button" class="cal-today-btn">Today</button>
+                <button type="button" class="cal-nav-btn" aria-label="Next"><svg class="icon"><use href="#i-chevron-right"/></svg></button>
+                <span class="cal-heading">December 2026 <span class="cal-range">· Nov 29 &ndash; Dec 5</span></span>
+              </div>
+              <div class="cal-view-toggle" role="group" aria-label="View">
+                <button type="button" aria-pressed="true">Week</button>
+                <button type="button" aria-pressed="false">Month</button>
+              </div>
+            </div>
+            <div class="cal-legend">
+              <span class="cal-legend-item"><span class="cal-legend-dot cal-legend-dot--office"></span>Office Hours</span>
+              <span class="cal-legend-item"><span class="cal-legend-dot cal-legend-dot--lecture"></span>Lecture</span>
+              <span class="cal-legend-item"><span class="cal-legend-dot cal-legend-dot--lab"></span>Lab</span>
+              <span class="cal-legend-item"><span class="cal-legend-dot cal-legend-dot--assess"></span>Assessment</span>
+              <span class="cal-legend-item"><span class="cal-legend-dot cal-legend-dot--deadline"></span>Deadline</span>
+            </div>
+            <div class="cal-week" id="cal-view-week">
+              <div class="cal-week-header">
+                <div class="cal-week-header-cell"><span class="cal-week-dow">Sun</span><span class="cal-week-daynum">29</span></div>
+                <div class="cal-week-header-cell"><span class="cal-week-dow">Mon</span><span class="cal-week-daynum">30</span></div>
+                <div class="cal-week-header-cell"><span class="cal-week-dow">Tue</span><span class="cal-week-daynum cal-week-daynum--today">1</span></div>
+                <div class="cal-week-header-cell"><span class="cal-week-dow">Wed</span><span class="cal-week-daynum">2</span></div>
+                <div class="cal-week-header-cell"><span class="cal-week-dow">Thu</span><span class="cal-week-daynum">3</span></div>
+                <div class="cal-week-header-cell"><span class="cal-week-dow">Fri</span><span class="cal-week-daynum">4</span></div>
+                <div class="cal-week-header-cell"><span class="cal-week-dow">Sat</span><span class="cal-week-daynum">5</span></div>
+              </div>
+              <div class="cal-week-body">
+                <div class="cal-day-col"><p class="cal-day-empty">No events</p></div>
+                <div class="cal-day-col"><p class="cal-day-empty">No events</p></div>
+                <div class="cal-day-col" id="cal-day-today">
+                  <p class="cal-day-empty" data-hour="8">8 AM</p>
+                  <p class="cal-day-empty" data-hour="9">9 AM</p>
+                  <div class="cal-event cal-event--lecture" data-hour="10">
+                    <div class="cal-event-title"><svg class="icon"><use href="#i-presentation"/></svg>Hash maps</div>
+                    <div class="cal-event-meta"><svg class="icon"><use href="#i-clock"/></svg>10 &ndash; 11 AM · Virtual</div>
+                    <ul class="meeting-materials">
+                      <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-presentation"/></svg><span>Slides</span></li>
+                      <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-file-text"/></svg><span>Reading: Collision Resolution</span></li>
+                    </ul>
+                  </div>
+                  <p class="cal-day-empty" data-hour="11">11 AM</p>
+                  <p class="cal-day-empty" data-hour="12">12 PM</p>
+                  <p class="cal-day-empty" data-hour="13">1 PM</p>
+                  <p class="cal-day-empty" data-hour="14">2 PM</p>
+                  <p class="cal-day-empty" data-hour="15">3 PM</p>
+                  <p class="cal-day-empty" data-hour="16">4 PM</p>
+                  <p class="cal-day-empty" data-hour="17">5 PM</p>
+                  <p class="cal-day-empty" data-hour="18">6 PM</p>
+                  <p class="cal-day-empty" data-hour="19">7 PM</p>
+                  <p class="cal-day-empty" data-hour="20">8 PM</p>
+                  <p class="cal-day-empty" data-hour="21">9 PM</p>
+                  <p class="cal-day-empty" data-hour="22">10 PM</p>
+                  <div class="cal-deadline-chip" data-hour="23">
+                    <div class="cal-event-title"><svg class="icon"><use href="#i-alarm-clock"/></svg>Problem Set 4: Recursion</div>
+                    <div class="cal-event-meta cal-event-time">11:59 PM</div>
+                  </div>
+                </div>
+                <div class="cal-day-col" id="cal-day-wed">
+                  <p class="cal-day-empty" data-hour="8">8 AM</p>
+                  <p class="cal-day-empty" data-hour="9">9 AM</p>
+                  <p class="cal-day-empty" data-hour="10">10 AM</p>
+                  <p class="cal-day-empty" data-hour="11">11 AM</p>
+                  <p class="cal-day-empty" data-hour="12">12 PM</p>
+                  <p class="cal-day-empty" data-hour="13">1 PM</p>
+                  <p class="cal-day-empty" data-hour="14">2 PM</p>
+                  <div class="cal-event cal-event--office" data-hour="15">
+                    <div class="cal-event-title"><svg class="icon"><use href="#i-clock"/></svg>Office Hours</div>
+                    <div class="cal-event-meta"><svg class="icon"><use href="#i-clock"/></svg>3 &ndash; 4 PM · Office</div>
+                  </div>
+                  <p class="cal-day-empty" data-hour="17">5 PM</p>
+                  <p class="cal-day-empty" data-hour="18">6 PM</p>
+                  <p class="cal-day-empty" data-hour="19">7 PM</p>
+                  <p class="cal-day-empty" data-hour="20">8 PM</p>
+                  <p class="cal-day-empty" data-hour="21">9 PM</p>
+                  <p class="cal-day-empty" data-hour="22">10 PM</p>
+                </div>
+                <div class="cal-day-col" id="cal-day-thu">
+                  <p class="cal-day-empty" data-hour="8">8 AM</p>
+                  <p class="cal-day-empty" data-hour="9">9 AM</p>
+                  <div class="cal-event cal-event--lecture" data-hour="10">
+                    <div class="cal-event-title"><svg class="icon"><use href="#i-presentation"/></svg>Trees</div>
+                    <div class="cal-event-meta"><svg class="icon"><use href="#i-clock"/></svg>10 &ndash; 11 AM · Virtual</div>
+                    <ul class="meeting-materials">
+                      <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-presentation"/></svg><span>Slides</span></li>
+                      <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-file-text"/></svg><span>Reading: Tree Traversal</span></li>
+                      <li class="meeting-material"><svg class="icon icon--sm"><use href="#i-file-text"/></svg><span>Page: Extra notes on balancing</span></li>
+                    </ul>
+                  </div>
+                  <p class="cal-day-empty" data-hour="11">11 AM</p>
+                  <p class="cal-day-empty" data-hour="12">12 PM</p>
+                  <p class="cal-day-empty" data-hour="13">1 PM</p>
+                  <p class="cal-day-empty" data-hour="14">2 PM</p>
+                  <p class="cal-day-empty" data-hour="15">3 PM</p>
+                  <p class="cal-day-empty" data-hour="16">4 PM</p>
+                  <p class="cal-day-empty" data-hour="17">5 PM</p>
+                  <p class="cal-day-empty" data-hour="18">6 PM</p>
+                  <div class="cal-event cal-event--assess" data-hour="19">
+                    <div class="cal-event-title"><svg class="icon"><use href="#i-clipboard-check"/></svg>Quiz 2: Trees &amp; Traversal</div>
+                    <div class="cal-event-meta cal-event-time">7:00 &ndash; 7:30 PM</div>
+                  </div>
+                  <p class="cal-day-empty" data-hour="20">8 PM</p>
+                  <p class="cal-day-empty" data-hour="21">9 PM</p>
+                  <p class="cal-day-empty" data-hour="22">10 PM</p>
+                  <div class="cal-deadline-chip" data-hour="23">
+                    <div class="cal-event-title"><svg class="icon"><use href="#i-alarm-clock"/></svg>Lab 6: Hash Maps</div>
+                    <div class="cal-event-meta cal-event-time">11:59 PM</div>
+                  </div>
+                </div>
+                <div class="cal-day-col"><p class="cal-day-empty">No events</p></div>
+                <div class="cal-day-col"><p class="cal-day-empty">No events</p></div>
+              </div>
+            </div>
+            <div class="cal-month" id="cal-view-month" hidden>
+              <div class="cal-month-header">
+                <div class="cal-month-header-cell">Sun</div>
+                <div class="cal-month-header-cell">Mon</div>
+                <div class="cal-month-header-cell">Tue</div>
+                <div class="cal-month-header-cell">Wed</div>
+                <div class="cal-month-header-cell">Thu</div>
+                <div class="cal-month-header-cell">Fri</div>
+                <div class="cal-month-header-cell">Sat</div>
+              </div>
+              <div class="cal-month-grid">
+                <div class="cal-month-cell cal-month-cell--pad"><div class="cal-month-daynum-row"><span class="cal-month-daynum cal-month-daynum--pad">29</span></div></div>
+                <div class="cal-month-cell cal-month-cell--pad"><div class="cal-month-daynum-row"><span class="cal-month-daynum cal-month-daynum--pad">30</span></div></div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum cal-month-daynum--today">1</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--lecture"><svg class="icon"><use href="#i-presentation"/></svg><span>Hash maps</span></span>
+                    <span class="cal-month-chip cal-event--deadline"><svg class="icon"><use href="#i-alarm-clock"/></svg><span>Problem Set 4: Recursion</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">2</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--office"><svg class="icon"><use href="#i-clock"/></svg><span>Office Hours</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">3</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--lecture"><svg class="icon"><use href="#i-presentation"/></svg><span>Trees</span></span>
+                    <span class="cal-month-chip cal-event--assess"><svg class="icon"><use href="#i-clipboard-check"/></svg><span>Quiz 2: Trees &amp; Traversal</span></span>
+                    <span class="cal-month-chip cal-event--deadline"><svg class="icon"><use href="#i-alarm-clock"/></svg><span>Lab 6: Hash Maps</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">4</span></div></div>
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">5</span></div></div>
+
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">6</span></div></div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">7</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--deadline"><svg class="icon"><use href="#i-alarm-clock"/></svg><span>Problem Set 5: Hash Maps</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">8</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--lecture"><svg class="icon"><use href="#i-presentation"/></svg><span>AVL Trees</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">9</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--office"><svg class="icon"><use href="#i-clock"/></svg><span>Office Hours</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">10</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--lecture"><svg class="icon"><use href="#i-presentation"/></svg><span>Heaps &amp; Priority Queues</span></span>
+                    <span class="cal-month-chip cal-event--deadline"><svg class="icon"><use href="#i-alarm-clock"/></svg><span>Lab 7: Trees</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">11</span></div></div>
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">12</span></div></div>
+
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">13</span></div></div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">14</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--deadline"><svg class="icon"><use href="#i-alarm-clock"/></svg><span>Problem Set 6: Heaps</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">15</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--lecture"><svg class="icon"><use href="#i-presentation"/></svg><span>Graph Representation</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">16</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--office"><svg class="icon"><use href="#i-clock"/></svg><span>Office Hours</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">17</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--lecture"><svg class="icon"><use href="#i-presentation"/></svg><span>Graph Traversal (BFS/DFS)</span></span>
+                    <span class="cal-month-chip cal-event--assess"><svg class="icon"><use href="#i-clipboard-check"/></svg><span>Quiz 3: Graphs</span></span>
+                    <span class="cal-month-chip cal-event--deadline"><svg class="icon"><use href="#i-alarm-clock"/></svg><span>Lab 8: Graphs</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">18</span></div></div>
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">19</span></div></div>
+
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">20</span></div></div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">21</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--deadline"><svg class="icon"><use href="#i-alarm-clock"/></svg><span>Problem Set 7: Graphs</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">22</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--lecture"><svg class="icon"><use href="#i-presentation"/></svg><span>Dijkstra's Algorithm</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">23</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--office"><svg class="icon"><use href="#i-clock"/></svg><span>Office Hours</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">24</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--lecture"><svg class="icon"><use href="#i-presentation"/></svg><span>Minimum Spanning Trees</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">25</span></div></div>
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">26</span></div></div>
+
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">27</span></div></div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">28</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--deadline"><svg class="icon"><use href="#i-alarm-clock"/></svg><span>Problem Set 8: Shortest Paths</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">29</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--lecture"><svg class="icon"><use href="#i-presentation"/></svg><span>Sorting Algorithms Review</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell"><div class="cal-month-daynum-row"><span class="cal-month-daynum">30</span></div></div>
+                <div class="cal-month-cell">
+                  <div class="cal-month-daynum-row"><span class="cal-month-daynum">31</span></div>
+                  <div class="cal-month-events">
+                    <span class="cal-month-chip cal-event--assess"><svg class="icon"><use href="#i-clipboard-check"/></svg><span>Final Exam</span></span>
+                  </div>
+                </div>
+                <div class="cal-month-cell cal-month-cell--pad"><div class="cal-month-daynum-row"><span class="cal-month-daynum cal-month-daynum--pad">1</span></div></div>
+                <div class="cal-month-cell cal-month-cell--pad"><div class="cal-month-daynum-row"><span class="cal-month-daynum cal-month-daynum--pad">2</span></div></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ MODULES (placeholder — being built) ============ -->
+        <section class="view" id="view-modules" hidden>
+          <div class="page-head">
+            <p class="page-title">Modules</p>
+            <div class="page-head-actions"><span class="view-link js-expand-all">Expand all</span></div>
+          </div>
+          <div class="module-list">
+            <div class="module-card module-card--collapsed">
+              <div class="module-head"><svg class="icon icon--chevron"><use href="#i-chevron-down"/></svg><span class="module-index">1</span><span class="module-divider"></span><span class="module-title">Arrays</span><span class="module-count">1 item</span></div>
+              <div class="module-body">
+                                <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Quiz 1: Arrays</span><span class="module-status-pill module-status-pill--submitted"><svg class="icon icon--sm"><use href="#i-check"/></svg>Submitted</span></div>
+              </div>
+            </div>
+            <div class="module-card module-card--collapsed">
+              <div class="module-head"><svg class="icon icon--chevron"><use href="#i-chevron-down"/></svg><span class="module-index">2</span><span class="module-divider"></span><span class="module-title">Linked Lists</span><span class="module-count">1 item</span></div>
+              <div class="module-body">
+                                <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Lab 5: Linked Lists</span><span class="module-status-pill module-status-pill--submitted"><svg class="icon icon--sm"><use href="#i-check"/></svg>Submitted</span></div>
+              </div>
+            </div>
+            <div class="module-card module-card--collapsed">
+              <div class="module-head"><svg class="icon icon--chevron"><use href="#i-chevron-down"/></svg><span class="module-index">3</span><span class="module-divider"></span><span class="module-title">Recursion</span><span class="module-count">1 item</span></div>
+              <div class="module-body">
+                                <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Problem Set 4: Recursion</span><span class="module-status-pill module-status-pill--not-submitted">Not submitted</span></div>
+              </div>
+            </div>
+            <div class="module-card">
+              <div class="module-head"><svg class="icon icon--chevron"><use href="#i-chevron-down"/></svg><span class="module-index">4</span><span class="module-divider"></span><span class="module-title">Hash Maps &amp; Trees</span><span class="module-count">7 items</span></div>
+              <div class="module-body">
+                <div class="topic-block">
+                  <div class="topic-head"><span class="topic-title">Hash maps</span><span class="module-row-meta">Tue, Dec 1st</span></div>
+                  <div class="topic-tree">
+                    <div class="module-row"><svg class="icon"><use href="#i-presentation"/></svg><span class="module-row-title"><strong>Slides:</strong>Hash maps</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Collision Resolution</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Lab 6: Hash Maps</span><span class="module-status-pill module-status-pill--submitted"><svg class="icon icon--sm"><use href="#i-check"/></svg>Submitted</span></div>
+                  </div>
+                </div>
+                <div class="topic-block">
+                  <div class="topic-head"><span class="topic-title">Trees</span><span class="module-row-meta">Thu, Dec 3rd</span></div>
+                  <div class="topic-tree">
+                    <div class="module-row"><svg class="icon"><use href="#i-presentation"/></svg><span class="module-row-title"><strong>Slides:</strong>Trees</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Tree Traversal</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Extra notes on balancing</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Quiz 2: Trees &amp; Traversal</span><span class="module-status-pill module-status-pill--scheduled">Opens Thu, Dec 3, 7:00 PM</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="module-card">
+              <div class="module-head"><svg class="icon icon--chevron"><use href="#i-chevron-down"/></svg><span class="module-index">5</span><span class="module-divider"></span><span class="module-title">Balanced Trees &amp; Heaps</span><span class="module-count">7 items</span></div>
+              <div class="module-body">
+                <div class="topic-block">
+                  <div class="topic-head"><span class="topic-title">AVL Trees</span><span class="module-row-meta">Tue, Dec 8th</span></div>
+                  <div class="topic-tree">
+                    <div class="module-row"><svg class="icon"><use href="#i-presentation"/></svg><span class="module-row-title"><strong>Slides:</strong>AVL Trees</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>AVL Rotations</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Problem Set 5: Hash Maps</span><span class="module-status-pill module-status-pill--scheduled">Opens Thu, Dec 3, due Dec 7</span></div>
+                  </div>
+                </div>
+                <div class="topic-block">
+                  <div class="topic-head"><span class="topic-title">Heaps &amp; Priority Queues</span><span class="module-row-meta">Thu, Dec 10th</span></div>
+                  <div class="topic-tree">
+                    <div class="module-row"><svg class="icon"><use href="#i-presentation"/></svg><span class="module-row-title"><strong>Slides:</strong>Heaps &amp; Priority Queues</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Heap Operations &amp; Build-Heap</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Lab 7: Trees</span><span class="module-status-pill module-status-pill--scheduled">Opens Thu, Dec 10, 10:00 AM</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Problem Set 6: Heaps</span><span class="module-status-pill module-status-pill--scheduled">Opens Thu, Dec 10, due Dec 14</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="module-card module-card--collapsed">
+              <div class="module-head"><svg class="icon icon--chevron"><use href="#i-chevron-down"/></svg><span class="module-index">6</span><span class="module-divider"></span><span class="module-title">Graphs</span><span class="module-count">7 items</span></div>
+              <div class="module-body">
+                <div class="topic-block">
+                  <div class="topic-head"><span class="topic-title">Graph Representation</span><span class="module-row-meta">Tue, Dec 15th</span></div>
+                  <div class="topic-tree">
+                    <div class="module-row"><svg class="icon"><use href="#i-presentation"/></svg><span class="module-row-title"><strong>Slides:</strong>Graph Representation</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Weighted vs. Unweighted Graphs</span></div>
+                  </div>
+                </div>
+                <div class="topic-block">
+                  <div class="topic-head"><span class="topic-title">Graph Traversal</span><span class="module-row-meta">Thu, Dec 17th</span></div>
+                  <div class="topic-tree">
+                    <div class="module-row"><svg class="icon"><use href="#i-presentation"/></svg><span class="module-row-title"><strong>Slides:</strong>Graph Traversal</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>BFS &amp; DFS</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Graph Problems Walkthrough</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Lab 8: Graphs</span><span class="module-status-pill module-status-pill--scheduled">Opens Thu, Dec 17, 10:00 AM</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Quiz 3: Graphs</span><span class="module-status-pill module-status-pill--scheduled">Opens Thu, Dec 17, 7:00 PM</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="module-card module-card--collapsed">
+              <div class="module-head"><svg class="icon icon--chevron"><use href="#i-chevron-down"/></svg><span class="module-index">7</span><span class="module-divider"></span><span class="module-title">Shortest Paths &amp; Minimum Spanning Trees</span><span class="module-count">7 items</span></div>
+              <div class="module-body">
+                <div class="topic-block">
+                  <div class="topic-head"><span class="topic-title">Dijkstra's Algorithm</span><span class="module-row-meta">Tue, Dec 22nd</span></div>
+                  <div class="topic-tree">
+                    <div class="module-row"><svg class="icon"><use href="#i-presentation"/></svg><span class="module-row-title"><strong>Slides:</strong>Dijkstra's Algorithm</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Negative Weight Edges &amp; Bellman-Ford</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Problem Set 7: Graphs</span><span class="module-status-pill module-status-pill--scheduled">Due Dec 21</span></div>
+                  </div>
+                </div>
+                <div class="topic-block">
+                  <div class="topic-head"><span class="topic-title">Minimum Spanning Trees</span><span class="module-row-meta">Thu, Dec 24th</span></div>
+                  <div class="topic-tree">
+                    <div class="module-row"><svg class="icon"><use href="#i-presentation"/></svg><span class="module-row-title"><strong>Slides:</strong>Minimum Spanning Trees</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Prim's &amp; Kruskal's Algorithms</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>MST Properties Summary</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Graph Algorithm Complexity Comparison</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="module-card module-card--collapsed">
+              <div class="module-head"><svg class="icon icon--chevron"><use href="#i-chevron-down"/></svg><span class="module-index">8</span><span class="module-divider"></span><span class="module-title">Sorting &amp; Final Exam</span><span class="module-count">7 items</span></div>
+              <div class="module-body">
+                <div class="topic-block">
+                  <div class="topic-head"><span class="topic-title">Sorting Review</span><span class="module-row-meta">Tue, Dec 29th</span></div>
+                  <div class="topic-tree">
+                    <div class="module-row"><svg class="icon"><use href="#i-presentation"/></svg><span class="module-row-title"><strong>Slides:</strong>Sorting Review</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Comparison of Sorting Algorithms</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Course Review Summary</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Final Exam Study Guide</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-file-text"/></svg><span class="module-row-title"><strong>Page:</strong>Practice Problems</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Problem Set 8: Shortest Paths</span><span class="module-status-pill module-status-pill--scheduled">Due Dec 28</span></div>
+                    <div class="module-row"><svg class="icon"><use href="#i-folder"/></svg><span class="module-row-title">Final Exam</span><span class="module-status-pill module-status-pill--scheduled">Opens Thu, Dec 31, 2:00 PM</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  // ---- Classmoji click burst, ported from packages/ui-components/src/clickBurst ----
+  var BURST_ANGLES = [45, 80, 115, 150];
+  var BURST_SIZE = 60;
+  var BURST_DURATION = 400;
+  var BURST_EASING = 'cubic-bezier(.33,1,.68,1)';
+
+  function burstRays(size) {
+    size = size || BURST_SIZE;
+    var c = size / 2;
+    return BURST_ANGLES.map(function (deg) {
+      var rad = (deg * Math.PI) / 180;
+      var cos = Math.cos(rad), sin = Math.sin(rad);
+      return {
+        x1: c + size * 0.1 * cos, y1: c - size * 0.1 * sin,
+        x2: c + size * 0.25 * cos, y2: c - size * 0.25 * sin,
+        dx: (size / 4) * cos, dy: -(size / 4) * sin,
+      };
+    });
+  }
+
+  function playBurst(x, y, color) {
+    if (typeof Element === 'undefined' || typeof Element.prototype.animate !== 'function') return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var NS = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('width', String(BURST_SIZE));
+    svg.setAttribute('height', String(BURST_SIZE));
+    svg.style.cssText =
+      'position:fixed;left:' + (x - BURST_SIZE / 2) + 'px;top:' + (y - BURST_SIZE / 2) + 'px;' +
+      'width:' + BURST_SIZE + 'px;height:' + BURST_SIZE + 'px;pointer-events:none;overflow:visible;' +
+      'z-index:2147483647;color:' + color;
+    burstRays().forEach(function (ray) {
+      var line = document.createElementNS(NS, 'line');
+      line.setAttribute('x1', ray.x1); line.setAttribute('y1', ray.y1);
+      line.setAttribute('x2', ray.x2); line.setAttribute('y2', ray.y2);
+      line.setAttribute('stroke', 'currentColor'); line.setAttribute('stroke-width', '2');
+      line.setAttribute('stroke-linecap', 'square'); line.setAttribute('pathLength', '1');
+      svg.appendChild(line);
+      line.animate([
+        { strokeDasharray: '1 1', strokeDashoffset: 0, transform: 'translate(0,0)', opacity: 1 },
+        { strokeDasharray: '1 1', strokeDashoffset: -1, transform: 'translate(' + ray.dx + 'px,' + ray.dy + 'px)', opacity: 0 },
+      ], { duration: BURST_DURATION, easing: BURST_EASING, fill: 'forwards' });
+    });
+    document.body.appendChild(svg);
+    setTimeout(function () { svg.remove(); }, BURST_DURATION + 100);
+  }
+
+  var BURST_CONTROL =
+    'button, a[href], [role="tab"], .view-link, .meeting-material span, .assign-card .card-title, .assess-card .card-title, .module-head, .cal-event';
+  document.addEventListener('click', function (e) {
+    var control = e.target.closest(BURST_CONTROL);
+    if (!control) return;
+    var x = e.clientX, y = e.clientY;
+    if (!x && !y) {
+      var rect = control.getBoundingClientRect();
+      x = rect.left + rect.width / 2;
+      y = rect.top + rect.height / 2;
+    }
+    var style = getComputedStyle(control);
+    var color = style.getPropertyValue('--burst-color').trim() || style.color;
+    playBurst(x, y, color);
+  }, { capture: true });
+
+  // ---- Retro tabs (bottom-row dashboard cards) ----
+  // z-index mirrors the real RetroTabsCard: the active tab stacks highest,
+  // its immediate neighbors next, everything else lowest — so the active
+  // tab's edges always cover both neighbors regardless of DOM order, with
+  // no seam where two tab borders show at once.
+  function updateRetroZ(card) {
+    var tabs = Array.prototype.slice.call(card.querySelectorAll('.retro-tab'));
+    var activeIdx = tabs.findIndex(function (b) { return b.classList.contains('retro-tab--active'); });
+    tabs.forEach(function (b, idx) {
+      var distance = Math.abs(idx - activeIdx);
+      b.style.zIndex = idx === activeIdx ? 10 : distance === 1 ? 5 : 2;
+    });
+  }
+
+  document.querySelectorAll('.retro-card').forEach(updateRetroZ);
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('.retro-tab');
+    if (!btn) return;
+    var card = btn.closest('.retro-card');
+    if (!card) return;
+    var key = btn.dataset.retroTab;
+    card.querySelectorAll('.retro-tab').forEach(function (b) {
+      b.classList.toggle('retro-tab--active', b === btn);
+    });
+    card.querySelectorAll('.retro-panel-content').forEach(function (p) {
+      p.classList.toggle('retro-panel-content--hidden', p.dataset.retroPanel !== key);
+    });
+    updateRetroZ(card);
+  });
+
+  // ---- Calendar: "now" line, clamped to the 8 AM–midnight visible range,
+  // snapped to the nearest hour row since the compressed week view no longer
+  // has a continuous time axis. Solid on today's column, a lighter "shadow"
+  // on other days that have content, so you can see where "now" falls there too. ----
+  function insertNowLine(col, isToday) {
+    if (!col) return;
+    var now = new Date();
+    var hour = Math.max(8, Math.min(23, now.getHours()));
+    var displayHour = ((hour + 11) % 12) + 1;
+    var ampm = hour < 12 ? 'AM' : 'PM';
+    var label = displayHour + ' ' + ampm;
+    var children = Array.prototype.slice.call(col.children);
+    var insertBefore = null;
+    for (var i = 0; i < children.length; i++) {
+      var h = parseInt(children[i].dataset.hour, 10);
+      if (!isNaN(h) && h > hour) { insertBefore = children[i]; break; }
+    }
+    var line = document.createElement('p');
+    line.className = isToday ? 'cal-now-line' : 'cal-now-line cal-now-line--shadow';
+    line.innerHTML = '<span>Now &middot; ' + label + '</span>';
+    if (insertBefore) col.insertBefore(line, insertBefore);
+    else col.appendChild(line);
+  }
+  insertNowLine(document.getElementById('cal-day-today'), true);
+  insertNowLine(document.getElementById('cal-day-wed'), false);
+  insertNowLine(document.getElementById('cal-day-thu'), false);
+
+  // ---- Dashboard: Iteration 1 / Iteration 2 toggle (single button) ----
+  var iterToggleBtn = document.querySelector('.js-iter-toggle');
+  if (iterToggleBtn) {
+    iterToggleBtn.addEventListener('click', function () {
+      var iter1 = document.getElementById('dash-iter-1');
+      var iter2 = document.getElementById('dash-iter-2');
+      var switchingToIter1 = iter1.hidden;
+      iter1.hidden = !switchingToIter1;
+      iter2.hidden = switchingToIter1;
+      iterToggleBtn.textContent = switchingToIter1 ? 'View Iteration 2' : 'View Iteration 1';
+    });
+  }
+
+  // ---- Sidebar nav: Dashboard / Calendar / Modules ----
+  var NAV_VIEWS = { dashboard: 'view-dashboard', calendar: 'view-calendar', modules: 'view-modules' };
+  var navLinks = document.querySelectorAll('.sidebar-nav-link');
+  navLinks.forEach(function (link) {
+    link.addEventListener('click', function (e) {
+      e.preventDefault();
+      var key = link.dataset.view;
+      if (!key) return;
+      navLinks.forEach(function (l) { l.classList.toggle('sidebar-nav-link--active', l === link); });
+      Object.keys(NAV_VIEWS).forEach(function (k) {
+        var el = document.getElementById(NAV_VIEWS[k]);
+        if (el) el.hidden = k !== key;
+      });
+    });
+  });
+
+  // ---- Calendar: Week/Month toggle ----
+  document.querySelectorAll('.cal-view-toggle button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var group = btn.closest('.cal-view-toggle');
+      group.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b === btn)); });
+      var isWeek = btn.textContent.trim() === 'Week';
+      document.getElementById('cal-view-week').hidden = !isWeek;
+      document.getElementById('cal-view-month').hidden = isWeek;
+    });
+  });
+
+  // ---- Modules: collapse/expand ----
+  var moduleCards = document.querySelectorAll('.module-card');
+  moduleCards.forEach(function (card) {
+    card.querySelector('.module-head').addEventListener('click', function () {
+      card.classList.toggle('module-card--collapsed');
+    });
+  });
+  var expandAllBtn = document.querySelector('.js-expand-all');
+  if (expandAllBtn) {
+    expandAllBtn.addEventListener('click', function () {
+      var expanding = expandAllBtn.textContent === 'Expand all';
+      moduleCards.forEach(function (card) { card.classList.toggle('module-card--collapsed', !expanding); });
+      expandAllBtn.textContent = expanding ? 'Collapse all' : 'Expand all';
+    });
+  }
+})();
+</script>
+
+</body></html>
