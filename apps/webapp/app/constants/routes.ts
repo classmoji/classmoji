@@ -35,7 +35,7 @@ export const routeCategories = {
   },
   assessment: {
     label: 'Assessment',
-    items: ['grades', 'grading', 'regrade-requests', 'tokens', 'ask-moji'],
+    items: ['grading', 'grades', 'regrade-requests', 'tokens', 'ask-moji'],
   },
   people: {
     label: 'People',

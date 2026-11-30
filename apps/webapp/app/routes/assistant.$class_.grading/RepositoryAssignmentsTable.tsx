@@ -161,10 +161,13 @@ const RepositoryAssignmentsTable = ({
 }: RepositoryAssignmentsTableProps) => {
   const gitCtx = useGitContext();
   const web = useGitWeb();
+  const { classroom, role } = useStore();
   const [userQuery, setUserQuery] = useState('');
-  const [showMyAssignments, setShowMyAssignments] = useState(true);
+  // An owner is rarely a grader themselves, so "My assigned only" would most
+  // often start on an empty queue; teachers and assistants, who this screen
+  // was built for, keep the narrower default.
+  const [showMyAssignments, setShowMyAssignments] = useState(() => role !== 'OWNER');
   const [active, setActive] = useState<TabKey>('overview');
-  const { classroom } = useStore();
   const params = useParams();
   const classSlug = params.class as string | undefined;
   // Served under /assistant and /teacher; links stay under the same prefix.
