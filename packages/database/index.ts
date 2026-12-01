@@ -334,23 +334,54 @@ const disconnectPrisma = async () => {
 // On workerd a connection belongs to the request that opened it, so there is
 // no client at import and no process handlers: every request runs inside
 // runWithPrisma(adapter, fn) (@classmoji/workers/runtime), and getPrisma()
-// returns a stand-in that forwards to the running request's client (see
-// requestScope.ts). Off workerd nothing below runs and nothing is created.
+// returns a stand-in that forwards to the running request's client, built the
+// first time the request uses it, and disconnected once the request is over
+// (see requestScope.ts). Off workerd nothing below runs and nothing is created.
 
 /** True on Cloudflare Workers (read once, at import). */
 export const IS_WORKERD = isWorkerd();
 
+// The adapter may come as a function that makes it, so a request that never
+// touches the database builds no adapter either.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const workerScope = (): RequestScope<PrismaClient, any> => sharedWorkerScope(createPrismaClient);
+const workerClient = (adapter: any): PrismaClient =>
+  createPrismaClient(typeof adapter === 'function' ? adapter() : adapter);
+
+// A use after the request's disconnect reconnects with a pool and query
+// compiler that nothing frees, so it is reported. The disconnect waits for
+// the response body to be produced to its end and for work handed to
+// waitUntil(), not for promises nobody awaits. Deferred loader data (the
+// admin home loader's un-awaited KPI and insights queries) is waited for only
+// while the body that streams it is still being produced; a render gives up
+// at its stream timeout. A deferred function still querying after that has
+// its in-flight queries end with the pool, its queued ones never settle, and
+// a Prisma call after its next await lands here.
+const reportLateUse = (prop: PropertyKey) => {
+  const error = new Error(
+    `[database] Prisma used after its Worker request ended (property ${String(prop)}): hand ` +
+      'un-awaited work to waitUntil() from @classmoji/database'
+  );
+  console.error(error.message);
+  reportError(error, { surface: 'db.worker.use_after_release' });
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const workerScope = (): RequestScope<PrismaClient, any> =>
+  sharedWorkerScope(workerClient, {
+    release: client => client.$disconnect(),
+    onLateUse: reportLateUse,
+  });
 
 export { waitUntil } from './requestContext.ts';
 
 /**
- * Workers only: run `fn` with a fresh Prisma client on `adapter` (a driver
- * adapter, e.g. PrismaPg over Hyperdrive) as the client getPrisma() hands
- * out, and `options.waitUntil` (the request's ctx.waitUntil) as what
- * `waitUntil()` hands work to. Throws on Node, where the process-wide client
- * is the only one.
+ * Workers only: run `fn` as a request whose Prisma client (what getPrisma()
+ * hands out inside it) is built on `adapter` the first time the request uses
+ * it, and not at all without one. `adapter` is a driver adapter (e.g. PrismaPg over
+ * Hyperdrive) or a function returning one, called only then.
+ * `options.waitUntil` (the request's ctx.waitUntil) is what `waitUntil()`
+ * hands work to. Throws on Node, where the process-wide client is the only
+ * one.
  */
 export function runWithPrisma<T>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -362,6 +393,19 @@ export function runWithPrisma<T>(
     throw new Error('[database] runWithPrisma is for Cloudflare Workers only');
   }
   return workerScope().run(adapter, fn, options);
+}
+
+/**
+ * Workers only, inside a runWithPrisma run: a function that disconnects that
+ * request's client, if one was built by the time it is called (once; later
+ * calls do nothing). @classmoji/workers/runtime calls it after the response
+ * body has finished and the request's waitUntil work has settled.
+ */
+export function prismaRequestReleaser(): () => Promise<void> {
+  if (!IS_WORKERD) {
+    throw new Error('[database] prismaRequestReleaser is for Cloudflare Workers only');
+  }
+  return workerScope().releaser();
 }
 
 if (IS_WORKERD) {
