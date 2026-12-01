@@ -1,4 +1,7 @@
+import { Card, Table } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
+import { CardHeader } from '~/components';
 
 interface GradingProgressItem {
   id?: string;
@@ -32,15 +35,44 @@ const statusForPct = (pct: number) => {
   };
 };
 
+const ProgressCell = ({ pct, color }: { pct: number; color: string }) => (
+  <div className="flex items-center gap-3">
+    <div className="flex-1 h-1.5 rounded-full bg-nav-hover overflow-hidden">
+      <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: color }} />
+    </div>
+    <span className="text-xs font-medium text-gray-600 dark:text-gray-300 tabular-nums min-w-[36px] text-right">
+      {pct}%
+    </span>
+  </div>
+);
+
+const StatusPill = ({ pct }: { pct: number }) => {
+  const status = statusForPct(pct);
+  return (
+    <span
+      className={`justify-self-end inline-flex w-24 items-center justify-center text-xs font-semibold px-2 py-0.5 rounded-full ${status.className}`}
+    >
+      {status.label}
+    </span>
+  );
+};
+
+// Fixed percentages (not content-based auto sizing) so the Progress column
+// stays wide — close to the old CSS grid's 0.6fr/2fr/6rem ratio — and so the
+// separate "Overall" table below lines up with this one column-for-column
+// regardless of either table's own content.
+const COL_WIDTHS = { title: '22%', progress: '63%', status: '15%' } as const;
+
 const StatsGradingProgress = ({ gradingProgress, bare = false }: StatsGradingProgressProps) => {
   // Earliest student deadline first — every row here passed the filter
-  // above, so each one's deadline is set; same ordering Assignment Health
+  // below, so each one's deadline is set; same ordering Assignment Health
   // uses, so the two widgets line up.
   const rows = gradingProgress
     .filter(a => a.student_deadline && dayjs().isAfter(dayjs(a.student_deadline)))
-    .sort((a, b) => dayjs(a.student_deadline).valueOf() - dayjs(b.student_deadline).valueOf());
+    .sort((a, b) => dayjs(a.student_deadline).valueOf() - dayjs(b.student_deadline).valueOf())
+    .slice(0, 5);
 
-  // Across every assignment, not just the past-deadline ones below — the
+  // Across every assignment, not just the past-deadline ones above — the
   // same classroom-wide number the owner dashboard's own Grading stat tile
   // shows, in its same brownish accent color.
   const overallPct =
@@ -50,94 +82,111 @@ const StatsGradingProgress = ({ gradingProgress, bare = false }: StatsGradingPro
           gradingProgress.reduce((sum, a) => sum + a.progress, 0) / gradingProgress.length
         );
 
-  const mainContent =
-    rows.length === 0 ? (
-      <p className="text-sm text-ink-3">No past-deadline assignments yet.</p>
-    ) : (
-      <>
-        <div className="grid grid-cols-[minmax(0,0.6fr)_minmax(0,2fr)_6rem] gap-4 text-xs font-semibold tracking-[0.08em] uppercase text-ink-4 pb-2 border-b border-line">
-          <span>Assignment</span>
-          <span>Progress</span>
-          <span className="text-right">Status</span>
-        </div>
-        <ul className="divide-y divide-line">
-          {rows.slice(0, 5).map(a => {
-            const pct = Math.round(a.progress);
-            const status = statusForPct(pct);
-            return (
-              <li
-                key={a.id ?? a.title}
-                className="grid grid-cols-[minmax(0,0.6fr)_minmax(0,2fr)_6rem] gap-4 items-center py-2"
-              >
-                <span className="text-sm text-ink-1 truncate">{a.title}</span>
-                <div className="flex items-center gap-3">
-                  <div className="flex-1 h-1.5 rounded-full bg-nav-hover overflow-hidden">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${pct}%`,
-                        backgroundColor: pct >= 100 ? '#619462' : '#D4A289',
-                      }}
-                    />
-                  </div>
-                  <span className="text-xs font-medium text-gray-600 dark:text-gray-300 tabular-nums min-w-[36px] text-right">
-                    {pct}%
-                  </span>
-                </div>
-                <span
-                  className={`justify-self-end inline-flex w-24 items-center justify-center text-xs font-semibold px-2 py-0.5 rounded-full ${status.className}`}
-                >
-                  {status.label}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      </>
-    );
-
-  // Pinned to the bottom of the widget — not just the last table row — so
-  // short tables (or the empty state) still leave it a clear step below the
-  // assignment list instead of hugging it.
-  const overallBlock = overallPct !== null && (
-    <div className="grid grid-cols-[minmax(0,0.6fr)_minmax(0,2fr)_6rem] gap-4 items-center pt-4 mt-4 border-t border-line">
-      <span className="text-sm font-semibold text-ink-1">Overall</span>
-      <div className="flex items-center gap-3">
-        <div className="flex-1 h-1.5 rounded-full bg-nav-hover overflow-hidden">
-          <div
-            className="h-full rounded-full"
-            style={{ width: `${overallPct}%`, backgroundColor: '#D4A289' }}
-          />
-        </div>
-        <span className="text-xs font-medium text-gray-600 dark:text-gray-300 tabular-nums min-w-[36px] text-right">
-          {overallPct}%
+  const columns: ColumnsType<GradingProgressItem> = [
+    {
+      title: 'Assignment',
+      key: 'title',
+      width: COL_WIDTHS.title,
+      render: (_, r) => (
+        <span className="text-sm text-ink-1 truncate" title={r.title}>
+          {r.title}
         </span>
-      </div>
-      <span
-        className={`justify-self-end inline-flex w-24 items-center justify-center text-xs font-semibold px-2 py-0.5 rounded-full ${statusForPct(overallPct).className}`}
-      >
-        {statusForPct(overallPct).label}
-      </span>
+      ),
+    },
+    {
+      title: 'Progress',
+      key: 'progress',
+      width: COL_WIDTHS.progress,
+      sorter: (a, b) => a.progress - b.progress,
+      render: (_, r) => {
+        const pct = Math.round(r.progress);
+        return <ProgressCell pct={pct} color={pct >= 100 ? '#619462' : '#D4A289'} />;
+      },
+    },
+    {
+      title: 'Status',
+      key: 'status',
+      width: COL_WIDTHS.status,
+      align: 'right',
+      render: (_, r) => <StatusPill pct={Math.round(r.progress)} />,
+    },
+  ];
+
+  const tableClassNames =
+    '[&_.ant-table-thead_th]:!bg-transparent [&_.ant-table-thead_th]:!text-ink-4 [&_.ant-table-thead_th]:!text-xs [&_.ant-table-thead_th]:!font-semibold [&_.ant-table-thead_th]:!uppercase [&_.ant-table-thead_th]:!tracking-[0.08em] [&_.ant-table-thead_th]:!border-b [&_.ant-table-thead_th]:!border-line [&_.ant-table-thead_th]:before:!hidden [&_.ant-table-tbody_td]:!border-line';
+
+  const table = (
+    // Same antd Table as Assignment Health / TA Operations — same header
+    // style, row border color and cell padding, so the three tabs read as
+    // one table rather than three slightly different ones.
+    <div className={tableClassNames}>
+      <Table<GradingProgressItem>
+        rowKey={r => r.id ?? r.title}
+        size="small"
+        tableLayout="fixed"
+        pagination={false}
+        dataSource={rows}
+        columns={columns}
+        scroll={{ y: 340 }}
+        locale={{ emptyText: 'No past-deadline assignments yet.' }}
+      />
     </div>
   );
 
+  // Same column widths and cell renders as the main table, minus the header
+  // and sorter — a second one-row Table (not a hand-rolled grid) so its
+  // columns are guaranteed to line up with the one above.
+  const overallTable =
+    overallPct === null ? null : (
+      // Plain white row, no hairline of its own — just extra room below
+      // before the table starts.
+      <div className={`${tableClassNames} [&_.ant-table-tbody_td]:!border-b-0 mb-3`}>
+        <Table<GradingProgressItem>
+          rowKey="id"
+          size="small"
+          tableLayout="fixed"
+          showHeader={false}
+          pagination={false}
+          dataSource={[
+            { id: '__overall__', title: 'Overall', progress: overallPct, student_deadline: null },
+          ]}
+          columns={[
+            {
+              key: 'title',
+              width: COL_WIDTHS.title,
+              render: () => <span className="text-sm font-semibold text-ink-1">Overall</span>,
+            },
+            {
+              key: 'progress',
+              width: COL_WIDTHS.progress,
+              render: () => <ProgressCell pct={overallPct} color="#D4A289" />,
+            },
+            {
+              key: 'status',
+              width: COL_WIDTHS.status,
+              align: 'right',
+              render: () => <StatusPill pct={overallPct} />,
+            },
+          ]}
+        />
+      </div>
+    );
+
   const body = (
-    // px-2 pt-2 matches Assignment Health / TA Operations' own antd table
-    // cell inset (their header/first row sit 8px further in than a flush
-    // edge), so the three tabs' tables all read at the same outer padding.
-    <div className="flex flex-col flex-1 min-h-0 px-2 pt-2">
+    <div className="flex flex-col flex-1 min-h-0">
       {!bare && <h3 className="text-base font-semibold text-ink-0 mb-4">Grading progress</h3>}
-      <div className="flex-1">{mainContent}</div>
-      {overallBlock}
+      {overallTable}
+      <div className="flex-1">{table}</div>
     </div>
   );
 
   if (bare) return body;
 
   return (
-    <section className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 h-full flex flex-col">
+    <Card className="h-full !rounded-2xl" data-testid="stats-grading-progress">
+      <CardHeader>Grading progress</CardHeader>
       {body}
-    </section>
+    </Card>
   );
 };
 

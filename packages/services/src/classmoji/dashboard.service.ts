@@ -373,6 +373,11 @@ export async function cohortOverview(classroomId: string): Promise<CohortOvervie
 
 // 2. Assignment health
 
+export interface EmojiGradeCount {
+  emoji: string;
+  count: number;
+}
+
 export interface AssignmentHealthRow {
   assignmentId: string;
   title: string;
@@ -380,6 +385,7 @@ export interface AssignmentHealthRow {
   medianGrade: number | null;
   regradeRate: number;
   studentDeadline: Date | null;
+  emojiDistribution: EmojiGradeCount[];
 }
 
 export async function assignmentHealth(classroomId: string): Promise<AssignmentHealthRow[]> {
@@ -422,18 +428,26 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
     const submissionRate = enrolled > 0 ? submitted / enrolled : 0;
 
     const gradeValues: number[] = [];
+    const emojiCounts = new Map<string, number>();
     let regradeHavers = 0;
     for (const r of ras) {
       if (r.grades.length > 0) {
         const first = r.grades[0];
         const g = emojiToGrade(first.emoji, emojiMap);
         if (g !== null) gradeValues.push(g);
+        emojiCounts.set(first.emoji, (emojiCounts.get(first.emoji) ?? 0) + 1);
       }
       if (r.regrade_requests.length > 0) regradeHavers += 1;
     }
 
     const medianGrade = computeGradeMedian(gradeValues);
     const regradeRate = ras.length > 0 ? regradeHavers / ras.length : 0;
+
+    // Low to high grade, left to right; unmapped emojis (no scale entry) trail.
+    const emojiDistribution = [...emojiCounts.entries()]
+      .map(([emoji, count]) => ({ emoji, count, grade: emojiToGrade(emoji, emojiMap) }))
+      .sort((x, y) => (x.grade ?? Infinity) - (y.grade ?? Infinity))
+      .map(({ emoji, count }) => ({ emoji, count }));
 
     return {
       assignmentId: a.id,
@@ -442,6 +456,7 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
       medianGrade,
       regradeRate,
       studentDeadline: a.student_deadline,
+      emojiDistribution,
     };
   });
 

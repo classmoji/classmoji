@@ -1,5 +1,7 @@
 export { default as AssignmentHeatmap } from './AssignmentHeatmap';
 export type { AssignmentHealthRow } from './AssignmentHeatmap';
+export { default as AssignmentGradeDistributionPopover } from './AssignmentGradeDistributionPopover';
+export type { EmojiGradeCount } from './AssignmentGradeDistributionPopover';
 export { default as TAOpsTable } from './TAOpsTable';
 export type { TaOpsRow } from './TAOpsTable';
 export { default as AtRiskStudents } from './AtRiskStudents';
