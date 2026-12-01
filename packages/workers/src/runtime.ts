@@ -99,10 +99,13 @@ function withWaitUntil(
  * A tee keeps what workerd knows about the body, so a body of known length
  * (`new Response('ok')`, `Response.json`) still goes out with its
  * Content-Length, which a stream piped through a TransformStream would lose
- * (sent chunked). `finished` therefore tracks the producer, not the client:
- * if the client leaves early, the body is still produced to its end (a
+ * (sent chunked). For a streamed body (a render, a `.data` response)
+ * `finished` therefore tracks the producer, not the client: if the client
+ * leaves early or reads slowly, the body is still produced to its end (a
  * streamed render ends by itself at its stream timeout) before the
  * disconnect, so deferred queries the body is waiting on are not cut off.
+ * For a body workerd already holds whole (a string, JSON), its tee follows
+ * the slower branch, so `finished` waits for a connected client to read it.
  * Status, headers (every Set-Cookie) and a non-empty status text are kept;
  * an empty one is not passed on, so workerd still sends the standard reason
  * phrase.
