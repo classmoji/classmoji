@@ -5,19 +5,14 @@ import dayjs from 'dayjs';
 import { IconChevronLeft, IconDotsVertical, IconRobot } from '@tabler/icons-react';
 import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
-import { namedAction } from '~/utils/namedAction.server';
 
-import { ClassmojiService, HelperService } from '@classmoji/services';
+import { ClassmojiService } from '@classmoji/services';
 import { SearchInput } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import { useGlobalFetcher } from '~/hooks';
-import { ActionTypes } from '~/constants';
-import {
-  requireClassroomTeachingTeam,
-  assertClassroomMutationAllowed,
-} from '~/utils/routeAuth.server';
+import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
 import { loadQuizzesVisible, quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import SubmissionsTable, {
   type SubmissionFilter,
@@ -26,10 +21,8 @@ import SubmissionsTable, {
 } from './SubmissionsTable';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
-import { auditActor } from '~/utils/auditActor.server';
 import { withContributions } from '~/utils/repoContributions.server';
 import { recordView } from '~/utils/viewAudit.server';
-import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * The assignment page: one REPO assignment, every student (or team) copy of
@@ -74,16 +67,23 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   if (!assignment.repository) throw new Response('Assignment has no repository', { status: 404 });
 
   const repositoryId = assignment.repository.id;
-  const [gitRepos, autogradingTests, graderPool, emojiMappings] = await Promise.all([
-    ClassmojiService.gitRepo.findByRepository(classSlug!, repositoryId),
-    ClassmojiService.autogradingTest.findByRepositoryId(repositoryId),
-    // The grader pool spans every staff role that can be flagged as a grader,
-    // ASSISTANT and TEACHER, the same pair the RANDOM bulk assignment draws from.
-    ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['ASSISTANT', 'TEACHER'], {
-      is_grader: true,
-    }),
-    ClassmojiService.emojiMapping.findByClassroomId(classroom.id),
-  ]);
+  const [gitRepos, autogradingTests, graderPool, emojiMappings, classroomSettings] =
+    await Promise.all([
+      ClassmojiService.gitRepo.findByRepository(classSlug!, repositoryId),
+      ClassmojiService.autogradingTest.findByRepositoryId(repositoryId),
+      // The grader pool spans every staff role that can be flagged as a grader,
+      // ASSISTANT and TEACHER, the same pair the RANDOM bulk assignment draws from.
+      ClassmojiService.classroomMembership.findUsersByRoles(
+        classroom.id,
+        ['ASSISTANT', 'TEACHER'],
+        { is_grader: true }
+      ),
+      ClassmojiService.emojiMapping.findByClassroomId(classroom.id),
+      // Only this one number reaches the client — getClassroomSettingsForServer's
+      // own result (secrets included) never does.
+      ClassmojiService.classroom.getClassroomSettingsForServer(classroom.id),
+    ]);
+  const latePenaltyPointsPerHour = Number(classroomSettings?.late_penalty_points_per_hour ?? 0);
   const autogradingByRepo = await ClassmojiService.autogradingResult.findLatestByGitRepoIds(
     gitRepos.map(r => r.id)
   );
@@ -137,6 +137,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       .filter(({ is_grader }) => is_grader)
       .map(({ id, login, name }) => ({ id, login, name })),
     emojiMappings,
+    latePenaltyPointsPerHour,
     classroom: classroomForClient(classroom),
     rolePrefix,
     autogradingTestCount: autogradingTests.length,
@@ -154,88 +155,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     candidates: quizzesVisible ? candidates : { ...candidates, quizzes: [] },
     boundFormIds: allAssignments.map(a => a.form_id).filter(Boolean) as string[],
   };
-};
-
-/**
- * Grader changes from the table. Assistants can open the page (they grade
- * here), but only owners and teachers decide who grades what. Each change is
- * recorded by the helper that makes it, for the gate's user and role.
- */
-export const action = async ({ request, params }: Route.ActionArgs) => {
-  const classSlug = params.class!;
-
-  const gate = await requireClassroomTeachingTeam(request, classSlug, {
-    resourceType: 'ASSIGNMENT',
-    action: 'manage_graders',
-  });
-  const { classroom, membership } = gate;
-  await recordMutationRefusal(
-    request,
-    { userId: gate.userId, classroom, role: membership?.role },
-    'web:admin.assignments_.$id'
-  );
-  assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
-  if (membership!.role !== 'OWNER' && membership!.role !== 'TEACHER') {
-    await recordRefusal(
-      request,
-      { userId: gate.userId, classroom, role: membership?.role },
-      { tool: 'web:admin.assignments_.$id', reason: 'role' }
-    );
-    throw new Response('Only owners and teachers can change graders', { status: 403 });
-  }
-
-  const data = await request.json();
-
-  // Only the ids in the body are used: the submission is loaded from this
-  // classroom and this page's assignment, and the repo name, issue number and
-  // grader login that reach GitHub are the stored ones.
-  const scope = {
-    classroomId: classroom.id,
-    gitOrganization: classroom.git_organization,
-    gitRepoAssignmentId: data?.repoAssignmentId,
-    graderId: data?.graderId,
-    assignmentId: params.id!,
-  };
-  const SUBMISSION_NOT_FOUND = 'Submission not found.';
-
-  return namedAction(request, {
-    async addGrader() {
-      const result = await HelperService.addGraderInClassroom({
-        ...scope,
-        actor: await auditActor(request, gate, 'web:graders.add'),
-      });
-      if (result.status === 'submission_not_found') {
-        return { action: ActionTypes.ADD_GRADER, error: SUBMISSION_NOT_FOUND };
-      }
-      if (result.status === 'grader_not_eligible') {
-        return {
-          action: ActionTypes.ADD_GRADER,
-          error: 'That person is not a grader in this classroom.',
-        };
-      }
-      return {
-        action: ActionTypes.ADD_GRADER,
-        success: result.status === 'already_assigned' ? 'Already assigned' : 'Grader added',
-      };
-    },
-
-    async removeGrader() {
-      const result = await HelperService.removeGraderInClassroom({
-        ...scope,
-        actor: await auditActor(request, gate, 'web:graders.remove'),
-      });
-      if (result.status === 'submission_not_found') {
-        return { action: ActionTypes.REMOVE_GRADER, error: SUBMISSION_NOT_FOUND };
-      }
-      if (result.status === 'grader_not_assigned') {
-        return {
-          action: ActionTypes.REMOVE_GRADER,
-          error: 'That grader is not assigned to this submission.',
-        };
-      }
-      return { action: ActionTypes.REMOVE_GRADER, success: 'Grader removed' };
-    },
-  });
 };
 
 const FILTERS: Array<{ key: SubmissionFilter; label: string }> = [
@@ -259,6 +178,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     contributors,
     assistants,
     emojiMappings,
+    latePenaltyPointsPerHour,
     classroom,
     rolePrefix,
     autogradingTestCount,
@@ -320,6 +240,16 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
       return `${who} ${repo.name}`.toLowerCase().includes(q);
     });
   }, [rows, filter, query, isIndividual]);
+
+  // Each tab's own count, independent of the search box — same rule the
+  // stat tiles above read (every row, not just the ones currently shown).
+  const filterCounts = useMemo(() => {
+    const counts = {} as Record<SubmissionFilter, number>;
+    for (const f of FILTERS) {
+      counts[f.key] = rows.filter(repo => matchesFilter(repo, f.key)).length;
+    }
+    return counts;
+  }, [rows]);
 
   // Scope the loading state to the autograde request (the fetcher is shared).
   const isAutograding =
@@ -390,6 +320,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
   const due = assignment.student_deadline
     ? dayjs(assignment.student_deadline).format('ddd MMM D, h:mm A')
     : null;
+  const gradingDue = assignment.grader_deadline
+    ? dayjs(assignment.grader_deadline).format('ddd MMM D, h:mm A')
+    : null;
 
   return (
     <div className="min-h-full relative">
@@ -442,6 +375,10 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             </span>
             <span>
               Due <span className="text-ink-1 font-medium">{due ?? 'No deadline'}</span>
+            </span>
+            <span>
+              Grading due{' '}
+              <span className="text-ink-1 font-medium">{gradingDue ?? 'No deadline'}</span>
             </span>
             <span>
               Weight <span className="text-ink-1 font-medium">{assignment.weight}%</span>
@@ -529,14 +466,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
         <Stat label="Ungraded" value={stats.ungraded} />
       </div>
 
-      {/* Toolbar */}
-      <div className="flex items-center gap-3 mb-3 flex-wrap">
-        <SearchInput
-          query={query}
-          setQuery={setQuery}
-          placeholder={isIndividual ? 'Search students' : 'Search teams'}
-          className="w-64"
-        />
+      {/* Toolbar: filters on the left, search narrow and to the right — across
+          from the table it searches. */}
+      <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
         <div
           role="tablist"
           aria-label="Filter submissions"
@@ -556,12 +488,26 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
               }`}
             >
               {f.label}
+              <span className="ml-1.5 tabular-nums text-gray-400 dark:text-gray-500">
+                {filterCounts[f.key]}
+              </span>
             </button>
           ))}
         </div>
+        <SearchInput
+          query={query}
+          setQuery={setQuery}
+          placeholder={isIndividual ? 'Search students' : 'Search teams'}
+          // antd's own `.ant-input-affix-wrapper` rule sets `width: 100%` at
+          // the same specificity as a Tailwind width utility (both are a
+          // single class), so a className here can lose that tie depending
+          // on stylesheet order — the inline `width` prop always wins.
+          className=""
+          width="18rem"
+        />
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-2 sm:p-3">
+      <div className="rounded-2xl bg-panel ring-1 ring-line p-2 sm:p-3 overflow-x-auto">
         <SubmissionsTable
           autogradingEnabled={autogradingTestCount > 0}
           repositoryType={repository.type}
@@ -569,6 +515,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           repos={visible}
           assistants={assistants as Parameters<typeof SubmissionsTable>[0]['assistants']}
           emojiMappings={emojiMappings as Record<string, unknown>}
+          latePenaltyPointsPerHour={latePenaltyPointsPerHour}
           org={gitOrgLogin ?? ''}
           contributors={contributors}
           canManageGraders={canManage}

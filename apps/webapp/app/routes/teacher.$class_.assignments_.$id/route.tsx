@@ -1,4 +1,5 @@
-// Re-export from the admin route: its loader and action are gated by
-// requireClassroomTeachingTeam, which TEACHER passes; grader changes are
-// further restricted to owners and teachers inside the action.
-export { loader, action, default } from '../admin.$class.assignments_.$id/route';
+// Re-export from the admin route: its loader is gated by
+// requireClassroomTeachingTeam, which TEACHER passes. Grader changes and
+// every other mutation on this page go through the shared
+// /api/gitRepoAssignment resource route, gated on their own.
+export { loader, default } from '../admin.$class.assignments_.$id/route';

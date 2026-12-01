@@ -1,7 +1,9 @@
-import { Switch, Table, Tooltip, Skeleton, Alert } from 'antd';
-import { useGitContext, useGitWeb } from '~/hooks/useGitWeb';
+import { Switch, Table, Skeleton, Alert, Popover, Checkbox, Tag, Tooltip } from 'antd';
+import { useGitWeb } from '~/hooks/useGitWeb';
 import { Link, useLocation, useParams } from 'react-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useGlobalFetcher } from '~/hooks';
+import { ActionTypes } from '~/constants';
 import {
   IconCircleCheck,
   IconFileCheck,
@@ -12,20 +14,25 @@ import {
   IconListDetails,
   IconChevronDown,
   IconChevronRight,
+  IconBrandGithub,
+  IconAlertTriangle,
+  IconShieldFilled,
+  IconShieldPlus,
 } from '@tabler/icons-react';
-import { IconChartBar } from '~/components/ui/display/tablerIcons';
+import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import {
   GitHubStatsPanel,
-  CommitCount,
-  type CommitCountSnapshot,
+  hasAnomalies,
   type GitHubStatsSnapshot,
   type EligibleStudent,
 } from '~/components/features/analytics';
-import { openRepositoryAssignmentInGithub } from '~/utils/helpers.client';
 import dayjs from 'dayjs';
+import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
+import Emoji from '~/components/ui/display/Emoji';
 import useStore from '~/store';
-import { EmojiGrader, UserThumbnailView, Countdown, TableActionButtons, Emoji } from '~/components';
+import { EmojiGrader, SearchInput, UserThumbnailView } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
+import UserAvatar from '~/components/shared/UserAvatar';
 import GradingWidgetsRow from './GradingWidgetsRow';
 import type { TaOpsRow } from '~/components/features/dashboard/TAOpsTable';
 import type { AssignmentHealthRow } from '~/components/features/dashboard/AssignmentHeatmap';
@@ -40,6 +47,7 @@ interface GradeEntry {
 interface AssignmentInfo {
   title: string;
   grader_deadline: string | Date | null;
+  submission_mode?: string;
 }
 
 interface StudentOrTeam {
@@ -50,11 +58,29 @@ interface StudentOrTeam {
 }
 
 interface RepositoryInfo {
+  id: string;
   name: string;
   student?: StudentOrTeam | null;
   team?: StudentOrTeam | null;
   student_id?: string | null;
   repository: { title: string };
+}
+
+interface AssignedGrader {
+  grader: {
+    id: string;
+    name: string | null;
+    login?: string | null;
+    image?: string | null;
+  };
+}
+
+/** A staff member eligible to be picked as a grader (ASSISTANT/TEACHER, is_grader). */
+interface EligibleGrader {
+  id: string;
+  login: string | null;
+  name: string | null;
+  image?: string | null;
 }
 
 interface RepoAssignment {
@@ -65,11 +91,21 @@ interface RepoAssignment {
   grades: GradeEntry[];
   git_repo: RepositoryInfo;
   provider_issue_number?: number | null;
-  analytics_snapshot?: CommitCountSnapshot | null;
-}
-
-interface ModuleItem {
-  title: string;
+  closed_at?: string | Date | null;
+  num_late_hours?: number;
+  extension_hours?: number;
+  is_late?: boolean;
+  is_late_override?: boolean;
+  /** Who this submission is assigned to grade — not who has graded it. */
+  graders?: AssignedGrader[];
+  /** Narrow projection the loader already includes for free — just enough to
+   * tell whether this repo has ever had a snapshot computed, without the
+   * full commits/contributors payload the analytics endpoint returns. */
+  analytics_snapshot?: {
+    total_commits: number;
+    last_commit_at: string | Date | null;
+    fetched_at: string | Date;
+  } | null;
 }
 
 interface GradingProgressItem {
@@ -83,10 +119,12 @@ interface GradingProgressItem {
 interface RepositoryAssignmentsTableProps {
   allRepositoryAssignments: RepoAssignment[];
   repositoryAssignments: RepoAssignment[];
-  repositories: ModuleItem[];
   emojiMappings:
     | Record<string, number>
     | { emoji: string; grade: number; [key: string]: unknown }[];
+  /** Points docked per hour late; the gap between a grade's own value and
+   * the one that actually counts, shown beside it when it applies. */
+  latePenaltyPointsPerHour: number;
   /** Each assignment's first linked page, keyed by assignment id. */
   instructionPages?: Record<string, { id: string; title: string }>;
   /** The owner dashboard's own Grading progress / Assignment Health / TA
@@ -94,6 +132,9 @@ interface RepositoryAssignmentsTableProps {
   gradingProgress: GradingProgressItem[];
   assignmentHealth: AssignmentHealthRow[];
   taOpsRows: TaOpsRow[];
+  /** The staff eligible to be picked as a grader — empty for an assistant,
+   * who gets the read-only name (or dash) instead of the picker. */
+  graderPool: EligibleGrader[];
 }
 
 /**
@@ -106,15 +147,19 @@ interface RepositoryAssignmentsTableProps {
 export const resolveOwner = (repo: RepositoryInfo | null | undefined) =>
   repo?.student ?? repo?.team ?? undefined;
 
-type TabKey = 'overview' | 'submitted' | 'unsubmitted' | 'ungraded' | 'graded' | 'overdue' | 'all';
+type TabKey = 'overview' | 'submitted' | 'ungraded' | 'graded' | 'late' | 'missing' | 'all';
 
+// The assignment submissions table's own filter pills (Ungraded, Late, Not
+// submitted, All), plus Submitted and Graded back in their old relative
+// positions (Submitted right after Needs attention, Graded right after
+// Ungraded) — the same spots they held in this page's original tab strip.
 const TAB_ORDER: { key: TabKey; label: string }[] = [
   { key: 'overview', label: 'Needs attention' },
   { key: 'submitted', label: 'Submitted' },
-  { key: 'unsubmitted', label: 'Unsubmitted' },
-  { key: 'ungraded', label: 'Needs grading' },
+  { key: 'missing', label: 'Not submitted' },
+  { key: 'ungraded', label: 'Ungraded' },
   { key: 'graded', label: 'Graded' },
-  { key: 'overdue', label: 'Overdue' },
+  { key: 'late', label: 'Late' },
   { key: 'all', label: 'All' },
 ];
 
@@ -123,10 +168,10 @@ const tabDescriptions: Record<TabKey, string> = {
   overview:
     "Submitted work that's still ungraded, plus anything ungraded past its grading deadline.",
   submitted: "Everything students have turned in, whether or not it's graded yet.",
-  unsubmitted: "Work students haven't turned in yet.",
   ungraded: 'Everything with no grade yet — submitted or not.',
   graded: 'Work that already has a grade.',
-  overdue: 'Ungraded work past its grading deadline — submitted or not.',
+  late: 'Submitted after the deadline and not waived.',
+  missing: "Work students haven't turned in yet.",
   all: 'Every submission in this classroom, whatever its status.',
 };
 
@@ -147,11 +192,6 @@ const emptyStates: Record<TabKey, EmptyState> = {
     title: 'Nothing submitted yet',
     subtitle: 'Submitted assignments will appear here.',
   },
-  unsubmitted: {
-    icon: IconFileDescription,
-    title: 'All assignments submitted',
-    subtitle: 'No outstanding work from students.',
-  },
   ungraded: {
     icon: IconPencilCheck,
     title: 'Nothing waiting to be graded',
@@ -162,10 +202,15 @@ const emptyStates: Record<TabKey, EmptyState> = {
     title: 'No graded assignments yet',
     subtitle: 'Graded work will show up here.',
   },
-  overdue: {
+  late: {
     icon: IconClockExclamation,
-    title: 'No overdue grading',
-    subtitle: "You're on time with every deadline.",
+    title: 'Nothing late',
+    subtitle: 'Everything came in on time.',
+  },
+  missing: {
+    icon: IconFileDescription,
+    title: 'All assignments submitted',
+    subtitle: 'No outstanding work from students.',
   },
   all: {
     icon: IconListDetails,
@@ -174,24 +219,96 @@ const emptyStates: Record<TabKey, EmptyState> = {
   },
 };
 
+const OWNER_COLUMN_WIDTH = 185;
+/** Shared "text, not a box" action style for Grade/Assign grader. */
+const textActionClass =
+  'text-sm font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
+
+// A row that just dropped out of the active tab's filter (e.g. it was just
+// graded, in a tab that only shows ungraded work) stays visible for a beat,
+// then fades out smoothly, instead of snapping out of the table the instant
+// the data refetches.
+const FADE_LINGER_MS = 700;
+const FADE_DURATION_MS = 500;
+
 const RepositoryAssignmentsTable = ({
   allRepositoryAssignments,
   repositoryAssignments,
-  repositories,
   emojiMappings,
+  latePenaltyPointsPerHour,
   instructionPages = {},
   gradingProgress,
   assignmentHealth,
   taOpsRows,
+  graderPool,
 }: RepositoryAssignmentsTableProps) => {
-  const gitCtx = useGitContext();
   const web = useGitWeb();
   const { classroom, role } = useStore();
+  const { fetcher, notify } = useGlobalFetcher();
+  // Reassigning graders is an owner/teacher call; an assistant gets the plain
+  // name (or dash) the row already shows, same split as the dashboard widgets.
+  const canAssignGrader = role === 'OWNER' || role === 'TEACHER';
+
+  const graderHandler = useCallback(
+    (record: RepoAssignment, graderId: string, action: 'ADD' | 'REMOVE') => {
+      notify(
+        action === 'ADD' ? ActionTypes.ADD_GRADER : ActionTypes.REMOVE_GRADER,
+        action === 'ADD' ? 'Adding grader...' : 'Removing grader...'
+      );
+      fetcher!.submit(
+        { gitRepoAssignmentId: record.id, graderId },
+        {
+          method: action === 'ADD' ? 'post' : 'delete',
+          action: `/api/gitRepoAssignment/${classroom?.slug}?action=${
+            action === 'ADD' ? 'addGrader' : 'removeGrader'
+          }`,
+          encType: 'application/json',
+        }
+      );
+    },
+    [fetcher, notify, classroom?.slug]
+  );
+
+  const toggleLateOverride = useCallback(
+    (record: RepoAssignment, waived: boolean) => {
+      notify(
+        ActionTypes.UPDATE_LATE_OVERRIDE,
+        waived ? 'Restoring late penalty' : 'Waiving late penalty'
+      );
+      fetcher!.submit(
+        { git_repo_assignment_id: record.id, is_late_override: !waived },
+        {
+          method: 'post',
+          action: `/api/gitRepoAssignment/${classroom?.slug}?action=updateLateOverride`,
+          encType: 'application/json',
+        }
+      );
+    },
+    [fetcher, notify, classroom?.slug]
+  );
   // An owner is rarely a grader themselves, so "My assigned only" would most
   // often start on an empty queue; teachers and assistants, who this screen
   // was built for, keep the narrower default.
   const [showMyAssignments, setShowMyAssignments] = useState(() => role !== 'OWNER');
   const [active, setActive] = useState<TabKey>('overview');
+  const [query, setQuery] = useState('');
+  // Rows mid-fade: still rendered (and still in their group), but faded out
+  // via onRow style below. Lets a just-graded row linger instead of vanishing
+  // the instant the loader's revalidated data excludes it from this tab.
+  const [fadingIds, setFadingIds] = useState<Set<string>>(new Set());
+  const prevFilteredIdsRef = useRef<Set<string> | null>(null);
+  const prevTabContextRef = useRef<{
+    active: TabKey;
+    showMyAssignments: boolean;
+    query: string;
+  } | null>(null);
+  const fadeTimeoutsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  useEffect(
+    () => () => {
+      for (const t of fadeTimeoutsRef.current.values()) clearTimeout(t);
+    },
+    []
+  );
   const params = useParams();
   const classSlug = params.class as string | undefined;
   // Served under /assistant and /teacher; links stay under the same prefix.
@@ -209,7 +326,13 @@ const RepositoryAssignmentsTable = ({
     | { status: 'error'; message: string }
     | { status: 'ready'; data: AnalyticsData; refreshing?: boolean };
 
-  const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+  // Once a row's analytics has ever been opened it stays mounted (never
+  // removed from `mountedIds`) so later open/close toggles are a pure CSS
+  // class change on an element that already exists — closing can then just
+  // transition out instead of the row vanishing the instant it's collapsed.
+  // `openIds` is the visible on/off state the slide animation reads.
+  const [mountedIds, setMountedIds] = useState<Set<string>>(new Set());
+  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   const [analyticsCache, setAnalyticsCache] = useState<Record<string, CacheEntry>>({});
   // Rows group by assignment (the Assignment column moved into each group's
   // header), collapsed by assignment id; empty = every group shown, same as
@@ -282,31 +405,90 @@ const RepositoryAssignmentsTable = ({
     [loadAnalytics]
   );
 
+  // Quietly prefetch — only for rows that already have a snapshot
+  // (analytics_snapshot is non-null in the loader's own data, no extra
+  // request needed to know that). A row with no snapshot yet has nothing to
+  // flag regardless (no commits read = no anomaly possible), so there's
+  // nothing worth prefetching there; a row that already has one is exactly
+  // the one worth checking for a flagged condition on load. Staggered so a
+  // big classroom doesn't fire them all at once. `fetchStartedRef` is
+  // separate from `analyticsCache` so a rerun of this effect (e.g. after
+  // the loader revalidates) never re-queues a row it already started, even
+  // before that fetch has resolved.
+  const fetchStartedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    let cancelled = false;
+    const ids = allRepositoryAssignments.filter(r => r.analytics_snapshot).map(r => r.id);
+    let idx = 0;
+
+    const step = () => {
+      if (cancelled) return;
+      while (idx < ids.length && fetchStartedRef.current.has(ids[idx])) idx += 1;
+      if (idx >= ids.length) return;
+      const id = ids[idx];
+      idx += 1;
+      fetchStartedRef.current.add(id);
+      void loadAnalytics(id);
+      timeout = setTimeout(step, 150);
+    };
+
+    let timeout = setTimeout(step, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [allRepositoryAssignments, loadAnalytics]);
+
   const toggleAnalytics = useCallback(
     (repoAssignmentId: string) => {
-      setExpandedKeys(prev => {
-        const isOpen = prev.includes(repoAssignmentId);
-        if (!isOpen) void loadAnalytics(repoAssignmentId);
-        return isOpen ? prev.filter(k => k !== repoAssignmentId) : [...prev, repoAssignmentId];
+      setOpenIds(prev => {
+        if (prev.has(repoAssignmentId)) {
+          // Closing: the row stays mounted (still in mountedIds), so
+          // dropping `is-open` here just plays the slide-closed transition
+          // on an element that already exists — no unmount, no timer.
+          const next = new Set(prev);
+          next.delete(repoAssignmentId);
+          return next;
+        }
+        void loadAnalytics(repoAssignmentId);
+        setMountedIds(ids => (ids.has(repoAssignmentId) ? ids : new Set(ids).add(repoAssignmentId)));
+        // First-ever open: the row mounts closed this render; opening it in
+        // the very same tick would skip the transition (no prior painted
+        // state to animate from), so flip it open a frame later instead.
+        // Already-mounted rows harmlessly re-flip the same way.
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            setOpenIds(ids => new Set(ids).add(repoAssignmentId));
+          });
+        });
+        return prev;
       });
     },
     [loadAnalytics]
   );
 
-  // The search box is off for now (removed from the header); no filtering
-  // beyond the My assigned only toggle until it's back.
   const searched = showMyAssignments ? repositoryAssignments : allRepositoryAssignments;
 
+  // The search box narrows by the row's owner (student or team) or its
+  // repository name — same fields the assignment submissions table's own
+  // search matches on.
+  const queried = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return searched;
+    return searched.filter(a => {
+      const owner = resolveOwner(a.git_repo);
+      const who = `${owner?.name ?? ''} ${owner?.login ?? ''} ${owner?.slug ?? ''}`;
+      return `${who} ${a.git_repo?.name ?? ''}`.toLowerCase().includes(q);
+    });
+  }, [searched, query]);
+
   const counts = useMemo(() => {
-    const submitted = searched.filter(a => a.status === 'CLOSED');
-    const unsubmitted = searched.filter(a => a.status === 'OPEN');
-    const graded = searched.filter(a => a.grades?.length > 0);
-    const ungraded = searched.filter(a => !a.grades || a.grades.length === 0);
-    const overdue = searched.filter(
-      a =>
-        dayjs().isAfter(dayjs(a.assignment.grader_deadline)) && (!a.grades || a.grades.length === 0)
-    );
-    const overview = searched
+    const submitted = queried.filter(a => a.status === 'CLOSED');
+    const missing = queried.filter(a => a.status === 'OPEN');
+    const ungraded = queried.filter(a => !a.grades || a.grades.length === 0);
+    const graded = queried.filter(a => a.grades?.length > 0);
+    const late = queried.filter(a => Boolean(a.is_late) && !a.is_late_override);
+    const overview = queried
       .filter(
         a =>
           (a.status === 'CLOSED' && (!a.grades || a.grades.length === 0)) ||
@@ -317,35 +499,31 @@ const RepositoryAssignmentsTable = ({
     return {
       overview: overview.length,
       submitted: submitted.length,
-      unsubmitted: unsubmitted.length,
       ungraded: ungraded.length,
       graded: graded.length,
-      overdue: overdue.length,
-      all: searched.length,
+      late: late.length,
+      missing: missing.length,
+      all: queried.length,
     };
-  }, [searched]);
+  }, [queried]);
 
   const filtered = useMemo(() => {
     switch (active) {
       case 'submitted':
-        return searched.filter(a => a.status === 'CLOSED');
-      case 'unsubmitted':
-        return searched.filter(a => a.status === 'OPEN');
-      case 'graded':
-        return searched.filter(a => a.grades?.length > 0);
+        return queried.filter(a => a.status === 'CLOSED');
+      case 'missing':
+        return queried.filter(a => a.status === 'OPEN');
       case 'ungraded':
-        return searched.filter(a => !a.grades || a.grades.length === 0);
-      case 'overdue':
-        return searched.filter(
-          a =>
-            dayjs().isAfter(dayjs(a.assignment.grader_deadline)) &&
-            (!a.grades || a.grades.length === 0)
-        );
+        return queried.filter(a => !a.grades || a.grades.length === 0);
+      case 'graded':
+        return queried.filter(a => a.grades?.length > 0);
+      case 'late':
+        return queried.filter(a => Boolean(a.is_late) && !a.is_late_override);
       case 'all':
-        return searched;
+        return queried;
       case 'overview':
       default:
-        return searched
+        return queried
           .filter(
             a =>
               (a.status === 'CLOSED' && (!a.grades || a.grades.length === 0)) ||
@@ -354,54 +532,119 @@ const RepositoryAssignmentsTable = ({
           )
           .slice(0, 10);
     }
-  }, [active, searched]);
+  }, [active, queried]);
+
+  // A row that just stopped matching the active tab's filter (graded, in a
+  // tab that only shows ungraded work) keeps rendering — faded via onRow
+  // below — for one beat before it's actually dropped. Switching tabs, the My
+  // assigned only toggle or the search box is a deliberate context change,
+  // not a quiet data update, so that resets the baseline instead of fading
+  // the old set away.
+  useEffect(() => {
+    const currentIds = new Set(filtered.map(r => r.id));
+    const tabContext = { active, showMyAssignments, query };
+    const prevContext = prevTabContextRef.current;
+    const contextChanged =
+      !prevContext ||
+      prevContext.active !== tabContext.active ||
+      prevContext.showMyAssignments !== tabContext.showMyAssignments ||
+      prevContext.query !== tabContext.query;
+    prevTabContextRef.current = tabContext;
+
+    if (contextChanged) {
+      for (const t of fadeTimeoutsRef.current.values()) clearTimeout(t);
+      fadeTimeoutsRef.current.clear();
+      setFadingIds(new Set());
+      prevFilteredIdsRef.current = currentIds;
+      return;
+    }
+
+    const prevIds = prevFilteredIdsRef.current;
+    if (prevIds) {
+      const dropped = [...prevIds].filter(id => !currentIds.has(id) && !fadeTimeoutsRef.current.has(id));
+      if (dropped.length > 0) {
+        setFadingIds(prev => {
+          const next = new Set(prev);
+          for (const id of dropped) next.add(id);
+          return next;
+        });
+        for (const id of dropped) {
+          const timeout = setTimeout(() => {
+            setFadingIds(prev => {
+              const next = new Set(prev);
+              next.delete(id);
+              return next;
+            });
+            fadeTimeoutsRef.current.delete(id);
+          }, FADE_LINGER_MS + FADE_DURATION_MS);
+          fadeTimeoutsRef.current.set(id, timeout);
+        }
+      }
+    }
+    prevFilteredIdsRef.current = new Set([...currentIds, ...fadeTimeoutsRef.current.keys()]);
+  }, [filtered, active, showMyAssignments, query]);
+
+  // The rows actually rendered: the tab's current matches, plus any still
+  // fading out (looked up from the searched-and-queried list, since the
+  // filter is exactly why they're no longer in `filtered`).
+  const displayedRows = useMemo(() => {
+    if (fadingIds.size === 0) return filtered;
+    const filteredIds = new Set(filtered.map(r => r.id));
+    const lingering = queried.filter(r => fadingIds.has(r.id) && !filteredIds.has(r.id));
+    return lingering.length === 0 ? filtered : [...filtered, ...lingering];
+  }, [filtered, fadingIds, queried]);
 
   // The active tab's rows, grouped by assignment in their first-seen order
   // (the service's own order), each group collapsible on its own.
   const groups = useMemo(() => {
     const byAssignment = new Map<
       string,
-      { assignmentId: string; title: string; rows: RepoAssignment[] }
+      {
+        assignmentId: string;
+        title: string;
+        deadline: string | Date | null;
+        rows: RepoAssignment[];
+      }
     >();
-    for (const row of filtered) {
+    for (const row of displayedRows) {
       const existing = byAssignment.get(row.assignment_id);
       if (existing) existing.rows.push(row);
       else
         byAssignment.set(row.assignment_id, {
           assignmentId: row.assignment_id,
           title: row.assignment.title,
+          // Every row in a group shares this assignment, and so its deadline.
+          deadline: row.assignment.grader_deadline,
           rows: [row],
         });
     }
     return [...byAssignment.values()];
-  }, [filtered]);
+  }, [displayedRows]);
 
   useEffect(() => {
     // When switching data sources, reset page implicitly via key (Table handles this)
   }, [showMyAssignments]);
 
-  // The classroom's own grade emojis drive the Grade filter. The prop is either
-  // a { emoji: grade } record or the full mapping rows, depending on the loader.
-  const gradeEmojiKeys = useMemo(
-    () =>
-      Array.isArray(emojiMappings)
-        ? emojiMappings.map(m => m.emoji)
-        : Object.keys(emojiMappings ?? {}),
-    [emojiMappings]
-  );
+  // Owner + Repository + Issue + Submitted + Grade + Grader + Grading
+  // Deadline — the sum of every column's own width. Commits/Last
+  // push/Contributions moved into the analytics panel ("Show analytics"),
+  // so there's no separate column repeating that same data.
+  const scrollX = 185 + 215 + 80 + 145 + 135 + 125;
 
-  const columns = [
+  // Built per group: whether a submission's "owner" cell says Student or Team
+  // depends on that assignment's own repo type, not one label for every row.
+  const buildColumns = (ownerLabel: string) => [
     {
-      title: 'Owner',
+      title: ownerLabel,
       dataIndex: ['git_repo'],
       key: 'student',
-      width: 220,
+      width: OWNER_COLUMN_WIDTH,
       ellipsis: true,
       render: (repo: RepositoryInfo | null | undefined) => {
         const user = resolveOwner(repo);
         return (
           <span data-testid="grading-owner-cell">
-            <UserThumbnailView user={user} />
+            <UserThumbnailView user={user} truncate />
           </span>
         );
       },
@@ -410,197 +653,382 @@ const RepositoryAssignmentsTable = ({
       title: web.terms.Repo,
       dataIndex: ['git_repo', 'repository', 'title'],
       key: 'repository',
-      width: 150,
-      ellipsis: true,
-      filters:
-        active === 'all'
-          ? repositories.map(({ title }: ModuleItem) => ({ text: title, value: title }))
-          : undefined,
-      onFilter: (value: React.Key | boolean, record: RepoAssignment) =>
-        record.git_repo.repository.title === value,
-    },
-    {
-      title: 'Commits',
-      key: 'commits',
-      align: 'right' as const,
-      width: 100,
-      sorter: (a: RepoAssignment, b: RepoAssignment) =>
-        (a.analytics_snapshot?.total_commits ?? -1) - (b.analytics_snapshot?.total_commits ?? -1),
-      render: (_: unknown, record: RepoAssignment) =>
-        record.analytics_snapshot?.total_commits === null ||
-        record.analytics_snapshot?.total_commits === undefined ? (
-          <span className="text-ink-3">—</span>
-        ) : (
-          <CommitCount snapshot={record.analytics_snapshot} size="lg" />
-        ),
-    },
-    {
-      title: 'Grade',
-      key: 'grades',
-      dataIndex: ['grades'],
-      width: 150,
-      filters:
-        active === 'all'
-          ? [
-              ...gradeEmojiKeys.map(key => ({
-                text: <Emoji emoji={key} fontSize={16} />,
-                value: key,
-              })),
-              { text: 'No Grade', value: 'NO_GRADE' },
-            ]
-          : undefined,
-      onFilter: (value: React.Key | boolean, record: RepoAssignment) => {
-        if (value === 'NO_GRADE') return !record.grades.length;
-        return record.grades.some((grade: GradeEntry) => grade.emoji === value);
-      },
-      render: (grades: GradeEntry[]) => (
-        <GradeBadges grades={grades} emojiMappings={emojiMappings as Record<string, unknown>} />
-      ),
-    },
-    {
-      title: 'Status',
-      dataIndex: ['status'],
-      key: 'status',
-      width: 130,
-      filters:
-        active === 'all'
-          ? [
-              { text: 'Not submitted', value: 'OPEN' },
-              { text: 'Submitted', value: 'CLOSED' },
-            ]
-          : undefined,
-      onFilter: (value: React.Key | boolean, record: RepoAssignment) => record.status === value,
-      render: (status: string) => {
-        const isClosed = status === 'CLOSED';
-        const className = isClosed
-          ? 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]'
-          : 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]';
+      width: 215,
+      render: (_: unknown, record: RepoAssignment) => {
+        const isAnalyticsOpen = openIds.has(record.id);
+        // Only known once this row's analytics has actually been fetched —
+        // the badge reflects what's already been loaded this session, not a
+        // proactive check of every row up front.
+        const cacheEntry = analyticsCache[record.id];
+        const flagged =
+          cacheEntry?.status === 'ready' && cacheEntry.data.snapshot
+            ? hasAnomalies(cacheEntry.data.snapshot, cacheEntry.data.deadline)
+            : false;
         return (
-          <span
-            className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full ${className}`}
-          >
-            {isClosed ? 'Submitted' : 'Not submitted'}
-          </span>
-        );
-      },
-    },
-    {
-      title: 'Grading Deadline',
-      dataIndex: ['assignment', 'grader_deadline'],
-      key: 'deadline',
-      width: 190,
-      render: (deadline: string, record: RepoAssignment) => {
-        const isOverdue = dayjs().isAfter(dayjs(deadline));
-        return (
-          <div>
-            <Countdown deadline={deadline} />
-            {isOverdue && (!record.grades || record.grades.length === 0) && (
-              <p className="pt-2 text-xs font-semibold text-red-600">Grading overdue</p>
+          <div className="min-w-0 overflow-hidden">
+            {/* Same repo link as the assignment page's own submissions
+                table: opens the actual repo (not the repository template)
+                in a new tab. */}
+            <a
+              href={web.repo(record.git_repo.name)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-ink-1 hover:underline underline-offset-2 mb-1"
+            >
+              {web.isGitLab ? (
+                <GitlabLogo size={14} className="shrink-0" />
+              ) : (
+                <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
+              )}
+              <span className="truncate">{record.git_repo.name}</span>
+            </a>
+            {classSlug && (
+              <div className="flex flex-col items-start">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-expanded={isAnalyticsOpen}
+                    onClick={event => {
+                      event.stopPropagation();
+                      toggleAnalytics(record.id);
+                    }}
+                    className={textActionClass}
+                  >
+                    {isAnalyticsOpen ? 'Hide analytics' : 'Show analytics'}
+                  </button>
+                  {flagged && (
+                    <Tooltip
+                      title={'This submission could use a closer look'}
+                      styles={{ container: { maxWidth: 190 } }}
+                    >
+                      <span className="text-gray-400 dark:text-gray-500">
+                        <IconAlertTriangle size={18} />
+                      </span>
+                    </Tooltip>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         );
       },
     },
     {
-      title: 'Actions',
-      key: 'actions',
-      width: 260,
-      render: (_: unknown, repoAssignment: RepoAssignment) => (
-        <TableActionButtons
-          onView={
-            classroom?.git_organization?.login
-              ? () => openRepositoryAssignmentInGithub(gitCtx, repoAssignment)
-              : undefined
+      title: 'Issue',
+      key: 'issue',
+      width: 80,
+      render: (_: unknown, record: RepoAssignment) =>
+        record.provider_issue_number == null ? (
+          <span className="text-ink-3">—</span>
+        ) : (
+          <a
+            href={web.issue(record.git_repo.name, record.provider_issue_number)}
+            target="_blank"
+            rel="noreferrer"
+            className="text-ink-1 hover:underline underline-offset-2 tabular-nums"
+          >
+            #{record.provider_issue_number}
+          </a>
+        ),
+    },
+    {
+      title: 'Submitted',
+      key: 'status',
+      width: 145,
+      render: (_: unknown, record: RepoAssignment) => {
+        const isClosed = record.status === 'CLOSED';
+        const isPushMode = record.assignment.submission_mode === 'REPO';
+        const lateHours = record.num_late_hours ?? 0;
+        const extensionHours = record.extension_hours ?? 0;
+        const hasLateHours = lateHours > 0;
+        const isLateOverride = Boolean(record.is_late_override);
+        const isLate = hasLateHours && !isLateOverride;
+        const isExcused = hasLateHours && isLateOverride;
+        const submittedAt = record.closed_at ? new Date(record.closed_at) : null;
+        const tip = isPushMode
+          ? isClosed
+            ? submittedAt
+              ? `Last push ${submittedAt.toLocaleString()}`
+              : `A push to the ${web.terms.repo} is the submission`
+            : `No push to the ${web.terms.repo} yet`
+          : isClosed
+            ? 'Submitted'
+            : undefined;
+        return (
+          <div className="flex flex-col items-start gap-1">
+            <div className="flex items-center gap-1.5">
+              <Tooltip title={tip}>
+                {isClosed ? (
+                  <IconCircleCheck size={18} className="text-ink-1" />
+                ) : (
+                  <span className="text-ink-3">—</span>
+                )}
+              </Tooltip>
+              {isLate && (
+                <Tag color="orange" variant="filled" className="m-0 text-xs leading-4">
+                  Late
+                </Tag>
+              )}
+              {isExcused && (
+                <Tag color="green" variant="filled" className="m-0 text-xs leading-4">
+                  Excused
+                </Tag>
+              )}
+              {(isLate || isExcused) && (
+                <Tooltip title={isExcused ? 'Restore late penalty' : 'Waive late penalty'}>
+                  <button
+                    type="button"
+                    aria-label={isExcused ? 'Restore late penalty' : 'Waive late penalty'}
+                    onClick={() => toggleLateOverride(record, isExcused)}
+                    className="-ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-gray-200"
+                  >
+                    {isExcused ? <IconShieldFilled size={16} /> : <IconShieldPlus size={16} />}
+                  </button>
+                </Tooltip>
+              )}
+            </div>
+            {isLate && (
+              <div className="flex flex-col gap-0.5">
+                {extensionHours > 0 && (
+                  <p className="text-xs italic text-blue-500">
+                    {extensionHours} extension hour{extensionHours !== 1 ? 's' : ''}
+                  </p>
+                )}
+                <p className="text-xs italic text-red-500">
+                  {lateHours} hour{lateHours !== 1 ? 's' : ''} late
+                </p>
+              </div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: 'Grade',
+      key: 'grades',
+      dataIndex: ['grades'],
+      width: 135,
+      render: (grades: GradeEntry[], record: RepoAssignment) => {
+        const grader = {
+          id: record.id,
+          assignment_id: record.assignment_id,
+          studentId: record.git_repo.student_id ?? undefined,
+          grades: record.grades,
+          repository: record.git_repo,
+        };
+        // Ungraded: the trigger IS the "Grade" prompt. Graded: the badges
+        // themselves are the trigger, so re-grading doesn't need its own
+        // separate button.
+        const content =
+          !grades || grades.length === 0 ? (
+            <div className="flex flex-col items-start gap-1">
+              <EmojiGrader
+                repositoryAssignment={grader}
+                emojiMappings={emojiMappings as Record<string, unknown>}
+              />
+              <div className="text-xs text-ink-3">No grades yet</div>
+            </div>
+          ) : (
+            <GradeBadges
+              grades={grades}
+              emojiMappings={emojiMappings as Record<string, unknown>}
+              showGraderTooltip={false}
+              repositoryAssignment={grader}
+            />
+          );
+        const hasLateHours = (record.num_late_hours ?? 0) > 0;
+        const isExcused = Boolean(record.is_late_override);
+        if (!hasLateHours) return content;
+        // The penalty only actually counts against the grade while it isn't
+        // waived — same condition the Submitted column's shield button reads.
+        const finalGrade =
+          !isExcused && grades && grades.length > 0
+            ? applyLatePenalty(
+                calculateNumericGrade(
+                  grades.map(g => g.emoji),
+                  emojiMappings as Record<string, number>
+                ),
+                {
+                  id: record.id,
+                  num_late_hours: record.num_late_hours,
+                  is_late_override: record.is_late_override,
+                  assignment: { weight: 0 },
+                },
+                { late_penalty_points_per_hour: latePenaltyPointsPerHour }
+              )
+            : null;
+        if (finalGrade === null) return content;
+        return (
+          <div className="flex flex-col gap-0.5">
+            {content}
+            <span className="flex items-center gap-1 text-xs text-ink-3 whitespace-nowrap">
+              <Emoji
+                emoji={gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)}
+                fontSize={14}
+              />
+              with late penalty
+            </span>
+          </div>
+        );
+      },
+    },
+    {
+      title: 'Grader',
+      key: 'graders',
+      width: 125,
+      render: (_: unknown, record: RepoAssignment) => {
+        const deadline = record.assignment.grader_deadline;
+        const isOverdue = Boolean(deadline) && dayjs().isAfter(dayjs(deadline));
+        const isGraded = (record.grades?.length ?? 0) > 0;
+        const overdueNotice = isOverdue && !isGraded && (
+          <p className="pt-1 flex items-center gap-1 text-xs font-semibold text-red-600">
+            <IconAlertTriangle size={13} className="shrink-0" />
+            Grading overdue
+          </p>
+        );
+        const assigned = record.graders ?? [];
+        const names =
+          assigned.length === 0 ? (
+            <span className="text-ink-3">—</span>
+          ) : (
+            (() => {
+              const first = assigned[0].grader;
+              return (
+                <div className="flex items-center gap-2 min-w-0">
+                  <UserAvatar
+                    login={first.login}
+                    image={first.image}
+                    name={first.name}
+                    seed={first.id}
+                    size={22}
+                  />
+                  <span className="text-xs text-ink-1 truncate">
+                    {first.name || first.login || 'Unknown'}
+                  </span>
+                  {assigned.length > 1 && (
+                    <span className="text-xs text-ink-3 shrink-0">+{assigned.length - 1}</span>
+                  )}
+                </div>
+              );
+            })()
+          );
+
+        if (!canAssignGrader) {
+          return (
+            <div className="flex flex-col items-start gap-0.5">
+              {names}
+              {overdueNotice}
+            </div>
+          );
+        }
+
+        // Who is on this row stays listed and checked even once they have
+        // left the grader pool, so they can still be unassigned.
+        const byId = new Map<string, EligibleGrader>();
+        for (const g of graderPool) byId.set(g.id, g);
+        for (const { grader } of assigned) {
+          if (!byId.has(grader.id)) {
+            byId.set(grader.id, {
+              id: grader.id,
+              login: grader.login ?? null,
+              name: grader.name,
+              image: grader.image,
+            });
           }
-        >
-          <EmojiGrader
-            repositoryAssignment={{
-              id: repoAssignment.id,
-              assignment_id: repoAssignment.assignment_id,
-              studentId: repoAssignment.git_repo.student_id ?? undefined,
-              grades: repoAssignment.grades,
-              repository: repoAssignment.git_repo,
-            }}
-            emojiMappings={emojiMappings as Record<string, unknown>}
-          />
-          {classSlug
-            ? (() => {
-                const isOpen = expandedKeys.includes(repoAssignment.id);
-                return (
-                  <Tooltip title={isOpen ? 'Hide analytics' : 'Show analytics'}>
-                    <button
-                      type="button"
-                      aria-expanded={isOpen}
-                      onClick={event => {
-                        event.stopPropagation();
-                        toggleAnalytics(repoAssignment.id);
-                      }}
-                      className={`inline-flex items-center justify-center h-7 w-7 rounded-md transition-all duration-200 ease-out ${
-                        isOpen
-                          ? 'bg-primary-50 text-primary-600 ring-1 ring-primary-200 dark:bg-primary-900/30 dark:text-primary-300 dark:ring-primary-800/60'
-                          : 'text-gray-500 hover:text-primary-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-primary-300 dark:hover:bg-neutral-800'
-                      }`}
-                    >
-                      <span className="relative inline-block w-4 h-4">
-                        <IconChartBar
-                          size={16}
-                          className={`absolute inset-0 transition-all duration-200 ease-out ${
-                            isOpen
-                              ? 'opacity-0 -rotate-90 scale-75'
-                              : 'opacity-100 rotate-0 scale-100'
-                          }`}
-                        />
-                        <IconChevronDown
-                          size={16}
-                          className={`absolute inset-0 transition-all duration-200 ease-out ${
-                            isOpen
-                              ? 'opacity-100 rotate-0 scale-100'
-                              : 'opacity-0 rotate-90 scale-75'
-                          }`}
-                        />
-                      </span>
-                    </button>
-                  </Tooltip>
-                );
-              })()
-            : null}
-        </TableActionButtons>
-      ),
+        }
+        const assignedIds = new Set(assigned.map(a => a.grader.id));
+        const choices = [...byId.values()].sort((a, b) =>
+          (a.name || a.login || '').localeCompare(b.name || b.login || '')
+        );
+
+        const picker = (
+          // Same spacing and divider rule as the repository page's own
+          // grader picker, so the two read as one pattern.
+          <div className="flex flex-col divide-y divide-line min-w-44">
+            {choices.length === 0 && (
+              <span className="text-sm text-ink-3 py-1.5">No graders on the staff yet</span>
+            )}
+            {choices.map(c => (
+              <label
+                key={c.id}
+                className="flex items-center gap-2 py-1.5 cursor-pointer text-sm text-ink-1"
+              >
+                <Checkbox
+                  checked={assignedIds.has(c.id)}
+                  onChange={e =>
+                    graderHandler(record, c.id, e.target.checked ? 'ADD' : 'REMOVE')
+                  }
+                />
+                {c.name || c.login || 'Unknown'}
+              </label>
+            ))}
+          </div>
+        );
+
+        return (
+          <div className="flex flex-col items-start gap-0.5">
+            <Popover trigger="click" placement="bottomLeft" content={picker}>
+              {assigned.length === 0 ? (
+                <button type="button" className={textActionClass}>
+                  Assign
+                </button>
+              ) : (
+                <button type="button" className="cursor-pointer text-left">
+                  {names}
+                </button>
+              )}
+            </Popover>
+            {overdueNotice}
+          </div>
+        );
+      },
     },
   ];
 
   // Shared by every group's table: each row's expand toggle is keyed by its
   // own id, so it works the same whichever group's table renders it.
   const expandableConfig = {
-    expandedRowKeys: expandedKeys,
+    expandedRowKeys: [...mountedIds],
     showExpandColumn: false,
-    expandedRowClassName: () => 'analytics-expanded-row',
+    // The open/closed border lives on this class directly (not a `:has()`
+    // match against the slide div inside) — `:has()` relies on a relational
+    // style recalc that can lag a frame behind the class mutation, flashing
+    // the row's un-overridden default border (near-black, antd's own
+    // currentColor fallback) right as the slide starts opening.
+    expandedRowClassName: (record: RepoAssignment) =>
+      `analytics-expanded-row${openIds.has(record.id) ? ' is-open' : ''}`,
     expandedRowRender: (record: RepoAssignment) => {
       const entry = analyticsCache[record.id];
+      const isOpen = openIds.has(record.id);
       return (
-        <div className="px-1 py-2 animate-[fadeSlideIn_240ms_cubic-bezier(0.22,1,0.36,1)_both]">
-          {!entry || entry.status === 'loading' ? (
-            <div className="py-4">
-              <Skeleton active paragraph={{ rows: 4 }} />
+        <div className={`analytics-slide${isOpen ? ' is-open' : ''}`}>
+          <div>
+            {/* Edge to edge with the table above — no inset margin/border of
+                its own — just a light gray fill. */}
+            <div className="bg-gray-50 dark:bg-gray-800/40 px-4 py-3">
+              {!entry || entry.status === 'loading' ? (
+                <Skeleton active paragraph={{ rows: 4 }} />
+              ) : entry.status === 'error' ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title="Couldn't load analytics"
+                  description={entry.message}
+                  closable
+                />
+              ) : (
+                <GitHubStatsPanel
+                  snapshot={entry.data.snapshot}
+                  deadline={entry.data.deadline}
+                  repositoryId={entry.data.repositoryId}
+                  students={entry.data.students}
+                  repoName={record.git_repo.name}
+                  refreshing={Boolean(entry.refreshing)}
+                  onRefresh={() => refreshAnalytics(record.id)}
+                />
+              )}
             </div>
-          ) : entry.status === 'error' ? (
-            <Alert
-              type="error"
-              showIcon
-              title="Couldn't load analytics"
-              description={entry.message}
-              closable
-            />
-          ) : (
-            <GitHubStatsPanel
-              snapshot={entry.data.snapshot}
-              deadline={entry.data.deadline}
-              repositoryId={entry.data.repositoryId}
-              students={entry.data.students}
-              refreshing={Boolean(entry.refreshing)}
-              onRefresh={() => refreshAnalytics(record.id)}
-            />
-          )}
+          </div>
         </div>
       );
     },
@@ -624,13 +1052,17 @@ const RepositoryAssignmentsTable = ({
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-3 -mb-px relative">
-        <div className="flex overflow-x-auto">
-          {TAB_ORDER.map((tab, idx) => {
+      {/* Toolbar: filters on the left (same pill style, order and counts as
+          the assignment submissions table's own toolbar), search and the My
+          assigned only toggle on the right. */}
+      <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+        <div
+          role="tablist"
+          aria-label="Filter submissions"
+          className="flex gap-1 p-1 rounded-lg bg-stone-100 dark:bg-neutral-800"
+        >
+          {TAB_ORDER.map(tab => {
             const isActive = tab.key === active;
-            const baseZ = TAB_ORDER.length - idx;
-            const zStyle = { zIndex: isActive ? 10 : baseZ };
-            const count = counts[tab.key];
             return (
               <button
                 key={tab.key}
@@ -640,41 +1072,41 @@ const RepositoryAssignmentsTable = ({
                 aria-selected={isActive}
                 data-active={isActive ? 'true' : 'false'}
                 onClick={() => setActive(tab.key)}
-                style={
+                className={`h-7 px-2.5 rounded-md text-xs font-medium transition-colors ${
                   isActive
-                    ? { ...zStyle, color: 'var(--accent)', borderTopColor: 'var(--accent)' }
-                    : zStyle
-                }
-                className={`relative px-3 py-1.5 text-xs sm:px-4 sm:py-2 sm:text-sm font-medium rounded-t-2xl border whitespace-nowrap transition-colors ${
-                  idx > 0 ? '-ml-2' : ''
-                } ${
-                  isActive
-                    ? 'bg-panel border-line border-b-transparent'
-                    : 'bg-nav-hover text-ink-3 border-line hover:text-gray-800 dark:hover:text-gray-200'
+                    ? 'bg-white dark:bg-neutral-900 text-ink-1 ring-1 ring-line'
+                    : 'text-ink-2 hover:text-ink-1'
                 }`}
               >
                 {tab.label}
-                <span
-                  className={`ml-2 text-xs tabular-nums ${isActive ? 'text-ink-3' : 'text-ink-4'}`}
-                >
-                  {count}
+                <span className="ml-1.5 tabular-nums text-gray-400 dark:text-gray-500">
+                  {counts[tab.key]}
                 </span>
               </button>
             );
           })}
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 whitespace-nowrap pb-2 pr-4 shrink-0">
-          <span className="font-medium">My assigned only</span>
-          <Switch
-            size="small"
-            onChange={value => setShowMyAssignments(value)}
-            checked={showMyAssignments}
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 text-xs text-ink-2 cursor-pointer whitespace-nowrap">
+            <span className="font-medium">My assigned only</span>
+            <Switch
+              size="small"
+              onChange={value => setShowMyAssignments(value)}
+              checked={showMyAssignments}
+            />
+          </label>
+          <SearchInput
+            query={query}
+            setQuery={setQuery}
+            placeholder="Search by name or login..."
+            className=""
+            width="18rem"
           />
-        </label>
+        </div>
       </div>
 
-      <section className="rounded-2xl rounded-tl-none bg-panel border border-line p-4 sm:p-5 min-h-[calc(100vh-10rem)] flex flex-col">
+      <section className="rounded-2xl bg-panel border border-line p-4 sm:p-5 min-h-[calc(100vh-10rem)] flex flex-col">
         <p className="mb-3 text-xs text-ink-3">{tabDescriptions[active]}</p>
         {filtered.length === 0 ? (
           (() => {
@@ -694,6 +1126,10 @@ const RepositoryAssignmentsTable = ({
             {groups.map(group => {
               const isCollapsed = collapsedGroups.has(group.assignmentId);
               const page = instructionPages[group.assignmentId];
+              // A team assignment's repos carry a team, not a student — the
+              // column says which this group's rows actually are.
+              const ownerLabel = group.rows.some(r => r.git_repo?.team) ? 'Team' : 'Student';
+              const groupColumns = buildColumns(ownerLabel);
               return (
                 <div key={group.assignmentId}>
                   {/* Group header: borrows the Modules page's module-card
@@ -710,9 +1146,9 @@ const RepositoryAssignmentsTable = ({
                     onKeyDown={e => {
                       if (e.key === 'Enter' || e.key === ' ') toggleGroup(group.assignmentId);
                     }}
-                    className="flex items-center gap-2 py-3 cursor-pointer select-none"
+                    className="flex items-baseline gap-2 py-3 cursor-pointer select-none"
                   >
-                    <span className="text-ink-3">
+                    <span className="self-center text-ink-3">
                       {isCollapsed ? <IconChevronRight size={18} /> : <IconChevronDown size={18} />}
                     </span>
                     {page && classSlug ? (
@@ -729,16 +1165,18 @@ const RepositoryAssignmentsTable = ({
                       </span>
                     )}
                     <span className="text-xs text-ink-3 whitespace-nowrap">
-                      {group.rows.length} submission{group.rows.length === 1 ? '' : 's'}
+                      {group.deadline
+                        ? `Grading due ${dayjs(group.deadline).format('MMM D, h:mm A')}`
+                        : 'No grading deadline'}
                     </span>
                   </div>
                   {!isCollapsed && (
                     // Tabbed in under the header's chevron + title, so the
-                    // rows read as living under the group; the grid lines
-                    // antd draws between rows are dropped too.
-                    <div className="pl-9 sm:pl-10 pr-4 sm:pr-5 pt-3 pb-3 [&_.ant-table-thead_th]:!border-b-0 [&_.ant-table-tbody_td]:!border-b-0">
+                    // rows read as living under the group — native antd row
+                    // borders left as-is, same as the Repositories table.
+                    <div className="pl-9 sm:pl-10 pr-4 sm:pr-5 pt-3 pb-3 overflow-x-auto">
                       <Table
-                        columns={columns}
+                        columns={groupColumns}
                         dataSource={group.rows}
                         rowKey="id"
                         rowHoverable={false}
@@ -747,11 +1185,30 @@ const RepositoryAssignmentsTable = ({
                         // one) plus a fixed layout, so a group's columns line
                         // up with every other group's and stay put switching
                         // tabs — 'max-content' let each table's own content
-                        // re-size its columns independently.
-                        tableLayout="fixed"
-                        scroll={{ x: 1200 }}
+                        // re-size its columns independently. No tableLayout
+                        // or width cap: the table fills its container, and
+                        // the browser's own table layout spreads any extra
+                        // width proportionally across the columns instead of
+                        // leaving it as blank space on the right. scroll.x is
+                        // a floor, not a width — a container narrower than
+                        // it still shrinks the table below that floor via
+                        // horizontal scroll (and this div's overflow-x-auto
+                        // as a second line of defense), rather than spilling
+                        // past the card and off the window.
+                        scroll={{ x: scrollX }}
                         pagination={false}
                         expandable={expandableConfig}
+                        onRow={record =>
+                          fadingIds.has(record.id)
+                            ? {
+                                style: {
+                                  opacity: 0,
+                                  transition: `opacity ${FADE_DURATION_MS}ms ease`,
+                                  transitionDelay: `${FADE_LINGER_MS}ms`,
+                                },
+                              }
+                            : {}
+                        }
                       />
                     </div>
                   )}

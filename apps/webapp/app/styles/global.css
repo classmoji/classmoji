@@ -619,22 +619,92 @@ label {
   }
 }
 
-/* Inline analytics drawer — smooth reveal for the expanded grading row. */
-@keyframes fadeSlideIn {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
+/* Inline analytics drawer — a slide open/closed reveal, edge to edge with
+   the table above it (no inset padding of its own). CSS grid's fractional
+   row sizing (0fr <-> 1fr), not max-height, so it animates to the content's
+   real height without measuring it in JS. */
 .analytics-expanded-row > td {
   background-color: transparent !important;
+  /* antd's own cell padding would otherwise inset the panel's gray fill
+     (a background-color fills the padding box) from the table's real
+     left/right edges; the panel's own div supplies its content's padding
+     instead. */
+  padding: 0 !important;
+  border-top: none !important;
+  /* The bottom edge's color and style are pinned here, the same in both the
+     open and closed state — only its width ever changes (below). Letting
+     `border-bottom` itself flip between `none` and a real value (color
+     unset either way) left a window, right as the row opened, where the
+     browser painted the still-unresolved color as the text's own ink color
+     instead of this gray — nearly black, and wide enough to see as a flash.
+     Width alone never has that ambiguity. */
+  border-bottom-style: solid !important;
+  border-bottom-color: rgb(240, 240, 240) !important;
+  /* The row above's own border is the top edge — this row drawing one too
+     would double it. Closed, there's nothing to separate either way. */
+  border-bottom-width: 0 !important;
 }
+/* antd's sticky-column wrapper for an expanded row carries its own default
+   padding plus a negative margin sized to cancel the table's *default* cell
+   padding — which this row's td no longer has (zeroed above), leaving that
+   padding/margin pair as a real, uncancelled gap around the panel's fill. */
 .analytics-expanded-row > td > .ant-table-expanded-row-fixed {
-  padding: 0 16px 12px 16px;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+/* Only while open does the gray fill need a bottom edge of its own, to read
+   as a boundary against the row below (the same hairline a normal row's own
+   border draws) — closed, it would double the next row's own top edge.
+   Matched on this row's own `is-open` class (set from the same React state
+   that drives the slide div's), not a `:has()` lookup into it. */
+.analytics-expanded-row.is-open > td {
+  border-bottom-width: 1px !important;
+}
+.analytics-slide {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.analytics-slide.is-open {
+  grid-template-rows: 1fr;
+}
+.analytics-slide > div {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* The GitHub-stats mini table sits on the analytics panel's own light gray
+   fill, not a white card — antd paints each of its own layers with an
+   opaque background, so every layer needs forcing transparent for the
+   panel's fill to actually show through underneath it. */
+.analytics-stats-table .ant-table,
+.analytics-stats-table .ant-table-container,
+.analytics-stats-table .ant-table-content,
+.analytics-stats-table table,
+.analytics-stats-table .ant-table-thead > tr > th,
+.analytics-stats-table .ant-table-tbody > tr > td {
+  background: transparent !important;
+}
+/* antd's default row rule is very faint against the panel's gray fill — a
+   touch darker so the header/row divide actually reads. Smaller header text
+   than the main Grading table's, since this is a condensed inline summary. */
+.analytics-stats-table .ant-table-thead > tr > th,
+.analytics-stats-table .ant-table-tbody > tr > td {
+  border-color: #d1d5db !important;
+}
+.dark .analytics-stats-table .ant-table-thead > tr > th,
+.dark .analytics-stats-table .ant-table-tbody > tr > td {
+  border-color: #4b5563 !important;
+}
+.analytics-stats-table .ant-table-thead > tr > th {
+  font-size: 12px;
+}
+/* Extra breathing room before the first column's own content — a cell's
+   border-bottom still spans its whole box regardless of padding, so the
+   row rule still runs edge to edge; only the text shifts right. */
+.analytics-stats-table .ant-table-thead > tr > th:first-child,
+.analytics-stats-table .ant-table-tbody > tr > td:first-child {
+  padding-left: 44px !important;
 }
 
 /* ============================================================

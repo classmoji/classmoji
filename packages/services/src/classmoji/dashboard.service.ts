@@ -379,6 +379,7 @@ export interface AssignmentHealthRow {
   submissionRate: number;
   medianGrade: number | null;
   regradeRate: number;
+  studentDeadline: Date | null;
 }
 
 export async function assignmentHealth(classroomId: string): Promise<AssignmentHealthRow[]> {
@@ -391,6 +392,7 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
       select: {
         id: true,
         title: true,
+        student_deadline: true,
         git_repo_assignments: {
           select: {
             id: true,
@@ -414,7 +416,7 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
 
   const enrolled = studentCountRow || 0;
 
-  return assignments.map(a => {
+  const rows = assignments.map(a => {
     const ras = a.git_repo_assignments;
     const submitted = ras.filter(r => r.closed_at !== null).length;
     const submissionRate = enrolled > 0 ? submitted / enrolled : 0;
@@ -439,7 +441,18 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
       submissionRate,
       medianGrade,
       regradeRate,
+      studentDeadline: a.student_deadline,
     };
+  });
+
+  // Earliest student deadline first — the same ordering the Grading
+  // progress widget uses, so the two line up; assignments with no deadline
+  // sort last.
+  return rows.sort((a, b) => {
+    if (!a.studentDeadline && !b.studentDeadline) return 0;
+    if (!a.studentDeadline) return 1;
+    if (!b.studentDeadline) return -1;
+    return a.studentDeadline.getTime() - b.studentDeadline.getTime();
   });
 }
 

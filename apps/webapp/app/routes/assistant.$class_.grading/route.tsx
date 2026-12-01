@@ -19,20 +19,23 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     classroom.id
   );
   const myRepositoryAssignments = assignedGraderItems.map(item => item.git_repo_assignment);
-  const repositories = await ClassmojiService.repository.findByClassroomSlug(classSlug!);
 
   const allRepositoryAssignments = await ClassmojiService.gitRepoAssignment.findByClassroomId(
     classroom.id
   );
 
-  const [emojiMappings, instructionPages] = await Promise.all([
+  const [emojiMappings, instructionPages, classroomSettings] = await Promise.all([
     ClassmojiService.emojiMapping.findByClassroomId(classroom.id),
     // The Assignment cell links to the assignment's first linked page, its
     // instructions. Every assigned row is also in the classroom-wide list.
     ClassmojiService.page.findFirstLinkedByAssignmentIds([
       ...new Set(allRepositoryAssignments.map(ra => ra.assignment_id)),
     ]),
+    // Only this one number reaches the client — getClassroomSettingsForServer's
+    // own result (secrets included) never does.
+    ClassmojiService.classroom.getClassroomSettingsForServer(classroom.id),
   ]);
+  const latePenaltyPointsPerHour = Number(classroomSettings?.late_penalty_points_per_hour ?? 0);
 
   // The owner dashboard's own cards (Grading progress, Assignment Health,
   // TA Operations), owner/teacher only — an assistant's own grading queue
@@ -68,28 +71,46 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     data: { count: allRepositoryAssignments.length },
   });
 
+  // Reassigning graders is an owner/teacher call — the pool is fetched, and
+  // reassignment offered, for OWNER and TEACHER; an assistant gets the
+  // read-only name (or dash) the row already shows.
+  const graderPool =
+    membership?.role === 'OWNER' || membership?.role === 'TEACHER'
+      ? (
+          await ClassmojiService.classroomMembership.findUsersByRoles(
+            classroom.id,
+            ['ASSISTANT', 'TEACHER'],
+            { is_grader: true }
+          )
+        )
+          .filter(({ is_grader }) => is_grader)
+          .map(({ id, login, name, image }) => ({ id, login, name, image }))
+      : [];
+
   return {
     allRepositoryAssignments,
     myRepositoryAssignments,
-    repositories,
     emojiMappings,
+    latePenaltyPointsPerHour,
     instructionPages,
     gradingProgress,
     assignmentHealth,
     taOpsRows,
+    graderPool,
   };
 };
 
 const AssistantGrading = ({ loaderData }: Route.ComponentProps) => {
   const {
     myRepositoryAssignments,
-    repositories,
     allRepositoryAssignments,
     emojiMappings,
+    latePenaltyPointsPerHour,
     instructionPages,
     gradingProgress,
     assignmentHealth,
     taOpsRows,
+    graderPool,
   } = loaderData;
 
   return (
@@ -97,12 +118,13 @@ const AssistantGrading = ({ loaderData }: Route.ComponentProps) => {
       <RepositoryAssignmentsTable
         allRepositoryAssignments={allRepositoryAssignments}
         repositoryAssignments={myRepositoryAssignments}
-        repositories={repositories}
         emojiMappings={emojiMappings}
+        latePenaltyPointsPerHour={latePenaltyPointsPerHour}
         instructionPages={instructionPages}
         gradingProgress={gradingProgress}
         assignmentHealth={assignmentHealth}
         taOpsRows={taOpsRows}
+        graderPool={graderPool}
       />
     </div>
   );

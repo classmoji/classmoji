@@ -243,8 +243,8 @@ const ACTIONS: Record<string, Entry> = {
     'service:gitRepoAssignment.setLateOverrideForSubmission',
   'api.gitRepoAssignment.$class#deleteSubmission': 'service:HelperService.deleteSubmission',
   'api.gitRepoAssignment.$class#updateGradeRelease': 'service:assignment.setGradesReleased',
-  'admin.$class.assignments_.$id#addGrader': 'service:HelperService.addGraderInClassroom',
-  'admin.$class.assignments_.$id#removeGrader': 'service:HelperService.removeGraderInClassroom',
+  'api.gitRepoAssignment.$class#addGrader': 'service:HelperService.addGraderInClassroom',
+  'api.gitRepoAssignment.$class#removeGrader': 'service:HelperService.removeGraderInClassroom',
   'admin.$class.assignments_.$id.assign-graders#*':
     'service:gitRepoAssignmentGrader.assignGradersToAssignment',
   'admin.$class.repos_.$title.assign-graders#*':

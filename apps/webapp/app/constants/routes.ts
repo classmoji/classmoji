@@ -142,7 +142,7 @@ export const routes = {
   },
   grades: {
     link: '/grades',
-    label: 'Grades',
+    label: 'Gradebook',
     icon: IconNumber,
     // Letter grades and per-student comments are a teaching-staff surface:
     // OWNER and TEACHER, matching the gate on the grades route itself. The

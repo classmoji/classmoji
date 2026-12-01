@@ -74,7 +74,7 @@ const GradingWidgetsRow = ({
         })}
       </div>
 
-      <section className="rounded-2xl rounded-tl-none bg-panel ring-1 ring-line p-4 sm:p-5 min-h-[240px]">
+      <section className="rounded-2xl rounded-tl-none bg-panel ring-1 ring-line p-4 sm:p-5 min-h-[240px] flex flex-col">
         {active === 'grading' ? (
           <StatsGradingProgress gradingProgress={gradingProgress} bare />
         ) : active === 'health' ? (
