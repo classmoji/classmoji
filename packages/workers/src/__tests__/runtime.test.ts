@@ -40,10 +40,8 @@ vi.mock('@classmoji/database', () => ({
 vi.mock('@classmoji/database/pg-adapter', () => ({
   PrismaPg: class {
     connectionString: string;
-    max?: number;
-    constructor(options: { connectionString: string; max?: number }) {
+    constructor(options: { connectionString: string }) {
       this.connectionString = options.connectionString;
-      this.max = options.max;
       db.adapters.push(this);
     }
   },
@@ -96,10 +94,8 @@ describe('createWorkerHandler', () => {
     expect(db.adapters).toHaveLength(0);
     expect(db.runs).toHaveLength(1);
     expect(typeof db.runs[0]).toBe('function');
-    // A pool of five: Workers allow six outgoing connections at once per request.
     expect((db.runs[0] as () => unknown)()).toEqual({
       connectionString: 'postgres://hyperdrive/db',
-      max: 5,
     });
     expect(db.adapters).toHaveLength(1);
     expect(requestHandler).toHaveBeenCalledTimes(1);
