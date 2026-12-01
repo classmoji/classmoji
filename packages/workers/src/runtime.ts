@@ -7,14 +7,15 @@
  * built the first time the request uses it, on a Postgres pool opened through
  * the Worker's Hyperdrive binding (a connection belongs to the request that
  * opened it on workerd, so nothing is shared between requests). One that
- * doesn't (a 404, the health check, a signed-out page) builds no client and
- * no adapter.
+ * doesn't (a 404, a signed-out page) builds no client and no adapter. (The
+ * first request of an isolate builds one whatever it is: better-auth seeds
+ * its resources when the server build first loads.)
  *
  * Once the request is over the client is disconnected, which ends its pool
  * and frees its query compiler at once instead of whenever the garbage
- * collector runs. "Over" means the response body has finished (completed,
- * errored or cancelled; at once without a body) and every promise the
- * request handed to `waitUntil` (`waitUntil()` from @classmoji/database, or
+ * collector runs. "Over" means the response body has been produced to its
+ * end or has failed (at once without a body; see watchBody) and every
+ * promise the request handed to `waitUntil` (`waitUntil()` from @classmoji/database, or
  * the load context's `ctx`) has settled, including any those started. The
  * disconnect runs in `ctx.waitUntil`, and its failure is reported, never
  * seen by the response.
@@ -89,34 +90,37 @@ function withWaitUntil(
   });
 }
 
-/** workerd's byte stream of a known length, which keeps a response's Content-Length. */
-type FixedLengthStreamClass = new (length: number) => TransformStream<Uint8Array, Uint8Array>;
-
 /**
- * The response, its body passed through a stream whose end (completed,
- * errored or cancelled by the client) settles `finished`. Without a body,
- * `finished` is already settled and the response is returned as it is.
+ * The response, with `finished` settling once its body has been produced to
+ * the end (or failed). Without a body, `finished` is already settled and the
+ * response is returned as it is.
  *
- * What goes out is the same response: status, headers (every Set-Cookie)
- * and, on workerd, a declared Content-Length (a plain stream would go out
- * chunked). An empty status text is not passed on, so workerd still sends
- * the standard reason phrase.
+ * The body is teed: one branch goes out, the other is read to the end here.
+ * A tee keeps what workerd knows about the body, so a body of known length
+ * (`new Response('ok')`, `Response.json`) still goes out with its
+ * Content-Length, which a stream piped through a TransformStream would lose
+ * (sent chunked). `finished` therefore tracks the producer, not the client:
+ * if the client leaves early, the body is still produced to its end (a
+ * streamed render ends by itself at its stream timeout) before the
+ * disconnect, so deferred queries the body is waiting on are not cut off.
+ * Status, headers (every Set-Cookie) and a non-empty status text are kept;
+ * an empty one is not passed on, so workerd still sends the standard reason
+ * phrase.
  */
 export function watchBody(response: Response): { response: Response; finished: Promise<void> } {
   if (!response.body) return { response, finished: Promise.resolve() };
-  const length = Number(response.headers.get('content-length') ?? NaN);
-  const Fixed = (globalThis as { FixedLengthStream?: FixedLengthStreamClass }).FixedLengthStream;
-  const { readable, writable } =
-    Fixed && Number.isSafeInteger(length) && length >= 0
-      ? new Fixed(length)
-      : new TransformStream<Uint8Array, Uint8Array>();
-  const finished = response.body.pipeTo(writable).then(
-    () => {},
-    () => {}
-  );
+  const [out, watched] = response.body.tee();
+  const finished = (async () => {
+    const reader = watched.getReader();
+    try {
+      while (!(await reader.read()).done);
+    } catch {
+      // An errored body is over too.
+    }
+  })();
   const { status, statusText, headers } = response;
   const init: ResponseInit = statusText ? { status, statusText, headers } : { status, headers };
-  return { response: new Response(readable, init), finished };
+  return { response: new Response(out, init), finished };
 }
 
 /** After `finished` and the request's waitUntil work: disconnect its client. */

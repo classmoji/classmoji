@@ -216,7 +216,7 @@ describe('createWorkerHandler', () => {
       expect(db.events).toEqual(['handler', 'release']);
     });
 
-    it('after a body that errors, or that the client cancels', async () => {
+    it('after a body that errors', async () => {
       const failing = await createWorkerHandler(
         async () =>
           new Response(
@@ -230,65 +230,51 @@ describe('createWorkerHandler', () => {
       await expect(failing.text()).rejects.toThrow('render failed');
       await drain();
       expect(db.events).toEqual(['release']);
+    });
 
-      const endless = await createWorkerHandler(
+    it('when the client leaves early, only once the body has been produced to its end', async () => {
+      let close!: () => void;
+      const response = await createWorkerHandler(
         async () =>
           new Response(
-            new ReadableStream({
-              pull(controller) {
+            new ReadableStream<Uint8Array>({
+              start(controller) {
                 controller.enqueue(new Uint8Array(8));
+                close = () => controller.close();
               },
             })
           )
       ).fetch(new Request('https://a/'), env, ctx);
-      const reader = (endless.body as ReadableStream<Uint8Array>).getReader();
+      const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       await reader.read();
+      // A tee branch's cancel settles only once the other branch is done too.
+      void reader.cancel('client went away');
       await sleep(5);
-      expect(db.events).toEqual(['release']);
-      await reader.cancel('client went away');
+      // Deferred data the body still waits on may be querying: not yet.
+      expect(db.events).toEqual([]);
+      close();
       await drain();
-      expect(db.events).toEqual(['release', 'release']);
+      expect(db.events).toEqual(['release']);
     });
 
-    it('passes the response on whole: every Set-Cookie, and its Content-Length on workerd', async () => {
-      const lengths: number[] = [];
-      // workerd's FixedLengthStream, as far as watchBody uses it.
-      vi.stubGlobal(
-        'FixedLengthStream',
-        class extends TransformStream<Uint8Array, Uint8Array> {
-          constructor(length: number) {
-            super();
-            lengths.push(length);
-          }
-        }
-      );
-      try {
-        const handler = createWorkerHandler(async request =>
-          request.url.endsWith('/sized')
-            ? new Response('hello', {
-                headers: [
-                  ['set-cookie', 'a=1; Path=/'],
-                  ['set-cookie', 'b=2; Path=/'],
-                  ['content-length', '5'],
-                ],
-              })
-            : new Response('streamed')
-        );
-        const sized = await handler.fetch(new Request('https://a/sized'), env, ctx);
-        expect(sized.headers.getSetCookie()).toEqual(['a=1; Path=/', 'b=2; Path=/']);
-        expect(sized.headers.get('content-length')).toBe('5');
-        expect(await sized.text()).toBe('hello');
-        expect(lengths).toEqual([5]);
-        // No declared length: a plain stream.
-        expect(await (await handler.fetch(new Request('https://a/'), env, ctx)).text()).toBe(
-          'streamed'
-        );
-        expect(lengths).toEqual([5]);
-      } finally {
-        vi.unstubAllGlobals();
-      }
+    it('passes the response on whole: status, every Set-Cookie, a declared length', async () => {
+      const response = await createWorkerHandler(
+        async () =>
+          new Response('hello', {
+            status: 201,
+            headers: [
+              ['set-cookie', 'a=1; Path=/'],
+              ['set-cookie', 'b=2; Path=/'],
+              ['content-length', '5'],
+            ],
+          })
+      ).fetch(new Request('https://a/'), env, ctx);
+      expect(response.status).toBe(201);
+      expect(response.headers.getSetCookie()).toEqual(['a=1; Path=/', 'b=2; Path=/']);
+      expect(response.headers.get('content-length')).toBe('5');
+      expect(await response.text()).toBe('hello');
       await drain();
-      expect(db.events).toEqual(['release', 'release']);
+      expect(db.events).toEqual(['release']);
     });
 
     it.each([

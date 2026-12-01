@@ -348,7 +348,14 @@ const workerClient = (adapter: any): PrismaClient =>
   createPrismaClient(typeof adapter === 'function' ? adapter() : adapter);
 
 // A use after the request's disconnect reconnects with a pool and query
-// compiler that nothing frees: say so (the request's own paths never do it).
+// compiler that nothing frees, so it is reported. The disconnect waits for
+// the response body to be produced to its end and for work handed to
+// waitUntil(), not for promises nobody awaits. Deferred loader data (the
+// admin home loader's un-awaited KPI and insights queries) is waited for only
+// while the body that streams it is still being produced; a render gives up
+// at its stream timeout. A deferred function still querying after that has
+// its in-flight queries end with the pool, its queued ones never settle, and
+// a Prisma call after its next await lands here.
 const reportLateUse = (prop: PropertyKey) => {
   const error = new Error(
     `[database] Prisma used after its Worker request ended (property ${String(prop)}): hand ` +

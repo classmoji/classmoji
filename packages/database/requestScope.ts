@@ -18,7 +18,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * build, and a burst of requests that need no database (404s, the health
  * check, signed-out pages) must not pay that once each.
  *
- * When the request is over (its response sent, its `waitUntil` work settled)
+ * When the request is over (its body produced, its `waitUntil` work settled)
  * the Worker calls the function `releaser()` handed it, which disconnects
  * the client if one was built. Not at the end of `run`: a streamed response
  * can still be reading after `fn` resolves, and work handed to `waitUntil`
@@ -52,7 +52,7 @@ export interface RequestScope<Client extends object, Adapter> {
   /**
    * Called inside a request: a function that ends that request's use of the
    * database, once, by releasing its client if one was built by then (and
-   * nothing otherwise). Call it after the response is sent and the
+   * nothing otherwise). Call it after the response body is produced and the
    * request's `waitUntil` work has settled. Outside a request it does nothing.
    */
   releaser(): () => Promise<void>;
