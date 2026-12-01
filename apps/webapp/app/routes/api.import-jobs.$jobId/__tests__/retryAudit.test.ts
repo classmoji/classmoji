@@ -3,7 +3,9 @@
  * started: IMPORT_JOB / UPDATE on the job, in the job's own classroom (the
  * classroom its gate authorized), for its owner, with how many phases go back
  * to be redone. A retry that is refused (not failed, already claimed, not the
- * owner) or whose run could not start writes none.
+ * owner) writes none; one whose run could not start writes the row of how
+ * that attempt ended (`import_finished`, failed at `start`), as the create
+ * flow does for a job it ends itself.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -37,12 +39,20 @@ vi.mock('~/utils/routeAuth.server', () => ({
 vi.mock('~/utils/helpers', () => ({
   addClassroomAuditLog: (...a: unknown[]) => mocks.addClassroomAuditLog(...a),
 }));
+vi.mock('~/utils/auditActor.server', () => ({
+  auditActor: async (
+    _request: Request,
+    gate: { userId: string; membership: { role: string } },
+    tool: string
+  ) => ({ userId: gate.userId, role: gate.membership.role, tool, impersonatedBy: null }),
+}));
 
 const { action } = await import('../route');
 
 const failedJob = (classroomId = 'class-x') => ({
   id: 'job-1',
   classroom_id: classroomId,
+  source_classroom_id: 'source-1',
   status: 'FAILED',
   phase: 'pages',
   progress: {
@@ -107,6 +117,19 @@ describe('import retry audit', () => {
     });
   });
 
+  it('hands the run the actor of the person retrying, whose row records how this attempt ends', async () => {
+    await retry();
+    expect(mocks.trigger).toHaveBeenCalledExactlyOnceWith({
+      importJobId: 'job-1',
+      auditActor: {
+        userId: 'owner-1',
+        role: 'OWNER',
+        tool: 'web:import_job.retry',
+        impersonatedBy: null,
+      },
+    });
+  });
+
   it("is bound to the job's own classroom, never another the caller holds", async () => {
     mocks.findUnique.mockResolvedValue(failedJob('class-y'));
     await retry();
@@ -130,11 +153,65 @@ describe('import retry audit', () => {
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 
-  it('writes none when the run could not start, and answers as before', async () => {
+  it('clears the phase with the error when it claims the row, so this attempt starts from none', async () => {
+    await retry();
+    expect(mocks.updateMany.mock.calls[0][0].data).toMatchObject({
+      status: 'PENDING',
+      phase: null,
+      error: null,
+    });
+  });
+
+  it('records how the attempt ended when its run could not start, and answers as before', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.trigger.mockRejectedValue(new Error('trigger down'));
-    mocks.update.mockResolvedValue({ ...failedJob(), error: 'Could not restart the import: x' });
+    // The row as the claim left it: no phase has run in this attempt.
+    mocks.update.mockResolvedValue({
+      ...failedJob(),
+      phase: null,
+      warnings: ['pages: one page skipped'],
+      error: 'Could not restart the import: trigger down',
+    });
+
     expect((await retry()).status).toBe(502);
-    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+    expect(mocks.update.mock.calls[0][0].data).toEqual({
+      status: 'FAILED',
+      error: 'Could not restart the import: trigger down',
+    });
+    expect(mocks.addClassroomAuditLog).toHaveBeenCalledTimes(1);
+    expect(mocks.addClassroomAuditLog.mock.calls[0][0]).toEqual({
+      request: expect.any(Request),
+      classroomId: 'class-x',
+      userId: 'owner-1',
+      role: 'OWNER',
+      action: 'UPDATE',
+      resourceType: 'IMPORT_JOB',
+      resourceId: 'job-1',
+      metadata: {
+        tool: 'web:import_job.retry',
+        event: 'import_finished',
+        status: 'failed',
+        source_classroom_id: 'source-1',
+        counts: {
+          settings: false,
+          repositories: 0,
+          assignments: 0,
+          quizzes: 0,
+          grade_mappings: 0,
+          calendar_events: 0,
+          pages: 0,
+          slides: 0,
+          modules: 0,
+          duplicated_templates: 0,
+        },
+        warnings: 1,
+        notes: 0,
+        failed_phase: 'start',
+      },
+    });
+    // Nothing of the warning or error text.
+    expect(JSON.stringify(mocks.addClassroomAuditLog.mock.calls)).not.toMatch(
+      /trigger down|skipped/
+    );
   });
 });

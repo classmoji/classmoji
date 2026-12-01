@@ -69,7 +69,8 @@ export type InsightsSection =
 /** The range Growth and Activation read, from `?range=` (12 weeks by default). */
 export const insightsRange = (url: URL): GrowthRange => {
   const rangeParam = url.searchParams.get('range') ?? '';
-  return rangeParam in GROWTH_RANGES ? (rangeParam as GrowthRange) : '12w';
+  // Own keys only: `in` also accepts what every object inherits (`constructor`).
+  return Object.hasOwn(GROWTH_RANGES, rangeParam) ? (rangeParam as GrowthRange) : '12w';
 };
 
 /**

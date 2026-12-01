@@ -428,6 +428,10 @@ test.describe('the content proxy route', () => {
     const deckCall = deckCheck.slice(0, deckCheck.indexOf('});') + 3);
     expect(deckCall).toContain('assertSlideAccess({');
     expect(deckCall).toContain('recordNonMemberRefusal: false');
+    // A deck of a classroom the request was not authorized against records
+    // nothing, member or not.
+    expect(deckCall).toContain('recordRefusal: authorizedClassroomIds.includes(deck.classroom_id)');
+    expect(PROXY_SOURCE.match(/recordRefusal:/g)).toHaveLength(1);
 
     const fileCheck = PROXY_SOURCE.slice(PROXY_SOURCE.indexOf('assertView: fileSlide =>'));
     const fileCall = fileCheck.slice(0, fileCheck.indexOf('}),') + 3);

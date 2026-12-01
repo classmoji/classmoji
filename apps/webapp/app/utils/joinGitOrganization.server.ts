@@ -83,10 +83,16 @@ export const joinGitOrganization = async ({
   // stranger who holds that username there.
   const studentLogin = gitUsername(identity, courseProvider);
 
-  // One audit row per join attempt, success or failure, so staff can see why
-  // a student is stuck pending. A failed write must not fail the join: it is
-  // reported (`audit_miss`) and the join goes on.
-  const auditJoin = async (outcome: string, detail: Record<string, unknown> = {}) => {
+  // One audit row per join step that changed something (joined, added to the
+  // team, invited; a team add whose activation then failed is still recorded,
+  // `activation_queued: false`). A step that failed changed nothing and writes no row: it
+  // is logged (and reported when the fault is ours), and the provider's error
+  // text never goes into the audit log. A failed write must not fail the
+  // join: it is reported (`audit_miss`) and the join goes on.
+  const auditJoin = async (
+    outcome: 'joined' | 'added_to_team' | 'invited',
+    detail: { activation_queued?: boolean } = {}
+  ) => {
     await ClassmojiService.audit.record({
       user_id: userId,
       classroom_id: classroom.id,
@@ -104,7 +110,7 @@ export const joinGitOrganization = async ({
         login: studentLogin ?? null,
         ...detail,
         ...(impersonatedBy ? { impersonated_by: impersonatedBy } : {}),
-      } as Prisma.InputJsonValue,
+      } as Parameters<typeof ClassmojiService.audit.record>[0]['data'],
     });
   };
 
@@ -141,7 +147,6 @@ export const joinGitOrganization = async ({
         surface: 'join.gitlab.activate',
         tags: { classroom_id: classroom.id, tool },
       });
-      await auditJoin('failed', { message: message.slice(0, 200) });
       return {
         ok: false,
         reason: 'failed',
@@ -165,6 +170,10 @@ export const joinGitOrganization = async ({
     };
   }
 
+  // What the active-member path got done before a later step failed: the
+  // team membership on Github stands, so it is recorded even then.
+  let addedToTeam = false;
+  let activationQueued = false;
   try {
     const gitProvider = getGitProvider(
       org as {
@@ -197,6 +206,7 @@ export const joinGitOrganization = async ({
     const team = await ensureClassroomTeam(gitProvider, org.login, classroom, membership.role);
     if (state === 'active') {
       await gitProvider.addTeamMember(org.login, team.slug, studentLogin);
+      addedToTeam = true;
       // No `member_added` webhook fires for users already in the org, so activate the
       // membership here (flip has_accepted_invite + provision repos) — otherwise they
       // stay stuck pending and never receive their assignment repos.
@@ -205,6 +215,7 @@ export const joinGitOrganization = async ({
         githubUserId: gitAccountId(identity, org.provider),
         gitOrganizationId: org.id,
       });
+      activationQueued = true;
       // Accept this membership here too, so the class picker they land on next
       // shows their role, not "Pending invite" until the task gets to it (the
       // task sets the same flag; its job is the repos). After the trigger, so a
@@ -251,7 +262,10 @@ export const joinGitOrganization = async ({
         tags: { classroom_id: classroom.id, tool, status: failure.status ?? undefined },
       });
     }
-    await auditJoin('failed', { status: failure.status, githubMessage: failure.githubMessage });
+    // Github's team add went through before the failure: that membership
+    // exists, so its row is written, saying whether the activation was
+    // queued (never the provider's error text).
+    if (addedToTeam) await auditJoin('added_to_team', { activation_queued: activationQueued });
     return { ok: false, reason: 'failed', message: failure.message };
   }
 };

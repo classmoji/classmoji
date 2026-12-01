@@ -35,6 +35,7 @@ const baseEntry = {
   resource_type: 'SLIDES' as const,
   resource_id: 'slide-1',
   action: 'UPDATE' as const,
+  data: { tool: 'web:slides.save' },
 };
 
 beforeEach(() => {
@@ -64,6 +65,22 @@ const invalid = [
     'an unknown action',
     { ...baseEntry, action: 'EXPORT' as unknown as 'UPDATE' },
     'invalid action "EXPORT"',
+  ],
+  [
+    'no data',
+    { ...baseEntry, data: undefined as unknown as { tool: string } },
+    'missing data.tool',
+  ],
+  [
+    'data without a tool',
+    { ...baseEntry, data: { field: 'x' } as unknown as { tool: string } },
+    'missing data.tool',
+  ],
+  ['an empty tool', { ...baseEntry, data: { tool: '' } }, 'missing data.tool'],
+  [
+    'data that is not an object',
+    { ...baseEntry, data: 'web:slides.save' as unknown as { tool: string } },
+    'missing data.tool',
   ],
 ] as const;
 
@@ -299,5 +316,31 @@ describe('recordForActor: the row a shared service writes for its caller', () =>
       written: 2,
       missed: 1,
     });
+  });
+});
+
+describe('deterministicAuditId', () => {
+  it('gives the ids refusal rows already carry (pinned), shaped as a version 8 UUID', async () => {
+    const id = await audit.deterministicAuditId([
+      'not_classroom_member',
+      'user-1',
+      'class-1',
+      '2026-11-29',
+    ]);
+    expect(id).toBe('684af8cf-6a5f-845b-9ba8-a562e20c2d3b');
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  it('is the same for the same key and different for another', async () => {
+    const a = await audit.deterministicAuditId(['search.view', 'admin-1', '2026-11-29T10:01']);
+    expect(await audit.deterministicAuditId(['search.view', 'admin-1', '2026-11-29T10:01'])).toBe(
+      a
+    );
+    expect(
+      await audit.deterministicAuditId(['search.view', 'admin-1', '2026-11-29T10:02'])
+    ).not.toBe(a);
+    expect(
+      await audit.deterministicAuditId(['search.view', 'admin-2', '2026-11-29T10:01'])
+    ).not.toBe(a);
   });
 });

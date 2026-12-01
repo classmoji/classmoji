@@ -1,8 +1,12 @@
 /**
  * Unit tests for deleteAbandonedExampleClassrooms: every example classroom
  * older than the cutoff goes, used or not; one with media is purged from R2
- * first, and kept for the next run if that purge fails. Prisma and the media
- * store are mocked.
+ * first, and kept for the next run if that purge fails. The sandboxes are
+ * deleted in chunks, each chunk and its platform row one transaction; a chunk
+ * that fails is retried one sandbox at a time, so only the sandbox that fails
+ * alone stays (the rollback itself is pinned on a real database in
+ * classroomDeleteRecord.integration.test.ts). The run keeps to its time
+ * budget, driven here through `clock`. Prisma and the media store are mocked.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -12,23 +16,33 @@ const classroomDeleteMany = vi.fn();
 const auditLogCount = vi.fn();
 const platformAuditCreate = vi.fn();
 const purgeClassroomMedia = vi.fn();
+const transaction = vi.fn();
+const queryRaw = vi.fn();
 
-vi.mock('@classmoji/database', () => ({
-  default: () => ({
+vi.mock('@classmoji/database', () => {
+  const client: Record<string, unknown> = {
     classroom: {
       findMany: (...a: unknown[]) => classroomFindMany(...a),
       deleteMany: (...a: unknown[]) => classroomDeleteMany(...a),
     },
     auditLog: { count: (...a: unknown[]) => auditLogCount(...a) },
     platformAuditLog: { create: (...a: unknown[]) => platformAuditCreate(...a) },
-  }),
-}));
+    $queryRaw: (...a: unknown[]) => queryRaw(...a),
+  };
+  // An interactive transaction over the same models.
+  client.$transaction = (fn: (tx: unknown) => unknown, options: unknown) => {
+    transaction(options);
+    return fn(client);
+  };
+  return { default: () => client };
+});
 
 vi.mock('../../media/index.ts', () => ({
   purgeClassroomMedia: (...a: unknown[]) => purgeClassroomMedia(...a),
 }));
 
-const { deleteAbandonedExampleClassrooms } = await import('../exampleClassroom.service.ts');
+const { deleteAbandonedExampleClassrooms, SANDBOX_SWEEP_BUDGET_MS } =
+  await import('../exampleClassroom.service.ts');
 
 const DAY = 24 * 60 * 60 * 1000;
 const now = new Date('2026-09-16T12:00:00Z');
@@ -71,7 +85,16 @@ beforeEach(() => {
     count: typeof where.id === 'string' ? 1 : (where.id as { in: string[] }).in.length,
   }));
   purgeClassroomMedia.mockResolvedValue(undefined);
+  queryRaw.mockResolvedValue([]);
 });
+
+/** The statement_timeout each transaction set, in order (ms, as text). */
+const statementTimeouts = () =>
+  queryRaw.mock.calls
+    .filter(([strings]) =>
+      (strings as string[]).join('?').includes("set_config('statement_timeout'")
+    )
+    .map(([, value]) => value);
 
 describe('deleteAbandonedExampleClassrooms', () => {
   it('only considers example classrooms older than the cutoff (3 days by default)', async () => {
@@ -112,7 +135,7 @@ describe('deleteAbandonedExampleClassrooms', () => {
       classroomDeleteMany.mock.invocationCallOrder[0]
     );
     expect(classroomDeleteMany).toHaveBeenCalledWith({
-      where: { id: 'with-media', is_example: true },
+      where: { id: { in: ['with-media'] }, is_example: true },
     });
     expect(platformAuditCreate).toHaveBeenCalledWith(sweepRecord(1, 4));
   });
@@ -155,20 +178,326 @@ describe('deleteAbandonedExampleClassrooms', () => {
     expect(platformAuditCreate).not.toHaveBeenCalled();
   });
 
-  it('still reports the deletes, and logs audit_miss, when the record cannot be written', async () => {
-    classroomFindMany.mockResolvedValue([sandbox('a'), sandbox('c')]);
-    platformAuditCreate.mockRejectedValueOnce(new Error('database down'));
+  it('deletes and records in one transaction, with every sandbox still due', async () => {
+    classroomFindMany.mockResolvedValue([sandbox('plain'), sandbox('with-media', 1)]);
 
     expect(await deleteAbandonedExampleClassrooms({ now })).toEqual({
       candidates: 2,
       deleted: 2,
       kept: 0,
     });
-    const misses = auditMisses();
-    expect(misses).toHaveLength(1);
-    expect(JSON.parse(String(misses[0][1]))).toEqual({
-      reason: 'platform audit write failed: database down',
-      row: sweepRecord(2, 7).data,
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(classroomDeleteMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: { in: ['plain', 'with-media'] }, is_example: true },
     });
+    // The purge happens before the transaction opens.
+    expect(purgeClassroomMedia.mock.invocationCallOrder[0]).toBeLessThan(
+      auditLogCount.mock.invocationCallOrder[0]
+    );
+    expect(platformAuditCreate).toHaveBeenCalledExactlyOnceWith(sweepRecord(2, 5));
+  });
+
+  it('runs each chunk with a limit long enough for its cascade, not the 5 s default', async () => {
+    classroomFindMany.mockResolvedValue([sandbox('a')]);
+    await deleteAbandonedExampleClassrooms({ now });
+    expect(transaction).toHaveBeenCalledExactlyOnceWith({ maxWait: 10_000, timeout: 600_000 });
+    // And Postgres holds the cascade to it: Prisma checks only between statements.
+    expect(statementTimeouts()).toEqual(['600000']);
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      classroomDeleteMany.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('deletes in chunks, one transaction and one row per chunk, oldest first', async () => {
+    const ids = ['s1', 's2', 's3', 's4', 's5', 's6', 's7'];
+    classroomFindMany.mockResolvedValue(ids.map(id => sandbox(id)));
+
+    expect(await deleteAbandonedExampleClassrooms({ now })).toEqual({
+      candidates: 7,
+      deleted: 7,
+      kept: 0,
+    });
+    expect(classroomFindMany.mock.calls[0][0].orderBy).toEqual([
+      { created_at: 'asc' },
+      { id: 'asc' },
+    ]);
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(classroomDeleteMany.mock.calls.map(call => call[0].where.id.in)).toEqual([
+      ['s1', 's2', 's3', 's4', 's5'],
+      ['s6', 's7'],
+    ]);
+    expect(platformAuditCreate.mock.calls.map(call => call[0].data.data.classrooms)).toEqual([
+      5, 2,
+    ]);
+  });
+
+  const deleteFailures = () =>
+    consoleError.mock.calls.filter(call =>
+      String(call[0]).includes('sandbox delete failed; kept until next run')
+    );
+
+  it('a chunk that fails is retried one by one: only the sandbox that fails alone stays', async () => {
+    const ids = ['s1', 'bad', 's3', 's4', 's5'];
+    classroomFindMany.mockResolvedValue(ids.map(id => sandbox(id)));
+    AUDIT_ROWS.s1 = 1;
+    AUDIT_ROWS.s3 = 3;
+    // Any delete that includes 'bad' fails (its transaction takes it back).
+    classroomDeleteMany.mockImplementation(
+      async ({ where }: { where: { id: { in: string[] } } }) => {
+        if (where.id.in.includes('bad')) throw new Error('statement timeout');
+        return { count: where.id.in.length };
+      }
+    );
+
+    try {
+      const report = await deleteAbandonedExampleClassrooms({ now });
+
+      expect(report).toEqual({ candidates: 5, deleted: 4, kept: 1 });
+      expect(classroomDeleteMany.mock.calls.map(call => call[0].where.id.in)).toEqual([
+        ids,
+        ['s1'],
+        ['bad'],
+        ['s3'],
+        ['s4'],
+        ['s5'],
+      ]);
+      // The chunk with the chunk's limit, then each sandbox with the shorter one.
+      expect(transaction.mock.calls.map(call => call[0])).toEqual([
+        { maxWait: 10_000, timeout: 600_000 },
+        ...ids.map(() => ({ maxWait: 10_000, timeout: 120_000 })),
+      ]);
+      // One row per sandbox that went, with its own counts; none for the chunk.
+      expect(platformAuditCreate.mock.calls.map(call => call[0])).toEqual([
+        sweepRecord(1, 1),
+        sweepRecord(1, 3),
+        sweepRecord(1, 0),
+        sweepRecord(1, 0),
+      ]);
+      expect(
+        consoleError.mock.calls.filter(call => String(call[0]).includes('retrying one by one'))
+      ).toEqual([
+        [
+          '[exampleClassroom] sandbox chunk delete failed; retrying one by one',
+          { classroomIds: ids, error: 'statement timeout' },
+        ],
+      ]);
+      expect(deleteFailures()).toEqual([
+        [
+          '[exampleClassroom] sandbox delete failed; kept until next run',
+          { classroomIds: ['bad'], error: 'statement timeout' },
+        ],
+      ]);
+      expect(auditMisses()).toEqual([]);
+    } finally {
+      delete AUDIT_ROWS.s1;
+      delete AUDIT_ROWS.s3;
+    }
+  });
+
+  it('a chunk whose row cannot be written is retried one by one, each with its own row', async () => {
+    classroomFindMany.mockResolvedValue([sandbox('a'), sandbox('c'), sandbox('plain')]);
+    // The first chunk's row cannot be written; its transaction takes the delete back.
+    platformAuditCreate.mockRejectedValueOnce(new Error('database down'));
+
+    const report = await deleteAbandonedExampleClassrooms({ now, chunkSize: 2 });
+
+    expect(report).toEqual({ candidates: 3, deleted: 3, kept: 0 });
+    expect(platformAuditCreate.mock.calls.map(call => call[0])).toEqual([
+      sweepRecord(2, 7), // refused
+      sweepRecord(1, 1), // plain's chunk
+      sweepRecord(1, 2), // then a and c, each alone
+      sweepRecord(1, 5),
+    ]);
+    expect(deleteFailures()).toEqual([]);
+    expect(auditMisses()).toEqual([]);
+  });
+
+  it('a lone sandbox whose delete fails is logged and kept, not retried', async () => {
+    classroomFindMany.mockResolvedValue([sandbox('a'), sandbox('plain')]);
+    platformAuditCreate.mockRejectedValueOnce(new Error('database down'));
+
+    const report = await deleteAbandonedExampleClassrooms({ now, chunkSize: 1 });
+
+    expect(report).toEqual({ candidates: 2, deleted: 1, kept: 1 });
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(platformAuditCreate).toHaveBeenLastCalledWith(sweepRecord(1, 1));
+    expect(deleteFailures()).toEqual([
+      [
+        '[exampleClassroom] sandbox delete failed; kept until next run',
+        { classroomIds: ['a'], error: 'database down' },
+      ],
+    ]);
+  });
+
+  describe('its time budget', () => {
+    const MIN = 60_000;
+    let t: number;
+    const clock = () => t;
+    let consoleWarn: { mock: { calls: unknown[][] } };
+    const outOfTimeWarnings = () =>
+      consoleWarn.mock.calls.filter(call => String(call[0]).includes('sweep out of time'));
+
+    beforeEach(() => {
+      t = 1_000_000;
+      consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    it('is 14 minutes by default, inside the 15-minute task', () => {
+      expect(SANDBOX_SWEEP_BUDGET_MS).toBe(14 * MIN);
+      expect(SANDBOX_SWEEP_BUDGET_MS).toBeLessThan(900_000);
+    });
+
+    it("cuts a transaction's limit to the time left, in Prisma and in Postgres", async () => {
+      classroomFindMany.mockResolvedValue([sandbox('a')]);
+
+      await deleteAbandonedExampleClassrooms({ now, clock, budgetMs: 5 * MIN });
+
+      // 5 minutes left, less the 10 s wait for a connection.
+      expect(transaction).toHaveBeenCalledExactlyOnceWith({ maxWait: 10_000, timeout: 290_000 });
+      expect(statementTimeouts()).toEqual(['290000']);
+    });
+
+    it("runs every chunk before a failed chunk's retries", async () => {
+      const ids = ['s1', 'bad', 's3', 's4', 's5', 's6', 's7'];
+      classroomFindMany.mockResolvedValue(ids.map(id => sandbox(id)));
+      classroomDeleteMany.mockImplementation(
+        async ({ where }: { where: { id: { in: string[] } } }) => {
+          if (where.id.in.includes('bad')) throw new Error('statement timeout');
+          return { count: where.id.in.length };
+        }
+      );
+
+      expect(await deleteAbandonedExampleClassrooms({ now, clock })).toEqual({
+        candidates: 7,
+        deleted: 6,
+        kept: 1,
+      });
+      expect(classroomDeleteMany.mock.calls.map(call => call[0].where.id.in)).toEqual([
+        ['s1', 'bad', 's3', 's4', 's5'],
+        ['s6', 's7'],
+        ['s1'],
+        ['bad'],
+        ['s3'],
+        ['s4'],
+        ['s5'],
+      ]);
+      // The healthy chunk is still one row.
+      expect(platformAuditCreate.mock.calls.map(call => call[0].data.data.classrooms)).toEqual([
+        2, 1, 1, 1, 1,
+      ]);
+    });
+
+    it('a sandbox that always runs out of time keeps only itself, run after run', async () => {
+      const ids = ['bad', 's2', 's3', 's4', 's5', 's6'];
+      // Each delete that includes 'bad' runs out its whole limit, then fails.
+      classroomDeleteMany.mockImplementation(
+        async ({ where }: { where: { id: { in: string[] } } }) => {
+          if (where.id.in.includes('bad')) {
+            t += transaction.mock.calls.at(-1)![0].timeout + 10_000;
+            throw new Error('canceling statement due to statement timeout');
+          }
+          return { count: where.id.in.length };
+        }
+      );
+
+      // Run 1: the chunk (10 min) and bad alone (2 min) time out; the rest go,
+      // each with the time left (14 min budget, each wait for a connection 10 s).
+      classroomFindMany.mockResolvedValue(ids.map(id => sandbox(id)));
+      expect(await deleteAbandonedExampleClassrooms({ now, clock })).toEqual({
+        candidates: 6,
+        deleted: 5,
+        kept: 1,
+      });
+      expect(transaction.mock.calls.map(call => call[0].timeout)).toEqual([
+        600_000, // the chunk with bad
+        220_000, // s6's chunk: 14 min - 10 min 10 s - 10 s
+        120_000, // bad alone
+        90_000, // s2 … s5: 14 min - 12 min 20 s - 10 s
+        90_000,
+        90_000,
+        90_000,
+      ]);
+      expect(outOfTimeWarnings()).toEqual([]);
+
+      // Run 2: only bad is left; it fails alone and is not retried.
+      vi.clearAllMocks();
+      t += 24 * 60 * MIN;
+      classroomFindMany.mockResolvedValue([sandbox('bad')]);
+      expect(await deleteAbandonedExampleClassrooms({ now, clock })).toEqual({
+        candidates: 1,
+        deleted: 0,
+        kept: 1,
+      });
+      expect(transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts no new chunk once less than a minute is left; the rest is kept', async () => {
+      const ids = ['s1', 's2', 's3', 's4', 's5', 's6', 's7'];
+      classroomFindMany.mockResolvedValue(ids.map(id => sandbox(id)));
+      classroomDeleteMany.mockImplementation(
+        async ({ where }: { where: { id: { in: string[] } } }) => {
+          t += 13.5 * MIN; // the first chunk takes most of the run
+          return { count: where.id.in.length };
+        }
+      );
+
+      const report = await deleteAbandonedExampleClassrooms({ now, clock });
+
+      expect(report).toEqual({ candidates: 7, deleted: 5, kept: 2 });
+      expect(transaction).toHaveBeenCalledTimes(1);
+      expect(outOfTimeWarnings()).toHaveLength(1);
+    });
+
+    it("stops a failed chunk's retries when the time runs out", async () => {
+      const ids = ['bad', 's2', 's3', 's4', 's5'];
+      classroomFindMany.mockResolvedValue(ids.map(id => sandbox(id)));
+      classroomDeleteMany.mockImplementation(
+        async ({ where }: { where: { id: { in: string[] } } }) => {
+          if (where.id.in.length > 1) {
+            t += 10 * MIN; // the chunk runs out its limit
+            throw new Error('transaction timed out');
+          }
+          if (where.id.in[0] === 'bad') {
+            t += 2 * MIN; // and so does the bad one alone
+            throw new Error('transaction timed out');
+          }
+          return { count: 1 };
+        }
+      );
+
+      const report = await deleteAbandonedExampleClassrooms({ now, clock, budgetMs: 13 * MIN });
+
+      // 13 - 10 - 2 = 1 minute left: too little to start another delete.
+      expect(report).toEqual({ candidates: 5, deleted: 0, kept: 5 });
+      expect(transaction.mock.calls.map(call => call[0])).toEqual([
+        { maxWait: 10_000, timeout: 600_000 },
+        { maxWait: 10_000, timeout: 120_000 },
+      ]);
+      expect(platformAuditCreate).not.toHaveBeenCalled();
+      expect(outOfTimeWarnings()).toHaveLength(1);
+    });
+
+    it('purges no media once less than a minute is left, and deletes nothing', async () => {
+      classroomFindMany.mockResolvedValue([sandbox('plain'), sandbox('with-media', 2)]);
+
+      const report = await deleteAbandonedExampleClassrooms({ now, clock, budgetMs: 30_000 });
+
+      expect(report).toEqual({ candidates: 2, deleted: 0, kept: 2 });
+      expect(purgeClassroomMedia).not.toHaveBeenCalled();
+      expect(transaction).not.toHaveBeenCalled();
+      expect(outOfTimeWarnings()).toHaveLength(1);
+    });
+  });
+
+  it('writes no record when the delete found nothing left to delete', async () => {
+    classroomFindMany.mockResolvedValue([sandbox('a')]);
+    classroomDeleteMany.mockResolvedValue({ count: 0 });
+
+    expect(await deleteAbandonedExampleClassrooms({ now })).toEqual({
+      candidates: 1,
+      deleted: 0,
+      kept: 1,
+    });
+    expect(platformAuditCreate).not.toHaveBeenCalled();
   });
 });

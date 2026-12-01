@@ -12,10 +12,16 @@
  * Every row's resource type is the doc kind's (`COLLAB_AUDIT_RESOURCE`: PAGES
  * or SLIDES), the same name the MCP tools and the checkpoint task write.
  *
- * Fire and forget: an audit failure never blocks or fails a connection. The
- * real sink writes through the audit service's `record`, which tries a failed
- * write once more and then leaves one `audit_miss` line with the row.
+ * Fire and forget: an audit failure never blocks or fails a connection, and
+ * no join or edit waits for its row. The real sink writes through the audit
+ * service's `record`, which tries a failed write once more and then leaves one
+ * `audit_miss` line with the row. The writes still in flight are kept, so a
+ * shutdown waits for them (`flushPendingAudit`, with a bound) before the
+ * process exits. A row skipped because the connection lacks what it needs (a
+ * role, the doc's kind or id) leaves one `audit_miss` line too
+ * (`noteSkippedAudit`).
  */
+import { logAuditMiss } from '@classmoji/services/audit';
 import type { AuditResourceType } from '@classmoji/services/audit-resource-types';
 
 export interface AuditEntry {
@@ -44,11 +50,27 @@ export interface AuditSink {
   recordNonMemberRefusal(refusal: NonMemberRefusal): Promise<unknown>;
 }
 
+/** The audit writes started and not yet settled (a shutdown waits for them). */
+const pending = new Set<Promise<void>>();
+
+/** Keep `write` until it settles; a rejection is logged and dropped. */
+function track(write: () => Promise<unknown>, label: string): void {
+  const settled = Promise.resolve()
+    .then(write)
+    .then(
+      () => undefined,
+      err => {
+        console.error(`[collab] audit ${label} failed:`, err);
+      }
+    )
+    .finally(() => pending.delete(settled));
+  pending.add(settled);
+}
+
 export function recordAudit(sink: AuditSink | undefined, entry: AuditEntry): void {
   if (!sink) return;
-  sink.record(entry).catch(err => {
-    console.error(`[collab] audit ${entry.action} for ${entry.userId} failed:`, err);
-  });
+  // Called, never awaited: the connection goes on at once.
+  track(() => sink.record(entry), `${entry.action} for ${entry.userId}`);
 }
 
 export function recordNonMemberRefusal(
@@ -57,11 +79,37 @@ export function recordNonMemberRefusal(
 ): void {
   if (!sink) return;
   // Called, never awaited: a rejection (or a throw) is logged and dropped.
-  Promise.resolve()
-    .then(() => sink.recordNonMemberRefusal(refusal))
-    .catch(err => {
-      console.error(`[collab] audit ACCESS_DENIED for ${refusal.userId} failed:`, err);
-    });
+  track(() => sink.recordNonMemberRefusal(refusal), `ACCESS_DENIED for ${refusal.userId}`);
+}
+
+/** How many audit writes are still in flight (tests). */
+export const pendingAuditCount = (): number => pending.size;
+
+/**
+ * Wait for the audit writes still in flight, at most `timeoutMs`: run on
+ * shutdown, once every connection has closed (its LEAVE row queued), so the
+ * process does not exit with rows half written. Resolves either way.
+ */
+export async function flushPendingAudit(timeoutMs = 2_000): Promise<void> {
+  if (pending.size === 0) return;
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    Promise.allSettled([...pending]),
+    new Promise<void>(resolve => {
+      timer = setTimeout(resolve, timeoutMs);
+      timer.unref?.();
+    }),
+  ]);
+  if (timer) clearTimeout(timer);
+}
+
+/**
+ * A row this server owed but could not build, because the connection lacks
+ * what it needs (`missing`, e.g. `role`): one `audit_miss` line with what is
+ * known of it, as the audit service leaves for a row it could not write.
+ */
+export function noteSkippedAudit(missing: string[], row: Record<string, unknown>): void {
+  logAuditMiss(`collab: row not written, missing ${missing.join(', ')}`, row);
 }
 
 /**

@@ -858,6 +858,53 @@ describe.skipIf(!RUN)('grading services write their audit rows (integration)', (
       });
       expect(await rowsFor(assignmentId)).toHaveLength(1);
     });
+
+    it('recordGradesReleased writes the same row for a write that also set other fields', async () => {
+      const viaRelease = await makeSubmission(X);
+      const viaUpdate = await makeSubmission(X);
+      const actor = webActor(X, 'assignment_update');
+      await assignmentService.setGradesReleased({
+        assignmentId: viaRelease.assignmentId,
+        classroomId: X.classroomId,
+        released: true,
+        actor,
+      });
+      // One write for the flag and another field, as MCP assignment_update makes.
+      const { previous, updated } = await assignmentService.updateWithPrevious(
+        viaUpdate.assignmentId,
+        { grades_released: true, weight: 7 }
+      );
+      expect(updated).toMatchObject({ grades_released: true, weight: 7 });
+      const record = () =>
+        assignmentService.recordGradesReleased({
+          assignmentId: viaUpdate.assignmentId,
+          classroomId: X.classroomId,
+          previous,
+          updated,
+          actor,
+        });
+      expect(await record()).toEqual({ changed: true, audit: { written: 1, missed: 0 } });
+
+      const shape = (rows: Array<Record<string, unknown>>) =>
+        rows.map(({ resource_id: _id, ...row }) => row);
+      expect(shape(await rowsFor(viaUpdate.assignmentId))).toEqual(
+        shape(await rowsFor(viaRelease.assignmentId))
+      );
+
+      // A write that left the flag as it was records nothing.
+      const again = await assignmentService.updateWithPrevious(viaUpdate.assignmentId, {
+        grades_released: true,
+      });
+      expect(
+        await assignmentService.recordGradesReleased({
+          assignmentId: viaUpdate.assignmentId,
+          classroomId: X.classroomId,
+          ...again,
+          actor,
+        })
+      ).toEqual({ changed: false, audit: { written: 0, missed: 0 } });
+      expect(await rowsFor(viaUpdate.assignmentId)).toHaveLength(1);
+    });
   });
 
   // ─── submission delete ─────────────────────────────────────────────────────
@@ -885,9 +932,55 @@ describe.skipIf(!RUN)('grading services write their audit rows (integration)', (
             assignment_id: assignmentId,
             git_repo_id: gitRepo.id,
             repository_deleted: false,
+            grades: [],
+            grades_count: 0,
+            graders_count: 0,
+            regrade_requests_count: 0,
+            token_transactions_count: 0,
+            analytics_snapshot_count: 0,
           },
         },
       ]);
+    });
+
+    it('records the grades and grader slots the delete took, bounded', async () => {
+      const { submissionId, assignmentId, gitRepo } = await makeSubmission(X);
+      await prisma.assignmentGrade.createMany({
+        data: Array.from({ length: 22 }, (_, i) => ({
+          git_repo_assignment_id: submissionId,
+          grader_id: X.teacherId,
+          emoji: `score-${i}`,
+          created_at: new Date(Date.UTC(2026, 0, 1, 0, i)),
+        })),
+      });
+      await prisma.gitRepoAssignmentGrader.create({
+        data: { git_repo_assignment_id: submissionId, grader_id: X.teacherId },
+      });
+
+      await HelperService.deleteSubmission({
+        classroomId: X.classroomId,
+        submission: { id: submissionId, assignment_id: assignmentId, git_repo: gitRepo },
+        actor: webActor(X, 'web:grades.delete_submission'),
+      });
+
+      const [row] = await rowsFor(submissionId);
+      const data = row.data as Record<string, unknown>;
+      expect(data).toMatchObject({
+        tool: 'web:grades.delete_submission',
+        repository_deleted: false,
+        grades_count: 22,
+        graders_count: 1,
+        regrade_requests_count: 0,
+        token_transactions_count: 0,
+        analytics_snapshot_count: 0,
+      });
+      // The oldest twenty, each its code and grader only.
+      expect(data.grades).toEqual(
+        Array.from({ length: 20 }, (_, i) => ({ emoji: `score-${i}`, grader_id: X.teacherId }))
+      );
+      expect(
+        await prisma.assignmentGrade.count({ where: { git_repo_assignment_id: submissionId } })
+      ).toBe(0);
     });
 
     it('with the repository: the repository row goes too, and the row says so', async () => {
@@ -899,7 +992,64 @@ describe.skipIf(!RUN)('grading services write their audit rows (integration)', (
         actor: webActor(X, 'web:grades.delete_submission'),
       });
       expect(await prisma.gitRepo.count({ where: { id: gitRepo.id } })).toBe(0);
-      expect((await rowsFor(submissionId))[0].data).toMatchObject({ repository_deleted: true });
+      expect((await rowsFor(submissionId))[0].data).toMatchObject({
+        repository_deleted: true,
+        // Totals over every submission the repository took with it.
+        submissions_count: 1,
+        grades: [],
+        grades_count: 0,
+        graders_count: 0,
+      });
+    });
+
+    it('with the repository: totals over every submission it held', async () => {
+      const { submissionId, assignmentId, gitRepo } = await makeSubmission(X);
+      const repositoryId = (
+        await prisma.gitRepo.findUniqueOrThrow({
+          where: { id: gitRepo.id },
+          select: { repository_id: true },
+        })
+      ).repository_id!;
+      const second = await prisma.assignment.create({
+        data: {
+          module_id: X.moduleId,
+          type: 'REPO',
+          repository_id: repositoryId,
+          title: `Lab second ${suite}`,
+        },
+        select: { id: true },
+      });
+      const other = await prisma.gitRepoAssignment.create({
+        data: { provider: 'GITHUB', git_repo_id: gitRepo.id, assignment_id: second.id },
+        select: { id: true },
+      });
+      await prisma.assignmentGrade.createMany({
+        data: [
+          { git_repo_assignment_id: submissionId, grader_id: X.teacherId, emoji: 'score-90' },
+          { git_repo_assignment_id: other.id, grader_id: X.teacherId, emoji: 'score-80' },
+          { git_repo_assignment_id: other.id, grader_id: null, emoji: 'score-70' },
+        ],
+      });
+      await prisma.gitRepoAssignmentGrader.create({
+        data: { git_repo_assignment_id: other.id, grader_id: X.teacherId },
+      });
+
+      await HelperService.deleteSubmission({
+        classroomId: X.classroomId,
+        submission: { id: submissionId, assignment_id: assignmentId, git_repo: gitRepo },
+        repository: { gitOrganization: ORG },
+        actor: webActor(X, 'web:grades.delete_submission'),
+      });
+
+      const data = (await rowsFor(submissionId))[0].data as Record<string, unknown>;
+      expect(data).toMatchObject({
+        repository_deleted: true,
+        submissions_count: 2,
+        grades_count: 3,
+        graders_count: 1,
+      });
+      expect((data.grades as unknown[]).length).toBe(3);
+      expect(await prisma.gitRepoAssignment.count({ where: { id: other.id } })).toBe(0);
     });
 
     it("with the repository, named with Y's classroom: X's rows stay and nothing is recorded", async () => {

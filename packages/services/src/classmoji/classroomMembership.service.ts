@@ -7,7 +7,13 @@ import getPrisma, {
 import { withLogin, withLogins } from '@classmoji/utils';
 import { findClassroomGitProvider, findClassroomGitScope } from './classroomGitProvider.ts';
 import * as planOwnerService from './planOwner.service.ts';
-import { NO_SERVICE_AUDIT, recordForActor, type AuditActor } from './audit.service.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  recordSystem,
+  type AuditActor,
+} from './audit.service.ts';
+import { auditSender } from './auditLabel.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
 
 interface ClassroomMembershipUpsertData {
@@ -38,6 +44,8 @@ export interface MembershipActor {
   actorUserId?: string | null;
   /** The platform admin viewing as the actor ("View as"), for that row. */
   impersonatedBy?: string | null;
+  /** The surface the change came from, as that row's `data.tool`. */
+  tool?: string | null;
 }
 
 /**
@@ -67,7 +75,7 @@ const leaveOwnership = async <T>(
   classroomId: string,
   userId: string,
   write: (tx: Prisma.TransactionClient) => Promise<T>,
-  { actorUserId, impersonatedBy }: MembershipActor = {}
+  { actorUserId, impersonatedBy, tool }: MembershipActor = {}
 ): Promise<T> => {
   const { result, change } = await getPrisma().$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${classroomId} FOR UPDATE`;
@@ -80,6 +88,7 @@ const leaveOwnership = async <T>(
       actorUserId,
       impersonatedBy,
       reason: 'owner_left',
+      tool,
     });
   }
   return result;
@@ -355,6 +364,64 @@ export const update = async (
 };
 
 /**
+ * Accept a pending membership (its invite), only while it is still pending,
+ * and record that as one row (CLASSROOM_MEMBERSHIP / UPDATE on the person,
+ * `event: 'invite_accepted'`, in the membership's own classroom) straight
+ * after the write: for `audit.actor` when the run acts for a person, else a
+ * system row under `audit.source` (Github's `member_added`, or an activation
+ * run with no person named). An actor who is not the member holds a role only
+ * in the classroom their gate was resolved for (`audit.actorClassroomId`):
+ * the row is theirs there, and a system row in every other classroom (and in
+ * every classroom when that classroom is not known). The member accepting
+ * their own invite is recorded for themselves, with this membership's role,
+ * wherever it is. Answers whether this call accepted it: an
+ * accepted membership, or a redelivered event, changes nothing and records
+ * nothing. The caller's own `updateById` then writes the same flag (and runs
+ * its owner hand-off).
+ */
+export const acceptPendingInvite = async (
+  membershipId: string,
+  audit: {
+    source: string;
+    sender?: unknown;
+    actor?: AuditActor | null;
+    /** The classroom whose gate resolved `actor.role`. */
+    actorClassroomId?: string | null;
+  }
+): Promise<{ accepted: boolean }> => {
+  const [row] = await getPrisma().classroomMembership.updateManyAndReturn({
+    where: { id: membershipId, has_accepted_invite: false },
+    data: { has_accepted_invite: true },
+    select: { id: true, classroom_id: true, user_id: true, role: true },
+  });
+  if (!row) return { accepted: false };
+  const change = {
+    classroomId: row.classroom_id,
+    action: 'UPDATE' as const,
+    resourceType: 'CLASSROOM_MEMBERSHIP' as const,
+    resourceId: row.user_id,
+    data: { event: 'invite_accepted', membership_id: row.id, role: row.role },
+  };
+  const { actor } = audit;
+  if (actor && actor.userId === row.user_id) {
+    // The person accepting their own invite holds this membership's role here.
+    await recordForActor({ ...actor, role: row.role }, change);
+    return { accepted: true };
+  }
+  if (actor && audit.actorClassroomId && audit.actorClassroomId === row.classroom_id) {
+    await recordForActor(actor, change);
+    return { accepted: true };
+  }
+  const sender = auditSender(audit.sender);
+  await recordSystem({
+    ...change,
+    source: audit.source,
+    data: { ...change.data, ...(sender ? { sender } : {}) },
+  });
+  return { accepted: true };
+};
+
+/**
  * Update a membership by ID
  * @param {string} id - UUID of the membership
  * @param {Object} updates - Fields to update
@@ -510,7 +577,11 @@ export const remove = async (
     });
     if (!ownerMembership) return deleteRows(getPrisma());
 
-    return leaveOwnership(classroomId, userId, deleteRows, actor);
+    // The hand-off's row names the removal's surface when its actor has one.
+    return leaveOwnership(classroomId, userId, deleteRows, {
+      ...actor,
+      tool: actor.tool ?? actor.audit?.tool,
+    });
   })();
 
   // Recorded after the delete has committed, and only when it deleted a row.
@@ -714,6 +785,23 @@ export const isMember = async (classroomId: string, userId: string) => {
     select: { id: true },
   });
   return Boolean(membership);
+};
+
+/**
+ * Every role `userId` holds in `classroomId`, pending invitations included (a
+ * pending role is held, as the gates read it), or null when there is no such
+ * classroom. One read.
+ */
+export const rolesInClassroom = async (
+  classroomId: string,
+  userId: string
+): Promise<Role[] | null> => {
+  if (!classroomId || !userId) return null;
+  const classroom = await getPrisma().classroom.findUnique({
+    where: { id: classroomId },
+    select: { memberships: { where: { user_id: userId }, select: { role: true } } },
+  });
+  return classroom ? classroom.memberships.map(m => m.role) : null;
 };
 
 /**

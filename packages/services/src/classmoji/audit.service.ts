@@ -37,6 +37,12 @@ const COUNTED_ACTIONS: ReadonlySet<AuditLogAction> = new Set<AuditLogAction>([
 export const REPEAT_WINDOW_MS = 5 * 1000;
 
 /**
+ * A row's `data`: `tool` names the surface that wrote it (`web:…`, the MCP
+ * tool's name, `gate`, …); the rest is ids, codes, values and counts.
+ */
+export type AuditRowData = { tool: string } & Prisma.InputJsonObject;
+
+/**
  * One `audit_logs` row, as `create` and `record` take it: always a person's
  * (a row without a user is a system row, written only by `recordSystem`).
  */
@@ -53,7 +59,8 @@ export interface AuditLogData {
   resource_type: AuditResourceType;
   resource_id?: string | number | null;
   action: AuditLogAction;
-  data?: Prisma.InputJsonValue | null;
+  /** Always an object naming its surface in `tool`; a row without one is refused. */
+  data: AuditRowData;
 }
 
 /**
@@ -106,7 +113,8 @@ type RefusalCode =
   | 'invalid_role'
   | 'invalid_input'
   | 'system_marker'
-  | 'missing_source';
+  | 'missing_source'
+  | 'missing_tool';
 
 /**
  * A row that should exist was dropped for its input (a bug in the caller,
@@ -132,23 +140,97 @@ export interface PlatformAuditRow {
 }
 
 /**
- * Record one platform audit row for something that has ALREADY happened (a
- * classroom deleted, say): a failed write never throws and never turns the
- * action into a failure; it leaves one `audit_miss` line with the row instead.
+ * `recordPlatformAudit` over any writer (tests run the real rule over a writer
+ * that fails).
  */
-export async function recordPlatformAudit(row: PlatformAuditRow): Promise<void> {
-  try {
-    await getPrisma().platformAuditLog.create({ data: row });
-  } catch (error) {
-    reportError(error, {
-      surface: 'audit.write',
-      tags: { action: row.action, resource_type: row.target_type, table: 'platform_audit_logs' },
-    });
-    logAuditMiss(
-      `platform audit write failed: ${error instanceof Error ? error.message : String(error)}`,
-      row
-    );
+export async function recordPlatformAuditWith(
+  write: (row: PlatformAuditRow) => Promise<unknown>,
+  row: PlatformAuditRow
+): Promise<AuditRecordResult> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await write(row);
+      return { written: true };
+    } catch (error) {
+      lastError = error;
+    }
   }
+  const reason = `platform audit write failed: ${errorText(lastError)}`;
+  // Once per row that is finally not written; a failure the retry recovered
+  // is not reported.
+  reportError(lastError, {
+    surface: 'audit.write',
+    tags: { action: row.action, resource_type: row.target_type, table: 'platform_audit_logs' },
+  });
+  logAuditMiss(reason, row);
+  return { written: false, reason };
+}
+
+/**
+ * Record one platform audit row for something that has ALREADY happened (a
+ * password reset's ended app connections, say), with `record`'s failure
+ * policy: a database error is tried once more; if that fails too, one
+ * `audit_miss` line names the reason and the row, and the result says
+ * `{ written: false }`. It never throws, so the action is never turned into
+ * a failure by its row. Any error is retried, as by `record`: when the first
+ * insert was saved but its acknowledgement was lost (the connection dropped
+ * after the commit), the retry writes the row a second time.
+ *
+ * A change that must not stand without its row writes the row with the
+ * change instead, in one transaction (a classroom deletion, the admin app's
+ * content-delivery switches).
+ */
+export const recordPlatformAudit = (row: PlatformAuditRow): Promise<AuditRecordResult> =>
+  recordPlatformAuditWith(data => getPrisma().platformAuditLog.create({ data }), row);
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * The messages of a failure to get a connection at all (pgClient.ts: the
+ * connect wrapper, the client's own connect timer, the pool's wait, pg's
+ * connection timeout): the statement was never sent.
+ */
+const NOT_SENT_MESSAGES = new Set([
+  'Connection failed while connecting',
+  'timeout expired',
+  'timeout exceeded when trying to connect',
+  'Connection terminated due to connection timeout',
+]);
+
+/** The SQLSTATE the database answered a failed statement with, if it did. */
+function sqlStateOf(error: unknown): string | null {
+  const meta = (error as { meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } } })
+    ?.meta;
+  const code = meta?.driverAdapterError?.cause?.originalCode;
+  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : null;
+}
+
+/**
+ * Whether `error` proves that a single statement wrote nothing AND that
+ * running it again may succeed, so a retry cannot apply it twice:
+ *
+ *  - no connection was ever made (the statement was not sent), or
+ *  - the database answered the statement with an error (a statement run on
+ *    its own is rolled back when it fails), other than one that will fail
+ *    the same way again: data (22), integrity (23, an unknown user or
+ *    classroom) and syntax or access (42).
+ *
+ * Anything else, a connection lost while the statement ran included, may
+ * have been committed, and is not retried. So are the errors of a session
+ * the server ended (connection exceptions, 08, and the server shutting down
+ * or refusing connections, 57P), where when the statement stopped is not
+ * known, and error shapes this does not know (the Worker's database binding,
+ * say).
+ */
+export function failedWithoutWriting(error: unknown): boolean {
+  for (let e: unknown = error, depth = 0; e && depth < 4; depth++) {
+    if (e instanceof Error && NOT_SENT_MESSAGES.has(e.message)) return true;
+    e = (e as { cause?: unknown }).cause;
+  }
+  const state = sqlStateOf(error);
+  if (!state || state.startsWith('57P')) return false;
+  return !['08', '22', '23', '42'].includes(state.slice(0, 2));
 }
 
 /**
@@ -185,31 +267,42 @@ const nonMemberRefusalData = (impersonatedBy: string | null) =>
   );
 
 /**
- * The id of a person's refusal row in a classroom on one UTC day: a SHA-256
- * of the three, laid out as a UUID (version 8), so every refusal that day
- * lands on the same row. A refusal while a platform admin was viewing as the
- * person also hashes that admin's id, so it lands on a row of its own (one
- * per person, classroom, day and admin); without one the key is the three
- * alone, as it always was.
+ * A deterministic row id for `key`: a SHA-256 of its JSON, laid out as a UUID
+ * (version 8), so every write with the same key lands on the same row (with
+ * `ON CONFLICT (id)`). The audit tables' ids are text holding UUIDs; this
+ * keeps that shape. Web Crypto only, so it runs on Node and on Workers.
  */
-async function nonMemberRefusalId(
-  userId: string,
-  classroomId: string,
-  day: string,
-  impersonatedBy: string | null
-) {
-  const key = JSON.stringify(
-    impersonatedBy
-      ? ['not_classroom_member', userId, classroomId, day, impersonatedBy]
-      : ['not_classroom_member', userId, classroomId, day]
+export async function deterministicAuditId(key: readonly unknown[]): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(JSON.stringify(key))
   );
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join(
     ''
   );
   const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
+
+/**
+ * The id of a person's refusal row in a classroom on one UTC day
+ * (`deterministicAuditId` of the three), so every refusal that day lands on
+ * the same row. A refusal while a platform admin was viewing as the person
+ * also hashes that admin's id, so it lands on a row of its own (one per
+ * person, classroom, day and admin); without one the key is the three alone,
+ * as it always was.
+ */
+const nonMemberRefusalId = (
+  userId: string,
+  classroomId: string,
+  day: string,
+  impersonatedBy: string | null
+) =>
+  deterministicAuditId(
+    impersonatedBy
+      ? ['not_classroom_member', userId, classroomId, day, impersonatedBy]
+      : ['not_classroom_member', userId, classroomId, day]
+  );
 
 /**
  * Record that a signed-in person who holds no role in a classroom was
@@ -227,7 +320,12 @@ async function nonMemberRefusalId(
  * One statement, `INSERT … ON CONFLICT (id) DO UPDATE` on an id derived from
  * the three, so parallel refusals add up on the one row. Never throws: a
  * failed write (an unknown user or classroom, the database away) leaves one
- * `audit_miss` line. Writes nothing without a user id and a classroom id.
+ * `audit_miss` line. A failure is tried once more only when it proves the
+ * statement wrote nothing (`failedWithoutWriting`: no connection was made, or
+ * the database refused the statement for a reason a retry can get past); a
+ * connection lost mid-statement may already have counted the refusal, so it
+ * is not retried and leaves its `audit_miss` line. Writes nothing without a
+ * user id and a classroom id.
  *
  * `now` is for tests; the gates leave it out.
  */
@@ -259,8 +357,8 @@ export async function recordNonMemberRefusal(
     }
     return;
   }
-  try {
-    const at = now.toISOString();
+  const at = now.toISOString();
+  const upsert = async () => {
     const id = await nonMemberRefusalId(userId, classroomId, at.slice(0, 10), by);
     // `timestamp` and `updated_at` are UTC wall times (timestamp without time
     // zone), written from `now` so the row does not depend on the session's zone.
@@ -275,13 +373,22 @@ export async function recordNonMemberRefusal(
       ON CONFLICT ("id") DO UPDATE SET
         "count" = audit_logs."count" + 1,
         "updated_at" = GREATEST(audit_logs."updated_at", EXCLUDED."updated_at")`;
-  } catch (error) {
-    reportError(error, { surface: 'audit.write', tags: rowTags(row) });
-    logAuditMiss(
-      `non-member refusal write failed: ${error instanceof Error ? error.message : String(error)}`,
-      row
-    );
+  };
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await upsert();
+      return;
+    } catch (error) {
+      lastError = error;
+      // The statement adds one to `count`: tried again only when the failure
+      // proves the first try wrote nothing, so one refusal is never counted
+      // twice.
+      if (!failedWithoutWriting(error)) break;
+    }
   }
+  reportError(lastError, { surface: 'audit.write', tags: rowTags(row) });
+  logAuditMiss(`non-member refusal write failed: ${errorText(lastError)}`, row);
 }
 
 /** `code` of the error `create` throws for invalid input outside production. */
@@ -366,11 +473,11 @@ function jsonEqual(a: unknown, b: unknown): boolean {
  * (their data differs in `impersonated_by`). Two writers racing can produce
  * an extra row; neither is ever dropped.
  *
- * Invalid input (no classroom or user, an unknown role or action, a missing
- * role on anything but ACCESS_DENIED, a `data.actor` of 'system', which only
- * a system row carries) throws outside production and, in production, logs
- * one `audit_miss` line and returns null. A row without a user is written only
- * by `recordSystem`.
+ * Invalid input (no classroom or user, no `data.tool` naming the surface, an
+ * unknown role or action, a missing role on anything but ACCESS_DENIED, a
+ * `data.actor` of 'system', which only a system row carries) throws outside
+ * production and, in production, logs one `audit_miss` line and returns null.
+ * A row without a user is written only by `recordSystem`.
  */
 export const create = async (data: AuditLogData) => {
   const { user_id, classroom_id, role, resource_type, resource_id, action } = data;
@@ -379,6 +486,11 @@ export const create = async (data: AuditLogData) => {
   // Always refused here, marker or not: only `recordSystem` writes a row
   // without a user.
   if (!user_id) return refuse('missing user_id', 'missing_user', data);
+  const tool =
+    data.data && typeof data.data === 'object' && !Array.isArray(data.data)
+      ? (data.data as { tool?: unknown }).tool
+      : undefined;
+  if (typeof tool !== 'string' || !tool) return refuse('missing data.tool', 'missing_tool', data);
   if (hasSystemMarker(data.data)) {
     return refuse(
       `a row with a user cannot carry data.actor "${SYSTEM_ACTOR}"`,
@@ -412,9 +524,7 @@ export const create = async (data: AuditLogData) => {
     resource_id: normalizedResourceId,
     action,
   };
-  if (data.data !== undefined) {
-    auditData.data = data.data === null ? Prisma.JsonNull : data.data;
-  }
+  auditData.data = data.data;
 
   const prisma = getPrisma();
   if (!COUNTED_ACTIONS.has(action)) return prisma.auditLog.create({ data: auditData });
@@ -766,7 +876,7 @@ export function actorAuditRow(actor: AuditActor, row: ActorAuditRow): AuditLogDa
     resource_type: row.resourceType,
     resource_id: row.resourceId ?? null,
     action: row.action,
-    data: withImpersonator(data, actor.impersonatedBy) as Prisma.InputJsonValue,
+    data: withImpersonator(data, actor.impersonatedBy) as AuditRowData,
   };
 }
 

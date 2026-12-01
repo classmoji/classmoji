@@ -32,6 +32,9 @@ const mocks = vi.hoisted(() => ({
   findByClassroomId: vi.fn(),
   getRecentViewersForPaths: vi.fn(),
   updateMany: vi.fn(),
+  pageFindFirst: vi.fn(),
+  queryRaw: vi.fn(),
+  transactionOptions: vi.fn(),
   closeLivePageForDelete: vi.fn(),
 }));
 
@@ -58,9 +61,21 @@ vi.mock('~/utils/collab.server', () => ({
   closeLivePageForDelete: (...a: unknown[]) => mocks.closeLivePageForDelete(...a),
 }));
 
-vi.mock('@classmoji/database', () => ({
-  default: () => ({ page: { updateMany: (...a: unknown[]) => mocks.updateMany(...a) } }),
-}));
+vi.mock('@classmoji/database', () => {
+  const client: Record<string, unknown> = {
+    page: {
+      updateMany: (...a: unknown[]) => mocks.updateMany(...a),
+      findFirst: (...a: unknown[]) => mocks.pageFindFirst(...a),
+    },
+    $queryRaw: (...a: unknown[]) => mocks.queryRaw(...a),
+  };
+  // The interactive transaction hands its callback this same client.
+  client.$transaction = (fn: (tx: unknown) => unknown, options?: unknown) => {
+    mocks.transactionOptions(options);
+    return fn(client);
+  };
+  return { default: () => client };
+});
 
 // The action is what is under test; the view layer only needs to import.
 vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
@@ -123,6 +138,13 @@ beforeEach(() => {
   });
   mocks.deletePage.mockResolvedValue({ success: true });
   mocks.updateMany.mockResolvedValue({ count: 1 });
+  // The stored flags the write replaces: a draft, off the menu.
+  mocks.pageFindFirst.mockResolvedValue({
+    is_draft: true,
+    is_public: false,
+    show_in_student_menu: false,
+  });
+  mocks.queryRaw.mockResolvedValue([]);
   mocks.closeLivePageForDelete.mockResolvedValue({ ok: true });
 });
 
@@ -166,6 +188,11 @@ describe('pages action — audit rows', () => {
   });
 
   it('audits the student-menu toggle with the boolean it wrote', async () => {
+    mocks.pageFindFirst.mockResolvedValue({
+      is_draft: true,
+      is_public: false,
+      show_in_student_menu: true,
+    });
     await route.action(
       actionArgs({ pageId: OWN_PAGE, field: 'show_in_student_menu', value: 'false' })
     );
@@ -185,7 +212,7 @@ describe('pages action — audit rows', () => {
   });
 
   it('gives the two update intents distinct tool names', async () => {
-    await route.action(actionArgs({ pageId: OWN_PAGE, field: 'status', value: 'draft' }));
+    await route.action(actionArgs({ pageId: OWN_PAGE, field: 'status', value: 'private' }));
     await route.action(
       actionArgs({ pageId: OWN_PAGE, field: 'show_in_student_menu', value: 'true' })
     );
@@ -194,6 +221,82 @@ describe('pages action — audit rows', () => {
       ([entry]) => (entry as { metadata: { tool: string } }).metadata.tool
     );
     expect(new Set(tools).size).toBe(2);
+  });
+});
+
+describe('pages action — a row only for a change', () => {
+  it('reads the stored flags under the row lock, then writes, in one transaction', async () => {
+    await route.action(actionArgs({ pageId: OWN_PAGE, field: 'status', value: 'public' }));
+
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+    // The strength the UPDATE takes: an open insert referencing the page (a
+    // comment, a tick) does not hold the toggle up. And the house limits.
+    expect(String(mocks.queryRaw.mock.calls[0][0].join('?'))).toMatch(/FOR NO KEY UPDATE$/);
+    expect(mocks.transactionOptions).toHaveBeenCalledExactlyOnceWith({
+      isolationLevel: 'ReadCommitted',
+      maxWait: 5_000,
+      timeout: 15_000,
+    });
+    expect(mocks.pageFindFirst).toHaveBeenCalledWith({
+      where: { id: OWN_PAGE, classroom_id: 'class-1' },
+      select: { is_draft: true, is_public: true, show_in_student_menu: true },
+    });
+    expect(mocks.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.pageFindFirst.mock.invocationCallOrder[0]
+    );
+    expect(mocks.pageFindFirst.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.updateMany.mock.invocationCallOrder[0]
+    );
+    expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: OWN_PAGE, classroom_id: 'class-1' },
+      data: { is_draft: false, is_public: true },
+    });
+    expect(mocks.addClassroomAuditLog).toHaveBeenCalledTimes(1);
+  });
+
+  it('a status the page already has: the same answer, the same write, no row', async () => {
+    const result = await route.action(
+      actionArgs({ pageId: OWN_PAGE, field: 'status', value: 'draft' })
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: OWN_PAGE, classroom_id: 'class-1' },
+      data: { is_draft: true, is_public: false },
+    });
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('a menu toggle to the value it already has: the same answer, no row', async () => {
+    mocks.pageFindFirst.mockResolvedValue({
+      is_draft: false,
+      is_public: false,
+      show_in_student_menu: true,
+    });
+
+    const result = await route.action(
+      actionArgs({ pageId: OWN_PAGE, field: 'show_in_student_menu', value: 'true' })
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('a page of another classroom: not found, every read and write bound to this classroom, no row', async () => {
+    mocks.pageFindFirst.mockResolvedValue(null);
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+
+    const result = await route.action(
+      actionArgs({ pageId: FOREIGN_PAGE, field: 'show_in_student_menu', value: 'true' })
+    );
+
+    expect(result).toEqual({ error: 'Page not found' });
+    expect(mocks.pageFindFirst.mock.calls[0][0].where).toEqual({
+      id: FOREIGN_PAGE,
+      classroom_id: 'class-1',
+    });
+    expect(mocks.queryRaw.mock.calls[0].slice(1)).toEqual([FOREIGN_PAGE, 'class-1']);
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 });
 

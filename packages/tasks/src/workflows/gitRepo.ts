@@ -1,7 +1,6 @@
 import { AbortTaskRunError, task, logger } from '@trigger.dev/sdk';
 import {
   ClassmojiService,
-  HelperService,
   getGitProvider,
   ensureClassroomTeam,
   type GitHubProvider,
@@ -39,7 +38,6 @@ import {
 } from '../helpers/gitErrors.ts';
 
 type GitOrganizationLike = Parameters<typeof getGitProvider>[0] & { login: string | null };
-type StrictGitOrganizationLike = Parameters<typeof getGitProvider>[0] & { login: string };
 type RepositoryType = 'INDIVIDUAL' | 'GROUP';
 
 interface RepositoryAssignmentRecord {
@@ -166,13 +164,6 @@ interface CreateRepoInDatabaseTaskPayload extends StandardCreateRepositoryTaskPa
   repoId: string;
 }
 
-interface DeleteRepositoryTaskPayload {
-  id?: string;
-  name: string;
-  gitOrganization: StrictGitOrganizationLike;
-  deleteFromGithub?: boolean;
-}
-
 interface CreateProjectForRepoTaskPayload {
   classroom: ClassroomRecord;
   repository: RepositoryRecord;
@@ -201,8 +192,12 @@ const withoutQueuedToken = ({
   ...payload
 }: StandardCreateRepositoryTaskPayload): StandardCreateRepositoryTaskPayload => payload;
 
+/** The task ids, and the sources of the system rows their changes get. */
+const CREATE_REPOS_SOURCE = 'create_git_repos';
+const CREATE_REPO_SOURCE = 'gh-create_git_repo';
+
 export const createRepositoriesTask = task({
-  id: 'create_git_repos',
+  id: CREATE_REPOS_SOURCE,
   queue: {
     concurrencyLimit: 1,
   },
@@ -254,7 +249,9 @@ export const createRepositoriesTask = task({
     // runs all failing on "GitHub provider requires github_installation_id".
     let gitOrganization: typeof loadedClassroom.git_organization;
     try {
-      gitOrganization = await ensureGitInstallation(loadedClassroom.git_organization);
+      gitOrganization = await ensureGitInstallation(loadedClassroom.git_organization, {
+        source: CREATE_REPOS_SOURCE,
+      });
     } catch (error: unknown) {
       if (error instanceof GitAppNotInstalledError) {
         logger.error('Github App installation missing; no repositories created', {
@@ -397,7 +394,7 @@ export const createRepositoriesTask = task({
 });
 
 export const createRepositoryTask = task({
-  id: 'gh-create_git_repo',
+  id: CREATE_REPO_SOURCE,
   // Per classroom (the batch passes `concurrencyKey: org`). Was 6: 90 days of
   // production (Nov 2026) showed ~19s per repo, no Github rate limiting, and
   // big classes waiting in the queue (170 repos took 9 minutes). 8 keeps an
@@ -529,7 +526,7 @@ export const createRepositoryTask = task({
       await addCollaboratorsToRepo(normalizedPayload);
 
       await reportStatus(`Saving ${normalizedPayload.repoName}`);
-      // Retried on a database blip, as its own task (cf-create_git_repo) was.
+      // Retried on a database blip.
       // The repository row can still go away between the check above and here;
       // its foreign key then refuses the write, and no retry changes that.
       const studentRepo = await withDatabaseRetry(() =>
@@ -579,12 +576,15 @@ export const createRepositoryTask = task({
         const failures: unknown[] = [];
         for (const assignment of filteredAssignments) {
           try {
-            await addAssignmentToRepo({
-              assignment,
-              studentRepo,
-              repoName: normalizedPayload.repoName,
-              organization: normalizedPayload.classroom.git_organization,
-            });
+            await addAssignmentToRepo(
+              {
+                assignment,
+                studentRepo,
+                repoName: normalizedPayload.repoName,
+                organization: normalizedPayload.classroom.git_organization,
+              },
+              { source: CREATE_REPO_SOURCE }
+            );
           } catch (error: unknown) {
             failures.push(error);
           }
@@ -773,26 +773,6 @@ export const createRepoInDatabase = async (payload: CreateRepoInDatabaseTaskPayl
     throw error;
   }
 };
-
-export const createRepoInDatabaseTask = task({
-  id: 'cf-create_git_repo',
-  // No caller today; repo rows are written inline by gh-create_git_repo.
-  retry: { maxAttempts: 1 },
-  run: createRepoInDatabase,
-});
-
-export const deleteRepoTask = task({
-  id: 'delete_git_repo',
-  // Not safe to repeat: a re-run after the repo is gone throws on Github's 404.
-  retry: { maxAttempts: 1 },
-  queue: {
-    concurrencyLimit: 6,
-  },
-  run: async (payload: DeleteRepositoryTaskPayload) => {
-    // No caller triggers this run today; a delete it makes records nothing.
-    return HelperService.deleteRepository({ ...payload, actor: null });
-  },
-});
 
 export const updateRepositoryTask = task({
   id: 'update_git_repo',

@@ -220,9 +220,9 @@ export interface CheckpointResultDoc {
 export interface CheckpointAuditEntry {
   classroomId: string;
   /**
-   * The checkpoint's editors (user ids), in credit order. The row is written
-   * as the first who still holds a role in the classroom; the others are
-   * listed on it.
+   * The checkpoint's editors (user ids), in credit order, possibly none. The
+   * row is written as the first who still holds a role in the classroom, the
+   * others listed on it; with no such editor it is a system row listing them.
    */
   editors: string[];
   kind: string;
@@ -1078,25 +1078,23 @@ async function checkpointDocs(
               )
             ),
           ];
-      if (editors.length) {
-        try {
-          await deps.audit({
-            classroomId,
-            editors,
-            kind: c.row.kind,
-            docId: c.row.doc_id,
-            commit: result.commit,
-            version: c.row.version,
-            runId: ctx.runId,
-          });
-        } catch (error) {
-          log.warn('content-checkpoint: audit failed', {
-            docId: c.row.doc_id,
-            error: errMessage(error),
-          });
-        }
-      } else {
-        log.info('content-checkpoint: no editor to audit as', { docId: c.row.doc_id });
+      // One row per pushed doc, editors or not (a merged outside edit's
+      // checkpoint has none): `deps.audit` decides whose row it is.
+      try {
+        await deps.audit({
+          classroomId,
+          editors,
+          kind: c.row.kind,
+          docId: c.row.doc_id,
+          commit: result.commit,
+          version: c.row.version,
+          runId: ctx.runId,
+        });
+      } catch (error) {
+        log.warn('content-checkpoint: audit failed', {
+          docId: c.row.doc_id,
+          error: errMessage(error),
+        });
       }
     }
 

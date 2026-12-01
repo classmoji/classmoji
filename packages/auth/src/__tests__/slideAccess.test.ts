@@ -282,6 +282,27 @@ describe('draft deck — who may VIEW', () => {
     expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({ role: 'STUDENT' });
   });
 
+  it('records nothing at all, member or not, when the caller turns recording off', async () => {
+    for (const [role, userId] of [
+      ['STUDENT', 'student-1'],
+      [null, 'outsider-1'],
+    ] as const) {
+      signedInAs(role, userId);
+      await expect(
+        assertSlideAccess({
+          request: request(),
+          slideId: SLIDE_ID,
+          slide: DRAFT,
+          accessType: 'view',
+          recordNonMemberRefusal: false,
+          recordRefusal: false,
+        })
+      ).rejects.toMatchObject({ status: 403 });
+    }
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(mocks.recordNonMemberRefusal).not.toHaveBeenCalled();
+  });
+
   it('still answers 403 when writing the refusal fails', async () => {
     signedInAs(null, 'outsider-1');
     mocks.recordNonMemberRefusal.mockRejectedValue(new Error('database down'));

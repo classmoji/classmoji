@@ -348,20 +348,24 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         console.error('updateJoinLink failed:', error);
         return { error: 'Could not update the invite link. Please try again.' };
       }
-      // The link is changed either way: a failed audit write is reported
-      // (`audit_miss`), not as a failed change. The code itself stays out of
-      // the row: it is a credential.
-      await addClassroomAuditLog({
-        request,
-        classroomId: classroom.id,
-        userId,
-        role: membership!.role,
-        action: 'UPDATE',
-        resourceType: 'CLASSROOM_JOIN_LINK',
-        resourceId: classroom.id,
-        metadata: { tool: 'web:roster.join_link', enabled: joinLink.enabled, reset },
-      });
-      return { joinLink };
+      // Recorded only when the write changed something (the service read the
+      // stored state under the row's lock): saving the switch as it already
+      // was writes no row. A failed audit write is reported (`audit_miss`),
+      // not as a failed change. The code itself stays out of the row: it is
+      // a credential.
+      if (joinLink.changed) {
+        await addClassroomAuditLog({
+          request,
+          classroomId: classroom.id,
+          userId,
+          role: membership!.role,
+          action: 'UPDATE',
+          resourceType: 'CLASSROOM_JOIN_LINK',
+          resourceId: classroom.id,
+          metadata: { tool: 'web:roster.join_link', enabled: joinLink.enabled, reset },
+        });
+      }
+      return { joinLink: { enabled: joinLink.enabled, code: joinLink.code } };
     },
 
     async revokeInvite() {

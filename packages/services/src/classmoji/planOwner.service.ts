@@ -212,10 +212,18 @@ export const claimVacantPlanOwnership = async (
   return claimed;
 };
 
+/** `data.tool` of a plan-owner row whose caller named no surface. */
+export const PLAN_OWNER_TOOL = 'plan_owner.change';
+
 /**
  * Audit a plan-owner change as the owner who caused it. Without an actor (a
  * system path such as account deletion) it is logged to the server log only:
  * an audit row needs a classroom member to attribute it to.
+ *
+ * `tool`: the surface of the change that caused the hand-off (a staff
+ * removal's `web:staff.remove` or `staff_remove`, a status change's tool);
+ * `plan_owner.change` when the caller has none. The row carries the viewing
+ * admin, but neither `via` nor `client_id`, even for an MCP call.
  */
 export const auditPlanOwnerChange = async (
   change: PlanOwnerChange,
@@ -223,11 +231,13 @@ export const auditPlanOwnerChange = async (
     actorUserId,
     impersonatedBy,
     reason,
+    tool,
   }: {
     actorUserId?: string | null;
     /** The platform admin viewing as the actor ("View as"), for the audit row. */
     impersonatedBy?: string | null;
     reason: 'owner_left' | 'owner_accepted';
+    tool?: string | null;
   }
 ): Promise<void> => {
   if (!actorUserId) {
@@ -242,7 +252,7 @@ export const auditPlanOwnerChange = async (
     resource_id: change.classroomId,
     action: 'UPDATE',
     data: auditService.withImpersonator(
-      { tool: 'plan_owner.change', reason, from: change.from, to: change.to },
+      { tool: tool || PLAN_OWNER_TOOL, reason, from: change.from, to: change.to },
       impersonatedBy
     ),
   });

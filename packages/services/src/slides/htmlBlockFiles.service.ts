@@ -205,7 +205,7 @@ async function audit(
   target: DeckTarget,
   actorUserId: string,
   action: 'UPDATE' | 'DELETE',
-  data: Record<string, string>,
+  data: { tool: string } & Record<string, string>,
   impersonatedBy: string | null | undefined
 ): Promise<void> {
   // The commit already landed: a failed write is reported (`audit_miss`), not

@@ -62,6 +62,14 @@ const WRITES: Record<string, Entry> = {
     fn: 'gitRepoAssignment.setLateOverrideInClassroom',
     actor: 'serviceActor',
   },
+  // grades_released: assignment.recordGradesReleased writes its row for the
+  // actor from the tool's one write (the row the web's release writes); the
+  // other fields are the tool's row.
+  assignment_update: {
+    kind: 'both',
+    fn: 'assignment.recordGradesReleased',
+    actor: 'serviceActor',
+  },
   // quizGradeAdjust writes the QUIZ_ATTEMPT row inside its change, for the
   // actor the tool hands quizAttempt.adjust / revert.
   quiz_attempt_adjust: { kind: 'service', fn: 'quizAttempt.adjust', actor: 'own' },
@@ -183,9 +191,6 @@ const WRITES: Record<string, Entry> = {
   slide_delete: { kind: 'service', fn: 'slideService.deleteSlide', actor: 'serviceActor' },
   // ── the tool writes its own row ──
   assignment_create: TOOL,
-  // grades_released is one of its fields: still the tool's row (the web's
-  // release goes through assignment.setGradesReleased).
-  assignment_update: TOOL,
   assignment_delete: TOOL,
   calendar_event_create: TOOL,
   calendar_event_update: TOOL,

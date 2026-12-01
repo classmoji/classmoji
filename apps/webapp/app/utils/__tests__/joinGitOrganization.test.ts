@@ -57,6 +57,12 @@ const githubIdentity = {
   accounts: [{ provider_id: 'github', account_id: '42', username: 'ada', gitlab_instance_id: '' }],
 };
 
+const gitlabIdentity = {
+  accounts: [
+    { provider_id: 'gitlab', account_id: '43', username: 'ada-gl', gitlab_instance_id: '' },
+  ],
+};
+
 const classroom = (provider: 'GITHUB' | 'GITLAB') => ({
   id: 'class-x',
   slug: 'cs10',
@@ -160,6 +166,42 @@ describe('joinGitOrganization', () => {
 
     expect(result).toMatchObject({ ok: false, reason: 'failed' });
     expect(mocks.membershipUpdateById).not.toHaveBeenCalled();
+    // The team add went through on Github: that is recorded, with the
+    // activation not queued, and nothing of the error.
+    expect(mocks.addTeamMember).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    const row = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(row).toMatchObject({
+      user_id: 'user-a',
+      classroom_id: 'class-x',
+      resource_type: 'CLASSROOM_MEMBERSHIP',
+      resource_id: 'user-a',
+      action: 'UPDATE',
+    });
+    expect(row.data).toEqual({
+      tool: 'web:roster.join_link',
+      membership_id: 'mem-a',
+      outcome: 'added_to_team',
+      activation_queued: false,
+      provider: 'GITHUB',
+      organization: 'cs10-org',
+      login: 'ada',
+    });
+    expect(JSON.stringify(row)).not.toContain('trigger down');
+  });
+
+  it('a team add that Github refuses writes no row', async () => {
+    mocks.userFindUnique.mockResolvedValue(githubIdentity);
+    mocks.membershipState.mockResolvedValue('active');
+    mocks.addTeamMember.mockRejectedValue(Object.assign(new Error('Not Found'), { status: 404 }));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await run();
+
+    logged.mockRestore();
+    expect(result).toMatchObject({ ok: false, reason: 'failed' });
+    expect(mocks.taskTrigger).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -203,19 +245,54 @@ describe('joinGitOrganization', () => {
     expect(mocks.taskTrigger).not.toHaveBeenCalled();
   });
 
-  it('turns a Github error into a failure the student can read, and audits it', async () => {
+  it('turns a Github error into a failure the student can read, with no audit row', async () => {
     mocks.userFindUnique.mockResolvedValue(githubIdentity);
     mocks.membershipState.mockResolvedValue('none');
     mocks.inviteToOrganization.mockRejectedValue(
-      Object.assign(new Error('Forbidden'), { status: 403 })
+      Object.assign(new Error('Forbidden: secret detail from Github'), { status: 403 })
     );
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const result = await run();
 
     expect(result).toMatchObject({ ok: false, reason: 'failed' });
-    expect(mocks.auditCreate.mock.calls[0][0].data).toMatchObject({
-      outcome: 'failed',
-      status: 403,
+    // Nothing changed: logged, never recorded, and Github's text in no row.
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(logged).toHaveBeenCalledWith(
+      expect.stringMatching(/^Github invite failed/),
+      expect.objectContaining({ status: 403 })
+    );
+    logged.mockRestore();
+  });
+
+  it('a Gitlab activation that cannot be queued: the same answer, no audit row', async () => {
+    mocks.userFindUnique.mockResolvedValue(gitlabIdentity);
+    mocks.taskTrigger.mockRejectedValue(new Error('trigger down: internal detail'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await run('GITLAB');
+
+    expect(result).toEqual({
+      ok: false,
+      reason: 'failed',
+      message: 'Could not join the class right now. Try again in a minute.',
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
+  it('a join that went through still writes its row', async () => {
+    mocks.userFindUnique.mockResolvedValue(githubIdentity);
+    mocks.membershipState.mockResolvedValue('none');
+
+    const result = await run();
+
+    expect(result).toMatchObject({ ok: true, outcome: 'invited' });
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      action: 'UPDATE',
+      resource_type: 'CLASSROOM_MEMBERSHIP',
+      data: { tool: 'web:roster.join_link', outcome: 'invited' },
     });
   });
 });
