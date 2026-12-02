@@ -415,6 +415,15 @@ describe('updateInClassroom', () => {
     });
   });
 
+  it("binds the write to a role too when asked, so another role's row matches nothing", async () => {
+    await membershipService.updateInClassroom('m1', 'c1', { comment: 'x' }, { role: 'STUDENT' });
+
+    expect(updateManyMock).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'm1', classroom_id: 'c1', role: 'STUDENT' },
+      data: { comment: 'x' },
+    });
+  });
+
   it('reports false when no row matched, rather than throwing', async () => {
     // How a membership from another classroom is refused: the id is real, the
     // binding is not, so the update matches nothing.
