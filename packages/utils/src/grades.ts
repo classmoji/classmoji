@@ -364,7 +364,7 @@ export type GradeEstimate =
   | { kind: 'letter'; letter: string; count: number }
   | { kind: 'emoji'; emoji: string; count: number };
 
-/** A released final grade: the gradebook's Letter column for the student. */
+/** A released final grade: the gradebook's Override for the student, else its Letter. */
 export interface FinalGrade {
   kind: 'final';
   letter: string;
@@ -443,6 +443,26 @@ export const estimateStudentGrade = ({
   return { kind: 'emoji', emoji: gradeToEmoji(final, emojiMappings), count };
 };
 
+/**
+ * Whether `letter` may be stored as a student's letter override: it must be one
+ * of the classroom's own letter grades, exactly as written there. Every surface
+ * that sets an override (the gradebook, the student report, MCP
+ * `student_grade_update`) checks it, so a hand-made request cannot store a
+ * letter the scale does not have. Clearing (null) needs no check.
+ */
+export const isLetterOverrideAllowed = (
+  letter: string,
+  letterGradeMappings: readonly Pick<LetterGradeMappingEntry, 'letter_grade'>[]
+): boolean => letterGradeMappings.some(m => m.letter_grade === letter);
+
+/**
+ * Longest private staff note about a student (`ClassroomMembership.comment`)
+ * any surface stores: the gradebook, the student report and MCP
+ * `student_grade_update`. The column is unbounded text; this keeps a note to a
+ * few pages.
+ */
+export const STAFF_NOTE_MAX_CHARS = 10_000;
+
 export interface FinalStudentGradeInput {
   /** Every submission of the student's, released or not: all graded work counts. */
   submissions: readonly GitRepoAssignment[];
@@ -451,13 +471,14 @@ export interface FinalStudentGradeInput {
   emojiMappings: Record<string, number>;
   settings: OrganizationSettings;
   letterGradeMappings: readonly LetterGradeMappingEntry[];
-  /** The letter an instructor set on the student report; wins when set. */
+  /** The letter an instructor set (gradebook or student report); wins when set. */
   letterOverride?: string | null;
 }
 
 /**
- * A student's final grade, exactly as the gradebook's Letter column shows it
- * (`admin.$class.grades/GradesTable.tsx`): the letter override when set, else
+ * A student's final grade, as students are shown it once final grades are
+ * released (`admin.$class.grades/GradesTable.tsx`: its Override column when set,
+ * else its Letter column): the letter override when set, else
  * the letter for the final grade over ALL graded work (late penalty on, group
  * work included, quiz items), released or not. Null where the column shows
  * none: no override and no letter scale, or nothing graded.

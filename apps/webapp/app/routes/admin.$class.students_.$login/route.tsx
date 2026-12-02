@@ -12,7 +12,9 @@ import {
   calculateGrades,
   calculateLetterGrade,
   gradedItemValue,
+  isLetterOverrideAllowed,
   isReleased,
+  STAFF_NOTE_MAX_CHARS,
   quizAttemptGrade,
   quizItemEmoji,
   quizPercentageEmoji,
@@ -320,10 +322,29 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       metadata: { ...metadata, membership_id: enrollment.id },
     });
 
+  // Nobody sets their own letter or the note about themselves (someone who is
+  // both staff and a student here), as on the gradebook and the MCP.
+  const refuseOwnRow = async () => {
+    if (String(enrollment.user.id) !== String(userId)) return null;
+    await recordRefusal(
+      request,
+      { userId, classroom, role: membership?.role },
+      { tool: 'web:admin.students_.$login', reason: 'self' }
+    );
+    return { error: 'You cannot set your own letter or note.' };
+  };
+
   switch (body.intent) {
     case 'update-comment': {
+      const ownRow = await refuseOwnRow();
+      if (ownRow) return ownRow;
       // An empty comment clears the note, so the type is checked, not truthiness.
       if (typeof body.comment !== 'string') return { error: 'Invalid request.' };
+      if (body.comment.length > STAFF_NOTE_MAX_CHARS) {
+        return {
+          error: `A note can be at most ${STAFF_NOTE_MAX_CHARS.toLocaleString('en-US')} characters.`,
+        };
+      }
       const updated = await ClassmojiService.classroomMembership.updateInClassroom(
         enrollment.id,
         classroom.id,
@@ -335,11 +356,23 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       return { ok: true, intent: body.intent };
     }
     case 'update-letter-grade': {
+      const ownRow = await refuseOwnRow();
+      if (ownRow) return ownRow;
       const raw = body.letter_grade;
       if (raw !== null && raw !== undefined && typeof raw !== 'string') {
         return { error: 'Invalid request.' };
       }
       const letter = raw ? String(raw) : null;
+      // One of the classroom's own letters, as on the gradebook's Override column.
+      if (
+        letter &&
+        !isLetterOverrideAllowed(
+          letter,
+          await ClassmojiService.letterGradeMapping.findByClassroomId(classroom.id)
+        )
+      ) {
+        return { error: 'That letter is not on this classroom’s scale.' };
+      }
       const updated = await ClassmojiService.classroomMembership.updateInClassroom(
         enrollment.id,
         classroom.id,
@@ -1031,6 +1064,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             <Input.TextArea
               id="staff-note"
               rows={3}
+              maxLength={STAFF_NOTE_MAX_CHARS}
               value={note}
               onChange={e => setNote(e.target.value)}
               placeholder="Extensions agreed, conversations had, anything the next grader should know."

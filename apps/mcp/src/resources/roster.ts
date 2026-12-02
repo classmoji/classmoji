@@ -1,18 +1,22 @@
 /**
  * `roster` + `teams` — classmoji://{org}/{slug}/roster, …/teams.
  *
- * roster (TEACHING TEAM, with OWNER-only grade fields):
+ * roster (TEACHING TEAM, with OWNER-only contact fields and OWNER + TEACHER
+ * grade fields):
  *   The web's roster route (admin.$class.students) READS at the teaching-team
- *   tier and applies exactly this split in its loader: identity plus the
- *   grader/invite flags for the whole teaching team, with contact PII
- *   (`email`, `school_id`) and the membership grade fields
- *   (`letter_grade`, `comment`) added for an OWNER alone. Its MUTATIONS stay
- *   OWNER-only and carry their own gate.
+ *   tier: identity plus the grader/invite flags for the whole teaching team,
+ *   with contact PII (`email`, `school_id`) added for an OWNER alone. Its
+ *   MUTATIONS stay OWNER-only and carry their own gate.
  *
- *   The grade fields are NOT owner-only everywhere: the gradebook
- *   (admin.$class.grades, OWNER + TEACHER, also served at /teacher) exists to
- *   show them, which is why they travel with the membership there. They stay
- *   owner-only on the ROSTER, and this resource mirrors the roster.
+ *   The membership grade fields (`letter_grade`, the letter override, and
+ *   `comment`, the private staff note) go to an OWNER and a TEACHER, never an
+ *   ASSISTANT: the web shows them to exactly those two roles on the gradebook
+ *   (admin.$class.grades, its Override column and feedback modal) and on the
+ *   student report (admin.$class.students_.$login), both requireClassroomStaff
+ *   and served at /teacher too, and MCP student_grade_update writes them at
+ *   that tier. The MCP has no gradebook read, so this is where they are read.
+ *   The web roster page shows them to an OWNER only; it is a narrower screen
+ *   of the same data, not a stricter rule.
  *
  *   Identity alone was never the sensitive part: the web already exposes every
  *   student's identity to the whole teaching team through the grading routes
@@ -57,7 +61,7 @@ export const rosterResource: ResourceDefinition = {
   title: 'Student roster',
   description:
     'Students enrolled in the classroom (teaching team only). OWNER additionally sees contact ' +
-    'fields and per-student letter_grade/comment overrides.',
+    'fields; OWNER and TEACHER see each letter_grade override and private staff comment.',
   scope: 'read',
   roles: TEACHING_TEAM,
   auditRead: { resourceType: 'STUDENT_ROSTER' },
@@ -69,19 +73,23 @@ export const rosterResource: ResourceDefinition = {
     )) as RosterRow[];
 
     const isOwner = role === 'OWNER';
+    // The gradebook's tier (requireClassroomStaff): OWNER and TEACHER.
+    const seesGradeFields = role === 'OWNER' || role === 'TEACHER';
     return {
       count: students.length,
       students: students.map(s => ({
         ...publicUser(s),
         is_grader: s.is_grader,
         has_accepted_invite: s.has_accepted_invite,
-        // OWNER-only fields (mirrors the requireClassroomAdmin roster route).
-        ...(isOwner
+        // OWNER-only contact fields (mirrors the roster route's loader).
+        ...(isOwner ? { email: s.email ?? null, school_id: s.school_id ?? null } : {}),
+        // The letter override and the staff note (mirrors the gradebook),
+        // except the note about the caller themselves (staff who are also
+        // enrolled): a student never sees it.
+        ...(seesGradeFields
           ? {
-              email: s.email ?? null,
-              school_id: s.school_id ?? null,
               letter_grade: s.letter_grade ?? null,
-              comment: s.comment ?? null,
+              comment: s.id === ctx.viewer.userId ? null : (s.comment ?? null),
             }
           : {}),
       })),

@@ -503,7 +503,13 @@ type UpdatableField = (typeof UPDATABLE_FIELDS)[number];
 export const updateInClassroom = async (
   id: string,
   classroomId: string,
-  updates: Pick<Prisma.ClassroomMembershipUncheckedUpdateInput, UpdatableField>
+  updates: Pick<Prisma.ClassroomMembershipUncheckedUpdateInput, UpdatableField>,
+  /**
+   * Bind the write to a membership of this role too. The gradebook sends a
+   * membership id from the page and writes to STUDENT rows only, so another
+   * role's row of the same classroom answers like a missing one.
+   */
+  options: { role?: Role } = {}
 ) => {
   const data: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(updates)) {
@@ -514,7 +520,7 @@ export const updateInClassroom = async (
   }
 
   const { count } = await getPrisma().classroomMembership.updateMany({
-    where: { id, classroom_id: classroomId },
+    where: { id, classroom_id: classroomId, ...(options.role ? { role: options.role } : {}) },
     data,
   });
   return count === 1;
