@@ -1,5 +1,13 @@
 import { Popover } from 'antd';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, LabelList, ResponsiveContainer } from 'recharts';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  LabelList,
+  ResponsiveContainer,
+} from 'recharts';
 import { Emoji } from '~/components';
 
 export interface EmojiGradeCount {
@@ -25,9 +33,9 @@ function EmojiTick({
   payload?: { value: string };
 }) {
   return (
-    <foreignObject x={x - 14} y={y + 2} width={28} height={28}>
+    <foreignObject x={x - 11} y={y + 2} width={22} height={22}>
       <div className="flex justify-center">
-        <Emoji emoji={payload.value} fontSize={18} />
+        <Emoji emoji={payload.value} fontSize={14} />
       </div>
     </foreignObject>
   );
@@ -43,24 +51,30 @@ function DistributionChart({ emojiDistribution }: { emojiDistribution: EmojiGrad
   }
 
   const total = emojiDistribution.reduce((sum, r) => sum + r.count, 0);
-  const width = Math.max(150, emojiDistribution.length * 48);
+  const width = Math.max(130, emojiDistribution.length * 36);
 
   return (
     <div className="text-sm">
       <div className="mx-auto" style={{ width, height: 130 }}>
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={emojiDistribution} margin={{ top: 16, right: 8, bottom: 4, left: 8 }}>
+          <BarChart data={emojiDistribution} margin={{ top: 16, right: 4, bottom: 4, left: 4 }}>
             <CartesianGrid stroke="#e5e7eb" strokeDasharray="3 3" vertical={false} />
             <XAxis
               dataKey="emoji"
               tick={EmojiTick}
               axisLine={{ stroke: '#e5e7eb' }}
               tickLine={false}
-              height={30}
+              height={26}
               interval={0}
             />
             <YAxis hide allowDecimals={false} />
-            <Bar dataKey="count" fill={BAR_COLOR} radius={[2, 2, 0, 0]} maxBarSize={14} activeBar={false}>
+            <Bar
+              dataKey="count"
+              fill={BAR_COLOR}
+              radius={[2, 2, 0, 0]}
+              maxBarSize={10}
+              activeBar={false}
+            >
               <LabelList dataKey="count" position="top" style={{ fontSize: 11, fill: '#6b7280' }} />
             </Bar>
           </BarChart>

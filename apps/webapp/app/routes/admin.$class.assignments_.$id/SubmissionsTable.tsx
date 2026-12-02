@@ -1,4 +1,4 @@
-import { App, Alert, Button, Checkbox, Popover, Skeleton, Table, Tag, Tooltip } from 'antd';
+import { App, Alert, Button, Checkbox, Popover, Skeleton, Table, Tooltip } from 'antd';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { ColumnsType } from 'antd/es/table';
@@ -7,15 +7,12 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   IconAlertTriangle,
   IconBrandGithub,
-  IconCircleCheck,
+  IconCheck,
   IconLayoutKanban,
-  IconShieldFilled,
-  IconShieldPlus,
   IconTrash,
 } from '@tabler/icons-react';
 import { UserThumbnailView, TeamThumbnailView, EmojiGrader } from '~/components';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
-import Emoji from '~/components/ui/display/Emoji';
 import UserAvatar from '~/components/shared/UserAvatar';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher } from '~/hooks';
@@ -23,6 +20,8 @@ import useStore from '~/store';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import ImportedBadge from './ImportedBadge';
 import GradeBadges from '~/components/features/grading/GradeBadges';
+import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
+import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
 import {
   GitHubStatsPanel,
   hasAnomalies,
@@ -152,6 +151,22 @@ interface SubmissionsTableProps {
 const textActionClass =
   'text-sm font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
 
+const mainRowClass = 'flex items-center';
+const extraRowClass = 'mt-0.5';
+
+// Renders a column's optional second line twice — once for real, once as an
+// invisible mirror above the main entry — so the main entry stays centered
+// on the row's true height. Same helper as the Grading table's redesign.
+const Centered = ({ main, extra }: { main: ReactNode; extra?: ReactNode }) => (
+  <div>
+    <div aria-hidden="true" className={`invisible ${extraRowClass}`}>
+      {extra}
+    </div>
+    <div className={mainRowClass}>{main}</div>
+    <div className={extraRowClass}>{extra}</div>
+  </div>
+);
+
 /**
  * The roster for one assignment: every student (or team) repo once, with this
  * assignment's submission state, graders and grade.
@@ -204,8 +219,9 @@ const SubmissionsTable = ({
     (!isIndividual ? 280 : 0) + // Contributions
     (anyImported ? 140 : 0) +
     80 + // Issue
-    145 + // Submitted
-    135 + // Grade
+    90 + // Submitted
+    122 + // Late
+    150 + // Grade
     125 + // Grader
     (canDeleteSubmissions ? 66 : 0);
 
@@ -231,21 +247,6 @@ const SubmissionsTable = ({
     [fetcher, notify, classroom?.slug]
   );
 
-  const toggleLateOverride = (s: SubmissionRow, waived: boolean) => {
-    notify(
-      ActionTypes.UPDATE_LATE_OVERRIDE,
-      waived ? 'Restoring late penalty' : 'Waiving late penalty'
-    );
-    fetcher!.submit(
-      { git_repo_assignment_id: s.id, is_late_override: !waived },
-      {
-        method: 'post',
-        action: `/api/gitRepoAssignment/${classroom?.slug}?action=updateLateOverride`,
-        encType: 'application/json',
-      }
-    );
-  };
-
   const confirmDeleteSubmission = (repo: SubmissionsRepo, s: SubmissionRow) => {
     // Read straight off the box at confirm time: modal.confirm renders its
     // content once and does not re-render on state.
@@ -262,10 +263,11 @@ const SubmissionsTable = ({
               alsoRepo.current = e.target.checked;
             }}
           >
-            {web.isGitLab ? 'Also delete the Gitlab repository' : 'Also delete the Github repository'}
+            {web.isGitLab
+              ? 'Also delete the Gitlab repository'
+              : 'Also delete the Github repository'}
             <span className="block text-xs text-ink-3">
-              Permanent, and removes every other assignment&rsquo;s submission on this{' '}
-              {terms.repo}.
+              Permanent, and removes every other assignment&rsquo;s submission on this {terms.repo}.
             </span>
           </Checkbox>
         </div>
@@ -343,7 +345,10 @@ const SubmissionsTable = ({
       } catch (err) {
         setAnalyticsCache(prev => ({
           ...prev,
-          [cacheKey]: { status: 'error', message: err instanceof Error ? err.message : String(err) },
+          [cacheKey]: {
+            status: 'error',
+            message: err instanceof Error ? err.message : String(err),
+          },
         }));
       }
     },
@@ -437,59 +442,62 @@ const SubmissionsTable = ({
           cacheEntry?.status === 'ready' && cacheEntry.data.snapshot
             ? hasAnomalies(cacheEntry.data.snapshot, cacheEntry.data.deadline)
             : false;
+        const main = (
+          <div className="flex items-center gap-1 min-w-0">
+            <a
+              href={web.repo(repo.name)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 min-w-0 text-ink-1 hover:underline underline-offset-2"
+            >
+              {web.isGitLab ? (
+                <GitlabLogo size={14} />
+              ) : (
+                <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
+              )}
+              <span className="truncate">{repo.name}</span>
+            </a>
+            {projectUrl && (
+              <Tooltip title="Open Project">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<IconLayoutKanban size={16} className="text-gray-600 dark:text-gray-300" />}
+                  href={projectUrl}
+                  target="_blank"
+                />
+              </Tooltip>
+            )}
+          </div>
+        );
+        const extra = repo.submission && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-expanded={isAnalyticsOpen}
+              onClick={event => {
+                event.stopPropagation();
+                toggleAnalytics(repo);
+              }}
+              className={textActionClass}
+            >
+              {isAnalyticsOpen ? 'Hide analytics' : 'Show analytics'}
+            </button>
+            {flagged && (
+              <Tooltip
+                title={'This submission could use a closer look'}
+                styles={{ container: { maxWidth: 190 } }}
+              >
+                <span className="text-gray-400 dark:text-gray-500">
+                  <IconAlertTriangle size={18} />
+                </span>
+              </Tooltip>
+            )}
+          </div>
+        );
         return (
           <div className="min-w-0 overflow-hidden">
-            <div className="flex items-center gap-1 min-w-0">
-              <a
-                href={web.repo(repo.name)}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 min-w-0 text-ink-1 hover:underline underline-offset-2"
-              >
-                {web.isGitLab ? (
-                  <GitlabLogo size={14} />
-                ) : (
-                  <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
-                )}
-                <span className="truncate">{repo.name}</span>
-              </a>
-              {projectUrl && (
-                <Tooltip title="Open Project">
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<IconLayoutKanban size={16} className="text-gray-600 dark:text-gray-300" />}
-                    href={projectUrl}
-                    target="_blank"
-                  />
-                </Tooltip>
-              )}
-            </div>
-            {repo.submission && (
-              <div className="flex items-center gap-1.5 mt-1">
-                <button
-                  type="button"
-                  aria-expanded={isAnalyticsOpen}
-                  onClick={event => {
-                    event.stopPropagation();
-                    toggleAnalytics(repo);
-                  }}
-                  className={textActionClass}
-                >
-                  {isAnalyticsOpen ? 'Hide analytics' : 'Show analytics'}
-                </button>
-                {flagged && (
-                  <Tooltip
-                    title={'This submission could use a closer look'}
-                    styles={{ container: { maxWidth: 190 } }}
-                  >
-                    <span className="text-gray-400 dark:text-gray-500">
-                      <IconAlertTriangle size={18} />
-                    </span>
-                  </Tooltip>
-                )}
-              </div>
-            )}
+            <Centered main={main} extra={extra} />
           </div>
         );
       },
@@ -562,25 +570,23 @@ const SubmissionsTable = ({
     {
       title: 'Submitted',
       key: 'submission',
-      width: 145,
+      width: 90,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) {
           return (
-            <Tooltip
-              title={`Sync the ${terms.repo} from the ${terms.Repos} page to create this student's submission row`}
-            >
-              <span className="text-sm text-ink-3">Not released</span>
-            </Tooltip>
+            <Centered
+              main={
+                <Tooltip
+                  title={`Sync the ${terms.repo} from the ${terms.Repos} page to create this student's submission row`}
+                >
+                  <span className="text-ink-3">—</span>
+                </Tooltip>
+              }
+            />
           );
         }
         const isClosed = s.status === 'CLOSED';
-        const lateHours = s.num_late_hours ?? 0;
-        const extensionHours = s.extension_hours ?? 0;
-        const hasLateHours = lateHours > 0;
-        const isLateOverride = Boolean(s.is_late_override);
-        const isLate = hasLateHours && !isLateOverride;
-        const isExcused = hasLateHours && isLateOverride;
         const submittedAt = s.closed_at ? new Date(s.closed_at) : null;
         const tip = isPushMode
           ? isClosed
@@ -591,59 +597,73 @@ const SubmissionsTable = ({
           : isClosed
             ? 'Submitted'
             : undefined;
-        return (
-          <div className="flex flex-col items-start gap-1">
-            <div className="flex items-center gap-1.5">
-              <Tooltip title={tip}>
-                {isClosed ? (
-                  <IconCircleCheck size={18} className="text-ink-1" />
-                ) : (
-                  <span className="text-ink-3">—</span>
-                )}
-              </Tooltip>
-              {isLate && (
-                <Tag color="orange" variant="filled" className="m-0 text-xs leading-4">
-                  Late
-                </Tag>
-              )}
-              {isExcused && (
-                <Tag color="green" variant="filled" className="m-0 text-xs leading-4">
-                  Excused
-                </Tag>
-              )}
-              {(isLate || isExcused) && (
-                <Tooltip title={isExcused ? 'Restore late penalty' : 'Waive late penalty'}>
-                  <button
-                    type="button"
-                    aria-label={isExcused ? 'Restore late penalty' : 'Waive late penalty'}
-                    onClick={() => toggleLateOverride(s, isExcused)}
-                    className="-ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-gray-200"
-                  >
-                    {isExcused ? <IconShieldFilled size={16} /> : <IconShieldPlus size={16} />}
-                  </button>
-                </Tooltip>
-              )}
-            </div>
-            {isLate && (
-              <div className="flex flex-col gap-0.5">
-                {extensionHours > 0 && (
-                  <p className="text-xs italic text-blue-500">
-                    {extensionHours} extension hour{extensionHours !== 1 ? 's' : ''}
-                  </p>
-                )}
-                <p className="text-xs italic text-red-500">
-                  {lateHours} hour{lateHours !== 1 ? 's' : ''} late
-                </p>
-              </div>
+        const main = (
+          <Tooltip title={tip}>
+            {isClosed ? (
+              <IconCheck size={18} className="text-ink-1" />
+            ) : (
+              <span className="text-ink-3">—</span>
             )}
+          </Tooltip>
+        );
+        return <Centered main={main} />;
+      },
+    },
+    {
+      title: 'Late',
+      key: 'late',
+      width: 122,
+      render: (_: unknown, repo) => {
+        const s = repo.submission;
+        if (!s) return <Centered main={<span className="text-ink-3">—</span>} />;
+        const isClosed = s.status === 'CLOSED';
+        const lateHours = s.num_late_hours ?? 0;
+        const extensionHours = s.extension_hours ?? 0;
+        const hasLateHours = lateHours > 0;
+        const isLateOverride = Boolean(s.is_late_override);
+        const isLate = hasLateHours && !isLateOverride;
+        const isExcused = hasLateHours && isLateOverride;
+        // Unsubmitted is its own dash, not "Xh late", same as the Grading table.
+        const badge = !isClosed ? (
+          <span className="text-ink-3">—</span>
+        ) : isExcused ? (
+          <LateWaivedChip />
+        ) : isLate ? (
+          <LateChip hours={lateHours} />
+        ) : (
+          <span className="text-xs text-gray-500 dark:text-gray-400">On time</span>
+        );
+        const main = (
+          <div className="inline-flex items-center gap-2 whitespace-nowrap">
+            {badge}
+            <LateShieldButton
+              overridden={isExcused}
+              visible={isClosed && isLate}
+              action={`/api/gitRepoAssignment/${classroom?.slug}?action=updateLateOverride`}
+              body={value => ({ git_repo_assignment_id: s.id, is_late_override: value })}
+              actionType={ActionTypes.UPDATE_LATE_OVERRIDE}
+              labels={{
+                add: 'Waive late penalty',
+                remove: 'Restore late penalty',
+                adding: 'Waiving late penalty',
+                removing: 'Restoring late penalty',
+              }}
+              tooltip
+            />
           </div>
         );
+        const extra = isClosed && isLate && extensionHours > 0 && (
+          <p className="text-xs italic text-blue-500">
+            {extensionHours} extension hour{extensionHours !== 1 ? 's' : ''}
+          </p>
+        );
+        return <Centered main={main} extra={extra} />;
       },
     },
     {
       title: 'Grade',
       key: 'grade',
-      width: 135,
+      width: 150,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) return null;
@@ -651,27 +671,13 @@ const SubmissionsTable = ({
         s.studentId = repo.student_id;
         s.teamId = repo.team_id;
         const grades = s.grades ?? [];
+        const isGraded = grades.length > 0;
         const hasLateHours = (s.num_late_hours ?? 0) > 0;
         const isExcused = Boolean(s.is_late_override);
-        const content =
-          grades.length === 0 ? (
-            <div className="flex flex-col items-start gap-1">
-              {grader(s)}
-              <div className="text-xs text-ink-3">No grades yet</div>
-            </div>
-          ) : (
-            <GradeBadges
-              grades={grades}
-              emojiMappings={emojiMappings}
-              showGraderTooltip={false}
-              repositoryAssignment={s as Parameters<typeof GradeBadges>[0]['repositoryAssignment']}
-            />
-          );
-        if (!hasLateHours) return content;
         // The penalty only actually counts against the grade while it isn't
-        // waived — same condition the Submitted column's shield button reads.
+        // waived — same condition the Late column's shield button reads.
         const finalGrade =
-          !isExcused && grades.length > 0
+          hasLateHours && !isExcused && isGraded
             ? applyLatePenalty(
                 calculateNumericGrade(
                   grades.map(g => g.emoji),
@@ -686,19 +692,29 @@ const SubmissionsTable = ({
                 { late_penalty_points_per_hour: latePenaltyPointsPerHour }
               )
             : null;
-        if (finalGrade === null) return content;
-        return (
-          <div className="flex flex-col gap-0.5">
-            {content}
-            <span className="flex items-center gap-1 text-xs text-ink-3 whitespace-nowrap">
-              <Emoji
-                emoji={gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)}
-                fontSize={14}
+        const countedEmoji =
+          finalGrade !== null
+            ? gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)
+            : null;
+        // Graded: the badges themselves are the re-grade trigger.
+        const main = (
+          <div className="flex items-center gap-1.5">
+            {!isGraded ? (
+              grader(s)
+            ) : (
+              <GradeBadges
+                grades={grades}
+                emojiMappings={emojiMappings}
+                showGraderTooltip={false}
+                repositoryAssignment={
+                  s as Parameters<typeof GradeBadges>[0]['repositoryAssignment']
+                }
               />
-              with late penalty
-            </span>
+            )}
+            {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
           </div>
         );
+        return <Centered main={main} />;
       },
     },
     {
@@ -745,12 +761,7 @@ const SubmissionsTable = ({
           );
 
         if (!canManageGraders) {
-          return (
-            <div className="flex flex-col items-start gap-0.5">
-              {names}
-              {overdueNotice}
-            </div>
-          );
+          return <Centered main={names} extra={overdueNotice} />;
         }
 
         // Who is on this row stays listed and checked even once they have
@@ -803,22 +814,20 @@ const SubmissionsTable = ({
           </div>
         );
 
-        return (
-          <div className="flex flex-col items-start gap-0.5">
-            <Popover trigger="click" placement="bottomLeft" content={picker}>
-              {assigned.length === 0 ? (
-                <button type="button" className={textActionClass}>
-                  Assign
-                </button>
-              ) : (
-                <button type="button" className="cursor-pointer text-left">
-                  {names}
-                </button>
-              )}
-            </Popover>
-            {overdueNotice}
-          </div>
+        const main = (
+          <Popover trigger="click" placement="bottomLeft" content={picker}>
+            {assigned.length === 0 ? (
+              <button type="button" className={textActionClass}>
+                Assign
+              </button>
+            ) : (
+              <button type="button" className="cursor-pointer text-left">
+                {names}
+              </button>
+            )}
+          </Popover>
         );
+        return <Centered main={main} extra={overdueNotice} />;
       },
     },
     ...(canDeleteSubmissions
@@ -901,35 +910,39 @@ const SubmissionsTable = ({
   };
 
   return (
-    <Table<SubmissionsRepo>
-      dataSource={repos}
-      rowKey="id"
-      columns={columns}
-      rowHoverable={false}
-      size="middle"
-      scroll={{ x: scrollX }}
-      pagination={{ pageSize: 100, hideOnSinglePage: true }}
-      expandable={expandableConfig}
-      footer={() => (
-        <span className="text-xs text-ink-3">
-          Showing {repos.length} of {total} {isIndividual ? 'students' : 'teams'}
-        </span>
-      )}
-      locale={{
-        emptyText: (
-          <div className="text-center py-12 text-gray-500">
-            <div className="font-medium">
-              {total === 0 ? `No student ${terms.repos} yet` : 'Nothing matches this filter'}
+    // align-middle centers Centered's mirror trick; the measure-row rule
+    // keeps antd's hidden sizing row at zero height, same as the Grading table.
+    <div className="[&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-1.5 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0">
+      <Table<SubmissionsRepo>
+        dataSource={repos}
+        rowKey="id"
+        columns={columns}
+        rowHoverable={false}
+        size="middle"
+        scroll={{ x: scrollX }}
+        pagination={{ pageSize: 100, hideOnSinglePage: true }}
+        expandable={expandableConfig}
+        footer={() => (
+          <span className="text-xs text-ink-3">
+            Showing {repos.length} of {total} {isIndividual ? 'students' : 'teams'}
+          </span>
+        )}
+        locale={{
+          emptyText: (
+            <div className="text-center py-12 text-gray-500">
+              <div className="font-medium">
+                {total === 0 ? `No student ${terms.repos} yet` : 'Nothing matches this filter'}
+              </div>
+              <div className="text-sm">
+                {total === 0
+                  ? `Publish the ${terms.repo} to create one per student.`
+                  : 'Pick another filter or clear the search.'}
+              </div>
             </div>
-            <div className="text-sm">
-              {total === 0
-                ? `Publish the ${terms.repo} to create one per student.`
-                : 'Pick another filter or clear the search.'}
-            </div>
-          </div>
-        ),
-      }}
-    />
+          ),
+        }}
+      />
+    </div>
   );
 };
 
