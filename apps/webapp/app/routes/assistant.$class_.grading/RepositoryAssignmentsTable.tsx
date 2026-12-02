@@ -895,7 +895,7 @@ const RepositoryAssignmentsTable = ({
         const isOverdue = Boolean(deadline) && dayjs().isAfter(dayjs(deadline));
         const isGraded = (record.grades?.length ?? 0) > 0;
         const overdueNotice = isOverdue && !isGraded && (
-          <p className="flex items-center gap-1 text-xs font-semibold text-red-600">
+          <p className="flex items-center gap-1 text-xs font-semibold text-red-600 whitespace-nowrap">
             <IconAlertTriangle size={13} className="shrink-0" />
             Grading overdue
           </p>
