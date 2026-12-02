@@ -66,7 +66,7 @@ const FinalGradesControl = ({
               description={
                 shownReleased
                   ? 'Students stop seeing a final grade.'
-                  : 'Every student sees their letter from the Letter column as their final grade.'
+                  : 'Every student sees their Override, or else their Letter, as their final grade.'
               }
               onConfirm={() => submit(!shownReleased)}
               okText={shownReleased ? 'Hide' : 'Release'}

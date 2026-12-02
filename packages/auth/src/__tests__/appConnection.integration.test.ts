@@ -361,6 +361,62 @@ describe('connecting an app with an ordinary session', () => {
     expect(mocks.state.verifications).toHaveLength(1);
   });
 
+  it('an approval writes one oauth.consent.grant row, after the consent is stored', async () => {
+    const cookie = await signIn('owner-1');
+    const oauthQuery = signedQueryOf(await authorize({}, cookie)).toString();
+
+    const res = await post('/oauth2/consent', cookie, { accept: true, oauth_query: oauthQuery });
+
+    expect(res.status).toBe(200);
+    const rows = mocks.client.platformAuditLog.create.mock.calls.map(([args]: any[]) => args.data);
+    expect(rows).toEqual([
+      expect.objectContaining({
+        actor_id: 'owner-1',
+        action: 'oauth.consent.grant',
+        target_type: 'user',
+        target_id: 'owner-1',
+        classroom_id: null,
+        data: expect.objectContaining({
+          tool: 'auth:oauth.consent.grant',
+          clientId: CLIENT_ID,
+          consentId: 'consent-0',
+          viewingAs: false,
+        }),
+      }),
+    ]);
+    expect(mocks.client.platformAuditLog.create.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.client.oauthConsent.create.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('an approval whose row cannot be written still answers with the code: tried twice, one audit_miss line', async () => {
+    const cookie = await signIn('owner-1');
+    const oauthQuery = signedQueryOf(await authorize({}, cookie)).toString();
+    mocks.client.platformAuditLog.create.mockRejectedValue(new Error('audit write refused'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const res = await post('/oauth2/consent', cookie, { accept: true, oauth_query: oauthQuery });
+
+      expect(res.status).toBe(200);
+      const { url } = (await res.json()) as { url: string };
+      expect(new URL(url).searchParams.get('code')).toBeTruthy();
+      expect(mocks.state.consents).toHaveLength(1);
+      expect(mocks.client.platformAuditLog.create).toHaveBeenCalledTimes(2);
+      const misses = logged.mock.calls.filter(call => call[0] === 'audit_miss');
+      expect(misses).toHaveLength(1);
+      expect(JSON.parse(String(misses[0]![1]))).toMatchObject({
+        reason: 'platform audit write failed: audit write refused',
+        row: { action: 'oauth.consent.grant', target_id: 'owner-1' },
+      });
+    } finally {
+      mocks.client.platformAuditLog.create.mockImplementation(({ data }: any) =>
+        Promise.resolve(data)
+      );
+      logged.mockRestore();
+    }
+  });
+
   it('resumes an authorization started while signed out, at the consent page', async () => {
     const signedOut = await authorize();
     expect(new URL(signedOut.headers.get('location')!, 'http://x').pathname).toBe('/');

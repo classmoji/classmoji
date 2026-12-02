@@ -316,6 +316,7 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
   // The classroom teams are made before the background work is handed off.
   const { successMessage, importJobId, importWarnings, unreachableSourceOrg } =
     await runClassroomImport({
+      request,
       state: prepared.state,
       classroom,
       gitOrgLogin: gitOrg.login,

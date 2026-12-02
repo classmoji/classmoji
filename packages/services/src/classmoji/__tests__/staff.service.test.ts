@@ -555,6 +555,24 @@ describe('staff.removeStaff', () => {
     expect(triggerTask).not.toHaveBeenCalled();
   });
 
+  it("hands the run the owner's actor, so the run records the completed removal", async () => {
+    userFindFirst.mockResolvedValue({ id: 'u-1', login: 'ada' });
+    findByClassroomAndUser.mockResolvedValue({ id: 'm-1', has_accepted_invite: true });
+    const actor = {
+      userId: 'owner-1',
+      role: 'OWNER' as const,
+      tool: 'web:staff.remove',
+      impersonatedBy: 'admin-1',
+    };
+
+    await staff.removeStaff({ actor, classroomId: 'class-1', login: 'ada', role: 'ASSISTANT' });
+
+    const { payload } = triggerTask.mock.calls[0][1] as { payload: Record<string, unknown> };
+    expect(payload.auditActor).toEqual(actor);
+    expect(payload.actorUserId).toBe('owner-1');
+    expect(payload.impersonatedBy).toBe('admin-1');
+  });
+
   it('sends the task only the fields it reads', async () => {
     // classroom.findById returns the classroom WITH its settings row and its
     // git organization. The task reads the classroom id/slug and the git-org

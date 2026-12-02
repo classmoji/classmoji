@@ -351,6 +351,32 @@ describe('remove_user_from_organization — the removal row', () => {
     }
   });
 
+  it('a staff removal hands the delete its actor the same way (the STAFF completion row)', async () => {
+    const webOwner = {
+      userId: 'owner-9',
+      role: 'OWNER',
+      tool: 'web:staff.remove',
+      impersonatedBy: 'admin-1',
+    };
+    await run({ role: 'ASSISTANT', auditActor: webOwner });
+
+    expect(mocks.removeMembership).toHaveBeenCalledWith('class-1', 'user-1', 'ASSISTANT', {
+      actorUserId: undefined,
+      audit: webOwner,
+      hadAcceptedInvite: true,
+    });
+  });
+
+  it('a staff removal queued by an older caller, with no actor, records nothing and removes the same', async () => {
+    await run({ role: 'TEACHER' });
+
+    expect(mocks.removeMembership).toHaveBeenCalledWith('class-1', 'user-1', 'TEACHER', {
+      actorUserId: undefined,
+      audit: null,
+      hadAcceptedInvite: true,
+    });
+  });
+
   it('a failed run never reaches the delete, so nothing is recorded', async () => {
     mocks.removeFromOrganization.mockRejectedValue(
       Object.assign(new Error('Server Error'), { status: 500 })

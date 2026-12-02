@@ -35,9 +35,10 @@ import {
   withImpersonator,
   type AuditActor,
   type AuditResourceType,
+  type AuditRowData,
   type ServiceAudit,
 } from '@classmoji/services/audit';
-import type { AuditLogAction, Prisma, Role } from '@classmoji/database/client';
+import type { AuditLogAction, Role } from '@classmoji/database/client';
 import type { ClassroomContext } from '../authz/classroomContext.ts';
 import { ToolError } from './errors.ts';
 import { jsonText } from './jsonText.ts';
@@ -72,11 +73,11 @@ export interface AuditEntry {
 export function rowData(
   viewer: Pick<ToolContext['viewer'], 'clientId' | 'impersonatedBy'>,
   data: AuditData
-): Prisma.InputJsonValue {
+): AuditRowData {
   return withImpersonator(
     { via: 'mcp', ...data, client_id: viewer.clientId },
     viewer.impersonatedBy
-  ) as Prisma.InputJsonValue;
+  ) as AuditRowData;
 }
 
 /**

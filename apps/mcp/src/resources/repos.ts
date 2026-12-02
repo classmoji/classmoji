@@ -47,8 +47,8 @@
  *   (`helper.gradeSummaryForStudent` over the submissions read above, which
  *   go through the same `findForUser` include as the dashboard's
  *   `findAllAssignmentsForStudent`). Where the owner released final grades
- *   and the student has one: `final_grade: {letter}` (the gradebook's Letter
- *   column, override included) and no estimated_grade. Otherwise, where the
+ *   and the student has one: `final_grade: {letter}` (the gradebook's Override
+ *   where set, else its Letter) and no estimated_grade. Otherwise, where the
  *   owner turned on `show_grades_to_students`: `estimated_grade`, over
  *   released grades only and never the override; null when there is nothing
  *   to estimate or the read failed (logged), as on the dashboard. Both keys

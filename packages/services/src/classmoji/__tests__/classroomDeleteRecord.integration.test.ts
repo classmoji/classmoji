@@ -2,8 +2,12 @@
  * A classroom deletion against a REAL Postgres: the classroom's audit rows go
  * with it (the foreign key cascades), and one `platform_audit_logs` row
  * records the deletion — the owner's delete (`classroom.deleteById`) and the
- * daily sandbox sweep (`deleteAbandonedExampleClassrooms`). A failure writing
- * that row never fails the delete; it logs `audit_miss`.
+ * daily sandbox sweep (`deleteAbandonedExampleClassrooms`, one row per chunk).
+ * The delete and its row are one transaction: a row that cannot be written
+ * leaves the classroom (or that chunk's sandboxes) in place, with its audit
+ * rows; the sweep then retries that chunk's sandboxes one by one, each with
+ * its own row. The delete is not held to Prisma's 5 s default transaction
+ * limit.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * (deleting the git organization cascades its classrooms; platform rows have
@@ -181,34 +185,55 @@ describe.skipIf(!RUN)('classroom deletion record (integration)', () => {
       });
     });
 
-    it('still deletes, and logs audit_miss, when the record cannot be written', async () => {
+    it('deletes nothing when the record cannot be written: the classroom and its rows stay', async () => {
       const w = await makeClassroom('miss');
       await auditRows(w.id, 1, owner.id);
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await prisma.classroomMembership.create({
+        data: { classroom_id: w.id, user_id: owner.id, role: 'OWNER', has_accepted_invite: true },
+      });
       // No such user: the actor's foreign key refuses the platform row.
       const ghost = randomUUID();
 
-      try {
-        await expect(classroomService.deleteById(w.id, { actorId: ghost })).resolves.toMatchObject({
-          id: w.id,
-        });
+      await expect(classroomService.deleteById(w.id, { actorId: ghost })).rejects.toThrow();
 
-        expect(await prisma.classroom.findUnique({ where: { id: w.id } })).toBeNull();
-        expect(await prisma.auditLog.count({ where: { classroom_id: w.id } })).toBe(0);
-        expect(await platformRowsFor({ target_id: w.id })).toEqual([]);
-        const misses = logged.mock.calls.filter(call => call[0] === 'audit_miss');
-        expect(misses).toHaveLength(1);
-        const line = JSON.parse(String(misses[0][1]));
-        expect(line.reason).toMatch(/^platform audit write failed/);
-        expect(line.row).toMatchObject({
-          actor_id: ghost,
-          action: 'classroom.delete',
-          target_id: w.id,
-          data: { slug: w.slug, counts: { audit_rows: 1, members: 0, assignments: 0 } },
-        });
-      } finally {
-        logged.mockRestore();
-      }
+      expect(await prisma.classroom.findUnique({ where: { id: w.id } })).not.toBeNull();
+      expect(await prisma.auditLog.count({ where: { classroom_id: w.id } })).toBe(1);
+      expect(await prisma.classroomMembership.count({ where: { classroom_id: w.id } })).toBe(1);
+      expect(await platformRowsFor({ target_id: w.id })).toEqual([]);
+
+      // Retried with a real actor, it goes, with its one row.
+      await classroomService.deleteById(w.id, { actorId: owner.id });
+      expect(await prisma.classroom.findUnique({ where: { id: w.id } })).toBeNull();
+      expect(await platformRowsFor({ target_id: w.id })).toHaveLength(1);
+    });
+
+    it('is not held to the 5 s default: a delete that waits 6 s on a lock still saves', async () => {
+      const slow = await makeClassroom('slow');
+      // Another session holds a lock the delete needs (a key-share lock, as an
+      // insert of a row referencing the classroom takes) for 6 s.
+      const holder = prisma.$transaction(
+        async tx => {
+          await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${slow.id} FOR KEY SHARE`;
+          await tx.$queryRaw`SELECT pg_sleep(6)::text AS slept`;
+        },
+        { maxWait: 10_000, timeout: 20_000 }
+      );
+      // Let the holder take its lock first.
+      await new Promise(resolve => setTimeout(resolve, 500));
+      const started = Date.now();
+
+      await classroomService.deleteById(slow.id, { actorId: owner.id });
+      await holder;
+
+      expect(Date.now() - started).toBeGreaterThan(5_000);
+      expect(await prisma.classroom.findUnique({ where: { id: slow.id } })).toBeNull();
+      expect(await platformRowsFor({ target_id: slow.id })).toHaveLength(1);
+    }, 30_000);
+
+    it('an unknown classroom throws as before and records nothing', async () => {
+      const unknown = randomUUID();
+      await expect(classroomService.deleteById(unknown, { actorId: owner.id })).rejects.toThrow();
+      expect(await platformRowsFor({ target_id: unknown })).toEqual([]);
     });
   });
 
@@ -243,6 +268,120 @@ describe.skipIf(!RUN)('classroom deletion record (integration)', () => {
         classroom_id: null,
       });
       expect(rows[0].data).toEqual({ classrooms: 2, audit_rows: 5 });
+    });
+
+    it('a chunk whose row cannot be written keeps its sandboxes; the other chunks go', async () => {
+      // Created oldest first, so with chunks of one they are swept d, then e.
+      const d = await makeClassroom('sandbox-d', {
+        is_example: true,
+        created_at: new Date('2000-01-01T00:00:00Z'),
+      });
+      const e = await makeClassroom('sandbox-e', {
+        is_example: true,
+        created_at: new Date('2000-01-02T00:00:00Z'),
+      });
+      await auditRows(d.id, 2, owner.id);
+      const since = new Date();
+      // Refuse only d's chunk row (the one counting its 2 audit rows).
+      await prisma.$executeRawUnsafe(`
+        CREATE OR REPLACE FUNCTION it_refuse_sweep_row_${suite}() RETURNS trigger AS $$
+        BEGIN RAISE EXCEPTION 'audit write refused'; END $$ LANGUAGE plpgsql`);
+      await prisma.$executeRawUnsafe(`
+        CREATE TRIGGER it_refuse_sweep_row_${suite} BEFORE INSERT ON platform_audit_logs
+        FOR EACH ROW WHEN (NEW.action = 'classroom.delete_sandboxes'
+          AND NEW.data->>'audit_rows' = '2')
+        EXECUTE FUNCTION it_refuse_sweep_row_${suite}()`);
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        expect(await deleteAbandonedExampleClassrooms({ now: SWEEP_AT, chunkSize: 1 })).toEqual({
+          candidates: 2,
+          deleted: 1,
+          kept: 1,
+        });
+      } finally {
+        consoleError.mockRestore();
+        await prisma.$executeRawUnsafe(
+          `DROP TRIGGER IF EXISTS it_refuse_sweep_row_${suite} ON platform_audit_logs`
+        );
+        await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS it_refuse_sweep_row_${suite}()`);
+      }
+
+      // d's chunk failed: d and its audit rows stay, with no row for it.
+      expect(await prisma.classroom.findUnique({ where: { id: d.id } })).not.toBeNull();
+      expect(await prisma.auditLog.count({ where: { classroom_id: d.id } })).toBe(2);
+      // e's chunk went, with its own row.
+      expect(await prisma.classroom.findUnique({ where: { id: e.id } })).toBeNull();
+      let rows = await sweepRowsSince(since);
+      expect(rows.map(r => r.data)).toEqual([{ classrooms: 1, audit_rows: 0 }]);
+
+      // The next run deletes d, with its row.
+      expect(await deleteAbandonedExampleClassrooms({ now: SWEEP_AT, chunkSize: 1 })).toEqual({
+        candidates: 1,
+        deleted: 1,
+        kept: 0,
+      });
+      rows = await sweepRowsSince(since);
+      expect(rows.map(r => r.data)).toEqual([
+        { classrooms: 1, audit_rows: 0 },
+        { classrooms: 1, audit_rows: 2 },
+      ]);
+    });
+
+    it('a chunk with one failing sandbox: the other four go, each with its row; it stays', async () => {
+      // One chunk of five, oldest first: bad is the second.
+      const made: Awaited<ReturnType<typeof makeClassroom>>[] = [];
+      for (const [day, label] of ['f1', 'bad', 'f3', 'f4', 'f5'].entries()) {
+        made.push(
+          await makeClassroom(`sandbox-${label}`, {
+            is_example: true,
+            created_at: new Date(Date.UTC(2000, 0, 1 + day)),
+          })
+        );
+      }
+      const bad = made[1];
+      const others = made.filter(c => c.id !== bad.id);
+      await auditRows(bad.id, 2, owner.id);
+      const since = new Date();
+      // Refuse any sweep row counting bad's 2 audit rows: the chunk's, and bad's alone.
+      const name = `it_refuse_bad_${suite}`;
+      await prisma.$executeRawUnsafe(`
+        CREATE OR REPLACE FUNCTION ${name}() RETURNS trigger AS $$
+        BEGIN RAISE EXCEPTION 'audit write refused'; END $$ LANGUAGE plpgsql`);
+      await prisma.$executeRawUnsafe(`
+        CREATE TRIGGER ${name} BEFORE INSERT ON platform_audit_logs
+        FOR EACH ROW WHEN (NEW.action = 'classroom.delete_sandboxes'
+          AND NEW.data->>'audit_rows' = '2')
+        EXECUTE FUNCTION ${name}()`);
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        expect(await deleteAbandonedExampleClassrooms({ now: SWEEP_AT })).toEqual({
+          candidates: 5,
+          deleted: 4,
+          kept: 1,
+        });
+      } finally {
+        consoleError.mockRestore();
+        await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON platform_audit_logs`);
+        await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`);
+      }
+
+      // The four went, one row each; bad and its audit rows stay, with no row.
+      expect(await prisma.classroom.count({ where: { id: { in: others.map(c => c.id) } } })).toBe(
+        0
+      );
+      expect(await prisma.classroom.findUnique({ where: { id: bad.id } })).not.toBeNull();
+      expect(await prisma.auditLog.count({ where: { classroom_id: bad.id } })).toBe(2);
+      let rows = await sweepRowsSince(since);
+      expect(rows.map(r => r.data)).toEqual(others.map(() => ({ classrooms: 1, audit_rows: 0 })));
+
+      // The next run deletes it, in a chunk of its own, with its row.
+      expect(await deleteAbandonedExampleClassrooms({ now: SWEEP_AT })).toEqual({
+        candidates: 1,
+        deleted: 1,
+        kept: 0,
+      });
+      rows = await sweepRowsSince(since);
+      expect(rows.slice(4).map(r => r.data)).toEqual([{ classrooms: 1, audit_rows: 2 }]);
     });
 
     it('writes no row when nothing is old enough to delete', async () => {

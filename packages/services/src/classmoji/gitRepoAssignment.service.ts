@@ -49,6 +49,22 @@ const SUBMISSION_WEBHOOK_TX = {
 };
 
 /**
+ * Options for a person's delete of submissions with their snapshot
+ * (`deleteWithSnapshot`, `gitRepo.deleteInClassroomWithSnapshot`): read
+ * committed, as above, and up to 5 minutes for the transaction. The delete
+ * cascades through each submission's rows, and each deleted submission scans
+ * the grades that reference it, so a repository with many submissions in a
+ * large database takes far longer than 15 s. Before these deletes read their
+ * snapshot in a transaction, they were plain statements with no limit; a
+ * short one would make such a delete fail on every retry.
+ */
+export const SUBMISSION_DELETE_TX = {
+  isolationLevel: 'ReadCommitted' as Prisma.TransactionIsolationLevel,
+  maxWait: 5_000,
+  timeout: 5 * 60_000,
+};
+
+/**
  * The system source of a submission change no person in Classmoji made (a
  * webhook's task or a scheduled poll): the task id, and the Github login of
  * the webhook's sender when there is one.
@@ -1135,15 +1151,68 @@ export const DELETED_GRADES_MAX = 20;
 /** The longest grade code a row records (an emoji shortcode or `score-N`). */
 const GRADE_CODE_MAX = 40;
 
+/**
+ * What a submission's delete takes with it, as the delete reads it under the
+ * row lock: its grades (the oldest `DELETED_GRADES_MAX`, code and grader id)
+ * and how many of each row the schema deletes with it (onDelete: Cascade).
+ * Bounded: the grades are read with `take`, everything else is a count.
+ */
+export const DELETED_SUBMISSION_SELECT = {
+  grades: {
+    select: { emoji: true, grader_id: true },
+    orderBy: { created_at: 'asc' },
+    take: DELETED_GRADES_MAX,
+  },
+  _count: {
+    select: { grades: true, graders: true, regrade_requests: true, token_transactions: true },
+  },
+  analytics_snapshot: { select: { id: true } },
+} satisfies Prisma.GitRepoAssignmentSelect;
+
+/** One submission's part of a delete's snapshot (`DELETED_SUBMISSION_SELECT`). */
+export interface DeletedSubmissionRows {
+  grades: Array<{ emoji: string; grader_id: string | null }>;
+  /** `grades` is the count of all of them; absent, the list is all of them. */
+  _count: {
+    grades?: number;
+    graders: number;
+    regrade_requests: number;
+    token_transactions: number;
+  };
+  analytics_snapshot: { id: string } | null;
+}
+
+/**
+ * The grades and other rows a delete removed with one or more submissions, as
+ * its audit row records them: at most `DELETED_GRADES_MAX` grades (each its
+ * code and grader id), and totals. Never a name, a comment, an amount or
+ * anything else from those rows.
+ */
+export function deletedSubmissionRowsAuditData(rows: readonly DeletedSubmissionRows[]) {
+  const sum = (pick: (row: DeletedSubmissionRows) => number) =>
+    rows.reduce((total, row) => total + pick(row), 0);
+  return {
+    grades: rows
+      .flatMap(row => row.grades)
+      .slice(0, DELETED_GRADES_MAX)
+      .map(grade => ({
+        emoji: auditLabel(grade.emoji, GRADE_CODE_MAX),
+        grader_id: grade.grader_id,
+      })),
+    grades_count: sum(row => row._count.grades ?? row.grades.length),
+    graders_count: sum(row => row._count.graders),
+    regrade_requests_count: sum(row => row._count.regrade_requests),
+    token_transactions_count: sum(row => row._count.token_transactions),
+    analytics_snapshot_count: sum(row => (row.analytics_snapshot ? 1 : 0)),
+  };
+}
+
 /** A submission as `deleteForDeletedIssue` reads it under the lock. */
-interface DeletedSubmissionSnapshot {
+interface DeletedSubmissionSnapshot extends DeletedSubmissionRows {
   git_repo_id: string;
   assignment_id: string;
   status: string;
   closed_at: Date | null;
-  grades: Array<{ emoji: string; grader_id: string | null }>;
-  _count: { graders: number; regrade_requests: number; token_transactions: number };
-  analytics_snapshot: { id: string } | null;
 }
 
 /**
@@ -1162,18 +1231,30 @@ export function submissionDeletedAuditData(row: DeletedSubmissionSnapshot, sende
     assignment_id: row.assignment_id,
     status: row.status,
     closed_at: row.closed_at ? row.closed_at.toISOString() : null,
-    grades: row.grades.slice(0, DELETED_GRADES_MAX).map(grade => ({
-      emoji: auditLabel(grade.emoji, GRADE_CODE_MAX),
-      grader_id: grade.grader_id,
-    })),
-    grades_count: row.grades.length,
-    graders_count: row._count.graders,
-    regrade_requests_count: row._count.regrade_requests,
-    token_transactions_count: row._count.token_transactions,
-    analytics_snapshot_count: row.analytics_snapshot ? 1 : 0,
+    ...deletedSubmissionRowsAuditData([row]),
     ...(login ? { sender: login } : {}),
   };
 }
+
+/**
+ * Delete one submission (a person's delete: `HelperService.deleteSubmission`)
+ * and answer what it took with it (`deletedSubmissionRowsAuditData`), read
+ * under the row's lock in the delete's own transaction, as
+ * `deleteForDeletedIssue` reads it. Fails as `deleteById` does (a submission
+ * already gone throws).
+ */
+export const deleteWithSnapshot = async (id: string) => {
+  const { deleted, snapshot } = await getPrisma().$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ${id} FOR UPDATE`;
+    const snapshot = await tx.gitRepoAssignment.findUnique({
+      where: { id },
+      select: DELETED_SUBMISSION_SELECT,
+    });
+    const deleted = await deleteById(id, tx);
+    return { deleted, snapshot };
+  }, SUBMISSION_DELETE_TX);
+  return { deleted, removed: deletedSubmissionRowsAuditData(snapshot ? [snapshot] : []) };
+};
 
 /**
  * Delete the submission of an issue that was deleted on the provider (the
@@ -1197,10 +1278,8 @@ export const deleteForDeletedIssue = async (id: string, system: SubmissionSystem
         status: true,
         closed_at: true,
         git_repo: { select: { classroom_id: true } },
-        grades: { select: { emoji: true, grader_id: true }, orderBy: { created_at: 'asc' } },
         // Every row the schema deletes with the submission (onDelete: Cascade).
-        _count: { select: { graders: true, regrade_requests: true, token_transactions: true } },
-        analytics_snapshot: { select: { id: true } },
+        ...DELETED_SUBMISSION_SELECT,
       },
     });
     const deleted = await deleteById(id, tx);

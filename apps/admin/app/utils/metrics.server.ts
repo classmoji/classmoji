@@ -15,6 +15,7 @@
  * - Periods are calendar days / Monday weeks in REPORTING_TZ (see time.ts).
  */
 import { prisma } from '~/utils/db.server';
+import { LIST_VIEW_ACTIONS } from '~/utils/audit.server';
 import { median } from '~/utils/dashboard';
 import {
   GROWTH_RANGES,
@@ -302,6 +303,9 @@ export async function loadLatestActivity(limit = 10): Promise<ActivityEntry[]> {
       },
     }),
     prisma.platformAuditLog.findMany({
+      // List and search reads are one per page load: left out, or Home would
+      // list its own loads.
+      where: { action: { notIn: [...LIST_VIEW_ACTIONS] } },
       orderBy: { created_at: 'desc' },
       take: limit,
       select: {
@@ -367,6 +371,10 @@ export async function loadLatestActivity(limit = 10): Promise<ActivityEntry[]> {
   return entries.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
 }
 
+/** ` (page 3)` past the first page of a list view, else nothing. */
+const listPage = (d: Record<string, unknown>) =>
+  typeof d.page === 'number' && d.page > 1 ? ` (page ${d.page})` : '';
+
 /** One line for a platform audit row, used by the feed and the activity log. */
 export const describeAdminAction = (action: string, data: unknown): string => {
   const d = (data ?? {}) as Record<string, unknown>;
@@ -400,6 +408,14 @@ export const describeAdminAction = (action: string, data: unknown): string => {
       return `exported ${d.rows ?? 0} ${d.list ?? 'rows'} as CSV`;
     case 'classroom.view':
       return `opened ${d.classroomName ?? 'a classroom'}`;
+    case 'people.list.view':
+      return `opened the people list${listPage(d)}`;
+    case 'classrooms.list.view':
+      return `opened the classrooms list${listPage(d)}`;
+    case 'home.view':
+      return 'opened Home';
+    case 'search.view':
+      return 'searched people and classrooms';
     // Written by the classroom service when a classroom is deleted.
     case 'classroom.delete': {
       const named = d.slug ?? d.name;

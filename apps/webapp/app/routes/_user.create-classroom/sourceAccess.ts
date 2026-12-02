@@ -18,9 +18,14 @@
 export const SOURCE_ROLES = ['OWNER', 'TEACHER'] as const;
 export type SourceRole = (typeof SOURCE_ROLES)[number];
 
-/** Shown to the user when their key selection was dropped. */
-export const API_KEYS_STRIPPED_WARNING =
-  'AI API keys were not copied — only an owner of the source classroom can copy its keys.';
+import { API_KEYS_STRIPPED_NOTE } from '@classmoji/services/import-progress';
+
+/**
+ * Shown to the user when their key selection was dropped. A note, not an item
+ * that failed or was skipped: the job's finished row tells them apart by this
+ * one text (`isImportNote`), so it is defined beside that rule.
+ */
+export const API_KEYS_STRIPPED_WARNING = API_KEYS_STRIPPED_NOTE;
 
 export type SourceAccess =
   | { allowed: false }

@@ -12,6 +12,10 @@ import SubmissionsTable, { type SubmissionsRepo } from './SubmissionsTable';
 import AssignmentsCard from './AssignmentsCard';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
+import {
+  pendingGradeRelease,
+  type GradeReleaseChange,
+} from '~/components/features/grading/GradesReleasedControl';
 import LinkedPages from './LinkedPages';
 import type { Route } from './+types/route';
 
@@ -73,9 +77,12 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
     );
   };
 
-  const handleGradeRelease = (assignmentId: string, gradesReleased: boolean) => {
+  const handleGradeRelease = (
+    assignmentId: string,
+    { released, emailStudents }: GradeReleaseChange
+  ) => {
     fetcher!.submit(
-      { assignment_id: assignmentId, grades_released: gradesReleased },
+      { assignment_id: assignmentId, grades_released: released, email_students: emailStudents },
       {
         action: `/api/gitRepoAssignment/${classSlug}?/updateGradeRelease`,
         method: 'post',
@@ -177,6 +184,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
           totalRepos={rows.length}
           onEdit={setEditing}
           onToggleGradesReleased={handleGradeRelease}
+          pendingRelease={pendingGradeRelease(fetcher)}
           canEdit={canEdit}
         />
 
