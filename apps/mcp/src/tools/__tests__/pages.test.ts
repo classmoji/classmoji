@@ -16,6 +16,8 @@ import type { ToolContext } from '../../mcp/registry.ts';
 const mocks = vi.hoisted(() => ({
   createPage: vi.fn(),
   preflightCreatePage: vi.fn(),
+  findById: vi.fn(),
+  quickUpdateRecorded: vi.fn(),
   auditCreate: vi.fn(),
   trigger: vi.fn(),
   cancel: vi.fn(),
@@ -44,6 +46,8 @@ vi.mock('@classmoji/services', async () => {
       page: {
         createPage: (...a: unknown[]) => mocks.createPage(...a),
         preflightCreatePage: (...a: unknown[]) => mocks.preflightCreatePage(...a),
+        findById: (...a: unknown[]) => mocks.findById(...a),
+        quickUpdateRecorded: (...a: unknown[]) => mocks.quickUpdateRecorded(...a),
       },
       pageImport,
       audit: {
@@ -57,7 +61,7 @@ vi.mock('@classmoji/services', async () => {
   };
 });
 
-const { pageCreateTool } = await import('../pages.ts');
+const { pageCreateTool, pageUpdateTool } = await import('../pages.ts');
 const { PAGE_IMPORT_MESSAGES } =
   await import('../../../../../packages/services/src/classmoji/pageImport.contract.ts');
 
@@ -298,5 +302,72 @@ describe('page_create', () => {
   it('keeps its annotations and a description under 1,500 bytes', () => {
     expect(pageCreateTool.annotations).toEqual({ destructive: false, openWorld: true });
     expect(new TextEncoder().encode(pageCreateTool.description).length).toBeLessThan(1500);
+  });
+});
+
+describe('page_update: a row only for a stored value it changed', () => {
+  const STORED = {
+    ...PAGE,
+    classroom_id: 'class-1',
+    width: 2,
+    show_in_student_menu: false,
+    menu_order: null,
+  };
+  const ARGS = { classroom: 'org/cs1', page_id: 'page-1', is_draft: false, width: 2 };
+  const answer = (result: unknown) =>
+    JSON.parse((result as { content: Array<{ text: string }> }).content[0].text);
+
+  beforeEach(() => {
+    mocks.findById.mockResolvedValue(STORED);
+  });
+
+  it('records only the fields the write changed, in the authorized classroom', async () => {
+    mocks.quickUpdateRecorded.mockResolvedValue({
+      page: { ...STORED, is_draft: false },
+      changedFields: ['is_draft'],
+    });
+
+    await pageUpdateTool.handler(ARGS as never, CTX);
+
+    expect(mocks.quickUpdateRecorded).toHaveBeenCalledExactlyOnceWith('page-1', {
+      is_draft: false,
+      width: 2,
+    });
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      classroom_id: 'class-1',
+      resource_type: 'PAGES',
+      resource_id: 'page-1',
+      action: 'UPDATE',
+      data: { tool: 'page_update', fields: ['is_draft'] },
+    });
+  });
+
+  it('a write that changed nothing: the same answer, no row', async () => {
+    mocks.quickUpdateRecorded.mockResolvedValue({
+      page: { ...STORED, is_draft: false },
+      changedFields: ['is_draft'],
+    });
+    const first = answer(await pageUpdateTool.handler(ARGS as never, CTX));
+    mocks.auditCreate.mockClear();
+
+    mocks.quickUpdateRecorded.mockResolvedValue({
+      page: { ...STORED, is_draft: false },
+      changedFields: [],
+    });
+    const repeat = answer(await pageUpdateTool.handler(ARGS as never, CTX));
+
+    expect(repeat).toEqual(first);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("refuses another classroom's page before any write", async () => {
+    mocks.findById.mockResolvedValue({ ...STORED, classroom_id: 'class-other' });
+
+    await expect(pageUpdateTool.handler(ARGS as never, CTX)).rejects.toMatchObject({
+      kind: 'not_found',
+    });
+    expect(mocks.quickUpdateRecorded).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 });

@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   assignmentCreate: vi.fn(),
   assignmentDeleteById: vi.fn(),
   assignmentUpdate: vi.fn(),
+  assignmentPrevious: vi.fn(),
+  updateOptions: vi.fn(),
+  recordGradesReleased: vi.fn(),
   assignmentMoveToModuleEnd: vi.fn(),
   quizzesVisible: vi.fn(),
   membershipFindByClassroomAndUser: vi.fn(),
@@ -38,6 +41,20 @@ vi.mock('@classmoji/services', () => ({
       create: (...a: unknown[]) => mocks.assignmentCreate(...a),
       deleteById: (...a: unknown[]) => mocks.assignmentDeleteById(...a),
       update: (...a: unknown[]) => mocks.assignmentUpdate(...a),
+      // `previous`: the values the write replaced (assignmentPrevious; by
+      // default the row as BEFORE below), `updated`: assignmentUpdate's echo.
+      updateWithPrevious: async (
+        id: string,
+        data: Record<string, unknown>,
+        options?: Record<string, unknown>
+      ) => {
+        mocks.updateOptions(options);
+        return {
+          previous: await mocks.assignmentPrevious(id, data),
+          updated: await mocks.assignmentUpdate(id, data),
+        };
+      },
+      recordGradesReleased: (...a: unknown[]) => mocks.recordGradesReleased(...a),
       moveToModuleEnd: (...a: unknown[]) => mocks.assignmentMoveToModuleEnd(...a),
     },
     entitlement: { quizzesVisible: (...a: unknown[]) => mocks.quizzesVisible(...a) },
@@ -90,8 +107,23 @@ function parse(result: { content: Array<{ text: string }> }) {
   return JSON.parse(result.content[0].text);
 }
 
+/** The stored values an update replaces, unless a case says otherwise. */
+const BEFORE = {
+  title: 'Lab 3',
+  is_published: false,
+  student_deadline: new Date('2026-07-20T23:59:00-04:00'),
+  weight: 50,
+  grades_released: false,
+  grader_deadline: null,
+  release_at: null,
+  closes_at: null,
+  tokens_per_hour: null,
+};
+
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
+  mocks.assignmentPrevious.mockResolvedValue(BEFORE);
+  mocks.recordGradesReleased.mockResolvedValue({ changed: true, audit: { written: 1, missed: 0 } });
   mocks.auditCreate.mockResolvedValue(undefined);
   mocks.openInRepos.mockResolvedValue({ queued: 0, sessionId: 's-1', reason: 'none_missing' });
   mocks.moduleFindById.mockResolvedValue({ id: 'mod-1', classroom_id: 'class-1' });
@@ -338,6 +370,8 @@ describe('assignment_update: grader_deadline and release_at', () => {
         release_at: new Date(RELEASE).toISOString(),
       },
       value: expect.any(String),
+      // The values the write replaced.
+      previous: { grader_deadline: null, release_at: null },
       opened_in_repos: 0,
     });
     // `value`: a digest of what was written.
@@ -346,6 +380,11 @@ describe('assignment_update: grader_deadline and release_at', () => {
   });
 
   it('clears both dates with null, as the web edit form does', async () => {
+    mocks.assignmentPrevious.mockResolvedValue({
+      ...BEFORE,
+      grader_deadline: new Date(GRADER),
+      release_at: new Date(RELEASE),
+    });
     const payload = parse(
       await assignmentUpdateTool.handler({ ...ARGS, grader_deadline: null, release_at: null }, CTX)
     );
@@ -364,8 +403,44 @@ describe('assignment_update: grader_deadline and release_at', () => {
       fields: ['grader_deadline', 'release_at'],
       values: { grader_deadline: null, release_at: null },
       value: expect.any(String),
+      previous: {
+        grader_deadline: new Date(GRADER).toISOString(),
+        release_at: new Date(RELEASE).toISOString(),
+      },
       opened_in_repos: 0,
     });
+  });
+
+  it('records only the fields whose stored value changed, and no row when none did', async () => {
+    // The deadline is the one already stored; the weight is new.
+    await assignmentUpdateTool.handler(
+      { ...ARGS, student_deadline: '2026-07-20T23:59:00-04:00', weight: 40 },
+      CTX
+    );
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0].data).toMatchObject({
+      fields: ['weight'],
+      values: { weight: 40 },
+      previous: { weight: 50 },
+    });
+
+    mocks.auditCreate.mockClear();
+    // Every value the same as stored: the write runs, the answer is the same,
+    // no row.
+    const payload = parse(
+      await assignmentUpdateTool.handler(
+        { ...ARGS, student_deadline: '2026-07-20T23:59:00-04:00', weight: 50, title: 'Lab 3' },
+        CTX
+      )
+    );
+    expect(mocks.assignmentUpdate).toHaveBeenLastCalledWith('asg-1', {
+      title: 'Lab 3',
+      student_deadline: new Date('2026-07-20T23:59:00-04:00'),
+      weight: 50,
+    });
+    expect(payload.success).toBe(true);
+    expect(payload.assignment).toMatchObject({ title: 'Lab 3', weight: 50 });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('records the new value of every changed field, not only the dates', async () => {
@@ -384,16 +459,67 @@ describe('assignment_update: grader_deadline and release_at', () => {
       tool: 'assignment_update',
       via: 'mcp',
       client_id: 'c',
-      fields: ['student_deadline', 'weight', 'grades_released', 'release_at'],
+      fields: ['student_deadline', 'weight', 'release_at'],
       values: {
         student_deadline: new Date('2026-07-21T23:59:00-04:00').toISOString(),
         weight: 40,
-        grades_released: true,
         release_at: new Date(RELEASE).toISOString(),
       },
       value: expect.any(String),
+      previous: {
+        student_deadline: new Date('2026-07-20T23:59:00-04:00').toISOString(),
+        weight: 50,
+        release_at: null,
+      },
       opened_in_repos: 0,
     });
+    // One write for every field, grades_released included: never half applied.
+    expect(mocks.assignmentUpdate).toHaveBeenCalledExactlyOnceWith('asg-1', {
+      student_deadline: new Date('2026-07-21T23:59:00-04:00'),
+      weight: 40,
+      grades_released: true,
+      release_at: new Date(RELEASE),
+    });
+    // grades_released's row: the release service's builder, from that write's
+    // previous and updated values (the web's row), after the write.
+    expect(mocks.recordGradesReleased).toHaveBeenCalledExactlyOnceWith({
+      assignmentId: 'asg-1',
+      classroomId: 'class-1',
+      previous: BEFORE,
+      updated: expect.objectContaining({ id: 'asg-1', grades_released: true }),
+      emailStudents: true,
+      actor: {
+        userId: 'owner-1',
+        role: 'OWNER',
+        tool: 'assignment_update',
+        impersonatedBy: null,
+        clientId: 'c',
+        via: 'mcp',
+      },
+    });
+    expect(mocks.recordGradesReleased.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.assignmentUpdate.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('grades_released alone: one write, the release row only, no tool row; its miss is audit_incomplete', async () => {
+    mocks.recordGradesReleased.mockResolvedValue({
+      changed: true,
+      audit: { written: 0, missed: 1 },
+    });
+    const ctx = { ...CTX } as ToolContext;
+
+    const payload = parse(
+      await assignmentUpdateTool.handler({ ...ARGS, grades_released: true }, ctx)
+    );
+
+    expect(mocks.assignmentUpdate).toHaveBeenCalledExactlyOnceWith('asg-1', {
+      grades_released: true,
+    });
+    expect(mocks.recordGradesReleased).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(payload.assignment.grades_released).toBe(true);
+    expect(ctx.auditIncomplete).toBe(true);
   });
 
   it.each([
@@ -571,6 +697,7 @@ describe('assignment_update: module_id (moving an assignment to another module)'
       fields: ['weight'],
       values: { weight: 40 },
       value: JSON.stringify({ weight: 40 }),
+      previous: { weight: 50 },
     });
   });
 
@@ -823,6 +950,119 @@ describe('assignment_update: module_id (moving an assignment to another module)'
   });
 });
 
+describe('assignment_update: email_students (a release without the email)', () => {
+  const ARGS = { classroom: 'org/winter-2025', assignment_id: 'asg-1' };
+
+  beforeEach(() => {
+    mocks.assignmentFindById.mockResolvedValue({
+      id: 'asg-1',
+      title: 'Lab 3',
+      type: 'REPO',
+      module_id: 'mod-1',
+      module: { id: 'mod-1', title: 'Week 1', classroom_id: 'class-1' },
+      repository: { classroom_id: 'class-1' },
+    });
+    mocks.assignmentUpdate.mockImplementation(
+      async (id: string, data: Record<string, unknown>) => ({
+        id,
+        ...BEFORE,
+        ...data,
+      })
+    );
+    mocks.membershipFindByClassroomAndUser.mockResolvedValue(null);
+  });
+
+  it('without it, a release emails as before', async () => {
+    await assignmentUpdateTool.handler({ ...ARGS, grades_released: true }, CTX);
+
+    expect(mocks.updateOptions).toHaveBeenCalledWith({ emailGradedStudents: true });
+    expect(mocks.recordGradesReleased).toHaveBeenCalledWith(
+      expect.objectContaining({ emailStudents: true })
+    );
+  });
+
+  it.each([
+    ['OWNER', CTX],
+    ['TEACHER', TEACHER_CTX],
+  ] as const)('%s releases without the email: the same one write, the row says so', async (_r, ctx) => {
+    const payload = parse(
+      await assignmentUpdateTool.handler(
+        { ...ARGS, grades_released: true, email_students: false },
+        ctx
+      )
+    );
+
+    expect(payload.assignment.grades_released).toBe(true);
+    // Not a column: the write is grades_released alone.
+    expect(mocks.assignmentUpdate).toHaveBeenCalledExactlyOnceWith('asg-1', {
+      grades_released: true,
+    });
+    expect(mocks.updateOptions).toHaveBeenCalledWith({ emailGradedStudents: false });
+    expect(mocks.recordGradesReleased).toHaveBeenCalledWith(
+      expect.objectContaining({ emailStudents: false })
+    );
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['alone', { email_students: false }],
+    ['with grades_released false', { grades_released: false, email_students: false }],
+    ['true with a deadline only', { student_deadline: '2026-07-21T23:59:00-04:00', email_students: true }],
+  ])('refuses email_students %s, before reading or writing anything', async (_case, args) => {
+    await expect(assignmentUpdateTool.handler({ ...ARGS, ...args }, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message: 'email_students applies to a grades release: pass it with grades_released true',
+    });
+    expect(mocks.assignmentFindById).not.toHaveBeenCalled();
+    expect(mocks.assignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('a TEACHER on a form assignment is refused as grades_released is', async () => {
+    mocks.assignmentFindById.mockResolvedValue({
+      id: 'asg-1',
+      title: 'Survey',
+      type: 'FORM',
+      form_id: 'f-1',
+      module_id: 'mod-1',
+      module: { id: 'mod-1', title: 'Week 1', classroom_id: 'class-1' },
+      repository: null,
+    });
+
+    await expect(
+      assignmentUpdateTool.handler(
+        { ...ARGS, grades_released: true, email_students: false },
+        TEACHER_CTX
+      )
+    ).rejects.toMatchObject({ kind: 'forbidden' });
+    expect(mocks.assignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('is refused on a quiz as grades_released is', async () => {
+    mocks.assignmentFindById.mockResolvedValue({
+      id: 'asg-1',
+      title: 'Quiz 1',
+      type: 'QUIZ',
+      quiz_id: 'q-1',
+      module_id: 'mod-1',
+      module: { id: 'mod-1', title: 'Week 1', classroom_id: 'class-1' },
+      repository: null,
+    });
+    mocks.quizzesVisible.mockResolvedValue(true);
+
+    await expect(
+      assignmentUpdateTool.handler({ ...ARGS, grades_released: true, email_students: false }, CTX)
+    ).rejects.toMatchObject({ kind: 'invalid_params' });
+    expect(mocks.assignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('the schema takes it as a boolean only', () => {
+    const schema = z.object(assignmentUpdateTool.inputSchema);
+    expect(
+      schema.safeParse({ ...ARGS, grades_released: true, email_students: 'no' }).success
+    ).toBe(false);
+  });
+});
+
 describe('assignment_update: grades_released on a quiz or form assignment', () => {
   const ARGS = { classroom: 'org/winter-2025', assignment_id: 'asg-q', grades_released: true };
   const QUIZ_ASSIGNMENT = {
@@ -883,7 +1123,16 @@ describe('assignment_update: grades_released on a quiz or form assignment', () =
     mocks.assignmentFindById.mockResolvedValue({ ...QUIZ_ASSIGNMENT, type: 'FORM' });
     const payload = parse(await assignmentUpdateTool.handler(ARGS, CTX));
     expect(payload.assignment.grades_released).toBe(true);
-    expect(mocks.assignmentUpdate).toHaveBeenCalledWith('asg-q', { grades_released: true });
+    expect(mocks.assignmentUpdate).toHaveBeenCalledExactlyOnceWith('asg-q', {
+      grades_released: true,
+    });
+    expect(mocks.recordGradesReleased).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assignmentId: 'asg-q',
+        classroomId: 'class-1',
+        updated: expect.objectContaining({ grades_released: true }),
+      })
+    );
   });
 
   it('lets a TEACHER move a quiz assignment’s deadline, as the web calendar does', async () => {
@@ -946,6 +1195,12 @@ describe('assignment_update: the teacher tier depends on the assignment type', (
     ['tokens_per_hour', 3, 3],
   ] as const)('lets a TEACHER set %s (%s) on a QUIZ assignment', async (field, value, written) => {
     mocks.assignmentFindById.mockResolvedValue(QUIZ_ROW);
+    // Dates stored, so clearing one is a change.
+    mocks.assignmentPrevious.mockResolvedValue({
+      ...BEFORE,
+      release_at: new Date('2026-07-01T09:00:00-04:00'),
+      closes_at: new Date('2026-07-30T23:59:00-04:00'),
+    });
 
     const payload = parse(
       await assignmentUpdateTool.handler({ ...ARGS, [field]: value }, TEACHER_CTX)
@@ -1543,7 +1798,9 @@ describe('publishing puts a repo assignment into the existing student repos (#38
 
     expect(mocks.openInRepos).not.toHaveBeenCalled();
     expect(payload).not.toHaveProperty('opened_in_repos');
-    expect(auditData()).not.toHaveProperty('opened_in_repos');
+    for (const [row] of mocks.auditCreate.mock.calls) {
+      expect((row as { data: object }).data).not.toHaveProperty('opened_in_repos');
+    }
   });
 
   it('assignment_update unpublishing never runs it, even with a past release_at', async () => {

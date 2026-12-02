@@ -36,12 +36,33 @@ const withNotes = <T extends object>(
   return info ? { ...result, info } : result;
 };
 
+/**
+ * What a repository publish did besides its answer: `changed` is set when one
+ * of its writes changed a stored value (the repository's published flag, or
+ * a self-formed repository's released assignments). The action records a
+ * publish only when it changed something or queued provisioning.
+ */
+export interface PublishOutcome {
+  changed: boolean;
+}
+
 export const publishAssignment = async (
   classroomSlug: string,
   classroomId: string,
   repositoryId: string,
-  _userId: string | null = null
+  _userId: string | null = null,
+  outcome: PublishOutcome = { changed: false }
 ) => {
+  // Every publish of the flag goes through here, so `outcome` says whether
+  // this call flipped it (read under the row's lock by the service).
+  const publish = async () => {
+    const { changed } = await ClassmojiService.repository.setPublished(
+      repositoryId,
+      true,
+      classroomId
+    );
+    if (changed) outcome.changed = true;
+  };
   try {
     const sessionId = nanoid();
     const classroom = await ClassmojiService.classroom.findById(classroomId);
@@ -58,7 +79,7 @@ export const publishAssignment = async (
       repositoryId
     );
     if (existingRepos.length > 0) {
-      await ClassmojiService.repository.setPublished(repositoryId, true, classroomId);
+      await publish();
       return withNotes(
         { success: `${terms.Repo} re-published. Use Sync to update ${terms.repos}.` },
         unassigned
@@ -84,7 +105,7 @@ export const publishAssignment = async (
     const courseTimeZone = settings?.timezone || null;
     const publishedAheadOfRelease = async () => {
       if (studentReposDue(repository.assignments, new Date())) return null;
-      await ClassmojiService.repository.setPublished(repositoryId, true, classroomId);
+      await publish();
       const nextRelease = repository.assignments
         .map(assignment => assignment.release_at)
         .filter((date): date is Date => date != null && date.getTime() > Date.now())
@@ -142,7 +163,7 @@ export const publishAssignment = async (
       // backfills anyone the join path missed. Returning early also avoids
       // handing the UI a progress session with nothing to report.
       if (studentList.length === 0) {
-        await ClassmojiService.repository.setPublished(repositoryId, true, classroomId);
+        await publish();
 
         return withNotes(
           {
@@ -178,15 +199,16 @@ export const publishAssignment = async (
       // that job is slow or partially fails, the repository is still visible
       // (instructors can re-run Sync to fill in missing repos). Mirrors the
       // SELF_FORMED branch below, which already publishes up front.
-      await ClassmojiService.repository.setPublished(repositoryId, true, classroomId);
+      await publish();
     } else if (repository.team_formation_mode === 'SELF_FORMED') {
       // For self-formed teams, just mark repository as published
       // Teams and repos will be created when students form their teams
-      await ClassmojiService.repository.setPublished(repositoryId, true, classroomId);
+      await publish();
       // Nothing provisions per-team repos until a team forms, so the
       // assignments whose release date has passed would otherwise stay
       // drafts. Publish them now; each team's rows are created as it forms.
-      await ClassmojiService.assignment.publishReleased(repositoryId);
+      const released = await ClassmojiService.assignment.publishReleased(repositoryId);
+      if ((released?.count ?? 0) > 0) outcome.changed = true;
 
       return withNotes(
         { success: `${terms.Repo} published! Students can now form teams.` },
@@ -200,7 +222,7 @@ export const publishAssignment = async (
       // branch above. Publish the container; team repos are created by Sync once
       // the teams exist.
       if (teams.length === 0) {
-        await ClassmojiService.repository.setPublished(repositoryId, true, classroomId);
+        await publish();
 
         return withNotes(
           { success: `${terms.Repo} published! Team ${terms.repos} are created once teams exist.` },
@@ -230,7 +252,7 @@ export const publishAssignment = async (
       // Publish = "make available to students" — flip visibility immediately
       // (see the INDIVIDUAL branch above). Team repos provision in the
       // background; the repository stays visible regardless.
-      await ClassmojiService.repository.setPublished(repositoryId, true, classroomId);
+      await publish();
     }
 
     const accessToken = await auth.createPublicToken({

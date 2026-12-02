@@ -11,6 +11,7 @@ import {
   gradedItemValue,
   estimateStudentGrade,
   finalStudentGrade,
+  isLetterOverrideAllowed,
   type GradedItem,
   type ReleasableGitRepoAssignment,
   type GitRepoAssignment,
@@ -882,5 +883,24 @@ describe('finalStudentGrade', () => {
         letterGradeMappings: [...LETTER_GRADES].reverse(),
       })
     ).toEqual({ kind: 'final', letter: 'B' });
+  });
+});
+
+describe('isLetterOverrideAllowed', () => {
+  const scale = [
+    { letter_grade: 'A', min_grade: 93 },
+    { letter_grade: 'B+', min_grade: 87 },
+  ];
+  it("accepts one of the classroom's letters, exactly as written", () => {
+    expect(isLetterOverrideAllowed('A', scale)).toBe(true);
+    expect(isLetterOverrideAllowed('B+', scale)).toBe(true);
+  });
+  it('refuses any other letter, a different case, or padding', () => {
+    expect(isLetterOverrideAllowed('Z', scale)).toBe(false);
+    expect(isLetterOverrideAllowed('a', scale)).toBe(false);
+    expect(isLetterOverrideAllowed(' A', scale)).toBe(false);
+  });
+  it('refuses everything without a scale', () => {
+    expect(isLetterOverrideAllowed('A', [])).toBe(false);
   });
 });

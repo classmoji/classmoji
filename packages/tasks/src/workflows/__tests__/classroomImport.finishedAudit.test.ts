@@ -1,0 +1,263 @@
+/**
+ * The orchestrator's one audit row per attempt: when the job reaches a final
+ * state (COMPLETED, COMPLETED with item warnings, FAILED in a phase, FAILED
+ * before any phase), `classroom-import` writes IMPORT_JOB / UPDATE on the job,
+ * `event: 'import_finished'`, in the classroom imported INTO, for the
+ * payload's actor, or as the system when the payload names no one. Counts
+ * and codes only: no warning or error text. Never in the source classroom.
+ *
+ * The job row is a small in-memory store (reads answer its current state,
+ * updates merge into it); the child phases are stubbed with `triggerAndWait`.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@trigger.dev/sdk', () => ({
+  task: (config: unknown) => config,
+  logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
+}));
+
+type Row = Record<string, unknown>;
+let jobRow: Row | null = null;
+let failUpdates = false;
+const db = {
+  importJob: {
+    findUnique: vi.fn(async () => (jobRow ? { ...jobRow } : null)),
+    update: vi.fn(async ({ data }: { data: Row }) => {
+      if (failUpdates) throw new Error('database away');
+      jobRow = { ...(jobRow ?? {}), ...data };
+      return { ...jobRow };
+    }),
+  },
+  classroomMembership: { findFirst: vi.fn() },
+};
+vi.mock('@classmoji/database', () => ({ default: () => db }));
+
+const recordForActor = vi.fn(async () => ({ written: 1, missed: 0 }));
+const recordSystem = vi.fn(async () => ({ written: true }));
+vi.mock('@classmoji/services', () => ({
+  ClassmojiService: { audit: { recordForActor, recordSystem } },
+}));
+vi.mock('@classmoji/services/import-progress', async importOriginal => importOriginal());
+
+const { API_KEYS_STRIPPED_NOTE } = await import('@classmoji/services/import-progress');
+const workflows = await import('../classroomImport.ts');
+const { classroomImportTask, importModulesTask } = workflows;
+
+const run = (payload: unknown) =>
+  (classroomImportTask as unknown as { run: (p: unknown) => Promise<unknown> }).run(payload);
+const modulesStep = vi.fn();
+(importModulesTask as unknown as { triggerAndWait: unknown }).triggerAndWait = modulesStep;
+
+const DESTINATION = 'classroom-new';
+const SOURCE = 'classroom-old';
+const ACTOR = { userId: 'owner-1', role: 'OWNER', tool: 'web:classroom.import' };
+
+const skipped = { status: 'skipped' };
+const freshJob = (overrides: Row = {}): Row => ({
+  id: 'job-1',
+  classroom_id: DESTINATION,
+  source_classroom_id: SOURCE,
+  requested_by: 'owner-1',
+  status: 'PENDING',
+  phase: null,
+  selections: { content: { modules: true } },
+  progress: {
+    phases: {
+      config: { status: 'done' },
+      repositories: { status: 'done', done: 2, total: 2 },
+      templates: skipped,
+      pages: skipped,
+      slides: skipped,
+      modules: { status: 'pending' },
+    },
+    counts: { repositories: 2, assignments: 5, quizzes: 1, settings: true, grade_mappings: 3 },
+  },
+  warnings: [],
+  error: null,
+  ...overrides,
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  failUpdates = false;
+  jobRow = freshJob();
+  db.classroomMembership.findFirst.mockResolvedValue({ id: 'membership-1' });
+  modulesStep.mockImplementation(async () => {
+    // The modules phase adds its own count, as the child does.
+    const progress = jobRow!.progress as { counts: Row };
+    jobRow = { ...jobRow, progress: { ...progress, counts: { ...progress.counts, modules: 4 } } };
+    return { ok: true };
+  });
+});
+
+const COUNTS = {
+  settings: true,
+  repositories: 2,
+  assignments: 5,
+  quizzes: 1,
+  grade_mappings: 3,
+  calendar_events: 0,
+  pages: 0,
+  slides: 0,
+  modules: 4,
+  duplicated_templates: 0,
+};
+
+/** The one row the run wrote for its actor. */
+const actorRow = () => {
+  expect(recordForActor).toHaveBeenCalledTimes(1);
+  expect(recordSystem).not.toHaveBeenCalled();
+  return recordForActor.mock.calls[0] as unknown as [unknown, Row];
+};
+
+describe('classroom-import: the row of a finished attempt', () => {
+  it('completed: one row for the actor, in the destination, with the counts', async () => {
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+
+    const [actor, row] = actorRow();
+    expect(actor).toEqual(ACTOR);
+    expect(row).toEqual({
+      classroomId: DESTINATION,
+      resourceType: 'IMPORT_JOB',
+      resourceId: 'job-1',
+      action: 'UPDATE',
+      data: {
+        event: 'import_finished',
+        status: 'completed',
+        source_classroom_id: SOURCE,
+        counts: COUNTS,
+        warnings: 0,
+        notes: 0,
+      },
+    });
+  });
+
+  it('partial: completed with item warnings, counted, never their text', async () => {
+    jobRow = freshJob({ warnings: ['modules: 2 items could not be remapped', 'page "Secret"'] });
+
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+
+    const [, row] = actorRow();
+    expect(row.data).toMatchObject({ status: 'partial', warnings: 2 });
+    expect(JSON.stringify(row)).not.toContain('Secret');
+  });
+
+  it('a note alone (the API keys were not copied) leaves a complete import completed', async () => {
+    jobRow = freshJob({ warnings: [API_KEYS_STRIPPED_NOTE] });
+
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+
+    const [, row] = actorRow();
+    expect(row.data).toMatchObject({ status: 'completed', warnings: 1, notes: 1 });
+  });
+
+  it('failed in a phase: the phase name, no error text', async () => {
+    modulesStep.mockResolvedValue({ ok: false, error: new Error('token ghp_secret refused') });
+
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+
+    expect(jobRow).toMatchObject({ status: 'FAILED', phase: 'modules' });
+    const [, row] = actorRow();
+    expect(row.data).toMatchObject({ status: 'failed', failed_phase: 'modules' });
+    expect(JSON.stringify(row)).not.toContain('ghp_secret');
+  });
+
+  it('failed before any phase (source access lost): failed_phase start, and the run still fails', async () => {
+    db.classroomMembership.findFirst.mockResolvedValue(null);
+
+    await expect(run({ importJobId: 'job-1', auditActor: ACTOR })).rejects.toThrow(
+      'no longer has access'
+    );
+
+    expect(modulesStep).not.toHaveBeenCalled();
+    const [, row] = actorRow();
+    expect(row.classroomId).toBe(DESTINATION);
+    expect(row.data).toMatchObject({ status: 'failed', failed_phase: 'start' });
+    expect(JSON.stringify(row)).not.toContain('no longer has access');
+  });
+
+  it('without an actor (an older payload): one system row under the task id, with the requester', async () => {
+    await run({ importJobId: 'job-1' });
+
+    expect(recordForActor).not.toHaveBeenCalled();
+    expect(recordSystem).toHaveBeenCalledTimes(1);
+    expect(recordSystem).toHaveBeenCalledWith({
+      classroomId: DESTINATION,
+      resourceType: 'IMPORT_JOB',
+      resourceId: 'job-1',
+      action: 'UPDATE',
+      source: 'classroom-import',
+      data: {
+        event: 'import_finished',
+        status: 'completed',
+        source_classroom_id: SOURCE,
+        counts: COUNTS,
+        warnings: 0,
+        notes: 0,
+        requested_by: 'owner-1',
+      },
+    });
+  });
+
+  it('an actor that does not parse is no actor: a system row, not a row for a made-up person', async () => {
+    await run({ importJobId: 'job-1', auditActor: { userId: 'x', role: 'ROOT', tool: 't' } });
+
+    expect(recordForActor).not.toHaveBeenCalled();
+    expect(recordSystem).toHaveBeenCalledTimes(1);
+  });
+
+  it('never writes in the source classroom', async () => {
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    modulesStep.mockResolvedValue({ ok: false, error: new Error('x') });
+    jobRow = freshJob();
+    await run({ importJobId: 'job-1' });
+
+    const classrooms = [
+      ...recordForActor.mock.calls.map(c => (c as unknown as [unknown, Row])[1].classroomId),
+      ...recordSystem.mock.calls.map(c => (c as unknown as [Row])[0].classroomId),
+    ];
+    expect(classrooms).toEqual([DESTINATION, DESTINATION]);
+  });
+
+  it('a retry that finishes writes its own row, for the person retrying', async () => {
+    modulesStep.mockResolvedValueOnce({ ok: false, error: new Error('x') });
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    // The retry endpoint put the failed phase back to pending.
+    const progress = jobRow!.progress as { phases: Row };
+    jobRow = {
+      ...jobRow,
+      status: 'PENDING',
+      progress: { ...progress, phases: { ...progress.phases, modules: { status: 'pending' } } },
+    };
+    const retrier = { userId: 'owner-2', role: 'OWNER', tool: 'web:import_job.retry' };
+    await run({ importJobId: 'job-1', auditActor: retrier });
+
+    expect(recordForActor).toHaveBeenCalledTimes(2);
+    const [first, second] = recordForActor.mock.calls as unknown as Array<[unknown, Row]>;
+    expect(first[0]).toEqual(ACTOR);
+    expect(first[1].data).toMatchObject({ status: 'failed', failed_phase: 'modules' });
+    expect(second[0]).toEqual(retrier);
+    expect(second[1].data).toMatchObject({ status: 'completed' });
+  });
+
+  it('no row when the final state could not be saved', async () => {
+    db.classroomMembership.findFirst.mockResolvedValue(null);
+    failUpdates = true;
+
+    await expect(run({ importJobId: 'job-1', auditActor: ACTOR })).rejects.toThrow();
+
+    expect(jobRow).toMatchObject({ status: 'PENDING' });
+    expect(recordForActor).not.toHaveBeenCalled();
+    expect(recordSystem).not.toHaveBeenCalled();
+  });
+
+  it('a row that cannot be written does not turn a finished import into a failed one', async () => {
+    recordForActor.mockRejectedValueOnce(new Error('audit away'));
+
+    await expect(run({ importJobId: 'job-1', auditActor: ACTOR })).resolves.toMatchObject({
+      status: 'COMPLETED',
+    });
+    expect(jobRow).toMatchObject({ status: 'COMPLETED' });
+  });
+});

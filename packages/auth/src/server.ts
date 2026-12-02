@@ -532,6 +532,12 @@ const isDuplicateKeyError = (error: unknown): boolean =>
  * it; on an end row, who ended it (viewAsEndedBy). apps/admin's own
  * `impersonate.request` row (written when an admin asks to view as someone
  * there) keeps the reason and classroom.
+ *
+ * A plain create that throws, not `recordPlatformAudit`, on purpose: a start
+ * is written before the session is handed to the browser, and a start that
+ * cannot be recorded removes the session and fails the request (the session
+ * create hook), so no View as runs unrecorded. An end's failure is caught and
+ * logged by the session delete hook, which never stops a session ending.
  */
 async function recordViewAs(
   action: 'impersonate.start' | 'impersonate.end',
@@ -657,6 +663,13 @@ interface AssertSlideAccessOptions {
    * other classrooms that share a content path.
    */
   recordNonMemberRefusal?: boolean;
+  /**
+   * Whether a refusal is recorded at all. On by default; off for a check the
+   * person did not ask for (the content route's deck rows of classrooms the
+   * request was not authorized against): then neither a member's row nor the
+   * non-member row is written, and the refusal stands as it is.
+   */
+  recordRefusal?: boolean;
 }
 
 interface SlideAccessResult {
@@ -859,7 +872,9 @@ async function getValidGitHubToken(userId: string): Promise<GitHubTokenResult | 
  * All in one transaction.
  *
  * Throws if a deletion fails, so the request reports the failure rather than
- * leaving connections in place unnoticed.
+ * leaving connections in place unnoticed. The row is written after the
+ * deletions, through `recordPlatformAudit`: a failed write never fails the
+ * request (one more try, then an `audit_miss` line).
  */
 export async function revokeOAuthGrants(
   userId: string,
@@ -882,22 +897,24 @@ export async function revokeOAuthGrants(
     legacyTokens.count +
     legacyConsents.count;
   if (deleted === 0) return;
-  await prisma.platformAuditLog.create({
+  // After the deletions have committed: a failed write is tried once more and
+  // then logged (`audit_miss`), never thrown, so the request still answers as
+  // the ended connections say it should.
+  await auditService.recordPlatformAudit({
+    actor_id: actorId,
+    action: 'oauth_grants.revoke',
+    target_type: 'user',
+    target_id: userId,
+    classroom_id: null,
     data: {
-      actor_id: actorId,
-      action: 'oauth_grants.revoke',
-      target_type: 'user',
-      target_id: userId,
-      data: {
-        tool: 'auth:oauth_grants.revoke',
-        reason,
-        path,
-        refreshTokens: refreshTokens.count,
-        accessTokens: accessTokens.count,
-        consents: consents.count,
-        legacyTokens: legacyTokens.count,
-        legacyConsents: legacyConsents.count,
-      },
+      tool: 'auth:oauth_grants.revoke',
+      reason,
+      path,
+      refreshTokens: refreshTokens.count,
+      accessTokens: accessTokens.count,
+      consents: consents.count,
+      legacyTokens: legacyTokens.count,
+      legacyConsents: legacyConsents.count,
     },
   });
 }
@@ -932,8 +949,9 @@ export async function revokeOAuthGrants(
  * better-auth runs this hook inside a try/catch (`runInBackgroundOrAwait`)
  * and only logs a failure: the sign-up answers as usual either way. A failure
  * in the transaction changes nothing; one after it leaves what was already
- * done in place (the audit row comes last, outside the transaction, so a
- * failed audit write never puts the password back).
+ * done in place (the audit row comes last, outside the transaction, through
+ * `recordPlatformAudit`: a failed write is tried once more and then logged as
+ * `audit_miss`, and never puts the password back).
  */
 async function resetUnverifiedPasswordAccount(user: {
   id: string;
@@ -965,19 +983,18 @@ async function resetUnverifiedPasswordAccount(user: {
   if (sessionTokens.length > 0) {
     await (await auth.$context).internalAdapter.deleteSessions(sessionTokens);
   }
-  await prisma.platformAuditLog.create({
+  await auditService.recordPlatformAudit({
+    actor_id: null,
+    action: 'sign_up.unverified_reset',
+    target_type: 'user',
+    target_id: user.id,
+    classroom_id: null,
     data: {
-      actor_id: null,
-      action: 'sign_up.unverified_reset',
-      target_type: 'user',
-      target_id: user.id,
-      data: {
-        tool: 'auth:sign_up.unverified_reset',
-        path: SIGN_UP_EMAIL_PATH,
-        passwordsRemoved,
-        sessionsEnded: sessionTokens.length,
-        cleared: ['image', 'school_id'],
-      },
+      tool: 'auth:sign_up.unverified_reset',
+      path: SIGN_UP_EMAIL_PATH,
+      passwordsRemoved,
+      sessionsEnded: sessionTokens.length,
+      cleared: ['image', 'school_id'],
     },
   });
 }
@@ -1266,8 +1283,10 @@ function auditClientName(name: string | null | undefined): string | null {
  * query the provider verified for this request (getOAuthProviderState), not
  * from the request body. The client's name is cut to
  * CONSENT_AUDIT_CLIENT_NAME_MAX characters: a client registers its own name.
- * No codes, tokens or secrets. A failed write fails the request, so no
- * approval goes unrecorded.
+ * No codes, tokens or secrets. Written after the approval through
+ * `recordPlatformAudit`: the consent is already stored when this runs, so a
+ * failed write does not undo it or fail the request; it is tried once more
+ * and then logged (`audit_miss`), and the client gets its code.
  */
 async function recordConsentGrant(ctx: AfterHookContext): Promise<void> {
   if ((ctx.body as { accept?: unknown } | undefined)?.accept !== true) return;
@@ -1308,23 +1327,22 @@ async function recordConsentGrant(ctx: AfterHookContext): Promise<void> {
       ? session.session.impersonatedBy
       : null;
   const actorId = impersonatedBy ?? userId;
-  await prisma.platformAuditLog.create({
+  await auditService.recordPlatformAudit({
+    actor_id: actorId,
+    action: 'oauth.consent.grant',
+    target_type: 'user',
+    target_id: userId,
+    classroom_id: null,
     data: {
-      actor_id: actorId,
-      action: 'oauth.consent.grant',
-      target_type: 'user',
-      target_id: userId,
-      data: {
-        tool: 'auth:oauth.consent.grant',
-        path: ctx.path ?? null,
-        clientId,
-        clientName: auditClientName(client?.name),
-        scopes: consent.scopes,
-        consentId: consent.id,
-        userId,
-        actorId,
-        viewingAs: impersonatedBy !== null,
-      },
+      tool: 'auth:oauth.consent.grant',
+      path: ctx.path ?? null,
+      clientId,
+      clientName: auditClientName(client?.name),
+      scopes: consent.scopes,
+      consentId: consent.id,
+      userId,
+      actorId,
+      viewingAs: impersonatedBy !== null,
     },
   });
 }
@@ -2715,6 +2733,7 @@ export async function assertSlideAccess({
   accessType,
   shareCode = null,
   recordNonMemberRefusal = true,
+  recordRefusal = true,
 }: AssertSlideAccessOptions): Promise<SlideAccessResult> {
   // Fetch slide if not provided
   if (!slide) {
@@ -2820,8 +2839,10 @@ export async function assertSlideAccess({
     // non-member row for the day (unless the caller turned that off). An
     // anonymous visitor has no user to record.
     // The refusal stands whether or not its row is written: `record` does not
-    // throw for a failed write (it leaves an `audit_miss` line).
-    if (membership) {
+    // throw for a failed write (it leaves an `audit_miss` line). A check the
+    // caller marked as not the person's own (`recordRefusal: false`) writes
+    // nothing.
+    if (recordRefusal && membership) {
       await auditService.record({
         classroom_id: slide.classroom_id,
         user_id: userId!,
@@ -2841,7 +2862,7 @@ export async function assertSlideAccess({
           sessionImpersonator(authData)
         ),
       });
-    } else if (userId && recordNonMemberRefusal) {
+    } else if (recordRefusal && userId && recordNonMemberRefusal) {
       const impersonatedBy = sessionImpersonator(authData);
       try {
         await auditService.recordNonMemberRefusal({

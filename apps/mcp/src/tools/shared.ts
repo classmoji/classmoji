@@ -66,7 +66,7 @@ export const FORMS_STAFF = OWNER_TEACHER;
 /**
  * The shape of a submission (GitRepoAssignment) id. The schema default is a
  * uuid, but ISSUE-mode provisioning (packages/tasks
- * cf-create_git_repo_assignment) sets the row id to the GitHub issue id, a
+ * createDatabaseRepositoryAssignment) sets the row id to the GitHub issue id, a
  * string of digits (id == provider_id, e.g. "5482151816"). REPO-mode rows,
  * seeds and the example classroom keep the generated uuid. An id is one or the
  * other, so a uuid rule alone would reject every ISSUE-mode submission.

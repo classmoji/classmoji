@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fake = vi.hoisted(() => {
   const constructed: { options: unknown }[] = [];
+  const disconnected: unknown[] = [];
   class PrismaClient {
     options: unknown;
     constructor(options?: unknown) {
@@ -23,12 +24,14 @@ const fake = vi.hoisted(() => {
       return {
         base: this,
         adapterName: (this.options as { adapter?: { name: string } } | undefined)?.adapter?.name,
-        $disconnect: async () => {},
+        $disconnect: async () => {
+          disconnected.push(this);
+        },
         user: { findMany: async () => [] },
       };
     }
   }
-  return { constructed, PrismaClient };
+  return { constructed, disconnected, PrismaClient };
 });
 
 vi.mock('@classmoji/database/client', () => ({ PrismaClient: fake.PrismaClient, Prisma: {} }));
@@ -37,6 +40,7 @@ let processOn: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   fake.constructed.length = 0;
+  fake.disconnected.length = 0;
   vi.resetModules();
   processOn = vi.spyOn(process, 'on').mockImplementation(() => process);
 });
@@ -121,9 +125,10 @@ describe('on Node', () => {
     }
   });
 
-  it('refuses runWithPrisma', async () => {
+  it('refuses runWithPrisma and the request releaser', async () => {
     const db = await import('../index.ts');
     expect(() => db.runWithPrisma({ name: 'x' }, async () => {})).toThrow(/Workers only/);
+    expect(() => db.prismaRequestReleaser()).toThrow(/Workers only/);
   });
 
   it('waitUntil does nothing and builds no request scope', async () => {
@@ -167,6 +172,44 @@ describe('on Cloudflare Workers', () => {
     ]);
   });
 
+  it('builds no client, and never calls the adapter factory, for a request without a database call', async () => {
+    const db = await import('../index.ts');
+    const makeAdapter = vi.fn(() => ({ name: 'never' }));
+    const prisma = db.getPrisma();
+    const results = await Promise.all(
+      Array.from({ length: 3 }, (_, i) =>
+        db.runWithPrisma(makeAdapter, async () => {
+          // A promise-resolution probe is not a database call.
+          await Promise.resolve(prisma);
+          return i;
+        })
+      )
+    );
+    expect(results).toEqual([0, 1, 2]);
+    expect(makeAdapter).not.toHaveBeenCalled();
+    expect(fake.constructed).toHaveLength(0);
+  });
+
+  it("builds one client per request at its first database call, on the factory's adapter", async () => {
+    const db = await import('../index.ts');
+    const makeAdapter = vi.fn(() => ({ name: 'lazy' }));
+    const prisma = db.getPrisma() as unknown as {
+      adapterName?: string;
+      user: { findMany(): Promise<unknown[]> };
+    };
+    const seen = await db.runWithPrisma(makeAdapter, async () => {
+      expect(fake.constructed).toHaveLength(0);
+      const rows = await prisma.user.findMany();
+      await new Promise(resolve => setTimeout(resolve, 1));
+      return [rows, prisma.adapterName, await prisma.user.findMany()];
+    });
+    expect(seen).toEqual([[], 'lazy', []]);
+    expect(makeAdapter).toHaveBeenCalledOnce();
+    expect(fake.constructed.map(c => c.options)).toEqual([{ adapter: { name: 'lazy' } }]);
+    // Still a stand-in: outside the request it refuses again.
+    expect(() => prisma.user).toThrow(/outside a request/);
+  });
+
   it("waitUntil hands work to the running request's ctx.waitUntil, and only inside one", async () => {
     const db = await import('../index.ts');
     // The subpath auth uses is the same scope.
@@ -183,5 +226,49 @@ describe('on Cloudflare Workers', () => {
       { waitUntil: promise => handed.push(promise) }
     );
     expect(handed).toEqual([work, work]);
+  });
+
+  it("disconnects the request's client when its releaser is called, and only then", async () => {
+    const db = await import('../index.ts');
+    const prisma = db.getPrisma() as unknown as { user: { findMany(): Promise<unknown[]> } };
+    const release = await db.runWithPrisma({ name: 'a' }, async () => {
+      await prisma.user.findMany();
+      return db.prismaRequestReleaser();
+    });
+    expect(fake.disconnected).toHaveLength(0);
+    await release();
+    expect(fake.disconnected).toEqual([fake.constructed[0]]);
+    // Nothing built: nothing to disconnect.
+    await (
+      await db.runWithPrisma({ name: 'b' }, async () => db.prismaRequestReleaser())
+    )();
+    expect(fake.disconnected).toHaveLength(1);
+  });
+
+  it('reports a use after the disconnect', async () => {
+    const { setErrorReporter } = await import('@classmoji/utils/error-report');
+    const captured: Array<{ error: unknown; context: unknown }> = [];
+    setErrorReporter({
+      capture: (error, context) => captured.push({ error, context }),
+      flush: async () => true,
+    });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const db = await import('../index.ts');
+      const prisma = db.getPrisma() as unknown as { user: { findMany(): Promise<unknown[]> } };
+      await db.runWithPrisma({ name: 'a' }, async () => {
+        await prisma.user.findMany();
+        await db.prismaRequestReleaser()();
+        await prisma.user.findMany();
+      });
+      expect(captured).toHaveLength(1);
+      expect(captured[0].context).toEqual({ surface: 'db.worker.use_after_release' });
+      expect(String(captured[0].error)).toMatch(
+        /used after its Worker request ended \(property user\)/
+      );
+    } finally {
+      setErrorReporter(null);
+      consoleError.mockRestore();
+    }
   });
 });

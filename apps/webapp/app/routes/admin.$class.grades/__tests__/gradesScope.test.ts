@@ -53,6 +53,12 @@ const mocks = vi.hoisted(() => ({
   openForGradebook: vi.fn(),
   findTeamsByClassroomId: vi.fn(),
   requestImpersonator: vi.fn(),
+  recordRefusal: vi.fn(),
+}));
+
+vi.mock('@classmoji/auth/refusal-audit', () => ({
+  recordMutationRefusal: async () => {},
+  recordRefusal: (...a: unknown[]) => mocks.recordRefusal(...a),
 }));
 
 vi.mock('@classmoji/auth/request-impersonator', () => ({
@@ -174,6 +180,12 @@ const MEMBERSHIP_ROW = {
 
 const CONTACT_FIELDS = ['email', 'school_id'] as const;
 
+const SCALE = [
+  { letter_grade: 'A', min_grade: 93 },
+  { letter_grade: 'A-', min_grade: 90 },
+  { letter_grade: 'B', min_grade: 80 },
+];
+
 const actionArgs = (body: unknown) =>
   ({
     params: { class: CLASS_SLUG },
@@ -229,7 +241,8 @@ beforeEach(() => {
     show_grades_to_students: true,
     quizzes_enabled: true,
   });
-  mocks.findLetterGradeMappings.mockResolvedValue([]);
+  // The classroom's scale: an override must be one of these letters.
+  mocks.findLetterGradeMappings.mockResolvedValue(SCALE);
   mocks.quizzesVisibleOrThrow.mockResolvedValue(true);
   mocks.loadQuizGradeItems.mockResolvedValue(new Map());
   mocks.waivedByStudent.mockResolvedValue(new Map());
@@ -272,14 +285,37 @@ describe('grades loader — the payload carries only what the table renders', ()
     );
   });
 
-  it('pins the membership key set — id, user_id, letter_grade', async () => {
+  it('drops the note about the viewer and marks their own row (staff who are also enrolled)', async () => {
+    grantLoader('TEACHER');
+    mocks.findByClassroomId.mockResolvedValue([
+      MEMBERSHIP_ROW,
+      { ...MEMBERSHIP_ROW, id: 'm-self', user_id: 'teacher-1', comment: 'about the teacher' },
+    ]);
+
+    const { memberships } = await resolveLoader();
+    const [other, self] = memberships as Record<string, unknown>[];
+
+    expect(other.comment).toBe('strong on recursion');
+    expect(other).not.toHaveProperty('is_viewer');
+    expect(self.comment).toBeNull();
+    expect(self.letter_grade).toBeNull();
+    expect(self.is_viewer).toBe(true);
+    expect(JSON.stringify(memberships)).not.toContain('about the teacher');
+  });
+
+  it('pins the membership key set — id, user_id, letter_grade, comment', async () => {
     grantLoader('TEACHER');
 
     const { memberships } = await resolveLoader();
     const membership = (memberships as Record<string, unknown>[])[0];
 
     // Notably no nested `user`: the table joins these to students by `user_id`.
-    expect(Object.keys(membership).sort()).toEqual(['id', 'letter_grade', 'user_id'].sort());
+    // The note travels to OWNER and TEACHER alike: the two roles this page
+    // and the student report admit.
+    expect(Object.keys(membership).sort()).toEqual(
+      ['comment', 'id', 'letter_grade', 'user_id'].sort()
+    );
+    expect(membership.comment).toBe('strong on recursion');
   });
 
   it('asks for the STUDENT memberships alone', async () => {
@@ -702,9 +738,13 @@ describe('grades action — writes stay inside the authorized classroom', () => 
     );
 
     expect(result).toEqual({ success: true });
-    expect(mocks.updateInClassroom).toHaveBeenCalledExactlyOnceWith(OWN_MEMBERSHIP, 'class-1', {
-      letter_grade: 'A-',
-    });
+    expect(mocks.updateInClassroom).toHaveBeenCalledExactlyOnceWith(
+      OWN_MEMBERSHIP,
+      'class-1',
+      { letter_grade: 'A-' },
+      // Only a STUDENT row of this classroom: the gradebook's memberships.
+      { role: 'STUDENT' }
+    );
   });
 
   it('refuses a membership that belongs to another classroom', async () => {
@@ -717,9 +757,12 @@ describe('grades action — writes stay inside the authorized classroom', () => 
     expect(result).toEqual({ error: 'Student not found.' });
     // The classroom went into the query, so the refusal came from the write
     // itself rather than from a separate check that could drift out of step.
-    expect(mocks.updateInClassroom).toHaveBeenCalledWith(FOREIGN_MEMBERSHIP, 'class-1', {
-      letter_grade: 'A',
-    });
+    expect(mocks.updateInClassroom).toHaveBeenCalledWith(
+      FOREIGN_MEMBERSHIP,
+      'class-1',
+      { letter_grade: 'A' },
+      { role: 'STUDENT' }
+    );
   });
 
   it('does not write when the authorization gate throws', async () => {
@@ -748,9 +791,12 @@ describe('grades action — body validation', () => {
   it('clears the grade when an empty value is submitted', async () => {
     await route.action(actionArgs({ membership_id: OWN_MEMBERSHIP, letter_grade: '' }));
 
-    expect(mocks.updateInClassroom).toHaveBeenCalledWith(OWN_MEMBERSHIP, 'class-1', {
-      letter_grade: null,
-    });
+    expect(mocks.updateInClassroom).toHaveBeenCalledWith(
+      OWN_MEMBERSHIP,
+      'class-1',
+      { letter_grade: null },
+      { role: 'STUDENT' }
+    );
   });
 
   it('refuses a missing membership id rather than writing with it', async () => {
@@ -775,6 +821,174 @@ describe('grades action — body validation', () => {
     );
 
     expect(result).toEqual({ error: 'Invalid request.' });
+    expect(mocks.updateInClassroom).not.toHaveBeenCalled();
+  });
+
+  it("refuses a letter that is not on the classroom's scale", async () => {
+    const result = await route.action(
+      actionArgs({ membership_id: OWN_MEMBERSHIP, letter_grade: 'Z' })
+    );
+
+    expect(result).toEqual({ error: 'That letter is not on this classroom’s scale.' });
+    expect(mocks.findLetterGradeMappings).toHaveBeenCalledWith('class-1');
+    expect(mocks.updateInClassroom).not.toHaveBeenCalled();
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('matches the letter exactly, not by case', async () => {
+    const result = await route.action(
+      actionArgs({ membership_id: OWN_MEMBERSHIP, letter_grade: 'a' })
+    );
+
+    expect(result).toEqual({ error: 'That letter is not on this classroom’s scale.' });
+    expect(mocks.updateInClassroom).not.toHaveBeenCalled();
+  });
+
+  it('refuses every letter where the classroom has no scale, but still clears', async () => {
+    mocks.findLetterGradeMappings.mockResolvedValue([]);
+
+    expect(
+      await route.action(actionArgs({ membership_id: OWN_MEMBERSHIP, letter_grade: 'A' }))
+    ).toEqual({ error: 'That letter is not on this classroom’s scale.' });
+    expect(
+      await route.action(actionArgs({ membership_id: OWN_MEMBERSHIP, letter_grade: '' }))
+    ).toEqual({ success: true });
+  });
+});
+
+// ─── Action: the private staff note ──────────────────────────────────────────
+
+describe('grades action — nobody sets their own letter or note', () => {
+  it.each([
+    ['the letter', { membership_id: OWN_MEMBERSHIP, letter_grade: 'A' }],
+    ['the note', { intent: 'update-comment', membership_id: OWN_MEMBERSHIP, comment: 'x' }],
+  ])('refuses %s on the caller’s own student row, and records it', async (_label, body) => {
+    // A teacher who is also enrolled here: the row names the caller.
+    mocks.findUserIdInClassroom.mockResolvedValue('teacher-1');
+
+    const result = await route.action(actionArgs(body));
+
+    expect(result).toEqual({ error: 'You cannot set your own letter or note.' });
+    expect(mocks.updateInClassroom).not.toHaveBeenCalled();
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+    expect(mocks.recordRefusal).toHaveBeenCalledExactlyOnceWith(
+      sameObject(routeRequest),
+      { userId: 'teacher-1', classroom: CLASSROOM, role: 'TEACHER' },
+      { tool: 'web:admin.grades', reason: 'self' }
+    );
+  });
+
+  it("still writes another student's row", async () => {
+    const result = await route.action(
+      actionArgs({ membership_id: OWN_MEMBERSHIP, letter_grade: 'A' })
+    );
+    expect(result).toEqual({ success: true });
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
+  });
+});
+
+describe('grades action — the staff note (update-comment)', () => {
+  const noteArgs = (body: Record<string, unknown>) =>
+    actionArgs({ intent: 'update-comment', ...body });
+
+  it('writes the note to a STUDENT row of the authorized classroom only', async () => {
+    const result = await route.action(
+      noteArgs({ membership_id: OWN_MEMBERSHIP, comment: 'asked for an extension' })
+    );
+
+    expect(result).toEqual({ success: true, intent: 'update-comment' });
+    expect(mocks.updateInClassroom).toHaveBeenCalledExactlyOnceWith(
+      OWN_MEMBERSHIP,
+      'class-1',
+      { comment: 'asked for an extension' },
+      { role: 'STUDENT' }
+    );
+    // Never the letter: the note intent writes one field.
+    expect(mocks.findLetterGradeMappings).not.toHaveBeenCalled();
+  });
+
+  it('records who changed it, on the student by user id, and never the text', async () => {
+    await route.action(noteArgs({ membership_id: OWN_MEMBERSHIP, comment: 'private words' }));
+
+    expect(mocks.findUserIdInClassroom).toHaveBeenCalledExactlyOnceWith(OWN_MEMBERSHIP, 'class-1');
+    expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith({
+      request: sameObject(routeRequest),
+      classroomId: 'class-1',
+      userId: 'teacher-1',
+      role: 'TEACHER',
+      action: 'UPDATE',
+      resourceType: 'GRADES',
+      resourceId: 'student-7',
+      metadata: {
+        tool: 'web:grades.update_comment',
+        membership_id: OWN_MEMBERSHIP,
+        cleared: false,
+      },
+    });
+    expect(JSON.stringify(mocks.addClassroomAuditLog.mock.calls)).not.toContain('private words');
+  });
+
+  it('clears the note with an empty string, recorded as cleared', async () => {
+    await route.action(noteArgs({ membership_id: OWN_MEMBERSHIP, comment: '' }));
+
+    expect(mocks.updateInClassroom).toHaveBeenCalledWith(
+      OWN_MEMBERSHIP,
+      'class-1',
+      { comment: '' },
+      { role: 'STUDENT' }
+    );
+    expect(mocks.addClassroomAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ cleared: true }) })
+    );
+  });
+
+  it("refuses another classroom's membership (or a staff row) and writes no row", async () => {
+    // The write is bound to {id, classroom, STUDENT}: a membership of
+    // classroom Y, or a teacher's own row of X, matches nothing.
+    mocks.updateInClassroom.mockResolvedValue(false);
+
+    const result = await route.action(
+      noteArgs({ membership_id: FOREIGN_MEMBERSHIP, comment: 'x' })
+    );
+
+    expect(result).toEqual({ error: 'Student not found.' });
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no membership id', { comment: 'x' }],
+    ['a membership id that is not a string', { membership_id: { id: 'x' }, comment: 'x' }],
+    ['no note', { membership_id: OWN_MEMBERSHIP }],
+    ['a note that is not a string', { membership_id: OWN_MEMBERSHIP, comment: { $set: 1 } }],
+  ])('refuses %s before writing', async (_label, body) => {
+    const result = await route.action(noteArgs(body));
+
+    expect(result).toEqual({ error: 'Invalid request.' });
+    expect(mocks.updateInClassroom).not.toHaveBeenCalled();
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('refuses a note over the length bound before writing', async () => {
+    const result = await route.action(
+      noteArgs({ membership_id: OWN_MEMBERSHIP, comment: 'x'.repeat(10_001) })
+    );
+    expect(result).toEqual({ error: 'A note can be at most 10,000 characters.' });
+    expect(mocks.updateInClassroom).not.toHaveBeenCalled();
+  });
+
+  it('runs behind the gradebook gate and the mutation rule', async () => {
+    mocks.assertClassroomMutationAllowed.mockImplementation(() => {
+      throw new Response('Read-only', { status: 403 });
+    });
+
+    await expect(
+      route.action(noteArgs({ membership_id: OWN_MEMBERSHIP, comment: 'x' }))
+    ).rejects.toBeInstanceOf(Response);
+    expect(mocks.requireClassroomStaff).toHaveBeenCalledWith(
+      expect.anything(),
+      CLASS_SLUG,
+      expect.objectContaining({ resourceType: 'GRADES' })
+    );
     expect(mocks.updateInClassroom).not.toHaveBeenCalled();
   });
 });

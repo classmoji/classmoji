@@ -20,6 +20,10 @@
  *       the one the ceiling removed;
  * - a caller who holds no role there: `recordNonMemberRefusal`, the one
  *   fixed-shape row per person, classroom and UTC day the web gates write.
+ *   Only a NOT_A_MEMBER refusal is taken as that without a look: any other
+ *   refusal that carries no role (raised before the context, with none
+ *   marked) reads the caller's roles first, so a member is never recorded on
+ *   the non-member row; an unknown classroom then writes nothing.
  *
  * Which errors are refusals: a ToolError that carries a `refusal` (a
  * `forbidden` one, or the not_found of a row in another classroom:
@@ -46,6 +50,9 @@ import { ToolError, type RefusalReason } from './errors.ts';
 
 /** The caller holds no role in the classroom: recorded with `recordNonMemberRefusal`. */
 const NOT_A_MEMBER = 'not_member';
+
+/** Highest first: a member refused with no role marked is recorded under their highest. */
+const ROLE_PRIORITY: readonly Role[] = ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'];
 
 /**
  * The refusal a `forbidden` ToolError's code stands for, when the throw site
@@ -112,7 +119,19 @@ export async function recordRefusal(
     const marked = classroom ? null : refusedIn.get(error as object);
     const classroomId = classroom?.classroomId ?? marked?.classroomId;
     if (!classroomId) return;
-    const role = reason === NOT_A_MEMBER ? null : (classroom?.role ?? marked?.role ?? null);
+    let role = reason === NOT_A_MEMBER ? null : (classroom?.role ?? marked?.role ?? null);
+    if (!role && reason !== NOT_A_MEMBER) {
+      // A refusal that marked no role is not the non-membership refusal, so
+      // the caller may well be a member: their roles are read (here, on the
+      // refusal path only), and a member's refusal is recorded with their
+      // highest role. No classroom by that id: nothing to record it in.
+      const held = await ClassmojiService.classroomMembership.rolesInClassroom(
+        classroomId,
+        viewer.userId
+      );
+      if (held === null) return;
+      role = ROLE_PRIORITY.find(candidate => held.includes(candidate)) ?? null;
+    }
     if (!role) {
       await ClassmojiService.audit.recordNonMemberRefusal({
         userId: viewer.userId,

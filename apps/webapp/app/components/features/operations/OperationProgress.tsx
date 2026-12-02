@@ -153,9 +153,7 @@ const localizeUnit = (unit: UnitSpec, repos: string): UnitSpec =>
 /** Which operation a task identifier belongs to. */
 const OPERATION_BY_TASK: Record<string, string> = {
   'gh-create_git_repo': 'PUBLISH',
-  'cf-create_git_repo': 'PUBLISH',
   'gh-create_git_repo_assignment': 'PUBLISH',
-  'cf-create_git_repo_assignment': 'PUBLISH',
   'gh-add_collaborator_to_repo': 'PUBLISH',
   update_git_repo: 'UPDATE_REPOS',
   calculate_repo_contributions: 'CONTRIBUTIONS',

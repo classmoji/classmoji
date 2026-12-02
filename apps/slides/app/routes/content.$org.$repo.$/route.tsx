@@ -443,15 +443,18 @@ async function serveContent({ params, request }: ContentLoaderArgs): Promise<Res
       return decks.filter(deck => expectedContentRepo(deck.classroom) === repo);
     },
     rightsFor: async deck => {
-      // Every deck row on the folder is asked, other classrooms' included, so
-      // a refusal here is not one the person asked for: a member's refusal is
-      // still recorded, a non-member's is not.
+      // Every deck row on the folder is asked, other classrooms' included. A
+      // refusal on a deck of a classroom this request was authorized against
+      // is recorded as before (a member's row; no non-member row); one on a
+      // deck of any other classroom is not one the person asked for, and
+      // writes nothing at all, member or not.
       const access = await assertSlideAccess({
         request,
         slideId: deck.id,
         slide: deck,
         accessType: 'view',
         recordNonMemberRefusal: false,
+        recordRefusal: authorizedClassroomIds.includes(deck.classroom_id),
       });
       return {
         canEdit: Boolean(access.canEdit),

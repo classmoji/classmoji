@@ -5,6 +5,10 @@
  * nothing names the R2 objects. So the purge must run BEFORE the row delete,
  * and a purge that fails must stop the delete — otherwise the files are left
  * in the bucket with no record of them anywhere.
+ *
+ * The delete and its `classroom.delete` row are one transaction (the rollback
+ * itself is pinned on a real database in
+ * classroomDeleteRecord.integration.test.ts).
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +17,7 @@ const order: string[] = [];
 const purgeClassroomMedia = vi.fn();
 const classroomDelete = vi.fn();
 const platformAuditCreate = vi.fn();
+const transaction = vi.fn();
 
 vi.mock('../../media/index.ts', () => ({
   purgeClassroomMedia: (...a: unknown[]) => purgeClassroomMedia(...a),
@@ -38,6 +43,11 @@ vi.mock('@classmoji/database', () => ({
         return platformAuditCreate(...a);
       },
     },
+    // The batch form: the operations in order, as one transaction.
+    $transaction: (ops: Promise<unknown>[], options: unknown) => {
+      transaction(ops.length, options);
+      return Promise.all(ops);
+    },
   }),
 }));
 vi.mock('../../git/index.ts', () => ({ GitHubProvider: class {} }));
@@ -60,6 +70,7 @@ beforeEach(() => {
   });
   platformAuditCreate.mockReset();
   platformAuditCreate.mockResolvedValue({});
+  transaction.mockReset();
 });
 
 const BY = { actorId: 'owner-1' };
@@ -71,8 +82,10 @@ describe('classroom deleteById', () => {
     expect(order).toEqual(['purge', 'count', 'delete', 'record']);
   });
 
-  it('records the deletion once, after it, with counts taken before it', async () => {
-    await deleteById(CLASSROOM_ID, BY);
+  it('records the deletion once, with it in one transaction, with counts taken before it', async () => {
+    await expect(deleteById(CLASSROOM_ID, BY)).resolves.toMatchObject({ id: CLASSROOM_ID });
+    // With a limit long enough for a large classroom's cascade, not Prisma's 5 s.
+    expect(transaction).toHaveBeenCalledExactlyOnceWith(2, { maxWait: 10_000, timeout: 600_000 });
     expect(platformAuditCreate).toHaveBeenCalledTimes(1);
     expect(platformAuditCreate).toHaveBeenCalledWith({
       data: {
@@ -99,9 +112,12 @@ describe('classroom deleteById', () => {
     expect(platformAuditCreate).not.toHaveBeenCalled();
   });
 
-  it('records nothing when the delete itself fails', async () => {
+  it('fails the call when the delete or its row fails (one transaction)', async () => {
     classroomDelete.mockRejectedValue(new Error('database down'));
     await expect(deleteById(CLASSROOM_ID, BY)).rejects.toThrow('database down');
-    expect(platformAuditCreate).not.toHaveBeenCalled();
+
+    classroomDelete.mockResolvedValue({ id: CLASSROOM_ID });
+    platformAuditCreate.mockRejectedValue(new Error('audit refused'));
+    await expect(deleteById(CLASSROOM_ID, BY)).rejects.toThrow('audit refused');
   });
 });

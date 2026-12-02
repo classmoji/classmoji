@@ -341,6 +341,21 @@ describe('auditPlanOwnerChange', () => {
     );
   });
 
+  it('names the surface of the change that caused it, when the caller has one', async () => {
+    await planOwner.auditPlanOwnerChange(change, {
+      actorUserId: 'alice',
+      reason: 'owner_left',
+      tool: 'staff_remove',
+    });
+
+    expect(auditCreateMock.mock.calls[0][0].data).toEqual({
+      tool: 'staff_remove',
+      reason: 'owner_left',
+      from: 'alice',
+      to: 'bob',
+    });
+  });
+
   it('writes no row without an actor', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     await planOwner.auditPlanOwnerChange(change, { reason: 'owner_left' });

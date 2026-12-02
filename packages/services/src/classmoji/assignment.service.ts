@@ -338,31 +338,6 @@ export const publishReleased = async (repositoryId: string) => {
   });
 };
 
-export const findForReleaseByRepository = async (
-  repositoryId: string,
-  assignmentIds?: string[]
-) => {
-  return getPrisma().assignment.findMany({
-    where: {
-      type: 'REPO',
-      repository_id: repositoryId,
-      is_published: false,
-      ...(assignmentIds && assignmentIds.length > 0 ? { id: { in: assignmentIds } } : {}),
-    },
-    include: {
-      repository: {
-        include: {
-          classroom: {
-            include: {
-              git_organization: true,
-            },
-          },
-        },
-      },
-    },
-  });
-};
-
 /**
  * Create an Assignment
  * @param {Object} data - Assignment data
@@ -493,21 +468,37 @@ export const update = async (id: string, updates: Prisma.AssignmentUpdateInput) 
  * `update`, also answering the fields it read just before writing (under the
  * row lock), so a caller can tell what its own write changed (the release
  * job: whether its write is the one that published a draft).
+ *
+ * `emailGradedStudents: false` withholds the email of a grades release (the
+ * "Graded" notice of a false→true flip of `grades_released`): the students
+ * still get the bell item. Every other notice this write sends, a due date
+ * change's included, emails as usual.
  */
-export const updateWithPrevious = async (id: string, updates: Prisma.AssignmentUpdateInput) => {
+export const updateWithPrevious = async (
+  id: string,
+  updates: Prisma.AssignmentUpdateInput,
+  options: NotifyAfterUpdateOptions = {}
+) => {
   // One transaction: a QUIZ row's quiz is mirrored from the row as written
   // (read back, so any update shape the caller used is covered). The row is
   // locked before the previous values are read, so two writes at once see
   // each other's result and a publish is announced once.
   const { previous, updated } = await getPrisma().$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM assignments WHERE id = ${id} FOR UPDATE`;
+    // Every column a caller of this path writes, so a caller can tell which
+    // of them its write changed (MCP assignment_update's audit row).
     const previous = await tx.assignment.findUnique({
       where: { id },
       select: {
+        title: true,
         student_deadline: true,
+        grader_deadline: true,
+        weight: true,
         grades_released: true,
         is_published: true,
         release_at: true,
+        closes_at: true,
+        tokens_per_hour: true,
       },
     });
     const updated = await tx.assignment.update({
@@ -524,36 +515,77 @@ export const updateWithPrevious = async (id: string, updates: Prisma.AssignmentU
   });
 
   // Notifications only once the write has committed.
-  await notifyAfterUpdate(id, updates, previous, updated);
+  await notifyAfterUpdate(id, updates, previous, updated, options);
 
   return { previous, updated };
 };
 
 /**
  * Release (or hide) an assignment's grades to its students: the notifying
- * write `update` makes (a false→true flip notifies the graded students). The
- * caller has checked the assignment belongs to `classroomId`.
+ * write `update` makes (a false→true flip notifies the graded students: a
+ * bell item, and an email unless `emailStudents` is false). The caller has
+ * checked the assignment belongs to `classroomId`.
  *
  * When the flag changed, one audit row is written for `actor` after the
- * write, in `assignment_update`'s shape (ASSIGNMENT, UPDATE: `fields`,
- * `values`, `value`) plus the previous value. A repeat that changes nothing
- * records nothing.
+ * write (`recordGradesReleased`). A repeat that changes nothing records
+ * nothing.
  */
 export const setGradesReleased = async ({
   assignmentId,
   classroomId,
   released,
+  emailStudents = true,
   actor,
 }: {
   assignmentId: string;
   classroomId: string;
   released: boolean;
+  /** False: a release sends the bell item only, no email. Default true. */
+  emailStudents?: boolean;
   /** Who the change is recorded for; null writes no audit row. */
   actor: AuditActor | null;
 }): Promise<{ changed: boolean; audit: ServiceAudit }> => {
-  const { previous, updated } = await updateWithPrevious(assignmentId, {
-    grades_released: released,
+  const { previous, updated } = await updateWithPrevious(
+    assignmentId,
+    { grades_released: released },
+    { emailGradedStudents: emailStudents }
+  );
+  return recordGradesReleased({
+    assignmentId,
+    classroomId,
+    previous,
+    updated,
+    emailStudents,
+    actor,
   });
+};
+
+/**
+ * The audit row of a grades release, for a write that has already been made
+ * through `updateWithPrevious` (by `setGradesReleased`, or by a caller whose
+ * one write also sets other fields: MCP assignment_update): from the value it
+ * replaced and the value it wrote. When the flag changed, one row for
+ * `actor` (ASSIGNMENT, UPDATE: `fields: ['grades_released']`, `values`,
+ * `value` and `previous`, plus `email_students: false` on a release made
+ * without the students' email), the same whichever caller made the write;
+ * when it did not, none.
+ */
+export const recordGradesReleased = async ({
+  assignmentId,
+  classroomId,
+  previous,
+  updated,
+  emailStudents = true,
+  actor,
+}: {
+  assignmentId: string;
+  classroomId: string;
+  previous: { grades_released: boolean } | null;
+  updated: { grades_released: boolean };
+  /** What the write passed as `emailGradedStudents`. Default true. */
+  emailStudents?: boolean;
+  actor: AuditActor | null;
+}): Promise<{ changed: boolean; audit: ServiceAudit }> => {
   if (previous?.grades_released === updated.grades_released) {
     return { changed: false, audit: NO_SERVICE_AUDIT };
   }
@@ -568,10 +600,17 @@ export const setGradesReleased = async ({
       values,
       value: JSON.stringify(values),
       previous: { grades_released: previous?.grades_released ?? null },
+      ...(updated.grades_released && !emailStudents ? { email_students: false } : {}),
     },
   });
   return { changed: true, audit };
 };
+
+/** Options of `updateWithPrevious` and `notifyAfterUpdate`. */
+export interface NotifyAfterUpdateOptions {
+  /** False: a grades release sends its bell item only, no email. Default true. */
+  emailGradedStudents?: boolean;
+}
 
 type AssignmentNotificationSnapshot = {
   student_deadline: Date | null;
@@ -600,6 +639,9 @@ type AssignmentNotificationSnapshot = {
  *
  * A QUIZ row that goes from unpublished to published tells the class through
  * the quiz publish notice (`notifyQuizPublished`), whichever path published it.
+ *
+ * `options.emailGradedStudents: false` makes the graded notice bell-only; it
+ * changes no other notice.
  */
 export const notifyAfterUpdate = async (
   id: string,
@@ -621,7 +663,8 @@ export const notifyAfterUpdate = async (
     module: { classroom_id: string };
     repository?: { is_published: boolean } | null;
     form?: { status: string } | null;
-  }
+  },
+  options: NotifyAfterUpdateOptions = {}
 ) => {
   const now = new Date();
   if (updated.type === 'QUIZ' && previous && !previous.is_published && updated.is_published) {
@@ -680,6 +723,7 @@ export const notifyAfterUpdate = async (
           resourceType: 'assignment',
           resourceId: id,
           title: `Graded: ${updated.title}`,
+          email: options.emailGradedStudents !== false,
         });
       }
     });
