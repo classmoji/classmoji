@@ -40,7 +40,7 @@ import {
   type GitWebContext,
 } from '@classmoji/utils';
 import type { StaffFeedbackRead } from '@classmoji/services';
-import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
+import getPrisma, { GIT_IDENTITY_PUBLIC } from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
 import { ToolError } from '../mcp/errors.ts';
 import type { ResourceDefinition, ToolContext } from '../mcp/registry.ts';
@@ -103,7 +103,10 @@ export function queueRow(
         }
       : null,
     repository_title: s.git_repo?.repository?.title ?? null,
-    student: publicUser(s.git_repo?.student),
+    // The submission detail's row carries the git accounts: the login is the
+    // one on the classroom's provider. A list row arrives with its login
+    // already set by the service (Github first), and the provider is unused.
+    student: publicUser(s.git_repo?.student, git?.provider),
     team: s.git_repo?.team ? { id: s.git_repo.team.id, name: s.git_repo.team.name ?? null } : null,
     grades: gradeRefs(s.grades),
     graders: graderRefs(s.graders),
@@ -301,13 +304,16 @@ export const submissionResource: ResourceDefinition = {
         assignment: { include: { module: { select: { title: true } } } },
         git_repo: {
           include: {
-            student: true,
-            // A team's members, by public identity only (publicUser below).
+            // The student and a team's members, by public identity only
+            // (publicUser below). The git accounts carry the login.
+            student: { select: { id: true, name: true, image: true, ...GIT_IDENTITY_PUBLIC } },
             team: {
               include: {
                 memberships: {
                   select: {
-                    user: { select: { id: true, name: true, image: true, ...GIT_IDENTITY } },
+                    user: {
+                      select: { id: true, name: true, image: true, ...GIT_IDENTITY_PUBLIC },
+                    },
                   },
                 },
               },
