@@ -154,7 +154,8 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
         memberships.map(m => ({
           id: m.id,
           user_id: m.user_id,
-          letter_grade: m.letter_grade,
+          // Neither for the viewer's own row (below): staff-only until release.
+          letter_grade: m.user_id === viewerId ? null : m.letter_grade,
           // The private staff note (row's note button). Owner and teacher, the
           // same two roles as this page and the student report that also shows
           // it; never the note about the viewer (staff who are also enrolled),

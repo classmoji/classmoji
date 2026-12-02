@@ -298,6 +298,7 @@ describe('grades loader — the payload carries only what the table renders', ()
     expect(other.comment).toBe('strong on recursion');
     expect(other).not.toHaveProperty('is_viewer');
     expect(self.comment).toBeNull();
+    expect(self.letter_grade).toBeNull();
     expect(self.is_viewer).toBe(true);
     expect(JSON.stringify(memberships)).not.toContain('about the teacher');
   });

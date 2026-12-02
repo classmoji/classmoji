@@ -122,6 +122,23 @@ describe('roster resource', () => {
     expect(JSON.stringify(payload)).not.toContain('F00123');
   });
 
+  it("withholds the note and override on the caller's own row (staff also enrolled)", async () => {
+    findUsersByRole.mockResolvedValue([
+      STUDENT_ROW,
+      { ...STUDENT_ROW, id: 'teacher-1', comment: 'about the teacher', letter_grade: 'B' },
+    ]);
+    const payload = await read<{ students: Array<Record<string, unknown>> }>(
+      rosterResource,
+      ctxFor('TEACHER', 'teacher-1')
+    );
+    expect(payload.students[0]).toMatchObject({
+      letter_grade: 'A-',
+      comment: 'strong on recursion',
+    });
+    expect(payload.students[1]).toMatchObject({ letter_grade: null, comment: null });
+    expect(JSON.stringify(payload)).not.toContain('about the teacher');
+  });
+
   it('gives an ASSISTANT identity only: no contact or grade fields, the note never', async () => {
     const payload = await read<{
       count: number;

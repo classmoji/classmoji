@@ -84,11 +84,11 @@ export const rosterResource: ResourceDefinition = {
         // OWNER-only contact fields (mirrors the roster route's loader).
         ...(isOwner ? { email: s.email ?? null, school_id: s.school_id ?? null } : {}),
         // The letter override and the staff note (mirrors the gradebook),
-        // except the note about the caller themselves (staff who are also
-        // enrolled): a student never sees it.
+        // except on the caller's own row (staff who are also enrolled): the
+        // note about them and their override (staff-only until release).
         ...(seesGradeFields
           ? {
-              letter_grade: s.letter_grade ?? null,
+              letter_grade: s.id === ctx.viewer.userId ? null : (s.letter_grade ?? null),
               comment: s.id === ctx.viewer.userId ? null : (s.comment ?? null),
             }
           : {}),

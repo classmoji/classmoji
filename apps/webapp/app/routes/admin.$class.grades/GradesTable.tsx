@@ -1089,16 +1089,8 @@ const GradesTable = (props: GradesTableProps) => {
         render: (_: unknown, student) => {
           const studentMembership = membershipOf(student);
           if (!studentMembership) return null;
-          if (studentMembership.is_viewer) {
-            const own = studentMembership.letter_grade;
-            return own ? (
-              <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-                {own}
-              </span>
-            ) : (
-              <span className="text-ink-4">–</span>
-            );
-          }
+          // The viewer's own row: no override control, and none is sent.
+          if (studentMembership.is_viewer) return <span className="text-ink-4">–</span>;
           return (
             <LetterOverrideCell
               membershipId={String(studentMembership.id)}
