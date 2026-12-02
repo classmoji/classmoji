@@ -13,6 +13,7 @@ const gradeCount = vi.fn();
 const graderCount = vi.fn();
 const regradeCount = vi.fn();
 const tokenCount = vi.fn();
+const feedbackCount = vi.fn();
 const countCalls = () => [
   assignmentCount,
   gitRepoCount,
@@ -21,6 +22,7 @@ const countCalls = () => [
   graderCount,
   regradeCount,
   tokenCount,
+  feedbackCount,
 ];
 
 // Writes that read what they replace run in one interactive transaction: the
@@ -35,6 +37,7 @@ const client: Record<string, unknown> = {
   gitRepoAssignmentGrader: { count: graderCount },
   regradeRequest: { count: regradeCount },
   tokenTransaction: { count: tokenCount },
+  submissionFeedback: { count: feedbackCount },
   $queryRaw: queryRaw,
 };
 const transactionOptions = vi.fn();

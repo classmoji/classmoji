@@ -145,6 +145,8 @@ await assertClassroomAccess({
 | View Roster Contact Details (email, school ID) | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Grant Tokens | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Grade Assignments (grading queue) | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Write Submission Feedback (In Classmoji; the gradebook panel is owner/teacher only) | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Set Where Feedback Goes | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Manage Quizzes | ❌ | ❌ | ✅ | ✅ | ✅ |
 | Cancel Token Transaction | ✅ | ❌ | ❌ | ❌ | ✅ |
 | Take Quiz | ✅ | ❌ | ❌ | ❌ | ❌* |
@@ -167,7 +169,14 @@ student sees their override, or else the gradebook's Letter, as their final
 grade on their dashboard and in `my_grades`. Before that, where the owner turns
 on **Show students an estimated grade** (Settings → Grades,
 `show_grades_to_students`), a student sees an estimate computed from released
-grades only, a letter (or the nearest emoji without a letter scale).
+grades only, a letter (or the nearest emoji without a letter scale). Once an
+assignment's grades are released and it has feedback (an in-app text, or the
+submission's issue), the student's Assignments page also shows its feedback under the repository link (**Read feedback** for the text written in
+Classmoji, with who last edited it and when; **Feedback on the issue** for issue
+feedback), even on a submission with no grade; `list_repos` and `my_grades`
+carry the same `feedback`, and `my_grades` lists a released submission that has
+an in-app text and no grade. Before
+the release a student gets no feedback from Classmoji.
 
 ---
 
@@ -196,6 +205,7 @@ Repositories, quizzes and forms are the storage; assignments are what gets relea
 - **Deadlines**: `release_at` (when students see it), `student_deadline` (when work is due), `grader_deadline` (when grading should be done)
 - **Tokens per hour** (`tokens_per_hour`): what one extension hour costs a student. Null = the classroom's `ClassroomSettings.default_tokens_per_hour` (resolved by `effectiveTokensPerHour` in `packages/utils`); 0 = no extensions on this assignment
 - **Submission mode** (`submission_mode`, `REPO` assignments only): `REPO` (push) or `ISSUE`. The database column defaults to `ISSUE`; the web UI and the MCP `assignment_create` tool default new assignments to `REPO`.
+- **Feedback place** (`feedback_place`, enum `FeedbackPlace`, `REPO` assignments only; "Where feedback goes" on the assignment form, owner only): `IN_APP` ("In Classmoji": the teaching team writes one shared text per submission, stored in `submission_feedback`) or `ISSUE` (comments on the assignment's issue on GitHub or GitLab, which Classmoji links to; only with `submission_mode = ISSUE`, and may be chosen at creation). `PULL_REQUEST` is in the enum but not offered yet: `FEEDBACK_PLACES_OFFERED` in `packages/utils` is the one list of places that can be set. New assignments default to `IN_APP` whatever the mode; the migration set existing `ISSUE`-mode assignments to `ISSUE`. Switching an assignment from `ISSUE` to `REPO` mode moves an `ISSUE` place to `IN_APP` in the same write. A place change never deletes stored text; students and staff see it only while the place is `IN_APP`. The rule is `feedbackPlaceRefusal` / `resolveFeedbackPlaceUpdate` (`packages/utils/src/submissionFeedback.ts`), enforced by the assignment services. MCP: `assignment_create` and `assignment_update` take `feedback_place` (owner only); staff `list_repos` assignment rows carry `submission_mode` and `feedback_place`. Class-to-class import copies both `submission_mode` and `feedback_place`.
 
 #### Submission Modes
 
@@ -208,7 +218,7 @@ A submission is a `GitRepoAssignment` row, unique per (`git_repo_id`, `assignmen
 
 1. **Creation** ([admin.$class.modules/route.tsx](apps/webapp/app/routes/admin.$class.modules/route.tsx))
    - Instructor adds an assignment to a module, picks its type and the repository / quiz / form it submits through
-   - Sets weight, deadlines and submission mode
+   - Sets weight, deadlines, submission mode and where feedback goes
    - Tests for autograding are edited on the repository form
 
 2. **Publishing**
@@ -228,6 +238,7 @@ A submission is a `GitRepoAssignment` row, unique per (`git_repo_id`, `assignmen
 5. **Grading** ([admin.$class.assignments_.$id/route.tsx](apps/webapp/app/routes/admin.$class.assignments_.$id/route.tsx))
    - One roster per assignment: graders are assigned and grades entered on the assignment page (re-exported for teachers and assistants; grader changes are owner/teacher only)
    - The gradebook ([admin.$class.grades/route.tsx](apps/webapp/app/routes/admin.$class.grades/route.tsx)) is the overview: one column per published assignment, grouped by type in deadline order, Total and Letter pinned right, grading in the cell
+   - Feedback: with the place `IN_APP`, the teaching team writes one shared text per submission from the speech-bubble icon beside the grade on the assignment page (owner, teachers, assistants), and owners and teachers also in the gradebook's submission panel (`ClassmojiService.submissionFeedback.setForSubmission`; plain text, normalised and trimmed, up to 10,000 characters, blank clears; a team submission has one text). With the place `ISSUE`, the row shows the issue number and the panel links to the issue's comments. Staff can never write on their own submission, and its text is withheld from their staff views until its grades are released. The web refuses the write while a platform admin is viewing as someone (recorded `impersonating`), and the MCP tool refuses a token minted under View as. Each change writes one GIT_REPO_ASSIGNMENT / UPDATE audit row with lengths only, never the text (`web:submission_feedback.save`). MCP: `submission_feedback_update` (teaching team; `""` clears), `get_submission` returns `feedback_place`, `feedback_url`, `feedback_set` and the text with its author and time, `list_submissions` and grading-queue rows carry `feedback_set` only
    - Grades are released when ready
 
 #### GitHub Integration Features
@@ -297,6 +308,7 @@ A classroom grades on one of two scales. Either way every grade is stored as a n
 
 4. **Grade Release**
    - Instructors control when grades become visible to students
+   - Feedback follows the same per-assignment release (`grades_released`): `studentFeedbackView` (`packages/utils`) is the one builder of what a student reads, and returns nothing until release (a grade need not exist). Comments on GitHub or GitLab are visible in the repository as soon as they are posted; release controls only what Classmoji shows. Releasing notifies graded students as before (feedback without a grade notifies no one); editing feedback afterwards notifies no one
    - Toggle show/hide grades globally
 
 #### Features
@@ -477,14 +489,14 @@ For each student in course:
 2. **Submission**: the student pushes to the repo's default branch
 3. **Webhook**: `push` → `webhook-git_repo_push_handler` → `gitRepoAssignment.recordPush` stamps `closed_at` with the delivery time (pushes after the deadline + purchased extension hours do not move it; frozen once graded)
 4. **Existing commits**: `recordExistingPush` stamps the latest student push when the row is created for a repo that already has commits
-5. **Grading**: graders open the repo from the assignment page
+5. **Grading**: graders open the repo from the assignment page; feedback goes in Classmoji (`feedback_place = IN_APP`, the only place push mode allows)
 
 **Issue Workflow** (`submission_mode = ISSUE`)
 1. **Creation**: GitHub issue created in the student repo per assignment
 2. **Assignment**: Issue assigned to student
 3. **Submission**: Student closes issue when complete
 4. **Webhook**: `issues.closed` records the submission; `issues.reopened` un-submits
-5. **Grading**: Graders access issue directly from platform
+5. **Grading**: Graders access issue directly from platform; feedback goes in Classmoji (`feedback_place = IN_APP`, the default for new assignments) or as comments on the issue (`ISSUE`)
 
 **Issue Features**
 - Links back to platform dashboard
@@ -851,6 +863,7 @@ Assignment
   ├── release_at, student_deadline, grader_deadline
   ├── tokens_per_hour
   ├── submission_mode (ISSUE/REPO; column default ISSUE, UI/MCP default REPO)
+  ├── feedback_place (IN_APP/PULL_REQUEST/ISSUE; default IN_APP; ISSUE needs ISSUE mode; PULL_REQUEST not offered yet)
   └── GitRepoAssignments (submissions)
 
 Repository
@@ -872,7 +885,14 @@ GitRepoAssignment (the submission; unique per git_repo_id + assignment_id)
   ├── provider_id, provider_issue_number (null in REPO mode)
   ├── closed_at (submission time; frozen once graded)
   ├── late_hours
-  └── Grades (emoji / score-N grades)
+  ├── Grades (emoji / score-N grades)
+  └── SubmissionFeedback (0 or 1; deleted with the submission)
+
+SubmissionFeedback (submission_feedback; the teaching team's text when feedback_place = IN_APP)
+  ├── git_repo_assignment_id (unique)
+  ├── body (plain text, at most 10,000 characters)
+  ├── author_id (who last changed it; null once that account is gone)
+  └── created_at, updated_at
 
 Team
   ├── name
@@ -940,11 +960,12 @@ AuditLog
 - `packages/database/scripts/backfillRepoSubmissions.ts --apply`: the same for rows that predate push mode
 - `issues.closed` / `issues.reopened` / `issues.deleted` handlers: `ISSUE`-mode submission, un-submission and cleanup
 
-**Coursework migrations** (`packages/database/migrations/20260920*`)
+**Coursework migrations** (`packages/database/migrations/`)
 - `20260920000000_coursework_phase1_additive`: modules at root, typed assignments (`type`, `module_id`, `repository_id`/`quiz_id`/`form_id`)
 - `20260920000001_coursework_phase1_constraints`: required `module_id`, one backing resource per assignment, single `weight`
 - `20260920000002_submission_modes`: `Assignment.submission_mode`, nullable issue columns on `GitRepoAssignment`
 - `20260920000003_one_score_per_grader`: collapsed stacked `score-N` grades to one per grader
+- `20261202120000_submission_feedback`: `Assignment.feedback_place` (existing `ISSUE`-mode repository assignments set to `ISSUE`, everything else `IN_APP`) and the `submission_feedback` table
 
 **Organization Workflows**
 - `setupOrganization`: Complete GitHub App installation

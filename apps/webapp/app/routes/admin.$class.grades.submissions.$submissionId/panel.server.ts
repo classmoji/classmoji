@@ -4,8 +4,10 @@ import {
   gitUsername,
   submissionCutoffMs,
   submittedCommit,
+  type FeedbackPlace,
   type SubmittedCommit,
 } from '@classmoji/utils';
+import { staffFeedbackView, type StaffFeedbackView } from '~/utils/submissionFeedback';
 
 /**
  * Everything the gradebook's submission panel renders, for one submission in
@@ -55,6 +57,8 @@ export interface SubmissionPanelData {
     weight: number;
     is_extra_credit: boolean;
     submission_mode: string;
+    /** Where the assignment's feedback goes. */
+    feedback_place: FeedbackPlace;
     student_deadline: Date | null;
     module_title: string | null;
     /** The assignment's first linked page in this classroom: its instructions. */
@@ -83,6 +87,12 @@ export interface SubmissionPanelData {
     previous_grade: string[];
     created_at: Date;
   } | null;
+  /**
+   * The in-app feedback text, when the assignment's feedback goes In Classmoji
+   * (null under any other place: a text left from an earlier place is not
+   * read). Withheld, with no text, on the viewer's own unreleased submission.
+   */
+  feedback: StaffFeedbackView | null;
 }
 
 /**
@@ -114,11 +124,14 @@ export const loadSubmissionPanel = async ({
   classroomId,
   provider,
   submissionId,
+  viewerId,
 }: {
   classroomId: string;
   /** The classroom's git provider: a member's login is their username there. */
   provider: string | null | undefined;
   submissionId: string;
+  /** The staff member reading (the session's user): their own unreleased submission is withheld. */
+  viewerId: string;
 }): Promise<SubmissionPanelData | null> => {
   const row = await getPrisma().gitRepoAssignment.findFirst({
     where: { id: submissionId, git_repo: { classroom_id: classroomId } },
@@ -191,7 +204,7 @@ export const loadSubmissionPanel = async ({
     : null;
   const cutoffMs = submissionCutoffMs(cutoff);
 
-  const [instructionPages, autograding, openRegrade] = await Promise.all([
+  const [instructionPages, autograding, openRegrade, feedbackRead] = await Promise.all([
     // Page links are not checked against the classroom when they are written,
     // so only this classroom's pages count.
     ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], { classroomId }),
@@ -200,6 +213,14 @@ export const loadSubmissionPanel = async ({
       cutoff: cutoffMs === null ? null : new Date(cutoffMs),
     }),
     ClassmojiService.regradeRequest.findOpenByAssignmentId(row.id),
+    // Read only where it is written: In Classmoji.
+    assignment.feedback_place === 'IN_APP'
+      ? ClassmojiService.submissionFeedback.findForStaff({
+          classroomId,
+          gitRepoAssignmentId: row.id,
+          viewerId,
+        })
+      : null,
   ]);
   const instructions = instructionPages[assignment.id] ?? null;
 
@@ -245,6 +266,7 @@ export const loadSubmissionPanel = async ({
       weight: assignment.weight,
       is_extra_credit: assignment.is_extra_credit,
       submission_mode: assignment.submission_mode,
+      feedback_place: assignment.feedback_place,
       student_deadline: assignment.student_deadline,
       module_title: assignment.module?.title ?? null,
       instructions,
@@ -276,5 +298,6 @@ export const loadSubmissionPanel = async ({
           created_at: openRegrade.created_at,
         }
       : null,
+    feedback: staffFeedbackView(assignment.feedback_place, feedbackRead),
   };
 };

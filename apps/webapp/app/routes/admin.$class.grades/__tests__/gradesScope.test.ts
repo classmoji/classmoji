@@ -1229,4 +1229,28 @@ describe('grades shouldRevalidate', () => {
   ])('keeps the default on %s', (_, from, to, extra) => {
     expect(route.shouldRevalidate(args(from, to, extra))).toBe(true);
   });
+
+  it('skips the loader after a feedback save (the gradebook shows none)', () => {
+    const panel = '/admin/c/grades/submissions/s1';
+    expect(
+      route.shouldRevalidate(
+        args(panel, panel, {
+          formMethod: 'POST',
+          formAction: '/api/gitRepoAssignment/c?action=saveFeedback',
+        })
+      )
+    ).toBe(false);
+  });
+
+  it('still reloads after a grade from the same API', () => {
+    const panel = '/admin/c/grades/submissions/s1';
+    expect(
+      route.shouldRevalidate(
+        args(panel, panel, {
+          formMethod: 'POST',
+          formAction: '/api/gitRepoAssignment/c?action=addGrade',
+        })
+      )
+    ).toBe(true);
+  });
 });
