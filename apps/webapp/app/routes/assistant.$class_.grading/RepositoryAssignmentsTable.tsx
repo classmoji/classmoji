@@ -1058,13 +1058,14 @@ const RepositoryAssignmentsTable = ({
       )}
 
       {/* Toolbar: filters on the left (same pill style, order and counts as
-          the assignment submissions table's own toolbar), search and the My
-          assigned only toggle on the right. flex-wrap-reverse (not plain
-          flex-wrap): when both halves no longer fit on one line, the second
-          flex line is placed above the first instead of below, so My
-          assigned/search ends up on top and the filter tabs wrap beneath
-          them; a single-line layout is unaffected, since wrap direction only
-          decides which line sits where once there are two. */}
+          the assignment submissions table's own toolbar), search on the
+          right. flex-wrap-reverse (not plain flex-wrap): when both halves no
+          longer fit on one line, the second flex line is placed above the
+          first instead of below, so search ends up on top and the filter
+          tabs wrap beneath it; a single-line layout is unaffected, since
+          wrap direction only decides which line sits where once there are
+          two. My assigned only lives inside the table card itself (upper
+          right corner, next to the tab description) rather than here. */}
       <div className="flex items-center justify-between gap-3 mb-3 flex-wrap-reverse">
         <div
           role="tablist"
@@ -1097,10 +1098,22 @@ const RepositoryAssignmentsTable = ({
           })}
         </div>
 
-        <div className="flex items-center gap-3">
-          {/* Same card styling as the assignment view's "Grades released"
-              toggle (admin.$class.assignments_.$id/route.tsx). */}
-          <label className="flex items-center gap-2 h-8 px-3 rounded-lg ring-1 ring-line bg-panel text-sm text-ink-2 cursor-pointer whitespace-nowrap">
+        <SearchInput
+          query={query}
+          setQuery={setQuery}
+          placeholder="Search by name or login..."
+          className=""
+          width="18rem"
+        />
+      </div>
+
+      <section className="rounded-2xl bg-panel border border-line p-4 sm:p-5 min-h-[calc(100vh-10rem)] flex flex-col">
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <p className="text-xs text-ink-3">{tabDescriptions[active]}</p>
+          {/* showMyAssignments lives in the parent component's state (not
+              scoped to a tab), so it keeps its value across tab switches
+              even though this toggle is rendered inside the per-tab card. */}
+          <label className="flex items-center gap-2 text-xs text-ink-2 cursor-pointer whitespace-nowrap">
             <Switch
               size="small"
               onChange={value => setShowMyAssignments(value)}
@@ -1108,18 +1121,7 @@ const RepositoryAssignmentsTable = ({
             />
             My assigned only
           </label>
-          <SearchInput
-            query={query}
-            setQuery={setQuery}
-            placeholder="Search by name or login..."
-            className=""
-            width="18rem"
-          />
         </div>
-      </div>
-
-      <section className="rounded-2xl bg-panel border border-line p-4 sm:p-5 min-h-[calc(100vh-10rem)] flex flex-col">
-        <p className="mb-3 text-xs text-ink-3">{tabDescriptions[active]}</p>
         {displayedRows.length === 0 ? (
           (() => {
             const { icon: Icon, title, subtitle } = emptyStates[active];
