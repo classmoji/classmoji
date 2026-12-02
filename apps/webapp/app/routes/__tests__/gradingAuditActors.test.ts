@@ -216,8 +216,36 @@ describe('api.gitRepoAssignment.$class: each grading intent passes its actor', (
       assignmentId: 'asg-1',
       classroomId: 'class-1',
       released: true,
+      emailStudents: true,
       actor: { userId: 'owner-1', role: 'OWNER', tool: 'web:grades.release', impersonatedBy: null },
     });
+  });
+
+  it('updateGradeRelease without the email: only an explicit false skips it', async () => {
+    gateUser = { userId: 'teacher-1', role: 'TEACHER' };
+    const result = await post('updateGradeRelease', {
+      assignment_id: 'asg-1',
+      grades_released: true,
+      email_students: false,
+    });
+    expect(result).toEqual({
+      action: 'update-grade-release',
+      success: 'Grades released to students, without an email',
+    });
+    expect(mocks.setGradesReleased).toHaveBeenLastCalledWith(
+      expect.objectContaining({ released: true, emailStudents: false })
+    );
+
+    for (const value of ['false', 0, null, 'no']) {
+      await post('updateGradeRelease', {
+        assignment_id: 'asg-1',
+        grades_released: true,
+        email_students: value,
+      });
+      expect(mocks.setGradesReleased).toHaveBeenLastCalledWith(
+        expect.objectContaining({ emailStudents: true })
+      );
+    }
   });
 
   it('deleteSubmission, with and without the repository', async () => {

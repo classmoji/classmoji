@@ -98,7 +98,15 @@
         "SENTRY_ENVIRONMENT": "staging"
       },
       "observability": {
-        "enabled": true
+        "enabled": true,
+        // Staging only, while we profile where a request's time goes:
+        // Cloudflare's automatic tracing, every request sampled (each root
+        // span carries cloudflare.cpu_time_ms and cloudflare.wall_time_ms).
+        // Production keeps logs only.
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 1
+        }
       }
     },
 

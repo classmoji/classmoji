@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   assignmentDeleteById: vi.fn(),
   assignmentUpdate: vi.fn(),
   assignmentPrevious: vi.fn(),
+  updateOptions: vi.fn(),
   recordGradesReleased: vi.fn(),
   assignmentMoveToModuleEnd: vi.fn(),
   quizzesVisible: vi.fn(),
@@ -42,10 +43,17 @@ vi.mock('@classmoji/services', () => ({
       update: (...a: unknown[]) => mocks.assignmentUpdate(...a),
       // `previous`: the values the write replaced (assignmentPrevious; by
       // default the row as BEFORE below), `updated`: assignmentUpdate's echo.
-      updateWithPrevious: async (id: string, data: Record<string, unknown>) => ({
-        previous: await mocks.assignmentPrevious(id, data),
-        updated: await mocks.assignmentUpdate(id, data),
-      }),
+      updateWithPrevious: async (
+        id: string,
+        data: Record<string, unknown>,
+        options?: Record<string, unknown>
+      ) => {
+        mocks.updateOptions(options);
+        return {
+          previous: await mocks.assignmentPrevious(id, data),
+          updated: await mocks.assignmentUpdate(id, data),
+        };
+      },
       recordGradesReleased: (...a: unknown[]) => mocks.recordGradesReleased(...a),
       moveToModuleEnd: (...a: unknown[]) => mocks.assignmentMoveToModuleEnd(...a),
     },
@@ -479,6 +487,7 @@ describe('assignment_update: grader_deadline and release_at', () => {
       classroomId: 'class-1',
       previous: BEFORE,
       updated: expect.objectContaining({ id: 'asg-1', grades_released: true }),
+      emailStudents: true,
       actor: {
         userId: 'owner-1',
         role: 'OWNER',
@@ -938,6 +947,119 @@ describe('assignment_update: module_id (moving an assignment to another module)'
   it('says in the description that module_id is how an assignment is placed in a module', () => {
     expect(assignmentUpdateTool.description).toMatch(/module_id MOVES the assignment/);
     expect(assignmentUpdateTool.description).toMatch(/list_modules/);
+  });
+});
+
+describe('assignment_update: email_students (a release without the email)', () => {
+  const ARGS = { classroom: 'org/winter-2025', assignment_id: 'asg-1' };
+
+  beforeEach(() => {
+    mocks.assignmentFindById.mockResolvedValue({
+      id: 'asg-1',
+      title: 'Lab 3',
+      type: 'REPO',
+      module_id: 'mod-1',
+      module: { id: 'mod-1', title: 'Week 1', classroom_id: 'class-1' },
+      repository: { classroom_id: 'class-1' },
+    });
+    mocks.assignmentUpdate.mockImplementation(
+      async (id: string, data: Record<string, unknown>) => ({
+        id,
+        ...BEFORE,
+        ...data,
+      })
+    );
+    mocks.membershipFindByClassroomAndUser.mockResolvedValue(null);
+  });
+
+  it('without it, a release emails as before', async () => {
+    await assignmentUpdateTool.handler({ ...ARGS, grades_released: true }, CTX);
+
+    expect(mocks.updateOptions).toHaveBeenCalledWith({ emailGradedStudents: true });
+    expect(mocks.recordGradesReleased).toHaveBeenCalledWith(
+      expect.objectContaining({ emailStudents: true })
+    );
+  });
+
+  it.each([
+    ['OWNER', CTX],
+    ['TEACHER', TEACHER_CTX],
+  ] as const)('%s releases without the email: the same one write, the row says so', async (_r, ctx) => {
+    const payload = parse(
+      await assignmentUpdateTool.handler(
+        { ...ARGS, grades_released: true, email_students: false },
+        ctx
+      )
+    );
+
+    expect(payload.assignment.grades_released).toBe(true);
+    // Not a column: the write is grades_released alone.
+    expect(mocks.assignmentUpdate).toHaveBeenCalledExactlyOnceWith('asg-1', {
+      grades_released: true,
+    });
+    expect(mocks.updateOptions).toHaveBeenCalledWith({ emailGradedStudents: false });
+    expect(mocks.recordGradesReleased).toHaveBeenCalledWith(
+      expect.objectContaining({ emailStudents: false })
+    );
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['alone', { email_students: false }],
+    ['with grades_released false', { grades_released: false, email_students: false }],
+    ['true with a deadline only', { student_deadline: '2026-07-21T23:59:00-04:00', email_students: true }],
+  ])('refuses email_students %s, before reading or writing anything', async (_case, args) => {
+    await expect(assignmentUpdateTool.handler({ ...ARGS, ...args }, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message: 'email_students applies to a grades release: pass it with grades_released true',
+    });
+    expect(mocks.assignmentFindById).not.toHaveBeenCalled();
+    expect(mocks.assignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('a TEACHER on a form assignment is refused as grades_released is', async () => {
+    mocks.assignmentFindById.mockResolvedValue({
+      id: 'asg-1',
+      title: 'Survey',
+      type: 'FORM',
+      form_id: 'f-1',
+      module_id: 'mod-1',
+      module: { id: 'mod-1', title: 'Week 1', classroom_id: 'class-1' },
+      repository: null,
+    });
+
+    await expect(
+      assignmentUpdateTool.handler(
+        { ...ARGS, grades_released: true, email_students: false },
+        TEACHER_CTX
+      )
+    ).rejects.toMatchObject({ kind: 'forbidden' });
+    expect(mocks.assignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('is refused on a quiz as grades_released is', async () => {
+    mocks.assignmentFindById.mockResolvedValue({
+      id: 'asg-1',
+      title: 'Quiz 1',
+      type: 'QUIZ',
+      quiz_id: 'q-1',
+      module_id: 'mod-1',
+      module: { id: 'mod-1', title: 'Week 1', classroom_id: 'class-1' },
+      repository: null,
+    });
+    mocks.quizzesVisible.mockResolvedValue(true);
+
+    await expect(
+      assignmentUpdateTool.handler({ ...ARGS, grades_released: true, email_students: false }, CTX)
+    ).rejects.toMatchObject({ kind: 'invalid_params' });
+    expect(mocks.assignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('the schema takes it as a boolean only', () => {
+    const schema = z.object(assignmentUpdateTool.inputSchema);
+    expect(
+      schema.safeParse({ ...ARGS, grades_released: true, email_students: 'no' }).success
+    ).toBe(false);
   });
 });
 
