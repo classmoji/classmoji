@@ -3,7 +3,7 @@ import { useFetcher, useNavigate, useParams } from 'react-router';
 import { Button, Select } from 'antd';
 import { IconPlus } from '@tabler/icons-react';
 import { namedAction } from '~/utils/namedAction.server';
-import { titleToIdentifier } from '@classmoji/utils';
+import { feedbackPlaceRefusal, titleToIdentifier } from '@classmoji/utils';
 
 import { SearchInput } from '~/components';
 import AssignmentsTable, {
@@ -23,6 +23,13 @@ import { loadQuizzesVisible, quizzesVisibleOrThrow } from '~/utils/classroomProF
 import { editMayRelease, openInExistingRepos } from '~/utils/assignmentRelease.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { feedbackPlaceRefusalMessage } from '~/utils/submissionFeedback';
+
+/** A `FeedbackPlaceError` from the assignment service, else null. */
+const feedbackPlaceError = (error: unknown) =>
+  (error as { name?: unknown } | null)?.name === 'FeedbackPlaceError'
+    ? ((error as { reason: Parameters<typeof feedbackPlaceRefusalMessage>[0] }).reason ?? null)
+    : null;
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -88,6 +95,7 @@ const FORM_FIELDS = [
   'release_at',
   'tokens_per_hour',
   'submission_mode',
+  'feedback_place',
   'page_ids',
   'slide_ids',
 ] as const;
@@ -153,6 +161,18 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         // creation, so update needs no matching check.
         if (assignmentData.type === 'QUIZ') {
           return { error: 'Add a quiz from the quiz form.' };
+        }
+        // A feedback place the assignment cannot have is refused before
+        // anything is made: a template or repository created below would
+        // otherwise be left without its assignment. The service checks the
+        // same rule again (with the same mode default).
+        if (assignmentData.feedback_place !== undefined) {
+          const reason = feedbackPlaceRefusal({
+            type: String(assignmentData.type ?? ''),
+            submissionMode: (assignmentData.submission_mode as string | undefined) ?? 'ISSUE',
+            place: assignmentData.feedback_place,
+          });
+          if (reason) return { error: feedbackPlaceRefusalMessage(reason, terms) };
         }
         // A REPO assignment may bring its own repository: created here from
         // the template, named after the assignment, so each student's copy is
@@ -250,6 +270,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
             tool: 'web:assignments.create',
             title: created.title,
             repository_id: created.repository_id ?? null,
+            ...(created.type === 'REPO' ? { feedback_place: created.feedback_place } : {}),
             ...(release ? { opened_in_repos: release.queued } : {}),
           },
         });
@@ -258,6 +279,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           ...(release?.note ? { info: release.note } : {}),
         };
       } catch (error: unknown) {
+        const placeRefusal = feedbackPlaceError(error);
+        if (placeRefusal) return { error: feedbackPlaceRefusalMessage(placeRefusal, terms) };
         console.error('[admin.assignments] Assignment create error:', error);
         return { error: 'Failed to create assignment. Please try again.' };
       }
@@ -294,7 +317,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           resourceId: updated.id,
           metadata: {
             tool: 'web:assignments.update',
-            fields: Object.keys(updates),
+            // A mode moved to push takes an Issue place back to In Classmoji
+            // in the same write, whether or not a place was sent.
+            fields:
+              updated.feedbackPlaceReset && !('feedback_place' in updates)
+                ? [...Object.keys(updates), 'feedback_place']
+                : Object.keys(updates),
             ...(release ? { opened_in_repos: release.queued } : {}),
           },
         });
@@ -303,6 +331,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           ...(release?.note ? { info: release.note } : {}),
         };
       } catch (error: unknown) {
+        const placeRefusal = feedbackPlaceError(error);
+        if (placeRefusal) return { error: feedbackPlaceRefusalMessage(placeRefusal, terms) };
         console.error('[admin.assignments] Assignment update error:', error);
         return { error: 'Failed to update assignment. Please try again.' };
       }

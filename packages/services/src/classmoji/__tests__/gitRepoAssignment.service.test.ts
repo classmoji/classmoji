@@ -872,6 +872,7 @@ describe('submissionDeletedAuditData', () => {
     grades,
     _count: { graders: 2, regrade_requests: 1, token_transactions: 3 },
     analytics_snapshot: { id: 'snap-1' },
+    feedback: { id: 'fb-1' },
   });
 
   it('keeps grade codes and grader ids, bounded, with the counts of what went with it', () => {
@@ -891,6 +892,7 @@ describe('submissionDeletedAuditData', () => {
       regrade_requests_count: 1,
       token_transactions_count: 3,
       analytics_snapshot_count: 1,
+      submission_feedback_count: 1,
       sender: 'octo',
     });
   });

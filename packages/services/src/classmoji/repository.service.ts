@@ -564,7 +564,7 @@ export const REPOSITORY_DELETE_TX = {
  * repository, with its `title`, whether it was `published`, and how many of
  * each row the delete removed (`assignments`, `student_repositories`, of them
  * `team_repositories`, `submissions`, `grades`, `grader_assignments`,
- * `regrade_requests`, `token_transactions`). They are counted in the delete's
+ * `regrade_requests`, `token_transactions`, `submission_feedback`). They are counted in the delete's
  * own transaction under locks on the repository row, its git repos and their
  * submissions (in id order, as `gitRepo.deleteInClassroomWithSnapshot` locks),
  * so no git repo, submission or grade lands between the count and the delete.
@@ -621,6 +621,10 @@ export const deleteById = async (
       // Only those of a submission go: one tied to an assignment alone is kept
       // (its assignment link is set null).
       token_transactions: await tx.tokenTransaction.count({
+        where: { git_repo_assignment: submission },
+      }),
+      // The submissions' in-app feedback texts (counted, never read).
+      submission_feedback: await tx.submissionFeedback.count({
         where: { git_repo_assignment: submission },
       }),
     };

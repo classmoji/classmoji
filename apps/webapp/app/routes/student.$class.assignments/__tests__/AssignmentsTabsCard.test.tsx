@@ -82,6 +82,7 @@ const REPO_LATE: AssignmentRow = {
     gradersSummary: 'Grace',
     submissionMode: 'ISSUE',
     closedAt: null,
+    feedback: null,
   },
 };
 
@@ -403,6 +404,45 @@ describe('AssignmentsTabsCard', () => {
 
     it('shows nothing when no hours were bought', () => {
       expect(render([repoRow({ extensionHours: 0 })])).not.toContain('applied');
+    });
+  });
+
+  describe('feedback: one line under the repository, built by studentFeedbackView', () => {
+    const released = (feedback: NonNullable<AssignmentRow['repo']>['feedback']) => ({
+      ...REPO_LATE,
+      // Released, and not graded: the line does not wait for a grade.
+      repo: { ...REPO_LATE.repo!, gradesReleased: true, grades: [], feedback },
+    });
+
+    it('in Classmoji: "Read feedback" with its author and date, though nothing is graded', () => {
+      const html = render([
+        released({
+          place: 'IN_APP',
+          text: 'Nice work.',
+          authorName: 'Grace',
+          updatedAt: '2026-12-01T15:00:00.000Z',
+        }),
+      ]);
+      expect(html).toContain('Read feedback');
+      expect(html).toContain('Grace · Dec 1');
+      // The text is in the reader, opened on demand, not in the row.
+      expect(html).not.toContain('Nice work.');
+    });
+
+    it('on the issue: a link to it, in a new tab', () => {
+      const html = render([
+        released({ place: 'ISSUE', url: 'https://github.com/org/lab-ada/issues/3' }),
+      ]);
+      expect(html).toContain('Feedback on the issue');
+      expect(html).toMatch(
+        /href="https:\/\/github.com\/org\/lab-ada\/issues\/3" target="_blank"[^>]*data-testid="student-feedback-issue"/
+      );
+    });
+
+    it('nothing when there is none to read (unreleased, or no text)', () => {
+      const html = render([released(null)]);
+      expect(html).not.toContain('Read feedback');
+      expect(html).not.toContain('Feedback on the');
     });
   });
 });

@@ -72,6 +72,7 @@ describe('every registered submission-id input', () => {
         'grader_unassign.git_repo_assignment_id',
         'regrade_create.git_repo_assignment_id',
         'extension_purchase.git_repo_assignment_id',
+        'submission_feedback_update.git_repo_assignment_id',
       ])
     );
   });
