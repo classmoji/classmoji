@@ -1067,7 +1067,6 @@ const RepositoryAssignmentsTable = ({
             <GradingStatsRow
               gradingProgress={gradingProgress}
               assignmentHealth={assignmentHealth}
-              taOpsRows={taOpsRows}
               classGradeSummary={classGradeSummary}
               lateSubmissionsPercent={lateSubmissionsPercent}
               lateRepoAssignments={lateRepoAssignments}
