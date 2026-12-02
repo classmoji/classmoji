@@ -190,13 +190,15 @@ const auditLifecycle = async (
 const auditRepair = async (
   repair: PlanOwnerChange | null,
   actorUserId: string,
-  impersonatedBy: string | null | undefined
+  impersonatedBy: string | null | undefined,
+  tool: string
 ) => {
   if (repair) {
     await planOwnerService.auditPlanOwnerChange(repair, {
       actorUserId,
       impersonatedBy,
       reason: 'owner_left',
+      tool,
     });
   }
 };
@@ -246,7 +248,7 @@ export const setLifecycle = async ({
     return { before: { status: row.status, is_archived: row.is_archived }, after, repair };
   });
 
-  await auditRepair(repair, actorUserId, impersonatedBy);
+  await auditRepair(repair, actorUserId, impersonatedBy, tool);
   await auditLifecycle(classroomId, actorUserId, tool, before, after, impersonatedBy);
   return after;
 };
@@ -324,7 +326,7 @@ export const swapActive = async ({
     return { toActivate, toArchive, repair };
   });
 
-  await auditRepair(result.repair, actorUserId, impersonatedBy);
+  await auditRepair(result.repair, actorUserId, impersonatedBy, tool);
   await auditLifecycle(
     archiveClassroomId,
     actorUserId,

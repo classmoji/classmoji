@@ -420,8 +420,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           })
         : null;
 
-      // One row for the removal: the role, and what became of their ungraded
-      // submissions (counts only).
+      // The route's row for the removal: the role, and what became of their
+      // ungraded submissions (counts only). For a completed removal the run's
+      // row says completed; this one is written only when slots were at stake
+      // (`removal: 'settled'`, staff.recordStaffRemoval).
       await ClassmojiService.staff.recordStaffRemoval(actor, {
         classroomId: classroom.id,
         userId: started.userId,

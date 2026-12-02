@@ -174,15 +174,6 @@ export const update = async (
   return user;
 };
 
-export const deleteByGitUsername = async (username: string, provider: GitProvider = 'GITHUB') => {
-  const user = await getPrisma().user.findFirst({
-    where: whereGitUsername(username, provider),
-    select: { id: true },
-  });
-  if (!user) throw new Error(`No user with ${provider} username ${username}`);
-  return getPrisma().user.delete({ where: { id: user.id } });
-};
-
 export const findRepositoriesPerStudent = async (classroom: StudentRepositoryClassroomContext) => {
   const includeRepos = {
     git_repos: {

@@ -19,7 +19,6 @@ import { createRepositoriesTask } from './gitRepo.ts';
 import { ensureGitInstallation, GitAppNotInstalledError } from '../helpers/gitInstallation.ts';
 import { retryOnDatabaseBlip, withDatabaseRetry } from '../helpers/databaseRetry.ts';
 import { retryOnGitBlip } from '../helpers/gitRetry.ts';
-import { publishAssignment } from '../helpers/publishAssignment.ts';
 import { ReleaseAudit } from '../helpers/systemAudit.ts';
 import { nanoid } from 'nanoid';
 import dayjs from 'dayjs';
@@ -366,8 +365,7 @@ export const addAssignmentToRepo = async (
   // Idempotency guard: skip if this repo already has this assignment. createIssue mints a
   // NEW GitHub issue every run, so a re-trigger (Sync, manual re-run, webhook redelivery)
   // would otherwise create duplicate issues + rows. Centralizing the guard here protects
-  // every caller (gh-create_git_repo, daily_git_repo_assignments_release, and the
-  // already-guarded release_git_repo_assignments_now).
+  // every caller (gh-create_git_repo and daily_git_repo_assignments_release).
   const existingAssignment = await ClassmojiService.gitRepoAssignment.findFirst({
     assignment_id: assignment.id,
     git_repo_id: studentRepo.id,
@@ -559,7 +557,7 @@ export const addAssignmentToRepo = async (
 
   // Without the row the issue exists but Classmoji never sees it submitted,
   // so a failed write fails this run rather than passing. A database blip is
-  // retried here, as the row's own task (cf-create_git_repo_assignment) did.
+  // retried here.
   await withDatabaseRetry(() =>
     createDatabaseRepositoryAssignment({ ...payload, id, issueNumber, provider })
   );
@@ -625,12 +623,6 @@ const isAssignmentGone = (error: unknown): boolean => {
   return where.includes('assignment_id');
 };
 
-export const createDatabaseRepositoryAssignmentTask = task({
-  id: 'cf-create_git_repo_assignment',
-  ...retryOnDatabaseBlip,
-  run: createDatabaseRepositoryAssignment,
-});
-
 export const addGraderToRepositoryAssignmentTask = task({
   id: 'add_grader_to_git_repo_assignment',
   // Safe to repeat: assigning on Github is a no-op the second time, and a
@@ -638,15 +630,6 @@ export const addGraderToRepositoryAssignmentTask = task({
   ...retryOnGitBlip,
   run: async (payload: GitRepoAssignmentGraderTaskPayload) => {
     return HelperService.addGraderToGitRepoAssignment(payload);
-  },
-});
-
-export const removeGraderFromRepositoryAssignmentTask = task({
-  id: 'remove_grader_from_git_repo_assignment',
-  // No caller today; grader moves go through move_grader_slot.
-  retry: { maxAttempts: 1 },
-  run: async (payload: GitRepoAssignmentGraderTaskPayload) => {
-    return HelperService.removeGraderFromGitRepoAssignment(payload);
   },
 });
 
@@ -1273,122 +1256,6 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
     } finally {
       // Only a classroom an error interrupted is still unwritten here.
       await release.record(RELEASE_SOURCE);
-    }
-  },
-});
-
-interface ReleaseAssignmentsNowPayload {
-  repositoryId: string;
-  // When omitted, every not-yet-released assignment in the repository is released.
-  assignmentIds?: string[];
-}
-
-/**
- * Release a repository's assignment(s) on demand — the same work the daily
- * release cron does, but immediately and scoped to one repository. Ensures the
- * student/team repos exist (creating them from the template if needed), then
- * creates the assignment issue on each repo and marks each assignment released.
- * The caller is expected to have already set release_at on the target
- * assignments so the student-facing release gate (is_published AND release_at)
- * is satisfied.
- */
-export const releaseAssignmentsNowTask = task({
-  id: 'release_git_repo_assignments_now',
-  // No caller today; the daily release covers it.
-  retry: { maxAttempts: 1 },
-  run: async (payload: ReleaseAssignmentsNowPayload, { ctx }: GitRepoAssignmentTaskContext) => {
-    const assignments = (await ClassmojiService.assignment.findForReleaseByRepository(
-      payload.repositoryId,
-      payload.assignmentIds
-    )) as ReleaseAssignmentRecord[];
-
-    if (assignments.length === 0) {
-      logger.info('No assignments to release now', { repositoryId: payload.repositoryId });
-      return;
-    }
-
-    const repository = assignments[0].repository;
-    const classroom = repository.classroom;
-    const gitOrg = classroom.git_organization;
-
-    let logins: string[] = [];
-    if (repository.type === 'INDIVIDUAL') {
-      const students: StudentRecord[] = await ClassmojiService.classroomMembership.findUsersByRole(
-        classroom.id,
-        'STUDENT'
-      );
-      logins = students.map(user => user.login || '').filter(login => login !== '');
-    } else if (repository.tag_id) {
-      const teams: TeamRecord[] = await ClassmojiService.organizationTag.findTeamsByTag(
-        repository.tag_id
-      );
-      logins = teams.map(team => team.slug);
-    }
-
-    const recipients = uniqueLogins(logins);
-
-    // An empty roster is a valid pre-term state — the instructor is staging the
-    // course before anyone enrols. Releasing still has to mark the assignments
-    // published, because that flag is what makes them visible to whoever joins
-    // later; only the per-student fanout is skipped. Returning here instead left
-    // the assignment stuck in draft while the UI reported success. Late joiners
-    // are provisioned by activateMembership, and Sync backfills either way.
-    if (recipients.length === 0) {
-      logger.info('No recipients yet — releasing assignments without fanout', {
-        repositoryId: payload.repositoryId,
-      });
-    }
-
-    const repositorySlug = repository.slug || titleToIdentifier(repository.title);
-    const repos = await ensureReposForLogins(
-      classroom,
-      repository,
-      repositorySlug,
-      recipients,
-      nanoid()
-    );
-    const findRepo = await repoFinderFor(classroom, repositorySlug, repos);
-
-    for await (const assignment of assignments) {
-      logger.info('Releasing assignment now', { title: assignment.title });
-
-      const payloads = (
-        await Promise.all(
-          recipients.map(async login => {
-            const studentRepo = findRepo(login);
-
-            if (!studentRepo) {
-              throw new Error(
-                `GitRepo not found after provisioning for ${login} in classroom ${classroom.slug}`
-              );
-            }
-            const repoName = studentRepo.name;
-
-            // Skip repos that already have this assignment so a re-run (or a
-            // retry after a partial failure) doesn't create duplicate issues.
-            const existing = await ClassmojiService.gitRepoAssignment.findFirst({
-              assignment_id: assignment.id,
-              git_repo_id: studentRepo.id,
-            });
-            if (existing) return null;
-
-            return {
-              payload: {
-                assignment,
-                organization: gitOrg,
-                repoName,
-                studentRepo,
-              },
-              options: { tags: ctx.run.tags },
-            };
-          })
-        )
-      ).filter((p): p is NonNullable<typeof p> => p !== null);
-
-      if (payloads.length > 0) {
-        await createGithubRepositoryAssignmentTask.batchTriggerAndWait(payloads);
-      }
-      await publishAssignment(assignment.id);
     }
   },
 });

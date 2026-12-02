@@ -13,6 +13,9 @@ import {
   applyPhaseUpdates,
   withSummaryParts,
   withIdMaps,
+  importFinishedAuditData,
+  API_KEYS_STRIPPED_NOTE,
+  isImportNote,
   importedSourceIds,
   buildSummaryParts,
   overallPercent,
@@ -477,5 +480,82 @@ describe('buildSummaryParts', () => {
 
   it('reports settings as a bare word, with no count', () => {
     expect(buildSummaryParts({ settings: true })).toEqual(['settings']);
+  });
+});
+
+describe('importFinishedAuditData', () => {
+  const job = (over: Record<string, unknown> = {}) => ({
+    status: 'COMPLETED',
+    phase: null,
+    source_classroom_id: 'src',
+    progress: { counts: { pages: 3, settings: true, modules: 2 } },
+    warnings: [],
+    ...over,
+  });
+
+  it('is null while the job is not finished', () => {
+    expect(importFinishedAuditData(job({ status: 'PENDING' }))).toBeNull();
+    expect(importFinishedAuditData(job({ status: 'RUNNING' }))).toBeNull();
+  });
+
+  it('completed, partial (with warnings, counted) and failed (with its phase)', () => {
+    expect(importFinishedAuditData(job())).toMatchObject({
+      event: 'import_finished',
+      status: 'completed',
+      source_classroom_id: 'src',
+      counts: { pages: 3, settings: true, modules: 2, slides: 0 },
+      warnings: 0,
+    });
+    expect(importFinishedAuditData(job({ warnings: ['a', 'b'] }))).toMatchObject({
+      status: 'partial',
+      warnings: 2,
+      notes: 0,
+    });
+    expect(importFinishedAuditData(job({ status: 'FAILED', phase: 'content' }))).toMatchObject({
+      status: 'failed',
+      failed_phase: 'content',
+    });
+    expect(importFinishedAuditData(job())).not.toHaveProperty('failed_phase');
+  });
+
+  it('a note is not an item that failed or was skipped: alone it leaves the import completed', () => {
+    expect(importFinishedAuditData(job({ warnings: [API_KEYS_STRIPPED_NOTE] }))).toMatchObject({
+      status: 'completed',
+      warnings: 1,
+      notes: 1,
+    });
+    // With an item warning beside it, the import is partial; both are counted.
+    expect(
+      importFinishedAuditData(job({ warnings: [API_KEYS_STRIPPED_NOTE, 'pages: one skipped'] }))
+    ).toMatchObject({ status: 'partial', warnings: 2, notes: 1 });
+    // A failure stays a failure, notes or not.
+    expect(
+      importFinishedAuditData(job({ status: 'FAILED', warnings: [API_KEYS_STRIPPED_NOTE] }))
+    ).toMatchObject({ status: 'failed', notes: 1 });
+  });
+
+  it('tells a note by its exact text only', () => {
+    expect(isImportNote(API_KEYS_STRIPPED_NOTE)).toBe(true);
+    expect(isImportNote(`${API_KEYS_STRIPPED_NOTE} `)).toBe(false);
+    expect(isImportNote('pages: one skipped')).toBe(false);
+    expect(isImportNote({ text: API_KEYS_STRIPPED_NOTE })).toBe(false);
+  });
+
+  it('keeps counts and codes only: unknown keys, bad numbers and a free-text phase are dropped', () => {
+    const data = importFinishedAuditData(
+      job({
+        status: 'FAILED',
+        phase: 'Error: token ghp_x',
+        progress: { counts: { pages: -1, slides: 2.5, title: 'Secret', settings: 'yes' } },
+        warnings: 'not a list',
+      })
+    );
+    expect(data).toMatchObject({
+      failed_phase: 'start',
+      warnings: 0,
+      notes: 0,
+      counts: { pages: 0, slides: 0, settings: false },
+    });
+    expect(JSON.stringify(data)).not.toMatch(/Secret|ghp_x/);
   });
 });

@@ -275,34 +275,126 @@ describe('recordNonMemberRefusal', () => {
 describe('recordPlatformAudit', () => {
   const row = {
     actor_id: 'admin-1',
-    action: 'classroom.delete',
-    target_type: 'classroom',
-    target_id: 'class-1',
-    classroom_id: 'class-1',
-    data: {},
+    action: 'oauth_grants.revoke',
+    target_type: 'user',
+    target_id: 'user-1',
+    classroom_id: null,
+    data: { tool: 'auth:oauth_grants.revoke' },
   };
 
-  it('reports a failed write as audit.write and still resolves', async () => {
+  it('after two failed writes: reported once as audit.write, one audit_miss line, resolves', async () => {
     const failure = new Error('connection terminated');
-    platformCreateMock.mockRejectedValueOnce(failure);
+    platformCreateMock.mockRejectedValue(failure);
 
-    await expect(audit.recordPlatformAudit(row)).resolves.toBeUndefined();
+    await expect(audit.recordPlatformAudit(row)).resolves.toEqual({
+      written: false,
+      reason: 'platform audit write failed: connection terminated',
+    });
 
+    expect(platformCreateMock).toHaveBeenCalledTimes(2);
     expect(captured).toHaveLength(1);
     expect(captured[0].error).toBe(failure);
     expect(captured[0].context).toEqual({
       surface: 'audit.write',
       tags: {
-        action: 'classroom.delete',
-        resource_type: 'classroom',
+        action: 'oauth_grants.revoke',
+        resource_type: 'user',
         table: 'platform_audit_logs',
       },
     });
+    const misses = vi.mocked(console.error).mock.calls.filter(call => call[0] === 'audit_miss');
+    expect(misses).toHaveLength(1);
+    expect(JSON.parse(String(misses[0][1]))).toEqual({
+      reason: 'platform audit write failed: connection terminated',
+      row,
+    });
+  });
+
+  it('tries once more after a failed write; a write the retry lands reports nothing', async () => {
+    platformCreateMock.mockRejectedValueOnce(new Error('connection reset'));
+    platformCreateMock.mockResolvedValueOnce({});
+
+    await expect(audit.recordPlatformAudit(row)).resolves.toEqual({ written: true });
+
+    expect(platformCreateMock).toHaveBeenCalledTimes(2);
+    expect(captured).toHaveLength(0);
+    expect(vi.mocked(console.error)).not.toHaveBeenCalled();
   });
 
   it('reports nothing when the write succeeds', async () => {
     platformCreateMock.mockResolvedValueOnce({});
-    await audit.recordPlatformAudit(row);
+    await expect(audit.recordPlatformAudit(row)).resolves.toEqual({ written: true });
+    expect(platformCreateMock).toHaveBeenCalledTimes(1);
     expect(captured).toHaveLength(0);
+  });
+});
+
+describe('recordNonMemberRefusal: retried only when nothing was written', () => {
+  /** An error the database answered the statement with (Prisma 7 over the pg adapter). */
+  const answered = (sqlState: string) =>
+    Object.assign(new Error(`Raw query failed. Code: \`${sqlState}\``), {
+      code: 'P2010',
+      meta: { driverAdapterError: { cause: { originalCode: sqlState, kind: 'postgres' } } },
+    });
+  const notSent = () =>
+    new Error('Connection failed while connecting', { cause: new Error('ECONNREFUSED') });
+  const misses = () => vi.mocked(console.error).mock.calls.filter(call => call[0] === 'audit_miss');
+
+  it.each([
+    ['no connection was made', notSent],
+    ['the pool had no free connection', () => new Error('timeout exceeded when trying to connect')],
+    ['a serialization failure (40001)', () => answered('40001')],
+    ['a cancelled statement (57014)', () => answered('57014')],
+  ])('%s: tried once more, and the retry that lands reports nothing', async (_label, error) => {
+    executeRawMock.mockRejectedValueOnce(error());
+    executeRawMock.mockResolvedValueOnce(1);
+
+    await audit.recordNonMemberRefusal({ userId: 'user-1', classroomId: 'class-1' });
+
+    expect(executeRawMock).toHaveBeenCalledTimes(2);
+    expect(captured).toHaveLength(0);
+    expect(misses()).toHaveLength(0);
+  });
+
+  it.each([
+    // The statement may have been committed: a second try could count the refusal twice.
+    [
+      'a connection lost while the statement ran',
+      () => new Error('Connection terminated unexpectedly'),
+    ],
+    ['an error of an unknown shape', () => new Error('something else')],
+    // Refused for its input: the same statement fails the same way again.
+    ['an unknown user or classroom (23503)', () => answered('23503')],
+    ['bad data (22P02)', () => answered('22P02')],
+    // The session ended: when the statement stopped is not known.
+    ['the server shutting down (57P01)', () => answered('57P01')],
+    ['a connection exception (08006)', () => answered('08006')],
+  ])('%s: not tried again; one audit_miss line, reported once', async (_label, error) => {
+    const failure = error();
+    executeRawMock.mockRejectedValueOnce(failure);
+
+    await audit.recordNonMemberRefusal({ userId: 'user-1', classroomId: 'class-1' });
+
+    expect(executeRawMock).toHaveBeenCalledTimes(1);
+    expect(captured).toHaveLength(1);
+    expect(captured[0].error).toBe(failure);
+    expect(misses()).toHaveLength(1);
+  });
+
+  it('a retry that fails too: one audit_miss line and one report, for the last failure', async () => {
+    const last = notSent();
+    executeRawMock.mockRejectedValueOnce(notSent()).mockRejectedValueOnce(last);
+
+    await expect(
+      audit.recordNonMemberRefusal({ userId: 'user-1', classroomId: 'class-1' })
+    ).resolves.toBeUndefined();
+
+    expect(executeRawMock).toHaveBeenCalledTimes(2);
+    expect(captured).toHaveLength(1);
+    expect(captured[0].error).toBe(last);
+    expect(misses()).toHaveLength(1);
+    expect(JSON.parse(String(misses()[0][1])).reason).toBe(
+      'non-member refusal write failed: Connection failed while connecting'
+    );
   });
 });

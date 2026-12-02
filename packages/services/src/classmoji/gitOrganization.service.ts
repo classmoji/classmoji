@@ -266,49 +266,6 @@ export const update = async (id: string, updates: Prisma.GitOrganizationUpdateIn
   });
 };
 
-/**
- * Delete a GitOrganization by ID
- * @param {string} id - UUID of the GitOrganization
- * @returns {Promise<Object>}
- */
-export const deleteById = async (id: string) => {
-  return getPrisma().gitOrganization.delete({
-    where: { id },
-  });
-};
-
-/**
- * Count classrooms in a GitOrganization
- * Used to determine if it's safe to delete the GitOrganization
- * @param {string} gitOrgId - UUID of the GitOrganization
- * @returns {Promise<number>}
- */
-export const countClassrooms = async (gitOrgId: string) => {
-  return getPrisma().classroom.count({
-    where: { git_org_id: gitOrgId },
-  });
-};
-
-/**
- * Delete GitOrganization only if it has no classrooms
- * Returns true if deleted, false if still has classrooms
- * @param {string} gitOrgId - UUID of the GitOrganization
- * @returns {Promise<boolean>}
- */
-export const deleteIfOrphaned = async (gitOrgId: string) => {
-  const classroomCount = await countClassrooms(gitOrgId);
-
-  if (classroomCount > 0) {
-    return false;
-  }
-
-  await getPrisma().gitOrganization.delete({
-    where: { id: gitOrgId },
-  });
-
-  return true;
-};
-
 // ---------------------------------------------------------------------------
 // Installation repair
 //

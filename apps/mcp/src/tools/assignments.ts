@@ -67,12 +67,22 @@
  * missing repo (repo_sync / web Sync) and never publishes the repository (repo_publish).
  * assignment_create runs it when the assignment is created published.
  *
- * Backbone: ClassmojiService.assignment.update — the NOTIFYING path, which on
- * a QUIZ row also writes the quiz's own copy of its due date, weight and status
- * in the same transaction (fires
- * ASSIGNMENT_DUE_DATE_CHANGED on deadline change and ASSIGNMENT_GRADED on a
- * false→true grades_released flip). Never assignment.releaseGrades, which is
- * the same DB write with the notification silently skipped (plan §5.2 gap 7).
+ * Backbone: ClassmojiService.assignment.updateWithPrevious (what `update`
+ * runs) — the NOTIFYING path, which on a QUIZ row also writes the quiz's own
+ * copy of its due date, weight and status in the same transaction (fires
+ * ASSIGNMENT_DUE_DATE_CHANGED on deadline change), and answers the values it
+ * replaced, read under the row's lock, so the audit row names only the fields
+ * that changed, with their old values (`previous`), and none is written when
+ * nothing did. grades_released is part of that one write (ASSIGNMENT_GRADED
+ * on a false→true flip), so an update is never half applied; its row is
+ * assignment.recordGradesReleased's, built from the same previous and updated
+ * values, the row the web's release (assignment.setGradesReleased) writes.
+ * email_students false (only with grades_released true, so under that field's
+ * tiers) makes the release's ASSIGNMENT_GRADED notice bell-only, as the web's
+ * "Release without emailing" does; the row then carries email_students: false.
+ * Any other notice of the same write (a moved deadline) still emails.
+ * Never assignment.releaseGrades, which is the same DB write with the
+ * notification silently skipped (plan §5.2 gap 7).
  * updateInClassroom (the web path for the date fields) runs the same
  * notifyAfterUpdate, which ignores grader_deadline and release_at: neither
  * schedules anything in the service (the release above is the caller's
@@ -114,10 +124,37 @@ import {
   ok,
   OWNER_ONLY,
   OWNER_TEACHER,
+  noteServiceAudit,
   requireClassroomCtx,
   scopedNotFound,
+  serviceActor,
   writeAudit,
 } from './shared.ts';
+
+/** The columns assignment_update's own row records (grades_released has the service's row). */
+type AssignmentUpdateField =
+  | 'title'
+  | 'is_published'
+  | 'student_deadline'
+  | 'weight'
+  | 'grader_deadline'
+  | 'release_at'
+  | 'closes_at'
+  | 'tokens_per_hour';
+
+/** A stored value as an audit row records it: dates as ISO strings, absent as null. */
+const recordedValue = (value: unknown): string | number | boolean | null =>
+  value instanceof Date
+    ? value.toISOString()
+    : typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+      ? value
+      : null;
+
+/** Whether two stored values are the same (dates by their time). */
+const sameValue = (a: unknown, b: unknown): boolean =>
+  a instanceof Date || b instanceof Date
+    ? a instanceof Date && b instanceof Date && a.getTime() === b.getTime()
+    : (a ?? null) === (b ?? null);
 
 /** What putting an assignment into the existing student repos did, for the response. */
 interface ReleaseOutcome {
@@ -197,6 +234,7 @@ interface AssignmentUpdateArgs {
   student_deadline?: string;
   weight?: number;
   grades_released?: boolean;
+  email_students?: boolean;
   grader_deadline?: string | null;
   release_at?: string | null;
   closes_at?: string | null;
@@ -237,7 +275,8 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     'Publishing a repo assignment, or moving its release_at, adds it to existing student ' +
     'repositories once released and its repository is published (an issue each in ISSUE ' +
     'mode); opened_in_repos counts them, release_note says why none. Releasing grades ' +
-    'notifies graded students; moving the student deadline notifies affected students. ' +
+    'notifies graded students (bell and email; email_students false: no email); moving the ' +
+    'student deadline notifies affected students. ' +
     'release_at is when a repo assignment opens in ' +
     'student repos (checked hourly); on a quiz, when a published quiz opens. ' +
     'closes_at (quiz only) stops new attempts. grades_released is refused on a quiz (its ' +
@@ -274,6 +313,13 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       .boolean()
       .optional()
       .describe('Whether grades for this assignment are visible to students'),
+    email_students: z
+      .boolean()
+      .optional()
+      .describe(
+        'Only with grades_released true. false: graded students get the in-app notice but no ' +
+          'email. Default true. Other notices (a moved deadline) still email'
+      ),
     // Nullable, unlike on assignment_create: the web edit form clears either
     // date by sending null (AssignmentFormModal toIso → updateInClassroom).
     grader_deadline: isoDateTime()
@@ -326,14 +372,20 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     }
     if (args.student_deadline !== undefined) setDate('student_deadline', args.student_deadline);
     if (args.weight !== undefined) updates.weight = values.weight = args.weight;
-    if (args.grades_released !== undefined) {
-      updates.grades_released = values.grades_released = args.grades_released;
-    }
+    if (args.grades_released !== undefined) updates.grades_released = args.grades_released;
     if (args.grader_deadline !== undefined) setDate('grader_deadline', args.grader_deadline);
     if (args.release_at !== undefined) setDate('release_at', args.release_at);
     if (args.closes_at !== undefined) setDate('closes_at', args.closes_at);
     if (args.tokens_per_hour !== undefined) {
       updates.tokens_per_hour = values.tokens_per_hour = args.tokens_per_hour;
+    }
+    // Not a column: it says whether this call's release emails the students,
+    // so it goes with a release and nothing else.
+    if (args.email_students !== undefined && args.grades_released !== true) {
+      throw new ToolError(
+        'invalid_params',
+        'email_students applies to a grades release: pass it with grades_released true'
+      );
     }
 
     // What the caller asked to change, for the empty check and the role tier.
@@ -441,7 +493,14 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       }
     }
 
-    const fields = Object.keys(updates);
+    // One write for every field, grades_released included, so the update is
+    // never half applied. grades_released is recorded through
+    // assignment.recordGradesReleased, from this write's previous and updated
+    // values: the row the web's release writes. The other fields are this
+    // tool's row.
+    const columns = Object.keys(updates).filter(
+      (field): field is AssignmentUpdateField => field !== 'grades_released'
+    );
     let updated: Pick<
       typeof assignment,
       | 'id'
@@ -456,9 +515,16 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       | 'tokens_per_hour'
     > = assignment;
     let release: ReleaseOutcome | null = null;
-    if (fields.length > 0) {
+    if (Object.keys(updates).length > 0) {
+      let previous: Awaited<
+        ReturnType<typeof ClassmojiService.assignment.updateWithPrevious>
+      >['previous'];
       try {
-        updated = await ClassmojiService.assignment.update(assignment.id, updates);
+        ({ previous, updated } = await ClassmojiService.assignment.updateWithPrevious(
+          assignment.id,
+          updates,
+          { emailGradedStudents: args.email_students !== false }
+        ));
       } catch (error) {
         if (args.title !== undefined && isUniqueTitleViolation(error)) {
           throw new ToolError(
@@ -467,6 +533,21 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
           );
         }
         throw error;
+      }
+      // The fields this write changed, from the values it replaced (read under
+      // the row's lock): their new values, and the old ones beside them.
+      const fields = columns.filter(
+        field =>
+          !sameValue(
+            (previous as Record<string, unknown> | null)?.[field],
+            (updated as Record<string, unknown>)[field]
+          )
+      );
+      const previousValues: Record<string, string | number | boolean | null> = {};
+      for (const field of fields) {
+        previousValues[field] = recordedValue(
+          (previous as Record<string, unknown> | null)?.[field]
+        );
       }
       // Published, or the release date moved: put it into the student repos
       // that exist (see the header). Never on an unpublish: a past release_at
@@ -486,27 +567,47 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
         if (release.opened_in_repos > 0 && !updated.is_published) {
           updated = { ...updated, is_published: true };
           values.is_published = true;
-          if (!fields.includes('is_published')) fields.push('is_published');
+          if (!fields.includes('is_published')) {
+            fields.push('is_published');
+            previousValues.is_published = false;
+          }
         }
       }
-      await writeAudit(ctx, {
-        resource_type: 'ASSIGNMENT',
-        resource_id: assignment.id,
-        action: 'UPDATE',
-        // `value`: a digest of what was written, to tell edits apart in the log.
-        data: {
-          tool: 'assignment_update',
-          fields,
-          values,
-          value: JSON.stringify(values),
-          ...(release
-            ? {
-                opened_in_repos: release.opened_in_repos,
-                ...(release.failed ? { open_in_repos_failed: true } : {}),
-              }
-            : {}),
-        },
-      });
+      const changedValues = Object.fromEntries(fields.map(field => [field, values[field] ?? null]));
+      // Only a write that changed something, or queued the assignment into
+      // repos, is a row: the same values again change nothing.
+      if (fields.length > 0 || (release?.opened_in_repos ?? 0) > 0) {
+        await writeAudit(ctx, {
+          resource_type: 'ASSIGNMENT',
+          resource_id: assignment.id,
+          action: 'UPDATE',
+          // `value`: a digest of what was written, to tell edits apart in the log.
+          data: {
+            tool: 'assignment_update',
+            fields,
+            values: changedValues,
+            value: JSON.stringify(changedValues),
+            previous: previousValues,
+            ...(release
+              ? {
+                  opened_in_repos: release.opened_in_repos,
+                  ...(release.failed ? { open_in_repos_failed: true } : {}),
+                }
+              : {}),
+          },
+        });
+      }
+      if (args.grades_released !== undefined) {
+        const released = await ClassmojiService.assignment.recordGradesReleased({
+          assignmentId: assignment.id,
+          classroomId: classroom.classroomId,
+          previous,
+          updated,
+          emailStudents: args.email_students !== false,
+          actor: serviceActor(ctx, 'assignment_update'),
+        });
+        noteServiceAudit(ctx, released.audit);
+      }
     }
 
     return ok({

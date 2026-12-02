@@ -191,13 +191,19 @@ describe('a person’s writers never produce a system row', () => {
     resource_type: 'PAGES' as const,
     resource_id: 'page-1',
     action: 'UPDATE' as const,
+    data: { tool: 'web:pages.update' },
   };
 
   it.each([
     ['a null user', { ...person, user_id: null as unknown as string }, 'missing user_id'],
     [
       'a null user carrying the marker',
-      { ...person, user_id: null as unknown as string, role: null, data: { actor: 'system' } },
+      {
+        ...person,
+        user_id: null as unknown as string,
+        role: null,
+        data: { actor: 'system', tool: 'web:pages.update' },
+      },
       'missing user_id',
     ],
     [
@@ -207,7 +213,7 @@ describe('a person’s writers never produce a system row', () => {
     ],
     [
       'a read by a user carrying the marker',
-      { ...person, action: 'VIEW' as const, data: { actor: 'system' } },
+      { ...person, action: 'VIEW' as const, data: { actor: 'system', tool: 'web:pages.read' } },
       'a row with a user cannot carry data.actor "system"',
     ],
   ])('create refuses %s (AuditInputError outside production)', async (_label, entry, reason) => {
@@ -224,7 +230,7 @@ describe('a person’s writers never produce a system row', () => {
   it('in production a user row carrying the marker is not written: one audit_miss line', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const entry = { ...person, data: { actor: 'system' } };
+    const entry = { ...person, data: { actor: 'system', tool: 'web:pages.update' } };
     expect(await audit.record(entry)).toEqual({ written: false, reason: 'invalid input' });
     expect(error).toHaveBeenCalledExactlyOnceWith(
       'audit_miss',
@@ -234,7 +240,7 @@ describe('a person’s writers never produce a system row', () => {
   });
 
   it('an actor key with another value is ordinary data', async () => {
-    await audit.create({ ...person, data: { actor: 'teacher' } });
+    await audit.create({ ...person, data: { actor: 'teacher', tool: 'web:pages.update' } });
     expect(createMock).toHaveBeenCalledTimes(1);
   });
 

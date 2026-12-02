@@ -4,12 +4,13 @@
  *
  * Two policies are pinned here:
  *
- * roster — the whole teaching team may read the roster, but the OWNER-only
- * field split is part of the policy, not a detail: contact fields (email,
- * school_id) and the membership grade fields (letter_grade, comment) are
- * present for an OWNER and ABSENT — not null — for a TEACHER or ASSISTANT.
- * The webapp roster route (admin.$class.students) applies the same split in
- * its loader; the two are meant to stay in step.
+ * roster — the whole teaching team may read the roster, but the field split
+ * is part of the policy, not a detail: contact fields (email, school_id) are
+ * present for an OWNER and ABSENT — not null — for a TEACHER or ASSISTANT, as
+ * in the webapp roster route's loader (admin.$class.students). The membership
+ * grade fields (letter_grade, the override; comment, the private staff note)
+ * are present for an OWNER and a TEACHER, the gradebook's tier, and absent
+ * for an ASSISTANT.
  *
  * teams — a STUDENT sees the teams they are a member of, and only those.
  * Membership is the whole test: the `is_visible` flag does not widen it. The
@@ -69,7 +70,8 @@ const STUDENT_ROW = {
   comment: 'strong on recursion',
 };
 
-const OWNER_ONLY_FIELDS = ['email', 'school_id', 'letter_grade', 'comment'] as const;
+const CONTACT_FIELDS = ['email', 'school_id'] as const;
+const GRADE_FIELDS = ['letter_grade', 'comment'] as const;
 
 beforeEach(() => {
   findUsersByRole.mockReset();
@@ -100,32 +102,69 @@ describe('roster resource', () => {
     });
   });
 
-  it.each([['TEACHER'], ['ASSISTANT']] as const)(
-    '%s reads the roster identity fields, with the owner-only fields absent (not null)',
-    async role => {
-      const payload = await read<{
-        count: number;
-        students: Array<Record<string, unknown>>;
-      }>(rosterResource, ctxFor(role, 'staff-1'));
+  it('gives a TEACHER the grade fields but not the contact fields (absent, not null)', async () => {
+    const payload = await read<{
+      count: number;
+      students: Array<Record<string, unknown>>;
+    }>(rosterResource, ctxFor('TEACHER', 'teacher-1'));
 
-      expect(payload.count).toBe(1);
-      const row = payload.students[0];
-      // The roster is readable — identity and status still come through.
-      expect(row).toMatchObject({
-        id: 'student-1',
-        name: 'Ada Lovelace',
-        login: 'ada',
-        is_grader: false,
-        has_accepted_invite: true,
-      });
-      // The keys must be missing entirely, so nothing to reveal downstream.
-      for (const field of OWNER_ONLY_FIELDS) {
-        expect(field in row).toBe(false);
-      }
-      expect(JSON.stringify(payload)).not.toContain('ada@school.test');
-      expect(JSON.stringify(payload)).not.toContain('F00123');
+    const row = payload.students[0];
+    expect(row).toMatchObject({
+      id: 'student-1',
+      login: 'ada',
+      letter_grade: 'A-',
+      comment: 'strong on recursion',
+    });
+    for (const field of CONTACT_FIELDS) {
+      expect(field in row).toBe(false);
     }
-  );
+    expect(JSON.stringify(payload)).not.toContain('ada@school.test');
+    expect(JSON.stringify(payload)).not.toContain('F00123');
+  });
+
+  it("withholds the note and override on the caller's own row (staff also enrolled)", async () => {
+    findUsersByRole.mockResolvedValue([
+      STUDENT_ROW,
+      { ...STUDENT_ROW, id: 'teacher-1', comment: 'about the teacher', letter_grade: 'B' },
+    ]);
+    const payload = await read<{ students: Array<Record<string, unknown>> }>(
+      rosterResource,
+      ctxFor('TEACHER', 'teacher-1')
+    );
+    expect(payload.students[0]).toMatchObject({
+      letter_grade: 'A-',
+      comment: 'strong on recursion',
+    });
+    expect(payload.students[1]).toMatchObject({ letter_grade: null, comment: null });
+    expect(JSON.stringify(payload)).not.toContain('about the teacher');
+  });
+
+  it('gives an ASSISTANT identity only: no contact or grade fields, the note never', async () => {
+    const payload = await read<{
+      count: number;
+      students: Array<Record<string, unknown>>;
+    }>(rosterResource, ctxFor('ASSISTANT', 'staff-1'));
+
+    expect(payload.count).toBe(1);
+    const row = payload.students[0];
+    // The roster is readable — identity and status still come through.
+    expect(row).toMatchObject({
+      id: 'student-1',
+      name: 'Ada Lovelace',
+      login: 'ada',
+      is_grader: false,
+      has_accepted_invite: true,
+    });
+    // The keys must be missing entirely, so nothing to reveal downstream.
+    for (const field of [...CONTACT_FIELDS, ...GRADE_FIELDS]) {
+      expect(field in row).toBe(false);
+    }
+    const text = JSON.stringify(payload);
+    expect(text).not.toContain('ada@school.test');
+    expect(text).not.toContain('F00123');
+    expect(text).not.toContain('strong on recursion');
+    expect(text).not.toContain('A-');
+  });
 });
 
 // ─── teams: a student sees their own teams ───────────────────────────────────
