@@ -13,6 +13,17 @@
  *                            a resolution writes is shown to the student (quiz
  *                            regrade design, rev 2), so it is theirs to read.
  *
+ * Submission feedback (the teaching team's one text per submission,
+ * `submission_feedback`): get_submission / `submission` carry the assignment's
+ * `feedback_place`, the issue link for an ISSUE place (`feedback_url`) and the
+ * text with its author and time (`feedback`) through
+ * `submissionFeedback.findForStaff`; the lists carry only `feedback_set`, from
+ * ONE `idsWithFeedbackForStaff` call per list, never the text. The services
+ * apply both rules themselves: a text is shown or counted only while the
+ * assignment's place is IN_APP (one left from an earlier place stays hidden),
+ * and a staff member's own submission is withheld while its grades are
+ * unreleased. The place is checked here as well, before the read.
+ *
  * A regrade request targets a repo submission (`submission`) or a quiz
  * attempt (`quiz`: the quiz, the attempt and its grade as emoji on the
  * classroom's scale, never a number). Where the classroom shows no quizzes,
@@ -28,6 +39,7 @@ import {
   submittedCommit,
   type GitWebContext,
 } from '@classmoji/utils';
+import type { StaffFeedbackRead } from '@classmoji/services';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
 import { ToolError } from '../mcp/errors.ts';
@@ -59,8 +71,16 @@ import {
  * `is_late_override`. Unlike the dashboard late count (`isCountedLate`),
  * which counts submitted work only, an unsubmitted row can be late here.
  * Every source must load `token_transactions`, refunds included.
+ *
+ * `feedback_set`: the assignment keeps its feedback in Classmoji and the
+ * submission has a text the viewer may read (`feedbackIds`, from
+ * `feedbackSetIds` for the whole list; never the text itself).
  */
-export function queueRow(s: SubmissionLike, git: GitWebContext | null) {
+export function queueRow(
+  s: SubmissionLike,
+  git: GitWebContext | null,
+  feedbackIds: ReadonlySet<string>
+) {
   const lateness = {
     closed_at: s.closed_at ?? null,
     assignment: s.assignment ?? null,
@@ -89,7 +109,52 @@ export function queueRow(s: SubmissionLike, git: GitWebContext | null) {
     graders: graderRefs(s.graders),
     issue_url: issueUrl(git, s),
     repo_url: repoUrl(git, s),
+    feedback_set: keepsFeedbackInApp(s) && feedbackIds.has(s.id),
   };
+}
+
+/**
+ * Whether the submission's assignment keeps its feedback in Classmoji. Strict:
+ * a row without its assignment's place shows no text and counts none.
+ */
+function keepsFeedbackInApp(s: SubmissionLike): boolean {
+  return s.assignment?.feedback_place === 'IN_APP';
+}
+
+/**
+ * The submissions of `rows` with a feedback text the viewer may read, for
+ * `queueRow`'s `feedback_set`: ONE `idsWithFeedbackForStaff` call for the
+ * whole list (scoped to the authorized classroom, the viewer from the token),
+ * over the rows whose assignment keeps its feedback in Classmoji only. No call
+ * when none does.
+ */
+export async function feedbackSetIds(
+  ctx: ToolContext,
+  rows: readonly SubmissionLike[]
+): Promise<Set<string>> {
+  const ids = rows.filter(keepsFeedbackInApp).map(s => s.id);
+  if (ids.length === 0) return new Set();
+  return ClassmojiService.submissionFeedback.idsWithFeedbackForStaff({
+    classroomId: classroomCtx(ctx).classroomId,
+    gitRepoAssignmentIds: ids,
+    viewerId: ctx.viewer.userId,
+  });
+}
+
+/**
+ * What get_submission shows of a submission's feedback, from the staff read
+ * (`findForStaff`, null when no read was made): the text only while the place
+ * is IN_APP and the viewer may read it (not their own unreleased submission).
+ */
+function staffFeedbackView(read: StaffFeedbackRead | null) {
+  const feedback = read && !read.withheld ? read.feedback : null;
+  return feedback
+    ? {
+        text: feedback.body,
+        author: feedback.author ? { id: feedback.author.id, name: feedback.author.name } : null,
+        updated_at: feedback.updatedAt,
+      }
+    : null;
 }
 
 export interface EmojiScaleRow {
@@ -169,7 +234,8 @@ export const gradingQueueResource: ResourceDefinition = {
     'has extension_hours (hours bought with tokens, net of refunds) and is_late (past ' +
     'student_deadline plus extension_hours; false when is_late_override). is_late includes ' +
     'unsubmitted rows past that time, unlike the dashboard late count, which counts submitted ' +
-    'work only. Teaching team only.',
+    'work only. feedback_set: the submission has an in-app feedback text (the text is in ' +
+    'the submission detail). Teaching team only.',
   scope: 'read',
   roles: TEACHING_TEAM,
   // Every student's submissions: a staff read of student data.
@@ -188,13 +254,14 @@ export const gradingQueueResource: ResourceDefinition = {
       loadGradingQueueData(classroomId),
     ]);
 
+    const mine = assignedToMe.map(g => g.git_repo_assignment).filter(Boolean);
+    // One read for both lists (the assigned rows are rows of `all`).
+    const feedbackIds = await feedbackSetIds(ctx, [...all, ...mine]);
+
     return {
       emoji_scale,
-      assigned_to_me: assignedToMe
-        .map(g => g.git_repo_assignment)
-        .filter(Boolean)
-        .map(s => queueRow(s, git)),
-      all: all.map(s => queueRow(s, git)),
+      assigned_to_me: mine.map(s => queueRow(s, git, feedbackIds)),
+      all: all.map(s => queueRow(s, git, feedbackIds)),
     };
   },
 };
@@ -211,7 +278,9 @@ export const submissionResource: ResourceDefinition = {
     'is_extra_credit and module_title; team_members on a team submission; submitted_commit ' +
     "(push mode: the student's newest commit by closed_at, else by the deadline plus " +
     'extension_hours); autograding (the run on that commit, else the latest by that time; ' +
-    'advisory, never a grade); open_regrade_request (or null). Teaching team only. ' +
+    'advisory, never a grade); open_regrade_request (or null); feedback_place, feedback_url ' +
+    '(the issue, ISSUE place) and feedback ({text, author, updated_at} or null; IN_APP place ' +
+    'only, null on your own submission until released). Teaching team only. ' +
     'submissionId comes from the grading-queue resource.',
   scope: 'read',
   roles: TEACHING_TEAM,
@@ -326,7 +395,21 @@ export const submissionResource: ResourceDefinition = {
     const provider = orgProvider(ctx);
     const openRequest = submission.regrade_requests?.[0] ?? null;
 
-    const row = queueRow(submission, git);
+    // The feedback text, read only where the assignment keeps it in Classmoji
+    // (a text left from an earlier place stays hidden), as the viewer may read
+    // it; its `feedback_set` in the row comes from the same read.
+    const feedbackPlace = assignment?.feedback_place ?? null;
+    const feedbackRead =
+      feedbackPlace === 'IN_APP'
+        ? await ClassmojiService.submissionFeedback.findForStaff({
+            classroomId,
+            gitRepoAssignmentId: submission.id,
+            viewerId: ctx.viewer.userId,
+          })
+        : null;
+    const feedback = staffFeedbackView(feedbackRead);
+
+    const row = queueRow(submission, git, new Set(feedback ? [submission.id] : []));
     return {
       ...row,
       // What the panel shows beside the title, and the late hours it shows
@@ -374,6 +457,10 @@ export const submissionResource: ResourceDefinition = {
             created_at: openRequest.created_at,
           }
         : null,
+      // Where the student reads the feedback, and what staff read of it here.
+      feedback_place: feedbackPlace,
+      feedback_url: feedbackPlace === 'ISSUE' ? row.issue_url : null,
+      feedback,
     };
   },
 };

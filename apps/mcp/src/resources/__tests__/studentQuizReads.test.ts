@@ -45,8 +45,11 @@ vi.mock('@classmoji/auth/server', () => ({
   assertProTier: (...a: unknown[]) => mocks.assertProTier(...a),
 }));
 
-vi.mock('@classmoji/services', () => ({
+vi.mock('@classmoji/services', async () => ({
   ClassmojiService: {
+    // The real student read, over the prisma stub (no released text: none).
+    submissionFeedback:
+      await import('../../../../../packages/services/src/classmoji/submissionFeedback.service.ts'),
     quiz: { getQuizzesForStudent: (...a: unknown[]) => mocks.getQuizzesForStudent(...a) },
     entitlement: {
       quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisibleOrThrow(...a),

@@ -8,7 +8,15 @@
  * progress on REPO assignments.
  */
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { openToStudents, titleToIdentifier, withLogins } from '@classmoji/utils';
+import {
+  feedbackPlaceRefusal,
+  openToStudents,
+  resolveFeedbackPlaceUpdate,
+  titleToIdentifier,
+  withLogins,
+  type FeedbackPlace,
+  type FeedbackPlaceRefusal,
+} from '@classmoji/utils';
 import type { AssignmentType, Prisma } from '@classmoji/database/client';
 import * as entitlementService from './entitlement.service.ts';
 import * as notificationService from './notification.service.ts';
@@ -30,6 +38,27 @@ import {
 
 /** The Prisma client, or an interactive transaction's client. */
 type Db = Prisma.TransactionClient;
+
+/**
+ * A write that names a feedback place the assignment cannot have
+ * (`feedbackPlaceRefusal` in @classmoji/utils): `reason` is the rule's typed
+ * answer, for the web and MCP to word themselves. Nothing has been written.
+ */
+export class FeedbackPlaceError extends Error {
+  reason: FeedbackPlaceRefusal;
+
+  constructor(reason: FeedbackPlaceRefusal) {
+    super(`Feedback place refused: ${reason}`);
+    this.name = 'FeedbackPlaceError';
+    this.reason = reason;
+  }
+}
+
+/** A Prisma update value as written (`x` or `{ set: x }`). */
+const plainValue = (value: unknown): unknown =>
+  value !== null && typeof value === 'object' && 'set' in value
+    ? (value as { set: unknown }).set
+    : value;
 
 /**
  * Find an Assignment by ID
@@ -410,6 +439,16 @@ const weightToStore = (weight: number | undefined | null) => Number(weight ?? 10
 
 const createWith = async (db: Db, data: Prisma.AssignmentUncheckedCreateInput) => {
   const type = await validateTarget(data, db);
+  // A place named by the caller follows the one rule (REPO only, offered, and
+  // ISSUE with issue submission); left out, the row takes the default.
+  if (data.feedback_place !== undefined) {
+    const reason = feedbackPlaceRefusal({
+      type,
+      submissionMode: data.submission_mode ?? 'ISSUE',
+      place: data.feedback_place,
+    });
+    if (reason) throw new FeedbackPlaceError(reason);
+  }
   return db.assignment.create({
     data: {
       ...data,
@@ -499,11 +538,36 @@ export const updateWithPrevious = async (
         release_at: true,
         closes_at: true,
         tokens_per_hour: true,
+        type: true,
+        submission_mode: true,
+        feedback_place: true,
       },
     });
+    // The feedback place, checked against the row as locked: a place sent is
+    // refused or written; a mode moving off ISSUE takes an Issue place back
+    // to In Classmoji in this same write.
+    let data = updates;
+    if (previous && ('feedback_place' in updates || 'submission_mode' in updates)) {
+      const resolved = resolveFeedbackPlaceUpdate({
+        type: previous.type,
+        current: {
+          submissionMode: previous.submission_mode,
+          feedbackPlace: previous.feedback_place,
+        },
+        submissionMode:
+          'submission_mode' in updates
+            ? (plainValue(updates.submission_mode) as string | undefined)
+            : undefined,
+        feedbackPlace: 'feedback_place' in updates ? plainValue(updates.feedback_place) : undefined,
+      });
+      if (!resolved.ok) throw new FeedbackPlaceError(resolved.reason);
+      if (resolved.feedbackPlace !== undefined) {
+        data = { ...updates, feedback_place: resolved.feedbackPlace };
+      }
+    }
     const updated = await tx.assignment.update({
       where: { id },
-      data: updates,
+      data,
       include: {
         module: true,
         repository: true,
@@ -738,6 +802,12 @@ export interface AssignmentWriteInput {
   type: AssignmentTargetType;
   /** REPO assignments only: ISSUE (close an issue) or REPO (a push submits). */
   submission_mode?: SubmissionModeInput;
+  /**
+   * REPO assignments only: where feedback goes (`FEEDBACK_PLACES_OFFERED`;
+   * ISSUE needs submission_mode ISSUE). Left out: the default (IN_APP) on
+   * create, unchanged on update. Refused with `FeedbackPlaceError`.
+   */
+  feedback_place?: FeedbackPlace;
   repository_id?: string | null;
   quiz_id?: string | null;
   form_id?: string | null;
@@ -866,6 +936,8 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
     module_id: input.module_id,
     type: input.type,
     submission_mode: input.type === 'REPO' ? (input.submission_mode ?? 'ISSUE') : 'ISSUE',
+    // Checked by `create` (FeedbackPlaceError): a quiz or form names none.
+    ...(input.feedback_place !== undefined ? { feedback_place: input.feedback_place } : {}),
     repository_id: input.repository_id ?? null,
     quiz_id: input.quiz_id ?? null,
     form_id: input.form_id ?? null,
@@ -889,6 +961,14 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
  * (change the kind by deleting and recreating); everything else is editable.
  * Notifications fire exactly as they do for `update`. On a QUIZ row the quiz
  * is mirrored in the same transaction (a new title renames the quiz).
+ *
+ * The feedback place is decided under the row lock from the row as it stands
+ * (`resolveFeedbackPlaceUpdate`): a place sent is checked against the mode the
+ * row will have and refused with `FeedbackPlaceError` (nothing written); a
+ * mode moving to push while the place is Issue, with no place sent, sets In
+ * Classmoji in the same write. The answer's `feedbackPlaceReset` says so,
+ * for the caller's audit row (`feedback_place` among its fields). Stored
+ * feedback text is never touched.
  */
 export const updateInClassroom = async (
   id: string,
@@ -949,7 +1029,7 @@ export const updateInClassroom = async (
   if (input.tokens_per_hour !== undefined) data.tokens_per_hour = input.tokens_per_hour;
   if (input.grades_released !== undefined) data.grades_released = input.grades_released;
 
-  const { before, updated } = await prisma.$transaction(async tx => {
+  const { before, updated, feedbackPlaceReset } = await prisma.$transaction(async tx => {
     // Locked, then read again: the publish state and deadline the
     // notifications compare against are the ones this write replaced.
     await tx.$queryRaw`SELECT id FROM assignments WHERE id = ${id} FOR UPDATE`;
@@ -960,8 +1040,23 @@ export const updateInClassroom = async (
         grades_released: true,
         is_published: true,
         release_at: true,
+        type: true,
+        submission_mode: true,
+        feedback_place: true,
       },
     });
+    let feedbackPlaceReset = false;
+    if (before && (input.feedback_place !== undefined || data.submission_mode !== undefined)) {
+      const resolved = resolveFeedbackPlaceUpdate({
+        type: before.type,
+        current: { submissionMode: before.submission_mode, feedbackPlace: before.feedback_place },
+        submissionMode: data.submission_mode as string | undefined,
+        feedbackPlace: input.feedback_place,
+      });
+      if (!resolved.ok) throw new FeedbackPlaceError(resolved.reason);
+      if (resolved.feedbackPlace !== undefined) data.feedback_place = resolved.feedbackPlace;
+      feedbackPlaceReset = resolved.reset;
+    }
     const row = await tx.assignment.update({
       where: { id },
       data,
@@ -969,12 +1064,12 @@ export const updateInClassroom = async (
     });
     await syncContentLinks(id, input.page_ids, input.slide_ids, tx);
     if (row.type === 'QUIZ') await mirrorQuizFromAssignment(tx, row);
-    return { before, updated: row };
+    return { before, updated: row, feedbackPlaceReset };
   });
 
   await notifyAfterUpdate(id, data, before ?? previous, updated);
 
-  return updated;
+  return Object.assign(updated, { feedbackPlaceReset });
 };
 
 /** Delete an assignment the classroom owns. Submissions and grades cascade. */

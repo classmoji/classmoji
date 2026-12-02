@@ -40,6 +40,6 @@ The channel URL is the one `apps/webapp/app/routes/setup/manifest.ts` puts in a 
 
 ## GitHub App requirements
 
-The App must subscribe to `push`, `issues` and `organization` (`default_events` in `setup/manifest.ts`) and hold `contents`, `issues`, `members`, `metadata` and `workflows: write` (the App commits the autograding workflow to student repos).
+The App must subscribe to `push`, `issues` and `organization` (`default_events` in `setup/manifest.ts`) and hold `contents`, `issues`, `members`, `metadata`, `pull_requests` and `workflows: write` (the App commits the autograding workflow to student repos).
 
 An App created before push submission mode existed was subscribed to `issues` and `organization` only. Add `push` by hand in the App's settings on GitHub (Permissions & events → Subscribe to events), otherwise `REPO`-mode assignments never record a submission.

@@ -938,6 +938,7 @@ describe.skipIf(!RUN)('grading services write their audit rows (integration)', (
             regrade_requests_count: 0,
             token_transactions_count: 0,
             analytics_snapshot_count: 0,
+            submission_feedback_count: 0,
           },
         },
       ]);
@@ -956,6 +957,13 @@ describe.skipIf(!RUN)('grading services write their audit rows (integration)', (
       await prisma.gitRepoAssignmentGrader.create({
         data: { git_repo_assignment_id: submissionId, grader_id: X.teacherId },
       });
+      await prisma.submissionFeedback.create({
+        data: {
+          git_repo_assignment_id: submissionId,
+          body: 'Secret words.',
+          author_id: X.teacherId,
+        },
+      });
 
       await HelperService.deleteSubmission({
         classroomId: X.classroomId,
@@ -973,7 +981,10 @@ describe.skipIf(!RUN)('grading services write their audit rows (integration)', (
         regrade_requests_count: 0,
         token_transactions_count: 0,
         analytics_snapshot_count: 0,
+        submission_feedback_count: 1,
       });
+      // The feedback went with it, counted, never its text.
+      expect(JSON.stringify(data)).not.toContain('Secret words');
       // The oldest twenty, each its code and grader only.
       expect(data.grades).toEqual(
         Array.from({ length: 20 }, (_, i) => ({ emoji: `score-${i}`, grader_id: X.teacherId }))

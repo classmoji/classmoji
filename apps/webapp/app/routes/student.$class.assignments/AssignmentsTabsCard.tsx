@@ -16,6 +16,7 @@ import {
 import CourseworkMaterials, {
   type CourseworkMaterial,
 } from '~/components/features/assignments/CourseworkMaterials';
+import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
 import { POP_SPRING } from '~/utils/motion';
 import { formatDeadline } from './formatDeadline';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -298,6 +299,10 @@ const AssignmentsTabsCard = ({
                                 </span>
                               )}
                             </span>
+                          )}
+                          {/* Built by studentFeedbackView: null until grades are released. */}
+                          {repo?.feedback && (
+                            <StudentFeedbackLine feedback={repo.feedback} title={row.title} />
                           )}
                         </div>
                       </td>

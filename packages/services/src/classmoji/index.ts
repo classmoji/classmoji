@@ -36,6 +36,7 @@ import * as gradebookExportService from './gradebookExport.service.ts';
 import * as letterGradeMappingService from './letterGradeMapping.service.ts';
 import * as organizationTagService from './organizationTag.service.ts';
 import * as regradeRequestService from './regradeRequest.service.ts';
+import * as submissionFeedbackService from './submissionFeedback.service.ts';
 import * as gitRepoService from './gitRepo.service.ts';
 import * as subscriptionService from './subscription.service.ts';
 import * as billingService from './billing.service.ts';
@@ -183,6 +184,8 @@ const ClassmojiService = {
   letterGradeMapping: letterGradeMappingService,
   organizationTag: organizationTagService,
   regradeRequest: regradeRequestService,
+  // The teaching team's one feedback text per submission (not the feedback board).
+  submissionFeedback: submissionFeedbackService,
   gitRepo: gitRepoService,
   subscription: subscriptionService,
   billing: billingService,
@@ -320,6 +323,7 @@ export {
   letterGradeMappingService,
   organizationTagService,
   regradeRequestService,
+  submissionFeedbackService,
   gitRepoService,
   subscriptionService,
   entitlementService,

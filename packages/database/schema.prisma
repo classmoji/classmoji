@@ -101,6 +101,17 @@ enum SubmissionMode {
   REPO
 }
 
+// Where a REPO assignment's feedback reaches the student. IN_APP: one shared
+// text per submission written in Classmoji (`submission_feedback`).
+// PULL_REQUEST: the repository's Feedback pull request (not offered yet).
+// ISSUE: the assignment's issue; only with submission_mode ISSUE. The rule is
+// `feedbackPlaceRefusal` in @classmoji/utils (submissionFeedback.ts).
+enum FeedbackPlace {
+  IN_APP
+  PULL_REQUEST
+  ISSUE
+}
+
 enum QuizStatus {
   DRAFT
   PUBLISHED
@@ -628,6 +639,8 @@ model User {
   git_repos                     GitRepo[]                 @relation("StudentRepositories")
   graded_repository_assignments GitRepoAssignmentGrader[]
   grades_given                  AssignmentGrade[]
+  /// Submission feedback texts this user (teaching team) last changed.
+  submission_feedback_written   SubmissionFeedback[]      @relation("SubmissionFeedbackAuthor")
   quiz_attempts                 QuizAttempt[]
   /// Quiz attempts whose score this user (teaching team) adjusted.
   quiz_attempts_adjusted        QuizAttempt[]             @relation("QuizAttemptAdjustedBy")
@@ -1318,6 +1331,9 @@ model Assignment {
   type             AssignmentType
   // Meaningful for type = REPO only; quiz/form assignments keep the default.
   submission_mode  SubmissionMode @default(ISSUE)
+  // Meaningful for type = REPO only; quiz/form assignments keep the default.
+  // ISSUE needs submission_mode ISSUE (feedbackPlaceRefusal in @classmoji/utils).
+  feedback_place   FeedbackPlace  @default(IN_APP)
   repository_id    String?
   quiz_id          String?        @unique
   form_id          String?        @unique
@@ -1497,6 +1513,7 @@ model GitRepoAssignment {
   regrade_requests   RegradeRequest[]
   token_transactions TokenTransaction[]
   analytics_snapshot GitRepoAnalyticsSnapshot?
+  feedback           SubmissionFeedback?
 
   @@unique([provider, provider_id])
   @@unique([git_repo_id, assignment_id])
@@ -1561,6 +1578,27 @@ model GitRepoAssignmentGrader {
 
   @@unique([git_repo_assignment_id, grader_id])
   @@map("git_repo_assignment_graders")
+}
+
+/// The teaching team's one shared feedback text on a submission, for
+/// assignments whose feedback_place is IN_APP. Kept out of the submission row
+/// so the text never rides along in its includes; read it on purpose
+/// (`ClassmojiService.submissionFeedback`). Students see it only through
+/// `studentFeedbackView` (@classmoji/utils), once grades are released.
+model SubmissionFeedback {
+  id                     String   @id @default(uuid())
+  git_repo_assignment_id String   @unique
+  body                   String
+  /// Who last changed the text; null once that user is deleted.
+  author_id              String?
+  created_at             DateTime @default(now())
+  updated_at             DateTime @default(now()) @updatedAt
+
+  git_repo_assignment GitRepoAssignment @relation(fields: [git_repo_assignment_id], references: [id], onDelete: Cascade)
+  author              User?             @relation("SubmissionFeedbackAuthor", fields: [author_id], references: [id], onDelete: SetNull)
+
+  @@index([author_id])
+  @@map("submission_feedback")
 }
 
 model AssignmentGrade {

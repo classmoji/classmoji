@@ -599,6 +599,7 @@ describe.skipIf(!RUN)('system rows of webhook and scheduled changes (integration
         regrade_requests_count: 1,
         token_transactions_count: 2,
         analytics_snapshot_count: 0,
+        submission_feedback_count: 0,
         sender: 'octo',
       });
       expect(await rowsIn(y.classroom.id)).toEqual([]);

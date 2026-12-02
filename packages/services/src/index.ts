@@ -217,6 +217,17 @@ export {
   QUIZ_ASSIGNMENT_DELETE_REFUSAL,
 } from './classmoji/quizAssignment.service.ts';
 export type { QuizAssignmentErrorCode } from './classmoji/quizAssignment.service.ts';
+// An assignment write naming a feedback place the assignment cannot have;
+// `reason` is @classmoji/utils' `FeedbackPlaceRefusal`.
+export { FeedbackPlaceError } from './classmoji/assignment.service.ts';
+// Submission feedback (ClassmojiService.submissionFeedback): the shapes its
+// write and reads answer.
+export type {
+  SetSubmissionFeedbackOutcome,
+  StaffFeedbackRead,
+  StaffSubmissionFeedback,
+  SubmissionFeedbackRefusal,
+} from './classmoji/submissionFeedback.service.ts';
 // Quiz source material: the linked pages and decks a quiz is about. The
 // Trigger.dev quiz task reads them through
 // `ClassmojiService.quizSourceMaterial.load`; the flat names are for callers
