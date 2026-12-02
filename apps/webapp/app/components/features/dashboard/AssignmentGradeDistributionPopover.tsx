@@ -45,7 +45,28 @@ function EmojiTick({
 // card), not the user's own theme accent.
 const BAR_COLOR = '#619462';
 
-function DistributionChart({ emojiDistribution }: { emojiDistribution: EmojiGradeCount[] }) {
+export function DistributionChart({
+  emojiDistribution,
+  height = 130,
+  hideTotal = false,
+  fillWidth = false,
+  maxBarSize = 10,
+}: {
+  emojiDistribution: EmojiGradeCount[];
+  /** Chart height in px — shrunk by callers tight on vertical space (the
+   * Grading tab's quarter-width card), 130 (the popover's own size) by
+   * default. */
+  height?: number;
+  /** Omit the "N graded submissions" line — the popover still shows it. */
+  hideTotal?: boolean;
+  /** Stretch to the container's full width instead of the fixed,
+   * content-sized width the popover uses — the drawer's Grade distribution
+   * section, which has room to spare. */
+  fillWidth?: boolean;
+  /** Bar thickness in px — grown by `fillWidth` callers so wider containers
+   * don't leave the bars looking sparse. */
+  maxBarSize?: number;
+}) {
   if (emojiDistribution.length === 0) {
     return <div className="w-48 py-2 text-center text-sm text-ink-3">No grades yet.</div>;
   }
@@ -55,9 +76,15 @@ function DistributionChart({ emojiDistribution }: { emojiDistribution: EmojiGrad
 
   return (
     <div className="text-sm">
-      <div className="mx-auto" style={{ width, height: 130 }}>
+      <div
+        className={fillWidth ? 'w-full' : 'mx-auto'}
+        style={fillWidth ? { height } : { width, height }}
+      >
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={emojiDistribution} margin={{ top: 16, right: 4, bottom: 4, left: 4 }}>
+          <BarChart
+            data={emojiDistribution}
+            margin={{ top: hideTotal ? 10 : 16, right: 4, bottom: 4, left: 4 }}
+          >
             <CartesianGrid stroke="#e5e7eb" strokeDasharray="3 3" vertical={false} />
             <XAxis
               dataKey="emoji"
@@ -72,7 +99,7 @@ function DistributionChart({ emojiDistribution }: { emojiDistribution: EmojiGrad
               dataKey="count"
               fill={BAR_COLOR}
               radius={[2, 2, 0, 0]}
-              maxBarSize={10}
+              maxBarSize={maxBarSize}
               activeBar={false}
             >
               <LabelList dataKey="count" position="top" style={{ fontSize: 11, fill: '#6b7280' }} />
@@ -80,9 +107,11 @@ function DistributionChart({ emojiDistribution }: { emojiDistribution: EmojiGrad
           </BarChart>
         </ResponsiveContainer>
       </div>
-      <div className="mt-1 text-right text-[11px] text-ink-3">
-        {total} graded {total === 1 ? 'submission' : 'submissions'}
-      </div>
+      {!hideTotal && (
+        <div className="mt-1 text-right text-[11px] text-ink-3">
+          {total} graded {total === 1 ? 'submission' : 'submissions'}
+        </div>
+      )}
     </div>
   );
 }

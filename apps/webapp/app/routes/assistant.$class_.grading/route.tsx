@@ -42,14 +42,25 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   // doesn't carry classroom-wide operational data, matching the dashboard
   // itself (assistants have no dashboard).
   const canSeeWidgets = membership?.role === 'OWNER' || membership?.role === 'TEACHER';
-  const [gradingProgress, assignmentHealth, taOpsRows] = canSeeWidgets
+  const [
+    gradingProgress,
+    assignmentHealth,
+    taOpsRows,
+    classGradeSummary,
+    lateSubmissionsPercent,
+    lateRepoAssignments,
+  ] = canSeeWidgets
     ? await (async () => {
-        const [progress, health, taOps, gradersProgress] = await Promise.all([
-          ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
-          ClassmojiService.dashboard.assignmentHealth(classroom.id),
-          ClassmojiService.dashboard.taOps(classroom.id),
-          ClassmojiService.gitRepoAssignmentGrader.findGradersProgress(classroom.id),
-        ]);
+        const [progress, health, taOps, gradersProgress, gradeSummary, lateCount] =
+          await Promise.all([
+            ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
+            ClassmojiService.dashboard.assignmentHealth(classroom.id),
+            ClassmojiService.dashboard.taOps(classroom.id),
+            ClassmojiService.gitRepoAssignmentGrader.findGradersProgress(classroom.id),
+            ClassmojiService.dashboard.classGradeSummary(classroom),
+            // The dashboard's own Late tile, same source and formula.
+            ClassmojiService.gitRepoAssignment.getLateCount(classSlug!),
+          ]);
         // One row per TA: the dashboard's own operational metrics, plus this
         // classroom's grading-queue progress (% of their assigned rows
         // graded), joined by user id — a TA with no explicit grader
@@ -60,9 +71,16 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
           ...row,
           progress: progressById.get(row.taId) ?? null,
         }));
-        return [progress, health, rows] as const;
+        return [
+          progress,
+          health,
+          rows,
+          gradeSummary,
+          ClassmojiService.gitRepoAssignment.latePercentage(lateCount),
+          lateCount.late,
+        ] as const;
       })()
-    : [[], [], []];
+    : [[], [], [], null, 0, 0];
 
   // Every submission in the classroom (the MCP's grading-queue row).
   await recordView(request, gate, {
@@ -96,6 +114,9 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     gradingProgress,
     assignmentHealth,
     taOpsRows,
+    classGradeSummary,
+    lateSubmissionsPercent,
+    lateRepoAssignments,
     graderPool,
   };
 };
@@ -110,6 +131,9 @@ const AssistantGrading = ({ loaderData }: Route.ComponentProps) => {
     gradingProgress,
     assignmentHealth,
     taOpsRows,
+    classGradeSummary,
+    lateSubmissionsPercent,
+    lateRepoAssignments,
     graderPool,
   } = loaderData;
 
@@ -124,6 +148,9 @@ const AssistantGrading = ({ loaderData }: Route.ComponentProps) => {
         gradingProgress={gradingProgress}
         assignmentHealth={assignmentHealth}
         taOpsRows={taOpsRows}
+        classGradeSummary={classGradeSummary}
+        lateSubmissionsPercent={lateSubmissionsPercent}
+        lateRepoAssignments={lateRepoAssignments}
         graderPool={graderPool}
       />
     </div>

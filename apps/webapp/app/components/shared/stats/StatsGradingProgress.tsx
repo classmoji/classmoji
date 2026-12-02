@@ -11,9 +11,27 @@ interface GradingProgressItem {
   [key: string]: unknown;
 }
 
+export interface TaProgressItem {
+  taId: string;
+  name: string | null;
+  login: string;
+  /** Null: nothing assigned to this TA to grade — distinct from 0%. */
+  progress: number | null;
+}
+
 interface StatsGradingProgressProps {
   gradingProgress: GradingProgressItem[];
   bare?: boolean;
+  /** Omit the classroom-wide "Overall" row — the drawer's own quarter-width
+   * card above it already shows this number. */
+  hideOverall?: boolean;
+  /** A second table, same style as the by-assignment one, grouped by TA
+   * instead — the drawer's own addition; omitted everywhere else. */
+  byTa?: TaProgressItem[];
+  /** Indent each table under its "By assignment"/"By TA" label, so the
+   * labels themselves line up with the drawer's own section headers — off
+   * by default so the Dashboard's own card is unchanged. */
+  indent?: boolean;
 }
 
 const statusForPct = (pct: number) => {
@@ -60,10 +78,19 @@ const StatusPill = ({ pct }: { pct: number }) => {
 // Fixed percentages (not content-based auto sizing) so the Progress column
 // stays wide — close to the old CSS grid's 0.6fr/2fr/6rem ratio — and so the
 // separate "Overall" table below lines up with this one column-for-column
-// regardless of either table's own content.
-const COL_WIDTHS = { title: '22%', progress: '63%', status: '15%' } as const;
+// regardless of either table's own content. Status gets enough room for the
+// `w-24` pill plus cell padding even in the drawer's narrower, indented
+// layout — too little here clips the pill's right edge. Title gets enough
+// of its own room that the bar doesn't start right up against the name.
+const COL_WIDTHS = { title: '30%', progress: '45%', status: '25%' } as const;
 
-const StatsGradingProgress = ({ gradingProgress, bare = false }: StatsGradingProgressProps) => {
+const StatsGradingProgress = ({
+  gradingProgress,
+  bare = false,
+  hideOverall = false,
+  byTa,
+  indent = false,
+}: StatsGradingProgressProps) => {
   // Earliest student deadline first — every row here passed the filter
   // below, so each one's deadline is set; same ordering Assignment Health
   // uses, so the two widgets line up.
@@ -115,11 +142,13 @@ const StatsGradingProgress = ({ gradingProgress, bare = false }: StatsGradingPro
   const tableClassNames =
     '[&_.ant-table-thead_th]:!bg-transparent [&_.ant-table-thead_th]:!text-ink-4 [&_.ant-table-thead_th]:!text-xs [&_.ant-table-thead_th]:!font-semibold [&_.ant-table-thead_th]:!uppercase [&_.ant-table-thead_th]:!tracking-[0.08em] [&_.ant-table-thead_th]:!border-b [&_.ant-table-thead_th]:!border-line [&_.ant-table-thead_th]:before:!hidden [&_.ant-table-tbody_td]:!border-line';
 
+  const indentClass = indent ? ' pl-8' : '';
+
   const table = (
     // Same antd Table as Assignment Health / TA Operations — same header
     // style, row border color and cell padding, so the three tabs read as
     // one table rather than three slightly different ones.
-    <div className={tableClassNames}>
+    <div className={`${tableClassNames}${indentClass}`}>
       <Table<GradingProgressItem>
         rowKey={r => r.id ?? r.title}
         size="small"
@@ -137,10 +166,10 @@ const StatsGradingProgress = ({ gradingProgress, bare = false }: StatsGradingPro
   // and sorter — a second one-row Table (not a hand-rolled grid) so its
   // columns are guaranteed to line up with the one above.
   const overallTable =
-    overallPct === null ? null : (
+    overallPct === null || hideOverall ? null : (
       // Plain white row, no hairline of its own — just extra room below
       // before the table starts.
-      <div className={`${tableClassNames} [&_.ant-table-tbody_td]:!border-b-0 mb-3`}>
+      <div className={`${tableClassNames}${indentClass} [&_.ant-table-tbody_td]:!border-b-0 mb-3`}>
         <Table<GradingProgressItem>
           rowKey="id"
           size="small"
@@ -172,11 +201,74 @@ const StatsGradingProgress = ({ gradingProgress, bare = false }: StatsGradingPro
       </div>
     );
 
+  // Same columns/widths as the by-assignment table, a TA's name instead of
+  // an assignment's title, and no assignment to link to.
+  const taColumns: ColumnsType<TaProgressItem> = [
+    {
+      title: 'TA',
+      key: 'ta',
+      width: COL_WIDTHS.title,
+      render: (_, r) => (
+        <span className="text-sm text-ink-1 truncate" title={r.name || r.login}>
+          {r.name || r.login}
+        </span>
+      ),
+    },
+    {
+      title: 'Progress',
+      key: 'progress',
+      width: COL_WIDTHS.progress,
+      sorter: (a, b) => (a.progress ?? -1) - (b.progress ?? -1),
+      render: (_, r) =>
+        r.progress === null ? (
+          <span className="text-xs text-ink-3">Nothing assigned</span>
+        ) : (
+          <ProgressCell
+            pct={Math.round(r.progress)}
+            color={r.progress >= 100 ? '#619462' : '#D4A289'}
+          />
+        ),
+    },
+    {
+      title: 'Status',
+      key: 'status',
+      width: COL_WIDTHS.status,
+      align: 'right',
+      render: (_, r) => (r.progress === null ? null : <StatusPill pct={Math.round(r.progress)} />),
+    },
+  ];
+
+  const taTable = byTa && byTa.length > 0 && (
+    <div className={`${tableClassNames}${indentClass}`}>
+      <Table<TaProgressItem>
+        rowKey="taId"
+        size="small"
+        tableLayout="fixed"
+        pagination={false}
+        dataSource={byTa}
+        columns={taColumns}
+        scroll={{ y: 340 }}
+        locale={{ emptyText: 'No TAs yet.' }}
+      />
+    </div>
+  );
+
+  // Same weight as the drawer's own section headers, flush left regardless
+  // of `indent` — these line up with "GRADING PROGRESS" above, not with the
+  // (indented) tables they introduce. No rule line of their own: one per
+  // section reads as a header, two in a row reads as clutter.
+  const subheading = (text: string) => (
+    <div className="text-xs font-semibold uppercase tracking-wide text-ink-3 mb-2">{text}</div>
+  );
+
   const body = (
     <div className="flex flex-col flex-1 min-h-0">
       {!bare && <h3 className="text-base font-semibold text-ink-0 mb-4">Grading progress</h3>}
       {overallTable}
-      <div className="flex-1">{table}</div>
+      {taTable && subheading('By assignment')}
+      <div className={taTable ? 'mb-5' : 'flex-1'}>{table}</div>
+      {taTable && subheading('By TA')}
+      {taTable}
     </div>
   );
 

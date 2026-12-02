@@ -1,4 +1,4 @@
-import { Switch, Table, Skeleton, Alert, Popover, Checkbox, Tooltip } from 'antd';
+import { Switch, Table, Skeleton, Alert, Popover, Checkbox, Tooltip, Button } from 'antd';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { Link, useLocation, useParams } from 'react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -19,6 +19,7 @@ import {
   IconBrandGithub,
   IconAlertTriangle,
 } from '@tabler/icons-react';
+import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import {
   GitHubStatsPanel,
@@ -34,7 +35,8 @@ import GradeBadges from '~/components/features/grading/GradeBadges';
 import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
 import UserAvatar from '~/components/shared/UserAvatar';
-import GradingWidgetsRow from './GradingWidgetsRow';
+import GradingStatsRow, { type ClassGradeSummary } from './GradingStatsRow';
+import GradingStatsDrawer from './GradingStatsDrawer';
 import type { TaOpsRow } from '~/components/features/dashboard/TAOpsTable';
 import type { AssignmentHealthRow } from '~/components/features/dashboard/AssignmentHeatmap';
 
@@ -133,6 +135,9 @@ interface RepositoryAssignmentsTableProps {
   gradingProgress: GradingProgressItem[];
   assignmentHealth: AssignmentHealthRow[];
   taOpsRows: TaOpsRow[];
+  classGradeSummary: ClassGradeSummary | null;
+  lateSubmissionsPercent: number;
+  lateRepoAssignments: number;
   /** The staff eligible to be picked as a grader — empty for an assistant,
    * who gets the read-only name (or dash) instead of the picker. */
   graderPool: EligibleGrader[];
@@ -257,11 +262,15 @@ const RepositoryAssignmentsTable = ({
   gradingProgress,
   assignmentHealth,
   taOpsRows,
+  classGradeSummary,
+  lateSubmissionsPercent,
+  lateRepoAssignments,
   graderPool,
 }: RepositoryAssignmentsTableProps) => {
   const web = useGitWeb();
   const { classroom, role } = useStore();
   const { fetcher, notify } = useGlobalFetcher();
+  const [statsDrawerOpen, setStatsDrawerOpen] = useState(false);
   // Reassigning graders is an owner/teacher call; an assistant gets the plain
   // name (or dash) the row already shows, same split as the dashboard widgets.
   const canAssignGrader = role === 'OWNER' || role === 'TEACHER';
@@ -1041,20 +1050,37 @@ const RepositoryAssignmentsTable = ({
 
   return (
     <div className="flex flex-col">
-      <div className="mt-2 mb-4 sm:min-h-8">
+      <div className="flex items-center justify-between gap-3 mt-2 mb-4 sm:min-h-8">
         <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Grading</h1>
+        {(role === 'OWNER' || role === 'TEACHER') && (
+          <Button icon={<IconChartBar size={15} />} onClick={() => setStatsDrawerOpen(true)}>
+            View all stats
+          </Button>
+        )}
       </div>
 
       {/* Classroom-wide operational data; an assistant's own grading queue
           stays just the queue, same as the dashboard not existing for them. */}
       {(role === 'OWNER' || role === 'TEACHER') && (
-        <div className="mb-4">
-          <GradingWidgetsRow
+        <>
+          <div className="mb-4">
+            <GradingStatsRow
+              gradingProgress={gradingProgress}
+              assignmentHealth={assignmentHealth}
+              taOpsRows={taOpsRows}
+              classGradeSummary={classGradeSummary}
+              lateSubmissionsPercent={lateSubmissionsPercent}
+              lateRepoAssignments={lateRepoAssignments}
+            />
+          </div>
+          <GradingStatsDrawer
+            open={statsDrawerOpen}
+            onClose={() => setStatsDrawerOpen(false)}
             gradingProgress={gradingProgress}
             assignmentHealth={assignmentHealth}
             taOpsRows={taOpsRows}
           />
-        </div>
+        </>
       )}
 
       {/* Toolbar: filters on the left (same pill style, order and counts as

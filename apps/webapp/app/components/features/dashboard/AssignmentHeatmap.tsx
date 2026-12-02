@@ -19,6 +19,9 @@ interface AssignmentHeatmapProps {
   rows: AssignmentHealthRow[];
   /** No card of its own: for embedding inside another card's own section. */
   bare?: boolean;
+  /** Omit the per-row "See distribution" popover — the drawer's own Grade
+   * distribution section covers this already. */
+  hideDistributionButton?: boolean;
 }
 
 /**
@@ -45,6 +48,13 @@ const goodnessMedianGrade = (v: number | null) =>
   v === null ? null : Math.max(0, Math.min(1, v / 100));
 const goodnessRegradeRate = (v: number) => Math.max(0, Math.min(1, 1 - v));
 
+/** Same red→green scale as the Median column's own text color, for reuse
+ * elsewhere (the drawer's own Grade distribution section). */
+export const medianGradeColorClass = (v: number | null): string => {
+  const goodness = goodnessMedianGrade(v);
+  return goodness === null ? emptyTextColor : textColorForGoodness(goodness);
+};
+
 const Cell = ({ value, goodness }: { value: string; goodness: number | null }) => (
   <span
     className={`tabular-nums font-medium ${goodness === null ? emptyTextColor : textColorForGoodness(goodness)}`}
@@ -53,7 +63,11 @@ const Cell = ({ value, goodness }: { value: string; goodness: number | null }) =
   </span>
 );
 
-const AssignmentHeatmap = ({ rows, bare = false }: AssignmentHeatmapProps) => {
+const AssignmentHeatmap = ({
+  rows,
+  bare = false,
+  hideDistributionButton = false,
+}: AssignmentHeatmapProps) => {
   const columns: ColumnsType<AssignmentHealthRow> = [
     {
       title: 'Assignment',
@@ -83,7 +97,7 @@ const AssignmentHeatmap = ({ rows, bare = false }: AssignmentHeatmapProps) => {
       sorter: (a, b) => (a.medianGrade ?? -1) - (b.medianGrade ?? -1),
       render: (_, r) => (
         <div className="flex items-center justify-end gap-3">
-          {r.emojiDistribution.length > 0 && (
+          {!hideDistributionButton && r.emojiDistribution.length > 0 && (
             <AssignmentGradeDistributionPopover emojiDistribution={r.emojiDistribution} />
           )}
           <Cell

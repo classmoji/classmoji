@@ -20,9 +20,19 @@
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import {
   DEFAULT_EMOJI_GRADE_MAPPINGS,
+  calculateLetterGrade,
+  calculateStudentFinalGrade,
   displayUsername,
   extendedDeadlineMs,
 } from '@classmoji/utils';
+import type { GitRepo, OrganizationSettings } from '@classmoji/utils';
+import { findRepositoriesPerStudent } from './user.service.ts';
+import { findByClassroomId as findEmojiMappingsByClassroomId } from './emojiMapping.service.ts';
+import { findByClassroomId as findLetterGradeMappingsByClassroomId } from './letterGradeMapping.service.ts';
+import { findByClassroomId as findMembershipsByClassroomId } from './classroomMembership.service.ts';
+import { getClassroomSettingsForServer } from './classroom.service.ts';
+import { quizzesVisibleOrThrow } from './entitlement.service.ts';
+import { loadQuizGradeItems } from './quizGradeItems.service.ts';
 
 // Pure helpers (unit-tested)
 
@@ -573,4 +583,70 @@ export async function taOps(classroomId: string): Promise<TaOpsRow[]> {
       gradeDistributionMean,
     };
   });
+}
+
+// 4. Classroom-wide course-grade summary
+
+export interface ClassGradeSummary {
+  mean: number;
+  median: number;
+  meanLetter: string | null;
+  medianLetter: string | null;
+  studentCount: number;
+}
+
+/**
+ * Mean/median of every current student's course grade, with a letter for
+ * each over the classroom's own letter-grade bands — the SAME
+ * `calculateStudentFinalGrade`/`finalStudentGrade` engine the gradebook and
+ * its CSV export use (weights, late penalty, extra credit, quizzes), not the
+ * lighter first-grade/no-weight aggregate `assignmentHealth` above computes.
+ * Null when no current student has a computable grade yet.
+ */
+export async function classGradeSummary(classroom: {
+  id: string;
+  slug: string;
+}): Promise<ClassGradeSummary | null> {
+  const quizzesVisible = await quizzesVisibleOrThrow(classroom.id);
+  const [students, emojiMappings, letterGradeMappings, memberships, settingsRow, quizItems] =
+    await Promise.all([
+      findRepositoriesPerStudent(classroom),
+      findEmojiMappingsByClassroomId(classroom.id) as Promise<Record<string, number>>,
+      findLetterGradeMappingsByClassroomId(classroom.id),
+      findMembershipsByClassroomId(classroom.id, 'STUDENT'),
+      getClassroomSettingsForServer(classroom.id),
+      loadQuizGradeItems({ classroomId: classroom.id, quizzesVisible }),
+    ]);
+
+  const settings: OrganizationSettings = {
+    late_penalty_points_per_hour: Number(settingsRow?.late_penalty_points_per_hour ?? 0),
+  } as OrganizationSettings;
+
+  // Current STUDENT members only: a team member who left the class isn't counted.
+  const rosterIds = new Set(memberships.map(m => m.user_id));
+  const finals = students
+    .filter(s => rosterIds.has(s.id))
+    .map(student => {
+      const repos = (student.git_repos ?? []) as unknown as GitRepo[];
+      const items = quizItems.get(student.id) ?? [];
+      return calculateStudentFinalGrade(repos, emojiMappings, settings, true, true, items);
+    })
+    .filter(course => course >= 0);
+
+  if (finals.length === 0) return null;
+
+  const mean = Math.round((finals.reduce((sum, v) => sum + v, 0) / finals.length) * 10) / 10;
+  const median = computeGradeMedian(finals) ?? mean;
+  // calculateLetterGrade walks bands highest-first, returning the first one
+  // the grade clears.
+  const bands = [...letterGradeMappings].sort((a, b) => b.min_grade - a.min_grade);
+  const letterFor = (value: number) => (bands.length > 0 ? calculateLetterGrade(value, bands) : null);
+
+  return {
+    mean,
+    median,
+    meanLetter: letterFor(mean),
+    medianLetter: letterFor(median),
+    studentCount: finals.length,
+  };
 }
