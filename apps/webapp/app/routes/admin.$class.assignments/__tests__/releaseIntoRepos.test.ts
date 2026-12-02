@@ -235,3 +235,82 @@ describe('assignments create: when it opens the assignment in existing repos', (
     expect(mocks.openInRepos).not.toHaveBeenCalled();
   });
 });
+
+describe('the fields create and update write: the form fields, plus is_published', () => {
+  it('update passes the form save on unchanged, and leaves out anything else', async () => {
+    mocks.findByIdInClassroom.mockResolvedValue(target());
+
+    await post('update', {
+      ...FORM_SAVE,
+      submission_mode: 'REPO',
+      is_extra_credit: false,
+      // Not from the form: grades go out through the release control, a
+      // quiz closes through the quiz, the classroom is the gate's.
+      grades_released: true,
+      closes_at: '2026-12-01T00:00:00.000Z',
+      classroom_id: 'class-other',
+      module_id: 'm-2',
+    });
+
+    const { id: _id, ...formFields } = FORM_SAVE;
+    expect(mocks.updateInClassroom).toHaveBeenCalledExactlyOnceWith('a-1', 'class-1', {
+      ...formFields,
+      submission_mode: 'REPO',
+      is_extra_credit: false,
+    });
+    const [{ metadata }] = mocks.addClassroomAuditLog.mock.calls[0] as [
+      { metadata: { fields: string[] } },
+    ];
+    expect([...metadata.fields].sort()).toEqual(
+      Object.keys({ ...formFields, submission_mode: 'REPO', is_extra_credit: false }).sort()
+    );
+  });
+
+  it('update still takes is_published', async () => {
+    mocks.findByIdInClassroom.mockResolvedValue(target({ is_published: false }));
+
+    await post('update', { id: 'a-1', is_published: true, grades_released: true });
+
+    expect(mocks.updateInClassroom).toHaveBeenCalledExactlyOnceWith('a-1', 'class-1', {
+      is_published: true,
+    });
+  });
+
+  it('create leaves out grades_released and the repository-only keys', async () => {
+    mocks.createInClassroom.mockResolvedValue({
+      id: 'a-new',
+      title: 'Lab 2',
+      type: 'REPO',
+      is_published: false,
+    });
+
+    await post('create', {
+      module_id: 'm-1',
+      type: 'REPO',
+      repository_id: 'r-1',
+      title: 'Lab 2',
+      submission_mode: 'ISSUE',
+      weight: 10,
+      page_ids: [],
+      slide_ids: [],
+      grades_released: true,
+      classroom_id: 'class-other',
+      // Read by the action only when it makes a repository, which it does
+      // not here (repository_id is set): never passed to the assignment.
+      repo_name: 'lab-2',
+      tag_id: 't-1',
+      team_formation_mode: 'INSTRUCTOR',
+    });
+
+    expect(mocks.createInClassroom).toHaveBeenCalledExactlyOnceWith('class-1', {
+      module_id: 'm-1',
+      type: 'REPO',
+      repository_id: 'r-1',
+      title: 'Lab 2',
+      submission_mode: 'ISSUE',
+      weight: 10,
+      page_ids: [],
+      slide_ids: [],
+    });
+  });
+});

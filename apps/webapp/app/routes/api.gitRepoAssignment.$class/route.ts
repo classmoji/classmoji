@@ -507,6 +507,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
       const { assignment_id, grades_released } = data;
+      // Only an explicit false skips the email ("Release without emailing");
+      // anything else, a missing field from an older tab included, emails.
+      const emailStudents = data.email_students !== false;
 
       // Load the assignment and verify it belongs to this classroom (via its
       // repository) before flipping the release flag.
@@ -525,14 +528,17 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       }
 
-      const message = grades_released
-        ? 'Grades released to students'
-        : 'Grades hidden from students';
+      const message = !grades_released
+        ? 'Grades hidden from students'
+        : emailStudents
+          ? 'Grades released to students'
+          : 'Grades released to students, without an email';
 
       await ClassmojiService.assignment.setGradesReleased({
         assignmentId: assignment.id,
         classroomId: classroom.id,
         released: Boolean(grades_released),
+        emailStudents,
         actor: await auditActor(request, gate, 'web:grades.release'),
       });
 

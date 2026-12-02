@@ -1,4 +1,4 @@
-import { Button, Dropdown, Switch, Tag, Tooltip } from 'antd';
+import { Button, Dropdown, Tag } from 'antd';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
@@ -9,6 +9,10 @@ import { useMemo, useState } from 'react';
 import { ClassmojiService } from '@classmoji/services';
 import { SearchInput } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
+import GradesReleasedControl, {
+  pendingGradeRelease,
+  type GradeReleaseChange,
+} from '~/components/features/grading/GradesReleasedControl';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import { useGlobalFetcher } from '~/hooks';
@@ -261,8 +265,15 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
       encType: 'application/json',
     });
 
-  const handleGradeRelease = (released: boolean) =>
-    postApi('updateGradeRelease', { assignment_id: assignment.id, grades_released: released });
+  const inFlight = pendingGradeRelease(fetcher);
+  const pendingRelease = inFlight?.assignmentId === assignment.id ? inFlight : null;
+
+  const handleGradeRelease = ({ released, emailStudents }: GradeReleaseChange) =>
+    postApi('updateGradeRelease', {
+      assignment_id: assignment.id,
+      grades_released: released,
+      email_students: emailStudents,
+    });
 
   const handleAutograde = () => {
     notify('AUTOGRADE_GIT_REPO_ASSIGNMENT', 'Provisioning autograding…');
@@ -409,16 +420,11 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
 
         {canManage && (
           <div className="flex items-center gap-2 flex-wrap">
-            <Tooltip title="When on, students can see their grades for this assignment.">
-              <label className="flex items-center gap-2 h-8 px-3 rounded-lg ring-1 ring-line bg-panel text-sm text-ink-2 cursor-pointer whitespace-nowrap">
-                <Switch
-                  size="small"
-                  checked={assignment.grades_released}
-                  onChange={handleGradeRelease}
-                />
-                Grades released
-              </label>
-            </Tooltip>
+            <GradesReleasedControl
+              released={assignment.grades_released}
+              pendingReleased={pendingRelease?.released ?? null}
+              onChange={handleGradeRelease}
+            />
             {isAdmin && (
               <Button
                 onClick={() => navigate(`${pathname.replace(/\/$/, '')}/assign-graders`)}

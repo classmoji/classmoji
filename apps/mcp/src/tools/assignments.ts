@@ -77,6 +77,10 @@
  * on a false→true flip), so an update is never half applied; its row is
  * assignment.recordGradesReleased's, built from the same previous and updated
  * values, the row the web's release (assignment.setGradesReleased) writes.
+ * email_students false (only with grades_released true, so under that field's
+ * tiers) makes the release's ASSIGNMENT_GRADED notice bell-only, as the web's
+ * "Release without emailing" does; the row then carries email_students: false.
+ * Any other notice of the same write (a moved deadline) still emails.
  * Never assignment.releaseGrades, which is the same DB write with the
  * notification silently skipped (plan §5.2 gap 7).
  * updateInClassroom (the web path for the date fields) runs the same
@@ -230,6 +234,7 @@ interface AssignmentUpdateArgs {
   student_deadline?: string;
   weight?: number;
   grades_released?: boolean;
+  email_students?: boolean;
   grader_deadline?: string | null;
   release_at?: string | null;
   closes_at?: string | null;
@@ -270,7 +275,8 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     'Publishing a repo assignment, or moving its release_at, adds it to existing student ' +
     'repositories once released and its repository is published (an issue each in ISSUE ' +
     'mode); opened_in_repos counts them, release_note says why none. Releasing grades ' +
-    'notifies graded students; moving the student deadline notifies affected students. ' +
+    'notifies graded students (bell and email; email_students false: no email); moving the ' +
+    'student deadline notifies affected students. ' +
     'release_at is when a repo assignment opens in ' +
     'student repos (checked hourly); on a quiz, when a published quiz opens. ' +
     'closes_at (quiz only) stops new attempts. grades_released is refused on a quiz (its ' +
@@ -307,6 +313,13 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       .boolean()
       .optional()
       .describe('Whether grades for this assignment are visible to students'),
+    email_students: z
+      .boolean()
+      .optional()
+      .describe(
+        'Only with grades_released true. false: graded students get the in-app notice but no ' +
+          'email. Default true. Other notices (a moved deadline) still email'
+      ),
     // Nullable, unlike on assignment_create: the web edit form clears either
     // date by sending null (AssignmentFormModal toIso → updateInClassroom).
     grader_deadline: isoDateTime()
@@ -365,6 +378,14 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     if (args.closes_at !== undefined) setDate('closes_at', args.closes_at);
     if (args.tokens_per_hour !== undefined) {
       updates.tokens_per_hour = values.tokens_per_hour = args.tokens_per_hour;
+    }
+    // Not a column: it says whether this call's release emails the students,
+    // so it goes with a release and nothing else.
+    if (args.email_students !== undefined && args.grades_released !== true) {
+      throw new ToolError(
+        'invalid_params',
+        'email_students applies to a grades release: pass it with grades_released true'
+      );
     }
 
     // What the caller asked to change, for the empty check and the role tier.
@@ -501,7 +522,8 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       try {
         ({ previous, updated } = await ClassmojiService.assignment.updateWithPrevious(
           assignment.id,
-          updates
+          updates,
+          { emailGradedStudents: args.email_students !== false }
         ));
       } catch (error) {
         if (args.title !== undefined && isUniqueTitleViolation(error)) {
@@ -581,6 +603,7 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
           classroomId: classroom.classroomId,
           previous,
           updated,
+          emailStudents: args.email_students !== false,
           actor: serviceActor(ctx, 'assignment_update'),
         });
         noteServiceAudit(ctx, released.audit);

@@ -12,7 +12,9 @@ import {
   calculateGrades,
   calculateLetterGrade,
   gradedItemValue,
+  isLetterOverrideAllowed,
   isReleased,
+  STAFF_NOTE_MAX_CHARS,
   quizAttemptGrade,
   quizItemEmoji,
   quizPercentageEmoji,
@@ -227,11 +229,18 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       school_id: enrollment.user.school_id,
       image: enrollment.user.image,
     },
-    membership: {
-      id: enrollment.id,
-      comment: enrollment.comment,
-      letter_grade: enrollment.letter_grade,
-    },
+    // Staff who are also enrolled, on their own report: the note about them
+    // and their override (staff-only until release) are not theirs to read or
+    // set (the action refuses both).
+    membership:
+      String(studentId) === String(viewerId)
+        ? { id: enrollment.id, comment: null, letter_grade: null, isViewer: true }
+        : {
+            id: enrollment.id,
+            comment: enrollment.comment,
+            letter_grade: enrollment.letter_grade,
+            isViewer: false,
+          },
     assignments,
     repoAssignments,
     quizStatus,
@@ -320,10 +329,29 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       metadata: { ...metadata, membership_id: enrollment.id },
     });
 
+  // Nobody sets their own letter or the note about themselves (someone who is
+  // both staff and a student here), as on the gradebook and the MCP.
+  const refuseOwnRow = async () => {
+    if (String(enrollment.user.id) !== String(userId)) return null;
+    await recordRefusal(
+      request,
+      { userId, classroom, role: membership?.role },
+      { tool: 'web:admin.students_.$login', reason: 'self' }
+    );
+    return { error: 'You cannot set your own letter or note.' };
+  };
+
   switch (body.intent) {
     case 'update-comment': {
+      const ownRow = await refuseOwnRow();
+      if (ownRow) return ownRow;
       // An empty comment clears the note, so the type is checked, not truthiness.
       if (typeof body.comment !== 'string') return { error: 'Invalid request.' };
+      if (body.comment.length > STAFF_NOTE_MAX_CHARS) {
+        return {
+          error: `A note can be at most ${STAFF_NOTE_MAX_CHARS.toLocaleString('en-US')} characters.`,
+        };
+      }
       const updated = await ClassmojiService.classroomMembership.updateInClassroom(
         enrollment.id,
         classroom.id,
@@ -335,11 +363,23 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       return { ok: true, intent: body.intent };
     }
     case 'update-letter-grade': {
+      const ownRow = await refuseOwnRow();
+      if (ownRow) return ownRow;
       const raw = body.letter_grade;
       if (raw !== null && raw !== undefined && typeof raw !== 'string') {
         return { error: 'Invalid request.' };
       }
       const letter = raw ? String(raw) : null;
+      // One of the classroom's own letters, as on the gradebook's Override column.
+      if (
+        letter &&
+        !isLetterOverrideAllowed(
+          letter,
+          await ClassmojiService.letterGradeMapping.findByClassroomId(classroom.id)
+        )
+      ) {
+        return { error: 'That letter is not on this classroom’s scale.' };
+      }
       const updated = await ClassmojiService.classroomMembership.updateInClassroom(
         enrollment.id,
         classroom.id,
@@ -906,33 +946,35 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             </span>
           )}
         </Tile>
-        <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-1">
-          <label htmlFor="letter-override" className="text-xs font-medium text-ink-3">
-            Final letter override
-          </label>
-          <Select
-            id="letter-override"
-            size="small"
-            value={membership.letter_grade ?? ''}
-            onChange={saveLetter}
-            loading={letterFetcher.state !== 'idle'}
-            options={[
-              {
-                value: '',
-                label:
-                  letters.length > 0 && computedLetter
-                    ? `Computed (${computedLetter})`
-                    : 'Computed',
-              },
-              ...letters.map(l => ({ value: l.letter_grade, label: l.letter_grade })),
-            ]}
-          />
-          <span className="text-[11px] text-ink-3">
-            {finalGradesReleased
-              ? 'Students see this as their final grade'
-              : 'Hidden from students until final grades are released'}
-          </span>
-        </div>
+        {!membership.isViewer && (
+          <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-1">
+            <label htmlFor="letter-override" className="text-xs font-medium text-ink-3">
+              Final letter override
+            </label>
+            <Select
+              id="letter-override"
+              size="small"
+              value={membership.letter_grade ?? ''}
+              onChange={saveLetter}
+              loading={letterFetcher.state !== 'idle'}
+              options={[
+                {
+                  value: '',
+                  label:
+                    letters.length > 0 && computedLetter
+                      ? `Computed (${computedLetter})`
+                      : 'Computed',
+                },
+                ...letters.map(l => ({ value: l.letter_grade, label: l.letter_grade })),
+              ]}
+            />
+            <span className="text-[11px] text-ink-3">
+              {finalGradesReleased
+                ? 'Students see this as their final grade'
+                : 'Hidden from students until final grades are released'}
+            </span>
+          </div>
+        )}
       </div>
 
       <div
@@ -1024,41 +1066,44 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             ))}
           </div>
 
-          <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-2">
-            <label htmlFor="staff-note" className="text-xs font-semibold text-ink-3">
-              Private note (staff only)
-            </label>
-            <Input.TextArea
-              id="staff-note"
-              rows={3}
-              value={note}
-              onChange={e => setNote(e.target.value)}
-              placeholder="Extensions agreed, conversations had, anything the next grader should know."
-            />
-            <div className="flex items-center gap-3">
-              <Button
-                type="primary"
-                size="small"
-                onClick={saveNote}
-                loading={noteFetcher.state !== 'idle'}
-                disabled={note === (membership.comment ?? '')}
-              >
-                Save note
-              </Button>
-              {noteFetcher.data?.ok && noteFetcher.state === 'idle' && (
-                <span className="text-xs text-ink-3">Saved</span>
-              )}
-              {noteFetcher.data?.error && (
-                <span className="text-xs text-red-500">{noteFetcher.data.error}</span>
-              )}
-              <span className="flex-1" />
-              <span className="text-xs text-ink-3">
-                {pathname.startsWith('/teacher')
-                  ? 'Teachers and the owner see this.'
-                  : 'Only owners and teachers see this.'}
-              </span>
+          {!membership.isViewer && (
+            <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-2">
+              <label htmlFor="staff-note" className="text-xs font-semibold text-ink-3">
+                Private note (staff only)
+              </label>
+              <Input.TextArea
+                id="staff-note"
+                rows={3}
+                maxLength={STAFF_NOTE_MAX_CHARS}
+                value={note}
+                onChange={e => setNote(e.target.value)}
+                placeholder="Extensions agreed, conversations had, anything the next grader should know."
+              />
+              <div className="flex items-center gap-3">
+                <Button
+                  type="primary"
+                  size="small"
+                  onClick={saveNote}
+                  loading={noteFetcher.state !== 'idle'}
+                  disabled={note === (membership.comment ?? '')}
+                >
+                  Save note
+                </Button>
+                {noteFetcher.data?.ok && noteFetcher.state === 'idle' && (
+                  <span className="text-xs text-ink-3">Saved</span>
+                )}
+                {noteFetcher.data?.error && (
+                  <span className="text-xs text-red-500">{noteFetcher.data.error}</span>
+                )}
+                <span className="flex-1" />
+                <span className="text-xs text-ink-3">
+                  {pathname.startsWith('/teacher')
+                    ? 'Teachers and the owner see this.'
+                    : 'Only owners and teachers see this.'}
+                </span>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

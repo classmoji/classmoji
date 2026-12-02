@@ -28,6 +28,14 @@ vi.mock('~/components/ui/display/Emoji', () => ({
   default: ({ emoji }: { emoji: string }) => <span data-emoji={emoji} />,
 }));
 vi.mock('../GradeSettings', () => ({ default: () => null }));
+// Both submit through a fetcher, which static markup has no data router for;
+// they render what they were handed.
+vi.mock('../StaffNoteButton', () => ({ default: () => null }));
+vi.mock('../LetterOverrideCell', () => ({
+  default: ({ override, computed }: { override: string | null; computed: string | null }) => (
+    <span data-override={override ?? ''} data-computed={computed ?? ''} />
+  ),
+}));
 
 const { default: GradesTable, matchesRowFilter } = await import('../GradesTable');
 
@@ -480,14 +488,27 @@ describe('gradebook Letter column', () => {
     expect(render(props)).toMatch(GREEN_B);
   });
 
-  it('shows the override instead, amber', () => {
+  it('keeps the computed letter, struck through, and shows the override in its own column', () => {
     const html = render({
       ...props,
       memberships: [{ id: 'm-1', user_id: 's-1', letter_grade: 'A-' }],
     });
 
-    expect(html).toMatch(chip('amber', 'A-'));
-    expect(html).not.toMatch(GREEN_B);
+    // Letter stays the breakpoints' letter, marked as not what students see.
+    expect(html).toMatch(/bg-green-50 text-green-700 [^"]*line-through[^"]*"[^>]*>B</);
+    // The Override column is handed the override and the computed letter.
+    expect(html).toContain('data-override="A-" data-computed="B"');
+  });
+
+  it('leaves the Letter unmarked without an override', () => {
+    const html = render({
+      ...props,
+      memberships: [{ id: 'm-1', user_id: 's-1', letter_grade: null }],
+    });
+
+    expect(html).toMatch(GREEN_B);
+    expect(html).not.toContain('line-through');
+    expect(html).toContain('data-override="" data-computed="B"');
   });
 
   it('reads bands in descending order whatever order they arrive in', () => {

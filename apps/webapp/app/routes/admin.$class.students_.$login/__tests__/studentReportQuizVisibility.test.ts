@@ -146,6 +146,37 @@ describe('student report loader — quiz visibility', () => {
     mocks.findTeamsForStudentInClassroom.mockResolvedValue([]);
   });
 
+  it('sends the note and override, except on the viewer’s own report', async () => {
+    mocks.findStudentByLoginInClassroom.mockResolvedValue({
+      id: 'm-1',
+      comment: 'about them',
+      letter_grade: 'B',
+      user: { id: 'u-1', name: 'Alice', login: 'alice', school_id: null, image: null },
+    });
+    const other = (await load()) as unknown as { membership: Record<string, unknown> };
+    expect(other.membership).toMatchObject({
+      comment: 'about them',
+      letter_grade: 'B',
+      isViewer: false,
+    });
+
+    // A teacher who is also enrolled, opening their own report.
+    mocks.findStudentByLoginInClassroom.mockResolvedValue({
+      id: 'm-1',
+      comment: 'about them',
+      letter_grade: 'B',
+      user: { id: 'staff-1', name: 'Sam', login: 'alice', school_id: null, image: null },
+    });
+    const own = (await load()) as unknown as { membership: Record<string, unknown> };
+    expect(own.membership).toEqual({
+      id: 'm-1',
+      comment: null,
+      letter_grade: null,
+      isViewer: true,
+    });
+    expect(JSON.stringify(own)).not.toContain('about them');
+  });
+
   it('waits for its VIEW row before answering', async () => {
     await expectAwaitsWrite(mocks.addAuditLog, load);
     expect(mocks.addAuditLog).toHaveBeenCalledWith(
