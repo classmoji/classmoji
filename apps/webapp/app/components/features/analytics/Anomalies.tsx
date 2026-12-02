@@ -21,12 +21,7 @@ export interface AnomaliesProps {
   deadline: string | null;
 }
 
-/**
- * True when any of the five flags below would fire — the same rules the
- * <Anomalies> callouts use, without building their JSX. Lets a caller (the
- * Grading table's Repository cell) show a quick "something to review" signal
- * from a snapshot it already has cached, without re-deriving the full list.
- */
+/** Mirrors the <Anomalies> flag rules without building their JSX. */
 export function hasAnomalies(snapshot: AnomalySnapshot, deadline: string | null): boolean {
   const { commits, contributors, total_additions, total_deletions } = snapshot;
   const deadlineDate = deadline ? new Date(deadline) : null;

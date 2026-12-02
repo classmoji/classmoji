@@ -47,12 +47,10 @@ interface StatItemProps {
   accent?: React.ReactNode;
   statKey?: string;
   duration?: number;
-  /** Extra content below the value/subtitle (e.g. a "See breakdown" trigger
-   * and its popover) — optional, so plain dashboard usages are unaffected. */
+  /** Extra content below the value/subtitle (e.g. a breakdown trigger). */
   footer?: React.ReactNode;
 }
 
-/** The owner dashboard's own quarter-width stat tile. */
 export const StatItem = ({
   label,
   value,
@@ -84,7 +82,6 @@ export const StatItem = ({
   </div>
 );
 
-/** The owner dashboard's own ring accent, unfilled track included. */
 export const RingChart = ({
   pct,
   color,

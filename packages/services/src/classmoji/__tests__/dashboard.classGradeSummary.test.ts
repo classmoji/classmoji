@@ -101,8 +101,8 @@ describe('classGradeSummary', () => {
 
   it('computes mean/median and letters from the full course-grade engine', async () => {
     mocks.findRepositoriesPerStudent.mockResolvedValue([
-      student('u1', 'Ada', [submission('a1', ['🔥'])]), // 100
-      student('u2', 'Bob', [submission('a1', ['👍'])]), // 80
+      student('u1', 'Ada', [submission('a1', ['🔥'])]),
+      student('u2', 'Bob', [submission('a1', ['👍'])]),
     ]);
     mocks.findMemberships.mockResolvedValue([{ user_id: 'u1' }, { user_id: 'u2' }]);
 

@@ -10,13 +10,10 @@ interface Grade {
 
 interface GradeBadgesProps {
   grades: Grade[] | undefined;
-  /** Also what EmojisDisplay sorts badges by, highest first — every caller
-   * already has this on hand, so it's always forwarded. */
   emojiMappings: Record<string, unknown>;
   /** See EmojisDisplay — off where a Grader column already names who graded it. */
   showGraderTooltip?: boolean;
-  /** See EmojisDisplay — given, each badge becomes its own re-grade trigger.
-   * Omitted everywhere this is purely a read-only display of past grades. */
+  /** See EmojisDisplay — given, each badge becomes its own re-grade trigger. */
   repositoryAssignment?: GraderRepositoryAssignment;
 }
 

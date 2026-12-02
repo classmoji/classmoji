@@ -29,12 +29,7 @@ interface GradingStatsDrawerProps {
   taOpsRows: TaOpsRow[];
 }
 
-/**
- * A rule between sections, so the drawer reads as a sequence — the
- * assignment form drawer's own numbered-rule style (`AssignmentFormModal`'s
- * `Section`), minus the number: this is a flat list of stats, not a sequence
- * of steps to fill in. The table/chart goes beneath the rule, not above it.
- */
+// Matches AssignmentFormModal's Section rule style, without the step number — this is a flat list, not a sequence of steps.
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
   <section className="flex flex-col gap-4">
     <div className="flex items-center gap-2.5">
@@ -45,19 +40,9 @@ const Section = ({ title, children }: { title: string; children: ReactNode }) =>
   </section>
 );
 
-// Indented under a section's rule, so its table visibly belongs to it rather
-// than reading as one continuous column — applied per section rather than
-// by `Section` itself, since Grading progress has its own "By
-// assignment"/"By TA" sub-rules that must stay flush with the section rule
-// above them, not indented with the tables they introduce.
+// Applied per section rather than inside `Section` itself, so Grading progress's own "By assignment"/"By TA" sub-rules can stay flush with the section rule above them.
 const Indent = ({ children }: { children: ReactNode }) => <div className="pl-8">{children}</div>;
 
-/**
- * The assignment picker + its emoji grade distribution, at full (non-card)
- * size — the quarter-width Grading tab card this grew out of had to shrink
- * it down to fit a four-card row; here it gets its natural size back,
- * including the "N graded submissions" total the card dropped for space.
- */
 const GradeDistributionSection = ({
   assignmentHealth,
   gradingProgress,
@@ -115,11 +100,7 @@ const GradeDistributionSection = ({
           <IconChevronDown size={14} className="shrink-0" />
         </button>
       </Dropdown>
-      {/* The chart grows to fill the row (`fillWidth`, a taller height and
-          thicker bars than the popover's own content-sized version), with
-          Median and the graded total as a sidebar instead of small text
-          beneath a centered chart — fills the section instead of leaving
-          whitespace on either side. */}
+      {/* `fillWidth`, with Median and the graded total as a sidebar instead of small text under a centered chart, unlike the popover's content-sized version. */}
       <div className="flex items-stretch gap-8">
         <div className="flex-1 min-w-0">
           <DistributionChart
@@ -151,14 +132,7 @@ const GradeDistributionSection = ({
   );
 };
 
-/**
- * "View all stats": everything the old full-width three-tab table widget
- * held (Grading progress, Assignment Health, TA Operations), plus the
- * per-assignment grade breakdown — all classroom-wide, so gated by the same
- * owner/teacher check as the four-card row above it. Same drawer width as
- * the assignment form drawer (`AssignmentFormModal`), whose numbered-rule
- * style this reuses for its own section dividers.
- */
+// Same drawer width as AssignmentFormModal; gating matches the four-card row above it, done by the caller.
 const GradingStatsDrawer = ({
   open,
   onClose,

@@ -17,10 +17,9 @@ export interface TaOpsRow {
 
 interface TAOpsTableProps {
   rows: TaOpsRow[];
-  /** No card of its own: for embedding inside another card's own section. */
+  /** No card wrapper, for embedding inside another card's section. */
   bare?: boolean;
-  /** Adds the Progress column (merged in from the grading queue's grader
-   * assignments) — off by default, so the dashboard's own card is unchanged. */
+  /** Adds the Progress column (merged from the grading queue's grader assignments). */
   showProgress?: boolean;
 }
 
@@ -87,8 +86,7 @@ const TAOpsTable = ({ rows, bare = false, showProgress = false }: TAOpsTableProp
   ];
 
   const table = (
-    // Matches the Grading progress / Assignment Health tabs' own header
-    // style (antd's default header has its own shading, weight and case).
+    // Overrides antd's default header shading, weight and case to match the other tabs.
     <div className="[&_.ant-table-thead_th]:!bg-transparent [&_.ant-table-thead_th]:!text-ink-4 [&_.ant-table-thead_th]:!text-xs [&_.ant-table-thead_th]:!font-semibold [&_.ant-table-thead_th]:!uppercase [&_.ant-table-thead_th]:!tracking-[0.08em] [&_.ant-table-thead_th]:!border-b [&_.ant-table-thead_th]:!border-line [&_.ant-table-thead_th]:before:!hidden [&_.ant-table-tbody_td]:!border-line">
       <Table<TaOpsRow>
         rowKey="taId"

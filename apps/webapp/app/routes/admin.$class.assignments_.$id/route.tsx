@@ -241,8 +241,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     });
   }, [rows, filter, query, isIndividual]);
 
-  // Each tab's own count, independent of the search box — same rule the
-  // stat tiles above read (every row, not just the ones currently shown).
+  // Independent of the search box, like the stat tiles above.
   const filterCounts = useMemo(() => {
     const counts = {} as Record<SubmissionFilter, number>;
     for (const f of FILTERS) {
@@ -466,8 +465,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
         <Stat label="Ungraded" value={stats.ungraded} />
       </div>
 
-      {/* Toolbar: filters on the left, search narrow and to the right — across
-          from the table it searches. */}
+      {/* Toolbar */}
       <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
         <div
           role="tablist"
@@ -498,10 +496,8 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           query={query}
           setQuery={setQuery}
           placeholder={isIndividual ? 'Search students' : 'Search teams'}
-          // antd's own `.ant-input-affix-wrapper` rule sets `width: 100%` at
-          // the same specificity as a Tailwind width utility (both are a
-          // single class), so a className here can lose that tie depending
-          // on stylesheet order — the inline `width` prop always wins.
+          // antd's width:100% rule ties a Tailwind width class at the same
+          // specificity; the inline `width` prop always wins.
           className=""
           width="18rem"
         />

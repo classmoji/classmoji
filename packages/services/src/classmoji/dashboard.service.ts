@@ -470,9 +470,7 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
     };
   });
 
-  // Earliest student deadline first — the same ordering the Grading
-  // progress widget uses, so the two line up; assignments with no deadline
-  // sort last.
+  // Earliest deadline first, no deadline last — matches the Grading progress widget.
   return rows.sort((a, b) => {
     if (!a.studentDeadline && !b.studentDeadline) return 0;
     if (!a.studentDeadline) return 1;
@@ -596,12 +594,10 @@ export interface ClassGradeSummary {
 }
 
 /**
- * Mean/median of every current student's course grade, with a letter for
- * each over the classroom's own letter-grade bands — the SAME
- * `calculateStudentFinalGrade`/`finalStudentGrade` engine the gradebook and
- * its CSV export use (weights, late penalty, extra credit, quizzes), not the
- * lighter first-grade/no-weight aggregate `assignmentHealth` above computes.
- * Null when no current student has a computable grade yet.
+ * Mean/median of every current student's course grade, using the same
+ * `calculateStudentFinalGrade` engine as the gradebook, not the lighter
+ * aggregate `assignmentHealth` above computes. Null when no current student
+ * has a computable grade.
  */
 export async function classGradeSummary(classroom: {
   id: string;
@@ -637,8 +633,7 @@ export async function classGradeSummary(classroom: {
 
   const mean = Math.round((finals.reduce((sum, v) => sum + v, 0) / finals.length) * 10) / 10;
   const median = computeGradeMedian(finals) ?? mean;
-  // calculateLetterGrade walks bands highest-first, returning the first one
-  // the grade clears.
+  // calculateLetterGrade walks bands highest-first, returning the first one the grade clears.
   const bands = [...letterGradeMappings].sort((a, b) => b.min_grade - a.min_grade);
   const letterFor = (value: number) => (bands.length > 0 ? calculateLetterGrade(value, bands) : null);
 

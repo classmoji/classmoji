@@ -28,8 +28,7 @@ interface GradingStatsRowProps {
   lateRepoAssignments: number;
 }
 
-// Below 4%: on par with the gradebook's own "good" green. Below 8%: the
-// dashboard's own in-progress tan. Above that: worth a look.
+// Matches the gradebook's "good" green below 4%, the dashboard's in-progress tan below 8%.
 const accuracyColor = (pct: number) => (pct <= 4 ? '#619462' : pct <= 8 ? '#D4A289' : '#dc2626');
 
 const LETTER_CHIP_CLASS =
@@ -64,15 +63,7 @@ const ClassAveragesCard = ({ summary }: { summary: ClassGradeSummary | null }) =
   </div>
 );
 
-/**
- * Four quarter-width stat cards, replacing the old full-width three-tab
- * table (Grading progress / Assignment Health / TA Operations): the owner
- * dashboard's own Grading and Late stat tiles, classroom-wide grade
- * averages, and a regrade rate in the same stat-tile style — the same card
- * chrome as the dashboard's stat row throughout (`StatItem`'s own classes).
- * No breakdown popovers here: the "View all stats" drawer covers that detail
- * for every card.
- */
+// No breakdown popovers here — the "View all stats" drawer covers that detail for every card.
 const GradingStatsRow = ({
   gradingProgress,
   assignmentHealth,

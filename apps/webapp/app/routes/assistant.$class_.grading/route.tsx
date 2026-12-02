@@ -26,21 +26,16 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
 
   const [emojiMappings, instructionPages, classroomSettings] = await Promise.all([
     ClassmojiService.emojiMapping.findByClassroomId(classroom.id),
-    // The Assignment cell links to the assignment's first linked page, its
-    // instructions. Every assigned row is also in the classroom-wide list.
+    // Every assigned row is also in the classroom-wide list, so this covers both.
     ClassmojiService.page.findFirstLinkedByAssignmentIds([
       ...new Set(allRepositoryAssignments.map(ra => ra.assignment_id)),
     ]),
-    // Only this one number reaches the client — getClassroomSettingsForServer's
-    // own result (secrets included) never does.
+    // Only this one number reaches the client; the rest of the settings (secrets included) never do.
     ClassmojiService.classroom.getClassroomSettingsForServer(classroom.id),
   ]);
   const latePenaltyPointsPerHour = Number(classroomSettings?.late_penalty_points_per_hour ?? 0);
 
-  // The owner dashboard's own cards (Grading progress, Assignment Health,
-  // TA Operations), owner/teacher only — an assistant's own grading queue
-  // doesn't carry classroom-wide operational data, matching the dashboard
-  // itself (assistants have no dashboard).
+  // Dashboard widgets are owner/teacher only, matching the dashboard itself (assistants have none).
   const canSeeWidgets = membership?.role === 'OWNER' || membership?.role === 'TEACHER';
   const [
     gradingProgress,
@@ -61,11 +56,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
             // The dashboard's own Late tile, same source and formula.
             ClassmojiService.gitRepoAssignment.getLateCount(classSlug!),
           ]);
-        // One row per TA: the dashboard's own operational metrics, plus this
-        // classroom's grading-queue progress (% of their assigned rows
-        // graded), joined by user id — a TA with no explicit grader
-        // assignments keeps a null progress rather than a 0%, so it reads as
-        // "nothing assigned" and not "nothing graded".
+        // A TA with no grader assignments keeps a null progress, not 0%, so it reads as unassigned rather than ungraded.
         const progressById = new Map(gradersProgress.map(g => [g.id, g.progress]));
         const rows = taOps.map(row => ({
           ...row,
@@ -89,9 +80,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     data: { count: allRepositoryAssignments.length },
   });
 
-  // Reassigning graders is an owner/teacher call — the pool is fetched, and
-  // reassignment offered, for OWNER and TEACHER; an assistant gets the
-  // read-only name (or dash) the row already shows.
+  // Reassigning graders is owner/teacher only; an assistant gets the read-only name the row already shows.
   const graderPool =
     membership?.role === 'OWNER' || membership?.role === 'TEACHER'
       ? (

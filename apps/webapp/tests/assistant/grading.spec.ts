@@ -12,8 +12,7 @@ import {
  *
  * Covers /assistant/$class/grading: header, search, the "My assigned only" Ant
  * Switch (checked by default), and the role="tab" <button>s (Needs attention,
- * Submitted, Ungraded, Graded, Late, Not submitted, All) — the same filter
- * pill style as the assignment submissions table's own toolbar. The active
+ * Submitted, Ungraded, Graded, Late, Not submitted, All) — the active
  * tab carries aria-selected="true" / data-active="true". Includes empty-state
  * fallbacks.
  */

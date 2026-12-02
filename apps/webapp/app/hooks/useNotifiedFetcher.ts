@@ -39,13 +39,8 @@ export const useNotifiedFetcher = () => {
   // Background work the action handed back. It outlives this response, and the
   // route that started it: OperationProgress watches it from the app root.
   const [operation, setOperation] = useState<ActiveOperation | null>(null);
-  // finalize() below calls fetcher.reset(), which actually submits a second,
-  // throwaway POST (to /reset-fetcher) on this same fetcher so loaders
-  // revalidate. React Router's getSubmittingFetcher carries the previous
-  // response's `data` forward while that second request is in flight, so this
-  // effect re-fires (fetcher.state changes) with the same, already-handled
-  // `fetcher.data`. Track the last object we acted on so that re-fire is a
-  // no-op instead of a second callout for the same response.
+  // fetcher.reset() submits a throwaway POST that re-fires this effect with
+  // the same already-handled fetcher.data; track it to skip double-handling.
   const handledData = useRef<unknown>(undefined);
 
   const finalize = (

@@ -101,9 +101,7 @@ interface RepoAssignment {
   is_late_override?: boolean;
   /** Who this submission is assigned to grade — not who has graded it. */
   graders?: AssignedGrader[];
-  /** Narrow projection the loader already includes for free — just enough to
-   * tell whether this repo has ever had a snapshot computed, without the
-   * full commits/contributors payload the analytics endpoint returns. */
+  /** Tells whether this repo has ever had a snapshot computed, without the full commits/contributors payload the analytics endpoint returns. */
   analytics_snapshot?: {
     total_commits: number;
     last_commit_at: string | Date | null;
@@ -125,21 +123,17 @@ interface RepositoryAssignmentsTableProps {
   emojiMappings:
     | Record<string, number>
     | { emoji: string; grade: number; [key: string]: unknown }[];
-  /** Points docked per hour late; the gap between a grade's own value and
-   * the one that actually counts, shown beside it when it applies. */
+  /** Points docked per hour late, shown beside a grade when the penalty applies. */
   latePenaltyPointsPerHour: number;
   /** Each assignment's first linked page, keyed by assignment id. */
   instructionPages?: Record<string, { id: string; title: string }>;
-  /** The owner dashboard's own Grading progress / Assignment Health / TA
-   * Operations data. */
   gradingProgress: GradingProgressItem[];
   assignmentHealth: AssignmentHealthRow[];
   taOpsRows: TaOpsRow[];
   classGradeSummary: ClassGradeSummary | null;
   lateSubmissionsPercent: number;
   lateRepoAssignments: number;
-  /** The staff eligible to be picked as a grader — empty for an assistant,
-   * who gets the read-only name (or dash) instead of the picker. */
+  /** Empty for an assistant, who gets the read-only name (or dash) instead of the picker. */
   graderPool: EligibleGrader[];
 }
 
@@ -155,10 +149,7 @@ export const resolveOwner = (repo: RepositoryInfo | null | undefined) =>
 
 type TabKey = 'overview' | 'submitted' | 'ungraded' | 'graded' | 'late' | 'missing' | 'all';
 
-// The assignment submissions table's own filter pills (Ungraded, Late, Not
-// submitted, All), plus Submitted and Graded back in their old relative
-// positions (Submitted right after Needs attention, Graded right after
-// Ungraded) — the same spots they held in this page's original tab strip.
+// Submitted and Graded sit right after Needs attention and Ungraded respectively — the spots they held in this page's original tab strip.
 const TAB_ORDER: { key: TabKey; label: string }[] = [
   { key: 'overview', label: 'Needs attention' },
   { key: 'submitted', label: 'Submitted' },
@@ -235,9 +226,7 @@ const smallTextActionClass =
 const mainRowClass = 'flex items-center';
 const extraRowClass = 'mt-0.5';
 
-// Renders a column's optional second line twice — once for real, once as an
-// invisible mirror above the main entry — so the main entry stays centered
-// on the row's true height no matter whether this row's second line exists.
+// Renders the second line twice, once as an invisible mirror above the main entry, so the main entry stays centered whether or not this row's second line exists.
 const Centered = ({ main, extra }: { main: ReactNode; extra?: ReactNode }) => (
   <div>
     <div aria-hidden="true" className={`invisible ${extraRowClass}`}>
@@ -271,8 +260,7 @@ const RepositoryAssignmentsTable = ({
   const { classroom, role } = useStore();
   const { fetcher, notify } = useGlobalFetcher();
   const [statsDrawerOpen, setStatsDrawerOpen] = useState(false);
-  // Reassigning graders is an owner/teacher call; an assistant gets the plain
-  // name (or dash) the row already shows, same split as the dashboard widgets.
+  // Reassigning graders is an owner/teacher call; an assistant gets the plain name (or dash) instead.
   const canAssignGrader = role === 'OWNER' || role === 'TEACHER';
 
   const graderHandler = useCallback(
@@ -295,9 +283,7 @@ const RepositoryAssignmentsTable = ({
     [fetcher, notify, classroom?.slug]
   );
 
-  // An owner is rarely a grader themselves, so "My assigned only" would most
-  // often start on an empty queue; teachers and assistants, who this screen
-  // was built for, keep the narrower default.
+  // An owner is rarely a grader themselves, so "My assigned only" would most often start on an empty queue.
   const [showMyAssignments, setShowMyAssignments] = useState(() => role !== 'OWNER');
   const [active, setActive] = useState<TabKey>('overview');
   const [query, setQuery] = useState('');
@@ -334,17 +320,11 @@ const RepositoryAssignmentsTable = ({
     | { status: 'error'; message: string }
     | { status: 'ready'; data: AnalyticsData; refreshing?: boolean };
 
-  // Once a row's analytics has ever been opened it stays mounted (never
-  // removed from `mountedIds`) so later open/close toggles are a pure CSS
-  // class change on an element that already exists — closing can then just
-  // transition out instead of the row vanishing the instant it's collapsed.
-  // `openIds` is the visible on/off state the slide animation reads.
+  // A row stays in `mountedIds` once opened, so later toggles are a CSS class change on an existing element and can transition closed instead of vanishing. `openIds` is the visible on/off state.
   const [mountedIds, setMountedIds] = useState<Set<string>>(new Set());
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   const [analyticsCache, setAnalyticsCache] = useState<Record<string, CacheEntry>>({});
-  // Rows group by assignment (the Assignment column moved into each group's
-  // header), collapsed by assignment id; empty = every group shown, same as
-  // a module card on the Modules page starting expanded.
+  // Empty = every group shown, same as a module card on the Modules page starting expanded.
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const toggleGroup = useCallback((assignmentId: string) => {
     setCollapsedGroups(prev => {
@@ -413,16 +393,7 @@ const RepositoryAssignmentsTable = ({
     [loadAnalytics]
   );
 
-  // Quietly prefetch — only for rows that already have a snapshot
-  // (analytics_snapshot is non-null in the loader's own data, no extra
-  // request needed to know that). A row with no snapshot yet has nothing to
-  // flag regardless (no commits read = no anomaly possible), so there's
-  // nothing worth prefetching there; a row that already has one is exactly
-  // the one worth checking for a flagged condition on load. Staggered so a
-  // big classroom doesn't fire them all at once. `fetchStartedRef` is
-  // separate from `analyticsCache` so a rerun of this effect (e.g. after
-  // the loader revalidates) never re-queues a row it already started, even
-  // before that fetch has resolved.
+  // Quietly prefetch only rows that already have a snapshot — a row with none has nothing to flag yet. Staggered so a big classroom doesn't fire them all at once. `fetchStartedRef` is kept separate from `analyticsCache` so a rerun of this effect never re-queues a fetch already in flight.
   const fetchStartedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     let cancelled = false;
@@ -451,9 +422,7 @@ const RepositoryAssignmentsTable = ({
     (repoAssignmentId: string) => {
       setOpenIds(prev => {
         if (prev.has(repoAssignmentId)) {
-          // Closing: the row stays mounted (still in mountedIds), so
-          // dropping `is-open` here just plays the slide-closed transition
-          // on an element that already exists — no unmount, no timer.
+          // Row stays mounted; dropping `is-open` just plays the slide-closed transition.
           const next = new Set(prev);
           next.delete(repoAssignmentId);
           return next;
@@ -462,10 +431,7 @@ const RepositoryAssignmentsTable = ({
         setMountedIds(ids =>
           ids.has(repoAssignmentId) ? ids : new Set(ids).add(repoAssignmentId)
         );
-        // First-ever open: the row mounts closed this render; opening it in
-        // the very same tick would skip the transition (no prior painted
-        // state to animate from), so flip it open a frame later instead.
-        // Already-mounted rows harmlessly re-flip the same way.
+        // A row mounts closed; opening it in the same tick would skip the transition (no prior painted state to animate from), so flip it open a frame later.
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
             setOpenIds(ids => new Set(ids).add(repoAssignmentId));
@@ -479,9 +445,6 @@ const RepositoryAssignmentsTable = ({
 
   const searched = showMyAssignments ? repositoryAssignments : allRepositoryAssignments;
 
-  // The search box narrows by the row's owner (student or team) or its
-  // repository name — same fields the assignment submissions table's own
-  // search matches on.
   const queried = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return searched;
@@ -544,10 +507,7 @@ const RepositoryAssignmentsTable = ({
     }
   }, [active, queried]);
 
-  // Marks a row dropped from `filtered` as fading, synchronously during
-  // render rather than in an effect — an effect commits one frame too late,
-  // letting the row flash gone before the fade can start. Switching tabs (or
-  // the My assigned/search filters) resets the baseline instead of fading.
+  // Marks a dropped row as fading synchronously during render, not in an effect — an effect commits one frame too late and the row flashes gone first. Switching tabs or filters resets the baseline instead of fading.
   if (prevFilteredRef.current !== filtered) {
     prevFilteredRef.current = filtered;
     const currentIds = new Set(filtered.map(r => r.id));
@@ -579,15 +539,11 @@ const RepositoryAssignmentsTable = ({
           });
         }
       }
-      // Keeps every still-fading id too (removed below once its timeout
-      // fires), or a completed fade would look "dropped" again on the next
-      // unrelated change and fade a second time.
+      // Keeps still-fading ids too, or a completed fade would look "dropped" again and fade a second time.
       prevFilteredIdsRef.current = new Set([...currentIds, ...fadeTimeoutsRef.current.keys()]);
     }
   }
 
-  // Timer setup is a side effect, so it belongs here rather than in the
-  // render body above.
   useEffect(() => {
     for (const id of fadingIds) {
       if (fadeTimeoutsRef.current.has(id)) continue;
@@ -604,18 +560,14 @@ const RepositoryAssignmentsTable = ({
     }
   }, [fadingIds]);
 
-  // The tab's current matches plus any still-fading rows, filtered from
-  // `queried` (not appended after `filtered`) so a fading row keeps its
-  // original index — moving it would force React to remount its DOM node,
-  // which kills the CSS transition.
+  // Filtered from `queried`, not appended after `filtered`, so a fading row keeps its original index — moving it would remount its DOM node and kill the CSS transition.
   const displayedRows = useMemo(() => {
     if (fadingIds.size === 0) return filtered;
     const filteredIds = new Set(filtered.map(r => r.id));
     return queried.filter(r => filteredIds.has(r.id) || fadingIds.has(r.id));
   }, [filtered, fadingIds, queried]);
 
-  // The active tab's rows, grouped by assignment in their first-seen order
-  // (the service's own order), each group collapsible on its own.
+  // Grouped by assignment in first-seen order (the service's own order).
   const groups = useMemo(() => {
     const byAssignment = new Map<
       string,
@@ -633,7 +585,6 @@ const RepositoryAssignmentsTable = ({
         byAssignment.set(row.assignment_id, {
           assignmentId: row.assignment_id,
           title: row.assignment.title,
-          // Every row in a group shares this assignment, and so its deadline.
           deadline: row.assignment.grader_deadline,
           rows: [row],
         });
@@ -645,12 +596,10 @@ const RepositoryAssignmentsTable = ({
     // When switching data sources, reset page implicitly via key (Table handles this)
   }, [showMyAssignments]);
 
-  // Sum of every column's own width (Commits/Contributions live in the
-  // analytics panel instead of their own columns).
+  // Commits/Contributions live in the analytics panel instead of their own columns.
   const scrollX = 185 + 215 + 80 + 90 + 122 + 150 + 125;
 
-  // Built per group: whether a submission's "owner" cell says Student or Team
-  // depends on that assignment's own repo type, not one label for every row.
+  // Built per group: the owner label (Student/Team) depends on that assignment's own repo type.
   const buildColumns = (ownerLabel: string) => [
     {
       title: ownerLabel,
@@ -674,17 +623,14 @@ const RepositoryAssignmentsTable = ({
       width: 215,
       render: (_: unknown, record: RepoAssignment) => {
         const isAnalyticsOpen = openIds.has(record.id);
-        // Only known once this row's analytics has actually been fetched —
-        // the badge reflects what's already been loaded this session, not a
-        // proactive check of every row up front.
+        // Reflects what's already loaded this session, not a proactive check of every row.
         const cacheEntry = analyticsCache[record.id];
         const flagged =
           cacheEntry?.status === 'ready' && cacheEntry.data.snapshot
             ? hasAnomalies(cacheEntry.data.snapshot, cacheEntry.data.deadline)
             : false;
         const main = (
-          // Same repo link as the assignment page's own submissions table:
-          // opens the actual repo (not the repository template) in a new tab.
+          // Opens the actual repo, not the repository template.
           <a
             href={web.repo(record.git_repo.name)}
             target="_blank"
@@ -717,7 +663,7 @@ const RepositoryAssignmentsTable = ({
                 title={'This submission could use a closer look'}
                 styles={{ container: { maxWidth: 190 } }}
               >
-                {/* Same orange as the Submitted column's Late tag. */}
+                {/* Same orange as the Late tag. */}
                 <span className="text-[#D46B08]">
                   <IconAlertTriangle size={14} />
                 </span>
@@ -796,8 +742,7 @@ const RepositoryAssignmentsTable = ({
         const isLateOverride = Boolean(record.is_late_override);
         const isLate = hasLateHours && !isLateOverride;
         const isExcused = hasLateHours && isLateOverride;
-        // Unsubmitted is its own dash, not "Xh late": num_late_hours counts
-        // against now before a submission exists.
+        // Unsubmitted is its own dash, not "Xh late": num_late_hours counts against now before a submission exists.
         const badge = !isClosed ? (
           <span className="text-ink-3">—</span>
         ) : isExcused ? (
@@ -851,8 +796,7 @@ const RepositoryAssignmentsTable = ({
         const isGraded = Boolean(grades && grades.length > 0);
         const hasLateHours = (record.num_late_hours ?? 0) > 0;
         const isExcused = Boolean(record.is_late_override);
-        // The penalty only actually counts against the grade while it isn't
-        // waived — same condition the Late column's shield button reads.
+        // Counts against the grade only while not waived — same condition the Late column's shield button reads.
         const finalGrade =
           hasLateHours && !isExcused && isGraded
             ? applyLatePenalty(
@@ -940,8 +884,7 @@ const RepositoryAssignmentsTable = ({
           return <Centered main={names} extra={overdueNotice} />;
         }
 
-        // Who is on this row stays listed and checked even once they have
-        // left the grader pool, so they can still be unassigned.
+        // Keeps a grader listed and checked even once they've left the grader pool, so they can still be unassigned.
         const byId = new Map<string, EligibleGrader>();
         for (const g of graderPool) byId.set(g.id, g);
         for (const { grader } of assigned) {
@@ -960,8 +903,7 @@ const RepositoryAssignmentsTable = ({
         );
 
         const picker = (
-          // Same spacing and divider rule as the repository page's own
-          // grader picker, so the two read as one pattern.
+          // Same spacing/divider rule as the repository page's grader picker.
           <div className="flex flex-col divide-y divide-line min-w-44">
             {choices.length === 0 && (
               <span className="text-sm text-ink-3 py-1.5">No graders on the staff yet</span>
@@ -999,16 +941,11 @@ const RepositoryAssignmentsTable = ({
     },
   ];
 
-  // Shared by every group's table: each row's expand toggle is keyed by its
-  // own id, so it works the same whichever group's table renders it.
+  // expandedRowKeys is shared mountedIds, so each group's table only expands its own matching rows.
   const expandableConfig = {
     expandedRowKeys: [...mountedIds],
     showExpandColumn: false,
-    // The open/closed border lives on this class directly (not a `:has()`
-    // match against the slide div inside) — `:has()` relies on a relational
-    // style recalc that can lag a frame behind the class mutation, flashing
-    // the row's un-overridden default border (near-black, antd's own
-    // currentColor fallback) right as the slide starts opening.
+    // Border lives on this class directly, not a `:has()` match on the slide div — `:has()`'s relational style recalc can lag a frame behind, flashing antd's default border as the slide starts opening.
     expandedRowClassName: (record: RepoAssignment) =>
       `analytics-expanded-row${openIds.has(record.id) ? ' is-open' : ''}`,
     expandedRowRender: (record: RepoAssignment) => {
@@ -1017,8 +954,6 @@ const RepositoryAssignmentsTable = ({
       return (
         <div className={`analytics-slide${isOpen ? ' is-open' : ''}`}>
           <div>
-            {/* Edge to edge with the table above — no inset margin/border of
-                its own — just a light gray fill. */}
             <div className="bg-gray-50 dark:bg-gray-800/40 px-4 py-3">
               {!entry || entry.status === 'loading' ? (
                 <Skeleton active paragraph={{ rows: 4 }} />
@@ -1059,8 +994,7 @@ const RepositoryAssignmentsTable = ({
         )}
       </div>
 
-      {/* Classroom-wide operational data; an assistant's own grading queue
-          stays just the queue, same as the dashboard not existing for them. */}
+      {/* An assistant's own grading queue stays just the queue, same as the dashboard not existing for them. */}
       {(role === 'OWNER' || role === 'TEACHER') && (
         <>
           <div className="mb-4">
@@ -1082,15 +1016,7 @@ const RepositoryAssignmentsTable = ({
         </>
       )}
 
-      {/* Toolbar: filters on the left (same pill style, order and counts as
-          the assignment submissions table's own toolbar), search on the
-          right. flex-wrap-reverse (not plain flex-wrap): when both halves no
-          longer fit on one line, the second flex line is placed above the
-          first instead of below, so search ends up on top and the filter
-          tabs wrap beneath it; a single-line layout is unaffected, since
-          wrap direction only decides which line sits where once there are
-          two. My assigned only lives inside the table card itself (upper
-          right corner, next to the tab description) rather than here. */}
+      {/* flex-wrap-reverse, not flex-wrap: once both halves no longer fit one line, search stays on top and the filter tabs wrap beneath it. */}
       <div className="flex items-center justify-between gap-3 mb-3 flex-wrap-reverse">
         <div
           role="tablist"
@@ -1135,9 +1061,7 @@ const RepositoryAssignmentsTable = ({
       <section className="rounded-2xl bg-panel border border-line p-4 sm:p-5 min-h-[calc(100vh-10rem)] flex flex-col">
         <div className="flex items-center justify-between gap-3 mb-3">
           <p className="text-xs text-ink-3">{tabDescriptions[active]}</p>
-          {/* showMyAssignments lives in the parent component's state (not
-              scoped to a tab), so it keeps its value across tab switches
-              even though this toggle is rendered inside the per-tab card. */}
+          {/* showMyAssignments is parent state, not scoped to a tab, so it keeps its value across tab switches despite rendering inside the per-tab card. */}
           <label className="flex items-center gap-2 text-xs text-ink-2 cursor-pointer whitespace-nowrap">
             <Switch
               size="small"
@@ -1171,13 +1095,7 @@ const RepositoryAssignmentsTable = ({
               const groupColumns = buildColumns(ownerLabel);
               return (
                 <div key={group.assignmentId}>
-                  {/* Group header: borrows the Modules page's module-card
-                      header (chevron + title + count), so an assignment
-                      group collapses the same way a module card does. No box
-                      of its own — a border around every group inside the
-                      section's own border read as a border within a border,
-                      so a plain rule under the title (only while expanded)
-                      is the only divider here. */}
+                  {/* Borrows the Modules page's module-card header style. No box of its own — a border per group inside the section's own border would read as a border within a border. */}
                   <div
                     role="button"
                     tabIndex={0}
@@ -1210,14 +1128,8 @@ const RepositoryAssignmentsTable = ({
                     </span>
                   </div>
                   {!isCollapsed && (
-                    // Tabbed in under the header's chevron + title, so the
-                    // rows read as living under the group — native antd row
-                    // borders left as-is, same as the Repositories table.
                     <div
-                      // align-middle makes Centered's mirror trick center
-                      // each column; the measure-row rule keeps antd's
-                      // hidden sizing row at zero height (the py-1.5 above
-                      // would otherwise win there too and leave a gap).
+                      // align-middle lets Centered's mirror trick center each column; the measure-row rule keeps antd's hidden sizing row at zero height (py-1.5 would otherwise leave a gap there too).
                       className="pl-9 sm:pl-10 pr-4 sm:pr-5 pt-3 pb-3 overflow-x-auto [&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-1.5 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0"
                     >
                       <Table
@@ -1226,9 +1138,7 @@ const RepositoryAssignmentsTable = ({
                         rowKey="id"
                         rowHoverable={false}
                         size="middle"
-                        // scroll.x is a floor: columns stay aligned across
-                        // groups/tabs, and a narrower container still
-                        // scrolls instead of spilling past the card.
+                        // scroll.x is a floor so columns stay aligned across groups/tabs instead of spilling past the card.
                         scroll={{ x: scrollX }}
                         pagination={false}
                         expandable={expandableConfig}

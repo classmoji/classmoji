@@ -7,9 +7,7 @@ import CommitCount from './CommitCount';
 import type { CommitRecord } from './CommitTimeline';
 import { useGitWeb } from '~/hooks';
 
-/** The sha of the newest commit in a snapshot's list, by timestamp — same
- * rule the assignment submissions table uses for its Commits column's link
- * (SubmissionsTable.tsx's own `latestCommitSha`). */
+/** Keep in sync with SubmissionsTable.tsx's own `latestCommitSha`. */
 function latestCommitSha(commits: CommitRecord[]): string | null {
   let best: { sha: string; t: number } | null = null;
   for (const c of commits) {
@@ -50,17 +48,13 @@ export interface GitHubStatsPanelProps {
   deadline: string | null;
   onRefresh?: () => void;
   refreshing?: boolean;
-  /** Repository.id — accepted for callers that still pass it, unused by
-   * this condensed view (no contributor breakdown to link into). */
+  /** Unused in this condensed view; kept for callers that still pass it. */
   repositoryId?: string;
-  /** Classroom members eligible to be linked — likewise unused here. */
+  /** Unused in this condensed view; kept for callers that still pass it. */
   students?: unknown[];
-  /** Focus percentage (0-100) from quiz focus tracking, forwarded to the
-   * heuristics callouts. */
+  /** Focus percentage (0-100) from quiz focus tracking. */
   focusPct?: number | null;
-  /** The git repo's own name — builds the Commits cell's link to the latest
-   * commit (or the commit list, with no commits yet), same as the
-   * assignment submissions table's Commits column. */
+  /** Builds the Commits cell's link to the latest commit, or the commit list with none yet. */
   repoName?: string;
 }
 
@@ -117,16 +111,11 @@ const GitHubStatsPanel = ({
       })()
     : null;
 
-  // The numeric snapshot as a real antd Table row — same component, same
-  // size prop, as the Grading table's own rows, so the header/row styling
-  // (font, padding, borders) matches exactly instead of being hand-copied.
   const statsColumns = [
     {
       title: 'Commits',
       dataIndex: 'commits',
       key: 'commits',
-      // Same icon, link and hover tooltip as the Commits column on the
-      // assignment submissions table.
       render: (v: number) => (
         <CommitCount
           snapshot={{ total_commits: v, fetched_at }}
@@ -190,8 +179,6 @@ const GitHubStatsPanel = ({
         </div>
       )}
 
-      {/* Refresh + stale live above the table itself — they're not part of
-          the numeric snapshot. */}
       <div className="flex items-center justify-end gap-2 mb-1">
         {stale && (
           <Tag color="warning" className="m-0 leading-4" data-testid="stale-badge">
@@ -213,11 +200,7 @@ const GitHubStatsPanel = ({
         </Button>
       </div>
 
-      {/* Same component, same size prop, as the Grading table's own rows —
-          not a hand-styled strip — so the header/row look matches exactly.
-          analytics-stats-table forces every antd layer transparent so the
-          panel's own gray fill behind it shows through, instead of the
-          Table's default opaque white. */}
+      {/* analytics-stats-table forces antd's Table layers transparent so the panel's own gray fill shows through. */}
       <Table
         className="analytics-stats-table"
         columns={statsColumns}
@@ -229,8 +212,7 @@ const GitHubStatsPanel = ({
         data-testid="summary-row"
       />
 
-      {/* Flagged conditions and heuristics as callout lines, not boxed
-          chips/tags — Anomalies renders nothing when no flag fires. */}
+      {/* Anomalies renders nothing when no flag fires. */}
       <div className="flex flex-col items-start gap-1.5 mt-2">
         <HeuristicsChips
           snapshot={{ commits, contributors, total_additions, total_deletions }}

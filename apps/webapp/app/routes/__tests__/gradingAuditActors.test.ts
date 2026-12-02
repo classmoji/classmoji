@@ -4,11 +4,9 @@
  * modals, hand the service the actor built from the intent's own gate: the
  * gate's user and role, the admin viewing as them (read from this request) and
  * the intent's tool name, next to the classroom the gate authorized; each
- * answer is pinned too. The routes write no audit row of their own. This
- * route's addGrader/removeGrader are the ones the Grading table and the
- * assignment page's own submissions table both post to (its own per-submission
- * grader actions were a duplicate of these, removed); the repository page's
- * separate addGrader/removeGrader are covered in repoDetailActionScope.test.ts.
+ * answer is pinned too. The routes write no audit row of their own. (The
+ * repository page's separate addGrader/removeGrader are covered in
+ * repoDetailActionScope.test.ts.)
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';

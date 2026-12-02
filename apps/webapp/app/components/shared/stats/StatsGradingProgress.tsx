@@ -22,15 +22,11 @@ export interface TaProgressItem {
 interface StatsGradingProgressProps {
   gradingProgress: GradingProgressItem[];
   bare?: boolean;
-  /** Omit the classroom-wide "Overall" row — the drawer's own quarter-width
-   * card above it already shows this number. */
+  /** Omit the "Overall" row — already shown by the drawer's own card above it. */
   hideOverall?: boolean;
-  /** A second table, same style as the by-assignment one, grouped by TA
-   * instead — the drawer's own addition; omitted everywhere else. */
+  /** A second table grouped by TA instead of by assignment. */
   byTa?: TaProgressItem[];
-  /** Indent each table under its "By assignment"/"By TA" label, so the
-   * labels themselves line up with the drawer's own section headers — off
-   * by default so the Dashboard's own card is unchanged. */
+  /** Indent tables under their "By assignment"/"By TA" label so the labels line up with the drawer's section headers; off by default so the Dashboard card is unchanged. */
   indent?: boolean;
 }
 
@@ -75,13 +71,7 @@ const StatusPill = ({ pct }: { pct: number }) => {
   );
 };
 
-// Fixed percentages (not content-based auto sizing) so the Progress column
-// stays wide — close to the old CSS grid's 0.6fr/2fr/6rem ratio — and so the
-// separate "Overall" table below lines up with this one column-for-column
-// regardless of either table's own content. Status gets enough room for the
-// `w-24` pill plus cell padding even in the drawer's narrower, indented
-// layout — too little here clips the pill's right edge. Title gets enough
-// of its own room that the bar doesn't start right up against the name.
+// Fixed percentages, not content-based sizing, so the "Overall" table below lines up column-for-column regardless of either table's content; less than 25% on status clips the pill's right edge.
 const COL_WIDTHS = { title: '30%', progress: '45%', status: '25%' } as const;
 
 const StatsGradingProgress = ({
@@ -91,17 +81,13 @@ const StatsGradingProgress = ({
   byTa,
   indent = false,
 }: StatsGradingProgressProps) => {
-  // Earliest student deadline first — every row here passed the filter
-  // below, so each one's deadline is set; same ordering Assignment Health
-  // uses, so the two widgets line up.
+  // Earliest student deadline first — same ordering Assignment Health uses, so the two widgets line up.
   const rows = gradingProgress
     .filter(a => a.student_deadline && dayjs().isAfter(dayjs(a.student_deadline)))
     .sort((a, b) => dayjs(a.student_deadline).valueOf() - dayjs(b.student_deadline).valueOf())
     .slice(0, 5);
 
-  // Across every assignment, not just the past-deadline ones above — the
-  // same classroom-wide number the owner dashboard's own Grading stat tile
-  // shows, in its same brownish accent color.
+  // Across every assignment, not just the past-deadline ones in `rows` — same number as the dashboard's Grading stat tile.
   const overallPct =
     gradingProgress.length === 0
       ? null
@@ -145,9 +131,7 @@ const StatsGradingProgress = ({
   const indentClass = indent ? ' pl-8' : '';
 
   const table = (
-    // Same antd Table as Assignment Health / TA Operations — same header
-    // style, row border color and cell padding, so the three tabs read as
-    // one table rather than three slightly different ones.
+    // Same antd Table styling as Assignment Health / TA Operations, so the sections read as one table.
     <div className={`${tableClassNames}${indentClass}`}>
       <Table<GradingProgressItem>
         rowKey={r => r.id ?? r.title}
@@ -162,13 +146,9 @@ const StatsGradingProgress = ({
     </div>
   );
 
-  // Same column widths and cell renders as the main table, minus the header
-  // and sorter — a second one-row Table (not a hand-rolled grid) so its
-  // columns are guaranteed to line up with the one above.
+  // A second one-row Table, not a hand-rolled grid, so its columns are guaranteed to line up with the one above.
   const overallTable =
     overallPct === null || hideOverall ? null : (
-      // Plain white row, no hairline of its own — just extra room below
-      // before the table starts.
       <div className={`${tableClassNames}${indentClass} [&_.ant-table-tbody_td]:!border-b-0 mb-3`}>
         <Table<GradingProgressItem>
           rowKey="id"
@@ -201,8 +181,6 @@ const StatsGradingProgress = ({
       </div>
     );
 
-  // Same columns/widths as the by-assignment table, a TA's name instead of
-  // an assignment's title, and no assignment to link to.
   const taColumns: ColumnsType<TaProgressItem> = [
     {
       title: 'TA',
@@ -253,10 +231,7 @@ const StatsGradingProgress = ({
     </div>
   );
 
-  // Same weight as the drawer's own section headers, flush left regardless
-  // of `indent` — these line up with "GRADING PROGRESS" above, not with the
-  // (indented) tables they introduce. No rule line of their own: one per
-  // section reads as a header, two in a row reads as clutter.
+  // Flush left regardless of `indent`, to line up with "GRADING PROGRESS" above rather than the indented tables they introduce. No rule line: two in a row would read as clutter.
   const subheading = (text: string) => (
     <div className="text-xs font-semibold uppercase tracking-wide text-ink-3 mb-2">{text}</div>
   );

@@ -1,14 +1,6 @@
 // @vitest-environment jsdom
-/**
- * finalize() calls fetcher.reset(), which actually submits a second, throwaway
- * POST (to /reset-fetcher) on the same fetcher. React Router's
- * getSubmittingFetcher carries the previous response's `data` forward while
- * that second request is in flight, so the main effect re-fires (fetcher.state
- * changes) with the same `fetcher.data` it already handled. Before the
- * `handledData` guard, that re-fire found the callout id already deleted and
- * fell into `callout.show(...)`, popping a second, redundant toast right after
- * the first (visible on the late-waiver shield's add/remove toggle).
- */
+// Regression test: the reset round-trip's stale re-fire used to pop a
+// duplicate toast before the `handledData` guard in useNotifiedFetcher.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -66,26 +58,22 @@ describe('useNotifiedFetcher', () => {
     await rerender();
 
     act(() => api.notify('update-late-override', 'Waiving late penalty'));
-    expect(callout.show).toHaveBeenCalledTimes(1); // the progress toast
+    expect(callout.show).toHaveBeenCalledTimes(1);
 
-    // The real action resolves with success.
     const successData = { action: 'update-late-override', success: 'Late penalty waived' };
     currentFetcher = { ...currentFetcher, state: 'idle', data: successData };
     await rerender();
 
-    expect(callout.update).toHaveBeenCalledTimes(1); // progress -> success, in place
-    expect(callout.show).toHaveBeenCalledTimes(1); // still only the original progress show
+    expect(callout.update).toHaveBeenCalledTimes(1);
+    expect(callout.show).toHaveBeenCalledTimes(1);
 
-    // finalize() called fetcher.reset(), which submits /reset-fetcher on the
-    // same fetcher: state flips to "submitting" while getSubmittingFetcher
-    // carries the same `successData` object forward as `data`.
+    // getSubmittingFetcher carries the same successData forward as `data`.
     currentFetcher = { ...currentFetcher, state: 'submitting', data: successData };
     await rerender();
 
-    expect(callout.show).toHaveBeenCalledTimes(1); // no extra toast from the stale re-fire
+    expect(callout.show).toHaveBeenCalledTimes(1);
     expect(callout.update).toHaveBeenCalledTimes(1);
 
-    // /reset-fetcher itself resolves with null.
     currentFetcher = { ...currentFetcher, state: 'idle', data: null };
     await rerender();
 

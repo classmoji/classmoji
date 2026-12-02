@@ -154,9 +154,7 @@ export const routes = {
     link: '/grading',
     label: 'Grading',
     icon: IconChecklist,
-    // The queue lists what the viewer is assigned to grade, plus the
-    // classroom-wide queue: every teaching-team role (OWNER, TEACHER,
-    // ASSISTANT) can be flagged as a grader, so all three see this tab.
+    // Any teaching-team role can be flagged as a grader, not just assistants.
     roles: ['OWNER', 'TEACHER', 'ASSISTANT'],
     category: 'assessment',
   },

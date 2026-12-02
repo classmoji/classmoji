@@ -3,10 +3,7 @@ import type { ReactNode } from 'react';
 
 export type CalloutTone = 'ok' | 'warn' | 'danger' | 'neutral';
 
-// A shade darker than the usual -50 tint: these callouts sit on the
-// analytics panel's own light gray fill, not a white card, so -50 would
-// barely read against it. "ok" splits the difference with a partial-opacity
-// fill instead of a flat -100, a touch lighter than the others.
+// Darker than the usual -50 tint since this sits on the panel's own gray fill, not white.
 const TONE_CLASSES: Record<CalloutTone, string> = {
   ok: 'bg-emerald-100/60 text-emerald-900 dark:bg-emerald-900/25 dark:text-emerald-200',
   warn: 'bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200',
@@ -27,8 +24,6 @@ export interface CalloutProps {
   testId?: string;
 }
 
-/** One callout-style line — icon + text, tinted by tone — used for
- * heuristics and flagged anomalies beneath the GitHub stats table. */
 const Callout = ({ tone, children, testId }: CalloutProps) => {
   const Icon = TONE_ICON[tone];
   return (

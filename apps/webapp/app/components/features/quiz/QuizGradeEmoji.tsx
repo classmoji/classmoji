@@ -89,15 +89,9 @@ export const CountedEmoji = ({
   arrowSize,
 }: {
   emoji: string | null | undefined;
-  /** Px size for the counted emoji — pass the original grade's own emoji
-   * size to match it. Omitted everywhere else, which keeps it at 16px, as
-   * before. */
+  /** Px size for the counted emoji; defaults to 16px. */
   size?: number;
-  /** Px size for the arrow, independent of the emoji's own size — e.g. the
-   * emoji matches a bigger original grade, but the arrow itself should stay
-   * at its usual small size. Defaults to `size` (or the small 11px default
-   * when neither is given), so passing just `size` keeps the old behavior
-   * of sizing both together. */
+  /** Px size for the arrow, independent of the emoji's size; defaults to `size`. */
   arrowSize?: number;
 }) =>
   emoji ? (
@@ -112,8 +106,7 @@ export const CountedEmoji = ({
         >
           →
         </span>
-        {/* Not actually clickable (re-grading is the original emoji's job),
-            so override Emoji's own unconditional cursor-pointer. */}
+        {/* Not clickable — override Emoji's own unconditional cursor-pointer. */}
         <Emoji emoji={emoji} fontSize={size ?? 16} className="!cursor-default" />
       </span>
     </Tooltip>

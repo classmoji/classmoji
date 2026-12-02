@@ -13,21 +13,12 @@ interface Grade {
 
 interface EmojisDisplayProps {
   grades: Grade[] | undefined;
-  /** The grader-name hover tooltip — off where a Grader column already
-   * shows who graded it, so hovering a badge doesn't raise a second,
-   * redundant bubble. On by default for every other caller. */
+  /** Set false where a Grader column already names the grader, to avoid a redundant tooltip. */
   showGraderTooltip?: boolean;
-  /**
-   * Given together with emojiMappings, each badge becomes its own re-grade
-   * trigger: a small popover of the full scale, anchored to that one badge —
-   * antd centers a popover (and its arrow) on whatever element it's actually
-   * attached to, so one popover per badge is what makes the arrow land on
-   * the badge that was clicked instead of the middle of the whole row.
-   * Omitted everywhere this is purely a read-only display of past grades.
-   */
+  /** With emojiMappings, each badge becomes its own re-grade popover trigger
+   * (one per badge, so the arrow lands on the badge clicked, not the row). */
   repositoryAssignment?: GraderRepositoryAssignment;
-  /** The classroom's emoji → numeric-grade scale: also what badges sort by
-   * (highest first), so pass it even where repositoryAssignment is omitted. */
+  /** The classroom's emoji → numeric-grade scale; also sorts badges highest-first. */
   emojiMappings?: Record<string, unknown>;
 }
 
@@ -38,10 +29,7 @@ const EmojisDisplay = ({
   emojiMappings,
 }: EmojisDisplayProps) => {
   const { role } = useRole();
-  // Keyed by the grade's own id (its emoji as a fallback), not its position —
-  // sorting below can move a grade from under an already-open popover, and a
-  // position-keyed open state would then anchor to whatever grade ended up
-  // in that slot instead of following the one actually clicked.
+  // Keyed by id, not position — sorting below can move a grade out from under an open popover.
   const [openKey, setOpenKey] = useState<string | null>(null);
   const canRegrade = Boolean(repositoryAssignment && emojiMappings);
 
@@ -49,9 +37,7 @@ const EmojisDisplay = ({
     return <div className="text-gray-400 text-sm italic">No grades yet</div>;
   }
 
-  // Highest grade first (left), regardless of the order they were clicked
-  // or returned in. Only possible once we know each emoji's numeric value;
-  // without a scale to sort by, keep the server's own order.
+  // Without a scale to sort by, keep the server's own order.
   const sortedGrades = emojiMappings
     ? [...grades].sort(
         (a, b) => Number(emojiMappings[b.emoji] ?? 0) - Number(emojiMappings[a.emoji] ?? 0)

@@ -17,17 +17,15 @@ export interface AssignmentHealthRow {
 
 interface AssignmentHeatmapProps {
   rows: AssignmentHealthRow[];
-  /** No card of its own: for embedding inside another card's own section. */
+  /** No card wrapper, for embedding inside another card's section. */
   bare?: boolean;
-  /** Omit the per-row "See distribution" popover — the drawer's own Grade
-   * distribution section covers this already. */
+  /** Omit the per-row distribution popover — the drawer shows it already. */
   hideDistributionButton?: boolean;
 }
 
 /**
- * Three metrics per assignment, each number's text colored from red (bad) to
- * green (good) — same table format (antd Table, sortable, plain rows) as
- * TAOpsTable, not a colored-pill heatmap.
+ * Three metrics per assignment, text colored from red (bad) to green (good) —
+ * a sortable table like TAOpsTable, not a colored-pill heatmap despite the name.
  */
 
 // Tailwind text-color classes for a normalized "goodness" value in [0, 1].
@@ -48,8 +46,7 @@ const goodnessMedianGrade = (v: number | null) =>
   v === null ? null : Math.max(0, Math.min(1, v / 100));
 const goodnessRegradeRate = (v: number) => Math.max(0, Math.min(1, 1 - v));
 
-/** Same red→green scale as the Median column's own text color, for reuse
- * elsewhere (the drawer's own Grade distribution section). */
+/** Same red→green scale as the Median column, exported for reuse elsewhere. */
 export const medianGradeColorClass = (v: number | null): string => {
   const goodness = goodnessMedianGrade(v);
   return goodness === null ? emptyTextColor : textColorForGoodness(goodness);
@@ -122,12 +119,9 @@ const AssignmentHeatmap = ({
   ];
 
   const table = (
-    // Matches TAOpsTable's own header style (antd's default header has its
-    // own shading, weight and case).
+    // Overrides antd's default header shading, weight and case to match TAOpsTable.
     <div className="[&_.ant-table-thead_th]:!bg-transparent [&_.ant-table-thead_th]:!text-ink-4 [&_.ant-table-thead_th]:!text-xs [&_.ant-table-thead_th]:!font-semibold [&_.ant-table-thead_th]:!uppercase [&_.ant-table-thead_th]:!tracking-[0.08em] [&_.ant-table-thead_th]:!border-b [&_.ant-table-thead_th]:!border-line [&_.ant-table-thead_th]:before:!hidden [&_.ant-table-tbody_td]:!border-line">
-      {/* antd's own row-border color (#f0f0f0) is a touch lighter than this
-          app's --line token the Grading progress tab's rows use — matched
-          here so the two tables' dividers read as the same hairline. */}
+      {/* antd's default row-border is lighter than --line; matched here. */}
       <Table<AssignmentHealthRow>
         rowKey="assignmentId"
         size="small"

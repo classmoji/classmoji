@@ -1,15 +1,7 @@
 // @vitest-environment jsdom
-/**
- * A progress callout is shown `persistent: true` (it must stay up while work
- * is in flight). When the caller later `update()`s it to a finished variant
- * with an explicit `autoDismissMs`, that is the caller asking for a timed
- * dismiss — but `persistent: true` was still sitting in the merged state
- * (inherited from `current`, never re-asserted by the update's `partial`),
- * and `resolveAutoDismissMs` checked `persistent` before `autoDismissMs`, so
- * the explicit duration was silently ignored and the toast never dismissed
- * without a manual click. `useNotifiedFetcher`'s progress -> success toast on
- * the late-waiver shield is exactly this sequence.
- */
+// Regression test: updating a persistent progress toast to a finished variant
+// with an explicit autoDismissMs used to keep `persistent: true` merged in,
+// so resolveAutoDismissMs ignored the duration and the toast never dismissed.
 import { useEffect } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';

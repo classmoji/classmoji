@@ -194,11 +194,9 @@ export function CalloutProvider({ children }: CalloutProviderProps) {
         if (!current) return;
         const merged: ActiveCallout = { ...current, ...partial, id, slot: slotId };
 
-        // An explicit autoDismissMs is the caller asking for a timed dismiss.
-        // Without this, a callout shown persistent (e.g. a progress toast)
-        // that later updates to a timed variant would keep `persistent: true`
-        // merged in from `current`, and resolveAutoDismissMs's persistent
-        // check would silently ignore the very duration just passed in.
+        // An explicit autoDismissMs overrides a `persistent: true` merged in
+        // from `current` — otherwise resolveAutoDismissMs's persistent check
+        // would ignore it.
         if (partial.autoDismissMs !== undefined && partial.persistent === undefined) {
           merged.persistent = false;
         }

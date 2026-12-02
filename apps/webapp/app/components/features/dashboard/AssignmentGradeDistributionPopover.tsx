@@ -20,9 +20,8 @@ interface AssignmentGradeDistributionPopoverProps {
   triggerClassName?: string;
 }
 
-// Renders the emoji itself as the x-axis tick, so identity needs no legend —
-// the glyph IS the category label. Recharts calls this as a component,
-// supplying x/y/payload at render time.
+// Emoji doubles as the axis tick, so no legend is needed; Recharts calls this
+// as a component, supplying x/y/payload at render time.
 function EmojiTick({
   x = 0,
   y = 0,
@@ -41,8 +40,7 @@ function EmojiTick({
   );
 }
 
-// Classmoji's own green accent (same as the "Done" status elsewhere on this
-// card), not the user's own theme accent.
+// Classmoji's fixed green accent, not the user's theme accent.
 const BAR_COLOR = '#619462';
 
 export function DistributionChart({
@@ -53,18 +51,13 @@ export function DistributionChart({
   maxBarSize = 10,
 }: {
   emojiDistribution: EmojiGradeCount[];
-  /** Chart height in px — shrunk by callers tight on vertical space (the
-   * Grading tab's quarter-width card), 130 (the popover's own size) by
-   * default. */
+  /** Chart height in px; shrunk by callers tight on vertical space. */
   height?: number;
-  /** Omit the "N graded submissions" line — the popover still shows it. */
+  /** Omit the "N graded submissions" line. */
   hideTotal?: boolean;
-  /** Stretch to the container's full width instead of the fixed,
-   * content-sized width the popover uses — the drawer's Grade distribution
-   * section, which has room to spare. */
+  /** Stretch to the container's full width instead of the popover's fixed width. */
   fillWidth?: boolean;
-  /** Bar thickness in px — grown by `fillWidth` callers so wider containers
-   * don't leave the bars looking sparse. */
+  /** Bar thickness in px; grown by `fillWidth` callers to avoid sparse bars. */
   maxBarSize?: number;
 }) {
   if (emojiDistribution.length === 0) {
@@ -116,7 +109,6 @@ export function DistributionChart({
   );
 }
 
-/** "See distribution": a bar graph of assigned emoji grades and their frequency, in a click popover. */
 const AssignmentGradeDistributionPopover = ({
   emojiDistribution,
   triggerClassName,
