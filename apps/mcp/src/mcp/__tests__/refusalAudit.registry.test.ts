@@ -24,6 +24,7 @@ import type { Viewer } from '../../auth/resolveViewer.ts';
 const mocks = vi.hoisted(() => ({
   findAll: vi.fn(),
   findByClassroomAndUser: vi.fn(),
+  rolesInClassroom: vi.fn(),
   findPage: vi.fn(),
   auditCreate: vi.fn(),
   nonMember: vi.fn(),
@@ -43,6 +44,7 @@ vi.mock('@classmoji/services', () => ({
     },
     classroomMembership: {
       findByClassroomAndUser: (...args: unknown[]) => mocks.findByClassroomAndUser(...args),
+      rolesInClassroom: (...args: unknown[]) => mocks.rolesInClassroom(...args),
     },
     page: { findById: (...args: unknown[]) => mocks.findPage(...args) },
     audit: {
@@ -60,6 +62,7 @@ const { buildMcpServer, registerResourceDefinition, registerToolDefinition } =
   await import('../registry.ts');
 const { resetRateLimits } = await import('../rateLimit.ts');
 const { ToolError } = await import('../errors.ts');
+const { markRefusedClassroom } = await import('../refusalAudit.ts');
 const { assertProTier } = await import('../../authz/proTier.ts');
 const { loadPageInClassroom } = await import('../../tools/shared.ts');
 
@@ -180,6 +183,19 @@ beforeAll(() => {
       });
     },
   });
+  registerToolDefinition<{ classroom_id: string }>({
+    name: 't_unmarked_role',
+    title: 'Unmarked role',
+    description: 'a role refusal raised before any context, marked with no role',
+    scope: 'read',
+    roles: null,
+    inputSchema: { classroom_id: z.string() },
+    handler: async args => {
+      const error = new ToolError('forbidden', 'Required role: OWNER', 'INSUFFICIENT_ROLE');
+      markRefusedClassroom(error, args.classroom_id, null);
+      throw error;
+    },
+  });
   registerToolDefinition<{ classroom: string }>({
     name: 't_tight',
     title: 'Tight limit',
@@ -280,6 +296,10 @@ beforeEach(() => {
     'class-x:owner-teacher': ['OWNER', 'TEACHER'],
     'class-y:teacher-y': ['TEACHER'],
   };
+  mocks.rolesInClassroom.mockReset();
+  mocks.rolesInClassroom.mockImplementation(async (cid: string, uid: string) =>
+    classrooms.some(c => c.id === cid) ? (held[`${cid}:${uid}`] ?? []) : null
+  );
   mocks.findByClassroomAndUser.mockReset();
   mocks.findByClassroomAndUser.mockImplementation(
     async (cid: string, uid: string, roles: Role[] | null) => {
@@ -511,6 +531,47 @@ describe('a caller with no role in the classroom', () => {
     await call(viewer('teacher'), 't_staff_read', { classroom: 'org/y' });
     expect(mocks.nonMember).toHaveBeenCalledWith({ userId: 'teacher', classroomId: 'class-y' });
     expect(rows()).toEqual([]);
+  });
+});
+
+// ─── A refusal raised before the context, with no role marked ───────────────
+
+describe('a refusal marked with no role that is not NOT_A_MEMBER', () => {
+  it('a member: their roles are read, and the member row has their highest role', async () => {
+    const result = await call(viewer('owner-stu'), 't_unmarked_role', { classroom_id: 'class-x' });
+
+    expect(answer(result)).toEqual({
+      error: 'forbidden',
+      code: 'INSUFFICIENT_ROLE',
+      message: 'Required role: OWNER',
+    });
+    expect(mocks.rolesInClassroom).toHaveBeenCalledExactlyOnceWith('class-x', 'owner-stu');
+    expect(rows()).toEqual([refusalRow('owner-stu', 'OWNER', 't_unmarked_role', 'role')]);
+    expect(mocks.nonMember).not.toHaveBeenCalled();
+  });
+
+  it('classroom X vs Y: a member of X refused in Y is the non-member row in Y', async () => {
+    await call(viewer('teacher'), 't_unmarked_role', { classroom_id: 'class-y' });
+
+    expect(mocks.rolesInClassroom).toHaveBeenCalledWith('class-y', 'teacher');
+    expect(rows()).toEqual([]);
+    expect(mocks.nonMember).toHaveBeenCalledExactlyOnceWith({
+      userId: 'teacher',
+      classroomId: 'class-y',
+    });
+  });
+
+  it('an unknown classroom: nothing', async () => {
+    const result = await call(viewer('teacher'), 't_unmarked_role', { classroom_id: 'class-z' });
+
+    expect(answer(result)).toMatchObject({ error: 'forbidden', code: 'INSUFFICIENT_ROLE' });
+    expect(rows()).toEqual([]);
+    expect(mocks.nonMember).not.toHaveBeenCalled();
+  });
+
+  it('a NOT_A_MEMBER refusal never reads the roles', async () => {
+    await call(viewer('teacher-y'), 't_staff_read', { classroom: 'org/x' });
+    expect(mocks.rolesInClassroom).not.toHaveBeenCalled();
   });
 });
 

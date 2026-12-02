@@ -2,17 +2,18 @@ import type { LoaderFunctionArgs } from 'react-router';
 import type { Prisma } from '@classmoji/database/client';
 import { prisma, requirePlatformAdmin } from '~/utils/db.server';
 import { adminReason, describeAdminAction, systemActorName } from '~/utils/metrics.server';
+import { VIEW_ACTIONS } from '~/utils/audit.server';
 
 const PAGE_SIZE = 50;
 
 /** Filter chips. Page views are kept but hidden by default: they are the noise. */
 const KINDS = {
-  '': { label: 'Changes', where: { action: { notIn: ['user.view', 'classroom.view'] } } },
+  '': { label: 'Changes', where: { action: { notIn: [...VIEW_ACTIONS] } } },
   // `impersonate` rows are from before the auth server recorded View as:
   // written when the admin asked, here, not when it started.
   impersonate: { label: 'View as', where: { action: { startsWith: 'impersonate' } } },
   delivery: { label: 'Content delivery', where: { action: { startsWith: 'delivery.' } } },
-  views: { label: 'Page views', where: { action: { in: ['user.view', 'classroom.view'] } } },
+  views: { label: 'Page views', where: { action: { in: [...VIEW_ACTIONS] } } },
   all: { label: 'Everything', where: {} },
 } satisfies Record<string, { label: string; where: Prisma.PlatformAuditLogWhereInput }>;
 type Kind = keyof typeof KINDS;
@@ -21,7 +22,8 @@ export async function loadActivity({ request }: LoaderFunctionArgs) {
   await requirePlatformAdmin(request);
   const url = new URL(request.url);
   const kindParam = url.searchParams.get('kind') ?? '';
-  const kind: Kind = kindParam in KINDS ? (kindParam as Kind) : '';
+  // Own keys only: `in` also accepts what every object inherits (`constructor`).
+  const kind: Kind = Object.hasOwn(KINDS, kindParam) ? (kindParam as Kind) : '';
   const actor = url.searchParams.get('actor') ?? '';
   const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
 

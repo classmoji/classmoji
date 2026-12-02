@@ -17,9 +17,10 @@
  *   - the gate is the action's own OWNER gate;
  *   - the removal, the plan-owner hand-off it may cause and the grader moves
  *     are recorded for the owner (the actor built from the gate, with the
- *     admin viewing as them), and the removal's one row states the role, where
+ *     admin viewing as them), and the removal's row states the role, where
  *     the run stood and counts of what became of the slots — never a
- *     follow-up marker, and no row when the removal failed.
+ *     follow-up marker, no row when the removal failed, and none when it
+ *     completed with nothing at stake (the run's own row records that).
  *
  * Whether the choice applies at all (no grader-flagged ASSISTANT/TEACHER role
  * left) and the moves themselves are pinned in packages/services
@@ -188,6 +189,39 @@ describe('removeStaff — ungraded submissions', () => {
       });
     }
   );
+
+  it('a removal seen complete leaves the run its completed row: none of its own, or one settled row', async () => {
+    // The real row rule over a fake writer: what this route's calls write.
+    const { recordStaffRemovalWith } = await vi.importActual<
+      typeof import('@classmoji/services/staff-audit')
+    >('@classmoji/services/staff-audit');
+    const written: Array<{ data: Record<string, unknown> }> = [];
+    mocks.recordStaffRemoval.mockImplementation((actor, record) =>
+      recordStaffRemovalWith(
+        async row => {
+          written.push(row as never);
+        },
+        actor,
+        record
+      )
+    );
+
+    // Nothing at stake: no row from the route (the run's row says completed).
+    mocks.startStaffRemoval.mockResolvedValue(started(0, null));
+    await remove({ login: 'ta-gone', role: 'ASSISTANT' });
+    expect(mocks.recordStaffRemoval).toHaveBeenCalledTimes(1);
+    expect(written).toEqual([]);
+
+    // Slots settled: one row, `settled`, with the counts; never `completed`.
+    settleWith(3, 'keep', { kept: 3 });
+    await remove({ login: 'ta-gone', role: 'ASSISTANT', ungradedSubmissions: 'keep' });
+    expect(written).toHaveLength(1);
+    expect(written[0].data).toMatchObject({
+      tool: 'web:staff.remove',
+      removal: 'settled',
+      ungraded_submissions: { choice: 'keep', total: 3, kept: 3 },
+    });
+  });
 
   it('under View as, every actor names the admin', async () => {
     mocks.requestImpersonator.mockResolvedValue('admin-1');

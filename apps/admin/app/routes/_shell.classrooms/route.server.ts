@@ -2,7 +2,7 @@ import type { LoaderFunctionArgs } from 'react-router';
 import type { Prisma } from '@classmoji/database/client';
 import { prisma, requirePlatformAdmin } from '~/utils/db.server';
 import { healthOf, loadPlans, loadSignals } from '~/utils/classroomHealth.server';
-import { platformAudit } from '~/utils/audit.server';
+import { auditListView, platformAudit } from '~/utils/audit.server';
 import { csvResponse, toCsv } from '~/utils/csv';
 
 const PAGE_SIZE = 50;
@@ -42,7 +42,8 @@ export async function loadClassrooms({ request }: LoaderFunctionArgs) {
   const url = new URL(request.url);
   const q = (url.searchParams.get('q') ?? '').trim();
   const statusParam = url.searchParams.get('status') ?? '';
-  const status: StatusKey = statusParam in STATUS ? (statusParam as StatusKey) : '';
+  // Own keys only: `in` also accepts what every object inherits (`constructor`).
+  const status: StatusKey = Object.hasOwn(STATUS, statusParam) ? (statusParam as StatusKey) : '';
   const provider = url.searchParams.get('provider');
   const problemsOnly = url.searchParams.get('health') === 'problems';
   const sortParam = url.searchParams.get('sort') ?? '';
@@ -217,6 +218,25 @@ export async function loadClassrooms({ request }: LoaderFunctionArgs) {
       )
     );
   }
+
+  // Classrooms with their owners' names: a row per load (while a search is
+  // typed, one per minute and view), with the filter's shape (status,
+  // provider, problems only, sort, page, the search's length).
+  await auditListView(request, {
+    actorId: admin.id,
+    action: 'classrooms.list.view',
+    targetType: 'classrooms',
+    filters: [
+      ['page', page],
+      ['status', status || null],
+      ['provider', provider === 'github' || provider === 'gitlab' ? provider : null],
+      ['problems_only', problemsOnly],
+      ['sort', sort],
+      ['dir', dir === 1 ? 'asc' : 'desc'],
+    ],
+    results: { rows: pageRows.length, total },
+    queryLength: q.length,
+  });
 
   return {
     query: q,

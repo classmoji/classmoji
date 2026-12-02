@@ -37,6 +37,7 @@ vi.mock('~/utils/routeAuth.server', () => ({
 }));
 // The retry's row has its own tests (retryAudit.test.ts).
 vi.mock('~/utils/helpers', () => ({ addClassroomAuditLog: vi.fn(async () => {}) }));
+vi.mock('~/utils/auditActor.server', () => ({ auditActor: vi.fn(async () => ({ userId: 'u' })) }));
 
 const { action, loader, isStalled, STALLED_AFTER_MS } = await import('../route');
 
@@ -103,7 +104,7 @@ describe('a stalled import', () => {
     });
     expect(claim.data.progress.phases.pages.status).toBe('pending');
     expect(claim.data.progress.phases.config.status).toBe('done');
-    expect(mocks.trigger).toHaveBeenCalledWith({ importJobId: 'job-1' });
+    expect(mocks.trigger).toHaveBeenCalledWith(expect.objectContaining({ importJobId: 'job-1' }));
   });
 
   it('still refuses a job that is running and recently active', async () => {

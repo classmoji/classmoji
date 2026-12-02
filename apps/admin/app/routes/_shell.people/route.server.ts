@@ -4,7 +4,7 @@ import { GIT_IDENTITY } from '@classmoji/database';
 import { displayUsername } from '@classmoji/utils';
 import { prisma, requirePlatformAdmin } from '~/utils/db.server';
 import { distinctClassrooms, emailDomain, highestRole } from '~/utils/people';
-import { platformAudit } from '~/utils/audit.server';
+import { auditListView, platformAudit } from '~/utils/audit.server';
 import { csvResponse, toCsv } from '~/utils/csv';
 
 const PAGE_SIZE = 50;
@@ -73,9 +73,10 @@ export async function loadPeople({ request }: LoaderFunctionArgs) {
   const url = new URL(request.url);
   const q = (url.searchParams.get('q') ?? '').trim();
   const filterParam = url.searchParams.get('role') ?? '';
-  const filter: FilterKey = filterParam in FILTERS ? (filterParam as FilterKey) : '';
+  // Own keys only: `in` also accepts what every object inherits (`constructor`).
+  const filter: FilterKey = Object.hasOwn(FILTERS, filterParam) ? (filterParam as FilterKey) : '';
   const sortParam = url.searchParams.get('sort') ?? '';
-  const sort: SortKey = sortParam in SORTS ? (sortParam as SortKey) : 'seen';
+  const sort: SortKey = Object.hasOwn(SORTS, sortParam) ? (sortParam as SortKey) : 'seen';
   const dir: Prisma.SortOrder = url.searchParams.get('dir') === 'asc' ? 'asc' : 'desc';
   const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
   const csv = url.searchParams.get('format') === 'csv';
@@ -172,6 +173,23 @@ export async function loadPeople({ request }: LoaderFunctionArgs) {
       )
     );
   }
+
+  // Names across every classroom: a row per load (while a search is typed,
+  // one per minute and view), with the filter's shape (the chip, sort, page,
+  // and how long the search was), never the search.
+  await auditListView(request, {
+    actorId: admin.id,
+    action: 'people.list.view',
+    targetType: 'users',
+    filters: [
+      ['page', page],
+      ['role', filter || null],
+      ['sort', sort],
+      ['dir', dir],
+    ],
+    results: { rows: rows.length, total },
+    queryLength: q.length,
+  });
 
   return {
     query: q,

@@ -90,10 +90,15 @@ vi.mock('@classmoji/services', () => ({
 }));
 
 const withIdMaps = vi.hoisted(() => vi.fn(() => ({})));
-vi.mock('@classmoji/services/import-progress', () => ({
+vi.mock('@classmoji/services/import-progress', async importOriginal => ({
+  // The note's text, as sourceAccess re-exports it.
+  API_KEYS_STRIPPED_NOTE: (
+    await importOriginal<typeof import('@classmoji/services/import-progress')>()
+  ).API_KEYS_STRIPPED_NOTE,
   applyPhaseUpdates: vi.fn(() => ({})),
   buildInitialProgress: vi.fn(() => ({})),
   buildSummaryParts: vi.fn(() => []),
+  importFinishedAuditData: vi.fn(() => null),
   withCounts: vi.fn(() => ({})),
   withIdMaps,
 }));

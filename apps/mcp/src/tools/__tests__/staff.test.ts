@@ -752,7 +752,8 @@ describe('staff_remove — ungraded submissions', () => {
       user_id: 'ta-1',
       login: 'ta-ann',
       role: 'ASSISTANT',
-      removal: 'completed',
+      // The run's own row says completed; this one adds the outcome.
+      removal: 'settled',
       ungraded_submissions: {
         choice: 'reassign',
         total: 9,
@@ -814,7 +815,8 @@ describe('staff_remove — ungraded submissions', () => {
       user_id: 'ta-1',
       login: 'ta-ann',
       role: 'ASSISTANT',
-      removal: 'completed',
+      // The run's own row says completed; this one adds the outcome.
+      removal: 'settled',
       ungraded_submissions: {
         choice: 'unassign',
         total: 3,
@@ -841,7 +843,8 @@ describe('staff_remove — ungraded submissions', () => {
       user_id: 'ta-1',
       login: 'ta-ann',
       role: 'ASSISTANT',
-      removal: 'completed',
+      // The run's own row says completed; this one adds the outcome.
+      removal: 'settled',
       ungraded_submissions: {
         choice: 'keep',
         total: 4,
@@ -929,6 +932,8 @@ describe('staff_remove — ungraded submissions', () => {
     expect(mocks.settleUngradedSlots).not.toHaveBeenCalled();
     expect(payload).toMatchObject({ removal_completed: true });
     expect(payload).not.toHaveProperty('ungraded_submissions');
+    // Nothing at stake and nothing to add: the run's row records the removal.
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('TEACHER then ASSISTANT back to back: the second call is asked about the slots', async () => {
@@ -1105,7 +1110,7 @@ describe('staff_remove — ungraded submissions', () => {
         user_id: 'ta-1',
         login: 'ta-ann',
         role: 'ASSISTANT',
-        removal: 'completed',
+        removal: 'settled',
         settle_deferred: true,
         ungraded_submissions: { choice: 'reassign', pending: true, count: 9 },
       });
@@ -1135,7 +1140,8 @@ describe('staff_remove — ungraded submissions', () => {
       user_id: 'ta-1',
       login: 'ta-ann',
       role: 'ASSISTANT',
-      removal: 'completed',
+      // The run's own row says completed; this one adds the outcome.
+      removal: 'settled',
       needs_decision: true,
       ungraded_submissions: { needs_decision: true, count: 9 },
     });

@@ -5,16 +5,21 @@
  * (and so a test that mocks `@classmoji/database` still gets the real thing).
  */
 import { isWorkerd } from '@classmoji/utils';
-import { createRequestScope, type RequestScope } from './requestScope.ts';
+import {
+  createRequestScope,
+  type CreateRequestScopeOptions,
+  type RequestScope,
+} from './requestScope.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let scope: RequestScope<any, any> | null = null;
 
 /** The scope, built on first use (Workers only: nothing exists before that). */
 export function workerScope<Client extends object, Adapter>(
-  createClient: (adapter: Adapter) => Client
+  createClient: (adapter: Adapter) => Client,
+  options?: CreateRequestScopeOptions<Client>
 ): RequestScope<Client, Adapter> {
-  return (scope ??= createRequestScope(createClient)) as RequestScope<Client, Adapter>;
+  return (scope ??= createRequestScope(createClient, options)) as RequestScope<Client, Adapter>;
 }
 
 /**

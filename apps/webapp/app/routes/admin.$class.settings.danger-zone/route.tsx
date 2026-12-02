@@ -370,7 +370,8 @@ const removeClassroomHandler = async (
   // the files any more. Same answer as a failed GitHub cleanup — nothing
   // deleted from the classroom, try again. The delete cascades the classroom's
   // audit rows with it; `deleteById` records the deletion itself, with the
-  // requester as its actor, in the platform audit log.
+  // requester as its actor, in the platform audit log, in the same
+  // transaction: if that row cannot be written, nothing is deleted.
   try {
     await ClassmojiService.classroom.deleteById(classroom.id, { actorId: requesterUserId });
   } catch (error: unknown) {

@@ -41,7 +41,7 @@ Use **Assign graders** on the assignment page to split a large class between sta
 
 ### Releasing grades
 
-Grades are hidden from students by default. Each assignment page has a **Grades released** switch. Flip it and students see their grade immediately. Releasing is per assignment, so you can release one while keeping others hidden.
+Grades are hidden from students by default. Each assignment page has a **Grades released** switch. Flip it and students see their grade immediately, and each graded student gets a notification in Classmoji, and an email if they have that email turned on. To release without the email, open the arrow beside the switch and choose **Release without emailing**: students still get the notification in Classmoji. Releasing is per assignment, so you can release one while keeping others hidden.
 
 ### Late penalties
 
@@ -63,7 +63,7 @@ Quiz scores run 0–100, while a repository grade is on your emoji scale. If you
 
 ### Letter grades
 
-Map score ranges to letters in **Settings > Grades** (for example, 90–100 = A, 80–89 = B). The gradebook's **Breakpoints** popover shows the same cutoffs. A student's letter can be overridden on their [report](#student-report).
+Map score ranges to letters in **Settings > Grades** (for example, 90–100 = A, 80–89 = B). The gradebook's **Breakpoints** popover shows the same cutoffs. A student's letter can be overridden in the gradebook's **Override** column or on their [report](#student-report).
 
 ### Gradebook
 
@@ -76,10 +76,12 @@ Map score ranges to letters in **Settings > Grades** (for example, 90–100 = A,
 - Cells show the score, or **To grade** (blue), **Late** (amber), **Missing** (red), or **Not submitted**. Quiz cells show the score the total counts (after any late penalty, amber with the late hours when late), **Missing** (red, counts as 0) once the due date has passed with no finished attempt, **Opens** with the date for a quiz that has not opened yet, or else **In progress** or **Not attempted**; a finished quiz gets a **waived** chip where you waived the student's late penalty; form cells **Responded** or **No response**.
 - **Has a missing submission** and **Late somewhere** include quizzes; **Has something to grade** includes a finished quiz attempt still waiting for its score.
 - Grade from the cell: hover **Grade** to open the picker (emoji, or score badges on a numeric scale). Clicking an existing score jumps to that student's row on the assignment page.
-- **Total** (the weighted score; hover for the before-late-penalty and individual-only figures) and **Letter** (from the breakpoints, amber when overridden) stay pinned on the right. A class row at the bottom shows the mean and median.
+- **Total** (the weighted score; hover for the before-late-penalty and individual-only figures), **Letter** (from the breakpoints, struck through when overridden) and **Override** stay pinned on the right. A class row at the bottom shows the mean and median.
+- **Override**: pick one of your letters to replace the computed one, or **Computed** to clear it. Once final grades are released, students see the override as their final grade.
+- The note icon beside a student's name opens their **Private note**, the same note as on their report. Only owners and teachers see it; the icon is filled when a note exists.
 
 ### Student report
 
-Click the eye icon on a gradebook row (or **View** on the Students list) to open a student's report at `/admin/:class/students/:login` (also under `/teacher`).
+Click a student's name in the gradebook (or **View** on the Students list) to open a student's report at `/admin/:class/students/:login` (also under `/teacher`).
 
 It shows the student's name, login, school ID (owner-editable), and tokens; tiles for **Total** with letter, **Graded so far** (quizzes that have not opened yet are not counted), **Late** (hours, and the points the penalty took), and **Final letter override**, each counting repository and quiz assignments; then their assignments grouped by module, each with its status, grade, **View** (Github), **Waive late**, and **Grade now**. A quiz row shows the score the total counts (hover it for the score before the late penalty), its late hours, **Missing** with a 0 once the due date has passed with no finished attempt, **Late waived** with the shield to restore it, or **Opens** with the date before it opens. A **Private note** at the bottom is visible to staff only.

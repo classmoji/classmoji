@@ -14,6 +14,13 @@ const mocks = vi.hoisted(() => ({
   userUpdate: vi.fn(),
   addAuditLog: vi.fn(),
   addClassroomAuditLog: vi.fn(),
+  findLetterGradeMappings: vi.fn(),
+  recordRefusal: vi.fn(),
+}));
+
+vi.mock('@classmoji/auth/refusal-audit', () => ({
+  recordMutationRefusal: async () => {},
+  recordRefusal: (...a: unknown[]) => mocks.recordRefusal(...a),
 }));
 
 vi.mock('~/utils/routeAuth.server', () => ({
@@ -36,6 +43,9 @@ vi.mock('@classmoji/services', () => ({
       updateInClassroom: (...a: unknown[]) => mocks.updateInClassroom(...a),
     },
     user: { update: (...a: unknown[]) => mocks.userUpdate(...a) },
+    letterGradeMapping: {
+      findByClassroomId: (...a: unknown[]) => mocks.findLetterGradeMappings(...a),
+    },
   },
 }));
 
@@ -65,6 +75,10 @@ describe('student report action', () => {
     });
     mocks.findStudentByLoginInClassroom.mockResolvedValue(enrollment);
     mocks.updateInClassroom.mockResolvedValue({ id: 'm-1' });
+    mocks.findLetterGradeMappings.mockResolvedValue([
+      { letter_grade: 'A', min_grade: 93 },
+      { letter_grade: 'B+', min_grade: 87 },
+    ]);
   });
 
   it('saves the staff note on the membership resolved from the URL', async () => {
@@ -119,6 +133,35 @@ describe('student report action', () => {
     expect(mocks.updateInClassroom).toHaveBeenCalledWith('m-1', 'c-1', { letter_grade: 'A' });
     await call({ intent: 'update-letter-grade', letter_grade: null });
     expect(mocks.updateInClassroom).toHaveBeenLastCalledWith('m-1', 'c-1', { letter_grade: null });
+  });
+
+  it("refuses a letter that is not on the classroom's scale, writing nothing", async () => {
+    const result = await call({ intent: 'update-letter-grade', letter_grade: 'Z' });
+    expect(result).toEqual({ error: 'That letter is not on this classroom’s scale.' });
+    expect(mocks.findLetterGradeMappings).toHaveBeenCalledWith('c-1');
+    expect(mocks.updateInClassroom).not.toHaveBeenCalled();
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ intent: 'update-comment', comment: 'x' }],
+    [{ intent: 'update-letter-grade', letter_grade: 'A' }],
+  ])('refuses staff writing their own student row (%o), and records it', async body => {
+    mocks.findStudentByLoginInClassroom.mockResolvedValue({ id: 'm-1', user: { id: 'staff-1' } });
+    const result = await call(body);
+    expect(result).toEqual({ error: 'You cannot set your own letter or note.' });
+    expect(mocks.updateInClassroom).not.toHaveBeenCalled();
+    expect(mocks.recordRefusal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ userId: 'staff-1', role: 'TEACHER' }),
+      { tool: 'web:admin.students_.$login', reason: 'self' }
+    );
+  });
+
+  it('refuses a note over the length bound', async () => {
+    const result = await call({ intent: 'update-comment', comment: 'x'.repeat(10_001) });
+    expect(result).toEqual({ error: 'A note can be at most 10,000 characters.' });
+    expect(mocks.updateInClassroom).not.toHaveBeenCalled();
   });
 
   it('lets the owner change the school id, on the user row', async () => {

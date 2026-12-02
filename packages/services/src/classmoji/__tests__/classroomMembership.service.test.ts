@@ -207,6 +207,25 @@ describe('plan-owner hand-off', () => {
     expect(auditChangeMock).toHaveBeenCalledWith(change, {
       actorUserId: 'boss',
       reason: 'owner_left',
+      tool: undefined,
+    });
+  });
+
+  it("names the removal's surface on the hand-off row when the run carries its actor", async () => {
+    findFirstMock.mockResolvedValue({ id: 'm1', role: 'OWNER' });
+    countMock.mockResolvedValue(2);
+    const change = { classroomId: 'c1', from: 'u1', to: 'u2' };
+    handOffMock.mockResolvedValue(change);
+
+    await membershipService.remove('c1', 'u1', 'OWNER', {
+      actorUserId: 'boss',
+      audit: { userId: 'boss', role: 'OWNER', tool: 'web:staff.remove' },
+    });
+
+    expect(auditChangeMock).toHaveBeenCalledWith(change, {
+      actorUserId: 'boss',
+      reason: 'owner_left',
+      tool: 'web:staff.remove',
     });
   });
 
@@ -393,6 +412,15 @@ describe('updateInClassroom', () => {
     expect(updateManyMock).toHaveBeenCalledExactlyOnceWith({
       where: { id: 'm1', classroom_id: 'c1' },
       data: { letter_grade: 'A-' },
+    });
+  });
+
+  it("binds the write to a role too when asked, so another role's row matches nothing", async () => {
+    await membershipService.updateInClassroom('m1', 'c1', { comment: 'x' }, { role: 'STUDENT' });
+
+    expect(updateManyMock).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'm1', classroom_id: 'c1', role: 'STUDENT' },
+      data: { comment: 'x' },
     });
   });
 

@@ -177,8 +177,9 @@ export const getRosterTool = mirrorResourceTool({
   title: 'Get student roster',
   description:
     'Students enrolled in the classroom (teaching team only). OWNER additionally sees contact ' +
-    'fields (email, school_id) and per-student letter_grade/comment overrides; other staff see ' +
-    'identity + grader/invite flags only.',
+    'fields (email, school_id). OWNER and TEACHER also see each letter_grade override and ' +
+    'comment, the private staff note (set with student_grade_update); assistants see identity + ' +
+    'grader/invite flags only.',
 });
 
 export const listTeamsTool = mirrorResourceTool({

@@ -192,7 +192,10 @@ const TASKS: Record<string, TaskEntry> = {
   'page-import-convert': exempt('converts text for its caller; no database'),
   dispatch_autograde_workflow: exempt(STARTED_BY_A_PERSON),
   'gh-commit_autograde_workflow': exempt(STARTED_BY_A_PERSON),
-  'classroom-import': exempt(STARTED_BY_A_PERSON),
+  // How the job ended (IMPORT_JOB / UPDATE, `import_finished`), once per
+  // attempt, in the classroom imported into: for the person whose actor the
+  // payload carries, else as the system. The phases write nothing.
+  'classroom-import': { kind: 'either', person: 'parseAuditActor', writer: 'recordSystem' },
   'import-content-repo': exempt(STARTED_BY_A_PERSON),
   'import-templates': exempt(STARTED_BY_A_PERSON),
   'import-content': exempt(STARTED_BY_A_PERSON),
@@ -211,8 +214,6 @@ const TASKS: Record<string, TaskEntry> = {
     { writer: 'recordExistingPush', writerIn: `${SERVICES}/gitRepoAssignment.service.ts` }
   ),
   'gh-add_collaborator_to_repo': exempt(STARTED_BY_A_PERSON),
-  'cf-create_git_repo': exempt('no caller'),
-  delete_git_repo: exempt('no caller'),
   update_git_repo: exempt(STARTED_BY_A_PERSON),
   'gh-create_project_for_repo': exempt(STARTED_BY_A_PERSON),
   'gh-create_projects_for_repository': exempt(STARTED_BY_A_PERSON),
@@ -223,12 +224,9 @@ const TASKS: Record<string, TaskEntry> = {
     'recordExistingPush',
     `${SERVICES}/gitRepoAssignment.service.ts`
   ),
-  'cf-create_git_repo_assignment': exempt('no caller'),
   add_grader_to_git_repo_assignment: exempt(
     "the bulk grader assignment's own row (gitRepoAssignmentGrader.assignGradersToAssignment)"
   ),
-  remove_grader_from_git_repo_assignment: exempt('no caller'),
-  release_git_repo_assignments_now: exempt('no caller'),
   'gitlab-repair-webhooks': exempt(`${STARTED_BY_A_PERSON}; rewrites webhooks on Gitlab only`),
   'content-assets-sync': exempt(DERIVED),
   'deck-thumbnail-render': exempt(DERIVED),

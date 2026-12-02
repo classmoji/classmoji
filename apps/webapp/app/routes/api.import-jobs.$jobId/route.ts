@@ -2,11 +2,13 @@ import getPrisma from '@classmoji/database';
 import {
   applyPhaseUpdates,
   IMPORT_PHASE_ORDER,
+  importFinishedAuditData,
   type ImportProgress,
 } from '@classmoji/services/import-progress';
 import Tasks from '@classmoji/tasks';
 import { assertClassroomAccess } from '~/utils/routeAuth.server';
 import { addClassroomAuditLog } from '~/utils/helpers';
+import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
 
 /** Lifecycle of an `ImportJob` row (mirrors the `ImportJobStatus` enum). */
@@ -71,6 +73,9 @@ const toView = (job: {
  * working on it any more.
  */
 export const STALLED_AFTER_MS = 2 * 60 * 60 * 1000;
+
+/** The surface a retry's rows name. */
+const RETRY_TOOL = 'web:import_job.retry';
 
 const STALLED_ERROR = 'The import stopped responding. Retry to resume it from where it stopped.';
 
@@ -176,12 +181,17 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   // a run that never started, which the caller sees and can retry again.
   // A stalled job is claimed on the same `updated_at` the check read, so a run
   // that wakes up and writes in between keeps the row.
+  //
+  // `phase` is cleared with the error: it names the phase THIS attempt is in,
+  // so an attempt that fails before any phase runs is recorded as `start`,
+  // not as the phase the previous attempt stopped in.
   const { count } = await getPrisma().importJob.updateMany({
     where: stalled
       ? { id: job.id, status: job.status, updated_at: job.updated_at }
       : { id: job.id, status: 'FAILED' },
     data: {
       status: 'PENDING',
+      phase: null,
       error: null,
       progress: reset as unknown as object,
     },
@@ -197,7 +207,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   const updated = await getPrisma().importJob.findUniqueOrThrow({ where: { id: job.id } });
 
   try {
-    await Tasks.classroomImportTask.trigger({ importJobId: job.id });
+    // The run records how this attempt ended, for the person retrying it.
+    await Tasks.classroomImportTask.trigger({
+      importJobId: job.id,
+      auditActor: await auditActor(request, gate, RETRY_TOOL),
+    });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     console.error('Failed to re-trigger classroom import:', error);
@@ -205,11 +219,27 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       where: { id: job.id },
       data: { status: 'FAILED', error: `Could not restart the import: ${message}` },
     });
+    // No run will record how this attempt ended, so this request does, as the
+    // create flow does for a job it ends itself: the import_finished row, for
+    // the person retrying.
+    const data = importFinishedAuditData(failed);
+    if (data) {
+      await addClassroomAuditLog({
+        request,
+        classroomId: gate.classroom.id,
+        userId: gate.userId,
+        role: gate.membership!.role,
+        action: 'UPDATE',
+        resourceType: 'IMPORT_JOB',
+        resourceId: job.id,
+        metadata: { tool: RETRY_TOOL, ...data },
+      });
+    }
     return Response.json(toView(failed), { status: 502 });
   }
 
   // The retry is under way: one row, on the job (a retry whose run could not
-  // start went back to FAILED above and records nothing).
+  // start went back to FAILED above and records how it ended instead).
   await addClassroomAuditLog({
     request,
     classroomId: gate.classroom.id,
@@ -219,7 +249,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     resourceType: 'IMPORT_JOB',
     resourceId: job.id,
     metadata: {
-      tool: 'web:import_job.retry',
+      tool: RETRY_TOOL,
       phases_reset: redo.length,
       stalled,
     },

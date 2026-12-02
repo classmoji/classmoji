@@ -149,3 +149,21 @@ describe('describeAdminAction: classroom deletions', () => {
     expect(adminReason('impersonate.request', {})).toBeNull();
   });
 });
+
+describe('describeAdminAction: list and search reads', () => {
+  it('names the list, and its page past the first; the search without its text', () => {
+    expect(describeAdminAction('people.list.view', { page: 1, query_length: 5 })).toBe(
+      'opened the people list'
+    );
+    expect(describeAdminAction('people.list.view', { page: 3 })).toBe(
+      'opened the people list (page 3)'
+    );
+    expect(describeAdminAction('classrooms.list.view', { page: 2 })).toBe(
+      'opened the classrooms list (page 2)'
+    );
+    expect(describeAdminAction('home.view', { range: '12w' })).toBe('opened Home');
+    expect(describeAdminAction('search.view', { queries: 1 })).toBe(
+      'searched people and classrooms'
+    );
+  });
+});

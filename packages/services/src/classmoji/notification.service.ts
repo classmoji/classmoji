@@ -61,12 +61,18 @@ export interface CreateNotificationsInput {
   resourceId: string;
   title: string;
   metadata?: Prisma.InputJsonValue;
+  /**
+   * False writes the bell rows and sends no email, whatever the recipients'
+   * preferences (a grade release the teacher asked to keep quiet). Default true.
+   */
+  email?: boolean;
 }
 
 /**
  * Create notifications for a set of recipients and enqueue per-user emails
- * for those whose preference is enabled. Failures are logged and swallowed -
- * notifications must never break the primary action.
+ * for those whose preference is enabled (none when `email` is false).
+ * Failures are logged and swallowed - notifications must never break the
+ * primary action.
  */
 export const createNotifications = async (input: CreateNotificationsInput) => {
   const {
@@ -77,6 +83,7 @@ export const createNotifications = async (input: CreateNotificationsInput) => {
     resourceId,
     title,
     metadata,
+    email = true,
   } = input;
 
   const uniqueRecipientUserIds = [...new Set(recipientUserIds.filter(Boolean))];
@@ -106,6 +113,8 @@ export const createNotifications = async (input: CreateNotificationsInput) => {
     });
     return { count: 0 };
   }
+
+  if (!email) return { count: uniqueRecipientUserIds.length };
 
   void enqueueEmails({
     type,

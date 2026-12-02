@@ -6,6 +6,9 @@ import { deleteAbandonedExampleClassrooms } from '@classmoji/services';
  * not (`deleteAbandonedExampleClassrooms`). They are created on demand when
  * someone starts the tour, and re-provisioning is idempotent, so a deleted
  * sandbox simply comes back the next time its owner clicks "Take a tour".
+ * The sweep keeps to its own budget (`SANDBOX_SWEEP_BUDGET_MS`, 14 minutes),
+ * inside this task's `maxDuration` (900 s, `trigger.config.js`); what it does
+ * not reach waits for the next run.
  *
  * 06:15 UTC daily, after the content sweeps (05:25, 05:45) and the instructor
  * contacts job (05:50) so the morning batch stays in one window.
