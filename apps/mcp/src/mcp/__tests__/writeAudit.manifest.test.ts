@@ -190,6 +190,8 @@ const WRITES: Record<string, Entry> = {
   slide_create: { kind: 'service', fn: 'slideService.createSlide', actor: 'serviceActor' },
   slide_delete: { kind: 'service', fn: 'slideService.deleteSlide', actor: 'serviceActor' },
   // ── the tool writes its own row ──
+  // One GRADES row per changed field (override value; the note as `cleared` only).
+  student_grade_update: TOOL,
   assignment_create: TOOL,
   assignment_delete: TOOL,
   calendar_event_create: TOOL,

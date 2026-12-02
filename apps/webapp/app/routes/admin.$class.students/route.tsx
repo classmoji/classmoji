@@ -111,7 +111,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // helper: they are OWNER-only on this roster, but they are the whole point
     // of the gradebook, which serves them to a TEACHER too. Only the contact
     // pair is a policy the two screens share.
-    ...(isOwner ? { letter_grade: s.letter_grade, comment: s.comment } : {}),
+    // Never the owner's own row (an owner also enrolled): the note about them and
+    // their override are not theirs to read.
+    ...(isOwner
+      ? s.id === userId
+        ? { letter_grade: null, comment: null }
+        : { letter_grade: s.letter_grade, comment: s.comment }
+      : {}),
   }));
 
   // Is anyone actually reachable at each invited address? An invite whose
