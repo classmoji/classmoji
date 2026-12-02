@@ -1059,8 +1059,13 @@ const RepositoryAssignmentsTable = ({
 
       {/* Toolbar: filters on the left (same pill style, order and counts as
           the assignment submissions table's own toolbar), search and the My
-          assigned only toggle on the right. */}
-      <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+          assigned only toggle on the right. flex-wrap-reverse (not plain
+          flex-wrap): when both halves no longer fit on one line, the second
+          flex line is placed above the first instead of below, so My
+          assigned/search ends up on top and the filter tabs wrap beneath
+          them; a single-line layout is unaffected, since wrap direction only
+          decides which line sits where once there are two. */}
+      <div className="flex items-center justify-between gap-3 mb-3 flex-wrap-reverse">
         <div
           role="tablist"
           aria-label="Filter submissions"
@@ -1093,13 +1098,15 @@ const RepositoryAssignmentsTable = ({
         </div>
 
         <div className="flex items-center gap-3">
-          <label className="flex items-center gap-2 text-xs text-ink-2 cursor-pointer whitespace-nowrap">
-            <span className="font-medium">My assigned only</span>
+          {/* Same card styling as the assignment view's "Grades released"
+              toggle (admin.$class.assignments_.$id/route.tsx). */}
+          <label className="flex items-center gap-2 h-8 px-3 rounded-lg ring-1 ring-line bg-panel text-sm text-ink-2 cursor-pointer whitespace-nowrap">
             <Switch
               size="small"
               onChange={value => setShowMyAssignments(value)}
               checked={showMyAssignments}
             />
+            My assigned only
           </label>
           <SearchInput
             query={query}
