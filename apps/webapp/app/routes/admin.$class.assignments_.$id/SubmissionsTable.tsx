@@ -129,8 +129,7 @@ interface SubmissionsTableProps {
   repos: SubmissionsRepo[];
   assistants: Assistant[];
   emojiMappings: Record<string, unknown>;
-  /** Points docked per hour late; the gap between a grade's own value and
-   * the one that actually counts, shown beside it when it applies. */
+  /** Points docked per hour late, for the counted-grade gap shown beside a late grade. */
   latePenaltyPointsPerHour: number;
   org: string;
   /** Classmoji names of the contributors the team repos' stats matched, by user id. */
@@ -146,17 +145,18 @@ interface SubmissionsTableProps {
   total: number;
 }
 
-/** Shared "text, not a box" action style for Show analytics/Assign — same
- * class the Grading table uses, so the two read as one pattern. */
+/** Matches the Grading table's own action-link style. */
 const textActionClass =
   'text-sm font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
+/** Smaller variant, for secondary rows like "Show analytics". */
+const smallTextActionClass =
+  'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
 
 const mainRowClass = 'flex items-center';
 const extraRowClass = 'mt-0.5';
 
-// Renders a column's optional second line twice — once for real, once as an
-// invisible mirror above the main entry — so the main entry stays centered
-// on the row's true height. Same helper as the Grading table's redesign.
+// Renders the second line twice — once for real, once as an invisible
+// mirror — so the main line stays vertically centered.
 const Centered = ({ main, extra }: { main: ReactNode; extra?: ReactNode }) => (
   <div>
     <div aria-hidden="true" className={`invisible ${extraRowClass}`}>
@@ -206,12 +206,9 @@ const SubmissionsTable = ({
   // Only surface the "Imported" column when at least one repo carries imported data.
   const anyImported = repos.some(r => r.metadata != null && typeof r.metadata === 'object');
 
-  // Every visible column's own width, summed — same fixed-layout approach as
-  // the Grading table, so the two read as the same table: a strict
-  // table-layout instead of antd's default content-sized columns, capped to
-  // this total (maxWidth, not width) so a wider container never stretches
-  // every column to fill it, while a narrower one still shrinks the table
-  // (scroll.x, plus the wrapping div's own overflow-x-auto).
+  // Column widths summed, as maxWidth (not width) via scroll.x — a strict
+  // table-layout that a wider container never stretches, while a narrower
+  // one still shrinks it (paired with overflow-x-auto on the wrapping div).
   const scrollX =
     185 + // Student/Team
     215 + // Repository
@@ -289,11 +286,8 @@ const SubmissionsTable = ({
     });
   };
 
-  // Inline GitHub-analytics drawer — row-level lazy load + cache, same
-  // pattern as the Grading table's own Repository column. Keyed by the
-  // repo's own id (this table's rowKey), not the submission id the
-  // analytics endpoints take as a path param — the two are looked up
-  // alongside each other wherever a fetch is kicked off.
+  // Keyed by the repo's own id (this table's rowKey), not the submission id
+  // the analytics endpoints take as a path param.
   type AnalyticsData = {
     snapshot: GitHubStatsSnapshot | null;
     deadline: string | null;
@@ -355,9 +349,7 @@ const SubmissionsTable = ({
     [loadAnalytics]
   );
 
-  // Quietly prefetch — only for rows whose submission already has a
-  // snapshot (no commits read yet = nothing worth flagging). Staggered so a
-  // big roster doesn't fire every request at once.
+  // Staggered so a big roster doesn't fire every request at once.
   const fetchStartedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     let cancelled = false;
@@ -396,9 +388,8 @@ const SubmissionsTable = ({
         }
         void loadAnalytics(repo.id, submissionId);
         setMountedIds(ids => (ids.has(repo.id) ? ids : new Set(ids).add(repo.id)));
-        // First-ever open: flip it open a frame later so the CSS transition
-        // actually plays (a freshly-mounted node has no prior painted state
-        // to animate from).
+        // Flip it open a frame later so the CSS transition plays (a
+        // freshly-mounted node has no prior state to animate from).
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
             setOpenIds(ids => new Set(ids).add(repo.id));
@@ -419,7 +410,7 @@ const SubmissionsTable = ({
       render: (_: unknown, repo) =>
         isIndividual ? (
           repo.student ? (
-            <UserThumbnailView user={repo.student} />
+            <UserThumbnailView user={repo.student} truncate />
           ) : (
             <span className="text-sm text-ink-3">No student</span>
           )
@@ -436,7 +427,6 @@ const SubmissionsTable = ({
       render: (_: unknown, repo) => {
         const projectUrl = repo.project_number ? web.project(repo.project_number) : null;
         const isAnalyticsOpen = openIds.has(repo.id);
-        // Only known once this row's analytics has actually been fetched.
         const cacheEntry = analyticsCache[repo.id];
         const flagged =
           cacheEntry?.status === 'ready' && cacheEntry.data.snapshot
@@ -479,7 +469,7 @@ const SubmissionsTable = ({
                 event.stopPropagation();
                 toggleAnalytics(repo);
               }}
-              className={textActionClass}
+              className={smallTextActionClass}
             >
               {isAnalyticsOpen ? 'Hide analytics' : 'Show analytics'}
             </button>
@@ -488,8 +478,9 @@ const SubmissionsTable = ({
                 title={'This submission could use a closer look'}
                 styles={{ container: { maxWidth: 190 } }}
               >
-                <span className="text-gray-400 dark:text-gray-500">
-                  <IconAlertTriangle size={18} />
+                {/* Same orange as the Submitted column's Late tag. */}
+                <span className="text-[#D46B08]">
+                  <IconAlertTriangle size={14} className="shrink-0" />
                 </span>
               </Tooltip>
             )}
@@ -623,7 +614,6 @@ const SubmissionsTable = ({
         const isLateOverride = Boolean(s.is_late_override);
         const isLate = hasLateHours && !isLateOverride;
         const isExcused = hasLateHours && isLateOverride;
-        // Unsubmitted is its own dash, not "Xh late", same as the Grading table.
         const badge = !isClosed ? (
           <span className="text-ink-3">—</span>
         ) : isExcused ? (
@@ -674,8 +664,7 @@ const SubmissionsTable = ({
         const isGraded = grades.length > 0;
         const hasLateHours = (s.num_late_hours ?? 0) > 0;
         const isExcused = Boolean(s.is_late_override);
-        // The penalty only actually counts against the grade while it isn't
-        // waived — same condition the Late column's shield button reads.
+        // Must match the condition the Late column's shield button reads.
         const finalGrade =
           hasLateHours && !isExcused && isGraded
             ? applyLatePenalty(
@@ -696,7 +685,6 @@ const SubmissionsTable = ({
           finalGrade !== null
             ? gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)
             : null;
-        // Graded: the badges themselves are the re-grade trigger.
         const main = (
           <div className="flex items-center gap-1.5">
             {!isGraded ? (
@@ -728,7 +716,7 @@ const SubmissionsTable = ({
         const isOverdue = Boolean(deadline) && dayjs().isAfter(dayjs(deadline));
         const isGraded = (s.grades?.length ?? 0) > 0;
         const overdueNotice = isOverdue && !isGraded && (
-          <p className="pt-1 flex items-center gap-1 text-xs font-semibold text-red-600 whitespace-nowrap">
+          <p className="flex items-center gap-1 text-xs font-semibold text-red-600 whitespace-nowrap">
             <IconAlertTriangle size={13} className="shrink-0" />
             Grading overdue
           </p>
@@ -764,8 +752,7 @@ const SubmissionsTable = ({
           return <Centered main={names} extra={overdueNotice} />;
         }
 
-        // Who is on this row stays listed and checked even once they have
-        // left the grader pool, so they can still be unassigned.
+        // Stays listed even after leaving the grader pool, so they can still be unassigned.
         const byId = new Map<
           string,
           { id: string; login: string | null; name: string | null; image?: string | null }
@@ -794,7 +781,6 @@ const SubmissionsTable = ({
         );
 
         const picker = (
-          // Same spacing and divider rule as the Grading table's own picker.
           <div className="flex flex-col divide-y divide-line min-w-44">
             {choices.length === 0 && (
               <span className="text-sm text-ink-3 py-1.5">No graders on the staff yet</span>
@@ -858,16 +844,12 @@ const SubmissionsTable = ({
       : []),
   ];
 
-  // Shared by the table: each row's expand toggle is keyed by the repo's own
-  // id, matching rowKey below.
+  // Must match rowKey below.
   const expandableConfig = {
     expandedRowKeys: [...mountedIds],
     showExpandColumn: false,
-    // The open/closed border lives on this class directly (not a `:has()`
-    // match against the slide div inside) — `:has()` relies on a relational
-    // style recalc that can lag a frame behind the class mutation, flashing
-    // the row's un-overridden default border (near-black, antd's own
-    // currentColor fallback) right as the slide starts opening.
+    // A direct class, not `:has()` — its relational recalc can lag a frame
+    // and flash the default border as the slide starts opening.
     expandedRowClassName: (repo: SubmissionsRepo) =>
       `analytics-expanded-row${openIds.has(repo.id) ? ' is-open' : ''}`,
     expandedRowRender: (repo: SubmissionsRepo) => {
@@ -878,8 +860,6 @@ const SubmissionsTable = ({
       return (
         <div className={`analytics-slide${isOpen ? ' is-open' : ''}`}>
           <div>
-            {/* Edge to edge with the table above — no inset margin/border of
-                its own — just a light gray fill, same as the Grading table. */}
             <div className="bg-gray-50 dark:bg-gray-800/40 px-4 py-3">
               {!entry || entry.status === 'loading' ? (
                 <Skeleton active paragraph={{ rows: 4 }} />
@@ -911,7 +891,7 @@ const SubmissionsTable = ({
 
   return (
     // align-middle centers Centered's mirror trick; the measure-row rule
-    // keeps antd's hidden sizing row at zero height, same as the Grading table.
+    // keeps antd's hidden sizing row at zero height.
     <div className="[&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-1.5 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0">
       <Table<SubmissionsRepo>
         dataSource={repos}
