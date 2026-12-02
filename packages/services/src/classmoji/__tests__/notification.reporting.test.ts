@@ -67,6 +67,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('createNotifications email: false', () => {
+  it('writes the bell rows and queues no email', async () => {
+    const result = await notification.createNotifications({ ...input, email: false });
+    await settle();
+
+    expect(result).toEqual({ count: 2 });
+    expect(notificationCreateMany).toHaveBeenCalledOnce();
+    expect(userFindMany).not.toHaveBeenCalled();
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
+  it('without the option, the email still goes out', async () => {
+    await notification.createNotifications(input);
+    await settle();
+
+    expect(trigger).toHaveBeenCalledWith('send_batch_email', expect.anything());
+  });
+});
+
 describe('runSafely', () => {
   it('reports a failure once as notify.run and still returns null', async () => {
     const failure = new Error('boom');
