@@ -666,10 +666,12 @@ const CommonLayout = ({
                 page so it never overlaps a page's header action buttons.
                 Left off the Assignments list: its own header now has a
                 top-right action button of its own. Left off a page editor
-                path: its own windowed header already shows viewers. */}
+                path: its own windowed header already shows viewers. Left off
+                the grading tab: its own header shows viewers too. */}
             {recentViewers?.length >= 2 &&
               !pathname.endsWith('/assignments') &&
-              !isPageEditorPath(pathname) && (
+              !isPageEditorPath(pathname) &&
+              !pathname.includes('/grading') && (
               <div className="hidden sm:flex justify-end -mt-1 mb-1">
                 <RecentViewers viewers={recentViewers} groupByRole={groupViewersByRole} />
               </div>

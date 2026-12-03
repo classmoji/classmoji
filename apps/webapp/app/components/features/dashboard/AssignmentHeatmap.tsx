@@ -1,5 +1,9 @@
-import { Card } from 'antd';
+import { Card, Table } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import { CardHeader } from '~/components';
+import AssignmentGradeDistributionPopover, {
+  type EmojiGradeCount,
+} from './AssignmentGradeDistributionPopover';
 
 export interface AssignmentHealthRow {
   assignmentId: string;
@@ -7,27 +11,33 @@ export interface AssignmentHealthRow {
   submissionRate: number;
   medianGrade: number | null;
   regradeRate: number;
+  studentDeadline?: string | Date | null;
+  emojiDistribution: EmojiGradeCount[];
 }
 
 interface AssignmentHeatmapProps {
   rows: AssignmentHealthRow[];
+  /** No card wrapper, for embedding inside another card's section. */
+  bare?: boolean;
+  /** Omit the per-row distribution popover — the drawer shows it already. */
+  hideDistributionButton?: boolean;
 }
 
 /**
- * Three metrics per assignment, each cell colored from red (bad) to green (good).
- * Keeping this intentionally simple — a table, not a ScatterChart.
+ * Three metrics per assignment, text colored from red (bad) to green (good) —
+ * a sortable table like TAOpsTable, not a colored-pill heatmap despite the name.
  */
 
-// Returns a Tailwind class pair for a normalized "goodness" value in [0, 1].
-const bandForGoodness = (g: number): string => {
-  if (g >= 0.8) return 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300';
-  if (g >= 0.6) return 'bg-lime-100 text-lime-800 dark:bg-lime-900/30 dark:text-lime-300';
-  if (g >= 0.4) return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300';
-  if (g >= 0.2) return 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300';
-  return 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300';
+// Tailwind text-color classes for a normalized "goodness" value in [0, 1].
+const textColorForGoodness = (g: number): string => {
+  if (g >= 0.8) return 'text-green-800 dark:text-green-300';
+  if (g >= 0.6) return 'text-lime-800 dark:text-lime-300';
+  if (g >= 0.4) return 'text-yellow-800 dark:text-yellow-300';
+  if (g >= 0.2) return 'text-orange-800 dark:text-orange-300';
+  return 'text-red-800 dark:text-red-300';
 };
 
-const emptyCell = 'bg-gray-50 text-gray-400 dark:bg-gray-800 dark:text-gray-500';
+const emptyTextColor = 'text-gray-400 dark:text-gray-500';
 
 // Higher = better: submissionRate, medianGrade/100 — use as-is.
 // Lower = better: regradeRate — invert.
@@ -36,59 +46,100 @@ const goodnessMedianGrade = (v: number | null) =>
   v === null ? null : Math.max(0, Math.min(1, v / 100));
 const goodnessRegradeRate = (v: number) => Math.max(0, Math.min(1, 1 - v));
 
+/** Same red→green scale as the Median column, exported for reuse elsewhere. */
+export const medianGradeColorClass = (v: number | null): string => {
+  const goodness = goodnessMedianGrade(v);
+  return goodness === null ? emptyTextColor : textColorForGoodness(goodness);
+};
+
 const Cell = ({ value, goodness }: { value: string; goodness: number | null }) => (
-  <div
-    className={`flex items-center justify-center text-xs font-medium rounded-md px-2 py-2 tabular-nums ${
-      goodness === null ? emptyCell : bandForGoodness(goodness)
-    }`}
+  <span
+    className={`tabular-nums font-medium ${goodness === null ? emptyTextColor : textColorForGoodness(goodness)}`}
   >
     {value}
-  </div>
+  </span>
 );
 
-const AssignmentHeatmap = ({ rows }: AssignmentHeatmapProps) => {
+const AssignmentHeatmap = ({
+  rows,
+  bare = false,
+  hideDistributionButton = false,
+}: AssignmentHeatmapProps) => {
+  const columns: ColumnsType<AssignmentHealthRow> = [
+    {
+      title: 'Assignment',
+      key: 'title',
+      render: (_, r) => (
+        <div className="text-sm text-ink-0 truncate max-w-[220px]" title={r.title}>
+          {r.title}
+        </div>
+      ),
+    },
+    {
+      title: 'Sub Rate',
+      key: 'submissionRate',
+      align: 'right',
+      sorter: (a, b) => a.submissionRate - b.submissionRate,
+      render: (_, r) => (
+        <Cell
+          value={`${Math.round(r.submissionRate * 100)}%`}
+          goodness={goodnessSubmissionRate(r.submissionRate)}
+        />
+      ),
+    },
+    {
+      title: 'Median',
+      key: 'medianGrade',
+      align: 'right',
+      sorter: (a, b) => (a.medianGrade ?? -1) - (b.medianGrade ?? -1),
+      render: (_, r) => (
+        <div className="flex items-center justify-end gap-3">
+          {!hideDistributionButton && r.emojiDistribution.length > 0 && (
+            <AssignmentGradeDistributionPopover emojiDistribution={r.emojiDistribution} />
+          )}
+          <Cell
+            value={r.medianGrade === null ? '—' : r.medianGrade.toFixed(0)}
+            goodness={goodnessMedianGrade(r.medianGrade)}
+          />
+        </div>
+      ),
+    },
+    {
+      title: 'Regrade',
+      key: 'regradeRate',
+      align: 'right',
+      sorter: (a, b) => a.regradeRate - b.regradeRate,
+      render: (_, r) => (
+        <Cell
+          value={`${Math.round(r.regradeRate * 100)}%`}
+          goodness={goodnessRegradeRate(r.regradeRate)}
+        />
+      ),
+    },
+  ];
+
+  const table = (
+    // Overrides antd's default header shading, weight and case to match TAOpsTable.
+    <div className="[&_.ant-table-thead_th]:!bg-transparent [&_.ant-table-thead_th]:!text-ink-4 [&_.ant-table-thead_th]:!text-xs [&_.ant-table-thead_th]:!font-semibold [&_.ant-table-thead_th]:!uppercase [&_.ant-table-thead_th]:!tracking-[0.08em] [&_.ant-table-thead_th]:!border-b [&_.ant-table-thead_th]:!border-line [&_.ant-table-thead_th]:before:!hidden [&_.ant-table-tbody_td]:!border-line">
+      {/* antd's default row-border is lighter than --line; matched here. */}
+      <Table<AssignmentHealthRow>
+        rowKey="assignmentId"
+        size="small"
+        pagination={false}
+        dataSource={rows}
+        columns={columns}
+        scroll={{ x: true, y: 340 }}
+        locale={{ emptyText: 'No assignments yet.' }}
+      />
+    </div>
+  );
+
+  if (bare) return table;
+
   return (
     <Card className="h-full !rounded-2xl" data-testid="assignment-heatmap">
       <CardHeader>Assignment Health</CardHeader>
-      <div className="overflow-auto max-h-[420px]">
-        <div className="min-w-[440px]">
-          <div className="grid grid-cols-[1.5fr_1fr_1fr_1fr] gap-2 text-xs uppercase tracking-wide text-ink-3 pb-2 border-b border-gray-100 dark:border-gray-700 mb-2">
-            <div>Assignment</div>
-            <div className="text-center">Sub Rate</div>
-            <div className="text-center">Median</div>
-            <div className="text-center">Regrade</div>
-          </div>
-
-          {rows.length === 0 ? (
-            <div className="text-sm text-ink-3 py-6 text-center">No assignments yet.</div>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              {rows.map(r => (
-                <div
-                  key={r.assignmentId}
-                  className="grid grid-cols-[1.5fr_1fr_1fr_1fr] gap-2 items-center"
-                >
-                  <div className="text-sm text-ink-1 truncate" title={r.title}>
-                    {r.title}
-                  </div>
-                  <Cell
-                    value={`${Math.round(r.submissionRate * 100)}%`}
-                    goodness={goodnessSubmissionRate(r.submissionRate)}
-                  />
-                  <Cell
-                    value={r.medianGrade === null ? '—' : r.medianGrade.toFixed(0)}
-                    goodness={goodnessMedianGrade(r.medianGrade)}
-                  />
-                  <Cell
-                    value={`${Math.round(r.regradeRate * 100)}%`}
-                    goodness={goodnessRegradeRate(r.regradeRate)}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+      {table}
     </Card>
   );
 };

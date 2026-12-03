@@ -1,7 +1,9 @@
-import { Tooltip } from 'antd';
+import { useState } from 'react';
+import { Popover, Tooltip } from 'antd';
 import { useRole } from '~/hooks';
 
 import Emoji from '../../ui/display/Emoji';
+import EmojiGradeOptions, { type GraderRepositoryAssignment } from './EmojiGradeOptions';
 
 interface Grade {
   id?: string;
@@ -11,31 +13,88 @@ interface Grade {
 
 interface EmojisDisplayProps {
   grades: Grade[] | undefined;
+  /** Set false where a Grader column already names the grader, to avoid a redundant tooltip. */
+  showGraderTooltip?: boolean;
+  /** With emojiMappings, each badge becomes its own re-grade popover trigger
+   * (one per badge, so the arrow lands on the badge clicked, not the row). */
+  repositoryAssignment?: GraderRepositoryAssignment;
+  /** The classroom's emoji → numeric-grade scale; also sorts badges highest-first. */
+  emojiMappings?: Record<string, unknown>;
 }
 
-const EmojisDisplay = ({ grades }: EmojisDisplayProps) => {
+const EmojisDisplay = ({
+  grades,
+  showGraderTooltip = true,
+  repositoryAssignment,
+  emojiMappings,
+}: EmojisDisplayProps) => {
   const { role } = useRole();
+  // Keyed by id, not position — sorting below can move a grade out from under an open popover.
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const canRegrade = Boolean(repositoryAssignment && emojiMappings);
 
   if (!grades || grades.length === 0) {
     return <div className="text-gray-400 text-sm italic">No grades yet</div>;
   }
 
+  // Without a scale to sort by, keep the server's own order.
+  const sortedGrades = emojiMappings
+    ? [...grades].sort(
+        (a, b) => Number(emojiMappings[b.emoji] ?? 0) - Number(emojiMappings[a.emoji] ?? 0)
+      )
+    : grades;
+
   return (
-    <div className="flex gap-2 flex-wrap items-center">
-      {grades.map((grade: Grade, index: number) => {
-        return (
-          <div key={grade.id ?? index} className="relative group">
-            <Tooltip title={role !== 'STUDENT' && grade.grader?.name} placement="top">
-              <div className="p-0.5 transition-transform duration-200 hover:scale-110">
-                <Emoji emoji={grade.emoji} fontSize={18} className="block" />
-              </div>
-            </Tooltip>
+    <div className="flex gap-1 flex-wrap items-center">
+      {sortedGrades.map((grade: Grade, index: number) => {
+        const key = grade.id ?? grade.emoji;
+        const emoji = (
+          <div className="p-0.5 transition-transform duration-200 hover:scale-110">
+            <Emoji emoji={grade.emoji} fontSize={18} className="block" />
+          </div>
+        );
+        const badge = (
+          <div className="relative group">
+            {showGraderTooltip ? (
+              <Tooltip title={role !== 'STUDENT' && grade.grader?.name} placement="top">
+                {emoji}
+              </Tooltip>
+            ) : (
+              emoji
+            )}
             {role !== 'STUDENT' && (
               <div className="absolute -bottom-1 -right-1 w-4 h-4 bg-blue-500 text-white text-xs rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                 {index + 1}
               </div>
             )}
           </div>
+        );
+        if (!canRegrade) {
+          return (
+            <div key={key} className="contents">
+              {badge}
+            </div>
+          );
+        }
+        return (
+          <Popover
+            key={key}
+            trigger="click"
+            open={openKey === key}
+            onOpenChange={open => setOpenKey(open ? key : null)}
+            placement="top"
+            styles={{ container: { padding: '10px 12px' } }}
+            content={
+              <EmojiGradeOptions
+                repositoryAssignment={repositoryAssignment!}
+                emojiMappings={emojiMappings!}
+                testId="emoji-grade-popover"
+                className="flex flex-wrap gap-2 max-w-[23rem]"
+              />
+            }
+          >
+            <span className="cursor-pointer inline-block">{badge}</span>
+          </Popover>
         );
       })}
     </div>

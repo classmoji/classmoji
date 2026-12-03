@@ -10,7 +10,11 @@ import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import { UserThumbnailView, SectionHeader, QuizLateWaiverButton } from '~/components';
 import Emoji from '~/components/ui/display/Emoji';
-import { LateWaivedChip, QuizGradeEmoji } from '~/components/features/quiz/QuizGradeEmoji';
+import {
+  CountedEmoji,
+  LateWaivedChip,
+  QuizGradeEmoji,
+} from '~/components/features/quiz/QuizGradeEmoji';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import { formatDuration } from '~/utils/quizUtils';
@@ -99,13 +103,7 @@ const CurrentScoreCell = ({ student }: { student: QuizStudent }) => {
         adjusted={student.countingAdjusted}
         orphaned={student.countingOrphaned}
       />
-      {student.countedEmoji && (
-        <Tooltip title="What it counts for after the late penalty">
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-orange-700 dark:text-orange-300">
-            → <Emoji emoji={student.countedEmoji} fontSize={16} />
-          </span>
-        </Tooltip>
-      )}
+      <CountedEmoji emoji={student.countedEmoji} size={16} />
       {pill}
     </span>
   );

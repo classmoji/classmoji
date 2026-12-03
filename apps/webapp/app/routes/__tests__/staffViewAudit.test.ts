@@ -68,13 +68,18 @@ vi.mock('@classmoji/services', () => ({
     },
     organizationTag: { findByClassroomId: vi.fn(async () => []) },
     token: { findTransactions: vi.fn(async () => [{ id: 't-1' }, { id: 't-2' }]) },
-    gitRepoAssignmentGrader: { findAssignedByGrader: vi.fn(async () => []) },
+    gitRepoAssignmentGrader: {
+      findAssignedByGrader: vi.fn(async () => []),
+      findGradersProgress: vi.fn(async () => []),
+    },
     repository: { findByClassroomSlug: vi.fn(async () => []) },
     gitRepoAssignment: {
       findByClassroomId: vi.fn(async () => [{ id: 'sub-1', assignment_id: 'a-1' }]),
     },
     emojiMapping: { findByClassroomId: vi.fn(async () => []) },
     page: { findFirstLinkedByAssignmentIds: vi.fn(async () => new Map()) },
+    helper: { findClassroomGradingProgressPerAssignment: vi.fn(async () => []) },
+    dashboard: { taOps: vi.fn(async () => []), assignmentHealth: vi.fn(async () => []) },
     audit: {
       create: (...a: unknown[]) => mocks.auditCreate(...a),
       logAuditMiss: vi.fn(),
