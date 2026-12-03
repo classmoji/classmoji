@@ -27,7 +27,7 @@ new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
 | **Callouts (toasts)** — the app's one transient-notification surface: success, error, info, progress. Never build a second toast. | <img alt="Four toast notifications: success, error, info, and an upload in progress with a progress bar" src="./design-assets/callouts.png" width="680"> |
 | **Banners** — a standing condition that belongs to the page itself, not a transient one: caution, positive note, or blocking. | <img alt="Three full-width banners: amber caution, green positive note, rose blocking" src="./design-assets/banners.png" width="680"> |
 | **Avatars & icons** — user avatars (initials or photo, any hue) plus the app's shared line-icon set. | <img alt="An avatar circle with initials next to four simple line icons" src="./design-assets/avatar-icons.png" width="680"> |
-| **Tooltips & popovers** — antd's `Tooltip` for a short one-line hint on hover; `Popover` for real content (and its own controls) on click. | <img alt="A dark tooltip bubble reading Students who already purchased or waived an extension, below an Extension hours label with an info icon" src="./design-assets/tooltip.png" width="680"> |
+| **Tooltips & popovers** — antd's `Tooltip` for a short one-line hint on hover; `Popover` for real content (and its own controls) on click. | <img alt="A dark tooltip bubble reading Students who already purchased or waived an extension, below an Extension hours label with an info icon" src="./design-assets/tooltip.png" width="680"><br><img alt="A white popover card titled Purchase extension hours with body text, an hour input, and a green Purchase button" src="./design-assets/popover.png" width="680"> |
 
 A few things worth knowing that don't fit a swatch:
 
