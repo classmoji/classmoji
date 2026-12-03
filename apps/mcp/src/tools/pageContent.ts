@@ -1649,11 +1649,14 @@ interface PageCoverSetArgs {
  */
 async function planCover(
   page: PageWithRepoRecord,
-  current: { url?: string; position?: number } | null | undefined,
+  current: { url?: string; position?: number; style?: 'background' | 'inset' } | null | undefined,
   args: PageCoverSetArgs
 ): Promise<
   | { kind: 'unchanged'; result: ReturnType<typeof ok> }
-  | { kind: 'write'; nextCover: { url: string; position: number } | null }
+  | {
+      kind: 'write';
+      nextCover: { url: string; position: number; style?: 'background' | 'inset' } | null;
+    }
 > {
   // Removing a cover that isn't there changed nothing, and committing an
   // identical content.json to say so would still bump the sha under every
@@ -1701,7 +1704,17 @@ async function planCover(
     nextUrl = canonical;
   }
 
-  const nextCover = args.url === null ? null : { url: nextUrl, position: nextPosition };
+  // This tool has no way to set a style — a cover's presentation (full-bleed
+  // behind the windowed host, or the traditional inset) is an instructor's
+  // choice made in the editor — so whatever the page already had is kept.
+  const nextCover =
+    args.url === null
+      ? null
+      : {
+          url: nextUrl,
+          position: nextPosition,
+          ...(current?.style ? { style: current.style } : {}),
+        };
 
   // Asking for the cover the page already has is a legitimate call — a retry,
   // or an agent re-asserting state it cannot see. Committing it would bump

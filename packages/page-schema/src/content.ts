@@ -16,9 +16,19 @@ export interface PageBlock {
   children?: PageBlock[];
 }
 
+/**
+ * How a cover is displayed. Absent on `PageCoverImage` reads as `'background'`
+ * — full-bleed, drawn behind the editor window's chrome, the default since a
+ * page opened embedded in the classroom layout. `'inset'` is the traditional
+ * boxed cover rendered inline (the only style outside that embed, and still
+ * available there as an instructor's choice).
+ */
+export type PageCoverStyle = 'background' | 'inset';
+
 export interface PageCoverImage {
   url: string;
   position: number;
+  style?: PageCoverStyle;
 }
 
 export interface PageContent<Block = unknown> {

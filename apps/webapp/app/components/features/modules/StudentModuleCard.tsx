@@ -1,8 +1,9 @@
 import { Fragment } from 'react';
+import { useNavigate } from 'react-router';
 import { Tag } from 'antd';
 import { IconChevronDown, IconChevronRight, type Icon } from '@tabler/icons-react';
 
-import { usePagePeek } from '~/components/features/pages';
+import { inAppPageUrl } from '~/components/features/pages';
 import { TYPE_META, typeLabel } from './moduleItemMeta';
 import type { ModuleTreeNode } from './ReadOnlyModulesTree';
 
@@ -22,6 +23,9 @@ interface StudentModuleCardProps {
   onToggle: () => void;
   /** Staff preview drafts; the card chips them instead of hiding them. */
   isStaff: boolean;
+  classSlug: string;
+  /** 'student' or 'assistant' — which Modules a page row's breadcrumb leads back to. */
+  rolePrefix: string;
 }
 
 /** The kind a leaf reads as, and its icon, mirroring the admin card's rows. */
@@ -69,8 +73,10 @@ const StudentModuleCard = ({
   expanded,
   onToggle,
   isStaff,
+  classSlug,
+  rolePrefix,
 }: StudentModuleCardProps) => {
-  const peek = usePagePeek();
+  const navigate = useNavigate();
   // Content reads first, then what is due; each group keeps the module's order.
   const ordered = [
     ...leaves.filter(n => groupOf(n) === 'Content'),
@@ -137,11 +143,19 @@ const StudentModuleCard = ({
                   ) : null;
                 const { label, icon: RowIcon } = kindOf(node);
                 const titleText = typeof node.name === 'string' ? node.name : '';
-                // The whole row is the link: pages peek in place, everything
-                // else opens its own app. Repository rows keep their team action.
+                // The whole row is the link: a page opens full-page, in the
+                // same docked view its own "Open"/"Continue" CTA opens it in
+                // elsewhere — not a peek drawer, so the breadcrumb trail
+                // there (Modules / this module / the page) is the page one
+                // real navigation, not a panel sliding over the tree.
+                // `moduleId` is what lets that breadcrumb name this module;
+                // everything else still opens its own app in a new tab.
                 const open =
-                  node.pageId && peek
-                    ? () => peek.openPeek({ pageId: node.pageId!, title: titleText })
+                  node.pageId && classSlug
+                    ? () =>
+                        navigate(
+                          `${inAppPageUrl(rolePrefix, classSlug, node.pageId!)}?moduleId=${encodeURIComponent(module.id)}`
+                        )
                     : node.href
                       ? () => window.open(node.href, '_blank', 'noreferrer')
                       : undefined;

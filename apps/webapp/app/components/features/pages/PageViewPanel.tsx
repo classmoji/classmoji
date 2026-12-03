@@ -2,7 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { IconExternalLink, IconX } from '@tabler/icons-react';
 import { Tooltip } from 'antd';
 import { useDarkMode } from '~/hooks';
-import { buildEmbedUrl, originOf, readPagesMessage, type PageNavMessage } from './pageLinks';
+import { nearestScroller } from './domScroll';
+import {
+  buildEmbedUrl,
+  buildViewportMessage,
+  originOf,
+  readPagesMessage,
+  type PageNavMessage,
+} from './pageLinks';
 
 /**
  * ONE page reader, two containers.
@@ -44,6 +51,30 @@ export interface PageViewPanelProps {
   homeRef?: string | null;
   homeTitle?: string | null;
   variant: 'drawer' | 'docked';
+  /**
+   * False when the container around this panel already shows the title (a
+   * breadcrumb above it, say) — keeps the ↗/✕ action row (still the only
+   * place either lives) without a second, redundant title directly under
+   * the first. Default true: the drawer and the plain "Pages" hub still
+   * need this as their only title.
+   */
+  showTitle?: boolean;
+  /**
+   * The host sizes its iframe to the embedded document's own content height
+   * instead of giving it a fixed viewport and an internal scrollbar — the
+   * card grows to fit the page, the same as the owner/teacher editor's own
+   * window. Default false: every other existing caller (the peek drawer)
+   * keeps its fixed-height, internally-scrolling box.
+   */
+  autoHeight?: boolean;
+  /**
+   * Compute capability as if the viewer's role were no higher than this,
+   * regardless of their real session role — see `buildEmbedUrl`'s own doc
+   * comment. Omitted = no ceiling (the editor route never sets this).
+   */
+  roleCeiling?: 'ASSISTANT' | 'STUDENT';
+  /** False drops comments entirely — no button, no fetch. Default true. */
+  comments?: boolean;
 }
 
 const PageViewPanel = ({
@@ -58,6 +89,10 @@ const PageViewPanel = ({
   homeRef = null,
   homeTitle = null,
   variant,
+  showTitle = true,
+  autoHeight = false,
+  roleCeiling,
+  comments = true,
 }: PageViewPanelProps) => {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [loaded, setLoaded] = useState(false);
@@ -65,6 +100,11 @@ const PageViewPanel = ({
   // Read lazily: `window` does not exist during the server render.
   const [parentOrigin, setParentOrigin] = useState<string | null>(null);
   useEffect(() => setParentOrigin(window.location.origin), []);
+  // The card grows to fit this (`autoHeight`): null until the embedded
+  // document's first height report, which is also when the loading skeleton
+  // gives way to the real page — a known height is what makes that safe.
+  const [frameHeight, setFrameHeight] = useState<number | null>(null);
+  useEffect(() => setFrameHeight(null), [pageRef]);
 
   // The app's RESOLVED appearance, handed to the iframe so it matches the app
   // rather than the OS. `isDarkMode` has already collapsed 'system' to a
@@ -95,10 +135,24 @@ const PageViewPanel = ({
   // rendering a src-without-parentOrigin first would cost a wasted page load
   // and a flash, and the bridge would be dead for that first document.
   const src = parentOrigin
-    ? buildEmbedUrl({ pagesUrl, classSlug, pageRef: targetRef, parentOrigin, theme })
+    ? buildEmbedUrl({
+        pagesUrl,
+        classSlug,
+        pageRef: targetRef,
+        parentOrigin,
+        theme,
+        autoHeight,
+        roleCeiling,
+        comments,
+      })
     : null;
 
   const pagesOrigin = originOf(pagesUrl);
+
+  // Holds the latest viewport-poster below, so a layout change reported from
+  // *inside* the frame (a height change) can trigger an immediate re-post too,
+  // not only this window's own scroll/resize.
+  const postViewportRef = useRef<() => void>(() => {});
 
   // Nav + Escape pings from the embedded document. Every one is checked against
   // the pages origin, this exact frame, and this classroom before it is
@@ -116,12 +170,73 @@ const PageViewPanel = ({
         onEsc?.();
         return;
       }
+      if (message.type === 'classmoji:page-height') {
+        setFrameHeight(message.height);
+        // The card just reflowed (or is about to): last frame's viewport
+        // slice is stale the instant the frame grows or shrinks — re-post
+        // once the reflow has committed.
+        requestAnimationFrame(() => postViewportRef.current());
+        return;
+      }
+      if (message.type === 'classmoji:page-scroll') {
+        // A click inside the (autoHeight) frame that needs OUR scrolling to
+        // move, because its own `scrollIntoView` cannot reach across this
+        // cross-origin boundary into our scroll container — see the matching
+        // handler in admin.$class.pages_.$pageId/route.tsx.
+        const frameEl = frameRef.current;
+        if (!frameEl) return;
+        const scroller = nearestScroller(frameEl);
+        const usesWindow = scroller === document.documentElement || scroller === document.body;
+        const scrollerTop = usesWindow ? 0 : scroller.getBoundingClientRect().top;
+        const frameOffsetInScroller =
+          scroller.scrollTop + (frameEl.getBoundingClientRect().top - scrollerTop);
+        const viewportSize = usesWindow ? window.innerHeight : scroller.clientHeight;
+        const target =
+          frameOffsetInScroller +
+          message.top -
+          (message.align === 'center' ? viewportSize / 2 : message.offset);
+        scroller.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+        return;
+      }
+      // Only a nav ping moves the header; a cover message is for hosts that ask for it.
+      if (message.type !== 'classmoji:page-nav') return;
       setCurrentRef(message.pageId);
       onNav?.(message);
     };
     window.addEventListener('message', handle);
     return () => window.removeEventListener('message', handle);
   }, [pagesOrigin, classSlug, onNav, onEsc]);
+
+  // Tell the embedded (autoHeight) page where this panel's own scrolling
+  // currently puts its box in the browser's viewport, so its floating
+  // controls (the comments launcher) can track where the user is actually
+  // looking. Posted synchronously on every scroll/resize, no rAF throttle —
+  // see the matching effect in admin.$class.pages_.$pageId/route.tsx for why.
+  useEffect(() => {
+    if (!autoHeight || !pagesOrigin) return;
+    const post = () => {
+      const frameEl = frameRef.current;
+      const contentWindow = frameEl?.contentWindow;
+      if (!frameEl || !contentWindow) return;
+      const rect = frameEl.getBoundingClientRect();
+      contentWindow.postMessage(
+        buildViewportMessage({
+          classroomSlug: classSlug,
+          visibleTop: -rect.top,
+          visibleBottom: window.innerHeight - rect.top,
+        }),
+        pagesOrigin
+      );
+    };
+    postViewportRef.current = post;
+    post();
+    window.addEventListener('resize', post);
+    window.addEventListener('scroll', post, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('resize', post);
+      window.removeEventListener('scroll', post, { capture: true });
+    };
+  }, [autoHeight, pagesOrigin, classSlug, loaded]);
 
   const goHome = useCallback(() => {
     if (!homeRef) return;
@@ -139,12 +254,25 @@ const PageViewPanel = ({
   // control needs to appear.
   const canGoHome = isDocked && !!homeRef && currentRef !== homeRef;
 
+  const hasActions = Boolean(openTarget?.url || onClose);
+  // Nothing to show at all: a container that supplies its own title (a
+  // breadcrumb) AND has no ↗/✕ for this panel to carry (the docked
+  // deep-link page, once its caller passes `showTitle={false}`) gets no bar,
+  // not an empty one.
+  const showHeader = showTitle || hasActions;
+
   return (
-    <div className="flex h-full min-h-0 flex-col" data-cm-page-panel={variant}>
+    <div
+      className={autoHeight ? 'flex flex-col' : 'flex h-full min-h-0 flex-col'}
+      data-cm-page-panel={variant}
+    >
       {/* Header: title + actions. Matches the mockup's peek-head in both
           containers; the docked one simply has no ✕. */}
+      {showHeader && (
       <div className="flex items-center gap-2 border-b border-stone-200 px-4 py-2.5 dark:border-neutral-800">
-        {canGoHome ? (
+        {!showTitle ? (
+          <span className="min-w-0 flex-1" />
+        ) : canGoHome ? (
           // Docked, off the front page: a flat two-level "Home › {current}"
           // crumb. "Home" navigates the iframe back to the front page (goHome);
           // the current title is the terminal, non-interactive crumb. The peek
@@ -207,10 +335,12 @@ const PageViewPanel = ({
           ) : null}
         </div>
       </div>
+      )}
 
-      {/* Body: the page itself, scrolling inside the panel. */}
-      <div className="relative min-h-0 flex-1">
-        {!loaded && (
+      {/* Body: the page itself — autoHeight grows the card to fit it instead
+          of scrolling inside a fixed box. */}
+      <div className={autoHeight ? 'relative' : 'relative min-h-0 flex-1'}>
+        {(!loaded || (autoHeight && frameHeight === null)) && (
           <div
             className="absolute inset-0 z-10 animate-pulse space-y-3 bg-white p-6 dark:bg-neutral-900"
             aria-hidden="true"
@@ -234,7 +364,12 @@ const PageViewPanel = ({
             // Cross-origin frames need this for the code blocks' Copy buttons.
             allow="clipboard-write"
             onLoad={() => setLoaded(true)}
-            className="h-full w-full border-0 bg-white dark:bg-neutral-900"
+            style={autoHeight ? { height: frameHeight ?? 420 } : undefined}
+            className={
+              autoHeight
+                ? 'w-full border-0 bg-white dark:bg-neutral-900'
+                : 'h-full w-full border-0 bg-white dark:bg-neutral-900'
+            }
           />
         ) : null}
       </div>
