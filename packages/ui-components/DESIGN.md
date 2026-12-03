@@ -6,38 +6,38 @@ same PR, or the next person (human or AI) trusts a stale answer.
 
 ## For humans
 
-This package (`@classmoji/ui-components`) is the one place classmoji's visual language is
-actually defined: CSS custom properties in `styles/tokens.css` (color, radius, shadow, type),
-their Tailwind `@theme` mapping in `styles/theme.css`, a handful of plain CSS component classes in
-`styles/components.css` (`.btn`, `.card`, `.chip`, `.panel`, `.evt`, `.cm-callout`, `.cm-banner`…),
-and the React components that wrap them (`Button`, `Card`, `Chip`, `Avatar`, `StatusBadge`,
-`Callout`, an icon library, and a few others). The webapp, slides app and admin app all import
-from here rather than forking their own copies.
+`@classmoji/ui-components` is where classmoji's visual language is actually defined — design
+tokens, their Tailwind mapping, and the component classes/React components built on them. Skim
+the table below to see what each piece is for and what it looks like; the AI-facing section after
+it has exact props, file references, and where existing app code has drifted from this.
 
-**The one rule:** if a token already names a color, radius, shadow or type size, use it — through
-the React component, the CSS class, or the Tailwind utility `theme.css` generates from it
-(`bg-mint-bg`, `text-ink-2`, `border-line`, …) — instead of writing a new hex value or reaching
-for Tailwind's default palette (`gray-300`, `indigo-500`, etc.). Reaching for the default palette
-is how the inconsistencies below happened.
+**The one rule:** if a token already names a color, radius, shadow or type size, use it — never a
+new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
 
-Everything else in the apps — antd (modals, drawers, tooltips, selects, tables), and a long tail
-of older app-local components under `apps/webapp/app/components/ui/` and `.../shared/` predating
-this package's "Phase 2 redesign" — is still part of the product's look, just not owned by this
-package. antd is itself theme-token-driven (`apps/webapp/app/config/antd.ts`), so it's the right
-tool for anything in its wheelhouse; the app-local components are a mix of correctly
-token-based one-offs and drift that happened before this package existed. The AI-facing section
-below calls out the drift inline, at the component it should have matched instead.
+| What it's for | What it looks like |
+|---|---|
+| **Brand accent** — the one color for primary actions and active/positive states. Links stay neutral ink; don't reuse it as decoration. | ![A green primary-action button next to a soft accent background](./design-assets/accent.svg) |
+| **Typeface** — one sans stack (Mona Sans) for everything: headings, body, code. No separate mono font. | ![The word Classmoji set in the app's one sans typeface](./design-assets/type.svg) |
+| **Neutral surfaces & text** — page background, panel/card background, and the ink-0…ink-4 text hierarchy, strongest to dimmest. | ![A page background containing a panel, with five text weights from strong to faint](./design-assets/surfaces-text.svg) |
+| **Buttons** — Default for secondary actions, Primary for the one main action in a view, Ghost for low-emphasis or icon-adjacent actions. | ![Default, Primary and Ghost button styles](./design-assets/buttons.svg) |
+| **Content-type chips** — a small uppercase label naming *what kind of thing* something is: quiz, assignment, lecture/lab, project, module, form. | ![Six uppercase content-type chips, each in its own color](./design-assets/content-type-chips.svg) |
+| **Status chips** — same shape, sentence case, naming a *state*: done, late, submitted, in progress, locked, upcoming. | ![Six sentence-case status chips, each in its own color](./design-assets/status-chips.svg) |
+| **Cards & panels** — the one resting-surface look for any block of content. | ![A card with a title, divider and body text, floating above the page background](./design-assets/card.svg) |
+| **Callouts (toasts)** — the app's one transient-notification surface: success, error, info, progress. Never build a second toast. | ![Four toast notifications: success, error, info, and an upload in progress with a progress bar](./design-assets/callouts.svg) |
+| **Banners** — a standing condition that belongs to the page itself, not a transient one: caution, positive note, or blocking. | ![Three full-width banners: amber caution, green positive note, rose blocking](./design-assets/banners.svg) |
+| **Avatars & icons** — initials or photo avatars in any hue, plus a 16px line-icon set at 1.75 stroke weight. | ![An avatar circle with initials next to four simple line icons](./design-assets/avatar-icons.svg) |
 
-**A concrete bug this file surfaced while being written:** the brand green is defined in two
-places that have quietly drifted apart. `packages/ui-components/styles/tokens.css`'s `--accent`
-is `#21883d`; `apps/webapp/app/config/theme.ts`'s `PRIMARY_500` (what antd's `colorPrimary` reads)
-is `#1f883d` — one hex digit off. `theme.ts`'s own header comment says to update both files
-together; they didn't stay in sync. Worth a one-line fix in its own small PR.
+A few things worth knowing that don't fit a swatch:
 
-The other written convention in this codebase is AGENTS.md's **Standard Page Layout** (the
-header + floating-card recipe for list/index pages) — that stays the canonical source for that
-pattern; see the drift note under [Card](#card) for how its card recipe has diverged from this
-package's.
+- Everything **not** pictured above — modals, drawers, dropdowns, selects, tables, tooltips — is
+  antd, themed from the same brand values (`apps/webapp/app/config/antd.ts`). That's intentional,
+  not a gap.
+- The brand green is currently defined in two places that have drifted apart by one hex digit:
+  `tokens.css`'s `--accent` (`#21883d`) and `apps/webapp/app/config/theme.ts`'s `PRIMARY_500`
+  (`#1f883d`), which feeds antd. Worth its own small fix PR.
+- AGENTS.md's **Standard Page Layout** (the list-page header + floating-card recipe) is the other
+  written convention in this codebase — see the Card drift note below for how its recipe has
+  diverged from what's pictured above.
 
 ---
 

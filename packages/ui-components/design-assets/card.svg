@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="140" viewBox="0 0 320 140" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+  <defs>
+    <filter id="shadowCard" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#140a28" flood-opacity="0.1"/>
+    </filter>
+  </defs>
+  <rect x="0.5" y="0.5" width="319" height="139" rx="10" fill="#ffffff" stroke="#e5e7ef"/>
+  <rect x="16" y="16" width="288" height="108" fill="#eaf0fb"/>
+  <rect x="40" y="30" width="240" height="80" rx="14" fill="#ffffff" stroke="#e5e7ef" filter="url(#shadowCard)"/>
+  <text x="56" y="52" font-size="11" font-weight="600" fill="#14151a">Section title</text>
+  <line x1="56" y1="60" x2="264" y2="60" stroke="#e5e7ef"/>
+  <text x="56" y="78" font-size="9" fill="#5b5f69">Resting content surface</text>
+  <text x="56" y="92" font-size="9" fill="#8a8d97">Card / .card / .panel</text>
+</svg>

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="192" viewBox="0 0 320 192" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+  <rect x="0.5" y="0.5" width="319" height="191" rx="10" fill="#ffffff" stroke="#e5e7ef"/>
+
+  <rect x="16" y="16" width="288" height="32" rx="8" fill="#ffffff" stroke="#dfe4ee"/>
+  <circle cx="30" cy="32" r="6" fill="#21883d"/>
+  <text x="44" y="36" font-size="10" font-weight="600" fill="#2b2d35">Saved</text>
+  <text x="80" y="36" font-size="9" fill="#6d707b">— success, auto-dismisses</text>
+
+  <rect x="16" y="56" width="288" height="32" rx="8" fill="#ffffff" stroke="#dfe4ee"/>
+  <rect x="24" y="66" width="12" height="12" rx="6" fill="#fde5ea"/>
+  <text x="30" y="75" text-anchor="middle" font-size="8" font-weight="700" fill="#9a1f3a">!</text>
+  <text x="44" y="76" font-size="10" font-weight="600" fill="#2b2d35">Couldn't save</text>
+  <text x="126" y="76" font-size="9" fill="#6d707b">— error, stays until closed</text>
+
+  <rect x="16" y="96" width="288" height="32" rx="8" fill="#ffffff" stroke="#dfe4ee"/>
+  <circle cx="30" cy="112" r="6" fill="#1d4f8f"/>
+  <text x="44" y="116" font-size="10" font-weight="600" fill="#2b2d35">Heads up</text>
+  <text x="100" y="116" font-size="9" fill="#6d707b">— info, stays until closed</text>
+
+  <rect x="16" y="136" width="288" height="40" rx="8" fill="#ffffff" stroke="#dfe4ee"/>
+  <circle cx="30" cy="150" r="6" fill="none" stroke="#21883d" stroke-width="2" stroke-dasharray="3 2"/>
+  <text x="44" y="154" font-size="10" font-weight="600" fill="#2b2d35">Uploading…</text>
+  <rect x="44" y="162" width="236" height="4" rx="2" fill="#e4e8f1"/>
+  <rect x="44" y="162" width="140" height="4" rx="2" fill="#21883d"/>
+</svg>

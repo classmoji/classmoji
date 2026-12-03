@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="144" viewBox="0 0 320 144" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+  <rect x="0.5" y="0.5" width="319" height="143" rx="10" fill="#ffffff" stroke="#e5e7ef"/>
+  <rect x="16" y="16" width="288" height="32" rx="8" fill="#fbf1dc" stroke="#ead8b1"/>
+  <text x="28" y="36" font-size="10" font-weight="600" fill="#8a5a12">Caution — a standing condition on the page</text>
+  <rect x="16" y="56" width="288" height="32" rx="8" fill="#e6f4ea" stroke="#c8e6d2"/>
+  <text x="28" y="76" font-size="10" font-weight="600" fill="#14532d">Positive / informational standing note</text>
+  <rect x="16" y="96" width="288" height="32" rx="8" fill="#fde5ea" stroke="#f5c5d0"/>
+  <text x="28" y="116" font-size="10" font-weight="600" fill="#9a1f3a">Blocking — read-only until resolved</text>
+</svg>
