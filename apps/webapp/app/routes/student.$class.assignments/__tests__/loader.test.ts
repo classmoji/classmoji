@@ -38,7 +38,7 @@ vi.mock('~/utils/classroomProFlag.server', () => ({
 // them in (and their `~/` UI imports). Stub them so the suite tests the loader
 // in isolation.
 vi.mock('../ProgressSummaryCard', () => ({ default: () => null }));
-vi.mock('../AssignmentsTabsCard', () => ({ default: () => null }));
+vi.mock('~/components/features/assignments/AssignmentsTabsCard', () => ({ default: () => null }));
 
 const { loader } = await import('../route.tsx');
 
@@ -150,7 +150,7 @@ describe('student assignments loader', () => {
 
   it('leaves public forms, open or closed, out of the progress', async () => {
     listForStudentMock.mockResolvedValue([
-      row('quiz-done', 'QUIZ', true, 'COMPLETED'),
+      row('quiz-done', 'QUIZ', true, 'SUBMITTED'),
       row('form-open', 'FORM', false, 'NOT_SUBMITTED'),
       row('form-public-open', 'FORM', false, null, false),
       row('form-public-closed', 'FORM', true, 'CLOSED', false),

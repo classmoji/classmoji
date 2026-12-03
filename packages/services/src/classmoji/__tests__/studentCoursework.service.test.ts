@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   findAllAssignmentsForStudent: vi.fn(),
   findForUserByQuizIds: vi.fn(),
   findSubmittedForUserByFormIds: vi.fn(),
+  findInProgressForUserByFormIds: vi.fn(),
   quizFindMany: vi.fn(),
   formFindMany: vi.fn(),
   settingsFindUnique: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock('../quizLateWaiver.service.ts', () => ({
 }));
 vi.mock('../formResponse.service.ts', () => ({
   findSubmittedForUserByFormIds: (...a: unknown[]) => mocks.findSubmittedForUserByFormIds(...a),
+  findInProgressForUserByFormIds: (...a: unknown[]) => mocks.findInProgressForUserByFormIds(...a),
 }));
 vi.mock('../../emails/escape.ts', () => ({ pagesUrl: () => 'https://pages.test' }));
 
@@ -168,6 +170,7 @@ beforeEach(() => {
   mocks.findAllAssignmentsForStudent.mockResolvedValue([]);
   mocks.findForUserByQuizIds.mockResolvedValue([]);
   mocks.findSubmittedForUserByFormIds.mockResolvedValue([]);
+  mocks.findInProgressForUserByFormIds.mockResolvedValue(new Set());
   mocks.quizFindMany.mockResolvedValue([]);
   mocks.formFindMany.mockResolvedValue([]);
   mocks.netQuizExtensionHours.mockResolvedValue(new Map());
@@ -972,14 +975,14 @@ describe('listForStudent — QUIZ rows', () => {
     expect(row).toMatchObject({ status: 'CLOSED', done: true, action: null, extend: null });
   });
 
-  it('is Completed with the counting score, a running retake beside it', async () => {
+  it('is Submitted with the counting score, a running retake beside it', async () => {
     const row = await quizRow(
       [attempt('retake', 'quiz-a-q', 1, false, null), attempt('done', 'quiz-a-q', 30, true, 88)],
       { grading_strategy: 'MOST_RECENT' }
     );
 
     expect(row).toMatchObject({
-      status: 'COMPLETED',
+      status: 'SUBMITTED',
       done: true,
       score: 88,
       scoredAt: at(-29).toISOString(),
@@ -991,7 +994,7 @@ describe('listForStudent — QUIZ rows', () => {
   it('keeps a 0 as the score', async () => {
     const row = await quizRow([attempt('zero', 'quiz-a-q', 5, true, 0)]);
 
-    expect(row).toMatchObject({ status: 'COMPLETED', score: 0 });
+    expect(row).toMatchObject({ status: 'SUBMITTED', score: 0 });
   });
 
   it('is Closed, done and never overdue, once its close date has passed and it was never taken', async () => {
@@ -1010,14 +1013,14 @@ describe('listForStudent — QUIZ rows', () => {
     expect(open).toMatchObject({ status: 'NOT_STARTED', action: { kind: 'START_QUIZ' } });
   });
 
-  it('is Completed, not Closed, for a closed quiz the student finished', async () => {
+  it('is Submitted, not Closed, for a closed quiz the student finished', async () => {
     const row = await quizRow(
       [attempt('done', 'quiz-a-q', 30, true, 70)],
       {},
       { closes_at: at(-1) }
     );
 
-    expect(row).toMatchObject({ status: 'COMPLETED', score: 70 });
+    expect(row).toMatchObject({ status: 'SUBMITTED', score: 70 });
   });
 
   it('can still be resumed when it closed during an attempt', async () => {
@@ -1181,7 +1184,7 @@ describe('listForStudent — QUIZ late hours and extensions', () => {
       attempts: [finished('pending', 3, null)],
       assignmentOver: DUE_20H_AGO,
     });
-    expect(row).toMatchObject({ status: 'COMPLETED', missing: false, score: null });
+    expect(row).toMatchObject({ status: 'SUBMITTED', missing: false, score: null });
   });
 
   it("offers Extend before the due date and after, at the quiz's price or the classroom's", async () => {
@@ -1226,20 +1229,20 @@ describe('listForStudent — QUIZ late hours and extensions', () => {
   });
 
   it('offers Extend only where the hours still change something', async () => {
-    // Completed on time, attempts left: a retake can still use the hours.
+    // Submitted on time, attempts left: a retake can still use the hours.
     expect(
       (await quizRow({ attempts: [finished('ok', -2, 80)], assignmentOver: DUE_20H_AGO })).extend
     ).toEqual(OFFERED);
 
-    // Completed on time with every attempt used: nothing left to buy for.
+    // Submitted on time with every attempt used: nothing left to buy for.
     const exhausted = await quizRow({
       attempts: [finished('ok', -2, 80)],
       quizOver: { max_attempts: 1 },
       assignmentOver: DUE_20H_AGO,
     });
-    expect(exhausted).toMatchObject({ status: 'COMPLETED', extend: null });
+    expect(exhausted).toMatchObject({ status: 'SUBMITTED', extend: null });
 
-    // Completed on time and closed: no attempt can start.
+    // Submitted on time and closed: no attempt can start.
     expect(
       (
         await quizRow({
@@ -1292,7 +1295,7 @@ describe('listForStudent — QUIZ late hours and extensions', () => {
         })
       ).suggestedExtensionHours
     ).toBe(20);
-    // Completed late: the counting attempt's late hours.
+    // Submitted late: the counting attempt's late hours.
     expect(
       (await quizRow({ attempts: [finished('late', 5, 90)], assignmentOver: DUE_20H_AGO }))
         .suggestedExtensionHours

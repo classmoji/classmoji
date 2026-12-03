@@ -14,19 +14,22 @@
  *   - QUIZ: their attempts, scored by the shared selector over late-penalised
  *     scores (`countingQuizScore`): the row shows the raw percentage of the
  *     attempt that counts, and its late hours. Status, first match wins:
- *     Completed > In progress > Closed > Not started.
+ *     Submitted (any attempt finished) > In progress > Closed > Not started.
  *
  * REPO and QUIZ rows carry the same late and extension fields: hours late
  * after the hours bought, the price of an hour, the hours bought, and where
  * Extend buys them (the submission for a repo, the assignment for a quiz).
- *   - FORM: their SUBMITTED response. Status: Submitted > Closed > Not
- *     submitted, where Closed is a CLOSED form or one past its close date (the
- *     fill page treats both as closed). A PUBLIC form records no student
- *     identity, so its row carries no per-student status (only Closed once
- *     it closes) and is untracked: listed, but never counted or Up next.
+ *   - FORM: their response. Status, first match wins: Submitted > In progress
+ *     (a DRAFT or PENDING_VERIFICATION response exists but nothing is
+ *     SUBMITTED yet) > Closed > Not submitted, where Closed is a CLOSED form
+ *     or one past its close date (the fill page treats both as closed). A
+ *     PUBLIC form records no student identity, so its row carries no
+ *     per-student status (only Closed once it closes) and is untracked:
+ *     listed, but never counted or Up next.
  *
- * A done row (submitted, completed, or closed) sits under Completed and is
- * never Up next, so a closed row never reads as overdue.
+ * A done row (submitted or closed) sits under Completed and is never Up next,
+ * so a closed row never reads as overdue. A row still in progress (a running
+ * quiz attempt, or an unsubmitted form draft) is neither.
  */
 
 import { reportError } from '@classmoji/utils/error-report';
@@ -65,13 +68,21 @@ export type CourseworkType = 'REPO' | 'QUIZ' | 'FORM';
 
 /**
  * Where a row stands for this student. REPO rows use NOT_SUBMITTED/SUBMITTED;
- * QUIZ rows NOT_STARTED/IN_PROGRESS/COMPLETED/CLOSED; FORM rows
- * NOT_SUBMITTED/SUBMITTED/CLOSED.
+ * QUIZ rows NOT_STARTED/IN_PROGRESS/SUBMITTED/CLOSED (a quiz reads SUBMITTED
+ * once any attempt has finished, the same word a repo or form uses once
+ * there's nothing left to do); FORM rows NOT_SUBMITTED/IN_PROGRESS/SUBMITTED/
+ * CLOSED.
  *
  * Two more, only for a caller that asks for them (`includeUnopened`):
  * SCHEDULED, any type, published with its `release_at` still ahead ("Opens
  * Tue 2pm"); and PREPARING, a REPO assignment that is released but not in this
  * student's repo yet (the repo is being made, or they have no team).
+ *
+ * Two more are never produced here: DRAFT and PUBLISHED describe an
+ * assignment's own lifecycle (not published yet / published and open), read
+ * only by the classroom-wide owner/teacher Assignments view, which has no one
+ * student's state to show instead. CLOSED is shared both ways: that same view
+ * also reads it for a published row past its own deadline.
  */
 export type CourseworkStatus =
   | 'SCHEDULED'
@@ -80,8 +91,9 @@ export type CourseworkStatus =
   | 'SUBMITTED'
   | 'NOT_STARTED'
   | 'IN_PROGRESS'
-  | 'COMPLETED'
-  | 'CLOSED';
+  | 'CLOSED'
+  | 'DRAFT'
+  | 'PUBLISHED';
 
 /** What a row's button does, where it has one. */
 export type CourseworkAction =
@@ -571,6 +583,7 @@ export const listForStudent = async ({
             },
           }),
           formResponseService.findSubmittedForUserByFormIds(userId, formIds),
+          formResponseService.findInProgressForUserByFormIds(userId, formIds),
         ]).catch(degraded('form', context, null))
       : null,
     // The classroom's extension price, for rows whose assignment sets none,
@@ -593,7 +606,7 @@ export const listForStudent = async ({
     new Map<string, number>(),
     new Set<string>(),
   ];
-  const [forms, submittedResponses] = formJoin ?? [[], []];
+  const [forms, submittedResponses, inProgressFormIds] = formJoin ?? [[], [], new Set<string>()];
 
   // First submission row per assignment wins: the student's own before their
   // team's, the order findAllAssignmentsForStudent returns them in.
@@ -754,7 +767,7 @@ export const listForStudent = async ({
       // attempt starts.
       const closed = isClosed(a.closes_at, now);
       const status: CourseworkStatus = standing.completed
-        ? 'COMPLETED'
+        ? 'SUBMITTED'
         : standing.inProgress
           ? 'IN_PROGRESS'
           : closed
@@ -798,7 +811,7 @@ export const listForStudent = async ({
         title: quiz.name,
         deadline: iso(a.student_deadline),
         status,
-        done: status === 'COMPLETED' || status === 'CLOSED',
+        done: status === 'SUBMITTED' || status === 'CLOSED',
         score: counting.raw_percentage,
         scoreEmoji: countingGrade?.effective.emoji ?? null,
         originalScoreEmoji: countingGrade?.original.emoji ?? null,
@@ -830,16 +843,21 @@ export const listForStudent = async ({
       const status: CourseworkStatus | null =
         !isPublic && submittedFormIds.has(form.id)
           ? 'SUBMITTED'
-          : closed
-            ? 'CLOSED'
-            : isPublic
-              ? null
-              : 'NOT_SUBMITTED';
+          : !isPublic && inProgressFormIds.has(form.id)
+            ? 'IN_PROGRESS'
+            : closed
+              ? 'CLOSED'
+              : isPublic
+                ? null
+                : 'NOT_SUBMITTED';
       // A form that takes several responses per person still takes the next
       // one after the first: the row reads Submitted and keeps Fill out until
-      // the form closes. A full cap is the fill page's to say.
+      // the form closes. A full cap is the fill page's to say. A draft or
+      // pending-verification response (In progress) is also still fillable:
+      // the fill page resumes it from the student's own identity/cookie.
       const fillable =
         status === 'NOT_SUBMITTED' ||
+        status === 'IN_PROGRESS' ||
         (status === 'SUBMITTED' && form.responses_per_person === 'MANY' && !closed);
       rows.push({
         ...base,

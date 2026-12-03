@@ -529,6 +529,15 @@ const AssignmentFormModal = ({
         </div>
       )}
       <Form form={form} layout="vertical" className="mt-2">
+        <Form.Item
+          name="title"
+          label="Assignment title"
+          rules={[{ required: true, message: 'Enter a title' }]}
+          extra={namesItsOwnRepo ? undefined : repoNamePreview}
+        >
+          <Input placeholder="Lab 3: Linked lists" />
+        </Form.Item>
+
         {!moduleId && (
           <Form.Item
             name="module_id"
@@ -543,15 +552,6 @@ const AssignmentFormModal = ({
             />
           </Form.Item>
         )}
-
-        <Form.Item
-          name="title"
-          label="Assignment title"
-          rules={[{ required: true, message: 'Enter a title' }]}
-          extra={namesItsOwnRepo ? undefined : repoNamePreview}
-        >
-          <Input placeholder="Lab 3: Linked lists" />
-        </Form.Item>
 
         {kind === 'REPO' && !isEdit && (
           <>

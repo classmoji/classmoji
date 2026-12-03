@@ -1,26 +1,30 @@
 import { useMemo, useState } from 'react';
-import { useFetcher, useNavigate, useParams } from 'react-router';
-import { Button, Select } from 'antd';
-import { IconPlus } from '@tabler/icons-react';
+import { useParams } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
-import { feedbackPlaceRefusal, titleToIdentifier } from '@classmoji/utils';
+import { feedbackPlaceRefusal, openToStudents, titleToIdentifier } from '@classmoji/utils';
 
-import { SearchInput } from '~/components';
-import AssignmentsTable, {
-  type AssignmentRowData,
-} from '~/components/features/assignments/AssignmentsTable';
-import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
-import { ClassmojiService } from '@classmoji/services';
-import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
+import {
+  ClassmojiService,
+  type CourseworkType,
+  type LinkedMaterial,
+} from '@classmoji/services';
+import {
+  requireClassroomAdmin,
+  requireClassroomStaff,
+  assertClassroomMutationAllowed,
+} from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
 import { addClassroomAuditLog } from '~/utils/helpers';
-import {
-  useOrphanedRepositoryPrompt,
-  type OrphanedRepository,
-} from '~/components/features/assignments/useOrphanedRepositoryPrompt';
 import { gitTerms } from '~/utils/gitWeb';
 import { loadQuizzesVisible, quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import { editMayRelease, openInExistingRepos } from '~/utils/assignmentRelease.server';
+import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
+import { ButtonNew, RequireRole } from '~/components';
+import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
+import AssignmentsSummaryCard from '~/components/features/assignments/AssignmentsSummaryCard';
+import AssignmentsTabsCard, {
+  type AssignmentRow,
+} from '~/components/features/assignments/AssignmentsTabsCard';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { feedbackPlaceRefusalMessage } from '~/utils/submissionFeedback';
@@ -34,26 +38,126 @@ const feedbackPlaceError = (error: unknown) =>
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
 
-  const { classroom } = await requireClassroomAdmin(request, classSlug!, {
+  // OWNER and TEACHER share the exact same view here: the gate admits both
+  // (requireClassroomStaff), and the only difference between them is which
+  // URL prefix got them here, read below for the title links.
+  const { classroom, membership } = await requireClassroomStaff(request, classSlug!, {
     resourceType: 'ASSIGNMENT',
     action: 'view_assignments',
   });
+  const rolePrefix = membership!.role === 'OWNER' ? 'admin' : 'teacher';
 
-  const [assignments, modules, repositories, candidates, tags, quizzesVisible] = await Promise.all([
+  const now = new Date();
+  const [quizzesVisible, every, modules, repositories, candidates, tags] = await Promise.all([
+    loadQuizzesVisible(classroom.id),
+    // Every assignment, draft and published alike: unlike the student page
+    // (and the loader this replaced), an owner/teacher overview tracks what
+    // is not live yet too, by its own lifecycle (Draft / Scheduled /
+    // Published), never by a student's submission or grade.
     ClassmojiService.assignment.listForClassroom(classroom.id),
+    // For the "New assignment" drawer's module picker, same lightweight read
+    // the quiz form uses — every module, not just ones with a row already.
     ClassmojiService.module.findByClassroomSlug(classSlug!),
-    ClassmojiService.repository.findByClassroomSlug(classSlug!),
+    ClassmojiService.repository.findByClassroomId(classroom.id),
     ClassmojiService.module.getCandidateContent(classroom.id),
     ClassmojiService.organizationTag.findByClassroomId(classroom.id),
-    loadQuizzesVisible(classroom.id),
   ]);
 
-  // A classroom without quizzes shows no trace of them: its quiz assignments
-  // never leave the loader. (A quiz's assignment is made in the quiz form, so
-  // this page binds no quiz.)
+  // A classroom without quizzes shows no trace of them, same as the student
+  // page (a quiz's assignment is made in the quiz form, so this page binds
+  // no quiz).
+  const visible = quizzesVisible ? every : every.filter(a => a.type !== 'QUIZ');
+
+  // The owner's classroom-wide view: every assignment's own lifecycle
+  // (Draft / Scheduled / Published) and whether ITS grades are released —
+  // never any one student's submission, grade or balance. Those fields keep
+  // the same "nothing to show" default the service uses for a row with no
+  // per-student state (studentCoursework.service.ts's unopenedRow/NO_LATE_FIELDS).
+  const built: Omit<AssignmentRow, 'materials'>[] = visible.map(a => {
+    const deadline = a.student_deadline ? new Date(a.student_deadline).toISOString() : null;
+    // A draft never opened, so it has no deadline to be overdue on, and
+    // never carries a grades-released reading (the question doesn't apply
+    // until it is published).
+    const open = a.is_published && openToStudents(a, now, { quizzesVisible });
+    const done = open && deadline !== null && new Date(deadline).getTime() <= now.getTime();
+    // Past its deadline: CLOSED, the same status (and label) a done QUIZ or
+    // FORM row reads for a student, for parity between the two views.
+    const status = !a.is_published ? 'DRAFT' : !open ? 'SCHEDULED' : done ? 'CLOSED' : 'PUBLISHED';
+    return {
+      assignmentId: a.id,
+      type: a.type as CourseworkType,
+      title: a.title,
+      module: { id: a.module.id, title: a.module.title },
+      isExtraCredit: a.is_extra_credit,
+      deadline,
+      status,
+      ...(status === 'SCHEDULED' && {
+        opensAt: a.release_at ? new Date(a.release_at).toISOString() : null,
+      }),
+      tracked: open,
+      // No one student's submission to be done or not: a row past its
+      // deadline reads as "done" only so it lands in the Completed tab
+      // (AssignmentsTabsCard's completedLabel/completedEmptyCopy props read
+      // "Closed" for this page, same as the status above).
+      done,
+      gradesReleasedState: !a.is_published ? null : a.grades_released ? 'RELEASED' : 'HIDDEN',
+      scoredAt: null,
+      numLateHours: 0,
+      isLateOverride: false,
+      tokensPerHour: 0,
+      extensionHours: 0,
+      submittedAt: null,
+      missing: false,
+      suggestedExtensionHours: 0,
+      extend: null,
+      attemptsUsed: null,
+      maxAttempts: null,
+      // Unlike the student page (which links to where *you* do the work),
+      // the title links to this assignment's own admin/grading page — under
+      // the viewer's own prefix, since a TEACHER can't browse /admin. `from`
+      // tells that page's breadcrumb to lead back here, not to Modules (its
+      // default: it's reached from several other screens too).
+      href: `/${rolePrefix}/${classSlug}/assignments/${a.id}?from=assignments`,
+      external: false,
+      action: null,
+    };
+  });
+
+  // The pages and decks linked to each open row's assignment, same as the
+  // student page: published and open (whether or not it is now past its
+  // deadline), none for a draft or scheduled row (it shows its title and
+  // dates only until it opens).
+  const openIds = built.filter(r => r.tracked).map(r => r.assignmentId);
+  const materials = openIds.length
+    ? await ClassmojiService.studentCoursework
+        .linkedMaterials(classroom.id, openIds)
+        .catch((error: unknown): Map<string, LinkedMaterial[]> => {
+          console.error(
+            '[admin.assignments] linked materials failed',
+            { classroomId: classroom.id },
+            error
+          );
+          return new Map();
+        })
+    : new Map<string, LinkedMaterial[]>();
+
+  const rows: AssignmentRow[] = built.map(row => ({
+    ...row,
+    materials: courseworkMaterials(materials.get(row.assignmentId), classSlug!),
+  }));
+
   return {
-    assignments: quizzesVisible ? assignments : assignments.filter(a => a.type !== 'QUIZ'),
-    modules: modules.map(m => ({ id: m.id, title: m.title, slug: m.slug, position: m.position })),
+    classroomTitle: classroom.name ?? 'Class',
+    classroomSubtitle: classroom.git_organization?.login ?? null,
+    counts: {
+      open: rows.filter(r => r.status === 'PUBLISHED').length,
+      scheduled: rows.filter(r => r.status === 'SCHEDULED' || r.status === 'DRAFT').length,
+    },
+    rows,
+    // For the "New assignment" drawer (owner only): the same shape ModuleCard
+    // feeds AssignmentFormModal, but with no module preset, so it shows the
+    // module picker.
+    modules: modules.map(m => ({ id: m.id, title: m.title })),
     repositories: repositories.map(r => ({
       id: r.id,
       title: r.title,
@@ -61,11 +165,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       type: r.type,
       is_published: r.is_published,
     })),
-    forms: candidates.forms,
     pages: candidates.pages,
     slides: candidates.slides,
+    forms: candidates.forms,
     tags: tags.map(t => ({ id: t.id, name: t.name })),
-    quizzesVisible,
+    // A form binds to at most one assignment in the classroom.
+    boundFormIds: every.map(a => a.form_id).filter(Boolean) as string[],
   };
 };
 
@@ -378,124 +483,63 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 };
 
 const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
-  const { assignments, modules, repositories, forms, pages, slides, tags, quizzesVisible } =
-    loaderData;
+  const {
+    classroomTitle,
+    classroomSubtitle,
+    counts,
+    rows,
+    modules,
+    repositories,
+    pages,
+    slides,
+    forms,
+    tags,
+    boundFormIds,
+  } = loaderData;
   const { class: classSlug } = useParams();
-  const navigate = useNavigate();
-  const deleteFetcher = useFetcher<{
-    success?: string;
-    error?: string;
-    orphanedRepository?: OrphanedRepository | null;
-  }>();
-  useOrphanedRepositoryPrompt(
-    deleteFetcher.state === 'idle' ? deleteFetcher.data : undefined,
-    classSlug
-  );
-
-  const [query, setQuery] = useState('');
-  const [moduleFilter, setModuleFilter] = useState<string | undefined>();
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<AssignmentRowData | null>(null);
-
-  const rows = assignments as unknown as AssignmentRowData[];
-
-  const visible = useMemo(
-    () =>
-      rows.filter(
-        a =>
-          (!moduleFilter || a.module.id === moduleFilter) &&
-          (!query.trim() || a.title.toLowerCase().includes(query.trim().toLowerCase()))
-      ),
-    [rows, moduleFilter, query]
-  );
-
-  // Non-extra-credit weight across the whole class. It need not be 100, but
-  // instructors usually aim for it, so the total is shown with that cue.
-  const weightTotal = rows
-    .filter(a => !a.is_extra_credit && a.is_published)
-    .reduce((sum, a) => sum + a.weight, 0);
-
-  const boundFormIds = new Set(rows.map(a => a.form?.id).filter(Boolean) as string[]);
-
-  const openNew = () => {
-    setEditing(null);
-    setModalOpen(true);
-  };
-  const openEdit = (a: AssignmentRowData) => {
-    // A quiz's assignment is edited in the quiz form, with the quiz.
-    if (a.type === 'QUIZ') {
-      if (a.quiz) navigate(`/admin/${classSlug}/quizzes/form?quizId=${a.quiz.id}`);
-      return;
-    }
-    setEditing(a);
-    setModalOpen(true);
-  };
-  const remove = (a: AssignmentRowData) =>
-    deleteFetcher.submit(JSON.stringify({ id: a.id }), {
-      method: 'post',
-      action: `/admin/${classSlug}/assignments?/delete`,
-      encType: 'application/json',
-    });
+  const [formOpen, setFormOpen] = useState(false);
+  const formSet = useMemo(() => new Set(boundFormIds), [boundFormIds]);
 
   return (
-    <div className="min-h-full relative">
-      <div className="flex flex-col gap-3 mt-2 mb-4 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Assignments</h1>
-        <div className="flex items-center gap-3">
-          <SearchInput
-            query={query}
-            setQuery={setQuery}
-            placeholder="Search by title"
-            className="flex-1 min-w-0 sm:grow-0 sm:basis-56"
-          />
-          <Select
-            allowClear
-            placeholder="All modules"
-            className="min-w-44"
-            value={moduleFilter}
-            onChange={setModuleFilter}
-            options={modules.map(m => ({ value: m.id, label: m.title }))}
-          />
-          <Button type="primary" icon={<IconPlus size={16} />} onClick={openNew}>
-            New assignment
-          </Button>
-        </div>
+    <div className="min-h-full">
+      <div className="flex items-center justify-between gap-3 mt-2 mb-4">
+        <h1 className="text-lg font-semibold text-ink-1">Assignments</h1>
+        <RequireRole roles={['OWNER']}>
+          <ButtonNew action={() => setFormOpen(true)}>New assignment</ButtonNew>
+        </RequireRole>
       </div>
 
-      <div className="rounded-2xl bg-white dark:bg-neutral-900 ring-1 ring-stone-200 dark:ring-neutral-800 p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
-        <AssignmentsTable
-          assignments={visible}
-          classSlug={classSlug!}
-          onEdit={openEdit}
-          onDelete={remove}
-          busy={deleteFetcher.state !== 'idle'}
-          quizzesVisible={quizzesVisible}
+      <div className="flex flex-col gap-5">
+        <AssignmentsSummaryCard
+          classroomTitle={classroomTitle}
+          classroomSubtitle={classroomSubtitle}
+          counts={counts}
         />
-        {rows.length > 0 && (
-          <div className="mt-4 flex items-center justify-end gap-2 text-sm text-ink-2">
-            <span>Published weight total (excluding extra credit):</span>
-            <span
-              className={`font-semibold tabular-nums ${
-                Math.round(weightTotal * 10) / 10 === 100 ? 'text-green-600' : 'text-amber-600'
-              }`}
-            >
-              {Math.round(weightTotal * 10) / 10}%
-            </span>
-          </div>
-        )}
+        <AssignmentsTabsCard
+          rows={rows}
+          balance={0}
+          initialTab="all"
+          tabOrder={['all', 'draft', 'scheduled', 'current', 'completed']}
+          currentLabel="Open"
+          completedLabel="Closed"
+          completedEmptyCopy="Nothing closed yet."
+          gradeColumnLabel="Grades"
+          showGraders={false}
+          showActions={false}
+        />
       </div>
 
       <AssignmentFormModal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
         classSlug={classSlug!}
         modules={modules}
         repositories={repositories}
         forms={forms}
         pages={pages}
         slides={slides}
-        boundFormIds={boundFormIds}
-        assignment={editing}
+        boundFormIds={formSet}
+        assignment={null}
         tags={tags}
       />
     </div>

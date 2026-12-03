@@ -14,7 +14,9 @@ import { auditActor } from '~/utils/auditActor.server';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import ProgressSummaryCard, { type BucketCounts } from './ProgressSummaryCard';
-import AssignmentsTabsCard, { type AssignmentRow } from './AssignmentsTabsCard';
+import AssignmentsTabsCard, {
+  type AssignmentRow,
+} from '~/components/features/assignments/AssignmentsTabsCard';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 interface AssignmentsData {

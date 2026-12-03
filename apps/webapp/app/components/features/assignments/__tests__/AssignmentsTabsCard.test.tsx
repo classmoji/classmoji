@@ -114,13 +114,29 @@ const FORM_PUBLIC: AssignmentRow = {
   action: null,
 };
 
-const render = (rows: AssignmentRow[], initialTab?: 'current' | 'completed' | 'all') =>
+const render = (
+  rows: AssignmentRow[],
+  initialTab?: 'current' | 'completed' | 'draft' | 'all',
+  overrides?: {
+    completedLabel?: string;
+    completedEmptyCopy?: string;
+    currentLabel?: string;
+    tabOrder?: ('current' | 'scheduled' | 'draft' | 'completed' | 'all')[];
+  }
+) =>
   renderToStaticMarkup(
     <MemoryRouter initialEntries={['/student/intro-101/assignments']}>
       <Routes>
         <Route
           path="/student/:class/assignments"
-          element={<AssignmentsTabsCard rows={rows} balance={10} initialTab={initialTab} />}
+          element={
+            <AssignmentsTabsCard
+              rows={rows}
+              balance={10}
+              initialTab={initialTab}
+              {...overrides}
+            />
+          }
         />
       </Routes>
     </MemoryRouter>
@@ -201,7 +217,7 @@ describe('AssignmentsTabsCard', () => {
   describe('a quiz row: late by its counting attempt, or missing', () => {
     const QUIZ_DONE: AssignmentRow = {
       ...QUIZ_OPEN,
-      status: 'COMPLETED',
+      status: 'SUBMITTED',
       done: true,
       scoreEmoji: 'score-80',
       originalScoreEmoji: 'score-80',
@@ -325,7 +341,7 @@ describe('AssignmentsTabsCard', () => {
       ...QUIZ_OPEN,
       assignmentId: 'a-done',
       title: 'Finished quiz',
-      status: 'COMPLETED',
+      status: 'SUBMITTED',
       done: true,
       action: null,
     };
@@ -443,6 +459,172 @@ describe('AssignmentsTabsCard', () => {
       const html = render([released(null)]);
       expect(html).not.toContain('Read feedback');
       expect(html).not.toContain('Feedback on the');
+    });
+  });
+
+  describe('ordering: newest to oldest by due date, grouped by lifecycle under All', () => {
+    // The owner page's own statuses (DRAFT/SCHEDULED/PUBLISHED); on the
+    // student page these never appear, but the component is shared.
+    const scheduledEarly: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'sched-early',
+      title: 'Opens first',
+      status: 'SCHEDULED',
+      tracked: false,
+      done: false,
+      opensAt: '2026-01-01T00:00:00.000Z',
+      deadline: '2026-02-01T00:00:00.000Z',
+    };
+    const scheduledLate: AssignmentRow = {
+      ...scheduledEarly,
+      assignmentId: 'sched-late',
+      title: 'Opens second',
+      opensAt: '2026-03-01T00:00:00.000Z',
+      deadline: '2026-04-01T00:00:00.000Z',
+    };
+    const currentOld: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'cur-old',
+      title: 'Due sooner',
+      status: 'NOT_STARTED',
+      tracked: true,
+      done: false,
+      deadline: '2026-05-01T00:00:00.000Z',
+    };
+    const currentNew: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'cur-new',
+      title: 'Due later',
+      status: 'NOT_STARTED',
+      tracked: true,
+      done: false,
+      deadline: '2026-06-01T00:00:00.000Z',
+    };
+    const pastOld: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'past-old',
+      title: 'Was due first',
+      status: 'SUBMITTED',
+      tracked: true,
+      done: true,
+      deadline: '2020-01-01T00:00:00.000Z',
+    };
+    const pastNew: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'past-new',
+      title: 'Was due second',
+      status: 'SUBMITTED',
+      tracked: true,
+      done: true,
+      deadline: '2020-02-01T00:00:00.000Z',
+    };
+
+    const at = (html: string, text: string) => html.indexOf(text);
+
+    it('under All: Scheduled/Draft first, then Current, then Past, each newest due date on top', () => {
+      const html = render(
+        [pastOld, currentOld, scheduledEarly, pastNew, scheduledLate, currentNew],
+        'all'
+      );
+
+      // Group order: scheduled rows before current rows before past rows.
+      expect(at(html, 'Opens second')).toBeLessThan(at(html, 'Due later'));
+      expect(at(html, 'Opens first')).toBeLessThan(at(html, 'Due later'));
+      expect(at(html, 'Due sooner')).toBeLessThan(at(html, 'Was due second'));
+      expect(at(html, 'Due later')).toBeLessThan(at(html, 'Was due first'));
+
+      // Within each group: newest (latest) due date first.
+      expect(at(html, 'Opens second')).toBeLessThan(at(html, 'Opens first'));
+      expect(at(html, 'Due later')).toBeLessThan(at(html, 'Due sooner'));
+      expect(at(html, 'Was due second')).toBeLessThan(at(html, 'Was due first'));
+    });
+
+    it('within a single tab: newest due date on top too', () => {
+      const current = render([currentOld, currentNew], 'current');
+      expect(at(current, 'Due later')).toBeLessThan(at(current, 'Due sooner'));
+
+      const completed = render([pastOld, pastNew], 'completed');
+      expect(at(completed, 'Was due second')).toBeLessThan(at(completed, 'Was due first'));
+    });
+  });
+
+  describe('the Draft tab: the owner view\'s own lifecycle state, split from Scheduled', () => {
+    const draftRow: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'a-draft',
+      title: 'Unpublished lab',
+      status: 'DRAFT',
+      tracked: false,
+      done: false,
+      deadline: null,
+    };
+    const scheduledRow: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'a-scheduled',
+      title: 'Opens soon',
+      status: 'SCHEDULED',
+      tracked: false,
+      done: false,
+      opensAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    it('is hidden from the tab row when there are no draft rows', () => {
+      const html = render([scheduledRow], 'all', {
+        tabOrder: ['all', 'draft', 'scheduled', 'current', 'completed'],
+      });
+      expect(html).not.toContain('>Draft<');
+    });
+
+    it('counts draft rows separately from scheduled ones, and lists only its own', () => {
+      const html = render([draftRow, scheduledRow], 'all', {
+        tabOrder: ['all', 'draft', 'scheduled', 'current', 'completed'],
+      });
+      expect(html).toMatch(/Draft<span[^>]*>1</);
+      expect(html).toMatch(/Scheduled<span[^>]*>1</);
+
+      const draftTab = render([draftRow, scheduledRow], 'draft', {
+        tabOrder: ['all', 'draft', 'scheduled', 'current', 'completed'],
+      });
+      expect(draftTab).toContain('Unpublished lab');
+      expect(draftTab).not.toContain('Opens soon');
+    });
+
+    it('sorts before Scheduled under All', () => {
+      const html = render([scheduledRow, draftRow], 'all', {
+        tabOrder: ['all', 'draft', 'scheduled', 'current', 'completed'],
+      });
+      expect(html.indexOf('Unpublished lab')).toBeLessThan(html.indexOf('Opens soon'));
+    });
+  });
+
+  describe('completedLabel / completedEmptyCopy: the owner Assignments tab repurposes this tab', () => {
+    it('defaults to "Completed" / "Nothing completed yet." when not given', () => {
+      const html = render([{ ...REPO_LATE, done: true }], 'completed');
+      expect(html).toContain('Completed');
+      expect(html).not.toContain('Past');
+    });
+
+    it('renders the override label and empty copy instead', () => {
+      const html = render([], 'completed', {
+        completedLabel: 'Past',
+        completedEmptyCopy: 'Nothing past its deadline.',
+      });
+      expect(html).toContain('Past');
+      expect(html).toContain('Nothing past its deadline.');
+      expect(html).not.toContain('Nothing completed yet.');
+    });
+  });
+
+  describe('currentLabel: the owner Assignments tab reads "Open" instead of "Current"', () => {
+    it('defaults to "Current" when not given', () => {
+      const html = render([REPO_LATE]);
+      expect(html).toContain('Current');
+    });
+
+    it('renders the override label instead', () => {
+      const html = render([REPO_LATE], undefined, { currentLabel: 'Open' });
+      expect(html).toContain('>Open<');
+      expect(html).not.toContain('>Current<');
     });
   });
 });

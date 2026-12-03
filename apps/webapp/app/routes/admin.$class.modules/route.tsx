@@ -455,7 +455,7 @@ const ModulesIndex = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full relative">
       <div className="flex flex-col gap-3 mt-2 mb-4 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Modules</h1>
+        <h1 className="text-lg font-semibold text-ink-1">Modules</h1>
 
         <div className="flex items-center gap-3">
           <SearchInput

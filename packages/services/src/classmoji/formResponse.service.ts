@@ -2683,6 +2683,33 @@ export async function findSubmittedForUserByFormIds(
 }
 
 /**
+ * Which of these forms the user has an unsubmitted response sitting on
+ * (DRAFT: the autosave; or PENDING_VERIFICATION: submitted but waiting on the
+ * magic-link click) — In progress on the student Assignments page. Checked
+ * only where `findSubmittedForUserByFormIds` found nothing for that form, so
+ * this never overrides a SUBMITTED reading: a MANY form can hold both a past
+ * submission and a newer draft at once.
+ *
+ * The same rule as findOwnResponse: `userId` comes from the session.
+ */
+export async function findInProgressForUserByFormIds(
+  userId: string,
+  formIds: string[]
+): Promise<Set<string>> {
+  if (formIds.length === 0) return new Set();
+  const rows = await getPrisma().formResponse.findMany({
+    where: {
+      user_id: userId,
+      form_id: { in: formIds },
+      submission_state: { in: ['DRAFT', 'PENDING_VERIFICATION'] },
+    },
+    select: { form_id: true },
+    distinct: ['form_id'],
+  });
+  return new Set(rows.map(row => row.form_id));
+}
+
+/**
  * An anonymous filler's own partial, by the opaque draft-token cookie.
  *
  * Same rule as findOwnResponse: the token is the bearer credential, so it must

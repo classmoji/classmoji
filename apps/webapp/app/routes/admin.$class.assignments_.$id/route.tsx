@@ -427,6 +427,16 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     ? dayjs(assignment.student_deadline).format('ddd MMM D, h:mm A')
     : null;
 
+  // This page is reached from several screens (the module card, Repositories,
+  // the gradebook, the flat Assignments list); the breadcrumb leads back to
+  // whichever one linked here, Modules by default everywhere else did not
+  // start saying otherwise.
+  const cameFromAssignments = searchParams.get('from') === 'assignments';
+  const backTo = cameFromAssignments
+    ? `/${rolePrefix}/${classSlug}/assignments`
+    : `/${rolePrefix}/${classSlug}/modules`;
+  const backLabel = cameFromAssignments ? 'Assignments' : 'Modules';
+
   return (
     <div className="min-h-full relative">
       {/* Breadcrumb */}
@@ -436,14 +446,14 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
       >
         <button
           type="button"
-          onClick={() => navigate(`/${rolePrefix}/${classSlug}/modules`)}
+          onClick={() => navigate(backTo)}
           className="hover:text-ink-1"
-          aria-label="Back to modules"
+          aria-label={`Back to ${backLabel.toLowerCase()}`}
         >
           <IconChevronLeft size={18} />
         </button>
-        <Link to={`/${rolePrefix}/${classSlug}/modules`} className="hover:text-ink-1">
-          Modules
+        <Link to={backTo} className="hover:text-ink-1">
+          {backLabel}
         </Link>
         <span className="text-ink-3">/</span>
         <span className="truncate max-w-[16rem]">{assignment.module.title}</span>

@@ -31,7 +31,7 @@ vi.mock('~/utils/helpers', () => ({
 }));
 vi.mock('~/utils/classroomProFlag.server', () => ({ loadQuizzesVisible: vi.fn() }));
 vi.mock('../ProgressSummaryCard', () => ({ default: () => null }));
-vi.mock('../AssignmentsTabsCard', () => ({ default: () => null }));
+vi.mock('~/components/features/assignments/AssignmentsTabsCard', () => ({ default: () => null }));
 
 const { action, MAX_EXTENSION_HOURS } = await import('../route.tsx');
 
