@@ -4,12 +4,13 @@ Snapshot as of 2026-12-03. This is a reference, not enforcement — nothing chec
 code. If you add or change a token, component or variant, update the matching entry here in the
 same PR, or the next person (human or AI) trusts a stale answer.
 
-## For humans
+## Summary
 
 `@classmoji/ui-components` is where classmoji's visual language is actually defined — design
 tokens, their Tailwind mapping, and the component classes/React components built on them. Skim
-the table below to see what each piece is for and what it looks like; the AI-facing section after
-it has exact props, file references, and where existing app code has drifted from this.
+the table below to see what each piece is for and what it looks like; the Reference section after
+it goes deeper — every color family, every component and variant, each with its own swatch — plus
+exact props, file references, and where existing app code has drifted from this.
 
 **The one rule:** if a token already names a color, radius, shadow or type size, use it — never a
 new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
@@ -41,7 +42,10 @@ A few things worth knowing that don't fit a swatch:
 
 ---
 
-## For an AI agent: tokens and components
+## Reference
+
+Every token, component and known variant, in detail: exact values, props, file references, and a
+swatch for each one rather than one per family. This is what the summary above is a skim of.
 
 ### Decision order
 
@@ -58,75 +62,57 @@ A few things worth knowing that don't fit a swatch:
    a new status): pick the nearest existing semantic family (table below) before inventing one.
    A new token is a bigger, deliberate change — propose it, don't improvise a hex value.
 
-### Color tokens — what each family means
+### Colors
 
 Every color below has a light and dark value (`tokens.css` `:root` vs `html.dark`); use the
-token/class/utility, never the literal hex, so dark mode comes free.
+token/class/utility, never the literal hex, so dark mode comes free. Swatches show the light
+value only.
 
-**Neutrals & surfaces** — `--paper`/`--paper-2` (page background wash), `--panel`/`--panel-tint`/
-`--panel-hover` (card/surface backgrounds), `--sidebar`/`--sidebar-hover`, `--line`/`--line-2`/
-`--line-strong`/`--line-cool` (borders, weakest to strongest), `--ink-0`…`--ink-4` (text,
-strongest to weakest — `ink-0` is body text, `ink-3`/`ink-4` are the dimmest text still required
-to meet contrast), `--bg-page` (flat page background, no gradients). Tailwind: `bg-panel`,
-`text-ink-2`, `border-line`, `bg-bg-0`/`bg-bg-1`/`bg-bg-2`/`bg-bg-3` (aliases for paper/panel/
-sidebar/paper-2).
+| Family | Tokens | Where it's used | Swatch |
+|---|---|---|---|
+| Accent | `--accent`/`-hover`/`-soft`/`-soft-2`/`-ink` | The brand green, user-configurable per classroom via the Tweaks panel. Primary actions and active/positive states only — links stay neutral ink, and it's never reused as decoration. `--violet*` is a kept legacy alias for these same values (`StatusBadge`'s "Open" pill still uses it — same color, older name, not a conflict). | ![A green primary-action button next to a soft accent background](./design-assets/accent.svg) |
+| Neutral surfaces & text | `--paper`/`-panel`/`-sidebar`, `--line`/`-2`/`-strong`/`-cool`, `--ink-0`…`-4` | Page background, panel/card background, borders, and the text hierarchy from strongest (`ink-0`, body text) to dimmest (`ink-3`/`-4`, still required to meet contrast). Tailwind: `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-3`. | ![A page background containing a panel, with five text weights from strong to faint](./design-assets/surfaces-text.svg) |
+| mint | `--mint-bg/-bord/-ink` | Quiz content; also "done/graded" status | ![mint swatch](./design-assets/swatch-mint.svg) |
+| peach | `--peach-bg/-bord/-ink` | Assignment/repo content | ![peach swatch](./design-assets/swatch-peach.svg) |
+| sky | `--sky-bg/-bord/-ink` | Lecture content; also lab content (shares the family) | ![sky swatch](./design-assets/swatch-sky.svg) |
+| rose | `--rose-bg/-bord/-ink` | Project content; also "late" status | ![rose swatch](./design-assets/swatch-rose.svg) |
+| amber | `--amber-bg/-bord/-ink` | "Submitted" status | ![amber swatch](./design-assets/swatch-amber.svg) |
+| lilac | `--lilac-bg/-bord/-ink` | Form content — **token and Tailwind utilities exist (`bg-lilac-bg` etc., see `theme.css`), but there is no `.chip-lilac`/`.chip-form` class in `components.css` yet and `ChipVariant` doesn't include it.** `CourseworkTags.tsx` applies the Tailwind utilities directly for this reason — follow that pattern (or add the missing chip variant) rather than picking a different color for a new Form-type chip. | ![lilac swatch](./design-assets/swatch-lilac.svg) |
+| chip-neutral | `--chip-neutral-bg/-border/-ink` | Deliberately colorless — states that don't carry a content-type color: locked, upcoming, ghost/generic | ![neutral swatch](./design-assets/swatch-neutral.svg) |
 
-**Accent** — `--accent`/`--accent-hover`/`--accent-soft`/`--accent-soft-2`/`--accent-ink`. The
-brand green, user-configurable per classroom via the Tweaks panel. `--violet*` names are a kept
-legacy alias for the same values (some older components, e.g. `StatusBadge`'s "Open" pill, still
-reference `--violet-soft`/`--violet-ink` — same color, older name, not a conflict).
+The family says **what kind of thing** something is, not how urgent it is. If you need a color for
+a new coursework type or status and none of the above fits, that's a genuine gap — don't grab an
+unused hex like `#D4A289` (see the `CourseworkTags.tsx` drift note below); extend the token file.
 
-**Semantic family palette** — six families, each with `*-bg`/`*-bord`/`*-ink` (fill, border, text),
-used by chips, event pills and banners. The family says **what kind of thing** something is, not
-how urgent it is:
+**Shadows & radius** (no swatch of their own — visible on the Card and Callout swatches below) —
+`--shadow-card` (resting surfaces), `--shadow-float` (popovers/floating callouts, aliased as
+`--shadow-lg`), `--r-sm`(4)/`-md`(8)/`-lg`(12)/`-xl`(14)/`-2xl`(16).
 
-| Family | Tokens | Current meaning |
+### Type
+
+| What | Where it's used | Swatch |
 |---|---|---|
-| mint | `--mint-bg/-bord/-ink` | Quiz content; also "done/graded" status |
-| peach | `--peach-bg/-bord/-ink` | Assignment/repo content |
-| sky | `--sky-bg/-bord/-ink` | Lecture content; also lab content (shares the family) |
-| rose | `--rose-bg/-bord/-ink` | Project content; also "late" status |
-| amber | `--amber-bg/-bord/-ink` | "Submitted" status |
-| lilac | `--lilac-bg/-bord/-ink` | Form content — **token and Tailwind utilities exist
-(`bg-lilac-bg` etc., see `theme.css`), but there is no `.chip-lilac`/`.chip-form` class in
-`components.css` yet and `ChipVariant` doesn't include it.** `CourseworkTags.tsx` applies the
-Tailwind utilities directly for this reason — follow that pattern (or add the missing chip
-variant) rather than picking a different color for a new Form-type chip. |
-
-`--chip-neutral-bg/-border/-ink` is the seventh, deliberately colorless family for states that
-don't carry a content-type color: locked, upcoming, ghost/generic.
-
-If you need a color for a new coursework type or status and none of the above fits, that's a
-genuine gap — don't grab an unused hex like `#D4A289` (see the `CourseworkTags.tsx` drift note
-below); extend the token file.
-
-**Shadows & radius** — `--shadow-card` (resting surfaces), `--shadow-float` (popovers/floating
-callouts — aliased as `--shadow-lg`), `--r-sm`(4)/`-md`(8)/`-lg`(12)/`-xl`(14)/`-2xl`(16).
-
-**Type** — one stack, `--font-sans` (Mona Sans Variable), used for both `--font-sans` and
-`--font-mono` (mono was dropped — the app is unified on one font). `--font-display` adds serif
-fallbacks for display-only use. `theme.css` adjusts Tailwind's default type scale down roughly one
-step (`text-base` is 15px, not 16px) to match the app's 17px root font size; don't assume
-Tailwind's stock `text-*` sizing applies here.
+| Typeface | One stack, `--font-sans` (Mona Sans Variable), for everything — headings, body, code, and `--font-mono` too (mono was dropped; the app is unified on one font). `--font-display` adds serif fallbacks for display-only use. | ![The word Classmoji set in the app's one sans typeface](./design-assets/type.svg) |
+| Type scale | `theme.css` trims Tailwind's default scale down roughly one step (`text-base` is 15px, not 16px) to match the app's 17px root font size — don't assume Tailwind's stock `text-*` px values apply here. | ![Sample text at 11px, 15px, 22px and 40px](./design-assets/type-scale.svg) |
 
 ### Components
 
-| Component | Variants / key props | Use for | Notes |
-|---|---|---|---|
-| `Card` | `padding?` | Any resting content surface — the base visual unit of the app | See drift note below — this is the *only* correct "card" look; three other card-shaped things in the codebase don't match it |
-| `Chip` | `variant`: `quiz`\|`asgn`\|`mod`\|`lab`\|`late`\|`ghost` | Small uppercase content-type/status label | The CSS (`components.css`) defines more variants than the TS union exposes — `lect`, `proj`, `locked`, `upcoming`, `inprog`, `submitted`, `done` all exist as `chip chip-X` classes you can use directly (`<span className="chip chip-done">`) until someone extends `ChipVariant`. Do that when you're the next consumer, rather than leaving it stale. |
-| `Button` | `variant`: `default`\|`primary`\|`ghost` | Any button that isn't inside antd's surface (modal footers, forms, etc. — use antd's own `Button` there, themed to match) | No `size` prop — pass `className="btn-sm"` for the compact size. `.btn-primary` sets `--burst-color` to a dark ink so the click-burst animation stays visible on the filled green background. |
-| `IconButton` | `label` (required — used for both `title` and `aria-label`), `icon` | Icon-only utility buttons (topbar: GitHub, bell, settings) | Always ghost-styled (`.btn .btn-ghost`); `label` is not optional — this is the accessible name. |
-| `Avatar` | `initials`, `src`, `hue` (OKLCH hue, default 285), `size` (default 24) | User avatars with initials or an image | The component always sets size via inline style, which overrides the bare `.avatar` CSS class's own 28px default — use the `size` prop, don't rely on the class alone. |
-| `Breadcrumb` | `classroomSlug`, `classroomHue?`, `trail`, `action?` | Topbar breadcrumb trail | Inline-styled, ported verbatim from the design source rather than Tailwind-ified yet — match its existing look if extending it, don't introduce a third breadcrumb style. |
-| `StatusBadge` | `state`: `graded`\|`open`\|`upcoming`, `emoji?`, `pct?` | Assignment-status pill in grading/assignment UI specifically | Narrow, purpose-built component (ported from one screen) — not a general status-pill primitive. For a new status pill elsewhere, prefer a `.chip` variant over inventing another one-off like this. |
-| `EmojiScale` | `grades: {emoji,pct,label}[]`, `picked?`, `onPick` | The emoji grading picker | Grading-feature-specific, not a general-purpose control. |
-| `Callout` (`CalloutProvider`/`CalloutSlot`/`useCallout`) | variant: `success`\|`error`\|`info`\|`progress` | **The app's one transient notification surface** (its own doc comment's words) — toasts, save confirmations, background-job progress | Never build a second toast/snackbar; call `useCallout().show({...})`. `error` and `persistent` callouts don't auto-dismiss; others do (success: 4s). `CalloutSlot` takes `placement="top"` (default) or `"top-right"` (for stacking beside something else fixed at the top, via `--callout-stack-offset`). |
-| `.cm-banner` / `.cm-banner-{amber,accent,rose}` | — (no React wrapper yet) | A *standing* condition that belongs to the page, not a transient one (Callout's non-floating sibling, same type/spacing) | amber = caution, accent = positive/informational, rose = blocking/error. No `sky`/info-toned banner exists yet — don't invent a fourth tone without a token to back it. |
-| Icon library (`IconHome`, `IconCalendar`, …, or `Icon.home`) | `size?` (default 16), `strokeWidth?` (default 1.75) | New UI built as part of the redesign | **A second icon set, `@tabler/icons-react`, is used directly across most of the existing app** (e.g. `CourseworkTags.tsx`, `ButtonNew.tsx`). Don't mix the two within one view — their stroke weights read differently side by side. Use this package's set only where you're building/matching redesigned UI; otherwise match whatever the surrounding screen already uses. |
-| `Logo` / `LogoIcon` | `variant`: `full`\|`icon`\|`text`, `size`: `xs`\|`sm`\|`md`\|`lg`\|`xl`\|number | Brand mark only | Deliberately off the app's font stack — the wordmark sets `fontFamily: 'Fredoka, sans-serif'` directly, not `--font-sans`. That's intentional brand identity, not drift; don't "fix" it to match body type. |
-| `clickBurst` (`@classmoji/ui-components/click-burst`) | — | Infrastructure, installed once per app root | Auto-plays on every control click app-wide (colored via `--burst-color`); you won't normally call this directly. |
-| `Sandpack*`, `upload` (`uploadMultipart`), `mediaOptions` | — | Functional subsystems (embedded code sandboxes, multipart media upload, video option UI) that happen to live in this package for reuse | Not part of the visual language — no design guidance needed here. |
+| Component | Variants / key props | Use for | Swatch | Notes |
+|---|---|---|---|---|
+| `Card` | `padding?` | Any resting content surface — the base visual unit of the app | ![A card with a title, divider and body text, floating above the page background](./design-assets/card.svg) | See drift note below — this is the *only* correct "card" look; three other card-shaped things in the codebase don't match it |
+| `Chip` | `variant`: `quiz`\|`asgn`\|`mod`\|`lab`\|`late`\|`ghost` | Small uppercase content-type/status label | ![Six uppercase content-type chips](./design-assets/content-type-chips.svg)<br>![Six sentence-case status chips](./design-assets/status-chips.svg) | The CSS (`components.css`) defines more variants than the TS union exposes — `lect`, `proj`, `locked`, `upcoming`, `inprog`, `submitted`, `done` all exist as `chip chip-X` classes you can use directly (`<span className="chip chip-done">`) until someone extends `ChipVariant`. Do that when you're the next consumer, rather than leaving it stale. Note `.chip-upcoming` (sentence case, pictured) and `StatusBadge`'s "Upcoming" (which literally renders `chip chip-ghost`, so it comes out upper-cased — see below) are two different looks for the same word; worth reconciling. |
+| `Button` | `variant`: `default`\|`primary`\|`ghost` | Any button that isn't inside antd's surface (modal footers, forms, etc. — use antd's own `Button` there, themed to match) | ![Default, Primary and Ghost button styles](./design-assets/buttons.svg) | No `size` prop — pass `className="btn-sm"` for the compact size. `.btn-primary` sets `--burst-color` to a dark ink so the click-burst animation stays visible on the filled green background. |
+| `IconButton` | `label` (required — used for both `title` and `aria-label`), `icon` | Icon-only utility buttons (topbar: GitHub, bell, settings) | ![A ghost icon-only button showing a bell glyph](./design-assets/icon-button.svg) | Always ghost-styled (`.btn .btn-ghost`); `label` is not optional — this is the accessible name. |
+| `Avatar` | `initials`, `src`, `hue` (OKLCH hue, default 285), `size` (default 24) | User avatars with initials or an image | ![An avatar circle with initials](./design-assets/avatar-icons.svg) | The component always sets size via inline style, which overrides the bare `.avatar` CSS class's own 28px default — use the `size` prop, don't rely on the class alone. |
+| `Breadcrumb` | `classroomSlug`, `classroomHue?`, `trail`, `action?` | Topbar breadcrumb trail | ![A breadcrumb trail: a colored dot, classroom slug, then a path of segments](./design-assets/breadcrumb.svg) | Inline-styled, ported verbatim from the design source rather than Tailwind-ified yet — match its existing look if extending it, don't introduce a third breadcrumb style. |
+| `StatusBadge` | `state`: `graded`\|`open`\|`upcoming`, `emoji?`, `pct?` | Assignment-status pill in grading/assignment UI specifically | ![Three status badges: a graded emoji pill, an open dot pill, and an upcoming chip](./design-assets/status-badges.svg) | Narrow, purpose-built component (ported from one screen) — not a general status-pill primitive. Its "upcoming" state renders `chip chip-ghost` directly (see the `Chip` row above). For a new status pill elsewhere, prefer a `.chip` variant over inventing another one-off like this. |
+| `EmojiScale` | `grades: {emoji,pct,label}[]`, `picked?`, `onPick` | The emoji grading picker | ![A row of emoji options with one lifted and highlighted as picked](./design-assets/emoji-scale.svg) | Grading-feature-specific, not a general-purpose control. |
+| `Callout` (`CalloutProvider`/`CalloutSlot`/`useCallout`) | variant: `success`\|`error`\|`info`\|`progress` | **The app's one transient notification surface** (its own doc comment's words) — toasts, save confirmations, background-job progress | ![Four toast notifications: success, error, info, and an upload in progress with a progress bar](./design-assets/callouts.svg) | Never build a second toast/snackbar; call `useCallout().show({...})`. `error` and `persistent` callouts don't auto-dismiss; others do (success: 4s). `CalloutSlot` takes `placement="top"` (default) or `"top-right"` (for stacking beside something else fixed at the top, via `--callout-stack-offset`). |
+| `.cm-banner` / `.cm-banner-{amber,accent,rose}` | — (no React wrapper yet) | A *standing* condition that belongs to the page, not a transient one (Callout's non-floating sibling, same type/spacing) | ![Three full-width banners: amber caution, green positive note, rose blocking](./design-assets/banners.svg) | amber = caution, accent = positive/informational, rose = blocking/error. No `sky`/info-toned banner exists yet — don't invent a fourth tone without a token to back it. |
+| Icon library (`IconHome`, `IconCalendar`, …, or `Icon.home`) | `size?` (default 16), `strokeWidth?` (default 1.75) | New UI built as part of the redesign | ![Four simple 16px line icons](./design-assets/avatar-icons.svg) | **A second icon set, `@tabler/icons-react`, is used directly across most of the existing app** (e.g. `CourseworkTags.tsx`, `ButtonNew.tsx`). Don't mix the two within one view — their stroke weights read differently side by side. Use this package's set only where you're building/matching redesigned UI; otherwise match whatever the surrounding screen already uses. |
+| `Logo` / `LogoIcon` | `variant`: `full`\|`icon`\|`text`, `size`: `xs`\|`sm`\|`md`\|`lg`\|`xl`\|number | Brand mark only | ![The apple icon next to the lowercase classmoji wordmark](./design-assets/logo.svg) | Deliberately off the app's font stack — the wordmark sets `fontFamily: 'Fredoka, sans-serif'` directly, not `--font-sans`. That's intentional brand identity, not drift; don't "fix" it to match body type. |
+| `clickBurst` (`@classmoji/ui-components/click-burst`) | — | Infrastructure, installed once per app root | — (an animation; no static swatch) | Auto-plays on every control click app-wide (colored via `--burst-color`); you won't normally call this directly. |
+| `Sandpack*`, `upload` (`uploadMultipart`), `mediaOptions` | — | Functional subsystems (embedded code sandboxes, multipart media upload, video option UI) that happen to live in this package for reuse | — | Not part of the visual language — no design guidance needed here. |
 
 ### Plain CSS classes with no React wrapper
 
