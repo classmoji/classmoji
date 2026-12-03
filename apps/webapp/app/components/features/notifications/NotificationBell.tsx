@@ -155,7 +155,7 @@ export function NotificationBell({ initialItems, initialUnreadCount, membershipR
               height: 16,
               padding: '0 4px',
               borderRadius: 8,
-              background: 'var(--violet)',
+              background: 'var(--accent)',
               color: 'white',
               fontSize: 10,
               fontWeight: 600,
@@ -207,7 +207,7 @@ export function NotificationBell({ initialItems, initialUnreadCount, membershipR
               style={{
                 background: 'transparent',
                 border: 'none',
-                color: unread === 0 ? 'var(--ink-3)' : 'var(--violet)',
+                color: unread === 0 ? 'var(--ink-3)' : 'var(--accent)',
                 fontSize: 12,
                 cursor: unread === 0 ? 'default' : 'pointer',
                 padding: 0,
@@ -247,7 +247,7 @@ export function NotificationBell({ initialItems, initialUnreadCount, membershipR
                       width: 8,
                       height: 8,
                       borderRadius: '50%',
-                      background: n.read_at ? 'transparent' : 'var(--violet)',
+                      background: n.read_at ? 'transparent' : 'var(--accent)',
                       marginTop: 6,
                     }}
                   />
