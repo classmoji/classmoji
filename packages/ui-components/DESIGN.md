@@ -17,17 +17,21 @@ new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
 
 | What it's for | What it looks like |
 |---|---|
-| **Brand accent** — the one color for primary actions and active/positive states. Links stay neutral ink; don't reuse it as decoration. | <img alt="A green primary-action button next to a soft accent background" src="./design-assets/accent.png" width="680"> |
-| **Typeface** — one sans stack (Mona Sans) for everything: headings, body, code. No separate mono font. | <img alt="The word Classmoji set in the app's one sans typeface" src="./design-assets/type.png" width="680"> |
-| **Neutral surfaces & text** — page background, panel/card background, and a text hierarchy (ink-0…ink-4) for ranking emphasis. | <img alt="A page background containing a panel, with five text weights from strong to faint" src="./design-assets/surfaces-text.png" width="680"> |
-| **Buttons** — Default for secondary actions, Primary for the one main action in a view, Ghost for low-emphasis or icon-adjacent actions. | <img alt="Default, Primary and Ghost button styles" src="./design-assets/buttons.png" width="680"> |
-| **Content-type chips** — a label naming *what kind of thing* something is. In practice only `quiz`/`asgn`/`lect` are ever applied (admin's classroom Coursework tab, the webapp's Regrade Requests table) — `lab`, `proj` and `mod` exist in CSS with no real call site. | <img alt="The three content-type chips actually used in the app: QUIZ, REPO and FORM, each in its own color" src="./design-assets/content-type-chips.png" width="680"> |
-| **Status chips** — heavily used, but almost entirely in `apps/admin` as a generic 7-color tag convention, not literal submission status — e.g. `chip-submitted` labels "PENDING" roles and "Export"; `chip-late` labels "banned" and "classroom deleted". | <img alt="Seven status chips with real example labels from apps/admin: Pro, banned, PENDING, OWNER, locked, draft, archived" src="./design-assets/status-chips.png" width="680"> |
-| **Cards & panels** — the one surface for any resting block of content. | <img alt="A card with a title and body text, floating above the page background" src="./design-assets/card.png" width="680"> |
-| **Callouts (toasts)** — the app's one transient-notification surface: success, error, info, progress. Never build a second toast. | <img alt="Four toast notifications: success, error, info, and an upload in progress with a progress bar" src="./design-assets/callouts.png" width="680"> |
-| **Banners** — a standing condition that belongs to the page itself, not a transient one: caution, positive note, or blocking. | <img alt="Three full-width banners: amber caution, green positive note, rose blocking" src="./design-assets/banners.png" width="680"> |
-| **Avatars & icons** — user avatars (initials or photo, any hue) plus the app's shared line-icon set. | <img alt="An avatar circle with initials next to four simple line icons" src="./design-assets/avatar-icons.png" width="680"> |
-| **Tooltips & popovers** — antd's `Tooltip` for a short one-line hint on hover; `Popover` for real content (and its own controls) on click. | <img alt="A dark tooltip bubble reading Students who already purchased or waived an extension, below an Extension hours label with an info icon" src="./design-assets/tooltip.png" width="680"><br><img alt="A white popover card titled Purchase extension hours with body text, an hour input, and a green Purchase button" src="./design-assets/popover.png" width="680"> |
+| **Brand accent** — the one color for primary actions and active/positive states. Links stay neutral ink; don't reuse it as decoration. | <img alt="A green primary-action button next to a soft accent background" src="./design-assets/accent.png" width="304"> |
+| **Typeface** — one sans stack (Mona Sans) for everything: headings, body, code. No separate mono font. | <img alt="The word Classmoji set in the app's one sans typeface" src="./design-assets/type.png" width="417"> |
+| **Neutral surfaces & text** — page background, panel/card background, and a text hierarchy (ink-0…ink-4) for ranking emphasis. | <img alt="A page background containing a panel, with five text weights from strong to faint" src="./design-assets/surfaces-text.png" width="392"> |
+| **Buttons** — Default for secondary actions, Primary for the one main action in a view, Ghost for low-emphasis or icon-adjacent actions. | <img alt="Default, Primary and Ghost button styles" src="./design-assets/buttons.png" width="349"> |
+| **Content-type chips** — a label naming *what kind of thing* something is. In practice only `quiz`/`asgn`/`lect` are ever applied (admin's classroom Coursework tab, the webapp's Regrade Requests table) — `lab`, `proj` and `mod` exist in CSS with no real call site. | <img alt="The three content-type chips actually used in the app: QUIZ, REPO and FORM, each in its own color" src="./design-assets/content-type-chips.png" width="219"> |
+| **Status chips** — heavily used, but almost entirely in `apps/admin` as a generic 7-color tag convention, not literal submission status — e.g. `chip-submitted` labels "PENDING" roles and "Export"; `chip-late` labels "banned" and "classroom deleted". | <img alt="Seven status chips with real example labels from apps/admin: Pro, banned, PENDING, OWNER, locked, draft, archived" src="./design-assets/status-chips.png" width="558"> |
+| **Cards & panels** — the one surface for any resting block of content. | <img alt="A card with a title and body text, floating above the page background" src="./design-assets/card.png" width="380"> |
+| **Callouts (toasts)** — the app's one transient-notification surface: success, error, info, progress. Never build a second toast. | <img alt="Four toast notifications: success, error, info, and an upload in progress with a progress bar" src="./design-assets/callouts.png" width="332"> |
+| **Banners** — a standing condition that belongs to the page itself, not a transient one: caution, positive note, or blocking. | <img alt="Three full-width banners: amber caution, green positive note, rose blocking" src="./design-assets/banners.png" width="332"> |
+| **Avatars & icons** — user avatars (initials or photo, any hue) plus the app's shared line-icon set. | <img alt="An avatar circle with initials next to four simple line icons" src="./design-assets/avatar-icons.png" width="160"> |
+| **Tooltips & popovers** — antd's `Tooltip` for a short one-line hint on hover; `Popover` for real content (and its own controls) on click. | <img alt="A dark tooltip bubble reading Students who already purchased or waived an extension, below an Extension hours label with an info icon" src="./design-assets/tooltip.png" width="352"><br><img alt="A white popover card titled Purchase extension hours with body text, an hour input, and a green Purchase button" src="./design-assets/popover.png" width="302"> |
+
+Every swatch above is shown at its true screenshot size (no upscaling) so real font sizes read
+consistently row to row — a swatch with more content is simply wider, not blown up to fill the
+column.
 
 A few things worth knowing that don't fit a swatch:
 
@@ -92,28 +96,82 @@ or status with no fit among the above is a genuine gap, not a signal to grab an 
 | What | Where it's used | Swatch |
 |---|---|---|
 | Typeface | One stack, `--font-sans` (Mona Sans Variable), for everything — headings, body, code, and `--font-mono` too (mono was dropped; the app is unified on one font). `--font-display` adds serif fallbacks for display-only use. | <img alt="The word Classmoji set in the app's one sans typeface" src="./design-assets/type.png" width="380"> |
-| Type scale | `theme.css` trims Tailwind's default scale down roughly one step (`text-base` is 15px, not 16px) to match the app's 17px root font size — don't assume Tailwind's stock `text-*` px values apply here. | <img alt="Sample text at 11px, 15px, 22px and 40px" src="./design-assets/type-scale.png" width="320"> |
+
+`theme.css` trims Tailwind's default scale down roughly one step (`text-base` is 15px, not 16px)
+to match the app's 17px root font size — don't assume Tailwind's stock `text-*` px values apply
+here. The full scale (every step `theme.css` defines, not just a sample):
+
+| Step | rem | px |
+|---|---|---|
+| `text-xs` | 0.6875rem | 11px |
+| `text-sm` | 0.8125rem | 13px |
+| `text-base` | 0.9375rem | 15px |
+| `text-lg` | 1.0625rem | 17px |
+| `text-xl` | 1.1875rem | 19px |
+| `text-2xl` | 1.375rem | 22px |
+| `text-3xl` | 1.625rem | 26px |
+| `text-4xl` | 2rem | 32px |
+| `text-5xl` | 2.5rem | 40px |
+| `text-6xl` | 3.25rem | 52px |
+| `text-7xl` | 4rem | 64px |
+| `text-8xl` | 5rem | 80px |
+| `text-9xl` | 6.5rem | 104px |
+
+<img alt="The full type scale from xs/11px through 9xl/104px, each step shown as sample text" src="./design-assets/type-scale.png" width="260">
+
+No letter-spacing/tracking token exists anywhere in `theme.css`/`tokens.css` — tracking is always
+ad hoc per element (`tracking-wide`, `tracking-wider`, `tracking-tight`, `tracking-[0.06em]`), never
+tokenized.
+
+#### Headers & labels
+
+There is no shared heading component (`PageHeader` was removed per AGENTS.md and must not be
+reintroduced; no `SectionHeader` exists either) — every category below is a real, repeated styling
+pattern found across the app, not a component to import.
+
+<img alt="Seven real heading and label examples stacked: a page title, a detail-page title, a modal title, a section header, a table column header, a form label, and an uppercase eyebrow label" src="./design-assets/headings.png" width="380">
+
+| Role | Styling | Case | Where |
+|---|---|---|---|
+| Page title (list) | `text-lg font-semibold text-ink-1` (17px/600) | Title Case | The current, token-based convention — e.g. `admin.$class.staff/route.tsx`, `admin.$class.forms/route.tsx`, `admin.$class.calendar/route.tsx`. See Known Drift below: about half the app's list pages still use the older literal-gray convention instead. |
+| Page title (detail/record) | `text-2xl font-bold text-ink-1 truncate` (22px/700) | Title Case or a literal value (e.g. a username) | A single record's own page — e.g. `admin.$class.students_.$login/route.tsx`, `admin.$class.assignments_.$id/route.tsx`. |
+| Sub-entity title | `text-lg font-semibold text-ink-1 truncate` (17px/600) | Title Case or a literal value | Same weight/size as a list page title, but truncates — e.g. a quiz name (`admin.$class.quizzes_.$quizId.tsx`) or team name. |
+| Modal title | `text-lg font-semibold text-ink-0` (17px/600) | Sentence case | antd `Modal`'s own `title` prop varies in practice (a plain string, or `title={null}` with a custom in-body header) — where a custom header is used, this is its look (`SupportModal.tsx`, `MediaUploadDialog.tsx`). |
+| Section header (inside a panel/card) | `text-lg font-semibold text-ink-0` (17px/600), same look as a modal title | Sentence case | Ad hoc per component, no shared element — e.g. `CalendarShell.tsx`, `SurveyPrompt.tsx`. `.panel-head` (`components.css`) defines a header/body split but has zero real call sites — dead CSS. |
+| Table column header | antd's own default styling — unstyled by this design system | Title Case | Plain strings passed to antd `Table`'s `columns[].title` (e.g. `'Assignment'`, `'Last push'`, `'Grade'`) — no custom CSS override exists for `.ant-table-thead`. |
+| Form label | `block text-sm font-medium text-ink-1 mb-1` (13px/500) | Sentence case | A global `label { font-size: 0.8125rem; }` reset (`apps/webapp/app/styles/global.css`) backs every plain `<label>` and antd `Form.Item label="..."` string. |
+| Eyebrow / category label | `text-xs font-semibold uppercase tracking-wide text-ink-3` (11px/600, sometimes `text-ink-4`) | ALL CAPS | Nav section headers (`CommonLayout.tsx`), module-group dividers, stat/analytics labels (`GitHubStatsPanel.tsx`, `AssignmentHeatmap.tsx`), card eyebrows (`SupportModal.tsx`, `TweaksSection.tsx`) — always a small, structural/categorical label, never primary content. |
+
+**Title Case vs sentence case vs ALL CAPS — the rule that actually holds across the app:**
+uppercase + letter-spacing is reserved for small (11–13px) structural or categorical labels that
+name *a kind of thing* — nav groups, stat labels, content-type chips (`.chip`'s own
+`text-transform: uppercase`) — never for anything a person reads as a title, name or sentence.
+Status chips are the deliberate exception that proves it: `components.css` explicitly overrides
+`.chip-locked`/`.chip-upcoming`/`.chip-inprog`/`.chip-submitted` back to
+`text-transform: none; font-weight: 500` — a *status*, unlike a *content type*, stays sentence
+case. Everything else — page titles, modal titles, table headers, form labels — stays Title Case
+or sentence case; there is no other legitimate use of ALL CAPS in the app.
 
 ### Components
 
-| Component | Variants / key props | Use for | Swatch |
-|---|---|---|---|
-| `Card` | `padding?` | Any resting content surface — the base visual unit of the app | <img alt="A card with a title and body text, floating above the page background" src="./design-assets/card.png" width="380"> |
-| `Chip` | `variant`: `quiz`\|`asgn`\|`mod`\|`lab`\|`late`\|`ghost` | Small uppercase content-type/status label | <img alt="The three content-type chips actually used" src="./design-assets/content-type-chips.png" width="180"> (status chips: see Summary) |
-| `Button` | `variant`: `default`\|`primary`\|`ghost` | Any button that isn't inside antd's surface (modal footers, forms, etc. — use antd's own `Button` there, themed to match) | <img alt="Default, Primary and Ghost button styles" src="./design-assets/buttons.png" width="380"> |
-| `IconButton` | `label` (required — used for both `title` and `aria-label`), `icon` | Icon-only utility buttons (topbar: GitHub, bell, settings) | <img alt="A ghost icon-only button showing a bell glyph" src="./design-assets/icon-button.png" width="100"> |
-| `Avatar` | `initials`, `src`, `hue` (OKLCH hue, default 285), `size` (default 24) | User avatars with initials or an image | <img alt="An avatar circle with initials" src="./design-assets/avatar-icons.png" width="220"> |
-| `Breadcrumb` | `classroomSlug`, `classroomHue?`, `trail`, `action?` | Topbar breadcrumb trail | <img alt="A breadcrumb trail: a colored dot, classroom slug, then a path of segments" src="./design-assets/breadcrumb.png" width="360"> |
-| `StatusBadge` | `state`: `graded`\|`open`\|`upcoming`, `emoji?`, `pct?` | Assignment-status pill in grading/assignment UI specifically | <img alt="Three status badges: a graded emoji pill, an open dot pill, and an upcoming chip" src="./design-assets/status-badges.png" width="320"> |
-| `EmojiScale` | `grades: {emoji,pct,label}[]`, `picked?`, `onPick` | The emoji grading picker | <img alt="A row of emoji options with one lifted and highlighted as picked" src="./design-assets/emoji-scale.png" width="320"> |
-| `Callout` (`CalloutProvider`/`CalloutSlot`/`useCallout`) | variant: `success`\|`error`\|`info`\|`progress` | **The app's one transient notification surface** (its own doc comment's words) — toasts, save confirmations, background-job progress | <img alt="Four toast notifications: success, error, info, and an upload in progress with a progress bar" src="./design-assets/callouts.png" width="360"> |
-| `.cm-banner` / `.cm-banner-{amber,accent,rose}` | — (no React wrapper yet) | A *standing* condition that belongs to the page, not a transient one (Callout's non-floating sibling, same type/spacing) | <img alt="Three full-width banners: amber caution, green positive note, rose blocking" src="./design-assets/banners.png" width="360"> |
-| Icon library (`IconHome`, `IconCalendar`, …, or `Icon.home`) | `size?` (default 16), `strokeWidth?` (default 1.75) | New UI built as part of the redesign | <img alt="Four simple 16px line icons" src="./design-assets/avatar-icons.png" width="220"> |
-| `Logo` / `LogoIcon` | `variant`: `full`\|`icon`\|`text`, `size`: `xs`\|`sm`\|`md`\|`lg`\|`xl`\|number | Brand mark only | <img alt="The apple icon next to the lowercase classmoji wordmark" src="./design-assets/logo.png" width="240"> |
-| antd `Tooltip` | `title`, `placement` | A short, one-line hint on hover — e.g. explaining what a label or icon means (`InfoTooltip.tsx`: an info-circle icon wrapped in `Tooltip`) | <img alt="A dark tooltip bubble below an Extension hours label with an info icon" src="./design-assets/tooltip.png" width="380"> |
-| antd `Popover` | `title`, `content`, `trigger`, `placement` | A titled card with real content — explanatory text, inputs, a button — anchored to a trigger (`TokenExtensionPopover.tsx`: `trigger="click"`, a titled card with a `Space.Compact` input and a primary `Button`) | <img alt="A white popover card titled Purchase extension hours with body text, an hour input, and a green Purchase button" src="./design-assets/popover.png" width="380"> |
-| `clickBurst` (`@classmoji/ui-components/click-burst`) | — | Infrastructure, installed once per app root | — (an animation; no static swatch) |
-| `Sandpack*`, `upload` (`uploadMultipart`), `mediaOptions` | — | Functional subsystems (embedded code sandboxes, multipart media upload, video option UI) that happen to live in this package for reuse | — |
+| Component | Variants / key props | Swatch |
+|---|---|---|
+| `Card` — any resting content surface, the base visual unit of the app | `padding?` | <img alt="A card with a title and body text, floating above the page background" src="./design-assets/card.png" width="180"> |
+| `Chip` — small uppercase content-type/status label | `variant`: `quiz`\|`asgn`\|`mod`\|`lab`\|`late`\|`ghost` | <img alt="The three content-type chips actually used" src="./design-assets/content-type-chips.png" width="180"> (status chips: see Summary) |
+| `Button` — any button that isn't inside antd's surface (modal footers, forms, etc. — use antd's own `Button` there, themed to match) | `variant`: `default`\|`primary`\|`ghost` | <img alt="Default, Primary and Ghost button styles" src="./design-assets/buttons.png" width="180"> |
+| `IconButton` — icon-only utility buttons (topbar: GitHub, bell, settings) | `label` (required — used for both `title` and `aria-label`), `icon` | <img alt="A ghost icon-only button showing a bell glyph" src="./design-assets/icon-button.png" width="100"> |
+| `Avatar` — user avatars with initials or an image | `initials`, `src`, `hue` (OKLCH hue, default 285), `size` (default 24) | <img alt="An avatar circle with initials" src="./design-assets/avatar-icons.png" width="160"> |
+| `Breadcrumb` — topbar breadcrumb trail | `classroomSlug`, `classroomHue?`, `trail`, `action?` | <img alt="A breadcrumb trail: a colored dot, classroom slug, then a path of segments" src="./design-assets/breadcrumb.png" width="180"> |
+| `StatusBadge` — assignment-status pill in grading/assignment UI specifically | `state`: `graded`\|`open`\|`upcoming`, `emoji?`, `pct?` | <img alt="Three status badges: a graded emoji pill, an open dot pill, and an upcoming chip" src="./design-assets/status-badges.png" width="180"> |
+| `EmojiScale` — the emoji grading picker | `grades: {emoji,pct,label}[]`, `picked?`, `onPick` | <img alt="A row of emoji options with one lifted and highlighted as picked" src="./design-assets/emoji-scale.png" width="180"> |
+| `Callout` (`CalloutProvider`/`CalloutSlot`/`useCallout`) — **the app's one transient notification surface** (its own doc comment's words): toasts, save confirmations, background-job progress | variant: `success`\|`error`\|`info`\|`progress` | <img alt="Four toast notifications: success, error, info, and an upload in progress with a progress bar" src="./design-assets/callouts.png" width="180"> |
+| `.cm-banner` / `.cm-banner-{amber,accent,rose}` — a *standing* condition that belongs to the page, not a transient one (Callout's non-floating sibling, same type/spacing) | — (no React wrapper yet) | <img alt="Three full-width banners: amber caution, green positive note, rose blocking" src="./design-assets/banners.png" width="180"> |
+| Icon library (`IconHome`, `IconCalendar`, …, or `Icon.home`) — new UI built as part of the redesign | `size?` (default 16), `strokeWidth?` (default 1.75) | <img alt="Four simple 16px line icons" src="./design-assets/avatar-icons.png" width="160"> |
+| `Logo` / `LogoIcon` — brand mark only | `variant`: `full`\|`icon`\|`text`, `size`: `xs`\|`sm`\|`md`\|`lg`\|`xl`\|number | <img alt="The apple icon next to the lowercase classmoji wordmark" src="./design-assets/logo.png" width="180"> |
+| antd `Tooltip` — a short, one-line hint on hover (e.g. explaining what a label or icon means; `InfoTooltip.tsx`: an info-circle icon wrapped in `Tooltip`) | `title`, `placement` | <img alt="A dark tooltip bubble below an Extension hours label with an info icon" src="./design-assets/tooltip.png" width="180"> |
+| antd `Popover` — a titled card with real content: explanatory text, inputs, a button, anchored to a trigger (`TokenExtensionPopover.tsx`: `trigger="click"`, a titled card with a `Space.Compact` input and a primary `Button`) | `title`, `content`, `trigger`, `placement` | <img alt="A white popover card titled Purchase extension hours with body text, an hour input, and a green Purchase button" src="./design-assets/popover.png" width="180"> |
+| `clickBurst` (`@classmoji/ui-components/click-burst`) — infrastructure, installed once per app root | — | — (an animation; no static swatch) |
+| `Sandpack*`, `upload` (`uploadMultipart`), `mediaOptions` — functional subsystems (embedded code sandboxes, multipart media upload, video option UI) that happen to live in this package for reuse | — | — |
 
 Notes, per component above:
 
@@ -136,9 +194,11 @@ Notes, per component above:
 
 ### Plain CSS classes with no React wrapper
 
-- `.panel` / `.panel-head` / `.panel-body` — composable layout primitive; `.card` is a same-look
-  alias kept for existing callers. Prefer the `Card` component for new code; use `.panel-head`/
-  `.panel-body` directly for the internal header/body split `Card` doesn't model.
+- `.panel` / `.panel-body` — composable layout primitive; `.card` is a same-look alias kept for
+  existing callers. Prefer the `Card` component for new code. `.panel-head` is also defined (a
+  header/body split `Card` doesn't model) but has zero real call sites — dead CSS; a section header
+  inside a panel today is just ad hoc text (see the Type section's Headers & labels table), not
+  this class.
 - `.evt` + `.evt-{lect,quiz,asgn,proj,oh}` — calendar/dashboard week-strip event chips. All five
   variants currently render identically (accent-soft fill) — the per-type classes exist for when
   that stops being true; don't assume they're visually distinct today.
@@ -188,3 +248,12 @@ Notes, per component above:
 - `apps/webapp/app/components/ui/display/StatCard.tsx` renders `.stat-card`/`.stat-card-value`/
   `.stat-card-label` — none of those classes are defined anywhere in the repo's CSS. It appears
   unstyled; confirm before reusing it.
+- **List-page titles are mid-migration between two conventions.** AGENTS.md's Standard Page Layout
+  spec says `text-base font-semibold text-gray-600 dark:text-gray-400` (15px, literal gray) — still
+  true for roughly half the app's list routes (e.g. `admin.$class.modules`, `admin.$class.assignments`,
+  `student.$class.repos`, `student.$class.pages`). The other half have moved to a newer,
+  token-based look, `text-lg font-semibold text-ink-1` (17px, larger, uses `--ink-1` instead of a
+  literal gray) — e.g. `admin.$class.staff`, `admin.$class.forms`, `admin.$class.calendar`,
+  `admin.$class.tokens`, `admin.$class.teams`, `admin.$class.students`. New list pages should use
+  the token-based convention (see the Type section's Headers & labels table); AGENTS.md's own spec
+  is the one that's now behind.
