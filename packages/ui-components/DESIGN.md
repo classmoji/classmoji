@@ -73,8 +73,8 @@ value only.
 
 | Family | Tokens | Where it's used | Swatch |
 |---|---|---|---|
-| Accent | `--accent`/`-hover`/`-soft`/`-soft-2`/`-ink` | The brand green, user-configurable per classroom via the Tweaks panel. Primary actions and active/positive states only — links stay neutral ink, and it's never reused as decoration. | <img alt="accent swatch" src="./design-assets/swatch-accent.png" width="110"> |
-| Neutral surfaces & text | `--paper`/`-panel`/`-sidebar`, `--line`/`-2`/`-strong`/`-cool`, `--ink-0`…`-4` | Page background, panel/card background, borders, and the text hierarchy from strongest (`ink-0`, body text) to dimmest (`ink-3`/`-4`, still required to meet contrast). Tailwind: `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-3`. | <img alt="panel swatch" src="./design-assets/swatch-neutral-surface.png" width="110"> |
+| Accent | `--accent`/`-hover`/`-soft`/`-soft-2`/`-ink` | The brand green, user-configurable per classroom via the Tweaks panel. Solid `--accent` for primary actions and active/positive states only — links stay neutral ink, and it's never reused as decoration. The **soft** variant (`--accent-soft`/`-soft-2`/`-ink`) is its own separate real usage: `chip-mod`, `chip-inprog`, the calendar's `.evt-{lect,quiz,asgn,proj,oh}` event chips, `.cm-banner-accent`, and `.cm-callout-tone-accent` all render in soft accent, not in any of the content-type families below. | <img alt="accent swatch" src="./design-assets/swatch-accent.png" width="110"> |
+| Neutral surfaces & text | `--paper`/`-panel`/`-sidebar`, `--line`/`-2`/`-strong`/`-cool`, `--ink-0`…`-4` | Panel/card background, borders, and the text hierarchy from strongest (`ink-0`, body text) to dimmest (`ink-3`/`-4`, still required to meet contrast). Tailwind: `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-3`. **`--paper` is not the page background** despite the name — it's a lighter content-area tint (`bg-bg-0`, used in tables/dashboard panels/`SurveyPrompt`). The actual `<body>` background is the separate `--bg-page` token (flat, no gradient; also set directly by `apps/admin`'s own `tailwind.css`, which defines it slightly differently, `#fafafa` vs this package's `#fafaf9`). | <img alt="panel swatch" src="./design-assets/swatch-neutral-surface.png" width="110"> |
 | mint | `--mint-bg/-bord/-ink` | Quiz content; also "done/graded" status | <img alt="mint swatch" src="./design-assets/swatch-mint.png" width="110"> |
 | peach | `--peach-bg/-bord/-ink` | Assignment/repo content | <img alt="peach swatch" src="./design-assets/swatch-peach.png" width="110"> |
 | sky | `--sky-bg/-bord/-ink` | Lecture content; also lab content (shares the family) | <img alt="sky swatch" src="./design-assets/swatch-sky.png" width="110"> |
@@ -82,10 +82,18 @@ value only.
 | amber | `--amber-bg/-bord/-ink` | "Submitted" status | <img alt="amber swatch" src="./design-assets/swatch-amber.png" width="110"> |
 | lilac | `--lilac-bg/-bord/-ink` | Form content in `CourseworkTags.tsx` (via Tailwind utilities — see note below). **The one real Form-type chip, on admin's classroom Coursework tab, actually renders `chip-lect` (sky), not lilac** — the two haven't been reconciled. **Token and Tailwind utilities exist (`bg-lilac-bg` etc., see `theme.css`), but there is no `.chip-lilac`/`.chip-form` class in `components.css` yet and `ChipVariant` doesn't include it.** Follow `CourseworkTags.tsx`'s pattern (or add the missing chip variant) rather than picking a different color for a new Form-type chip. | <img alt="lilac swatch" src="./design-assets/swatch-lilac.png" width="110"> |
 | chip-neutral | `--chip-neutral-bg/-border/-ink` | Deliberately colorless — states that don't carry a content-type color: locked, upcoming, ghost/generic | <img alt="neutral swatch" src="./design-assets/swatch-neutral.png" width="110"> |
+| Progress bars | `--bar-track`; `.fill` is `--accent`, `.fill.done` is a **literal, untokenized** `#2f9b55` (light) / `#4fd47d` (dark) | `.bar`/`.bar .fill`/`.fill.done` (progress bars), `.cm-callout-track`/`.cm-callout-fill` (the same look inside a callout) | <img alt="Two progress bars: one partially filled in accent green on a light track, one fully filled in a different, hardcoded done-green" src="./design-assets/progress-bars.png" width="220"> |
 
 The family says **what kind of thing** something is, not how urgent it is. A new coursework type
 or status with no fit among the above is a genuine gap, not a signal to grab an unused hex like
 `#D4A289` (see the `CourseworkTags.tsx` drift note below) — extend the token file instead.
+
+**Other literal (non-token) colors still in real use**, exposed as Tailwind utilities in `theme.css`
+but not derived from any token: `bg-lightGray`/`text-lightGray` (`#f9f9f9`) backs three standalone
+auth-adjacent page backgrounds (`join.$code`, `oauth.consent`, `site-return`) — a flat gray outside
+the `--paper`/`--bg-page` system entirely. `text-mist` (`#656d76`) has exactly one real call site
+(`UserThumbnailView.tsx`). `border-iron` (`#d0d7de`) has **zero** real call sites — only a dead
+dark-mode override rule in `global.css` for a class nothing applies.
 
 **Shadows & radius** (no swatch of their own — visible on the Card and Callout swatches below) —
 `--shadow-card` (resting surfaces), `--shadow-float` (popovers/floating callouts, aliased as
@@ -228,9 +236,12 @@ Notes, per component above:
   `var(--line-cool)`/`var(--shadow-card)`. `apps/webapp/app/components/ui/cards/CardContainer.tsx`
   uses `border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-800`.
   `apps/webapp/app/components/shared/stats/StatsCard.tsx` wraps antd's `<Card>` with
-  `border-gray-100` mixed with token-backed
-  `primary-50`/`primary-900` utilities. None of the three will re-theme correctly if `--panel` or
-  `--line-cool` ever change. Use `Card` (or `.card`/`.panel`) for any new surface.
+  `border-gray-100` mixed with `primary-50`/`primary-200`/`primary-900` utilities — only
+  `primary-50` (and `-100`/`-500`/`-600`/`-700`) is actually accent-token-backed (`theme.css`);
+  `primary-200` and `primary-900` aren't defined there, so they silently fall back to Tailwind's
+  raw default indigo, not the accent token the rest of the component implies. None of the three
+  card looks will re-theme correctly if `--panel` or `--line-cool` ever change. Use `Card` (or
+  `.card`/`.panel`) for any new surface.
 - **Two independent status-color systems bypass the chip tokens entirely.**
   `apps/webapp/app/components/features/assignments/CourseworkTags.tsx`'s `STATUS_PILL_STYLE` and
   `apps/webapp/app/components/ui/display/Label.tsx` each invent their own palette (`indigo-500`,
