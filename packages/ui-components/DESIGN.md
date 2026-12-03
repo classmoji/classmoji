@@ -70,7 +70,7 @@ value only.
 
 | Family | Tokens | Where it's used | Swatch |
 |---|---|---|---|
-| Accent | `--accent`/`-hover`/`-soft`/`-soft-2`/`-ink` | The brand green, user-configurable per classroom via the Tweaks panel. Primary actions and active/positive states only — links stay neutral ink, and it's never reused as decoration. `--violet*` is a kept legacy alias for these same values (`StatusBadge`'s "Open" pill still uses it — same color, older name, not a conflict). | ![accent swatch](./design-assets/swatch-accent.svg) |
+| Accent | `--accent`/`-hover`/`-soft`/`-soft-2`/`-ink` | The brand green, user-configurable per classroom via the Tweaks panel. Primary actions and active/positive states only — links stay neutral ink, and it's never reused as decoration. | ![accent swatch](./design-assets/swatch-accent.svg) |
 | Neutral surfaces & text | `--paper`/`-panel`/`-sidebar`, `--line`/`-2`/`-strong`/`-cool`, `--ink-0`…`-4` | Page background, panel/card background, borders, and the text hierarchy from strongest (`ink-0`, body text) to dimmest (`ink-3`/`-4`, still required to meet contrast). Tailwind: `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-3`. | ![panel swatch](./design-assets/swatch-neutral-surface.svg) |
 | mint | `--mint-bg/-bord/-ink` | Quiz content; also "done/graded" status | ![mint swatch](./design-assets/swatch-mint.svg) |
 | peach | `--peach-bg/-bord/-ink` | Assignment/repo content | ![peach swatch](./design-assets/swatch-peach.svg) |
