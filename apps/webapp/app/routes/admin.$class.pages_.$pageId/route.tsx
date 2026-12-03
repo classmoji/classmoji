@@ -1,16 +1,26 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
+import {
+  IconBrandGithub,
+  IconChevronLeft,
+  IconEyeOff,
+  IconLock,
+  IconWorld,
+} from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { Select, Switch, Tag } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/helpers';
+import { gitContextFor, gitWeb } from '~/utils/gitWeb';
+import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useDarkMode } from '~/hooks';
 import { RecentViewers } from '~/components';
 import { RecentViewersContext } from '~/components/layout/navigation/CommonLayout';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import {
   buildEmbedUrl,
+  buildViewportMessage,
+  nearestScroller,
   originOf,
   readPagesMessage,
   type PageNavMessage,
@@ -72,6 +82,29 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       ? 'public'
       : 'private';
 
+  // The page's source file on its provider — the same link the standalone
+  // pages app's own header shows, lost when that header is hidden for the
+  // embed (`?embed=true`). Owners and teachers only, as there.
+  const web = gitWeb(gitContextFor(classroom));
+  const repoName =
+    classroom.content_repo && classroom.git_organization?.login ? classroom.content_repo : null;
+  const sourceUrl = repoName
+    ? web.contentFile(repoName, 'main', `${page.content_path}/content.json`)
+    : null;
+
+  // Arriving from the Modules tree (ModuleCard) names the module it was
+  // opened from, so the breadcrumb can show the real trail ("Modules /
+  // {module} / {page}") instead of the generic "Pages" header — see the same
+  // check in student.$class.pages_.$pageId's loader. Loaded, not trusted
+  // blindly: a hand-edited id for another classroom's module, or an
+  // unpublished one, answers with no module here, same as sending none.
+  const moduleId = new URL(request.url).searchParams.get('moduleId');
+  const trailModule = moduleId ? await ClassmojiService.module.findById(moduleId) : null;
+  const module =
+    trailModule && trailModule.classroom_id === classroom.id && trailModule.is_published
+      ? { id: trailModule.id, title: trailModule.title }
+      : null;
+
   return {
     page: {
       id: page.id,
@@ -81,8 +114,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       updatedAt: new Date(page.updated_at).toISOString(),
       createdBy: page.creator?.name ?? null,
       linkedTo,
+      sourceUrl,
     },
+    isGitLab: web.isGitLab,
+    platform: web.label,
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
+    module,
   };
 };
 
@@ -93,12 +130,17 @@ const STATUS_TAG = {
 } as const;
 
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
-  const { page, pagesUrl } = loaderData;
+  const { page, pagesUrl, isGitLab, platform, module } = loaderData;
   const classSlug = params.class!;
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const rolePrefix = pathname.split('/')[1];
   const listPath = `/${rolePrefix}/${classSlug}/pages`;
+  const modulesPath = `/${rolePrefix}/${classSlug}/modules`;
+  // Arrived from a module: the breadcrumb's first crumb and the back arrow
+  // both lead back to Modules instead of Pages — "back to where you clicked
+  // from", matching the student/assistant reader's same breadcrumb.
+  const crumbPath = module ? modulesPath : listPath;
 
   // Status and the student menu change through the Pages list's own action: the
   // same gate (owner and teacher, writable classroom), the same classroom-bound
@@ -124,6 +166,11 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState(false);
+  // The card grows to fit the embedded document (`autoHeight`): its reported
+  // content height, in px. Null until its first report, which is also when
+  // the loading skeleton (keyed to `loaded` too) gives way to the real page —
+  // a known height is what makes that safe to show at full size.
+  const [frameHeight, setFrameHeight] = useState<number | null>(null);
   // The webapp's own origin, so the embedded app can verify who framed it.
   // Read after mount: `window` does not exist during the server render.
   const [parentOrigin, setParentOrigin] = useState<string | null>(null);
@@ -132,6 +179,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   // The app's resolved appearance; the iframe's only channel for it is its src.
   const { isDarkMode } = useDarkMode();
   const theme = isDarkMode ? 'dark' : 'light';
+  // The iframe itself remounts on either (its `key` below) — the new page's
+  // card must not briefly show the one it replaced at the wrong height.
+  useEffect(() => setFrameHeight(null), [page.id, theme]);
 
   // Where the editor is, which only its nav pings can tell (the frame is
   // cross-origin): following a page link inside it changes the title here.
@@ -180,6 +230,10 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   }, []);
 
   const pagesOrigin = originOf(pagesUrl);
+  // Holds the latest viewport-poster below, so a layout change reported from
+  // *inside* the frame (a height change) can trigger an immediate re-post too,
+  // not only the host's own scroll/resize.
+  const postViewportRef = useRef<() => void>(() => {});
   const onMessage = useCallback(
     (event: MessageEvent) => {
       const frameWindow = frameRef.current?.contentWindow;
@@ -190,6 +244,37 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         // Only the page on screen's cover counts, so a late message from the one
         // just left can't put its image up.
         setCover(message.url ? { url: message.url, position: message.position } : null);
+        return;
+      }
+      if (message.type === 'classmoji:page-height') {
+        setFrameHeight(message.height);
+        // The card just reflowed (or is about to): last frame's viewport slice
+        // is stale the instant the frame grows or shrinks — a cover style
+        // toggle, an image loading in. Re-post once the reflow has committed,
+        // so a toast triggered right after doesn't pick up a stale position.
+        requestAnimationFrame(() => postViewportRef.current());
+        return;
+      }
+      if (message.type === 'classmoji:page-scroll') {
+        // A click inside the frame (a comment thread, a page-outline heading)
+        // that needs OUR scrolling to move, because its own `scrollIntoView`
+        // cannot reach across this cross-origin boundary into our scroll
+        // container (`buildScrollMessage`, apps/pages' embedBridge.ts). We
+        // know our real viewport size; the frame only knows where in its own
+        // (tall) document the target sits — `message.top`.
+        const frameEl = frameRef.current;
+        if (!frameEl) return;
+        const scroller = nearestScroller(frameEl);
+        const usesWindow = scroller === document.documentElement || scroller === document.body;
+        const scrollerTop = usesWindow ? 0 : scroller.getBoundingClientRect().top;
+        const frameOffsetInScroller =
+          scroller.scrollTop + (frameEl.getBoundingClientRect().top - scrollerTop);
+        const viewportSize = usesWindow ? window.innerHeight : scroller.clientHeight;
+        const target =
+          frameOffsetInScroller +
+          message.top -
+          (message.align === 'center' ? viewportSize / 2 : message.offset);
+        scroller.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
         return;
       }
       if (message.type !== 'classmoji:page-nav') return;
@@ -203,6 +288,49 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
     return () => window.removeEventListener('message', onMessage);
   }, [onMessage]);
 
+  // Tell the embedded page where this window's own scrolling currently puts
+  // its (tall, auto-height) box in the browser's viewport, so its floating
+  // controls (the comments launcher, the live-sync pill) can track where the
+  // user is actually looking — `position: fixed` inside the frame is fixed to
+  // the FRAME's own rendering box, which this window's scrolling carries
+  // bodily now that the frame has no internal viewport of its own. The
+  // embedded side answers nothing back; this is fire-and-forget.
+  //
+  // Posted synchronously on every scroll/resize, no `requestAnimationFrame`
+  // throttle: the browser already coalesces native scroll events to roughly
+  // one per paint, so the extra rAF hop was a full frame of pure added latency
+  // between the user's scroll and the floating toolbar/toast catching up —
+  // visible as a stutter/lag during a fast continuous scroll even though a
+  // single big jump looks fine.
+  useEffect(() => {
+    if (!pagesOrigin) return;
+    const post = () => {
+      const frameEl = frameRef.current;
+      const contentWindow = frameEl?.contentWindow;
+      if (!frameEl || !contentWindow) return;
+      const rect = frameEl.getBoundingClientRect();
+      contentWindow.postMessage(
+        buildViewportMessage({
+          classroomSlug: classSlug,
+          visibleTop: -rect.top,
+          visibleBottom: window.innerHeight - rect.top,
+        }),
+        pagesOrigin
+      );
+    };
+    postViewportRef.current = post;
+    post();
+    window.addEventListener('resize', post);
+    window.addEventListener('scroll', post, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('resize', post);
+      window.removeEventListener('scroll', post, { capture: true });
+    };
+    // `loaded` re-runs this once the (possibly just-remounted) frame's
+    // document is ready to receive it, instead of waiting for the next
+    // scroll or resize to deliver the first position.
+  }, [pagesOrigin, classSlug, loaded]);
+
   // Loaded once per page and theme (a theme change re-mounts the frame through
   // the key). Held back until the origin is known so it loads exactly once.
   const src = parentOrigin
@@ -213,11 +341,12 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         parentOrigin,
         theme,
         coverHost: true,
+        autoHeight: true,
       })
     : null;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col relative">
+    <div className="flex flex-col relative">
       {/* The page's cover: a band across the very top of the screen, behind the
           top bar, the left menu and the top of the editor window. It fades out
           at its lower edge. Fixed, under the page's own content (z-10) and the menu (z-30); decorative. */}
@@ -251,7 +380,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       >
         {/* The header's text is in its final place and ink from the first frame, with or
             without a cover: it doesn't animate when one arrives. */}
-        <div className="cm-cover-glass relative z-10 w-full px-4 pt-1 pb-px">
+        <div
+          className={`cm-cover-glass relative z-10 w-full pt-1 pb-px ${cover ? 'px-4' : ''}`}
+        >
           <div className="flex items-start justify-between gap-3">
             {/* Breadcrumb, as on a repository's detail page */}
             <nav
@@ -260,15 +391,21 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
             >
               <button
                 type="button"
-                onClick={() => navigate(listPath)}
+                onClick={() => navigate(crumbPath)}
                 className="hover:text-ink-1"
-                aria-label="Back to Pages"
+                aria-label={module ? 'Back to Modules' : 'Back to Pages'}
               >
                 <IconChevronLeft size={18} />
               </button>
-              <Link to={listPath} className="hover:text-ink-1">
-                Pages
+              <Link to={crumbPath} className="hover:text-ink-1">
+                {module ? 'Modules' : 'Pages'}
               </Link>
+              {module && (
+                <>
+                  <span className="text-ink-3">/</span>
+                  <span className="truncate max-w-[16rem]">{module.title}</span>
+                </>
+              )}
               <span className="text-ink-3">/</span>
               <span className="font-semibold text-ink-1 truncate max-w-[28rem]">
                 {current.title}
@@ -351,6 +488,23 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
                 Linked to <span className="text-ink-1 font-medium">{page.linkedTo.join(', ')}</span>
               </span>
             )}
+            {page.sourceUrl && (
+              <a
+                href={page.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-1 transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
+              >
+                {isGitLab ? (
+                  <GitlabLogo size={16} />
+                ) : (
+                  <IconBrandGithub size={16} className="text-ink-3" />
+                )}
+                {/* antd's unlayered `a` color reset beats a Tailwind color class on the anchor
+                    itself (see the icon above): pin the text's color on a child span instead. */}
+                <span className="text-green-600 dark:text-green-400">View on {platform}</span>
+              </a>
+            )}
           </div>
         </div>
 
@@ -364,7 +518,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         )}
 
         <div
-          className={`relative z-10 flex-1 min-h-[420px] overflow-hidden rounded-2xl ring-1 ring-inset cm-cover-fade-card ${
+          className={`relative z-10 min-h-[420px] overflow-hidden rounded-2xl ring-1 ring-inset cm-cover-fade-card ${
             // Over a cover it is the lower part of the one window (clear, so the glass
             // layer shows through); otherwise its own white card.
             cover
@@ -372,7 +526,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               : 'bg-white ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800'
           }`}
         >
-          {!loaded && (
+          {(!loaded || frameHeight === null) && (
             <div
               className="absolute inset-0 z-10 animate-pulse space-y-3 bg-white p-6 dark:bg-neutral-900"
               aria-hidden="true"

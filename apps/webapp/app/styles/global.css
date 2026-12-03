@@ -185,6 +185,7 @@ html[data-page-cover] .cm-cover-popup {
   -webkit-backdrop-filter: blur(6px) saturate(150%);
   border: 1px solid rgba(0, 0, 0, 0.15);
 }
+
 html.dark[data-page-cover] .cm-cover-popup {
   border-color: rgba(0, 0, 0, 0.4);
 }

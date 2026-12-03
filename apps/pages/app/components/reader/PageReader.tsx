@@ -82,6 +82,15 @@ export interface PageReaderProps {
    * no cover, no title, no draft chip and no column of its own.
    */
   bodyOnly?: boolean;
+  /**
+   * Passed straight through to `BlockNoteViewer`/`CommentsHost`'s own props
+   * of the same name (never read here with `useOutletContext`: this
+   * component must stay router-free, since it also mounts in the reader
+   * island and the class site). Omitted: click-to-focus on a comment stays
+   * within this document's own viewport.
+   */
+  embedParentOrigin?: string | null;
+  viewportTracking?: boolean;
 }
 
 const NO_REFRESH = () => Promise.reject(new Error('This page cannot be loaded again here.'));
@@ -118,6 +127,8 @@ export function PageReader({
   preview = null,
   onReady,
   bodyOnly = false,
+  embedParentOrigin = null,
+  viewportTracking = false,
 }: PageReaderProps) {
   // A refresh that came back with a payload (a host with no router) replaces
   // content AND section state in one update — the unlock settles on a new
@@ -226,8 +237,12 @@ export function PageReader({
   return (
     <ReaderSurfaceContext.Provider value={surfaceValue}>
       {renderHeader ? renderHeader(embedded ? null : commentsButton) : null}
-      {floatingButton && comments && <CommentsButton controller={comments} floating />}
-      {comments && <CommentsPanel controller={comments} embedded={embedded} />}
+      {floatingButton && comments && (
+        <CommentsButton controller={comments} floating viewportTracking={viewportTracking} />
+      )}
+      {comments && (
+        <CommentsPanel controller={comments} embedded={embedded} viewportTracking={viewportTracking} />
+      )}
       {notices}
 
       <div
@@ -245,9 +260,26 @@ export function PageReader({
 
         <div
           className={
+            // In the embedded, autoHeight card (the webapp's own window around
+            // this reader) the text sits a little left of centre, matching the
+            // owner/teacher editor window: room is reserved on the right for
+            // the page outline menu, so the column centres in what is left —
+            // see the same comment, in more detail, on the editor's wrapper in
+            // $classroomSlug.$pageId/route.tsx. Not for bodyOnly (the class
+            // site draws its own chrome) or the peek drawer / class site /
+            // MCP render (none of them report viewportTracking).
+            viewportTracking && !bodyOnly
+              ? comments?.panelOpen
+                ? 'pl-4'
+                : 'pl-4 pr-[min(7rem,8vw)]'
+              : undefined
+          }
+        >
+        <div
+          className={
             bodyOnly
               ? undefined
-              : `mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${pageWidthClass(page.width)} ${coverUrl ? 'mt-12' : 'mt-16'}`
+              : `mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${comments?.panelOpen ? '' : pageWidthClass(page.width)} ${coverUrl ? 'mt-12' : 'mt-16'}`
           }
         >
           {!bodyOnly && (
@@ -300,11 +332,15 @@ export function PageReader({
                     // The MCP's page render shows every toggle's body.
                     togglesOpen={surface === 'render'}
                     onMounted={handleMounted}
+                    classroomSlug={classroomSlug ?? undefined}
+                    embedParentOrigin={embedParentOrigin}
+                    viewportTracking={viewportTracking}
                   />
                 </div>
               </Suspense>
             )}
           </div>
+        </div>
         </div>
       </div>
     </ReaderSurfaceContext.Provider>

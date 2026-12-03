@@ -1,8 +1,10 @@
 export { default as PageViewPanel } from './PageViewPanel';
 export { default as PagePeekProvider, usePagePeek } from './PagePeekProvider';
 export { default as PageLink } from './PageLink';
+export { nearestScroller } from './domScroll';
 export {
   buildEmbedUrl,
+  buildViewportMessage,
   inAppPageUrl,
   originOf,
   readPagesMessage,
@@ -15,6 +17,8 @@ export type {
   PageNavMessage,
   PageEscMessage,
   PageCoverMessage,
+  PageHeightMessage,
+  PageViewportMessage,
   PagesMessage,
   PeekAction,
   PeekState,

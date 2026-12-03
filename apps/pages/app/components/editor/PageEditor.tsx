@@ -184,6 +184,15 @@ interface PageEditorProps {
    * buttons. None: no comment UI.
    */
   comments?: CommentsBridge | null;
+  /**
+   * The embed's scroll bridge, for `CommentsHost`'s click-to-focus when the
+   * host (not this document) owns scrolling — see the matching props on
+   * `BlockNoteViewer`/`CommentsHost`. Omitted outside an auto-height embed:
+   * a click there still scrolls, just within this document's own viewport.
+   */
+  classroomSlug?: string;
+  embedParentOrigin?: string | null;
+  viewportTracking?: boolean;
 }
 
 const PageEditor = forwardRef(function PageEditor(
@@ -202,6 +211,9 @@ const PageEditor = forwardRef(function PageEditor(
     collab = null,
     sectionStats = null,
     comments = null,
+    classroomSlug,
+    embedParentOrigin = null,
+    viewportTracking = false,
   }: PageEditorProps,
   ref: React.Ref<PageEditorHandle>
 ) {
@@ -495,7 +507,16 @@ const PageEditor = forwardRef(function PageEditor(
       ref={setContainer}
       data-no-burst=""
     >
-      {comments ? <CommentsHost editor={editor} bridge={comments} container={container} /> : null}
+      {comments ? (
+        <CommentsHost
+          editor={editor}
+          bridge={comments}
+          container={container}
+          classroomSlug={classroomSlug}
+          embedParentOrigin={embedParentOrigin}
+          viewportTracking={viewportTracking}
+        />
+      ) : null}
       {stepCss ? <style data-testid="step-styles">{stepCss}</style> : null}
       <style>{`
         /* Editing chrome only. How a block looks (its size, line height,

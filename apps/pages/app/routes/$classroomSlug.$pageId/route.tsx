@@ -8,7 +8,10 @@ import {
 } from 'react-router';
 import { useAssetMap, useAssetRetry } from '~/hooks/useAssetMap.ts';
 import type { AssetSrcSets } from '~/hooks/useAssetSrcSets.ts';
-import { usePageCommentsController } from '~/components/comments/usePageCommentsController.ts';
+import {
+  usePageCommentsController,
+  type PageCommentsController,
+} from '~/components/comments/usePageCommentsController.ts';
 import { PageReader } from '~/components/reader/PageReader.tsx';
 import { pageWidthClass } from '~/components/reader/pageWidth.ts';
 import {
@@ -41,7 +44,8 @@ import { diffBlockOps, type BlockOp } from '~/components/editor/blockOpsDiff.ts'
 import { useCollabSession } from '~/components/editor/collab/useCollabSession.ts';
 import { agentTouchCss } from '~/components/editor/collab/agentTouch.ts';
 import { useLiveCover } from '~/components/editor/collab/useLiveCover.ts';
-import LiveHeaderControls from '~/components/editor/collab/LiveHeaderControls.tsx';
+import { PeerAvatar, SyncStatusIndicator } from '~/components/editor/collab/LiveHeaderControls.tsx';
+import SaveVersionPopover from '~/components/editor/collab/SaveVersionPopover.tsx';
 import {
   LeaveLiveDialog,
   LiveUnavailableNotice,
@@ -61,12 +65,16 @@ import {
   liveLeaveUnsafe,
   liveUnreachable,
   newSaveVersionRequestId,
+  peerLabel,
   rejectionNotice,
   saveMachineryEnabled,
   saveVersionGate,
   saveVersionOutcome,
+  type CollabPeer,
+  type LiveCheckpoint,
   type PendingSaveVersion,
   type SaveVersionOutcome,
+  type SyncStatus,
 } from '~/utils/collab.ts';
 import { LIVE_PAGE_MESSAGE } from '~/utils/liveGates.ts';
 import { createAssetResolver } from '~/utils/liveAssets.ts';
@@ -121,6 +129,104 @@ function ChooseCoverFromMedia({
     >
       Choose from media
     </button>
+  );
+}
+
+/** Avatars shown before the rest collapse into "+N" in the floating toolbar — less room than the full header's own (`LiveHeaderControls.tsx`'s `MAX_AVATARS_COMPACT`). */
+const MAX_TOOLBAR_AVATARS = 3;
+
+/**
+ * Embedded editors have no header: the live-sync status, "Save version" and
+ * the comments launcher float as one toolbar instead, top-right — the same
+ * row and order the full header shows them in (see Header.tsx), minus the
+ * "Saved to GitHub" line, which needs more room than a small floating toolbar
+ * has. Unlike the full header, this one has no pill background of its own —
+ * it floats directly over the page, so each item carries its own look: the
+ * comments launcher stays a round filled button, "Save version" its own
+ * filled rounded-rectangle button, and the sync status (peers + cloud label)
+ * plain text with no fill or border.
+ *
+ * `viewportTracking` true anchors it to the live viewport CSS variables
+ * (`embedViewport.ts`) instead of plain `position: fixed`, which inside an
+ * auto-height embed is fixed to this document's own (now very tall) box —
+ * not the browser's viewport, which the host's own scrolling carries this
+ * box within.
+ */
+function EmbeddedFloatingToolbar({
+  viewportTracking,
+  liveHeader,
+  comments,
+}: {
+  viewportTracking: boolean;
+  liveHeader: {
+    peers: CollabPeer[];
+    syncStatus: SyncStatus;
+    onSaveVersion: ((message?: string) => void) | null;
+    savingVersion: boolean;
+    checkpoint: LiveCheckpoint | null;
+    editsSince: boolean;
+  } | null;
+  comments: PageCommentsController | null;
+}) {
+  // Nothing here has room once the panel is open: it sits over this same top-right
+  // corner, and the avatars/sync/save-version pill (not just the comments toggle)
+  // would otherwise peek out from behind it.
+  if ((!liveHeader && !comments) || comments?.panelOpen) return null;
+  const peers = liveHeader?.peers ?? [];
+  const shownPeers = peers.slice(0, MAX_TOOLBAR_AVATARS);
+  const hiddenPeers = peers.slice(MAX_TOOLBAR_AVATARS);
+  // The button's own label doubles as the "saved to GitHub" status here (no room
+  // for a separate indicator, unlike the full header's own): checked only once a
+  // checkpoint is known and this session has no edits since it.
+  const saved = Boolean(
+    liveHeader?.checkpoint && !liveHeader.checkpoint.error && !liveHeader.editsSince
+  );
+  return (
+    <div
+      className={`${
+        viewportTracking ? 'absolute' : 'fixed top-6'
+      } right-3 z-40 flex items-center gap-3`}
+      style={
+        viewportTracking ? { top: 'calc(var(--embed-viewport-top, 0px) + 1rem)' } : undefined
+      }
+    >
+      {liveHeader && (
+        <>
+          {shownPeers.length > 0 && (
+            <div className="flex -space-x-1.5">
+              {shownPeers.map(peer => (
+                <PeerAvatar key={peer.key} peer={peer} ring={false} size="md" />
+              ))}
+              {hiddenPeers.length > 0 && (
+                <span
+                  role="img"
+                  aria-label={hiddenPeers.map(peerLabel).join(', ')}
+                  title={hiddenPeers.map(peerLabel).join(', ')}
+                  className="inline-flex h-7 min-w-7 items-center justify-center rounded-full bg-gray-200 px-1 text-xs font-semibold text-gray-700 dark:bg-neutral-700 dark:text-gray-200"
+                >
+                  +{hiddenPeers.length}
+                </span>
+              )}
+            </div>
+          )}
+          {/* Closer together once "Saved" is plain text too (`saved`): read as one
+              status, not two pieces of UI with the button's old gap between them. */}
+          <div className={`flex items-center ${saved ? 'gap-1' : 'gap-3'}`}>
+            <SyncStatusIndicator status={liveHeader.syncStatus} />
+            {liveHeader.onSaveVersion && (
+              <SaveVersionPopover
+                onSave={message => liveHeader.onSaveVersion?.(message || undefined)}
+                saving={liveHeader.savingVersion}
+                compact
+                openDirection="down"
+                saved={saved}
+              />
+            )}
+          </div>
+        </>
+      )}
+      {comments && <CommentsButton controller={comments} toolbar />}
+    </div>
   );
 }
 
@@ -302,11 +408,24 @@ const PageRoute = () => {
   const outletContext = useOutletContext<{
     isEmbedded?: boolean;
     coverHost?: { parentOrigin: string | null } | null;
+    viewportTracking?: boolean;
+    embedParentOrigin?: string | null;
   }>();
   const isEmbedded = outletContext?.isEmbedded || false;
   // The webapp's editor window draws the cover itself, behind its own chrome;
   // this document then keeps only the controls (see HeaderImage `hosted`).
   const coverHostOrigin = outletContext?.coverHost?.parentOrigin ?? null;
+  // The host is reporting where its own scrolling puts this (tall,
+  // auto-height) document in the browser's viewport (`parseViewportMessage`),
+  // so the floating toolbar below can track it via `useFloatingEmbedTop`.
+  // False in every other embed (the peek drawer's fixed-viewport iframe
+  // genuinely scrolls inside itself, where plain `position: fixed` already
+  // tracks it correctly).
+  const viewportTracking = Boolean(outletContext?.viewportTracking);
+  // The one origin this document may ask to scroll on its behalf
+  // (`CommentsHost`'s click-to-focus, when the host owns scrolling) — see
+  // `embedParentOrigin` on `$classroomSlug/route.tsx`'s outlet context.
+  const embedParentOrigin = outletContext?.embedParentOrigin ?? null;
   // Preview mode is strictly read-only — editing chrome is suppressed while
   // rendering the pending preview branch (plan §3b).
   const isPreview = Boolean(preview?.active);
@@ -927,9 +1046,17 @@ const PageRoute = () => {
     coverImage
   );
   const shownCover = liveMode ? liveCover.cover : coverImage;
+  // Absent reads as 'background' — the host draws the cover full-bleed behind
+  // its own chrome. 'inset' is the traditional boxed cover, rendered inline
+  // here like any page outside the embed, so the host is told there is none.
+  const coverStyle = shownCover?.style ?? 'background';
   // Tell the host which cover to draw. Posted when it changes, and `null` when
-  // the page has none (or this document goes away), so a stale one never stays.
-  const hostedCoverUrl = shownCover?.url ? (assets.displayUrl(shownCover.url) as string) : null;
+  // the page has none, its style is 'inset' (this document draws it inline
+  // instead), or this document goes away, so a stale one never stays.
+  const hostedCoverUrl =
+    coverStyle === 'background' && shownCover?.url
+      ? (assets.displayUrl(shownCover.url) as string)
+      : null;
   const hostedCoverPosition = shownCover?.position ?? 50;
   useEffect(() => {
     if (!coverHostOrigin || typeof window === 'undefined' || window.parent === window) return;
@@ -976,6 +1103,52 @@ const PageRoute = () => {
         : null,
     [liveEditable, page.id, liveCover.setCover, assets.remember]
   );
+  // The windowed host's toggle between its full-bleed cover and the
+  // traditional inset one: re-submits the same cover with only `style`
+  // changed. Offered only where there is a host to switch away from.
+  //
+  // The live path takes effect in this browser immediately (a local Yjs
+  // transact). The non-live path is a round trip that commits to GitHub, so
+  // it has a real, user-visible delay with no inline status indicator of its
+  // own (see the cover-flow note above) — show a loading toast for it and
+  // settle it once the request lands, so the click isn't left looking inert.
+  const styleToastRef = useRef<string | number | null>(null);
+  const handleChangeCoverStyle = useCallback(
+    (style: 'background' | 'inset') => {
+      if (!shownCover?.url) return;
+      const position = shownCover.position ?? 50;
+      if (liveCoverTarget) {
+        liveCoverTarget.setCover({ url: shownCover.url, position, style });
+        return;
+      }
+      styleToastRef.current = toast.loading('Updating cover style…');
+      coverFetcher.submit(
+        { intent: 'set-header-image', url: shownCover.url, position, style },
+        { method: 'POST', encType: 'application/json' }
+      );
+    },
+    [shownCover, liveCoverTarget, coverFetcher]
+  );
+  useEffect(() => {
+    const toastId = styleToastRef.current;
+    if (!toastId || coverFetcher.state !== 'idle') return;
+    styleToastRef.current = null;
+    if (coverFetcher.data && 'error' in coverFetcher.data && coverFetcher.data.error) {
+      toast.update(toastId, {
+        render: 'Could not update the cover style.',
+        type: 'error',
+        isLoading: false,
+        autoClose: 4000,
+      });
+    } else {
+      toast.update(toastId, {
+        render: 'Cover style updated.',
+        type: 'success',
+        isLoading: false,
+        autoClose: 2000,
+      });
+    }
+  }, [coverFetcher.state, coverFetcher.data]);
   // Assets that arrive after the page loaded (a peer's image, an agent's
   // file, an accepted preview, a push made on GitHub) are not in this
   // browser's display map. On a live page a miss is asked for, in batches.
@@ -1275,7 +1448,9 @@ const PageRoute = () => {
   // page git still holds as legacy HTML.
   const staffNotices = (
     <>
-      {canEditRole && liveUnavailable && <LiveUnavailableNotice isEmbedded={isEmbedded} />}
+      {canEditRole && liveUnavailable && (
+        <LiveUnavailableNotice isEmbedded={isEmbedded} viewportTracking={viewportTracking} />
+      )}
       {legacyNotice && <LegacyPageNotice layout="bar" isEmbedded={isEmbedded} />}
     </>
   );
@@ -1294,6 +1469,8 @@ const PageRoute = () => {
           onRefresh={revalidatePage}
           navigatePage={navigatePage}
           embedded={isEmbedded}
+          embedParentOrigin={embedParentOrigin}
+          viewportTracking={viewportTracking}
           renderHeader={isEmbedded ? undefined : renderHeader}
           notices={
             <>
@@ -1310,7 +1487,7 @@ const PageRoute = () => {
               : null
           }
         />
-        <PageOutline />
+        <PageOutline viewportTracking={viewportTracking} />
       </PageMediaProvider>
     );
   }
@@ -1326,9 +1503,21 @@ const PageRoute = () => {
     >
       <ReaderSurfaceContext.Provider value={editorSurface}>
         {!isEmbedded && renderHeader(comments ? <CommentsButton controller={comments} /> : null)}
-        {isEmbedded && comments && <CommentsButton controller={comments} floating />}
-        {comments && <CommentsPanel controller={comments} embedded={isEmbedded} />}
-        <PageOutline />
+        {isEmbedded && (liveHeader || comments) && (
+          <EmbeddedFloatingToolbar
+            viewportTracking={viewportTracking}
+            liveHeader={liveHeader}
+            comments={comments}
+          />
+        )}
+        {comments && (
+          <CommentsPanel
+            controller={comments}
+            embedded={isEmbedded}
+            viewportTracking={viewportTracking}
+          />
+        )}
+        <PageOutline viewportTracking={viewportTracking} />
 
         {previewChrome}
 
@@ -1340,6 +1529,7 @@ const PageRoute = () => {
           <LiveRejectedBanner
             reason={liveRefused}
             isEmbedded={isEmbedded}
+            viewportTracking={viewportTracking}
             autoReloading={!autoReloadSkipped && rejectionNotice(liveRefused).action === 'reload'}
             onCopyUnsaved={
               offerCopyUnsaved({
@@ -1352,15 +1542,10 @@ const PageRoute = () => {
             }
           />
         )}
-        {showUnreachable && <LiveUnreachableNotice isEmbedded={isEmbedded} />}
-        {staffNotices}
-
-        {/* Embedded editors have no header: the live status floats instead. */}
-        {isEmbedded && liveHeader && (
-          <div className="fixed bottom-3 right-3 z-40 rounded-full bg-white/95 px-3 py-1.5 shadow-md ring-1 ring-stone-200 backdrop-blur dark:bg-neutral-900/95 dark:ring-neutral-700">
-            <LiveHeaderControls {...liveHeader} compact />
-          </div>
+        {showUnreachable && (
+          <LiveUnreachableNotice isEmbedded={isEmbedded} viewportTracking={viewportTracking} />
         )}
+        {staffNotices}
 
         {leaveBlocker.state === 'blocked' && (
           <LeaveLiveDialog
@@ -1450,11 +1635,14 @@ const PageRoute = () => {
             uploadCapability={uploadCapability}
             live={liveCoverTarget ? { storedUrl: shownCover.url, target: liveCoverTarget } : null}
             highlighted={isPreview && Boolean(previewChanges?.coverChanged)}
+            coverStyle={coverStyle}
+            onChangeCoverStyle={coverHostOrigin ? handleChangeCoverStyle : undefined}
             hosted={
-              coverHostOrigin
+              coverHostOrigin && coverStyle === 'background'
                 ? { classroomSlug: classroom.slug, parentOrigin: coverHostOrigin }
                 : null
             }
+            suppressHoverMenu={comments?.panelOpen}
           />
         )}
 
@@ -1472,10 +1660,27 @@ const PageRoute = () => {
         {/* In the editor window the text sits a little left of centre, so it reads as left
             aligned rather than perfectly centred. The room is reserved on the right, so the
             column centres in what is left: it shifts only when there is slack, and a narrow
-            window can't push it off the left edge. */}
-        <div style={coverHostOrigin ? { paddingRight: 'min(7rem, 8vw)' } : undefined}>
+            window can't push it off the left edge. A small extra left inset (on top of the
+            column's own responsive padding below) keeps it from reading flush against the
+            card's edge now that the card itself has no padding of its own. With the comments
+            panel open there is no slack to center in any more (the panel already took the
+            room on the right): the left inset stays, and the column drops its own max-width
+            to fill what's left. On the right, `comments.css` already pads <body> (from `md`
+            up, the same breakpoint the panel stops being a bottom sheet) by the panel's own
+            width plus a 1rem gap before it — the same 1rem as our own left inset — so no
+            right padding of our own is added here: adding one would double that 1rem gap on
+            the right only, exactly the asymmetry this was meant to fix. */}
+        <div
+          className={
+            coverHostOrigin
+              ? comments?.panelOpen
+                ? 'pl-4'
+                : 'pl-4 pr-[min(7rem,8vw)]'
+              : undefined
+          }
+        >
           <div
-            className={`mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${widthClass} ${shownCover?.url || coverHostOrigin ? 'mt-12' : 'mt-16'}`}
+            className={`mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${comments?.panelOpen ? '' : widthClass} ${shownCover?.url || coverHostOrigin ? 'mt-12' : 'mt-16'}`}
           >
             <div>
               {/* "Add cover" button — always visible in edit mode when no image */}
@@ -1572,6 +1777,9 @@ const PageRoute = () => {
                       collab={{ doc: session.doc, provider: session.provider, user: collab.user }}
                       sectionStats={sectionStats ?? null}
                       comments={comments?.bridge ?? null}
+                      classroomSlug={classroom.slug}
+                      embedParentOrigin={embedParentOrigin}
+                      viewportTracking={viewportTracking}
                     />
                   </Suspense>
                 ) : (
@@ -1624,6 +1832,9 @@ const PageRoute = () => {
                     editable={!saveMergeReport}
                     sectionStats={sectionStats ?? null}
                     comments={comments?.bridge ?? null}
+                    classroomSlug={classroom.slug}
+                    embedParentOrigin={embedParentOrigin}
+                    viewportTracking={viewportTracking}
                   />
                 </Suspense>
               )}

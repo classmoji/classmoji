@@ -99,6 +99,14 @@ interface BlockNoteViewerProps {
   togglesOpen?: boolean;
   /** Called once the view is mounted (the reader's ready signal). */
   onMounted?: () => void;
+  /**
+   * Passed straight through to `CommentsHost`'s own props of the same name —
+   * see its doc comment. Omitted: click-to-focus on a comment stays within
+   * this document's own viewport, as it always has.
+   */
+  classroomSlug?: string;
+  embedParentOrigin?: string | null;
+  viewportTracking?: boolean;
 }
 
 const BlockNoteViewer = ({
@@ -115,6 +123,9 @@ const BlockNoteViewer = ({
   headingAnchors = false,
   togglesOpen = false,
   onMounted,
+  classroomSlug,
+  embedParentOrigin = null,
+  viewportTracking = false,
 }: BlockNoteViewerProps) => {
   const [isMounted, setIsMounted] = useState(false);
   // Stored blocks as the viewer schema can build them (drawableBlocks), once
@@ -279,7 +290,16 @@ const BlockNoteViewer = ({
       cssVariablesResolver={mantine8CssVariables}
     >
       <div className="page-editor pg-reader-sections" ref={containerRef}>
-        {comments ? <CommentsHost editor={editor} bridge={comments} container={container} /> : null}
+        {comments ? (
+          <CommentsHost
+            editor={editor}
+            bridge={comments}
+            container={container}
+            classroomSlug={classroomSlug}
+            embedParentOrigin={embedParentOrigin}
+            viewportTracking={viewportTracking}
+          />
+        ) : null}
         {fade.css ? <style data-testid="section-fade-styles">{fade.css}</style> : null}
         {stepCss ? <style data-testid="step-styles">{stepCss}</style> : null}
         <AssetSrcSetContext.Provider value={srcSets ?? NO_SRC_SETS}>

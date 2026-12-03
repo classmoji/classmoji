@@ -36,8 +36,15 @@ export function useLiveCover(
       if (!doc) return;
       const meta = doc.getMap(META_MAP);
       doc.transact(() => {
-        if (cover) meta.set(COVER_IMAGE_KEY, { url: cover.url, position: cover.position });
-        else meta.delete(COVER_IMAGE_KEY);
+        if (cover) {
+          meta.set(COVER_IMAGE_KEY, {
+            url: cover.url,
+            position: cover.position,
+            ...(cover.style ? { style: cover.style } : {}),
+          });
+        } else {
+          meta.delete(COVER_IMAGE_KEY);
+        }
       });
     },
     [doc]

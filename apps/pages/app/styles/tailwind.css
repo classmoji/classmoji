@@ -223,6 +223,46 @@ html.dark body {
   background-clip: padding-box;
 }
 
+/* The host sizes its iframe to this document's content (`data-auto-height`,
+   set alongside `data-embedded`): no internal scrollbar at all — the document
+   grows to its true height, which is what gets reported to the host, and the
+   host's own window scrolls it instead. Two attribute selectors beat the one
+   above, so this wins without `!important`.
+   `hidden`, not `visible`: on the ROOT element specifically, the CSS spec has
+   the UA treat a computed `visible` as `auto` for the viewport's own
+   scrolling box, so it does NOT actually suppress a scrollbar once content
+   truly exceeds this (still iframe-sized) box — only clipping is suppressed.
+   That gap showed up for real: opening or closing the comments panel narrows
+   (or widens) the available text width a moment before the host's resize of
+   the iframe catches up with the taller (or shorter) reflow, so a real,
+   if brief, scrollbar flashed in — nudging every `position: fixed`/`absolute`
+   control anchored to the window's right edge by its width for that one
+   tick, then snapping back once the host caught up (the "overshoot" in the
+   panel's open/close animation, and the comments button's own jump on
+   close). `hidden` clips that one tick's transient overflow instead of
+   showing it — harmless, since the host's resize follows within the same
+   tick or the next. */
+:root[data-embedded][data-auto-height] {
+  overflow-y: hidden;
+}
+
+/* react-toastify's container is `position: fixed`, pinned to a spot in THIS
+   document's own (now very tall) box — not the browser's viewport, which
+   the host's own scrolling now carries this box within, the same problem
+   the floating toolbar has (embedViewport.ts, which this reads too). A
+   toast that pops up here otherwise shows wherever the top of the full
+   document happens to be, which can be well off whatever part of the card
+   the user is actually looking at. */
+:root[data-embedded][data-auto-height] .Toastify__toast-container {
+  position: absolute;
+}
+:root[data-embedded][data-auto-height] {
+  --toastify-toast-top: var(
+    --embed-viewport-top,
+    max(var(--toastify-toast-offset), env(safe-area-inset-top))
+  );
+}
+
 /* The cover controls in the webapp's editor window, where the host draws the
    image: quiet text buttons in a row above the page. */
 /* Same ink as the metadata labels in the host's header (its dark translucent

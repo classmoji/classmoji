@@ -522,6 +522,8 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
                 });
               }}
               isStaff={isStaff}
+              classSlug={classSlug}
+              rolePrefix={rolePrefix}
             />
           ))}
         </div>

@@ -33,6 +33,30 @@ interface HeaderImageProps {
    * is being repositioned, and its position is sent out as it moves.
    */
   hosted?: { classroomSlug: string; parentOrigin: string } | null;
+  /** Absent reads as 'background' — see `PageCoverStyle`. */
+  coverStyle?: 'background' | 'inset';
+  /**
+   * Offered only where the choice matters (embedded in the windowed host):
+   * toggles between the host's full-bleed background and the traditional
+   * inset cover rendered inline.
+   */
+  onChangeCoverStyle?: (style: 'background' | 'inset') => void;
+  /**
+   * True while the comments panel is open (or opening): the toolbar's
+   * Comments button sits right over this cover, and the instant it's
+   * clicked `EmbeddedFloatingToolbar` unmounts it (it returns null once
+   * `panelOpen`) — the cursor, still at that same screen position, now
+   * hit-tests onto the cover underneath it, which browsers treat as a real
+   * hover change (re-evaluated after any layout change, not just mouse
+   * movement) and fire a genuine `mouseenter` here. The page then also
+   * slides left under the (still stationary) cursor as `comments.css`
+   * pads `<body>` for the panel, which can trigger more of the same. No
+   * debounce on the leave side can hide an entry that shouldn't have
+   * happened in the first place, so this suppresses the menu outright
+   * for as long as the panel is open — a small price (no hover-to-edit
+   * while reading or writing comments) for never flashing.
+   */
+  suppressHoverMenu?: boolean;
 }
 
 const HeaderImage = ({
@@ -44,10 +68,19 @@ const HeaderImage = ({
   live = null,
   highlighted = false,
   hosted = null,
+  coverStyle = 'background',
+  onChangeCoverStyle,
+  suppressHoverMenu = false,
 }: HeaderImageProps) => {
   const [isHovering, setIsHovering] = useState(false);
   const [isRepositioning, setIsRepositioning] = useState(false);
   const [localPosition, setLocalPosition] = useState(position);
+  const hoverHideTimer = useRef<number | null>(null);
+  const cancelHoverHide = useCallback(() => {
+    if (hoverHideTimer.current) window.clearTimeout(hoverHideTimer.current);
+    hoverHideTimer.current = null;
+  }, []);
+  useEffect(() => cancelHoverHide, [cancelHoverHide]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -106,14 +139,16 @@ const HeaderImage = ({
   const handleSavePosition = useCallback(() => {
     setIsRepositioning(false);
     if (live) {
-      if (live.storedUrl) live.target.setCover({ url: live.storedUrl, position: localPosition });
+      if (live.storedUrl) {
+        live.target.setCover({ url: live.storedUrl, position: localPosition, style: coverStyle });
+      }
       return;
     }
     fetcher.submit(
-      { intent: 'set-header-image', url: imageUrl, position: localPosition },
+      { intent: 'set-header-image', url: imageUrl, position: localPosition, style: coverStyle },
       { method: 'POST', encType: 'application/json' }
     );
-  }, [fetcher, imageUrl, localPosition, live]);
+  }, [fetcher, imageUrl, localPosition, live, coverStyle]);
 
   const handleCancelReposition = useCallback(() => {
     setLocalPosition(positionBeforeReposition.current);
@@ -158,14 +193,14 @@ const HeaderImage = ({
     if (!item) return;
     if (live) {
       // `choose` has already fetched the display URL for the reference.
-      live.target.setCover({ url: item.ref, position: 50 });
+      live.target.setCover({ url: item.ref, position: 50, style: coverStyle });
       return;
     }
     fetcher.submit(
-      { intent: 'set-header-image', url: item.ref, position: 50 },
+      { intent: 'set-header-image', url: item.ref, position: 50, style: coverStyle },
       { method: 'POST', encType: 'application/json' }
     );
-  }, [fetcher, media, live]);
+  }, [fetcher, media, live, coverStyle]);
 
   // Hidden file input (shared by add + change)
   const fileInput = (
@@ -242,6 +277,15 @@ const HeaderImage = ({
             <button type="button" onClick={handleStartReposition} className="hosted-cover-btn">
               Reposition
             </button>
+            {onChangeCoverStyle && (
+              <button
+                type="button"
+                onClick={() => onChangeCoverStyle(coverStyle === 'inset' ? 'background' : 'inset')}
+                className="hosted-cover-btn"
+              >
+                {coverStyle === 'inset' ? 'Glass' : 'Inset'}
+              </button>
+            )}
             <button type="button" onClick={handleRemove} className="hosted-cover-btn">
               Remove
             </button>
@@ -261,8 +305,24 @@ const HeaderImage = ({
         backgroundImage: `url(${imageUrl})`,
         backgroundPosition: `center ${localPosition}%`,
       }}
-      onMouseEnter={() => !isRepositioning && setIsHovering(true)}
-      onMouseLeave={() => !isRepositioning && setIsHovering(false)}
+      onMouseEnter={() => {
+        if (isRepositioning || suppressHoverMenu) return;
+        cancelHoverHide();
+        setIsHovering(true);
+      }}
+      onMouseLeave={() => {
+        if (isRepositioning) return;
+        // Debounced, not immediate: clicking a control that sits over this
+        // cover (the comments toggle, inside its band) slides something else
+        // — the comments panel — over this same spot a moment later. The
+        // browser then hands hover to that now-topmost element and fires a
+        // real `mouseleave` here, even though the pointer never moved; an
+        // immediate hide reads as the menu flashing off right on the click.
+        // A short delay lets a hand-off like that settle unnoticed, while a
+        // genuine mouse-away still hides it almost as fast.
+        cancelHoverHide();
+        hoverHideTimer.current = window.setTimeout(() => setIsHovering(false), 160);
+      }}
       onMouseDown={isRepositioning ? handleMouseDown : undefined}
       onTouchStart={isRepositioning ? handleTouchStart : undefined}
     >
@@ -306,8 +366,12 @@ const HeaderImage = ({
         </div>
       )}
 
-      {/* Hover controls (edit mode, not repositioning) */}
-      {editMode && isHovering && !isRepositioning && !isBusy && (
+      {/* Hover controls (edit mode, not repositioning). Gated on
+          `suppressHoverMenu` directly, not just on the entry handler above:
+          a real hover from before the panel opened could already have
+          `isHovering` true, and this is the one check that can never race a
+          browser-internal hover re-evaluation. */}
+      {editMode && isHovering && !isRepositioning && !isBusy && !suppressHoverMenu && (
         <div className="absolute inset-0 bg-black/10 flex items-center justify-center gap-2 z-10">
           <button type="button" onClick={handleChangeCover} className="header-image-btn">
             Change cover
@@ -320,6 +384,15 @@ const HeaderImage = ({
           <button type="button" onClick={handleStartReposition} className="header-image-btn">
             Reposition
           </button>
+          {onChangeCoverStyle && (
+            <button
+              type="button"
+              onClick={() => onChangeCoverStyle(coverStyle === 'inset' ? 'background' : 'inset')}
+              className="header-image-btn"
+            >
+              {coverStyle === 'inset' ? 'Glass' : 'Inset'}
+            </button>
+          )}
           <button type="button" onClick={handleRemove} className="header-image-btn">
             Remove
           </button>
