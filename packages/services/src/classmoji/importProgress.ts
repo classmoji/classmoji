@@ -454,3 +454,101 @@ export function overallPercent(progress: ImportProgress): number {
   if (total === 0) return 100;
   return Math.round((done / total) * 100);
 }
+
+// ─── The audit row of a finished import ─────────────────────────────────────
+
+/** The numeric counts an `import_finished` row carries, in this order. */
+const FINISHED_COUNT_KEYS = [
+  'repositories',
+  'assignments',
+  'quizzes',
+  'grade_mappings',
+  'calendar_events',
+  'pages',
+  'slides',
+  'modules',
+  'duplicated_templates',
+] as const;
+
+/** A count as stored, or 0: a non-negative whole number only. */
+const countOf = (value: unknown) =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0;
+
+/**
+ * A job warning that is a note about what the importer may copy, not an item
+ * that failed or was skipped while copying: shown to a non-owner of the source
+ * when their selection of its API keys was dropped. Stored in the job's
+ * `warnings` with the item warnings (the banner lists them together), so it is
+ * told apart by this exact text.
+ */
+export const API_KEYS_STRIPPED_NOTE =
+  'AI API keys were not copied — only an owner of the source classroom can copy its keys.';
+
+/** Every job warning that is a note (see API_KEYS_STRIPPED_NOTE), not an item warning. */
+export const IMPORT_NOTES: readonly string[] = [API_KEYS_STRIPPED_NOTE];
+
+/** Whether a stored job warning is a note rather than an item that failed or was skipped. */
+export const isImportNote = (warning: unknown): boolean =>
+  typeof warning === 'string' && IMPORT_NOTES.includes(warning);
+
+/** The coarse phase names a failure is recorded under; anything else is `start`. */
+const FAILED_PHASES: readonly string[] = [
+  'config',
+  'repositories',
+  'templates',
+  'content',
+  'modules',
+];
+
+/**
+ * The `data` of the one IMPORT_JOB / UPDATE row an import writes when its job
+ * reaches a final state (`event: 'import_finished'`), from the job row alone:
+ *
+ *   - `status`: `completed`, `partial` (completed with at least one item that
+ *     failed or was skipped while copying) or `failed`. A note
+ *     (`isImportNote`) alone leaves a complete import `completed`;
+ *   - `source_classroom_id`, the classroom copied FROM (the row itself goes in
+ *     the classroom copied into);
+ *   - `counts`: what the job imported, per kind (`settings` says whether any
+ *     setting was copied); `warnings`: how many warnings it collected in all,
+ *     `notes` how many of those are notes;
+ *   - `failed_phase`, for a failure: the coarse phase it stopped in
+ *     (`ImportJob.phase`), or `start` when it stopped before any phase.
+ *
+ * Counts and codes only: no titles, no warning or error text. Null while the
+ * job is not finished (PENDING or RUNNING), so nothing is written for it.
+ */
+export function importFinishedAuditData(job: {
+  status: string;
+  phase: string | null;
+  source_classroom_id: string;
+  progress: unknown;
+  warnings: unknown;
+}): Record<string, unknown> | null {
+  if (job.status !== 'COMPLETED' && job.status !== 'FAILED') return null;
+  const stored =
+    typeof job.progress === 'object' && job.progress !== null
+      ? ((job.progress as { counts?: unknown }).counts ?? {})
+      : {};
+  const raw = (typeof stored === 'object' && stored !== null ? stored : {}) as Record<
+    string,
+    unknown
+  >;
+  const counts: Record<string, number | boolean> = { settings: raw.settings === true };
+  for (const key of FINISHED_COUNT_KEYS) counts[key] = countOf(raw[key]);
+  const storedWarnings: unknown[] = Array.isArray(job.warnings) ? job.warnings : [];
+  const warnings = storedWarnings.length;
+  const notes = storedWarnings.filter(isImportNote).length;
+  const failed = job.status === 'FAILED';
+  return {
+    event: 'import_finished',
+    status: failed ? 'failed' : warnings - notes > 0 ? 'partial' : 'completed',
+    source_classroom_id: job.source_classroom_id,
+    counts,
+    warnings,
+    notes,
+    ...(failed
+      ? { failed_phase: job.phase && FAILED_PHASES.includes(job.phase) ? job.phase : 'start' }
+      : {}),
+  };
+}

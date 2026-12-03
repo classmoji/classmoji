@@ -70,6 +70,43 @@ const findOrphanedRepository = async (repositoryId: string, classroomId: string)
   return { id: repository.id, title: repository.title };
 };
 
+/**
+ * The assignment fields each action writes: what the assignment form sends
+ * (AssignmentFormModal), plus `is_published`. Anything else in the body is
+ * left out, so grades are released only through the "Grades released"
+ * control (`api.gitRepoAssignment` updateGradeRelease) or MCP
+ * assignment_update, and a quiz's close date only through the quiz.
+ */
+const FORM_FIELDS = [
+  'title',
+  'weight',
+  'is_extra_credit',
+  'is_published',
+  'description',
+  'student_deadline',
+  'grader_deadline',
+  'release_at',
+  'tokens_per_hour',
+  'submission_mode',
+  'page_ids',
+  'slide_ids',
+] as const;
+const CREATE_FIELDS = [
+  ...FORM_FIELDS,
+  'module_id',
+  'type',
+  'repository_id',
+  'quiz_id',
+  'form_id',
+] as const;
+const UPDATE_FIELDS = FORM_FIELDS;
+
+const pickFields = (
+  body: Record<string, unknown>,
+  fields: readonly string[]
+): Record<string, unknown> =>
+  Object.fromEntries(fields.filter(field => body[field] !== undefined).map(f => [f, body[f]]));
+
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const { class: classSlug } = params;
 
@@ -108,15 +145,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     },
     async create() {
       try {
-        const {
-          template,
-          repo_name,
-          repository_type,
-          team_formation_mode,
-          max_team_size,
-          tag_id,
-          ...assignmentData
-        } = data;
+        const { template, repo_name, repository_type, team_formation_mode, max_team_size, tag_id } =
+          data;
+        const assignmentData = pickFields(data, CREATE_FIELDS);
         // A quiz and its assignment are made together in the quiz form; the
         // service refuses a QUIZ assignment on its own too. Type is fixed at
         // creation, so update needs no matching check.
@@ -193,9 +224,13 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           );
           assignmentData.repository_id = repository.id;
         }
+        // The service checks the values; this only keeps out fields the form
+        // never sends.
         const created = await ClassmojiService.assignment.createInClassroom(
           classroom.id,
-          assignmentData
+          assignmentData as unknown as Parameters<
+            typeof ClassmojiService.assignment.createInClassroom
+          >[1]
         );
         // Created published into a published repository: put it into the
         // student repos that already exist, as the module card's Publish does.
@@ -229,7 +264,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     },
     async update() {
       try {
-        const { id, ...updates } = data;
+        const { id } = data;
+        const updates = pickFields(data, UPDATE_FIELDS);
         // A quiz's assignment is written only where the classroom shows
         // quizzes; elsewhere this page lists none, so there is none to write.
         const target = await ClassmojiService.assignment.findByIdInClassroom(id, classroom.id);

@@ -35,7 +35,7 @@ export const routeCategories = {
   },
   assessment: {
     label: 'Assessment',
-    items: ['grades', 'grading', 'regrade-requests', 'tokens', 'ask-moji'],
+    items: ['grading', 'grades', 'regrade-requests', 'tokens', 'ask-moji'],
   },
   people: {
     label: 'People',
@@ -142,7 +142,7 @@ export const routes = {
   },
   grades: {
     link: '/grades',
-    label: 'Grades',
+    label: 'Gradebook',
     icon: IconNumber,
     // Letter grades and per-student comments are a teaching-staff surface:
     // OWNER and TEACHER, matching the gate on the grades route itself. The
@@ -154,9 +154,8 @@ export const routes = {
     link: '/grading',
     label: 'Grading',
     icon: IconChecklist,
-    // The queue lists what the viewer is assigned to grade, and any staff role
-    // can be flagged as a grader — not assistants alone.
-    roles: ['TEACHER', 'ASSISTANT'],
+    // Any teaching-team role can be flagged as a grader, not just assistants.
+    roles: ['OWNER', 'TEACHER', 'ASSISTANT'],
     category: 'assessment',
   },
   'regrade-requests': {

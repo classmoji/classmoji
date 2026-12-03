@@ -138,7 +138,7 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.assignments#create': 'route:web:assignments.create',
   'admin.$class.assignments#update': 'route:web:assignments.update',
   'admin.$class.assignments#delete': 'route:web:assignments.delete',
-  'admin.$class.repos#delete': 'route:web:repos.delete',
+  'admin.$class.repos#delete': 'service:repository.deleteById',
   'admin.$class.repos#publish': 'route:web:repos.publish',
   'admin.$class.repos#publishAssignment': 'route:web:repos.publish_assignment',
   'admin.$class.repos#unpublish': 'route:web:repos.unpublish',
@@ -243,8 +243,8 @@ const ACTIONS: Record<string, Entry> = {
     'service:gitRepoAssignment.setLateOverrideForSubmission',
   'api.gitRepoAssignment.$class#deleteSubmission': 'service:HelperService.deleteSubmission',
   'api.gitRepoAssignment.$class#updateGradeRelease': 'service:assignment.setGradesReleased',
-  'admin.$class.assignments_.$id#addGrader': 'service:HelperService.addGraderInClassroom',
-  'admin.$class.assignments_.$id#removeGrader': 'service:HelperService.removeGraderInClassroom',
+  'api.gitRepoAssignment.$class#addGrader': 'service:HelperService.addGraderInClassroom',
+  'api.gitRepoAssignment.$class#removeGrader': 'service:HelperService.removeGraderInClassroom',
   'admin.$class.assignments_.$id.assign-graders#*':
     'service:gitRepoAssignmentGrader.assignGradersToAssignment',
   'admin.$class.repos_.$title.assign-graders#*':
@@ -252,6 +252,7 @@ const ACTIONS: Record<string, Entry> = {
   // The settings service records the release on its GRADES row.
   'admin.$class.grades#set-final-grades-released': 'service:classroom.updateSettings',
   'admin.$class.grades#*': 'route:web:grades.update_letter_grade',
+  'admin.$class.grades#update-comment': 'route:web:grades.update_comment',
   'admin.$class.students_.$login#update-comment': 'route:web:student.update_comment',
   'admin.$class.students_.$login#update-letter-grade': 'route:web:student.update_letter_grade',
   'admin.$class.students_.$login#update-school-id': 'route:web:student.update_school_id',

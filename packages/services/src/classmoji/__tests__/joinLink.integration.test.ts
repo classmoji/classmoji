@@ -148,6 +148,31 @@ describe.skipIf(!RUN)('class invite link (integration)', () => {
     expect(await prisma.classroomInvite.count({ where: { classroom_id: classY } })).toBe(0);
   });
 
+  it('says whether the write changed anything, from the state it replaced', async () => {
+    const z = await makeClassroom('changed');
+    // Off already: saving off again changes nothing.
+    expect(await joinLink.updateJoinLink(z, { enabled: false })).toEqual({
+      enabled: false,
+      code: null,
+      changed: false,
+    });
+    const on = await joinLink.updateJoinLink(z, { enabled: true });
+    expect(on).toMatchObject({ enabled: true, changed: true });
+    expect(await joinLink.updateJoinLink(z, { enabled: true })).toEqual({ ...on, changed: false });
+    // A reset always replaces the code.
+    const reset = await joinLink.updateJoinLink(z, { reset: true });
+    expect(reset.changed).toBe(true);
+    expect(reset.code).not.toBe(on.code);
+    // Two owners turning it off at once: exactly one of the writes changed it.
+    const both = await Promise.all([
+      joinLink.updateJoinLink(z, { enabled: false }),
+      joinLink.updateJoinLink(z, { enabled: false }),
+    ]);
+    expect(both.map(result => result.changed).sort()).toEqual([false, true]);
+    // Classroom X is untouched by Z's writes.
+    expect((await joinLink.getJoinLink(classX)).enabled).toBe(true);
+  });
+
   it('stops the old code on reset, and lets nobody in while off', async () => {
     const { code: oldCode } = await joinLink.getJoinLink(classX);
     const reset = await joinLink.updateJoinLink(classX, { reset: true });
@@ -183,6 +208,54 @@ describe.skipIf(!RUN)('class invite link (integration)', () => {
     );
     expect(await rolesIn(classroomId, d)).toEqual([]);
   });
+
+  it(
+    'a toggle does not wait behind an open insert referencing the classroom',
+    { timeout: 20_000 },
+    async () => {
+      const classroomId = await makeClassroom(`lock-${randomUUID().slice(0, 4)}`);
+      // The code exists first: toggling the switch then writes no key column.
+      await joinLink.updateJoinLink(classroomId, { enabled: true });
+
+      // A transaction that inserts a row referencing the classroom (as a
+      // team-set run or a form response does) holds a key-share lock on the
+      // classroom row until it ends. Kept open until released (at most 4 s).
+      let release!: () => void;
+      const released = new Promise<void>(resolve => (release = resolve));
+      let ready!: () => void;
+      const started = new Promise<void>(resolve => (ready = resolve));
+      const holder = prisma.$transaction(
+        async tx => {
+          await tx.module.create({ data: { classroom_id: classroomId, title: `held ${suite}` } });
+          ready();
+          await released;
+        },
+        { maxWait: 10_000, timeout: 30_000 }
+      );
+      await Promise.race([started, holder]);
+      const bound = setTimeout(release, 4_000);
+      try {
+        // The holder really holds a lock FOR UPDATE would wait behind.
+        await expect(
+          prisma.$transaction(async tx => {
+            await tx.$executeRaw`SET LOCAL lock_timeout = '300ms'`;
+            await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${classroomId} FOR UPDATE`;
+          })
+        ).rejects.toThrow();
+
+        const start = performance.now();
+        const off = await joinLink.updateJoinLink(classroomId, { enabled: false });
+        const ms = performance.now() - start;
+        expect(off).toMatchObject({ enabled: false, changed: true });
+        // Done while the holder is still open, without waiting for it.
+        expect(ms).toBeLessThan(2_000);
+      } finally {
+        clearTimeout(bound);
+        release();
+        await holder;
+      }
+    }
+  );
 
   it('refuses malformed and unknown codes alike', async () => {
     const e = await makeUser('e');

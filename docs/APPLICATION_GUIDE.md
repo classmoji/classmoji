@@ -158,12 +158,12 @@ await assertClassroomAccess({
 A student still sees their OWN grades — the per-assignment marks on their
 assignments page, and via the `my_grades` MCP tool. The **gradebook** row above
 is the staff-facing overview: every student's row at once, one column per
-published assignment. The letter-grade override and the private staff note live
-on the **student report** (`admin.$class.students_.$login`, re-exported for
-teachers). A student never sees the staff note, nor the letter override until
+published assignment. The letter-grade override (its **Override** column) and the
+private staff note (the note icon beside each name) are edited there and on the
+**student report** (`admin.$class.students_.$login`, re-exported for teachers). A student never sees the staff note, nor the letter override until
 the owner clicks **Release final grades** on the gradebook
 (`final_grades_released`; the same button hides them again): from then on each
-student sees the gradebook's Letter column, override included, as their final
+student sees their override, or else the gradebook's Letter, as their final
 grade on their dashboard and in `my_grades`. Before that, where the owner turns
 on **Show students an estimated grade** (Settings → Grades,
 `show_grades_to_students`), a student sees an estimate computed from released

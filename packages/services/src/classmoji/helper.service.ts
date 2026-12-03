@@ -264,8 +264,8 @@ export const showsGradeSummary = (
  * The one grade line a student is shown, for the dashboard and MCP alike:
  *
  *   - final grades released and the student has one: their final grade,
- *     exactly the gradebook's Letter column (`finalStudentGrade`: the letter
- *     override, else the letter over all graded work);
+ *     the gradebook's Override, else its Letter (`finalStudentGrade`: the
+ *     letter override, else the letter over all graded work);
  *   - else, where the estimate is on: the estimate over released work only,
  *     which never reads the override (`estimateStudentGrade`);
  *   - else null.

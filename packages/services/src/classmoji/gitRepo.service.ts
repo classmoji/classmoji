@@ -5,6 +5,11 @@ import getPrisma, {
 } from '@classmoji/database';
 import { displayUsername, sortNaturallyBy, withLogins } from '@classmoji/utils';
 import type { GitProvider, Prisma } from '@classmoji/database/client';
+import {
+  DELETED_SUBMISSION_SELECT,
+  SUBMISSION_DELETE_TX,
+  deletedSubmissionRowsAuditData,
+} from './gitRepoAssignment.service.ts';
 
 interface RepositoryCreatePayload {
   repositoryId: string;
@@ -279,6 +284,43 @@ export const deleteInClassroom = async (id: string, classroomId: string) => {
   });
   if (count !== 1) throw new Error('Git repo not found in classroom');
   return { id };
+};
+
+/**
+ * `deleteInClassroom`, answering what the delete took with it: how many
+ * submissions, and their grades and other rows as
+ * `deletedSubmissionRowsAuditData` totals them (at most `DELETED_GRADES_MAX`
+ * grades listed). Read in the delete's own transaction, under the repository
+ * row's lock and then its submissions' (in id order), so the totals are what
+ * went. Throws as `deleteInClassroom` does for an id of another classroom.
+ * The transaction may run as long as a repository with many submissions takes
+ * to delete (`SUBMISSION_DELETE_TX`).
+ */
+export const deleteInClassroomWithSnapshot = async (id: string, classroomId: string) => {
+  if (!isScopedId(id)) throw new Error('Invalid git repo id');
+  if (!isScopedId(classroomId)) throw new Error('Invalid classroom id');
+
+  return getPrisma().$transaction(async tx => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM git_repos WHERE id = ${id} AND classroom_id = ${classroomId} FOR UPDATE`;
+    if (locked.length !== 1) throw new Error('Git repo not found in classroom');
+    await tx.$queryRaw`
+        SELECT id FROM git_repo_assignments WHERE git_repo_id = ${id} ORDER BY id FOR UPDATE`;
+    const submissions = await tx.gitRepoAssignment.findMany({
+      where: { git_repo_id: id },
+      orderBy: { id: 'asc' },
+      select: DELETED_SUBMISSION_SELECT,
+    });
+    const { count } = await tx.gitRepo.deleteMany({ where: { id, classroom_id: classroomId } });
+    if (count !== 1) throw new Error('Git repo not found in classroom');
+    return {
+      id,
+      removed: {
+        submissions_count: submissions.length,
+        ...deletedSubmissionRowsAuditData(submissions),
+      },
+    };
+  }, SUBMISSION_DELETE_TX);
 };
 
 export const update = async (repoId: string, data: Prisma.GitRepoUpdateInput) => {

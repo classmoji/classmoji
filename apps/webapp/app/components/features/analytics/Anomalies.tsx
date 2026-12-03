@@ -1,4 +1,3 @@
-import { Tag } from 'antd';
 import {
   lateCommitRatio,
   isMegaCommit,
@@ -6,21 +5,38 @@ import {
   busFactor,
   dumpAndRun,
 } from '@classmoji/services/flags';
+import Callout from './Callout';
 import type { CommitRecord } from './CommitTimeline';
 import type { ContributorRecord } from './GitHubStatsPanel';
 
+export type AnomalySnapshot = {
+  commits: CommitRecord[];
+  contributors: ContributorRecord[];
+  total_additions: number;
+  total_deletions: number;
+};
+
 export interface AnomaliesProps {
-  snapshot: {
-    commits: CommitRecord[];
-    contributors: ContributorRecord[];
-    total_additions: number;
-    total_deletions: number;
-  };
+  snapshot: AnomalySnapshot;
   deadline: string | null;
 }
 
+/** Mirrors the <Anomalies> flag rules without building their JSX. */
+export function hasAnomalies(snapshot: AnomalySnapshot, deadline: string | null): boolean {
+  const { commits, contributors, total_additions, total_deletions } = snapshot;
+  const deadlineDate = deadline ? new Date(deadline) : null;
+
+  if (lateCommitRatio(commits, deadlineDate) > 0.3) return true;
+  if (commits.some(c => isMegaCommit(c, total_additions, total_deletions))) return true;
+  if (dumpAndRun(commits, deadlineDate)) return true;
+  const bus = busFactor(contributors);
+  if (bus && bus.share > 0.7) return true;
+  if (commits.length > 3 && averageCommitQuality(commits) < 0.3) return true;
+  return false;
+}
+
 /**
- * Compact anomaly chips computed from a repo analytics snapshot.
+ * Flagged-condition callouts computed from a repo analytics snapshot.
  * Pure client-side — all heuristics are imported from @classmoji/services
  * (which only depends on types). Returns null when no flags fire.
  */
@@ -28,44 +44,48 @@ const Anomalies = ({ snapshot, deadline }: AnomaliesProps) => {
   const { commits, contributors, total_additions, total_deletions } = snapshot;
   const deadlineDate = deadline ? new Date(deadline) : null;
 
-  const chips: React.ReactNode[] = [];
+  const flags: React.ReactNode[] = [];
 
   // Late commits
   const lateRatio = lateCommitRatio(commits, deadlineDate);
   if (lateRatio > 0.3) {
-    chips.push(
-      <Tag key="late" color="red" data-testid="anomaly-late" className="dark:border-red-800">
-        Late commits {(lateRatio * 100).toFixed(0)}%
-      </Tag>
+    flags.push(
+      <Callout key="late" tone="danger" testId="anomaly-late">
+        <span className="font-medium">Late commits:</span> {(lateRatio * 100).toFixed(0)}% —
+        landed after the deadline
+      </Callout>
     );
   }
 
   // Mega commit (first one we find)
   const mega = commits.find(c => isMegaCommit(c, total_additions, total_deletions));
   if (mega) {
-    chips.push(
-      <Tag key="mega" color="orange" data-testid="anomaly-mega" className="dark:border-orange-800">
-        Mega commit {mega.sha.slice(0, 7)}
-      </Tag>
+    flags.push(
+      <Callout key="mega" tone="warn" testId="anomaly-mega">
+        <span className="font-medium">Mega commit:</span> {mega.sha.slice(0, 7)} — over 40% of
+        all changes landed in this one commit
+      </Callout>
     );
   }
 
   // Dump and run
   if (dumpAndRun(commits, deadlineDate)) {
-    chips.push(
-      <Tag key="dump" color="red" data-testid="anomaly-dump" className="dark:border-red-800">
-        Dump-and-run
-      </Tag>
+    flags.push(
+      <Callout key="dump" tone="danger" testId="anomaly-dump">
+        <span className="font-medium">Dump-and-run</span> — every commit landed within 24 hours
+        of the deadline
+      </Callout>
     );
   }
 
   // Bus factor
   const bus = busFactor(contributors);
   if (bus && bus.share > 0.7) {
-    chips.push(
-      <Tag key="bus" color="gold" data-testid="anomaly-bus" className="dark:border-yellow-800">
-        Bus factor · {bus.login} {(bus.share * 100).toFixed(0)}%
-      </Tag>
+    flags.push(
+      <Callout key="bus" tone="warn" testId="anomaly-bus">
+        <span className="font-medium">Bus factor:</span> {bus.login} authored{' '}
+        {(bus.share * 100).toFixed(0)}% of all commits
+      </Callout>
     );
   }
 
@@ -73,19 +93,20 @@ const Anomalies = ({ snapshot, deadline }: AnomaliesProps) => {
   if (commits.length > 3) {
     const quality = averageCommitQuality(commits);
     if (quality < 0.3) {
-      chips.push(
-        <Tag key="weak" color="default" data-testid="anomaly-weak" className="dark:border-gray-700">
-          Weak messages
-        </Tag>
+      flags.push(
+        <Callout key="weak" tone="neutral" testId="anomaly-weak">
+          <span className="font-medium">Weak messages</span> — short or filler commit messages
+          {" ('update', 'fix', 'wip')"}
+        </Callout>
       );
     }
   }
 
-  if (chips.length === 0) return null;
+  if (flags.length === 0) return null;
 
   return (
-    <div className="flex flex-wrap gap-2 mb-6" data-testid="anomaly-chips">
-      {chips}
+    <div className="flex flex-col items-start gap-1.5" data-testid="anomaly-chips">
+      {flags}
     </div>
   );
 };

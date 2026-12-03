@@ -43,7 +43,7 @@ vi.mock('../../classmoji/index.ts', () => ({
     },
     gitRepo: {
       deleteById: (...a: unknown[]) => mocks.deleteById(...a),
-      deleteInClassroom: (...a: unknown[]) => mocks.deleteInClassroom(...a),
+      deleteInClassroomWithSnapshot: (...a: unknown[]) => mocks.deleteInClassroom(...a),
     },
   },
 }));
@@ -252,6 +252,10 @@ describe('removeGraderInClassroom', () => {
 });
 
 describe('deleteRepository', () => {
+  beforeEach(() => {
+    mocks.deleteInClassroom.mockResolvedValue({ id: 'gr-1', removed: null });
+  });
+
   it('deletes the row through the classroom-scoped delete when given a classroom id', async () => {
     await HelperService.deleteRepository({
       id: 'gr-1',

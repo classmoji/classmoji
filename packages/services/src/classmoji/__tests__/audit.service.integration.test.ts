@@ -193,27 +193,30 @@ describe.skipIf(!RUN)('audit writer (integration)', () => {
 
     it('JOIN, LEAVE, JOIN is three rows; JOIN, JOIN is one', async () => {
       for (const action of ['COLLAB_JOIN', 'COLLAB_LEAVE', 'COLLAB_JOIN'] as const) {
-        await write(row({ action, data: undefined }));
+        await write(row({ action }));
       }
       expect((await rowsFor()).map(r => [r.action, r.count])).toEqual([
         ['COLLAB_JOIN', 1],
         ['COLLAB_LEAVE', 1],
         ['COLLAB_JOIN', 1],
       ]);
-      await write(row({ action: 'COLLAB_JOIN', data: undefined }));
+      await write(row({ action: 'COLLAB_JOIN' }));
       expect((await rowsFor()).map(r => r.count)).toEqual([1, 1, 2]);
     });
 
-    it('missing data, null data and JSON null are the same; {} is not', async () => {
-      await write(row({ data: undefined }));
-      await write(row({ data: null }));
-      await write(row({ data: undefined }));
-      expect((await rowsFor()).map(r => r.count)).toEqual([3]);
-
-      await write(row({ data: {} }));
-      await write(row({ data: {} }));
-      await write(row({ data: null }));
-      expect((await rowsFor()).map(r => r.count)).toEqual([3, 2, 1]);
+    it('a row without data.tool is refused and nothing is written', async () => {
+      vi.stubEnv('NODE_ENV', 'development');
+      try {
+        const before = (await rowsFor()).length;
+        for (const data of [undefined, null, {}, { note: 'x' }, { tool: '' }]) {
+          await expect(
+            write(row({ data: data as unknown as Parameters<typeof audit.create>[0]['data'] }))
+          ).rejects.toMatchObject({ name: 'AuditInputError' });
+        }
+        expect(await rowsFor()).toHaveLength(before);
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
 
     it('a null resource_id matches only null', async () => {
