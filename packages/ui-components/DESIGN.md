@@ -1,0 +1,172 @@
+# Classmoji Design Language
+
+Snapshot as of 2026-12-03. This is a reference, not enforcement — nothing checks it against the
+code. If you add or change a token, component or variant, update the matching entry here in the
+same PR, or the next person (human or AI) trusts a stale answer.
+
+## For humans
+
+This package (`@classmoji/ui-components`) is the one place classmoji's visual language is
+actually defined: CSS custom properties in `styles/tokens.css` (color, radius, shadow, type),
+their Tailwind `@theme` mapping in `styles/theme.css`, a handful of plain CSS component classes in
+`styles/components.css` (`.btn`, `.card`, `.chip`, `.panel`, `.evt`, `.cm-callout`, `.cm-banner`…),
+and the React components that wrap them (`Button`, `Card`, `Chip`, `Avatar`, `StatusBadge`,
+`Callout`, an icon library, and a few others). The webapp, slides app and admin app all import
+from here rather than forking their own copies.
+
+**The one rule:** if a token already names a color, radius, shadow or type size, use it — through
+the React component, the CSS class, or the Tailwind utility `theme.css` generates from it
+(`bg-mint-bg`, `text-ink-2`, `border-line`, …) — instead of writing a new hex value or reaching
+for Tailwind's default palette (`gray-300`, `indigo-500`, etc.). Reaching for the default palette
+is how the inconsistencies below happened.
+
+Everything else in the apps — antd (modals, drawers, tooltips, selects, tables), and a long tail
+of older app-local components under `apps/webapp/app/components/ui/` and `.../shared/` predating
+this package's "Phase 2 redesign" — is still part of the product's look, just not owned by this
+package. antd is itself theme-token-driven (`apps/webapp/app/config/antd.ts`), so it's the right
+tool for anything in its wheelhouse; the app-local components are a mix of correctly
+token-based one-offs and drift that happened before this package existed. The AI-facing section
+below calls out the drift inline, at the component it should have matched instead.
+
+**A concrete bug this file surfaced while being written:** the brand green is defined in two
+places that have quietly drifted apart. `packages/ui-components/styles/tokens.css`'s `--accent`
+is `#21883d`; `apps/webapp/app/config/theme.ts`'s `PRIMARY_500` (what antd's `colorPrimary` reads)
+is `#1f883d` — one hex digit off. `theme.ts`'s own header comment says to update both files
+together; they didn't stay in sync. Worth a one-line fix in its own small PR.
+
+The other written convention in this codebase is AGENTS.md's **Standard Page Layout** (the
+header + floating-card recipe for list/index pages) — that stays the canonical source for that
+pattern; see the drift note under [Card](#card) for how its card recipe has diverged from this
+package's.
+
+---
+
+## For an AI agent: tokens and components
+
+### Decision order
+
+1. Does `@classmoji/ui-components` export a component for this? Use it (table below).
+2. Does a CSS class in `components.css` cover it with no React wrapper yet (`.panel`, `.bar`,
+   `.sep`, `.row-hover`, `.dot`, `.evt`, `.cm-banner`)? Apply the class directly.
+3. Is it a modal, drawer, dropdown, tooltip, form control, table, or anything else in antd's
+   wheelhouse? Use antd — it's themed from the same brand values (`apps/webapp/app/config/antd.ts`
+   / `antdDark.ts`), with antd-version-diff patches in `styles/antd.css`.
+4. None of the above, and you're styling with Tailwind: use the token-backed utilities
+   (`bg-panel`, `text-ink-0`, `border-line-cool`, `bg-mint-bg text-mint-ink border-mint-bord`, …),
+   never the default palette (`gray-*`, `indigo-*`, raw hex).
+5. You need a semantic color for a *kind of thing* that has no token yet (a new coursework type,
+   a new status): pick the nearest existing semantic family (table below) before inventing one.
+   A new token is a bigger, deliberate change — propose it, don't improvise a hex value.
+
+### Color tokens — what each family means
+
+Every color below has a light and dark value (`tokens.css` `:root` vs `html.dark`); use the
+token/class/utility, never the literal hex, so dark mode comes free.
+
+**Neutrals & surfaces** — `--paper`/`--paper-2` (page background wash), `--panel`/`--panel-tint`/
+`--panel-hover` (card/surface backgrounds), `--sidebar`/`--sidebar-hover`, `--line`/`--line-2`/
+`--line-strong`/`--line-cool` (borders, weakest to strongest), `--ink-0`…`--ink-4` (text,
+strongest to weakest — `ink-0` is body text, `ink-3`/`ink-4` are the dimmest text still required
+to meet contrast), `--bg-page` (flat page background, no gradients). Tailwind: `bg-panel`,
+`text-ink-2`, `border-line`, `bg-bg-0`/`bg-bg-1`/`bg-bg-2`/`bg-bg-3` (aliases for paper/panel/
+sidebar/paper-2).
+
+**Accent** — `--accent`/`--accent-hover`/`--accent-soft`/`--accent-soft-2`/`--accent-ink`. The
+brand green, user-configurable per classroom via the Tweaks panel. `--violet*` names are a kept
+legacy alias for the same values (some older components, e.g. `StatusBadge`'s "Open" pill, still
+reference `--violet-soft`/`--violet-ink` — same color, older name, not a conflict).
+
+**Semantic family palette** — six families, each with `*-bg`/`*-bord`/`*-ink` (fill, border, text),
+used by chips, event pills and banners. The family says **what kind of thing** something is, not
+how urgent it is:
+
+| Family | Tokens | Current meaning |
+|---|---|---|
+| mint | `--mint-bg/-bord/-ink` | Quiz content; also "done/graded" status |
+| peach | `--peach-bg/-bord/-ink` | Assignment/repo content |
+| sky | `--sky-bg/-bord/-ink` | Lecture content; also lab content (shares the family) |
+| rose | `--rose-bg/-bord/-ink` | Project content; also "late" status |
+| amber | `--amber-bg/-bord/-ink` | "Submitted" status |
+| lilac | `--lilac-bg/-bord/-ink` | Form content — **token and Tailwind utilities exist
+(`bg-lilac-bg` etc., see `theme.css`), but there is no `.chip-lilac`/`.chip-form` class in
+`components.css` yet and `ChipVariant` doesn't include it.** `CourseworkTags.tsx` applies the
+Tailwind utilities directly for this reason — follow that pattern (or add the missing chip
+variant) rather than picking a different color for a new Form-type chip. |
+
+`--chip-neutral-bg/-border/-ink` is the seventh, deliberately colorless family for states that
+don't carry a content-type color: locked, upcoming, ghost/generic.
+
+If you need a color for a new coursework type or status and none of the above fits, that's a
+genuine gap — don't grab an unused hex like `#D4A289` (see the `CourseworkTags.tsx` drift note
+below); extend the token file.
+
+**Shadows & radius** — `--shadow-card` (resting surfaces), `--shadow-float` (popovers/floating
+callouts — aliased as `--shadow-lg`), `--r-sm`(4)/`-md`(8)/`-lg`(12)/`-xl`(14)/`-2xl`(16).
+
+**Type** — one stack, `--font-sans` (Mona Sans Variable), used for both `--font-sans` and
+`--font-mono` (mono was dropped — the app is unified on one font). `--font-display` adds serif
+fallbacks for display-only use. `theme.css` adjusts Tailwind's default type scale down roughly one
+step (`text-base` is 15px, not 16px) to match the app's 17px root font size; don't assume
+Tailwind's stock `text-*` sizing applies here.
+
+### Components
+
+| Component | Variants / key props | Use for | Notes |
+|---|---|---|---|
+| `Card` | `padding?` | Any resting content surface — the base visual unit of the app | See drift note below — this is the *only* correct "card" look; three other card-shaped things in the codebase don't match it |
+| `Chip` | `variant`: `quiz`\|`asgn`\|`mod`\|`lab`\|`late`\|`ghost` | Small uppercase content-type/status label | The CSS (`components.css`) defines more variants than the TS union exposes — `lect`, `proj`, `locked`, `upcoming`, `inprog`, `submitted`, `done` all exist as `chip chip-X` classes you can use directly (`<span className="chip chip-done">`) until someone extends `ChipVariant`. Do that when you're the next consumer, rather than leaving it stale. |
+| `Button` | `variant`: `default`\|`primary`\|`ghost` | Any button that isn't inside antd's surface (modal footers, forms, etc. — use antd's own `Button` there, themed to match) | No `size` prop — pass `className="btn-sm"` for the compact size. `.btn-primary` sets `--burst-color` to a dark ink so the click-burst animation stays visible on the filled green background. |
+| `IconButton` | `label` (required — used for both `title` and `aria-label`), `icon` | Icon-only utility buttons (topbar: GitHub, bell, settings) | Always ghost-styled (`.btn .btn-ghost`); `label` is not optional — this is the accessible name. |
+| `Avatar` | `initials`, `src`, `hue` (OKLCH hue, default 285), `size` (default 24) | User avatars with initials or an image | The component always sets size via inline style, which overrides the bare `.avatar` CSS class's own 28px default — use the `size` prop, don't rely on the class alone. |
+| `Breadcrumb` | `classroomSlug`, `classroomHue?`, `trail`, `action?` | Topbar breadcrumb trail | Inline-styled, ported verbatim from the design source rather than Tailwind-ified yet — match its existing look if extending it, don't introduce a third breadcrumb style. |
+| `StatusBadge` | `state`: `graded`\|`open`\|`upcoming`, `emoji?`, `pct?` | Assignment-status pill in grading/assignment UI specifically | Narrow, purpose-built component (ported from one screen) — not a general status-pill primitive. For a new status pill elsewhere, prefer a `.chip` variant over inventing another one-off like this. |
+| `EmojiScale` | `grades: {emoji,pct,label}[]`, `picked?`, `onPick` | The emoji grading picker | Grading-feature-specific, not a general-purpose control. |
+| `Callout` (`CalloutProvider`/`CalloutSlot`/`useCallout`) | variant: `success`\|`error`\|`info`\|`progress` | **The app's one transient notification surface** (its own doc comment's words) — toasts, save confirmations, background-job progress | Never build a second toast/snackbar; call `useCallout().show({...})`. `error` and `persistent` callouts don't auto-dismiss; others do (success: 4s). `CalloutSlot` takes `placement="top"` (default) or `"top-right"` (for stacking beside something else fixed at the top, via `--callout-stack-offset`). |
+| `.cm-banner` / `.cm-banner-{amber,accent,rose}` | — (no React wrapper yet) | A *standing* condition that belongs to the page, not a transient one (Callout's non-floating sibling, same type/spacing) | amber = caution, accent = positive/informational, rose = blocking/error. No `sky`/info-toned banner exists yet — don't invent a fourth tone without a token to back it. |
+| Icon library (`IconHome`, `IconCalendar`, …, or `Icon.home`) | `size?` (default 16), `strokeWidth?` (default 1.75) | New UI built as part of the redesign | **A second icon set, `@tabler/icons-react`, is used directly across most of the existing app** (e.g. `CourseworkTags.tsx`, `ButtonNew.tsx`). Don't mix the two within one view — their stroke weights read differently side by side. Use this package's set only where you're building/matching redesigned UI; otherwise match whatever the surrounding screen already uses. |
+| `Logo` / `LogoIcon` | `variant`: `full`\|`icon`\|`text`, `size`: `xs`\|`sm`\|`md`\|`lg`\|`xl`\|number | Brand mark only | Deliberately off the app's font stack — the wordmark sets `fontFamily: 'Fredoka, sans-serif'` directly, not `--font-sans`. That's intentional brand identity, not drift; don't "fix" it to match body type. |
+| `clickBurst` (`@classmoji/ui-components/click-burst`) | — | Infrastructure, installed once per app root | Auto-plays on every control click app-wide (colored via `--burst-color`); you won't normally call this directly. |
+| `Sandpack*`, `upload` (`uploadMultipart`), `mediaOptions` | — | Functional subsystems (embedded code sandboxes, multipart media upload, video option UI) that happen to live in this package for reuse | Not part of the visual language — no design guidance needed here. |
+
+### Plain CSS classes with no React wrapper
+
+- `.panel` / `.panel-head` / `.panel-body` — composable layout primitive; `.card` is a same-look
+  alias kept for existing callers. Prefer the `Card` component for new code; use `.panel-head`/
+  `.panel-body` directly when you need the internal header/body split `Card` doesn't model.
+- `.evt` + `.evt-{lect,quiz,asgn,proj,oh}` — calendar/dashboard week-strip event chips. All five
+  variants currently render identically (accent-soft fill) — the per-type classes exist for when
+  that stops being true; don't assume they're visually distinct today.
+- `.bar` / `.bar .fill` / `.bar.thin` — progress bars; add `.done` to `.fill` for the completed
+  state (a different green, legible against the track).
+- `.sep` / `.sep-dashed` — horizontal rules between list rows/sections.
+- `.row-hover` — subtle hover background for clickable table/list rows.
+- `.dot` — a 6px status dot, colored via inline `background`.
+
+### Known drift (don't copy these — match the token/component instead)
+
+- <a id="card"></a>**Three other "card" looks compete with `Card`.** AGENTS.md's Standard Page
+  Layout recipe wraps list pages in `rounded-2xl bg-white dark:bg-neutral-900 ring-1
+  ring-stone-200 dark:ring-neutral-800` — literal Tailwind grays, not `var(--panel)`/
+  `var(--line-cool)`/`var(--shadow-card)`. `apps/webapp/app/components/ui/cards/CardContainer.tsx`
+  uses `border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-800`.
+  `apps/webapp/app/components/shared/stats/StatsCard.tsx` wraps antd's `<Card>` with
+  `border-gray-100` mixed with token-backed
+  `primary-50`/`primary-900` utilities. None of the three will re-theme correctly if `--panel` or
+  `--line-cool` ever change. Use `Card` (or `.card`/`.panel`) for any new surface.
+- **Two independent status-color systems bypass the chip tokens entirely.**
+  `apps/webapp/app/components/features/assignments/CourseworkTags.tsx`'s `STATUS_PILL_STYLE` and
+  `apps/webapp/app/components/ui/display/Label.tsx` each invent their own palette (`indigo-500`,
+  `stone-500`, a raw `#D4A289`/`#619462`, `green-600`/`red-600`/`sky-600`) instead of reusing
+  `chip-late`/`chip-done`/`chip-submitted`/`chip-locked`/etc. The same file's `TYPE_TAG_STYLE`,
+  right next to it, *does* use the tokens correctly (`bg-peach-bg text-peach-ink`, …) — that's the
+  pattern to copy, not the status pills beside it.
+- **A third button family.** `ButtonNew.tsx` and other call sites use antd's `<Button>` directly
+  where `.btn`/`Button` (this package) would do — not wrong (antd is themed on-brand), but pick
+  one per screen rather than mixing antd buttons and `.btn` buttons in the same view.
+- **A correct one-off, for contrast:** `apps/webapp/app/components/ui/buttons/ButtonIcon.tsx` is
+  app-local (not in this package) but uses the tokens properly (`border-line`, `bg-panel`,
+  `hover:bg-panel-hover`, `text-ink-2`) — this is what a local one-off should look like when no
+  shared component covers the case yet.
+- `apps/webapp/app/components/ui/display/StatCard.tsx` renders `.stat-card`/`.stat-card-value`/
+  `.stat-card-label` — none of those classes are defined anywhere in the repo's CSS. It appears
+  unstyled; confirm before reusing it.
