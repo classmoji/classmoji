@@ -26,13 +26,6 @@
      lighter green on a dark page (see .dark). */
   --burst-color: var(--accent);
 
-  /* Legacy aliases — keep working */
-  --violet: var(--accent);
-  --violet-hover: var(--accent-hover);
-  --violet-soft: var(--accent-soft);
-  --violet-soft-2: var(--accent-soft-2);
-  --violet-ink: var(--accent-ink);
-
   /* Light-blue sky neutrals */
   --paper: #eaf0fb;
   --paper-2: #dfe7f6;
