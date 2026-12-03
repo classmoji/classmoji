@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useOutletContext } from 'react-router';
 import {
   activeIndex,
   sameOutline,
@@ -6,6 +7,7 @@ import {
   type OutlineItem,
   type RawHeading,
 } from './outline.ts';
+import { buildScrollMessage } from '../../routes/$classroomSlug/embedBridge.ts';
 
 /**
  * A Notion-style outline on the right edge of a page: a column of small gray bars
@@ -56,7 +58,29 @@ function readHeadings(): { raw: RawHeading[]; els: HTMLElement[] } {
   return { raw, els };
 }
 
-export default function PageOutline() {
+export default function PageOutline({
+  viewportTracking = false,
+}: {
+  /**
+   * True inside an auto-height embed (`$classroomSlug/route.tsx`'s outlet
+   * context): `position: fixed; top: 50%` there centers against this
+   * document's own (very tall) box, not the browser's real viewport — the
+   * same problem `EmbeddedFloatingToolbar` has, and the same fix
+   * (`embedViewport.ts`'s `--embed-viewport-center`, already published
+   * alongside `--embed-viewport-top` for exactly this).
+   */
+  viewportTracking?: boolean;
+}) {
+  // Read directly rather than threaded down as more props: this is the same
+  // context `$classroomSlug/route.tsx`'s `<Outlet>` already provides to every
+  // descendant, `viewportTracking` (a prop here) included.
+  const outletContext = useOutletContext<{
+    classroom?: { slug: string };
+    embedParentOrigin?: string | null;
+  }>();
+  const classroomSlug = outletContext?.classroom?.slug;
+  const embedParentOrigin = outletContext?.embedParentOrigin ?? null;
+
   const [items, setItems] = useState<OutlineItem[]>([]);
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
@@ -130,7 +154,27 @@ export default function PageOutline() {
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     pinned.current = index;
     setActive(index);
+    // A no-op in the auto-height embed (nothing in here scrolls; the host
+    // does — below), useful everywhere else (the canonical editor, the
+    // reader, a non-tracking embed with its own internal scrollbar).
     el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    // `scrollIntoView` only ever moves a scrollable ancestor of THIS document
+    // — it cannot reach across the cross-origin frame boundary into the
+    // host's own scroll container, which is what actually needs to move once
+    // the host owns scrolling (`viewportTracking`). `el`'s own top, in this
+    // document's pixel coordinates, is exactly what nothing here has moved
+    // out from under it (nothing scrolls internally in that case).
+    if (viewportTracking && embedParentOrigin && classroomSlug && window.parent !== window) {
+      window.parent.postMessage(
+        buildScrollMessage({
+          classroomSlug,
+          top: el.getBoundingClientRect().top,
+          align: 'start',
+          offset: JUMP_OFFSET,
+        }),
+        embedParentOrigin
+      );
+    }
   };
 
   if (items.length < 2) return null;
@@ -145,7 +189,10 @@ export default function PageOutline() {
     <nav
       aria-label="Page outline"
       data-no-burst=""
-      className="page-outline fixed right-5 top-1/2 z-30 hidden -translate-y-1/2 min-[900px]:block print:hidden"
+      className={`page-outline right-5 z-30 hidden -translate-y-1/2 min-[900px]:block print:hidden ${
+        viewportTracking ? 'absolute' : 'fixed top-1/2'
+      }`}
+      style={viewportTracking ? { top: 'var(--embed-viewport-center, 50%)' } : undefined}
       onMouseEnter={openMenu}
       onMouseLeave={closeMenu}
       onFocus={openMenu}
@@ -157,9 +204,7 @@ export default function PageOutline() {
         aria-label="Show page outline"
         aria-expanded={open}
         onClick={() => setOpen(value => !value)}
-        className={`flex cursor-pointer flex-col items-end gap-[16px] rounded-md px-2 py-3 transition-opacity duration-[280ms] ${
-          open ? 'opacity-0' : 'opacity-100'
-        }`}
+        className={`flex cursor-pointer flex-col items-end gap-[16px] rounded-md px-2 py-3 transition-opacity duration-[280ms] ${open ? 'opacity-0' : 'opacity-100'}`}
       >
         {bars.map(({ item, index }) => {
           const isActive = index >= active && index < active + stride;

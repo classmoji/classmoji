@@ -14,13 +14,17 @@ import useLocalStorageState from 'use-local-storage-state';
 
 import {
   PAGE_ESC_MESSAGE,
+  buildHeightMessage,
   buildNavMessage,
+  parseViewportMessage,
   resolveEmbedParentOrigin,
   resolveNavGridHref,
 } from './embedBridge.ts';
+import { publishViewportSlice } from '~/components/embedViewport.ts';
 
 import { ClassmojiService, getAuthSession } from '~/utils/db.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
+import { applyRoleCeiling, parseRoleCeiling } from '~/utils/roleCeiling.ts';
 import { pageMutationBlocked } from '~/utils/auth.server.ts';
 import { closeLivePageForDelete } from '~/utils/collab.server.ts';
 import { assetResolveContext } from '~/utils/assetRefs.server.ts';
@@ -81,10 +85,20 @@ export const loader = async ({
   let membership: { role: string } | null = null;
   let pages: Awaited<ReturnType<typeof ClassmojiService.page.findByClassroomId>> = [];
 
+  // The embedding host asking to see no more than this role's capability —
+  // see roleCeiling.ts. Only a real embed (the webapp's student/assistant
+  // page view) sends this; anything else is ignored.
+  const roleCeiling = parseRoleCeiling(url.searchParams.get('roleCeiling'));
+
   if (authData) {
     // Their role in this classroom: the highest of the rows they hold there, so
-    // an owner also enrolled as a student gets the admin view.
-    const role = await findClassroomRole({ userId: authData.userId, classroomId: classroom.id });
+    // an owner also enrolled as a student gets the admin view — then clamped
+    // down to the ceiling the host asked for, if any.
+    const realRole = await findClassroomRole({
+      userId: authData.userId,
+      classroomId: classroom.id,
+    });
+    const role = realRole ? applyRoleCeiling(realRole, roleCeiling) : realRole;
     membership = role ? { role } : null;
 
     if (role) {
@@ -564,6 +578,89 @@ const ClassroomLayout = () => {
     };
   }, [coverHost]);
 
+  // The host sizes its iframe to this document's content instead of giving it
+  // a fixed viewport and an internal scrollbar (`autoHeight`): cancels the
+  // `data-embedded` scroll styling (tailwind.css) so the document grows to its
+  // true content height, which is what gets reported below.
+  const autoHeight = new URLSearchParams(location.search).get('autoHeight') === 'true';
+  useEffect(() => {
+    if (typeof document === 'undefined' || !autoHeight) return;
+    document.documentElement.dataset.autoHeight = 'true';
+    return () => {
+      delete document.documentElement.dataset.autoHeight;
+    };
+  }, [autoHeight]);
+
+  // Tell the host how tall this document's content actually is, so its card
+  // can grow to fit it (its own window then scrolls, same as its other large
+  // cards) instead of clipping the editor to a fixed viewport. Posted on every
+  // layout change the body goes through — content loading, an image arriving,
+  // a save that adds or removes blocks — never only once at mount.
+  //
+  // A `ResizeObserver` on `document.body` alone misses one case: a toast
+  // (`react-toastify`'s container is `position: fixed`/`absolute` here, see
+  // tailwind.css) extends `documentElement.scrollHeight` — the value this
+  // posts — without changing `document.body`'s own box, since out-of-flow
+  // content doesn't enlarge its ancestor's rendered size. The observer never
+  // fires for it either arriving or (more visibly) leaving, so once a toast
+  // has shown, the host is left holding its taller height forever, shown as
+  // dead space below the real content once the toast is gone. A
+  // `MutationObserver` on the same subtree (coarser, but it does not depend
+  // on which CSS position a future overlay happens to use) catches a toast's
+  // insertion and removal as the DOM changes they are, alongside the
+  // `ResizeObserver` for ordinary in-flow layout changes.
+  useEffect(() => {
+    const parentOrigin = parentOriginRef.current;
+    if (!autoHeight || !parentOrigin || typeof window === 'undefined') return;
+    if (window.parent === window) return;
+    let frame = 0;
+    const post = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        window.parent.postMessage(
+          buildHeightMessage({
+            classroomSlug: classroom.slug,
+            height: document.documentElement.scrollHeight,
+          }),
+          parentOrigin
+        );
+      });
+    };
+    post();
+    const resizeObserver = new ResizeObserver(post);
+    resizeObserver.observe(document.body);
+    const mutationObserver = new MutationObserver(post);
+    mutationObserver.observe(document.body, { childList: true, subtree: true, attributes: true });
+    window.addEventListener('load', post);
+    return () => {
+      cancelAnimationFrame(frame);
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
+      window.removeEventListener('load', post);
+    };
+  }, [autoHeight, classroom.slug]);
+
+  // The host's answer to the above: where its own scrolling currently puts
+  // this (tall) document's box in the browser's viewport. Published as CSS
+  // variables (`publishViewportSlice`), not state — see embedViewport.ts —
+  // so a floating control here (the comments toolbar, the toast container)
+  // sits where the user is actually looking without a React re-render on
+  // every scroll tick.
+  useEffect(() => {
+    if (!autoHeight || typeof window === 'undefined') return;
+    if (window.parent === window) return;
+    const handleMessage = (event: MessageEvent) => {
+      const parentOrigin = parentOriginRef.current;
+      if (!parentOrigin || event.origin !== parentOrigin) return;
+      if (event.source !== window.parent) return;
+      const parsed = parseViewportMessage(event.data, classroom.slug);
+      if (!parsed) return;
+      publishViewportSlice(parsed);
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [autoHeight, classroom.slug]);
+
   // Tell the host which page is on screen — on mount and after every in-frame
   // navigation — so its header title and ↗ target track the reader. Reads the
   // sticky origin from the ref so a bare pass (loader origin momentarily null)
@@ -640,6 +737,19 @@ const ClassroomLayout = () => {
             isEmbedded,
             // Set when the host draws the page's cover itself, and who to tell.
             coverHost: coverHost ? { parentOrigin: parentOriginRef.current } : null,
+            // Whether the embedded controls should track the live viewport
+            // CSS variables (`embedViewport.ts`) instead of plain
+            // `position: fixed`. The variables themselves may still be unset
+            // for a moment (the host's first report is still in flight) —
+            // each consumer's own CSS fallback covers that gap.
+            viewportTracking: autoHeight,
+            // The one origin this document may postMessage to (already
+            // validated against WEBAPP_URL above — never the raw query
+            // param), for a descendant that needs to ask the host to do
+            // something only it can (scroll to a spot in this document: see
+            // `buildScrollMessage`, embedBridge.ts). Null whenever this
+            // document is not actually embedded, or has no host to ask.
+            embedParentOrigin: parentOriginRef.current,
           }}
         />
       </div>

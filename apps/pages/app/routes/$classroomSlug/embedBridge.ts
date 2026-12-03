@@ -32,6 +32,8 @@
 export const PAGE_NAV_MESSAGE = 'classmoji:page-nav';
 export const PAGE_ESC_MESSAGE = 'classmoji:page-esc';
 export const PAGE_COVER_MESSAGE = 'classmoji:page-cover';
+export const PAGE_HEIGHT_MESSAGE = 'classmoji:page-height';
+export const PAGE_SCROLL_MESSAGE = 'classmoji:page-scroll';
 
 export interface EmbedNavMessage {
   type: typeof PAGE_NAV_MESSAGE;
@@ -67,6 +69,98 @@ export function buildCoverMessage({
   position: number;
 }): EmbedCoverMessage {
   return { type: PAGE_COVER_MESSAGE, classroomSlug, pageId, url, position };
+}
+
+/**
+ * This document's full content height, for a host that sizes its iframe to
+ * match instead of giving it a fixed viewport and its own internal scrollbar
+ * (the webapp's page editor window, `?autoHeight=true`: the card grows with
+ * the page, and the webapp's own window scrolls it — the same as its other
+ * large cards). In px, the whole document's height, not just what currently
+ * fits on screen.
+ */
+export interface EmbedHeightMessage {
+  type: typeof PAGE_HEIGHT_MESSAGE;
+  classroomSlug: string;
+  height: number;
+}
+
+export function buildHeightMessage({
+  classroomSlug,
+  height,
+}: {
+  classroomSlug: string;
+  height: number;
+}): EmbedHeightMessage {
+  return { type: PAGE_HEIGHT_MESSAGE, classroomSlug, height };
+}
+
+/**
+ * Ask the host to scroll so that `top` — a position in THIS document's own
+ * pixel coordinates, the same space `EmbedHeightMessage` and
+ * `parseViewportMessage` use — lands near the top of the real browser
+ * viewport. Only useful once the host owns scrolling (`autoHeight`): a click
+ * that should jump to a spot in the document (a comment thread, a
+ * page-outline heading) cannot do it with a plain local `scrollIntoView`
+ * there, because that call never reaches across the cross-origin frame
+ * boundary into the host's own scroll container (`CommentsHost.tsx`,
+ * `PageOutline.tsx`). The host computes the actual landing position from its
+ * own real viewport size — `align`/`offset` describe the intent, not a pixel
+ * value this document could get wrong by guessing at that size itself.
+ */
+export interface EmbedScrollMessage {
+  type: typeof PAGE_SCROLL_MESSAGE;
+  classroomSlug: string;
+  top: number;
+  /** 'start': `top` lands `offset`px below the viewport's top. 'center': `top` lands centered. */
+  align: 'start' | 'center';
+  offset: number;
+}
+
+export function buildScrollMessage({
+  classroomSlug,
+  top,
+  align,
+  offset = 0,
+}: {
+  classroomSlug: string;
+  top: number;
+  align: 'start' | 'center';
+  offset?: number;
+}): EmbedScrollMessage {
+  return { type: PAGE_SCROLL_MESSAGE, classroomSlug, top: Math.max(0, top), align, offset };
+}
+
+export const PAGE_VIEWPORT_MESSAGE = 'classmoji:page-viewport';
+
+/**
+ * Parse a message FROM the host: the slice of this document's (tall,
+ * `autoHeight`) box that is currently inside the browser's viewport, in this
+ * document's own pixel coordinates. A floating control (the comments
+ * launcher, the live-sync pill) uses it to track where the user is actually
+ * looking, since `position: fixed` in here is fixed to OUR rendering box —
+ * which the host's own scrolling now carries bodily, there being no internal
+ * viewport left inside the frame to be fixed within. Clamped to this
+ * document's real height: a stale message from a frame this host has since
+ * resized away from must not place a control past where the page ends.
+ */
+export function parseViewportMessage(
+  data: unknown,
+  classroomSlug: string
+): { visibleTop: number; visibleBottom: number } | null {
+  if (!data || typeof data !== 'object') return null;
+  const raw = data as Record<string, unknown>;
+  if (raw.type !== PAGE_VIEWPORT_MESSAGE) return null;
+  if (raw.classroomSlug !== classroomSlug) return null;
+  const top = Number(raw.visibleTop);
+  const bottom = Number(raw.visibleBottom);
+  if (!Number.isFinite(top) || !Number.isFinite(bottom)) return null;
+  const max =
+    typeof document !== 'undefined' ? document.documentElement.scrollHeight : Infinity;
+  return {
+    visibleTop: Math.min(max, Math.max(0, top)),
+    visibleBottom: Math.min(max, Math.max(0, bottom)),
+  };
 }
 
 /** Origin half of a URL, or null when it is missing/unparseable. */
@@ -157,6 +251,10 @@ export function buildEmbeddedPageHref(
   // The host draws the cover (the webapp's editor window): it stays so across
   // in-frame navigation, or the next page would draw its own as well.
   if (incoming.get('coverHost') === 'true') params.set('coverHost', 'true');
+  // The host sizes its iframe to this document's content (same editor
+  // window): stays so across in-frame navigation too, or the next page would
+  // get a fixed-height iframe with its own internal scrollbar back.
+  if (incoming.get('autoHeight') === 'true') params.set('autoHeight', 'true');
 
   const path = `/${encodeURIComponent(classroomSlug)}/${encodeURIComponent(pageId)}`;
   const qs = params.toString();
