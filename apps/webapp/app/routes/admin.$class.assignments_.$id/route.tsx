@@ -287,9 +287,16 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
       icon: <IconRobot size={15} />,
       disabled: !autogradingTestCount || isAutograding,
     },
-    { type: 'divider' },
-    { key: 'edit-repo', label: `Edit ${terms.repo}` },
-    { key: 'update-repos', label: `Update student ${terms.repos}` },
+    // Repository management (editing its config, pushing template updates to
+    // student repos): owner only, like the /admin/repos screens themselves —
+    // a teacher can't browse those screens even if they could reach this menu.
+    ...(isAdmin
+      ? [
+          { type: 'divider' as const },
+          { key: 'edit-repo', label: `Edit ${terms.repo}` },
+          { key: 'update-repos', label: `Update student ${terms.repos}` },
+        ]
+      : []),
     // Team repos: who wrote what. Owner only, like the actions they call.
     ...(isAdmin && !isIndividual
       ? [
@@ -425,14 +432,12 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
               pendingReleased={pendingRelease?.released ?? null}
               onChange={handleGradeRelease}
             />
-            {isAdmin && (
-              <Button
-                onClick={() => navigate(`${pathname.replace(/\/$/, '')}/assign-graders`)}
-                disabled={assistants.length === 0}
-              >
-                Assign graders
-              </Button>
-            )}
+            <Button
+              onClick={() => navigate(`${pathname.replace(/\/$/, '')}/assign-graders`)}
+              disabled={assistants.length === 0}
+            >
+              Assign graders
+            </Button>
             <Button type="primary" onClick={() => setEditing(true)}>
               Edit assignment
             </Button>
