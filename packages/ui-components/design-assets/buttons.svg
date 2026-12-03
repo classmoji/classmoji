@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="350" height="64" viewBox="0 0 350 64" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
-  <rect x="0.5" y="0.5" width="349" height="63" rx="10" fill="#ffffff" stroke="#e5e7ef"/>
-  <rect x="16" y="16" width="90" height="32" rx="8" fill="#ffffff" stroke="#c9d0de"/>
-  <text x="61" y="36" text-anchor="middle" font-size="11" font-weight="500" fill="#14151a">Default</text>
-  <rect x="118" y="16" width="90" height="32" rx="8" fill="#21883d" stroke="#21883d"/>
-  <text x="163" y="36" text-anchor="middle" font-size="11" font-weight="500" fill="#ffffff">Primary</text>
-  <text x="256" y="36" text-anchor="middle" font-size="11" font-weight="500" fill="#2b2d35">Ghost</text>
-</svg>

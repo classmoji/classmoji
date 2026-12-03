@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="60" height="48" viewBox="0 0 60 48" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
-  <rect x="0.5" y="0.5" width="59" height="47" rx="8" fill="#ffffff" stroke="#e5e7ef"/>
-  <g stroke="#2b2d35" stroke-width="1.75" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <g transform="translate(22,16)">
-      <path d="M8 2 C5 2 4 5 4 8 L3 12 H13 L12 8 C12 5 11 2 8 2 Z"/>
-      <circle cx="8" cy="14" r="1.2" fill="#2b2d35"/>
-    </g>
-  </g>
-</svg>
