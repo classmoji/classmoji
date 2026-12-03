@@ -61,9 +61,12 @@ const REPO_LATE: AssignmentRow = {
   title: 'Lab 1',
   status: 'NOT_SUBMITTED',
   done: false,
-  href: 'https://github.com/org/lab-ada/issues/3',
-  external: true,
-  action: { kind: 'OPEN', href: 'https://github.com/org/lab-ada/issues/3' },
+  // The title opens the in-app windowed instructions screen now
+  // (resolveRepoAssignmentHref), never the git host directly; the issue and
+  // repo links still show in the row's own meta line (repo.issueUrl/repoUrl).
+  href: '/student/intro-101/assignments/a-repo',
+  external: false,
+  action: { kind: 'OPEN', href: '/student/intro-101/assignments/a-repo' },
   deadline: '2020-01-01T12:00:00.000Z',
   numLateHours: 5,
   suggestedExtensionHours: 5,
@@ -147,7 +150,7 @@ describe('AssignmentsTabsCard', () => {
     const html = render([REPO_LATE]);
 
     expect(html).toContain('>REPO<');
-    expect(html).toContain('href="https://github.com/org/lab-ada/issues/3"');
+    expect(html).toContain('href="/student/intro-101/assignments/a-repo"');
     expect(html).toContain('href="https://github.com/org/lab-ada"');
     expect(html).toContain('lab-ada');
     expect(html).toContain('data-commits="9"');

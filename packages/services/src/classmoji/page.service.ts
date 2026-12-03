@@ -866,18 +866,27 @@ export async function findByAssignment(assignmentId: string) {
  * `classroomId`, only that classroom's pages count (links are not checked
  * against the classroom when they are written), so a valid link lower in the
  * order is still found.
+ *
+ * `publishedOnly` excludes drafts from the pick entirely (not just from what
+ * is shown): a student never sees a draft, so the student-facing instructions
+ * screen (`student.$class.assignments_.$id`) must pick the first PUBLISHED
+ * link, same order, never fall back to a draft one further down the order.
  */
 export async function findFirstLinkedByAssignmentIds(
   assignmentIds: string[],
-  { classroomId }: { classroomId?: string } = {}
+  { classroomId, publishedOnly }: { classroomId?: string; publishedOnly?: boolean } = {}
 ) {
   const result: Record<string, { id: string; title: string }> = {};
   if (assignmentIds.length === 0) return result;
 
+  const pageFilter = {
+    ...(classroomId ? { classroom_id: classroomId } : {}),
+    ...(publishedOnly ? { is_draft: false } : {}),
+  };
   const pageLinks = await getPrisma().pageLink.findMany({
     where: {
       assignment_id: { in: assignmentIds },
-      ...(classroomId ? { page: { classroom_id: classroomId } } : {}),
+      ...(Object.keys(pageFilter).length ? { page: pageFilter } : {}),
     },
     select: { assignment_id: true, page: { select: { id: true, title: true } } },
     orderBy: [{ order: 'asc' }, { created_at: 'asc' }],

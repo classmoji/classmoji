@@ -328,7 +328,10 @@ export const listModulesTool = mirrorResourceTool({
     '(published, opens at opens_at, no materials yet) or PREPARING (a released repo ' +
     'assignment not in their repository yet). Every assignment lists its linked ' +
     'pages/decks as `materials` ({type, id, title}; students published only, staff all with ' +
-    'is_draft). Returns {enabled:false} when the classroom hides modules. Any member.',
+    'is_draft). A REPO assignment’s materials mark its one instructions page, if it has one, ' +
+    '`primary: true` (the first PUBLISHED linked page, lowest link order — never a draft): the ' +
+    'same page the student’s windowed instructions screen opens when they click the assignment. ' +
+    'Returns {enabled:false} when the classroom hides modules. Any member.',
 });
 
 export const listCalendarTool = mirrorResourceTool({

@@ -238,15 +238,33 @@ function moduleItemSummary(item: ModuleItemRow, position: number) {
  * module row shows them; staff get every one, each saying whether it is a
  * draft. One that belongs to another classroom is never listed, whatever row
  * it hangs off.
+ *
+ * A REPO assignment's first PUBLISHED page (lowest link order, first created
+ * wins — the same heuristic `page.findFirstLinkedByAssignmentIds` uses, and
+ * what `student.$class.assignments_.$id` resolves to) carries `primary: true`,
+ * so a caller reading on a student's behalf can tell which linked page, if
+ * any, is "the" instructions page — never a draft, whatever the viewer's own
+ * role. Not computed for QUIZ/FORM: this feature is REPO-only, and a flag
+ * here would wrongly imply such a screen exists for those too.
  */
 function assignmentMaterials(assignment: ModuleAssignmentRow, staff: boolean, classroomId: string) {
   const shown = (doc: LinkedDoc | null): doc is LinkedDoc =>
     doc !== null && doc.classroom_id === classroomId && (staff || !doc.is_draft);
+  const primaryPageId =
+    assignment.type === 'REPO'
+      ? ((assignment.pages ?? [])
+          .map(link => link.page)
+          .find(
+            (doc): doc is LinkedDoc =>
+              doc !== null && doc.classroom_id === classroomId && !doc.is_draft
+          )?.id ?? null)
+      : null;
   const entry = (type: 'PAGE' | 'SLIDE', doc: LinkedDoc) => ({
     type,
     id: doc.id,
     title: doc.title,
     ...(staff ? { is_draft: doc.is_draft } : {}),
+    ...(type === 'PAGE' && doc.id === primaryPageId ? { primary: true } : {}),
   });
   return [
     ...(assignment.pages ?? [])
