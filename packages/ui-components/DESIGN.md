@@ -71,18 +71,18 @@ Every color below has a light and dark value (`tokens.css` `:root` vs `html.dark
 token/class/utility, never the literal hex, so dark mode comes free. Swatches show the light
 value only.
 
-| Family | Tokens | Where it's used | Swatch |
-|---|---|---|---|
-| Accent | `--accent`/`-hover`/`-soft`/`-soft-2`/`-ink` | The brand green, user-configurable per classroom via the Tweaks panel. Solid `--accent` for primary actions and active/positive states only — links stay neutral ink, and it's never reused as decoration. The **soft** variant (`--accent-soft`/`-soft-2`/`-ink`) is its own separate real usage: `chip-mod`, `chip-inprog`, the calendar's `.evt-{lect,quiz,asgn,proj,oh}` event chips, `.cm-banner-accent`, and `.cm-callout-tone-accent` all render in soft accent, not in any of the content-type families below. | <img alt="accent swatch" src="./design-assets/swatch-accent.png" width="110"> |
-| Neutral surfaces & text | `--paper`/`-panel`/`-sidebar`, `--line`/`-2`/`-strong`/`-cool`, `--ink-0`…`-4` | Panel/card background, borders, and the text hierarchy from strongest (`ink-0`, body text) to dimmest (`ink-3`/`-4`, still required to meet contrast). Tailwind: `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-3`. **`--paper` is not the page background** despite the name — it's a lighter content-area tint (`bg-bg-0`, used in tables/dashboard panels/`SurveyPrompt`). The actual `<body>` background is the separate `--bg-page` token (flat, no gradient; also set directly by `apps/admin`'s own `tailwind.css`, which defines it slightly differently, `#fafafa` vs this package's `#fafaf9`). | <img alt="panel swatch" src="./design-assets/swatch-neutral-surface.png" width="110"> |
-| mint | `--mint-bg/-bord/-ink` | Quiz content; also "done/graded" status | <img alt="mint swatch" src="./design-assets/swatch-mint.png" width="110"> |
-| peach | `--peach-bg/-bord/-ink` | Assignment/repo content | <img alt="peach swatch" src="./design-assets/swatch-peach.png" width="110"> |
-| sky | `--sky-bg/-bord/-ink` | Lecture content; also lab content (shares the family) | <img alt="sky swatch" src="./design-assets/swatch-sky.png" width="110"> |
-| rose | `--rose-bg/-bord/-ink` | Project content; also "late" status | <img alt="rose swatch" src="./design-assets/swatch-rose.png" width="110"> |
-| amber | `--amber-bg/-bord/-ink` | "Submitted" status | <img alt="amber swatch" src="./design-assets/swatch-amber.png" width="110"> |
-| lilac | `--lilac-bg/-bord/-ink` | Form content in `CourseworkTags.tsx` (via Tailwind utilities — see note below). **The one real Form-type chip, on admin's classroom Coursework tab, actually renders `chip-lect` (sky), not lilac** — the two haven't been reconciled. **Token and Tailwind utilities exist (`bg-lilac-bg` etc., see `theme.css`), but there is no `.chip-lilac`/`.chip-form` class in `components.css` yet and `ChipVariant` doesn't include it.** Follow `CourseworkTags.tsx`'s pattern (or add the missing chip variant) rather than picking a different color for a new Form-type chip. | <img alt="lilac swatch" src="./design-assets/swatch-lilac.png" width="110"> |
-| chip-neutral | `--chip-neutral-bg/-border/-ink` | Deliberately colorless — states that don't carry a content-type color: locked, upcoming, ghost/generic | <img alt="neutral swatch" src="./design-assets/swatch-neutral.png" width="110"> |
-| Progress bars | `--bar-track`; `.fill` is `--accent`, `.fill.done` is a **literal, untokenized** `#2f9b55` (light) / `#4fd47d` (dark) | `.bar`/`.bar .fill`/`.fill.done` (progress bars), `.cm-callout-track`/`.cm-callout-fill` (the same look inside a callout) | <img alt="Two progress bars: one partially filled in accent green on a light track, one fully filled in a different, hardcoded done-green" src="./design-assets/progress-bars.png" width="220"> |
+| Family | Tokens | Swatch |
+|---|---|---|
+| **Accent** — The brand green, user-configurable per classroom via the Tweaks panel. Solid `--accent` for primary actions and active/positive states only — links stay neutral ink, and it's never reused as decoration. The **soft** variant (`--accent-soft`/`-soft-2`/`-ink`) is its own separate real usage: `chip-mod`, `chip-inprog`, the calendar's `.evt-{lect,quiz,asgn,proj,oh}` event chips, `.cm-banner-accent`, and `.cm-callout-tone-accent` all render in soft accent, not in any of the content-type families below. | `--accent`/`-hover`/`-soft`/`-soft-2`/`-ink` | <img alt="accent swatch" src="./design-assets/swatch-accent.png" width="110"> |
+| **Neutral surfaces & text** — Panel/card background, borders, and the text hierarchy from strongest (`ink-0`, body text) to dimmest (`ink-3`/`-4`, still required to meet contrast). Tailwind: `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-3`. **`--paper` is not the page background** despite the name — it's a lighter content-area tint (`bg-bg-0`, used in tables/dashboard panels/`SurveyPrompt`). The actual `<body>` background is the separate `--bg-page` token (flat, no gradient; also set directly by `apps/admin`'s own `tailwind.css`, which defines it slightly differently, `#fafafa` vs this package's `#fafaf9`). | `--paper`/`-panel`/`-sidebar`, `--line`/`-2`/`-strong`/`-cool`, `--ink-0`…`-4` | <img alt="panel swatch" src="./design-assets/swatch-neutral-surface.png" width="110"> |
+| **mint** — Quiz content; also "done/graded" status | `--mint-bg/-bord/-ink` | <img alt="mint swatch" src="./design-assets/swatch-mint.png" width="110"> |
+| **peach** — Assignment/repo content | `--peach-bg/-bord/-ink` | <img alt="peach swatch" src="./design-assets/swatch-peach.png" width="110"> |
+| **sky** — Lecture content; also lab content (shares the family) | `--sky-bg/-bord/-ink` | <img alt="sky swatch" src="./design-assets/swatch-sky.png" width="110"> |
+| **rose** — Project content; also "late" status | `--rose-bg/-bord/-ink` | <img alt="rose swatch" src="./design-assets/swatch-rose.png" width="110"> |
+| **amber** — "Submitted" status | `--amber-bg/-bord/-ink` | <img alt="amber swatch" src="./design-assets/swatch-amber.png" width="110"> |
+| **lilac** — Form content in `CourseworkTags.tsx` (via Tailwind utilities — see note below). **The one real Form-type chip, on admin's classroom Coursework tab, actually renders `chip-lect` (sky), not lilac** — the two haven't been reconciled. **Token and Tailwind utilities exist (`bg-lilac-bg` etc., see `theme.css`), but there is no `.chip-lilac`/`.chip-form` class in `components.css` yet and `ChipVariant` doesn't include it.** Follow `CourseworkTags.tsx`'s pattern (or add the missing chip variant) rather than picking a different color for a new Form-type chip. | `--lilac-bg/-bord/-ink` | <img alt="lilac swatch" src="./design-assets/swatch-lilac.png" width="110"> |
+| **chip-neutral** — Deliberately colorless — states that don't carry a content-type color: locked, upcoming, ghost/generic | `--chip-neutral-bg/-border/-ink` | <img alt="neutral swatch" src="./design-assets/swatch-neutral.png" width="110"> |
+| **Progress bars** — `.bar`/`.bar .fill`/`.fill.done` (progress bars), `.cm-callout-track`/`.cm-callout-fill` (the same look inside a callout) | `--bar-track`; `.fill` is `--accent`, `.fill.done` is a **literal, untokenized** `#2f9b55` (light) / `#4fd47d` (dark) | <img alt="Two progress bars: one partially filled in accent green on a light track, one fully filled in a different, hardcoded done-green" src="./design-assets/progress-bars.png" width="220"> |
 
 The family says **what kind of thing** something is, not how urgent it is. A new coursework type
 or status with no fit among the above is a genuine gap, not a signal to grab an unused hex like
@@ -101,9 +101,9 @@ dark-mode override rule in `global.css` for a class nothing applies.
 
 ### Type
 
-| What | Where it's used | Swatch |
-|---|---|---|
-| Typeface | One stack, `--font-sans` (Mona Sans Variable), for everything — headings, body, code, and `--font-mono` too (mono was dropped; the app is unified on one font). `--font-display` adds serif fallbacks for display-only use. | <img alt="The word Classmoji set in the app's one sans typeface" src="./design-assets/type.png" width="380"> |
+| Typeface | Swatch |
+|---|---|
+| **Typeface** — One stack, `--font-sans` (Mona Sans Variable), for everything — headings, body, code, and `--font-mono` too (mono was dropped; the app is unified on one font). `--font-display` adds serif fallbacks for display-only use. | <img alt="The word Classmoji set in the app's one sans typeface" src="./design-assets/type.png" width="380"> |
 
 `theme.css` trims Tailwind's default scale down roughly one step (`text-base` is 15px, not 16px)
 to match the app's 17px root font size — don't assume Tailwind's stock `text-*` px values apply
@@ -139,16 +139,16 @@ pattern found across the app, not a component to import.
 
 <img alt="Seven real heading and label examples stacked: a page title, a detail-page title, a modal title, a section header, a table column header, a form label, and an uppercase eyebrow label" src="./design-assets/headings.png" width="380">
 
-| Role | Styling | Case | Where |
-|---|---|---|---|
-| Page title (list) | `text-lg font-semibold text-ink-1` (17px/600) | Title Case | The current, token-based convention — e.g. `admin.$class.staff/route.tsx`, `admin.$class.forms/route.tsx`, `admin.$class.calendar/route.tsx`. See Known Drift below: about half the app's list pages still use the older literal-gray convention instead. |
-| Page title (detail/record) | `text-2xl font-bold text-ink-1 truncate` (22px/700) | Title Case or a literal value (e.g. a username) | A single record's own page — e.g. `admin.$class.students_.$login/route.tsx`, `admin.$class.assignments_.$id/route.tsx`. |
-| Sub-entity title | `text-lg font-semibold text-ink-1 truncate` (17px/600) | Title Case or a literal value | Same weight/size as a list page title, but truncates — e.g. a quiz name (`admin.$class.quizzes_.$quizId.tsx`) or team name. |
-| Modal title | `text-lg font-semibold text-ink-0` (17px/600) | Sentence case | antd `Modal`'s own `title` prop varies in practice (a plain string, or `title={null}` with a custom in-body header) — where a custom header is used, this is its look (`SupportModal.tsx`, `MediaUploadDialog.tsx`). |
-| Section header (inside a panel/card) | `text-lg font-semibold text-ink-0` (17px/600), same look as a modal title | Sentence case | Ad hoc per component, no shared element — e.g. `CalendarShell.tsx`, `SurveyPrompt.tsx`. `.panel-head` (`components.css`) defines a header/body split but has zero real call sites — dead CSS. |
-| Table column header | antd's own default styling — unstyled by this design system | Title Case | Plain strings passed to antd `Table`'s `columns[].title` (e.g. `'Assignment'`, `'Last push'`, `'Grade'`) — no custom CSS override exists for `.ant-table-thead`. |
-| Form label | `block text-sm font-medium text-ink-1 mb-1` (13px/500) | Sentence case | A global `label { font-size: 0.8125rem; }` reset (`apps/webapp/app/styles/global.css`) backs every plain `<label>` and antd `Form.Item label="..."` string. |
-| Eyebrow / category label | `text-xs font-semibold uppercase tracking-wide text-ink-3` (11px/600, sometimes `text-ink-4`) | ALL CAPS | Nav section headers (`CommonLayout.tsx`), module-group dividers, stat/analytics labels (`GitHubStatsPanel.tsx`, `AssignmentHeatmap.tsx`), card eyebrows (`SupportModal.tsx`, `TweaksSection.tsx`) — always a small, structural/categorical label, never primary content. |
+| Role | Styling | Case |
+|---|---|---|
+| **Page title (list)** — The current, token-based convention — e.g. `admin.$class.staff/route.tsx`, `admin.$class.forms/route.tsx`, `admin.$class.calendar/route.tsx`. See Known Drift below: about half the app's list pages still use the older literal-gray convention instead. | `text-lg font-semibold text-ink-1` (17px/600) | Title Case |
+| **Page title (detail/record)** — A single record's own page — e.g. `admin.$class.students_.$login/route.tsx`, `admin.$class.assignments_.$id/route.tsx`. | `text-2xl font-bold text-ink-1 truncate` (22px/700) | Title Case or a literal value (e.g. a username) |
+| **Sub-entity title** — Same weight/size as a list page title, but truncates — e.g. a quiz name (`admin.$class.quizzes_.$quizId.tsx`) or team name. | `text-lg font-semibold text-ink-1 truncate` (17px/600) | Title Case or a literal value |
+| **Modal title** — antd `Modal`'s own `title` prop varies in practice (a plain string, or `title={null}` with a custom in-body header) — where a custom header is used, this is its look (`SupportModal.tsx`, `MediaUploadDialog.tsx`). | `text-lg font-semibold text-ink-0` (17px/600) | Sentence case |
+| **Section header** (inside a panel/card) — Ad hoc per component, no shared element — e.g. `CalendarShell.tsx`, `SurveyPrompt.tsx`. `.panel-head` (`components.css`) defines a header/body split but has zero real call sites — dead CSS. | `text-lg font-semibold text-ink-0` (17px/600), same look as a modal title | Sentence case |
+| **Table column header** — Plain strings passed to antd `Table`'s `columns[].title` (e.g. `'Assignment'`, `'Last push'`, `'Grade'`) — no custom CSS override exists for `.ant-table-thead`. | antd's own default styling — unstyled by this design system | Title Case |
+| **Form label** — A global `label { font-size: 0.8125rem; }` reset (`apps/webapp/app/styles/global.css`) backs every plain `<label>` and antd `Form.Item label="..."` string. | `block text-sm font-medium text-ink-1 mb-1` (13px/500) | Sentence case |
+| **Eyebrow / category label** — Nav section headers (`CommonLayout.tsx`), module-group dividers, stat/analytics labels (`GitHubStatsPanel.tsx`, `AssignmentHeatmap.tsx`), card eyebrows (`SupportModal.tsx`, `TweaksSection.tsx`) — always a small, structural/categorical label, never primary content. | `text-xs font-semibold uppercase tracking-wide text-ink-3` (11px/600, sometimes `text-ink-4`) | ALL CAPS |
 
 **Title Case vs sentence case vs ALL CAPS — the rule that actually holds across the app:**
 uppercase + letter-spacing is reserved for small (11–13px) structural or categorical labels that
