@@ -17,16 +17,16 @@ new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
 
 | What it's for | What it looks like |
 |---|---|
-| **Brand accent** — the one color for primary actions and active/positive states. Links stay neutral ink; don't reuse it as decoration. | ![A green primary-action button next to a soft accent background](./design-assets/accent.svg) |
-| **Typeface** — one sans stack (Mona Sans) for everything: headings, body, code. No separate mono font. | ![The word Classmoji set in the app's one sans typeface](./design-assets/type.svg) |
-| **Neutral surfaces & text** — page background, panel/card background, and the ink-0…ink-4 text hierarchy, strongest to dimmest. | ![A page background containing a panel, with five text weights from strong to faint](./design-assets/surfaces-text.svg) |
-| **Buttons** — Default for secondary actions, Primary for the one main action in a view, Ghost for low-emphasis or icon-adjacent actions. | ![Default, Primary and Ghost button styles](./design-assets/buttons.svg) |
-| **Content-type chips** — a small uppercase label naming *what kind of thing* something is: quiz, assignment, lecture/lab, project, module, form. | ![Six uppercase content-type chips, each in its own color](./design-assets/content-type-chips.svg) |
-| **Status chips** — same shape, sentence case, naming a *state*: done, late, submitted, in progress, locked, upcoming. | ![Six sentence-case status chips, each in its own color](./design-assets/status-chips.svg) |
-| **Cards & panels** — the one resting-surface look for any block of content. | ![A card with a title, divider and body text, floating above the page background](./design-assets/card.svg) |
-| **Callouts (toasts)** — the app's one transient-notification surface: success, error, info, progress. Never build a second toast. | ![Four toast notifications: success, error, info, and an upload in progress with a progress bar](./design-assets/callouts.svg) |
-| **Banners** — a standing condition that belongs to the page itself, not a transient one: caution, positive note, or blocking. | ![Three full-width banners: amber caution, green positive note, rose blocking](./design-assets/banners.svg) |
-| **Avatars & icons** — initials or photo avatars in any hue, plus a 16px line-icon set at 1.75 stroke weight. | ![An avatar circle with initials next to four simple line icons](./design-assets/avatar-icons.svg) |
+| **Brand accent** — the one color for primary actions and active/positive states. Links stay neutral ink; don't reuse it as decoration. | <img alt="A green primary-action button next to a soft accent background" src="./design-assets/accent.svg" width="420"> |
+| **Typeface** — one sans stack (Mona Sans) for everything: headings, body, code. No separate mono font. | <img alt="The word Classmoji set in the app's one sans typeface" src="./design-assets/type.svg" width="420"> |
+| **Neutral surfaces & text** — page background, panel/card background, and the ink-0…ink-4 text hierarchy, strongest to dimmest. | <img alt="A page background containing a panel, with five text weights from strong to faint" src="./design-assets/surfaces-text.svg" width="420"> |
+| **Buttons** — Default for secondary actions, Primary for the one main action in a view, Ghost for low-emphasis or icon-adjacent actions. | <img alt="Default, Primary and Ghost button styles" src="./design-assets/buttons.svg" width="420"> |
+| **Content-type chips** — a small uppercase label naming *what kind of thing* something is. In practice only `quiz`/`asgn`/`lect` are ever applied (admin's classroom Coursework tab, the webapp's Regrade Requests table) — `lab`, `proj` and `mod` exist in CSS with no real call site. | <img alt="Six uppercase content-type chips, each in its own color" src="./design-assets/content-type-chips.svg" width="420"> |
+| **Status chips** — same shape, sentence case. Heavily used, but almost entirely in `apps/admin` as a generic 7-color tag convention, not literal submission status — e.g. `chip-submitted` labels "PENDING" roles and "Export"; `chip-late` labels "banned" and "classroom deleted". | <img alt="Six sentence-case status chips, each in its own color" src="./design-assets/status-chips.svg" width="420"> |
+| **Cards & panels** — the one resting-surface look for any block of content. | <img alt="A card with a title, divider and body text, floating above the page background" src="./design-assets/card.svg" width="420"> |
+| **Callouts (toasts)** — the app's one transient-notification surface: success, error, info, progress. Never build a second toast. | <img alt="Four toast notifications: success, error, info, and an upload in progress with a progress bar" src="./design-assets/callouts.svg" width="420"> |
+| **Banners** — a standing condition that belongs to the page itself, not a transient one: caution, positive note, or blocking. | <img alt="Three full-width banners: amber caution, green positive note, rose blocking" src="./design-assets/banners.svg" width="420"> |
+| **Avatars & icons** — initials or photo avatars in any hue, plus a 16px line-icon set at 1.75 stroke weight. | <img alt="An avatar circle with initials next to four simple line icons" src="./design-assets/avatar-icons.svg" width="420"> |
 
 A few things worth knowing that don't fit a swatch:
 
@@ -77,7 +77,7 @@ value only.
 | sky | `--sky-bg/-bord/-ink` | Lecture content; also lab content (shares the family) | ![sky swatch](./design-assets/swatch-sky.svg) |
 | rose | `--rose-bg/-bord/-ink` | Project content; also "late" status | ![rose swatch](./design-assets/swatch-rose.svg) |
 | amber | `--amber-bg/-bord/-ink` | "Submitted" status | ![amber swatch](./design-assets/swatch-amber.svg) |
-| lilac | `--lilac-bg/-bord/-ink` | Form content — **token and Tailwind utilities exist (`bg-lilac-bg` etc., see `theme.css`), but there is no `.chip-lilac`/`.chip-form` class in `components.css` yet and `ChipVariant` doesn't include it.** `CourseworkTags.tsx` applies the Tailwind utilities directly for this reason — follow that pattern (or add the missing chip variant) rather than picking a different color for a new Form-type chip. | ![lilac swatch](./design-assets/swatch-lilac.svg) |
+| lilac | `--lilac-bg/-bord/-ink` | Form content in `CourseworkTags.tsx` (via Tailwind utilities — see note below). **The one real Form-type chip, on admin's classroom Coursework tab, actually renders `chip-lect` (sky), not lilac** — the two haven't been reconciled. **Token and Tailwind utilities exist (`bg-lilac-bg` etc., see `theme.css`), but there is no `.chip-lilac`/`.chip-form` class in `components.css` yet and `ChipVariant` doesn't include it.** Follow `CourseworkTags.tsx`'s pattern (or add the missing chip variant) rather than picking a different color for a new Form-type chip. | ![lilac swatch](./design-assets/swatch-lilac.svg) |
 | chip-neutral | `--chip-neutral-bg/-border/-ink` | Deliberately colorless — states that don't carry a content-type color: locked, upcoming, ghost/generic | ![neutral swatch](./design-assets/swatch-neutral.svg) |
 
 The family says **what kind of thing** something is, not how urgent it is. If you need a color for
@@ -100,7 +100,7 @@ unused hex like `#D4A289` (see the `CourseworkTags.tsx` drift note below); exten
 | Component | Variants / key props | Use for | Swatch | Notes |
 |---|---|---|---|---|
 | `Card` | `padding?` | Any resting content surface — the base visual unit of the app | ![A card with a title, divider and body text, floating above the page background](./design-assets/card.svg) | See drift note below — this is the *only* correct "card" look; three other card-shaped things in the codebase don't match it |
-| `Chip` | `variant`: `quiz`\|`asgn`\|`mod`\|`lab`\|`late`\|`ghost` | Small uppercase content-type/status label | ![Six uppercase content-type chips](./design-assets/content-type-chips.svg)<br>![Six sentence-case status chips](./design-assets/status-chips.svg) | The CSS (`components.css`) defines more variants than the TS union exposes — `lect`, `proj`, `locked`, `upcoming`, `inprog`, `submitted`, `done` all exist as `chip chip-X` classes you can use directly (`<span className="chip chip-done">`) until someone extends `ChipVariant`. Do that when you're the next consumer, rather than leaving it stale. Note `.chip-upcoming` (sentence case, pictured) and `StatusBadge`'s "Upcoming" (which literally renders `chip chip-ghost`, so it comes out upper-cased — see below) are two different looks for the same word; worth reconciling. |
+| `Chip` | `variant`: `quiz`\|`asgn`\|`mod`\|`lab`\|`late`\|`ghost` | Small uppercase content-type/status label | ![Six uppercase content-type chips](./design-assets/content-type-chips.svg)<br>![Six sentence-case status chips](./design-assets/status-chips.svg) | **The `Chip` React component itself has no real call site anywhere in the app** — every actual usage (listed under Known Drift below) applies the raw `chip chip-X` CSS classes directly, bypassing the component and its TS union entirely. The CSS (`components.css`) defines more variants than that union exposes — `lect`, `proj`, `locked`, `upcoming`, `inprog`, `submitted`, `done` all exist as `chip chip-X` classes you can use directly (`<span className="chip chip-done">`) until someone extends `ChipVariant`. Do that when you're the next consumer, rather than leaving it stale. Note `.chip-upcoming` (sentence case, pictured) and `StatusBadge`'s "Upcoming" (which literally renders `chip chip-ghost`, so it comes out upper-cased — see below) are two different looks for the same word; worth reconciling. |
 | `Button` | `variant`: `default`\|`primary`\|`ghost` | Any button that isn't inside antd's surface (modal footers, forms, etc. — use antd's own `Button` there, themed to match) | ![Default, Primary and Ghost button styles](./design-assets/buttons.svg) | No `size` prop — pass `className="btn-sm"` for the compact size. `.btn-primary` sets `--burst-color` to a dark ink so the click-burst animation stays visible on the filled green background. |
 | `IconButton` | `label` (required — used for both `title` and `aria-label`), `icon` | Icon-only utility buttons (topbar: GitHub, bell, settings) | ![A ghost icon-only button showing a bell glyph](./design-assets/icon-button.svg) | Always ghost-styled (`.btn .btn-ghost`); `label` is not optional — this is the accessible name. |
 | `Avatar` | `initials`, `src`, `hue` (OKLCH hue, default 285), `size` (default 24) | User avatars with initials or an image | ![An avatar circle with initials](./design-assets/avatar-icons.svg) | The component always sets size via inline style, which overrides the bare `.avatar` CSS class's own 28px default — use the `size` prop, don't rely on the class alone. |
@@ -130,6 +130,18 @@ unused hex like `#D4A289` (see the `CourseworkTags.tsx` drift note below); exten
 
 ### Known drift (don't copy these — match the token/component instead)
 
+- **Chips are an `apps/admin` convention wearing a cross-app name.** Content-type chips
+  (`chip-quiz`/`chip-asgn`/`chip-lect`) have exactly two real call sites: admin's classroom
+  Coursework tab (`_shell.classrooms_.$slug/route.tsx`'s `TYPE_CHIP` map) and the webapp's
+  Regrade Requests table (`RegradeRequestsTable.tsx`); `chip-lab`/`chip-proj`/`chip-mod` have none.
+  Status chips (`chip-done`/`-late`/`-submitted`/`-inprog`/`-locked`/`-upcoming`/`-ghost`) are
+  heavily used, almost entirely inside `apps/admin` (`components/ui.tsx`'s role badges,
+  `_shell.ops.activity`, `_shell.feedback`, `_shell.classrooms*`, `_shell.people_.$id`) — and there
+  they've become a generic 7-color categorical tag, detached from any literal status meaning:
+  `chip-submitted` labels the `PENDING` role and the `Export` action; `chip-late` labels a banned
+  person and a deleted classroom; `chip-inprog` labels the `OWNER` role. Before adding a new chip
+  usage, check whether you actually want "submission status" or just "one of 7 generic tag colors"
+  — they're no longer the same thing in practice.
 - <a id="card"></a>**Three other "card" looks compete with `Card`.** AGENTS.md's Standard Page
   Layout recipe wraps list pages in `rounded-2xl bg-white dark:bg-neutral-900 ring-1
   ring-stone-200 dark:ring-neutral-800` — literal Tailwind grays, not `var(--panel)`/
