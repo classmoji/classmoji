@@ -319,6 +319,96 @@ describe('duplicate ids', () => {
   });
 });
 
+describe('step depth', () => {
+  // The depth pass as it was (quadratic): the steps whose `ids` hold the heading's id.
+  const previousDepth = (steps: ReturnType<typeof stepLayout>) => {
+    const out = new Map<string, number>();
+    for (const [id] of steps) {
+      let depth = 0;
+      for (const other of steps.values()) if (other.ids.includes(id)) depth += 1;
+      out.set(id, depth);
+    }
+    return out;
+  };
+
+  it('counts by id, as the drawing does: a block elsewhere that repeats the id counts', () => {
+    const layout = stepLayout([heading('a', 1, true), para('x'), heading('b', 1, true), para('a')]);
+    expect(layout.get('a')?.depth).toBe(2);
+    expect(layout.get('b')?.depth).toBe(1);
+  });
+
+  it('matches the previous pass on generated documents (odd ids, levels and nesting)', () => {
+    let seed = 11;
+    const rand = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+    const LEVELS: unknown[] = [1, 1, 2, 2, 2, 3, 4, 6, '1', '2', 0, 1.5, 7, 'x', null];
+    // A small pool, so ids repeat; sometimes none, or not a string.
+    const id = (): unknown => {
+      const roll = rand(12);
+      if (roll === 0) return undefined;
+      if (roll === 1) return 7;
+      return `b${rand(30)}`;
+    };
+    const list = (depth: number): unknown[] =>
+      Array.from({ length: rand(depth === 0 ? 16 : 6) }, () => block(depth));
+    const block = (depth: number): unknown => {
+      const kids = () => (depth < 3 && rand(4) === 0 ? list(depth + 1) : []);
+      switch (rand(10)) {
+        case 0:
+          return rand(2) ? null : 'junk';
+        case 1:
+          return { id: id(), type: 'paragraph', children: kids() };
+        case 2:
+          return { id: id(), type: 'toggleListItem', props: {}, children: kids() };
+        case 3:
+          return {
+            id: id(),
+            type: 'columnList',
+            children: [
+              { id: id(), type: 'column', children: depth < 3 ? list(depth + 1) : [] },
+              { id: id(), type: 'column', children: depth < 3 ? list(depth + 1) : [] },
+            ],
+          };
+        case 4:
+          return { id: id(), type: 'lockedSection', props: { title: 'L' }, children: kids() };
+        default: {
+          const props: Record<string, unknown> = { step: rand(4) !== 0 };
+          if (rand(8) !== 0) props.level = LEVELS[rand(LEVELS.length)];
+          return { id: id(), type: 'heading', ...(rand(20) ? { props } : {}), children: kids() };
+        }
+      }
+    };
+    let deep = 0;
+    for (let doc = 0; doc < 3000; doc++) {
+      const layout = stepLayout(list(0));
+      const expected = previousDepth(layout);
+      for (const [stepId, info] of layout) {
+        expect(info.depth, `doc ${doc} ${stepId}`).toBe(expected.get(stepId));
+        if (info.depth > 1) deep += 1;
+      }
+    }
+    // The generator does reach nested steps and repeated ids.
+    expect(deep).toBeGreaterThan(100);
+  });
+
+  it('stays fast with many steps in one section', () => {
+    const blocks = [
+      heading('top', 1, true),
+      ...Array.from({ length: 50_000 }, (_, i) => heading(`s${i}`, 2, true)),
+    ];
+    const start = performance.now();
+    const layout = stepLayout(blocks);
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(layout.size).toBe(50_001);
+    expect(layout.get('s49999')).toMatchObject({ depth: 2, number: 50_000 });
+    expect(layout.get('top')?.depth).toBe(1);
+  });
+});
+
 describe('step headings and the content rules', () => {
   it('a document with step headings is valid, and so is one with the prop on an H3', () => {
     expect(validatePageBlocks([heading('a', 1, true), para('p'), heading('b', 2, true)])).toEqual(

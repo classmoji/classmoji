@@ -81,8 +81,9 @@ export function headingLevelValue(level: unknown): number | null {
 /**
  * A heading block's level (`headingLevelValue` of its `props.level`; no props
  * is an H1), or null when it is not a heading or its level is not a real one.
- * A heading with a null level is drawn as body text: it is never a step, and
- * it neither ends a section nor resets a run of steps.
+ * A heading with a null level is not a heading for sections and steps (no
+ * section boundary): it is never a step, and it neither ends another heading's
+ * section nor resets a run of steps. (BlockNote still draws it bold.)
  */
 export function headingLevel(block: unknown): number | null {
   if (!isHeading(block)) return null;
@@ -272,7 +273,9 @@ export function checkListRun(blocks: unknown, id: string): string[] {
  * Every checkable heading's section: heading id -> the ids of the heading and
  * of the siblings that follow it in the SAME list, up to (not including) the
  * next heading whose level is the same or higher (a smaller or equal number).
- * Children of a listed block are not listed: they render inside it.
+ * A checkable heading whose level is not a real one (`headingLevel` null) is
+ * no boundary for the others; its own section ends at the next heading of any
+ * kind. Children of a listed block are not listed: they render inside it.
  * Headings at any depth (columns, toggles, locked sections) get a range
  * within their own sibling list. Blocks without a string id are skipped.
  */
@@ -285,14 +288,19 @@ export function checkableSectionRanges(blocks: unknown): Map<string, string[]> {
       if (!isObject(block)) continue;
       const id = blockId(block);
       if (id && isCheckableHeading(block) && !ranges.has(id)) {
-        // A level that is not a real one is drawn as body text: its section
-        // ends at the next real heading of any level.
-        const level = headingLevel(block) ?? 6;
+        // A level that is not a real one is not a heading for sections and
+        // steps: its own section ends at the next heading of any kind, real
+        // level or not (so a run of them stays linear).
+        const level = headingLevel(block);
         const range = [id];
         for (let j = i + 1; j < list.length; j++) {
           const next = list[j];
-          const nextLevel = headingLevel(next);
-          if (nextLevel !== null && nextLevel <= level) break;
+          if (level === null) {
+            if (isHeading(next)) break;
+          } else {
+            const nextLevel = headingLevel(next);
+            if (nextLevel !== null && nextLevel <= level) break;
+          }
           const nextId = isObject(next) ? blockId(next) : null;
           if (nextId) range.push(nextId);
         }
@@ -476,8 +484,9 @@ export interface StepInfo {
  * indented and carries no line).
  *
  * Levels: only a real heading level counts (`headingLevel`, 1 to 6). A
- * heading drawn with any other level is body text: not a step, part of the
- * step section above it, and it ends no run.
+ * heading with any other level is not a heading for sections and steps (no
+ * section boundary): not a step, part of the step section above it, and it
+ * ends no run.
  */
 export function stepLayout(blocks: unknown): Map<string, StepInfo> {
   const steps = new Map<string, StepInfo>();
@@ -488,7 +497,7 @@ export function stepLayout(blocks: unknown): Map<string, StepInfo> {
     for (let i = 0; i < list.length; i++) {
       const block = list[i];
       if (!isObject(block)) continue;
-      // A heading whose level is not a real one (null) is body text here.
+      // A heading whose level is not a real one (null) is no boundary here.
       const level = headingLevel(block);
       if (level !== null) {
         // Deeper runs end at any heading; this level's run ends unless this is a step.
@@ -530,11 +539,16 @@ export function stepLayout(blocks: unknown): Map<string, StepInfo> {
   visitList(blocks);
 
   // An H2 step inside an H1 step sits one level in: depth counts the steps whose
-  // section holds the heading.
-  for (const [id, info] of steps) {
-    let depth = 0;
-    for (const other of steps.values()) if (other.ids.includes(id)) depth += 1;
-    info.depth = depth;
+  // `ids` hold the heading's id (its own included). By id, as the drawing is:
+  // a block elsewhere that repeats the id counts too. One pass over every
+  // step's `ids`, which is linear: a block is in at most one H1 and one H2
+  // step's section.
+  const holders = new Map<string, number>();
+  for (const info of steps.values()) {
+    for (const id of new Set(info.ids)) {
+      if (steps.has(id)) holders.set(id, (holders.get(id) ?? 0) + 1);
+    }
   }
+  for (const [id, info] of steps) info.depth = holders.get(id) ?? 0;
   return steps;
 }
