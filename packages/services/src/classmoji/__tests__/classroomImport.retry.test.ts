@@ -159,6 +159,25 @@ describe('import retry audit', () => {
     });
   });
 
+  it('claims the job only in the classroom its rows are written in', async () => {
+    // The caller gates on the job's own classroom. A row handed in with another
+    // classroom's id must claim nothing: the WHERE names both, so the database
+    // matches no row and nothing is retried or recorded under that classroom.
+    await retry(failedJob('class-y'), OWNER);
+    expect(mocks.updateMany.mock.calls[0][0].where).toEqual({
+      id: 'job-1',
+      classroom_id: 'class-y',
+      status: 'FAILED',
+    });
+
+    vi.clearAllMocks();
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    const res = await retry(failedJob('class-other'), OWNER);
+    expect(res.status).toBe(409);
+    expect(mocks.trigger).not.toHaveBeenCalled();
+    expect(mocks.recordForActor).not.toHaveBeenCalled();
+  });
+
   it('records how the attempt ended when its run could not start, and answers as before', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.trigger.mockRejectedValue(new Error('trigger down'));

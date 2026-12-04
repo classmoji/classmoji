@@ -89,6 +89,7 @@ describe('a stalled import', () => {
     const claim = mocks.updateMany.mock.calls[0][0];
     expect(claim.where).toEqual({
       id: 'job-1',
+      classroom_id: 'class-1',
       status: 'RUNNING',
       updated_at: stalled.updated_at,
     });

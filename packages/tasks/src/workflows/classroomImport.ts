@@ -41,7 +41,10 @@ import { retryOnDatabaseBlip } from '../helpers/databaseRetry.ts';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, describeTokenMintError, getGitProvider } from '@classmoji/services';
 import { parseAuditActor, type AuditActor } from '@classmoji/services/audit';
-import { CLASSROOM_IMPORT_TASK_ID } from '@classmoji/services/classroom-import-contract';
+import {
+  CLASSROOM_IMPORT_TASK_ID,
+  type ClassroomImportPayload,
+} from '@classmoji/services/classroom-import-contract';
 /*
  * The zero-import progress module, via its package subpath export; tsc and the
  * bundler both resolve it.
@@ -1279,16 +1282,6 @@ interface PhasePlan {
   child: ImportChildTask;
   /** Progress phase keys marked failed if the child fails. */
   keys: ImportPhaseUpdate['phase'][];
-}
-
-/**
- * The orchestrator's payload: the job, and who started this attempt (the
- * create-classroom action's or the retry's `auditActor`), whose row records
- * how it ended. Absent on a payload queued before it was added.
- */
-interface ClassroomImportPayload {
-  importJobId: string;
-  auditActor?: unknown;
 }
 
 /**

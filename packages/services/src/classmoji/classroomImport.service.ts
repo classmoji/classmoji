@@ -27,7 +27,10 @@ import {
   type ImportSummaryCounts,
 } from './importProgress.ts';
 import { recordForActor, type AuditActor } from './audit.service.ts';
-import { CLASSROOM_IMPORT_TASK_ID } from './classroomImport.contract.ts';
+import {
+  CLASSROOM_IMPORT_TASK_ID,
+  type ClassroomImportPayload,
+} from './classroomImport.contract.ts';
 import {
   API_KEYS_STRIPPED_WARNING,
   resolveSourceAccess,
@@ -525,7 +528,10 @@ export async function run({
       } else {
         // The creator is OWNER of the classroom just made: the run records
         // how the job ended for them.
-        await tasks.trigger(CLASSROOM_IMPORT_TASK_ID, { importJobId: job.id, auditActor: actor });
+        await tasks.trigger(CLASSROOM_IMPORT_TASK_ID, {
+          importJobId: job.id,
+          auditActor: actor,
+        } satisfies ClassroomImportPayload);
       }
     } catch (error: unknown) {
       // The classroom itself is fine and everything synchronous already landed,
@@ -679,6 +685,11 @@ export type ImportRetryResult =
  * tool naming the surface). `job` is the row the caller authorized on: every
  * row written goes in its own `classroom_id`.
  *
+ * This function checks no role. The CALLER must have read `job` from the
+ * database and gated `actor` as OWNER of `job.classroom_id` before calling it
+ * (the web route's `assertClassroomAccess`); a job id from a request is never
+ * enough on its own.
+ *
  * Resumes; it does not restart. Only the phases that actually FAILED go back to
  * `pending`; every phase already `done` keeps its status, and the orchestrator
  * skips those on the next run. That is what makes retrying safe when the
@@ -727,10 +738,19 @@ export async function retry(job: ImportJobRow, actor: AuditActor): Promise<Impor
   // `phase` is cleared with the error: it names the phase THIS attempt is in,
   // so an attempt that fails before any phase runs is recorded as `start`,
   // not as the phase the previous attempt stopped in.
+  //
+  // `classroom_id` is in the WHERE too: the rows below are written in
+  // `job.classroom_id`, so a row handed in with another classroom's id claims
+  // nothing rather than retrying one classroom's import under another's name.
   const { count } = await getPrisma().importJob.updateMany({
     where: stalled
-      ? { id: job.id, status: job.status as ImportJobStatusValue, updated_at: job.updated_at }
-      : { id: job.id, status: 'FAILED' },
+      ? {
+          id: job.id,
+          classroom_id: job.classroom_id,
+          status: job.status as ImportJobStatusValue,
+          updated_at: job.updated_at,
+        }
+      : { id: job.id, classroom_id: job.classroom_id, status: 'FAILED' },
     data: {
       status: 'PENDING',
       phase: null,
@@ -750,7 +770,10 @@ export async function retry(job: ImportJobRow, actor: AuditActor): Promise<Impor
 
   try {
     // The run records how this attempt ended, for the person retrying it.
-    await tasks.trigger(CLASSROOM_IMPORT_TASK_ID, { importJobId: job.id, auditActor: actor });
+    await tasks.trigger(CLASSROOM_IMPORT_TASK_ID, {
+      importJobId: job.id,
+      auditActor: actor,
+    } satisfies ClassroomImportPayload);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     console.error('Failed to re-trigger classroom import:', error);
