@@ -26,7 +26,11 @@ export interface TeamsTagTableTeam {
 
 interface TeamsTagTableProps {
   teams: TeamsTagTableTeam[];
-  /** The search box's text. While it has any, every tag is open and uncapped. */
+  /**
+   * The search text `teams` was filtered with (pass the same value, so the cap
+   * is never lifted for an unfiltered list). While it has any, every tag is
+   * uncapped and starts open.
+   */
   query?: string;
   emptyText: React.ReactNode;
   onView: (team: TeamsTagTableTeam) => void;
@@ -42,6 +46,10 @@ interface TreeNode {
   team?: TeamsTagTableTeam;
   /** "Show all" / "Show fewer" rows: the tag row they belong to. */
   tagKey?: string;
+  /** "Show all" / "Show fewer" rows: the button's accessible name, with the tag. */
+  label?: string;
+  /** "Show all" / "Show fewer" rows: whether every team of the tag is listed. */
+  showingAll?: boolean;
   children?: TreeNode[];
 }
 
@@ -111,6 +119,10 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
             kind: 'more',
             name: all ? 'Show fewer' : `Show all ${plural(group.teams.length)}`,
             tagKey: group.key,
+            label: all
+              ? `Show fewer teams in ${group.name}`
+              : `Show all ${plural(group.teams.length)} in ${group.name}`,
+            showingAll: all,
           });
         }
         return {
@@ -126,11 +138,21 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
 
   // Tag rows open by default, the way the Repositories page reads best; what
   // the user collapses stays collapsed, and a tag added later arrives open.
-  // A search opens every tag, so no match hides under a collapsed one; the
-  // collapsed set comes back when the search is cleared.
+  // A search starts with every tag open, so no match hides under a collapsed
+  // one. What is collapsed during it is kept apart and dropped when the search
+  // ends, so the collapsed set from before the search comes back as it was.
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [searchCollapsed, setSearchCollapsed] = useState<Set<string>>(new Set());
+  const [wasSearching, setWasSearching] = useState(searching);
+  if (wasSearching !== searching) {
+    // A search starting or ending: either way the search-time set starts empty.
+    setWasSearching(searching);
+    setSearchCollapsed(new Set());
+  }
+  const activeCollapsed = searching ? searchCollapsed : collapsed;
+  const setActiveCollapsed = searching ? setSearchCollapsed : setCollapsed;
   const expandedRowKeys = treeData
-    .filter(node => searching || !collapsed.has(node.key))
+    .filter(node => !activeCollapsed.has(node.key))
     .map(node => node.key);
 
   // A team row is the same row the flat list had: thumbnail with its members'
@@ -145,6 +167,8 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
           return (
             <button
               type="button"
+              aria-label={record.label}
+              aria-expanded={record.showingAll}
               onClick={() => toggleShowAll(record.tagKey!)}
               className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
             >
@@ -227,9 +251,7 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
         expandable={{
           expandedRowKeys,
           onExpand: (expanded, record) => {
-            // Every tag stays open while searching.
-            if (searching) return;
-            setCollapsed(prev => {
+            setActiveCollapsed(prev => {
               const next = new Set(prev);
               if (expanded) next.delete(record.key);
               else next.add(record.key);

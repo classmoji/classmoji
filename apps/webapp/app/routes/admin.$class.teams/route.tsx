@@ -1,6 +1,6 @@
 import { Outlet, useNavigate } from 'react-router';
 import { Checkbox, Modal } from 'antd';
-import { useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 
 import { ButtonNew, SearchInput } from '~/components';
 import TeamsTagTable from '~/components/features/teams/TeamsTagTable';
@@ -60,9 +60,14 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
     setPendingDelete(null);
   };
 
-  const filteredTeams = teams.filter((t: { name: string }) =>
-    t.name.toLowerCase().includes(query.toLowerCase())
-  );
+  // The box shows each keystroke at once; the table follows the deferred text.
+  // Both the filter and the table's "searching" read that one value, so the
+  // cap is never lifted for an unfiltered list.
+  const deferredQuery = useDeferredValue(query);
+  const filteredTeams = useMemo(() => {
+    const needle = deferredQuery.toLowerCase();
+    return teams.filter((t: { name: string }) => t.name.toLowerCase().includes(needle));
+  }, [teams, deferredQuery]);
 
   return (
     <div className="min-h-full relative">
@@ -110,13 +115,13 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
       <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <TeamsTagTable
           teams={filteredTeams}
-          query={query}
+          query={deferredQuery}
           onView={team => navigate(`./${team.slug}/edit`)}
           onDelete={onDeleteTeam}
           emptyText={
-            query ? (
+            deferredQuery ? (
               <div className="text-center py-8 text-ink-3">
-                <div className="font-medium">No teams found matching &quot;{query}&quot;</div>
+                <div className="font-medium">No teams found matching &quot;{deferredQuery}&quot;</div>
                 <div className="text-sm">Try adjusting your search terms.</div>
               </div>
             ) : (
