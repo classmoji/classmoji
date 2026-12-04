@@ -9,10 +9,11 @@
  * it can refuse the slug, and several refusals are worded differently.
  *
  * Every read and write is scoped by what the caller's own credentials prove:
- * a Github organization only once Github says the user administers it (with
- * the user's own token), a Gitlab group only from the groups the user's own
- * Gitlab connection administers, a class to archive only from the user's own
- * active classes, an import source only where the user owns or teaches.
+ * a Github organization only from a Github organization row, and only once
+ * Github says the user administers it (with the user's own token), a Gitlab
+ * group only from the groups the user's own Gitlab connection administers, a
+ * class to archive only from the user's own active classes, an import source
+ * only where the user owns or teaches.
  *
  * Who did it is the `actor` (the creator, OWNER of the new classroom, with the
  * tool naming the create): the CLASSROOM / CREATE row is written for them, the
@@ -265,7 +266,8 @@ export async function createGithub({
     where: { id: gitOrgId as string },
   });
 
-  if (!gitOrg) {
+  // A row that is not a Github organization is answered as a missing one.
+  if (!gitOrg || gitOrg.provider !== 'GITHUB') {
     return refuse('git_org_not_found', 'GitHub organization not found');
   }
   // The row's own id from here on: the one the lookup above matched.

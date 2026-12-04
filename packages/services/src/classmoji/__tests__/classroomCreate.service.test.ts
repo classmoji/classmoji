@@ -655,6 +655,31 @@ describe('createGithub refusals', () => {
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
+  it('refuses a row that is not a Github organization as not found, before the admin check', async () => {
+    mocks.gitOrgFindUnique.mockResolvedValue({ ...GIT_ORG, provider: 'GITLAB' });
+
+    expect(refusal(await github())).toEqual({
+      ok: false,
+      reason: 'git_org_not_found',
+      message: 'GitHub organization not found',
+    });
+    expect(mocks.graphql).not.toHaveBeenCalled();
+    expect(mocks.repairInstallation).not.toHaveBeenCalled();
+    expect(mocks.classroomFindFirst).not.toHaveBeenCalled();
+    expect(mocks.reposGet).not.toHaveBeenCalled();
+    expect(mocks.prepare).not.toHaveBeenCalled();
+    expect(mocks.allowanceFor).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.recordForActor).not.toHaveBeenCalled();
+  });
+
+  it('asks Github about a Github organization row, and creates in it', async () => {
+    expect(await github()).toMatchObject({ ok: true, classroom: { id: 'class-new' } });
+    expect(mocks.gitOrgFindUnique).toHaveBeenCalledExactlyOnceWith({ where: { id: 'org-1' } });
+    expect(mocks.graphql).toHaveBeenCalledTimes(1);
+    expect(mocks.classroomCreate.mock.calls[0][0].data.git_org_id).toBe('org-1');
+  });
+
   it('uses the content repo the caller named, sanitized', async () => {
     await github({ contentRepo: 'My Content!' });
     expect(mocks.classroomCreate.mock.calls[0][0].data.content_repo).toBe('my-content');
