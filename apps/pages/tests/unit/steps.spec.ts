@@ -65,6 +65,9 @@ test.describe('stepStylesheet', () => {
     expect(out).not.toMatch(/\[data-id="b"\] \{[^}]*background-image/);
     // The second step has a slice above its circle.
     expect(out).toMatch(/\[data-id="s2"\] \{[^}]*background-position: 14.25px 0px/);
+    // A block that draws a slice prints it with background graphics off; one without does not ask to.
+    expect(out).toMatch(/\[data-id="a"\] \{[^}]*print-color-adjust: exact/);
+    expect(out).not.toMatch(/\[data-id="b"\] \{[^}]*print-color-adjust/);
   });
 
   test('an H2 step inside an H1 step is indented twice and draws its own line one level in', () => {
@@ -167,6 +170,25 @@ test.describe('steps in the reader', () => {
     expect(await circle(page, 'plain')).not.toMatch(/\d/);
     // H3 carries the prop but is not a step.
     expect(await circle(page, 'deep')).not.toMatch(/\d/);
+  });
+
+  test('printed, the line keeps its colour; what is inside a step prints as outside one', async ({
+    page,
+  }) => {
+    await load(page, [
+      heading('one', 1, true),
+      { ...paragraph('a'), props: { backgroundColor: 'yellow' } },
+      heading('two', 1, true),
+    ]);
+    await page.emulateMedia({ media: 'print' });
+    const adjust = await page.evaluate(() => {
+      const outer = document.querySelector('.bn-block-outer[data-id="a"]')!;
+      const content = outer.querySelector('.bn-block-content')!;
+      return [outer, outer.firstElementChild!, content].map(
+        el => getComputedStyle(el).printColorAdjust
+      );
+    });
+    expect(adjust).toEqual(['exact', 'economy', 'economy']);
   });
 
   test('a screen reader hears "Step N" before each step heading, nested steps their own', async ({

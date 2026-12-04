@@ -575,7 +575,12 @@
 /* The bullet dot, the number's circle, and the check box's fill and tick are
    all backgrounds, which a browser drops when it prints with "background
    graphics" off: bullets vanished and a ticked box printed empty. These
-   markers print their backgrounds whatever that setting says. */
+   markers print their backgrounds whatever that setting says.
+
+   A step's line is a background too, of each block in the step's section;
+   the generated rules (utils/stepStyles.ts) give those blocks `exact`. The
+   property is inherited, so what is inside them goes back to the default:
+   a coloured block in a step prints as it does outside one. */
 @media print {
   .bn-block-content:is(
       [data-content-type="bulletListItem"],
@@ -584,6 +589,11 @@
   .bn-block-content[data-content-type="checkListItem"] > div > input {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
+  }
+
+  .page-editor :is(.bn-block-outer, .bn-block-column-list)[data-id] > * {
+    print-color-adjust: economy;
+    -webkit-print-color-adjust: economy;
   }
 }
 

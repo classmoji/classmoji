@@ -126,7 +126,11 @@ export function stepStylesheet(layout: ReadonlyMap<string, StepInfo>): string {
         `background-image: ${own.map(() => 'linear-gradient(var(--st-line), var(--st-line))').join(', ')}`,
         'background-repeat: no-repeat',
         `background-size: ${own.map(l => `${STEP_STROKE}px ${l.height}`).join(', ')}`,
-        `background-position: ${own.map(l => `${px(l.x)} ${px(l.y)}`).join(', ')}`
+        `background-position: ${own.map(l => `${px(l.x)} ${px(l.y)}`).join(', ')}`,
+        // The line prints with "background graphics" off, like a list marker; what is
+        // inside the block goes back to the default (blocknote-overrides.css, @media print).
+        'print-color-adjust: exact',
+        '-webkit-print-color-adjust: exact'
       );
     }
     rules.push(`${block(id)} { ${declarations.join('; ')}; }`);
