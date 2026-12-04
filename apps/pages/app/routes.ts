@@ -118,4 +118,17 @@ export default [
       route('*', 'site/not-found.tsx'),
     ]),
   ]),
+
+  // The web app's address for a page, `/{classroomSlug}/pages/{pageId}`,
+  // redirected to this app's `/{classroomSlug}/{pageId}`: a link written that
+  // way without a host is opened against this host from a page here. A resource
+  // route (no component), outside `app/routes/` so it takes no layout.
+  //
+  // Declared LAST on purpose. `/_site/pages/{pageSlug}` scores the same against
+  // this pattern as against the site's page route, and React Router breaks a
+  // tie between routes that are not siblings by declaration order: the site
+  // tree must keep that address. `api/pages/:classroomSlug` has one more static
+  // segment and outranks this wherever it is declared. Both are asserted in
+  // `tests/unit/site-routes.spec.ts`.
+  route(':classroomSlug/pages/:pageId', 'alias/pagePath.ts'),
 ] satisfies RouteConfig;
