@@ -53,6 +53,7 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     classroomMembership: {
       findUsersByRole: vi.fn(async () => STUDENTS),
+      findUsersByRoles: vi.fn(async () => []),
       findStudents: vi.fn(async () => STUDENTS.map(user => ({ user }))),
     },
     classroomInvite: { findInvitesByClassroomId: vi.fn(async () => []) },
@@ -74,12 +75,22 @@ vi.mock('@classmoji/services', () => ({
     },
     repository: { findByClassroomSlug: vi.fn(async () => []) },
     gitRepoAssignment: {
-      findByClassroomId: vi.fn(async () => [{ id: 'sub-1', assignment_id: 'a-1' }]),
+      findByClassroomId: vi.fn(async () => [
+        { id: 'sub-1', assignment_id: 'a-1', assignment: { feedback_place: null } },
+      ]),
+      getLateCount: vi.fn(async () => ({ late: 0, total: 0 })),
+      latePercentage: vi.fn(() => 0),
     },
+    submissionFeedback: { findManyForStaff: vi.fn(async () => new Map()) },
+    classroom: { getClassroomSettingsForServer: vi.fn(async () => ({})) },
     emojiMapping: { findByClassroomId: vi.fn(async () => []) },
     page: { findFirstLinkedByAssignmentIds: vi.fn(async () => new Map()) },
     helper: { findClassroomGradingProgressPerAssignment: vi.fn(async () => []) },
-    dashboard: { taOps: vi.fn(async () => []), assignmentHealth: vi.fn(async () => []) },
+    dashboard: {
+      taOps: vi.fn(async () => []),
+      assignmentHealth: vi.fn(async () => []),
+      classGradeSummary: vi.fn(async () => null),
+    },
     audit: {
       create: (...a: unknown[]) => mocks.auditCreate(...a),
       logAuditMiss: vi.fn(),

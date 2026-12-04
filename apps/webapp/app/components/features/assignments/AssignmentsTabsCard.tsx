@@ -1,21 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import dayjs from 'dayjs';
 import { Link, useParams } from 'react-router';
 import { motion, useReducedMotion } from 'framer-motion';
-import { IconExternalLink } from '@tabler/icons-react';
+import { IconClipboardList, IconExternalLink } from '@tabler/icons-react';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import Emoji from '~/components/ui/display/Emoji';
+import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import TokenExtensionPopover from '~/components/features/TokenExtensionPopover';
-import { CommitCount } from '~/components/features/analytics';
+import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import {
   CourseworkStatusPill,
-  CourseworkTypeTag,
   opensLabel,
 } from '~/components/features/assignments/CourseworkTags';
-import CourseworkMaterials, {
-  type CourseworkMaterial,
-} from '~/components/features/assignments/CourseworkMaterials';
+import type { CourseworkMaterial } from '~/components/features/assignments/CourseworkMaterials';
 import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
 import { POP_SPRING } from '~/utils/motion';
 import { formatDeadline } from './formatDeadline';
@@ -44,6 +42,12 @@ export type AssignmentRow = CourseworkRow & {
    * question doesn't apply yet (the assignment isn't published).
    */
   gradesReleasedState?: 'RELEASED' | 'HIDDEN' | null;
+  /**
+   * Classroom-wide viewer only: the repository this REPO assignment submits
+   * through (for a Sync action, via `renderRowAction`). Undefined on the
+   * student page, and for non-REPO rows.
+   */
+  repositoryId?: string | null;
 };
 
 interface AssignmentsTabsCardProps {
@@ -82,9 +86,27 @@ interface AssignmentsTabsCardProps {
   /**
    * The trailing Actions column (Join a team / Extend / Request regrade):
    * all per-student actions, so a classroom-wide viewer turns it off rather
-   * than show an unlabeled column of dashes.
+   * than show an unlabeled column of dashes, unless it supplies
+   * `renderRowAction` instead.
    */
   showActions?: boolean;
+  /**
+   * Overrides the Actions column's per-row content (the student page's
+   * default Join a team / Extend / Request regrade logic reads the row's own
+   * student-only fields, which a classroom-wide viewer's rows don't carry).
+   * Returning null leaves that row's cell empty.
+   */
+  renderRowAction?: (row: AssignmentRow) => ReactNode;
+  /**
+   * The classroom-wide viewer's Due column: no note chip ever sits under its
+   * date (no one student's lateness to show here), so the column only ever
+   * holds the one line of text — sized to its own longest case ("due
+   * tomorrow, h:mm A") without wrapping, at the cost of taking a bit more of
+   * Assignment's own (flexible) width. The student page's Due column keeps
+   * its own width unless asked otherwise, since a note chip can sit under
+   * its date instead.
+   */
+  narrowDue?: boolean;
 }
 
 const TAB_LABEL: Record<TabKey, string> = {
@@ -96,11 +118,6 @@ const TAB_LABEL: Record<TabKey, string> = {
 };
 
 const DEFAULT_TAB_ORDER: TabKey[] = ['current', 'scheduled', 'completed', 'all'];
-
-const moduleTypeLabel: Record<string, string> = {
-  INDIVIDUAL: 'Individual',
-  GROUP: 'Group',
-};
 
 const emptyCopy: Record<TabKey, string> = {
   current: 'No current assignments. You’re all caught up.',
@@ -158,8 +175,9 @@ const AssignmentsTabsCard = ({
   gradeColumnLabel = 'Grade',
   showGraders = true,
   showActions = true,
+  renderRowAction,
+  narrowDue = false,
 }: AssignmentsTabsCardProps) => {
-  const web = useGitWeb();
   const reducedMotion = useReducedMotion();
   const { class: classSlug } = useParams();
 
@@ -291,21 +309,22 @@ const AssignmentsTabsCard = ({
             <table className="w-full text-sm [table-layout:fixed]">
               <thead className="text-xs font-semibold tracking-[0.08em] uppercase text-ink-3">
                 <tr className="border-b border-line">
-                  <th className="text-left px-4 py-3 font-semibold w-24">Type</th>
                   <th className="text-left px-4 py-3 font-semibold">Assignment</th>
-                  <th className="text-left px-4 py-3 font-semibold w-56">Status</th>
-                  <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-28">
+                  <th className="text-left px-4 py-3 font-semibold w-48">Status</th>
+                  <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-24">
                     {gradeColumnLabel}
                   </th>
                   {showGraders && (
-                    <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-36">
+                    <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-28">
                       Graders
                     </th>
                   )}
-                  <th className="text-left px-4 py-3 font-semibold hidden sm:table-cell w-44">
+                  <th
+                    className={`text-left px-4 py-3 font-semibold hidden sm:table-cell ${narrowDue ? 'w-48' : 'w-44'}`}
+                  >
                     Due
                   </th>
-                  {showActions && <th className="px-4 py-3 w-44" aria-label="Actions" />}
+                  {showActions && <th className="pl-4 pr-6 py-3 w-24" aria-label="Actions" />}
                 </tr>
               </thead>
               <tbody>
@@ -342,72 +361,50 @@ const AssignmentsTabsCard = ({
                           isLateOverride: row.isLateOverride,
                           closedAt: row.submittedAt,
                         });
+                  // REPO: the module name (and Extra credit) only — the repo
+                  // name, commit count and Individual/Group used to repeat
+                  // here too, all of it already on the row (and, once a repo
+                  // exists, on the instructions screen this title opens).
+                  // Attempts is quiz-only regardless (attemptsLine(row) is
+                  // null for a REPO row), so this only drops the repo block.
                   const meta = [
                     row.module.title,
                     row.isExtraCredit ? 'Extra credit' : null,
-                    attemptsLine(row),
+                    row.type === 'REPO' ? null : attemptsLine(row),
                   ].filter(Boolean);
 
                   return (
                     <tr
                       key={row.assignmentId}
                       ref={isFocused ? focusedRow : undefined}
-                      className={`border-b last:border-b-0 border-stone-100 dark:border-neutral-800/70 hover:bg-stone-50/70 dark:hover:bg-neutral-800/40 transition-colors align-top ${
+                      className={`border-b last:border-b-0 border-stone-100 dark:border-neutral-800/70 hover:bg-stone-50/70 dark:hover:bg-neutral-800/40 transition-colors align-middle ${
                         isFocused ? 'bg-indigo-50/70 dark:bg-indigo-500/10' : ''
                       }`}
                     >
-                      <td className="px-4 py-3">
-                        <CourseworkTypeTag type={row.type} />
+                      <td className="px-4 py-1.5 align-middle">
+                        <CenteredCell
+                          main={
+                            <div className="flex items-center gap-3 min-w-0">
+                              {(() => {
+                                const TypeIcon =
+                                  ASSIGNMENT_TYPE_META[row.type]?.icon ?? IconClipboardList;
+                                return <TypeIcon size={18} className="text-gray-400 shrink-0" />;
+                              })()}
+                              <TitleLink row={row} />
+                            </div>
+                          }
+                          extra={
+                            // Indented past the icon (its width + the gap-3
+                            // beside it) so the caption lines up under the
+                            // title text, not the icon.
+                            <div className="flex items-start gap-3 min-w-0">
+                              <span aria-hidden="true" className="w-[18px] shrink-0" />
+                              <span className="text-xs text-ink-3 min-w-0">{meta.join(' · ')}</span>
+                            </div>
+                          }
+                        />
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-col gap-0.5 min-w-0">
-                          <TitleLink row={row} />
-                          <span className="text-xs text-ink-3">{meta.join(' · ')}</span>
-                          <CourseworkMaterials materials={row.materials} />
-                          {repo && (
-                            // The student's own repository: the only place they
-                            // reach it, with its commits and the kind of repo.
-                            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-600 dark:text-gray-300">
-                              {repo.repoUrl ? (
-                                <a
-                                  href={repo.repoUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  title={`Open your repository on ${web.label}`}
-                                  className="inline-flex items-center gap-1 max-w-[14rem] text-gray-700! dark:text-gray-200! hover:text-ink-0! hover:underline underline-offset-2 transition-colors"
-                                >
-                                  <span className="truncate">
-                                    {repo.repositoryTitle || 'Repository'}
-                                  </span>
-                                  <IconExternalLink
-                                    size={12}
-                                    className="shrink-0 text-gray-400 dark:text-gray-500"
-                                  />
-                                </a>
-                              ) : (
-                                <span className="truncate max-w-[14rem]">
-                                  {repo.repositoryTitle || '—'}
-                                </span>
-                              )}
-                              {repo.commitCount !== null && (
-                                <CommitCount snapshot={{ total_commits: repo.commitCount }} />
-                              )}
-                              {repo.moduleType && (
-                                <span className="text-ink-3">
-                                  {moduleTypeLabel[repo.moduleType] ??
-                                    repo.moduleType.charAt(0) +
-                                      repo.moduleType.slice(1).toLowerCase()}
-                                </span>
-                              )}
-                            </span>
-                          )}
-                          {/* Built by studentFeedbackView: null until grades are released. */}
-                          {repo?.feedback && (
-                            <StudentFeedbackLine feedback={repo.feedback} title={row.title} />
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-1.5">
                         {row.status === null ? (
                           <Dash />
                         ) : (
@@ -444,7 +441,7 @@ const AssignmentsTabsCard = ({
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 hidden lg:table-cell">
+                      <td className="px-4 py-1.5 hidden lg:table-cell">
                         {row.gradesReleasedState !== undefined ? (
                           // Classroom-wide viewer: whether this assignment's
                           // grades are released, not any one student's.
@@ -462,21 +459,35 @@ const AssignmentsTabsCard = ({
                             </span>
                           )
                         ) : repo ? (
-                          // A released grade shows whether or not the student
-                          // has submitted: staff can grade an open assignment
-                          // (a zero, an extension), and hiding it read as "no
-                          // grade".
-                          repo.gradesReleased && repo.grades.length > 0 ? (
-                            <div className="flex items-center gap-1">
-                              {repo.grades.slice(0, 4).map((g, idx) => (
-                                <Emoji key={g.id ?? idx} emoji={g.emoji} fontSize={18} />
-                              ))}
-                            </div>
-                          ) : row.done ? (
-                            <span className="text-xs text-ink-3">Pending</span>
-                          ) : (
-                            <Dash />
-                          )
+                          <div className="flex items-center gap-1">
+                            {repo.gradesReleased && repo.grades.length > 0 ? (
+                              // A released grade shows whether or not the
+                              // student has submitted: staff can grade an open
+                              // assignment (a zero, an extension), and hiding
+                              // it read as "no grade".
+                              <div className="flex items-center gap-1">
+                                {repo.grades.slice(0, 4).map((g, idx) => (
+                                  <Emoji key={g.id ?? idx} emoji={g.emoji} fontSize={18} />
+                                ))}
+                              </div>
+                            ) : row.done ? (
+                              <span className="text-xs text-ink-3">Pending</span>
+                            ) : (
+                              <Dash />
+                            )}
+                            {/* Built by studentFeedbackView: null until grades
+                                are released; not gated on an emoji grade
+                                existing — feedback can be released alone.
+                                Icon only: the grader and date are in the
+                                popup, not repeated in the cell. */}
+                            {repo.feedback && (
+                              <StudentFeedbackLine
+                                feedback={repo.feedback}
+                                title={row.title}
+                                compact
+                              />
+                            )}
+                          </div>
                         ) : row.scoreEmoji ? (
                           // A quiz: the counting attempt's grade as the
                           // classroom's emoji, never the number (E1), with the
@@ -496,7 +507,7 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showGraders && (
-                        <td className="px-4 py-3 hidden lg:table-cell text-gray-600 dark:text-gray-300">
+                        <td className="px-4 py-1.5 hidden lg:table-cell text-gray-600 dark:text-gray-300">
                           {repo?.gradersSummary ? (
                             <span className="block truncate max-w-[10rem]">
                               {repo.gradersSummary}
@@ -506,7 +517,7 @@ const AssignmentsTabsCard = ({
                           )}
                         </td>
                       )}
-                      <td className="px-4 py-3 hidden sm:table-cell text-gray-600 dark:text-gray-300">
+                      <td className="px-4 py-1.5 hidden sm:table-cell text-gray-600 dark:text-gray-300">
                         {row.deadline ? (
                           <div className="flex flex-col items-start gap-1">
                             <span>
@@ -527,46 +538,54 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showActions && (
-                        <td className="px-4 py-3 text-right">
-                          {row.teamHref ? (
-                            <Link
-                              to={row.teamHref}
-                              className="btn btn-sm btn-primary text-white! hover:text-white!"
-                            >
-                              Join a team
-                            </Link>
-                          ) : extendTarget || canRequestRegrade ? (
-                            // Column, not row: at this column's width "Request
-                            // regrade/resubmit" alone needs every line it can
-                            // get (and more, with Extend beside it), so each
-                            // control gets its own line rather than fighting
-                            // the other for horizontal room.
-                            <span className="flex flex-col items-end gap-2">
-                              {extendTarget && (
-                                <TokenExtensionPopover
-                                  target={extendTarget}
-                                  suggestedHours={row.suggestedExtensionHours}
-                                  tokensPerHour={row.tokensPerHour}
-                                  balance={balance}
-                                />
-                              )}
-                              {canRequestRegrade && (
-                                // A plain link, not a pill: a pill's rounded
-                                // ends read fine on one line but look broken
-                                // wrapped to two or three at this width.
-                                <Link
-                                  to={`/student/${classSlug}/regrade-requests/new`}
-                                  state={{
-                                    assignment: { id: repo!.gitRepoAssignmentId, title: row.title },
-                                  }}
-                                  className="block w-full text-right text-xs font-medium text-ink-1! hover:text-ink-0! hover:underline underline-offset-2 break-words"
-                                >
-                                  Request regrade/resubmit
-                                </Link>
-                              )}
-                            </span>
-                          ) : null /* No header names this column: nothing to do reads as
-                                       blank, not a dash that implies a value is missing. */}
+                        <td className="pl-4 pr-6 py-1.5 text-right">
+                          {renderRowAction ? (
+                            renderRowAction(row)
+                          ) : row.teamHref ? (
+                              <Link
+                                to={row.teamHref}
+                                className="btn btn-sm btn-primary text-white! hover:text-white!"
+                              >
+                                Join a team
+                              </Link>
+                            ) : extendTarget || canRequestRegrade ? (
+                              // Column, not row: at this column's width "Request
+                              // regrade/resubmit" alone needs every line it can
+                              // get (and more, with Extend beside it), so each
+                              // control gets its own line rather than fighting
+                              // the other for horizontal room.
+                              <span className="flex flex-col items-end gap-2">
+                                {extendTarget && (
+                                  <TokenExtensionPopover
+                                    target={extendTarget}
+                                    suggestedHours={row.suggestedExtensionHours}
+                                    tokensPerHour={row.tokensPerHour}
+                                    balance={balance}
+                                  />
+                                )}
+                                {canRequestRegrade && (
+                                  // A plain link, not a pill: a pill's rounded
+                                  // ends read fine on one line but look broken
+                                  // wrapped to two or three at this width.
+                                  <Link
+                                    to={`/student/${classSlug}/regrade-requests/new`}
+                                    state={{
+                                      assignment: {
+                                        id: repo!.gitRepoAssignmentId,
+                                        title: row.title,
+                                      },
+                                    }}
+                                    className="block w-full text-right text-xs font-medium text-ink-1! hover:text-ink-0! hover:underline underline-offset-2 break-words"
+                                  >
+                                    Regrade/
+                                    <wbr />
+                                    resubmit
+                                  </Link>
+                                )}
+                              </span>
+                            ) : null /* No header names this column: nothing to do reads as
+                                       blank, not a dash that implies a value is missing. */
+                          }
                         </td>
                       )}
                     </tr>

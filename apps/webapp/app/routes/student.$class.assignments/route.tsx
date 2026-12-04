@@ -144,6 +144,7 @@ const StudentAssignments = ({ loaderData }: Route.ComponentProps) => {
                 rows={d.rows}
                 balance={d.balance}
                 focusAssignmentId={focusAssignmentId}
+                showGraders={false}
               />
             </div>
           )}

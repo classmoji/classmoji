@@ -146,20 +146,40 @@ const render = (
   );
 
 describe('AssignmentsTabsCard', () => {
-  it('keeps every field of a repo row, keyed on the submission id', () => {
+  it('keeps a repo row’s own fields, keyed on the submission id', () => {
     const html = render([REPO_LATE]);
 
-    expect(html).toContain('>REPO<');
+    // No Type column: a REPO row's type shows as the folder icon beside its title.
+    expect(html).toContain('tabler-icon-folder');
     expect(html).toContain('href="/student/intro-101/assignments/a-repo"');
-    expect(html).toContain('href="https://github.com/org/lab-ada"');
-    expect(html).toContain('lab-ada');
-    expect(html).toContain('data-commits="9"');
-    expect(html).toContain('Group');
     expect(html).toContain('Grace');
     expect(html).toContain('Not submitted');
     expect(html).toContain('5h late');
     expect(html).toContain('overdue');
     expect(html).toContain('data-extend-for="gra-1"');
+  });
+
+  it('shows a REPO row’s module name only, under the title — no repo link, commit count or Individual/Group', () => {
+    const html = render([REPO_LATE]);
+
+    expect(html).toContain('>Week 1</span>');
+    expect(html).not.toContain('href="https://github.com/org/lab-ada"');
+    expect(html).not.toContain('lab-ada');
+    expect(html).not.toContain('data-commits');
+    expect(html).not.toContain('Group');
+  });
+
+  it('vertically centers the icon+title via an invisible mirror of the caption (CenteredCell), not plain stacking', () => {
+    const html = render([REPO_LATE]);
+
+    // CenteredCell renders the caption twice: once as an aria-hidden,
+    // "invisible" mirror ABOVE the icon+title line, once for real below it —
+    // that's what keeps the icon+title on the row's true vertical midpoint
+    // whatever the caption's own height. A regression back to plain stacking
+    // (icon+title then caption, no mirror) would drop this element.
+    const mirror = html.match(/<div aria-hidden="true" class="invisible mt-0\.5">(.*?)<\/div>/);
+    expect(mirror).not.toBeNull();
+    expect(mirror![1]).toContain('Week 1');
   });
 
   describe('Extend: offered where the row names a target', () => {
@@ -200,7 +220,7 @@ describe('AssignmentsTabsCard', () => {
       expect(render([QUIZ_OPEN])).not.toContain('data-extend-for');
     });
 
-    it('keeps Request regrade beside it on graded work', () => {
+    it('keeps Regrade/resubmit beside it on graded work', () => {
       const html = render(
         [
           {
@@ -213,7 +233,10 @@ describe('AssignmentsTabsCard', () => {
         'completed'
       );
       expect(html).toContain('data-extend-for="gra-1"');
-      expect(html).toContain('Request regrade');
+      // A <wbr> after the slash hints a clean two-line wrap at this column's
+      // width; the text itself still reads as one word either way.
+      expect(html).toContain('Regrade/');
+      expect(html).toContain('resubmit');
     });
   });
 
@@ -236,7 +259,8 @@ describe('AssignmentsTabsCard', () => {
       const leaky = { ...QUIZ_DONE, numLateHours: 3, score: 82.4 } as AssignmentRow;
       const html = render([leaky], 'completed');
       expect(html).toContain('data-emoji="score-80"');
-      expect(html).not.toMatch(/82(\.4)?\s*%?/);
+      expect(html).not.toContain('82.4');
+      expect(html).not.toContain('82%');
       expect(html).toContain('3h late');
       expect(html).not.toContain('Missing');
       expect(html).not.toContain('quiz-grade-adjusted');
@@ -288,7 +312,10 @@ describe('AssignmentsTabsCard', () => {
     });
   });
 
-  it("links a row's pages and decks under its module line", () => {
+  it('never shows a row’s linked pages or decks, even when it carries them', () => {
+    // The table stays assignment-only: a linked page or deck's own title
+    // (e.g. a page from a different assignment entirely) never leaks in here,
+    // whatever `row.materials` carries.
     const html = render([
       {
         ...REPO_LATE,
@@ -304,26 +331,17 @@ describe('AssignmentsTabsCard', () => {
       },
     ]);
 
-    expect(html).toContain('>Lab 1 spec<');
-    expect(html).toContain('href="https://pages.test/intro-101/p-1"');
-    expect(html).toContain('>Week 1 deck<');
-    expect(html).toContain('href="https://slides.test/s-1"');
-    // Under the module line, above the student's repository.
-    const at = (text: string) => html.indexOf(text);
-    expect(at('Week 1</span>')).toBeLessThan(at('Lab 1 spec'));
-    expect(at('Week 1 deck')).toBeLessThan(at('href="https://github.com/org/lab-ada"'));
-  });
-
-  it('draws no materials for a row with none', () => {
-    const html = render([QUIZ_OPEN]);
+    expect(html).not.toContain('Lab 1 spec');
     expect(html).not.toContain('pages.test');
+    expect(html).not.toContain('Week 1 deck');
     expect(html).not.toContain('slides.test');
   });
 
   it('shows a quiz row with its attempts and its own link', () => {
     const html = render([QUIZ_OPEN]);
 
-    expect(html).toContain('>QUIZ<');
+    // No Type column: a QUIZ row's type shows as the help-circle icon beside its title.
+    expect(html).toContain('tabler-icon-help-circle');
     expect(html).toContain('href="/student/intro-101/quizzes?quiz=q1"');
     expect(html).toContain('Week 1 · 0 of 2 attempts used');
     expect(html).toContain('Not started');
@@ -333,7 +351,8 @@ describe('AssignmentsTabsCard', () => {
     expect(render([FORM_PUBLIC])).not.toContain('Team sign-up');
     const html = render([FORM_PUBLIC], 'all');
 
-    expect(html).toContain('>FORM<');
+    // No Type column: a FORM row's type shows as the forms icon beside its title.
+    expect(html).toContain('tabler-icon-forms');
     expect(html).toContain('href="https://pages.test/intro-101/forms/signup"');
     expect(html).toContain('Week 1 · Extra credit');
     expect(html).not.toContain('Not submitted');
@@ -426,14 +445,14 @@ describe('AssignmentsTabsCard', () => {
     });
   });
 
-  describe('feedback: one line under the repository, built by studentFeedbackView', () => {
+  describe('feedback: an icon beside the grade, built by studentFeedbackView', () => {
     const released = (feedback: NonNullable<AssignmentRow['repo']>['feedback']) => ({
       ...REPO_LATE,
-      // Released, and not graded: the line does not wait for a grade.
+      // Released, and not graded: the icon does not wait for a grade.
       repo: { ...REPO_LATE.repo!, gradesReleased: true, grades: [], feedback },
     });
 
-    it('in Classmoji: "Read feedback" with its author and date, though nothing is graded', () => {
+    it('in Classmoji: an icon only — the grader and date are in the popup, not the row', () => {
       const html = render([
         released({
           place: 'IN_APP',
@@ -442,26 +461,26 @@ describe('AssignmentsTabsCard', () => {
           updatedAt: '2026-12-01T15:00:00.000Z',
         }),
       ]);
-      expect(html).toContain('Read feedback');
-      expect(html).toContain('Grace · Dec 1');
-      // The text is in the reader, opened on demand, not in the row.
+      expect(html).toContain('data-testid="student-feedback-open-icon"');
+      expect(html).toContain('aria-label="Read feedback"');
+      // The byline and text are in the tooltip/reader, opened on demand, not the row.
+      expect(html).not.toContain('Grace · Dec 1');
       expect(html).not.toContain('Nice work.');
     });
 
-    it('on the issue: a link to it, in a new tab', () => {
+    it('on the issue: an icon-only link to it, in a new tab', () => {
       const html = render([
         released({ place: 'ISSUE', url: 'https://github.com/org/lab-ada/issues/3' }),
       ]);
-      expect(html).toContain('Feedback on the issue');
       expect(html).toMatch(
-        /href="https:\/\/github.com\/org\/lab-ada\/issues\/3" target="_blank"[^>]*data-testid="student-feedback-issue"/
+        /href="https:\/\/github.com\/org\/lab-ada\/issues\/3" target="_blank"[^>]*data-testid="student-feedback-issue-icon"/
       );
     });
 
     it('nothing when there is none to read (unreleased, or no text)', () => {
       const html = render([released(null)]);
-      expect(html).not.toContain('Read feedback');
-      expect(html).not.toContain('Feedback on the');
+      expect(html).not.toContain('student-feedback-open-icon');
+      expect(html).not.toContain('student-feedback-issue-icon');
     });
   });
 

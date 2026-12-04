@@ -371,7 +371,6 @@ describe('grading page: the feedback button', () => {
     );
     expect(feedbackButton()!.getAttribute('data-has-feedback')).toBe('false');
     expect(feedbackButton()!.getAttribute('aria-label')).toBe('Add feedback for Ada');
-    expect(feedbackButton()!.getAttribute('title')).toBe('Add feedback');
   });
 
   it("shows nothing on the viewer's own unreleased submission", async () => {

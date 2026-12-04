@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { useParams } from 'react-router';
+import { useLocation, useParams } from 'react-router';
+import { IconLoader2 } from '@tabler/icons-react';
 import { namedAction } from '~/utils/namedAction.server';
 import { feedbackPlaceRefusal, openToStudents, titleToIdentifier } from '@classmoji/utils';
 
@@ -25,6 +26,7 @@ import AssignmentsSummaryCard from '~/components/features/assignments/Assignment
 import AssignmentsTabsCard, {
   type AssignmentRow,
 } from '~/components/features/assignments/AssignmentsTabsCard';
+import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { feedbackPlaceRefusalMessage } from '~/utils/submissionFeedback';
@@ -101,6 +103,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       // "Closed" for this page, same as the status above).
       done,
       gradesReleasedState: !a.is_published ? null : a.grades_released ? 'RELEASED' : 'HIDDEN',
+      // REPO only: what the Sync action in the Actions column acts on.
+      repositoryId: a.type === 'REPO' ? (a.repository_id ?? null) : null,
       scoredAt: null,
       numLateHours: 0,
       isLateOverride: false,
@@ -500,6 +504,16 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
   const [formOpen, setFormOpen] = useState(false);
   const formSet = useMemo(() => new Set(boundFormIds), [boundFormIds]);
 
+  // Sync acts on the repository a REPO assignment submits through, via the
+  // repositories route's action — the same one the Repositories page and
+  // Modules' per-assignment Sync post to (ModuleCard), so the surfaces cannot
+  // drift. That action is OWNER-only (requireClassroomAdmin): the teacher
+  // re-export of the repos route carries no action at all, so the button only
+  // renders under /admin, same as Modules' canEdit.
+  const rolePrefix = useLocation().pathname.split('/')[1] || 'admin';
+  const isOwner = rolePrefix === 'admin';
+  const { confirmSync, pending } = useRepositoryActions(`/${rolePrefix}/${classSlug}/repos`);
+
   return (
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
@@ -525,7 +539,26 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
           completedEmptyCopy="Nothing closed yet."
           gradeColumnLabel="Grades"
           showGraders={false}
-          showActions={false}
+          showActions
+          narrowDue
+          renderRowAction={row =>
+            isOwner && row.type === 'REPO' && row.repositoryId ? (
+              pending?.id === row.repositoryId ? (
+                <span className="inline-flex items-center gap-1.5 text-sm text-ink-3">
+                  <IconLoader2 size={14} className="animate-spin" />
+                  {pending.label}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
+                  onClick={() => confirmSync(row.repositoryId!)}
+                >
+                  Sync
+                </button>
+              )
+            ) : null
+          }
         />
       </div>
 

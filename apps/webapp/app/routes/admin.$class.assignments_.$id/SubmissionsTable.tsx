@@ -1,5 +1,6 @@
 import { App, Alert, Button, Checkbox, Popover, Skeleton, Table, Tooltip } from 'antd';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -166,21 +167,6 @@ const textActionClass =
 /** Smaller variant, for secondary rows like "Show analytics". */
 const smallTextActionClass =
   'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
-
-const mainRowClass = 'flex items-center';
-const extraRowClass = 'mt-0.5';
-
-// Renders the second line twice — once for real, once as an invisible
-// mirror — so the main line stays vertically centered.
-const Centered = ({ main, extra }: { main: ReactNode; extra?: ReactNode }) => (
-  <div>
-    <div aria-hidden="true" className={`invisible ${extraRowClass}`}>
-      {extra}
-    </div>
-    <div className={mainRowClass}>{main}</div>
-    <div className={extraRowClass}>{extra}</div>
-  </div>
-);
 
 /**
  * The roster for one assignment: every student (or team) repo once, with this
@@ -504,7 +490,7 @@ const SubmissionsTable = ({
         );
         return (
           <div className="min-w-0 overflow-hidden">
-            <Centered main={main} extra={extra} />
+            <CenteredCell main={main} extra={extra} />
           </div>
         );
       },
@@ -582,7 +568,7 @@ const SubmissionsTable = ({
         const s = repo.submission;
         if (!s) {
           return (
-            <Centered
+            <CenteredCell
               main={
                 <Tooltip
                   title={`Sync the ${terms.repo} from the ${terms.Repos} page to create this student's submission row`}
@@ -613,7 +599,7 @@ const SubmissionsTable = ({
             )}
           </Tooltip>
         );
-        return <Centered main={main} />;
+        return <CenteredCell main={main} />;
       },
     },
     {
@@ -622,7 +608,7 @@ const SubmissionsTable = ({
       width: 122,
       render: (_: unknown, repo) => {
         const s = repo.submission;
-        if (!s) return <Centered main={<span className="text-ink-3">—</span>} />;
+        if (!s) return <CenteredCell main={<span className="text-ink-3">—</span>} />;
         const isClosed = s.status === 'CLOSED';
         const lateHours = s.num_late_hours ?? 0;
         const extensionHours = s.extension_hours ?? 0;
@@ -663,7 +649,7 @@ const SubmissionsTable = ({
             {extensionHours} extension hour{extensionHours !== 1 ? 's' : ''}
           </p>
         );
-        return <Centered main={main} extra={extra} />;
+        return <CenteredCell main={main} extra={extra} />;
       },
     },
     {
@@ -722,7 +708,7 @@ const SubmissionsTable = ({
             ? gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)
             : null;
         const main = (
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-1">
             <div className="flex items-center gap-1.5">
               {!isGraded ? (
                 grader(s)
@@ -738,10 +724,10 @@ const SubmissionsTable = ({
               )}
               {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
             </div>
-            {feedback && <span className="ml-auto inline-flex shrink-0">{feedback}</span>}
+            {feedback && <span className="inline-flex shrink-0">{feedback}</span>}
           </div>
         );
-        return <Centered main={main} />;
+        return <CenteredCell main={main} />;
       },
     },
     {
@@ -788,7 +774,7 @@ const SubmissionsTable = ({
           );
 
         if (!canManageGraders) {
-          return <Centered main={names} extra={overdueNotice} />;
+          return <CenteredCell main={names} extra={overdueNotice} />;
         }
 
         // Stays listed even after leaving the grader pool, so they can still be unassigned.
@@ -852,7 +838,7 @@ const SubmissionsTable = ({
             )}
           </Popover>
         );
-        return <Centered main={main} extra={overdueNotice} />;
+        return <CenteredCell main={main} extra={overdueNotice} />;
       },
     },
     ...(canDeleteSubmissions
@@ -929,7 +915,7 @@ const SubmissionsTable = ({
   };
 
   return (
-    // align-middle centers Centered's mirror trick; the measure-row rule
+    // align-middle centers CenteredCell's mirror trick; the measure-row rule
     // keeps antd's hidden sizing row at zero height.
     <div className="[&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-1.5 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0">
       <Table<SubmissionsRepo>

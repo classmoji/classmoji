@@ -2,6 +2,8 @@ import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
+import { staffFeedbackView } from '~/utils/submissionFeedback';
+import { canMutate } from '~/utils/mutationRefusal.server';
 import RepositoryAssignmentsTable from './RepositoryAssignmentsTable';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
@@ -13,23 +15,45 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     resourceType: 'GRADING_QUEUE',
     action: 'view_grading_queue',
   });
-  const { userId, classroom, membership } = gate;
+  const { userId, classroom, membership, impersonatedBy } = gate;
   const assignedGraderItems = await ClassmojiService.gitRepoAssignmentGrader.findAssignedByGrader(
     userId,
     classroom.id
   );
-  const myRepositoryAssignments = assignedGraderItems.map(item => item.git_repo_assignment);
+  const myRepositoryAssignmentsRaw = assignedGraderItems.map(item => item.git_repo_assignment);
 
-  const allRepositoryAssignments = await ClassmojiService.gitRepoAssignment.findByClassroomId(
+  const allRepositoryAssignmentsRaw = await ClassmojiService.gitRepoAssignment.findByClassroomId(
     classroom.id
   );
 
-  const [emojiMappings, instructionPages, classroomSettings] = await Promise.all([
+  // The in-app feedback texts, only where an assignment's feedback goes In
+  // Classmoji (a text left from an earlier place is not read); classroom-wide,
+  // since this table spans every assignment at once. Covered by the page's
+  // VIEW row below.
+  const feedbackReads = await ClassmojiService.submissionFeedback.findManyForStaff({
+    classroomId: classroom.id,
+    gitRepoAssignmentIds: [
+      ...new Set([
+        ...myRepositoryAssignmentsRaw.map(ra => ra.id),
+        ...allRepositoryAssignmentsRaw.map(ra => ra.id),
+      ]),
+    ],
+    viewerId: userId,
+  });
+  function withFeedback<T extends { id: string; assignment: { feedback_place: string | null } }>(
+    rows: T[]
+  ) {
+    return rows.map(row => ({
+      ...row,
+      staff_feedback: staffFeedbackView(row.assignment.feedback_place, feedbackReads.get(row.id)),
+    }));
+  }
+  const myRepositoryAssignments = withFeedback(myRepositoryAssignmentsRaw);
+  const allRepositoryAssignments = withFeedback(allRepositoryAssignmentsRaw);
+  const canWriteFeedback = canMutate(classroom, membership?.role) && !impersonatedBy;
+
+  const [emojiMappings, classroomSettings] = await Promise.all([
     ClassmojiService.emojiMapping.findByClassroomId(classroom.id),
-    // Every assigned row is also in the classroom-wide list, so this covers both.
-    ClassmojiService.page.findFirstLinkedByAssignmentIds([
-      ...new Set(allRepositoryAssignments.map(ra => ra.assignment_id)),
-    ]),
     // Only this one number reaches the client; the rest of the settings (secrets included) never do.
     ClassmojiService.classroom.getClassroomSettingsForServer(classroom.id),
   ]);
@@ -99,7 +123,6 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     myRepositoryAssignments,
     emojiMappings,
     latePenaltyPointsPerHour,
-    instructionPages,
     gradingProgress,
     assignmentHealth,
     taOpsRows,
@@ -107,6 +130,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     lateSubmissionsPercent,
     lateRepoAssignments,
     graderPool,
+    canWriteFeedback,
   };
 };
 
@@ -116,7 +140,6 @@ const AssistantGrading = ({ loaderData }: Route.ComponentProps) => {
     allRepositoryAssignments,
     emojiMappings,
     latePenaltyPointsPerHour,
-    instructionPages,
     gradingProgress,
     assignmentHealth,
     taOpsRows,
@@ -124,6 +147,7 @@ const AssistantGrading = ({ loaderData }: Route.ComponentProps) => {
     lateSubmissionsPercent,
     lateRepoAssignments,
     graderPool,
+    canWriteFeedback,
   } = loaderData;
 
   return (
@@ -133,7 +157,6 @@ const AssistantGrading = ({ loaderData }: Route.ComponentProps) => {
         repositoryAssignments={myRepositoryAssignments}
         emojiMappings={emojiMappings}
         latePenaltyPointsPerHour={latePenaltyPointsPerHour}
-        instructionPages={instructionPages}
         gradingProgress={gradingProgress}
         assignmentHealth={assignmentHealth}
         taOpsRows={taOpsRows}
@@ -141,6 +164,7 @@ const AssistantGrading = ({ loaderData }: Route.ComponentProps) => {
         lateSubmissionsPercent={lateSubmissionsPercent}
         lateRepoAssignments={lateRepoAssignments}
         graderPool={graderPool}
+        canWriteFeedback={canWriteFeedback}
       />
     </div>
   );
