@@ -345,11 +345,11 @@
   align-self: flex-start;
   flex: none;
   min-width: 20px;
-  width: 20px;
+  width: auto;
   height: 20px;
   margin: 2.8px 0 0;
-  padding: 0;
-  border-radius: 50%;
+  padding: 0 2px;
+  border-radius: 10px;
   background-color: var(--list-marker-bg);
   color: var(--list-marker-fg);
   font-size: 12px;
@@ -379,6 +379,18 @@
 
 .bn-block-content[data-content-type="bulletListItem"]::before {
   width: 32px;
+}
+
+/* A number of three digits or more widens the circle into a pill (two
+   digits still fit the 20px circle, 2px padding each side). The text cannot
+   make room for it (the marker is out of the flow), so the pill grows right
+   until it is 26px wide, 6px short of the text (three digits), and any wider
+   pill grows to the left from there: the text keeps at least 6px clear at
+   any width, and a four-digit pill reaches about 8px into the margin. A
+   translate, not `right`, so whatever sets `left` (the agent-edit preview's
+   mark) still places it. */
+.bn-block-content[data-content-type="numberedListItem"]::before {
+  transform: translateX(min(0px, calc(26px - 100%)));
 }
 
 /* A centred or right-aligned item: the row shrinks to its marker and text and

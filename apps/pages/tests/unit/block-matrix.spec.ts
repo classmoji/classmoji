@@ -223,6 +223,70 @@ test('a centred or right-aligned list item keeps its marker beside its text', as
   expect(m[2].leftOffset).toBeGreaterThan(100);
 });
 
+test('a number of three or more digits widens its marker and stays clear of its text', async ({
+  page,
+}) => {
+  // Two digits fit the 20px circle; more widen it into a pill, which grows
+  // right to 6px short of the text and then to the left.
+  const rows = [
+    { ...li('numberedListItem', 'One'), id: 'w1' },
+    p(''),
+    { ...li('numberedListItem', 'Ninety-nine', [], { start: 99 }), id: 'w99' },
+    { ...li('numberedListItem', 'One hundred'), id: 'w100' },
+    p(''),
+    {
+      ...li('numberedListItem', 'One thousand', [
+        { ...li('numberedListItem', 'Nested ten thousand', [], { start: 10000 }), id: 'w10000' },
+      ], { start: 1000 }),
+      id: 'w1000',
+    },
+  ];
+  await mountReader(page, rows, { width: 700 });
+  await page.addStyleTag({ content: NO_TRANSITIONS });
+  const m = await page.evaluate(() =>
+    Object.fromEntries(
+      ['w1', 'w99', 'w100', 'w1000', 'w10000'].map(id => {
+        const row = document.querySelector(`.bn-block[data-id="${id}"] > .bn-block-content`)!;
+        const marker = getComputedStyle(row, '::before');
+        const shift =
+          marker.transform === 'none' ? 0 : new DOMMatrixReadOnly(marker.transform).m41;
+        const rowLeft = row.getBoundingClientRect().left;
+        const left = rowLeft + parseFloat(marker.left) + shift;
+        const text = row.querySelector('.bn-inline-content')!.getBoundingClientRect().left;
+        return [
+          id,
+          {
+            number: marker.content,
+            width: parseFloat(marker.width),
+            height: parseFloat(marker.height),
+            left: left - rowLeft,
+            gap: text - (left + parseFloat(marker.width)),
+            text: text - rowLeft,
+          },
+        ];
+      })
+    )
+  );
+  expect(m.w100.number).toBe('"100"');
+  expect(m.w10000.number).toBe('"10000"');
+  for (const id of ['w1', 'w99']) {
+    expect(m[id].width, id).toBe(20);
+    expect(m[id].left, id).toBeCloseTo(0, 1);
+  }
+  // Wider, same height, and the text never moves or meets it.
+  expect(m.w100.width).toBeGreaterThan(20);
+  expect(m.w1000.width).toBeGreaterThan(m.w100.width);
+  expect(m.w10000.width).toBeGreaterThan(m.w1000.width);
+  for (const id of ['w1', 'w99', 'w100', 'w1000', 'w10000']) {
+    expect(m[id].height, id).toBe(20);
+    expect(m[id].text, id).toBe(32);
+    expect(m[id].gap, id).toBeGreaterThanOrEqual(6 - 0.01);
+  }
+  // Three digits start where the circle does; four grow to the left.
+  expect(m.w100.left).toBeGreaterThan(-1);
+  expect(m.w1000.left).toBeLessThan(-1);
+});
+
 for (const dark of [false, true]) {
   test(`table rows: one line between rows, header columns too, author colours kept (${dark ? 'dark' : 'light'})`, async ({
     page,
