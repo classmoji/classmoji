@@ -2361,8 +2361,8 @@
 }
 
 /* Descendant form (2 classes) + `!important` on colour so these win over the
-   global link styling (`.page-viewer a`, and `.bn-editor a` above, which is
-   itself `!important`) — directory tiles are tiles, not blue underlined links. */
+   global link styling (`.bn-editor a` above, which is itself `!important`) —
+   directory tiles are tiles, not blue underlined links. */
 .bn-nav-grid .bn-nav-grid-item,
 .nav-grid .bn-nav-grid-item {
   display: flex;
