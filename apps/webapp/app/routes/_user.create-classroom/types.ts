@@ -43,6 +43,7 @@ export interface ImportableClassroom {
     pages: number;
     slides: number;
     modules: number;
+    forms: number;
     calendar_events: number;
     emoji_mappings: number;
     letter_grade_mappings: number;
@@ -51,7 +52,7 @@ export interface ImportableClassroom {
 
 /**
  * The "Also copy" toggles on the import step. Settings groups mirror the
- * server's ConfigImportSelections; pages/slides/modules are the content
+ * server's ConfigImportSelections; pages/slides/modules/forms are the content
  * copiers. apiKeys (secrets) and calendar (verbatim dates) are opt-in.
  */
 export interface ImportSelections {
@@ -65,6 +66,8 @@ export interface ImportSelections {
   pages: boolean;
   slides: boolean;
   modules: boolean;
+  /** Copy each form's definition and assignment (never its responses). */
+  forms: boolean;
   /** Copy each imported repo's template into this org as a private repo. */
   duplicateTemplates: boolean;
 }

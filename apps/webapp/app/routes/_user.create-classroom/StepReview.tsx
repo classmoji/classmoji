@@ -57,6 +57,7 @@ const copySummaryParts = (
   if (selections.pages && (counts?.pages ?? 0) > 0) parts.push(`pages (${counts?.pages})`);
   if (selections.slides && (counts?.slides ?? 0) > 0) parts.push(`slide decks (${counts?.slides})`);
   if (selections.modules && (counts?.modules ?? 0) > 0) parts.push(`modules (${counts?.modules})`);
+  if (selections.forms && (counts?.forms ?? 0) > 0) parts.push(`forms (${counts?.forms})`);
   if (selections.duplicateTemplates && templateCount > 0)
     parts.push(`private template copies (${templateCount})`);
   if (selections.calendar && (counts?.calendar_events ?? 0) > 0)
@@ -160,7 +161,8 @@ const StepReview = ({
               <div className="text-sm text-gray-700 dark:text-gray-300">
                 Copying from {sourceClassroom.name}: {parts.join(', ')}.
                 <div className="mt-1 text-xs text-gray-500">
-                  Pages, slide decks, and modules arrive as drafts.
+                  Pages, slide decks, forms and modules arrive as drafts. Forms come without their
+                  responses.
                 </div>
               </div>
             ) : (

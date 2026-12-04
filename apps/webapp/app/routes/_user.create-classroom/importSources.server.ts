@@ -43,6 +43,7 @@ export async function loadImportableClassrooms(userId: string) {
           pages: true,
           slides: true,
           modules: true,
+          forms: true,
           calendar_events: true,
           emoji_mappings: true,
           letter_grade_mappings: true,
