@@ -3,7 +3,7 @@ import { SOURCE_ROLES } from './sourceAccess';
 
 /**
  * The classrooms this user may import FROM: ones they own or teach (a teacher
- * may copy a class they teach, minus the API keys; see importFlow.server.ts),
+ * may copy a class they teach, minus the API keys; see `ClassmojiService.classroomImport`),
  * on either provider, with the counts the import step shows. `is_owner`
  * replaces the viewer's membership rows, which are dropped.
  */

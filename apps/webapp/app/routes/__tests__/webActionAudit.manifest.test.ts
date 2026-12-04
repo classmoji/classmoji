@@ -108,7 +108,7 @@ const ACTIONS: Record<string, Entry> = {
   'api.classrooms.$id.archive#*': 'service:classroomLifecycle.setLifecycle',
   'api.classrooms.$id.status#*': 'service:classroomLifecycle.setLifecycle',
   'api.classrooms.$class.github-installation#*': 'route:api.classrooms.github-installation',
-  'api.import-jobs.$jobId#*': 'route:web:import_job.retry',
+  'api.import-jobs.$jobId#*': 'service:classroomImport.retry',
   'api.feedback#create-post': FEEDBACK,
   'api.feedback#vote': FEEDBACK,
   'api.feedback#comment-vote': FEEDBACK,
