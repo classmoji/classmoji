@@ -12,11 +12,8 @@ import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import { loadPagesNav } from '~/utils/pagesNav.server';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import { PageViewPanel, sitePageUrl, type PageNavMessage } from '~/components/features/pages';
-import {
-  CourseworkStatusPill,
-  CourseworkTypeTag,
-  opensLabel,
-} from '~/components/features/assignments/CourseworkTags';
+import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
+import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
 import Emoji from '~/components/ui/display/Emoji';
 
 /**
@@ -39,11 +36,13 @@ import Emoji from '~/components/ui/display/Emoji';
  *     never required to carry exactly one linked page before this) never
  *     degrades to a dead end.
  *
- * Reached only once this student already has a submission row (a repo, and
- * in ISSUE mode usually an issue). A SCHEDULED or still-PREPARING assignment
- * (no repo yet) never gets a link here from any of the row-level choke
- * points, but a stale notification or a hand-typed URL still might: that
- * state gets its own small notice rather than a broken page.
+ * Reached once this student already has a submission row (a repo, and in
+ * ISSUE mode usually an issue), or once the assignment is published and
+ * released even without one yet (PREPARING: the repo is being made, or they
+ * have no team) — either way the row-level choke points link here. A
+ * SCHEDULED assignment (not released yet) never gets a link; a stale
+ * notification or a hand-typed URL for one still might, and gets its own
+ * small notice rather than a broken page.
  *
  * REPO only, by design (confirmed with the user): QUIZ and FORM assignments
  * keep their existing click destinations untouched. A quiz, a form, an id
@@ -102,10 +101,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // The one page this assignment resolves to: the first linked PUBLISHED
   // page, same (order, created_at) heuristic the staff grading view has used
   // since #484 — restricted to published, so a student (or staff previewing
-  // their view) is never sent to a draft. Only asked once the student's own
-  // repo exists: with none yet there is nothing to show either way (the
-  // PREPARING/SCHEDULED notice below), so no need to look.
-  const primaryPages = row.repo
+  // their view) is never sent to a draft. A page is the assignment's own
+  // content, not this student's, so it is looked up whenever this screen
+  // would otherwise show it: once the student has a repo, or while one is
+  // still being made for them (PREPARING with no team to join). Skipped for
+  // SCHEDULED and for a PREPARING row still waiting on a team: both show the
+  // notice below instead, with nothing to look up.
+  const wantsPage = Boolean(row.repo) || (row.status === 'PREPARING' && !row.teamHref);
+  const primaryPages = wantsPage
     ? await ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
         classroomId: classroom.id,
         publishedOnly: true,
@@ -120,11 +123,18 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       title: assignment.title,
       moduleTitle: assignment.module.title,
       isExtraCredit: assignment.is_extra_credit,
+      // ISSUE mode gets an Issue badge once ready (and a "Being set up" one
+      // in its place meanwhile); push mode never gets one, ready or not.
+      submissionMode: assignment.submission_mode,
     },
     status: row.status,
     opensAt: row.opensAt ?? null,
     teamHref: row.teamHref ?? null,
     deadline: row.deadline,
+    // The Grade line's Pending/— split, same rule as the Assignments table's
+    // Grade column: submitted (or closed) with nothing released yet is
+    // Pending, never submitted is a dash.
+    done: row.done,
     numLateHours: row.numLateHours,
     isLateOverride: row.isLateOverride,
     repo: row.repo
@@ -135,6 +145,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
           commitCount: row.repo.commitCount,
           gradesReleased: row.repo.gradesReleased,
           grades: row.repo.grades,
+          feedback: row.repo.feedback,
         }
       : null,
     primaryPage,
@@ -143,8 +154,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     siteSlug: primaryPage ? (pagesNav?.siteSlugByPageId[primaryPage.id] ?? null) : null,
   };
 };
-
-const Dash = () => <span className="text-gray-400 dark:text-gray-600">—</span>;
 
 const NotReadyNotice = ({
   status,
@@ -216,6 +225,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
     opensAt,
     teamHref,
     deadline,
+    done,
     numLateHours,
     isLateOverride,
     repo,
@@ -243,8 +253,23 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
   const openTarget = siteUrl ? { url: siteUrl, isSite: true } : null;
 
   const due = deadline ? dayjs(deadline).format('ddd MMM D, h:mm A') : null;
+  const issueNumber = repo?.issueUrl?.match(/\/(\d+)$/)?.[1] ?? null;
   const isLate = numLateHours > 0 && !isLateOverride;
-  const notReady = status === 'SCHEDULED' || status === 'PREPARING';
+  const pastDeadline = deadline ? new Date(deadline).getTime() <= Date.now() : false;
+  const hasReleasedGrade = Boolean(repo?.gradesReleased && repo.grades.length > 0);
+  // Not submitted and still open: nothing to grade yet, so the Grade entry
+  // itself is left out rather than shown with a dash. Once submitted or past
+  // its due date (a zero can be graded), it shows Pending until released.
+  const showGrade = hasReleasedGrade || done || pastDeadline;
+  // A PREPARING row still waiting on a team can't show instructions at all
+  // (there is no repo, and may never be one on this student's current team
+  // state) — same placeholder as SCHEDULED. A plain PREPARING row (the repo
+  // is simply being made) instead looks exactly like an open assignment: the
+  // properties row below swaps in "Being set up" for the Repo/Issue links,
+  // and the content area reads the same linked page or fallback card any
+  // other row would.
+  const blocked = status === 'SCHEDULED' || (status === 'PREPARING' && !!teamHref);
+  const preparing = status === 'PREPARING' && !teamHref;
 
   return (
     <div className="min-h-full relative">
@@ -279,8 +304,55 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
           an assignment carries (repo link, issue link, due date) instead of
           a page's publish state. */}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 mb-4 text-sm">
-        <CourseworkTypeTag type="REPO" />
-        {!notReady && (
+        {repo?.repoUrl ? (
+          <span className="inline-flex items-center gap-1 text-ink-3">
+            Repo
+            <a
+              href={repo.repoUrl}
+              target="_blank"
+              rel="noreferrer"
+              title={`Open your ${web.terms.repo} on ${web.label}`}
+              className="inline-flex items-center gap-1 text-ink-1 hover:underline underline-offset-2"
+            >
+              {repo.repositoryTitle || web.terms.repo}
+              <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
+            </a>
+          </span>
+        ) : (
+          preparing && (
+            <span className="inline-flex items-center gap-1 text-ink-3">
+              Repo <span className="text-ink-1 font-medium">Being set up</span>
+            </span>
+          )
+        )}
+        {repo?.issueUrl ? (
+          <span className="inline-flex items-center gap-1 text-ink-3">
+            Issue
+            <a
+              href={repo.issueUrl}
+              target="_blank"
+              rel="noreferrer"
+              title={`Open the ${web.label} issue for this assignment`}
+              className="inline-flex items-center gap-1 text-ink-1 hover:underline underline-offset-2"
+            >
+              {issueNumber ? `#${issueNumber}` : web.terms.issue}
+              <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
+            </a>
+          </span>
+        ) : (
+          // Only where an issue would show once ready: push-mode assignments
+          // never get one, set up or not.
+          preparing &&
+          assignment.submissionMode === 'ISSUE' && (
+            <span className="inline-flex items-center gap-1 text-ink-3">
+              Issue <span className="text-ink-1 font-medium">Being set up</span>
+            </span>
+          )
+        )}
+        <span className="text-ink-3">
+          Due <span className="text-ink-1 font-medium">{due ?? 'No deadline'}</span>
+        </span>
+        {!blocked && (
           <span className="flex items-center gap-1.5">
             <CourseworkStatusPill status={status!} />
             {isLate && (
@@ -290,46 +362,33 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
             )}
           </span>
         )}
-        <span className="text-ink-3">
-          Due <span className="text-ink-1 font-medium">{due ?? 'No deadline'}</span>
-        </span>
-        {repo?.repoUrl && (
-          <a
-            href={repo.repoUrl}
-            target="_blank"
-            rel="noreferrer"
-            title={`Open your ${web.terms.repo} on ${web.label}`}
-            className="inline-flex items-center gap-1 text-ink-1 hover:underline underline-offset-2"
-          >
-            {repo.repositoryTitle || web.terms.repo}
-            <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
-          </a>
-        )}
-        {repo?.issueUrl && (
-          <a
-            href={repo.issueUrl}
-            target="_blank"
-            rel="noreferrer"
-            title={`Open the ${web.label} issue for this assignment`}
-            className="inline-flex items-center gap-1 text-ink-1 hover:underline underline-offset-2"
-          >
-            {web.terms.issue}
-            <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
-          </a>
-        )}
         {assignment.isExtraCredit && <span className="text-ink-3">Extra credit</span>}
-        {repo?.gradesReleased && repo.grades.length > 0 ? (
-          <span className="flex items-center gap-1">
-            {repo.grades.slice(0, 4).map((g, idx) => (
-              <Emoji key={g.id ?? idx} emoji={g.emoji} fontSize={16} />
-            ))}
+        {!blocked && showGrade && (
+          <span className="flex items-baseline gap-1.5 text-ink-3">
+            Grade
+            {/* Its own items-center group: the feedback icon centers against
+                the grade glyph/text specifically, not against "Grade"'s text
+                baseline (which the outer span aligns to instead). */}
+            <span className="inline-flex items-center gap-1">
+              {hasReleasedGrade ? (
+                repo!.grades.slice(0, 4).map((g, idx) => (
+                  <Emoji key={g.id ?? idx} emoji={g.emoji} fontSize={16} />
+                ))
+              ) : (
+                <span className="text-ink-1 font-medium">Pending</span>
+              )}
+              {/* Built by studentFeedbackView: null until grades are released.
+                  Icon only: the grader and date are in the popup, not
+                  repeated in the header line. */}
+              {repo?.feedback && (
+                <StudentFeedbackLine feedback={repo.feedback} title={assignment.title} compact />
+              )}
+            </span>
           </span>
-        ) : (
-          !notReady && <Dash />
         )}
       </div>
 
-      {notReady ? (
+      {blocked ? (
         <NotReadyNotice
           status={status as 'SCHEDULED' | 'PREPARING'}
           opensAt={opensAt}

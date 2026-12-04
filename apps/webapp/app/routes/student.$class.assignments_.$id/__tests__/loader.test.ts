@@ -185,15 +185,49 @@ describe('assignment instructions loader — resolving the page', () => {
     expect(payload.primaryPage).toEqual({ id: 'p-first', title: 'Linked first' });
   });
 
-  it('never looks up a page before this student has a repo (PREPARING/SCHEDULED)', async () => {
+  it('never looks up a page for a SCHEDULED row: nothing shows but the notice', async () => {
     mocks.listForStudent.mockResolvedValue([
-      { assignmentId: 'a-1', status: 'PREPARING', opensAt: null, teamHref: null, deadline: null },
+      { assignmentId: 'a-1', status: 'SCHEDULED', opensAt: '2026-11-01T00:00:00.000Z', teamHref: null, deadline: null },
     ]);
 
     const payload = await loadOk();
 
     expect(payload.primaryPage).toBeNull();
     expect(mocks.findFirstLinkedByAssignmentIds).not.toHaveBeenCalled();
+  });
+
+  it('never looks up a page for a PREPARING row still waiting on a team', async () => {
+    mocks.listForStudent.mockResolvedValue([
+      {
+        assignmentId: 'a-1',
+        status: 'PREPARING',
+        opensAt: null,
+        teamHref: '/student/cs52-26f/repos/lab-1/team',
+        deadline: null,
+      },
+    ]);
+
+    const payload = await loadOk();
+
+    expect(payload.primaryPage).toBeNull();
+    expect(mocks.findFirstLinkedByAssignmentIds).not.toHaveBeenCalled();
+  });
+
+  it('still looks up the page for a plain PREPARING row (no repo yet, but no team blocker either): it reads like any other open assignment', async () => {
+    mocks.listForStudent.mockResolvedValue([
+      { assignmentId: 'a-1', status: 'PREPARING', opensAt: null, teamHref: null, deadline: null },
+    ]);
+    mocks.findFirstLinkedByAssignmentIds.mockResolvedValue({
+      'a-1': { id: 'p-spec', title: 'Lab 1 spec' },
+    });
+
+    const payload = await loadOk();
+
+    expect(payload.primaryPage).toEqual({ id: 'p-spec', title: 'Lab 1 spec' });
+    expect(mocks.findFirstLinkedByAssignmentIds).toHaveBeenCalledWith(
+      ['a-1'],
+      expect.objectContaining({ classroomId: 'class-1', publishedOnly: true })
+    );
   });
 });
 

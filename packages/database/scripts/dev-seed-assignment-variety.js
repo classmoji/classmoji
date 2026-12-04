@@ -44,6 +44,27 @@ async function upsertAssignment(moduleId, repositoryId, title, fields) {
   });
 }
 
+/**
+ * Links an already-published page to an assignment (the Assignments tab's
+ * "materials" chips), and lists it in the assignment's own module (so it
+ * also shows on the Modules page) — both idempotent. Looked up by title: a
+ * fresh database has no pages yet (this script can't author real
+ * git-backed page content), so this quietly does nothing until one exists
+ * with that exact title.
+ */
+async function linkPageIfPresent(classroomId, moduleId, assignmentId, pageTitle) {
+  const page = await prisma.page.findFirst({ where: { classroom_id: classroomId, title: pageTitle, is_draft: false } });
+  if (!page) return null;
+  const link = await prisma.pageLink.findFirst({ where: { page_id: page.id, assignment_id: assignmentId } });
+  if (!link) await prisma.pageLink.create({ data: { page_id: page.id, assignment_id: assignmentId } });
+  const item = await prisma.moduleItem.findFirst({ where: { module_id: moduleId, page_id: page.id } });
+  if (!item) {
+    const count = await prisma.moduleItem.count({ where: { module_id: moduleId } });
+    await prisma.moduleItem.create({ data: { module_id: moduleId, item_type: 'PAGE', page_id: page.id, position: count } });
+  }
+  return page;
+}
+
 /** A student's GitRepo for `repository`, created if missing. */
 async function upsertStudentRepo(classroomId, repositoryId, student, repoSlug) {
   return prisma.gitRepo.upsert({
@@ -283,10 +304,14 @@ async function main() {
     // the Graders column fills in before the Grade column does.
     if (condStatus[i] === 'CLOSED') await assignGrader(sub.id, teacherUser.id);
   }
+  // Attach an instructions page, if one by this title already exists in the
+  // classroom (e.g. made by hand in the app) — so this open, in-progress
+  // assignment has a real "materials" chip on the Assignments tab.
+  await linkPageIfPresent(classroom.id, week2.id, condHw.id, 'Style Test: Git Branching Basics');
 
   // Extra credit, current, due in 10 days — nobody has started yet.
   const bonusRepo = await upsertRepo(classroom.id, 'bonus-code-style');
-  await upsertAssignment(week2.id, bonusRepo.id, 'Bonus: Code Style', {
+  const bonusCodeStyle = await upsertAssignment(week2.id, bonusRepo.id, 'Bonus: Code Style', {
     weight: 5,
     is_extra_credit: true,
     is_published: true,
@@ -294,6 +319,7 @@ async function main() {
     student_deadline: daysFromNow(10),
     grades_released: false,
   });
+  await linkPageIfPresent(classroom.id, week2.id, bonusCodeStyle.id, 'Sprint 4: UI Design');
 
   // Current, due in 6 days — a FORM assignment (not graded, no repository).
   const feedbackForm = await upsertOpenForm(

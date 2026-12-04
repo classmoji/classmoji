@@ -428,6 +428,9 @@ export const listPublishedAssignments = (classroomId: string) =>
       closes_at: true,
       // Its extension price; empty = the classroom's.
       tokens_per_hour: true,
+      // The instructions screen's Issue badge: ISSUE mode gets one once
+      // ready, push mode never does, set up or not.
+      submission_mode: true,
       quiz_id: true,
       form_id: true,
       module: { select: { id: true, title: true } },
@@ -685,11 +688,18 @@ export const listForStudent = async ({
           repository.team_formation_mode === 'SELF_FORMED' &&
           !!repository.slug &&
           teamlessSlugs.has(repository.slug);
+        // The assignment itself is already published and released, so its
+        // title still opens the in-app instructions screen even though this
+        // student has no repo yet: that screen shows its own "Being set up"
+        // (or "Join a team") notice rather than a blind link.
+        const { href, external } = resolveRepoAssignmentHref(classroomSlug, a.id, true);
         rows.push({
           ...unopenedRow(a, 'PREPARING'),
           // Released work the student owes: counted, unlike a scheduled row.
           tracked: true,
           teamHref: needsTeam ? `/student/${classroomSlug}/repos/${repository.slug}/team` : null,
+          href,
+          external,
         });
         continue;
       }

@@ -195,6 +195,7 @@ describe('listForStudent — which assignments appear', () => {
         'student_deadline',
         'closes_at',
         'tokens_per_hour',
+        'submission_mode',
         'quiz_id',
         'form_id',
         'module',
@@ -428,7 +429,17 @@ describe('listForStudent — work the student cannot open yet (includeUnopened)'
         ['r-undated', 'PREPARING', true],
       ])
     );
-    expect(rows.every(r => r.href === null && r.action === null && !r.repo)).toBe(true);
+    // Published and released: the title still opens the in-app instructions
+    // screen (it shows its own "Being set up" notice), even with no repo yet.
+    expect(
+      rows.every(
+        r =>
+          r.href === `/student/intro-101/assignments/${r.assignmentId}` &&
+          r.external === false &&
+          r.action === null &&
+          !r.repo
+      )
+    ).toBe(true);
     expect(mocks.findSelfFormedForStudent).not.toHaveBeenCalled();
   });
 
