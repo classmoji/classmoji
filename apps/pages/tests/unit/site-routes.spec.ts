@@ -121,6 +121,68 @@ test.describe('the class-site route tree', () => {
   });
 });
 
+test.describe("the web app's page address, `/{classroomSlug}/pages/{pageId}`", () => {
+  const ALIAS = 'alias/pagePath.ts';
+  const PAGE_ID = '3b8f2c1e-7a4d-4e5b-9c6f-1d2e3f4a5b6c';
+
+  test('reaches the alias route, alone', () => {
+    // Alone: it must not sit under the `$classroomSlug` layout, whose loader
+    // would run on a client navigation.
+    expect(chainFor(`/cs52-26f/pages/${PAGE_ID}`)).toEqual([ALIAS]);
+    expect(leafFor(`/cs52-26f/pages/${PAGE_ID}/`)).toBe(ALIAS);
+  });
+
+  test('takes nothing from the routes around it', () => {
+    // One more static segment: the page list API keeps its address.
+    expect(leafFor('/api/pages/cs52-26f')).not.toBe(ALIAS);
+    expect(leafFor('/api/pages/cs52-26f')).toContain('api.pages.$classroomSlug');
+    // A page view, a page whose id is the word, and the forms tree.
+    expect(leafFor(`/cs52-26f/${PAGE_ID}`)).toContain('$classroomSlug.$pageId');
+    expect(leafFor('/cs52-26f/pages')).toContain('$classroomSlug.$pageId');
+    expect(leafFor('/cs52-26f/forms/waitlist')).toBe('forms/fill/fill.tsx');
+    expect(leafFor(`/_render/page/${PAGE_ID}`)).toBe('render/page.tsx');
+  });
+
+  test('never takes an address of the class-site tree', () => {
+    // `/_site/pages/{pageSlug}` scores the SAME against the alias as against the
+    // site's page route. Declaration order decides, which is why the alias is
+    // declared last in `app/routes.ts`.
+    expect(leafFor('/_site/pages/syllabus')).toBe('site/page.tsx');
+    expect(leafFor(`${SITE}/pages`)).toBe('site/page.tsx');
+    expect(leafFor(`${SITE}/pages/${PAGE_ID}`)).toBe('site/not-found.tsx');
+    expect(leafFor(`${SITE}/cs52-26f/pages/${PAGE_ID}`)).toBe('site/not-found.tsx');
+  });
+
+  test('redirects on this host, with the params React Router decodes from the path', async () => {
+    // The params are taken from the real match, so this covers the decoding a
+    // hand-built `params` would skip: `%2F` (and `%252F`, decoded twice) reach
+    // the loader as `/`.
+    const { loader } = await import('../../app/alias/pagePath.ts');
+    const origin = 'https://pages.classmoji.test';
+    const cases: Array<[path: string, location: string]> = [
+      [`/cs52-26f/pages/${PAGE_ID}`, `/cs52-26f/${PAGE_ID}`],
+      ['/%2Fevil.example/pages/x', '/%2Fevil.example/x'],
+      ['/%252F%252Fevil.example/pages/x', '/%2F%2Fevil.example/x'],
+      ['/%5Cevil.example/pages/x', '/%5Cevil.example/x'],
+      ['/cs52/pages/%2F%2Fevil.example', '/cs52/%2F%2Fevil.example'],
+    ];
+    for (const [pathname, location] of cases) {
+      const match = matchRoutes(routes, pathname)?.at(-1);
+      expect(match?.route.id, pathname).toBe(ALIAS);
+      const response = (loader as unknown as (args: unknown) => Response)({
+        request: new Request(`${origin}${pathname}`),
+        url: new URL(`${origin}${pathname}`),
+        params: match!.params,
+      });
+      expect(response.status, pathname).toBe(302);
+      expect(response.headers.get('Location'), pathname).toBe(location);
+      expect(new URL(location, origin).origin, pathname).toBe(origin);
+    }
+    // A path that already names a host is not this route's at all.
+    expect(matchRoutes(routes, '//evil.example/pages/x')?.at(-1)?.route.id).not.toBe(ALIAS);
+  });
+});
+
 test.describe('the not-found route module', () => {
   test('its loader throws a 404 carrying the site headers', async () => {
     const { loader } = await import('../../app/site/not-found.tsx');
