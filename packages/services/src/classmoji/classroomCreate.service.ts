@@ -16,9 +16,10 @@
  * only where the user owns or teaches.
  *
  * Who did it is the `actor` (the creator, OWNER of the new classroom, with the
- * tool naming the create): the CLASSROOM / CREATE row is written for them, the
- * import's rows for them under `tools.import`, and the archive swap's under
- * `tools.archiveAndContinue`. The caller names the tools; nothing here does.
+ * tool naming the create): the CLASSROOM / CREATE row is written for them (its
+ * result is a created outcome's `audit`), the import's rows for them under
+ * `tools.import`, and the archive swap's under `tools.archiveAndContinue`. The
+ * caller names the tools; nothing here does.
  */
 import getPrisma from '@classmoji/database';
 import {
@@ -36,7 +37,7 @@ import {
   GitLabProvider,
 } from '../git/index.ts';
 import { readOrganizationAdmin } from '../git/githubOrgAdmin.ts';
-import { recordForActor, type AuditActor } from './audit.service.ts';
+import { recordForActor, type AuditActor, type ServiceAudit } from './audit.service.ts';
 import { pickContentNamespace } from './classroomContentNamespace.ts';
 import {
   finishArchiveAndContinue,
@@ -95,6 +96,8 @@ export type CreateOutcome =
       importWarnings: string[];
       /** The source's org or group when this environment could not read it, else null. */
       unreachableSourceOrg: string | null;
+      /** The CLASSROOM / CREATE row: written, or owed and not written. */
+      audit: ServiceAudit;
     }
   | {
       ok: false;
@@ -499,7 +502,7 @@ export async function createGithub({
 
   // The classroom exists, with its creator as OWNER: its first row. The
   // import below, the teams and an archive swap record their own.
-  await recordCreate(actor, classroom.id, {
+  const audit = await recordCreate(actor, classroom.id, {
     provider: 'GITHUB',
     gitOrganizationId: org.id,
     status: gate.status,
@@ -549,6 +552,7 @@ export async function createGithub({
     importJobId,
     importWarnings,
     unreachableSourceOrg,
+    audit,
   };
 }
 
@@ -747,7 +751,7 @@ export async function createGitlab({
 
   // The classroom exists, in its own subgroup, with its creator as OWNER: its
   // first row. (A create undone above was recorded as a delete, not this.)
-  await recordCreate(actor, classroom.id, {
+  const audit = await recordCreate(actor, classroom.id, {
     provider: 'GITLAB',
     gitOrganizationId: gitOrg.id,
     status: gate.status,
@@ -807,5 +811,6 @@ export async function createGitlab({
     importJobId,
     importWarnings,
     unreachableSourceOrg,
+    audit,
   };
 }

@@ -412,6 +412,34 @@ describe('the CREATE row', () => {
     });
   });
 
+  it.each([
+    ['Github', github],
+    ['Gitlab', gitlab],
+  ] as const)('%s: the outcome reports the written CREATE row', async (_provider, create) => {
+    expect(await create()).toMatchObject({ ok: true, audit: { written: 1, missed: 0 } });
+  });
+
+  it.each([
+    ['Github', github],
+    ['Gitlab', gitlab],
+  ] as const)(
+    '%s: a CREATE row not written is reported as missed, and the create still succeeds',
+    async (_provider, create) => {
+      mocks.recordForActor.mockResolvedValue({ written: 0, missed: 1 });
+
+      const outcome = await create();
+
+      expect(outcome).toMatchObject({
+        ok: true,
+        classroom: { id: 'class-new', slug: 'web-dev' },
+        successMessage: 'Classroom created successfully!',
+        activationWarning: null,
+        audit: { written: 0, missed: 1 },
+      });
+      expect(mocks.run).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('a refused create writes no row', async () => {
     mocks.allowanceFor.mockResolvedValue({ limit: 1, active: [], canCreate: false });
     expect(refusal(await github()).reason).toBe('active_class_limit');
@@ -568,6 +596,7 @@ describe('the import', () => {
       importJobId: 'job-1',
       importWarnings: ['w'],
       unreachableSourceOrg: 'old-org',
+      audit: { written: 1, missed: 0 },
     });
     expect(mocks.run).toHaveBeenCalledExactlyOnceWith({
       state: STATE,
@@ -846,28 +875,25 @@ describe('createGitlab: the organization row', () => {
     });
   });
 
-  it.each([null, ''])(
-    'uses the bare group id on gitlab.com (instance %j)',
-    async instance => {
-      mocks.findForUser.mockResolvedValue({ id: 'conn-1', gitlab_instance_id: instance });
+  it.each([null, ''])('uses the bare group id on gitlab.com (instance %j)', async instance => {
+    mocks.findForUser.mockResolvedValue({ id: 'conn-1', gitlab_instance_id: instance });
 
-      await gitlab();
+    await gitlab();
 
-      expect(mocks.gitOrgFindUnique).toHaveBeenCalledExactlyOnceWith({
-        where: { provider_provider_id: { provider: 'GITLAB', provider_id: '7' } },
-      });
-      expect(mocks.gitOrgCreate).toHaveBeenCalledExactlyOnceWith({
-        data: {
-          provider: 'GITLAB',
-          provider_id: '7',
-          login: 'school/cs',
-          base_url: 'https://gitlab.com',
-          gitlab_instance_id: instance,
-          gitlab_connection_id: 'conn-1',
-        },
-      });
-    }
-  );
+    expect(mocks.gitOrgFindUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { provider_provider_id: { provider: 'GITLAB', provider_id: '7' } },
+    });
+    expect(mocks.gitOrgCreate).toHaveBeenCalledExactlyOnceWith({
+      data: {
+        provider: 'GITLAB',
+        provider_id: '7',
+        login: 'school/cs',
+        base_url: 'https://gitlab.com',
+        gitlab_instance_id: instance,
+        gitlab_connection_id: 'conn-1',
+      },
+    });
+  });
 });
 
 /**

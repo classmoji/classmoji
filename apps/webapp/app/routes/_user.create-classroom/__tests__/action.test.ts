@@ -60,6 +60,7 @@ const CREATED: Outcome = {
   importJobId: 'job-1',
   importWarnings: ['repository copy failed'],
   unreachableSourceOrg: 'old-org',
+  audit: { written: 1, missed: 0 },
 };
 
 const TOOLS = {
@@ -91,6 +92,19 @@ describe('the answer for each outcome', () => {
       import_warnings: ['repository copy failed'],
       import_github_unavailable: 'old-org',
     });
+    // The CREATE row's audit result stays in the service's outcome, out of the JSON.
+    expect(Object.keys(createResponse(CREATED)).sort()).toEqual([
+      'action',
+      'activation_warning',
+      'classroomSlug',
+      'import_github_unavailable',
+      'import_job_id',
+      'import_warnings',
+      'success',
+    ]);
+    expect(createResponse({ ...CREATED, audit: { written: 0, missed: 1 } })).toStrictEqual(
+      createResponse(CREATED)
+    );
     expect(
       createResponse({
         ...CREATED,
