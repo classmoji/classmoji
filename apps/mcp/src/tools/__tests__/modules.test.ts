@@ -830,18 +830,24 @@ describe('module_delete', () => {
     });
 
     it('refuses a module that also owns a listed assignment, naming only that one', async () => {
-      // Only the listed one is named; nothing here may say a quiz exists (once
-      // it is moved, a retry gets the hidden-quizzes refusal).
+      // Only the listed one is named and counted. The line also says that
+      // moving it is not enough (the service's hidden-quizzes line), so a
+      // client does not retry into the other refusal; no quiz is named or
+      // counted.
       mocks.moduleFindById.mockResolvedValue(owning([lab, quizAssignment]));
 
       const error = await refusal();
 
       expect(error).toMatchObject({ kind: 'invalid_params', code: 'MODULE_HAS_ASSIGNMENTS' });
       expect(error.message).toMatch(/still owns 1 assignment\(s\)/);
+      expect(error.message).toContain(`Moving them is not enough: ${HIDDEN_QUIZZES_LINE}`);
+      expect(error.message).not.toMatch(/then retry/);
       expect(error.data).toEqual({
         assignments: [{ id: 'asg-lab', title: 'Lab 1', type: 'REPO' }],
       });
-      expect(JSON.stringify({ m: error.message, d: error.data })).not.toMatch(/quiz|hidden/i);
+      expect(JSON.stringify({ m: error.message, d: error.data })).not.toMatch(
+        /Midterm quiz|asg-quiz/
+      );
       expect(mocks.quizzesVisible).toHaveBeenCalledWith('class-1');
       expect(mocks.moduleDeleteById).not.toHaveBeenCalled();
       expect(mocks.auditCreate).not.toHaveBeenCalled();

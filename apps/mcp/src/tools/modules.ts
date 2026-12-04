@@ -509,16 +509,20 @@ export const moduleDeleteTool: ToolDefinition<ModuleDeleteArgs> = {
       );
     };
     // While the module owns listed assignments: only those are named and
-    // counted (a hidden quiz is never confirmed here, as on the web page). Once
-    // they are moved, a retry held by hidden quiz ones alone gets the line above.
+    // counted. When it also holds quiz ones the class does not show, the
+    // refusal says so (none named or counted), so a client does not move the
+    // listed ones expecting the retry to pass: it would get the line above.
     const refuseOwned = (): never => {
       const quizMove = listed.some(a => a.type === 'QUIZ')
         ? '; a quiz with quiz_update module_id'
         : '';
+      const next = hiddenQuizzes
+        ? `. Moving them is not enough: ${ClassmojiService.module.MODULE_HIDDEN_QUIZZES_MESSAGE}`
+        : ', then retry.';
       throw new ToolError(
         'invalid_params',
         `This module still owns ${listed.length} assignment(s), so nothing was deleted. Move ` +
-          `each to another module (assignment_update with module_id${quizMove}), then retry. A ` +
+          `each to another module (assignment_update with module_id${quizMove})${next} A ` +
           'REPO assignment can be deleted instead (assignment_delete).',
         'MODULE_HAS_ASSIGNMENTS',
         { assignments: listed.map(a => ({ id: a.id, title: a.title, type: a.type })) }

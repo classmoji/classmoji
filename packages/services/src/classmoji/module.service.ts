@@ -537,8 +537,9 @@ export const MODULE_HAS_HIDDEN_QUIZZES = 'MODULE_HAS_HIDDEN_QUIZZES';
  * said. Names no quiz and counts none.
  */
 export const MODULE_HIDDEN_QUIZZES_MESSAGE =
-  "This module holds quizzes, which this class doesn't show right now, so it wasn't " +
-  'deleted. Once quizzes show in this class again, move or delete them, then delete the module.';
+  "This module holds quizzes, which this class doesn't show (quizzes need Pro and the " +
+  "Quizzes setting turned on), so it wasn't deleted. When the class shows quizzes, move or " +
+  'delete them, then delete the module.';
 
 /** Whether `error` is `deleteById`'s refusal of a module held only by hidden quizzes. */
 export const isHiddenQuizzesRefusal = (error: unknown): error is Error & { code: string } =>

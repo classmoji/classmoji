@@ -30,6 +30,9 @@ const db = {
     }),
   },
   classroomMembership: { findFirst: vi.fn() },
+  // What the destination holds, for the Free-plan note's look at the class.
+  quiz: { count: vi.fn(async (_args: unknown) => 0) },
+  mediaObject: { count: vi.fn(async (_args: unknown) => 0) },
 };
 vi.mock('@classmoji/database', () => ({ default: () => db }));
 
@@ -335,6 +338,31 @@ describe('classroom-import: the Free-plan note at the finish (#1127)', () => {
     );
     await run({ importJobId: 'job-1', auditActor: ACTOR });
     expect(notes()).toHaveLength(1);
+  });
+
+  it('adds it on a retry whose records are empty, from what the class holds', async () => {
+    free();
+    const noRecords = () => {
+      const job = freshJob();
+      const progress = job.progress as Row & { counts: Row };
+      return freshJob({ progress: { ...progress, counts: { ...progress.counts, quizzes: 0 } } });
+    };
+
+    // Quizzes an earlier attempt made: adopted, so this attempt counted none.
+    jobRow = noRecords();
+    db.quiz.count.mockResolvedValueOnce(2);
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(notes()).toHaveLength(1);
+    expect(db.quiz.count).toHaveBeenCalledWith({ where: { classroom_id: DESTINATION } });
+
+    // Media an earlier attempt copied: found again, so never recorded.
+    jobRow = noRecords();
+    db.mediaObject.count.mockResolvedValueOnce(1);
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(notes()).toHaveLength(1);
+    expect(db.mediaObject.count).toHaveBeenCalledWith({
+      where: { classroom_id: DESTINATION, status: 'READY' },
+    });
   });
 
   it('adds nothing to a Free class that got nothing needing Pro', async () => {

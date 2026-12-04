@@ -1443,11 +1443,15 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
 
 /**
  * Whether a finished import into a class on the Free plan copied something
- * that needs Pro to work, so the job carries `FREE_PLAN_COPY_NOTE`: quizzes
- * (the create request's and the modules phase's, `counts.quizzes`), media
- * files (`id_maps.media`), or more pages or slide decks than the Free plan's
- * limits (counted in the class, as the limit counts them). The Ask Moji switch
- * copied on is the create request's to note: it copied it.
+ * that needs Pro to work, so the job carries `FREE_PLAN_COPY_NOTE`: quizzes,
+ * media files, or more pages or slide decks than the Free plan's limits. The
+ * Ask Moji switch copied on is the create request's to note: it copied it.
+ *
+ * The job's own records answer first (`counts.quizzes`, `id_maps.media`), then
+ * the class itself: a retry adopts the quizzes and media copies an earlier
+ * attempt made without counting or recording them again, and a class on the
+ * Free plan holds a quiz or a ready media file only through an import. Pages
+ * and decks are counted in the class, as the limit counts them.
  *
  * A failed lookup answers false: the note only explains, and must never fail
  * an import that copied everything.
@@ -1462,6 +1466,12 @@ export async function freePlanNoteDue(
     if (isPro) return false;
     if ((job.progress.counts?.quizzes ?? 0) > 0) return true;
     if (Object.keys(job.progress.id_maps?.media ?? {}).length > 0) return true;
+    const prisma = getPrisma();
+    const inClass = { classroom_id: job.classroom_id };
+    if ((await prisma.quiz.count({ where: inClass })) > 0) return true;
+    if ((await prisma.mediaObject.count({ where: { ...inClass, status: 'READY' } })) > 0) {
+      return true;
+    }
     for (const kind of ['pages', 'slides'] as const) {
       const { limit, used } = await ClassmojiService.planLimits.contentAllowance(
         job.classroom_id,
