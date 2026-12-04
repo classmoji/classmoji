@@ -376,7 +376,7 @@ describe('modules read — linked pages and decks', () => {
     const [lab] = (await read('STUDENT')).modules[0].assignments;
 
     expect(lab.materials).toEqual([
-      { type: 'PAGE', id: 'p-spec', title: 'Lab spec' },
+      { type: 'PAGE', id: 'p-spec', title: 'Lab spec', primary: true },
       { type: 'SLIDE', id: 's-lec', title: 'Lecture 3' },
     ]);
     const text = JSON.stringify(lab);
@@ -389,7 +389,7 @@ describe('modules read — linked pages and decks', () => {
     for (const role of ['OWNER', 'TEACHER', 'ASSISTANT'] as const) {
       const [lab] = (await read(role)).modules[0].assignments;
       expect(lab.materials, role).toEqual([
-        { type: 'PAGE', id: 'p-spec', title: 'Lab spec', is_draft: false },
+        { type: 'PAGE', id: 'p-spec', title: 'Lab spec', is_draft: false, primary: true },
         { type: 'PAGE', id: 'p-draft', title: 'UNRELEASED solutions', is_draft: true },
         { type: 'SLIDE', id: 's-lec', title: 'Lecture 3', is_draft: false },
         { type: 'SLIDE', id: 's-draft', title: 'UNRELEASED deck', is_draft: true },
@@ -404,6 +404,44 @@ describe('modules read — linked pages and decks', () => {
         expect(text, `${role} ${leak}`).not.toContain(leak);
       }
     }
+  });
+
+  it('never marks a draft primary, even one ahead of a published page in link order', async () => {
+    mocks.listForClassroom.mockResolvedValue([
+      {
+        ...MODULES[0],
+        assignments: [
+          {
+            ...LAB,
+            pages: [
+              { page: doc('p-draft-first', 'Draft, linked first', { is_draft: true }) },
+              { page: doc('p-pub-second', 'Published, linked second') },
+            ],
+          },
+        ],
+      },
+    ]);
+    for (const role of ['OWNER', 'STUDENT'] as const) {
+      const [lab] = (await read(role)).modules[0].assignments;
+      const primaries = (lab.materials as Array<{ id: string; primary?: boolean }>)
+        .filter(m => m.primary)
+        .map(m => m.id);
+      expect(primaries, role).toEqual(['p-pub-second']);
+    }
+  });
+
+  it('never flags primary on a QUIZ or FORM assignment, whatever pages are linked', async () => {
+    mocks.listForClassroom.mockResolvedValue([
+      {
+        ...MODULES[0],
+        assignments: [
+          { ...QUIZ, pages: [{ page: doc('p-quiz', 'Quiz page') }] },
+          { ...FORM, pages: [{ page: doc('p-form', 'Form page') }] },
+        ],
+      },
+    ]);
+    const text = JSON.stringify((await read('OWNER')).modules[0].assignments);
+    expect(text).not.toContain('primary');
   });
 });
 
@@ -447,7 +485,9 @@ describe('modules read — what has not reached the student yet', () => {
     const [lab] = (await read('STUDENT')).modules[0].assignments;
 
     expect(lab).toMatchObject({ availability: 'OPEN', opens_at: null });
-    expect(lab.materials).toEqual([{ type: 'PAGE', id: 'p-spec', title: 'Lab spec' }]);
+    expect(lab.materials).toEqual([
+      { type: 'PAGE', id: 'p-spec', title: 'Lab spec', primary: true },
+    ]);
   });
 
   it('a released repo assignment not in the caller’s repository yet is PREPARING', async () => {

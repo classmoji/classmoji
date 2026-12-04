@@ -523,9 +523,12 @@ describe('listForStudent — REPO rows keep every field the page showed', () => 
       isExtraCredit: true,
       status: 'NOT_SUBMITTED',
       done: false,
-      href: 'https://github.com/intro-101-org/lab-ra-1-ada/issues/7',
-      external: true,
-      action: { kind: 'OPEN', href: 'https://github.com/intro-101-org/lab-ra-1-ada/issues/7' },
+      // The title now opens the in-app windowed instructions screen, not the
+      // git host directly (resolveRepoAssignmentHref) — the issue link itself
+      // still shows on `row.repo.issueUrl`, asserted below.
+      href: '/student/intro-101/assignments/r-1',
+      external: false,
+      action: { kind: 'OPEN', href: '/student/intro-101/assignments/r-1' },
     });
     expect(row.repo).toEqual({
       gitRepoAssignmentId: 'ra-1',
@@ -606,6 +609,20 @@ describe('listForStudent — REPO rows keep every field the page showed', () => 
     expect(JSON.stringify(row)).not.toContain('heart');
   });
 
+  it('carries no link at all when neither a repo nor an issue url resolves', async () => {
+    mocks.listForClassroom.mockResolvedValue([assignment('r-1', 'REPO')]);
+    mocks.findAllAssignmentsForStudent.mockResolvedValue([
+      submission('ra-1', 'r-1', { git_repo: null, provider_issue_number: null }),
+    ]);
+
+    const [row] = await list();
+
+    expect(row.repo).toMatchObject({ repoUrl: null, issueUrl: null });
+    expect(row.href).toBeNull();
+    expect(row.external).toBe(false);
+    expect(row.action).toBeNull();
+  });
+
   it("links a push-mode repo to the repository, late by the push's time", async () => {
     mocks.listForClassroom.mockResolvedValue([assignment('r-1', 'REPO')]);
     mocks.findAllAssignmentsForStudent.mockResolvedValue([
@@ -627,7 +644,11 @@ describe('listForStudent — REPO rows keep every field the page showed', () => 
 
     expect(row.repo).toMatchObject({ issueUrl: null });
     expect(row.numLateHours).toBe(2);
-    expect(row.href).toBe('https://github.com/intro-101-org/lab-ra-1-ada');
+    // Still resolves to the in-app screen from the repo link alone (no issue
+    // in push mode): resolveRepoAssignmentHref only asks whether there is
+    // anything to show at all.
+    expect(row.href).toBe('/student/intro-101/assignments/r-1');
+    expect(row.external).toBe(false);
   });
 
   it('counts a submitted issue-mode row late by its close time, less the hours bought', async () => {

@@ -49,6 +49,7 @@ import {
   quizAttemptGrade,
   quizPercentageEmoji,
   quizLateHours,
+  resolveRepoAssignmentHref,
   titleToIdentifier,
   type GitWebContext,
   type StoredSubmissionFeedback,
@@ -228,9 +229,13 @@ export interface StudentCourseworkRow {
   /** QUIZ: attempts used, and the cap (0 = unlimited). */
   attemptsUsed: number | null;
   maxAttempts: number | null;
-  /** Where the row goes. */
+  /**
+   * Where the row goes. A REPO row with a repo (once this student has one)
+   * opens the in-app windowed instructions screen
+   * (`resolveRepoAssignmentHref`), not the git host directly.
+   */
   href: string | null;
-  /** Whether `href` leaves the app (GitHub, the pages app). */
+  /** Whether `href` leaves the app (GitHub, the pages app). Always false for REPO now. */
   external: boolean;
   action: CourseworkAction | null;
   repo?: RepoRowFields;
@@ -696,7 +701,17 @@ export const listForStudent = async ({
         classroomTokensPerHour,
         feedbackTexts.get(ra.id) ?? null
       );
-      const href = repo.issueUrl ?? repo.repoUrl;
+      // The title now opens the in-app, windowed instructions screen (see
+      // resolveRepoAssignmentHref), not the git host directly: the repo and
+      // issue links still show in that screen's own properties row, and a row
+      // with no resolvable page falls back to that screen's own "open the
+      // issue/repo" card. Nothing to show at all (no repo URL, broken git
+      // state) keeps no link, same as before.
+      const { href, external } = resolveRepoAssignmentHref(
+        classroomSlug,
+        a.id,
+        Boolean(repo.issueUrl || repo.repoUrl)
+      );
       const submitted = ra.status === 'CLOSED';
       // Hours can be bought at any time, before the deadline or after it,
       // submitted or not. Nothing to buy: no deadline, no price, a late
@@ -724,7 +739,7 @@ export const listForStudent = async ({
         status: submitted ? 'SUBMITTED' : 'NOT_SUBMITTED',
         done: submitted,
         href,
-        external: true,
+        external,
         action: href ? { kind: 'OPEN', href } : null,
         repo,
       });

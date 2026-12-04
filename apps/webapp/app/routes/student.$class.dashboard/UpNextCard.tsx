@@ -147,6 +147,13 @@ const UpNextCard = ({
           </button>
         );
       case 'OPEN':
+        // REPO rows only: the in-app windowed instructions screen
+        // (resolveRepoAssignmentHref), never the git host directly.
+        return (
+          <Link to={action.href} className={secondaryButton}>
+            {label}
+          </Link>
+        );
       case 'FILL_OUT':
         return (
           <a href={action.href} target="_blank" rel="noreferrer" className={secondaryButton}>

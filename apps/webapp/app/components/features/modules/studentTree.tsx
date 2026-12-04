@@ -8,6 +8,7 @@ import {
   prettyType,
 } from '~/components/features/modules/ReadOnlyModulesTree';
 import { gitContextFor, gitWeb, type ClassroomLike, type GitWebContext } from '~/utils/gitWeb';
+import { resolveRepoAssignmentHref } from '@classmoji/utils';
 
 /**
  * Links for a repo row: the repo's own classroom when the row carries it (so a
@@ -174,7 +175,19 @@ export const buildAssignmentLeaf = (
     name: a.title,
     typeText: typeText ?? (a.repository?.type ? prettyType(a.repository.type) : undefined),
     weightText: a.weight != null ? `${a.weight}%` : undefined,
-    href: selfFormed && !selfFormed.hasTeam ? undefined : (issueUrl ?? ownRepoUrl ?? undefined),
+    // The row now opens the in-app windowed instructions screen, same as
+    // every other REPO click choke point (resolveRepoAssignmentHref) — never
+    // the git host directly. The actionNode below keeps its own explicit
+    // "Open issue" link to the git host.
+    href:
+      selfFormed && !selfFormed.hasTeam
+        ? undefined
+        : (resolveRepoAssignmentHref(
+            ctx.classSlug,
+            String(a.id),
+            Boolean(issueUrl || ownRepoUrl),
+            ctx.rolePrefix
+          ).href ?? undefined),
     // The same three facts split out, so the student card can put each in its
     // own column; statusNode below keeps them together for the staff tree.
     submissionNode: teamStatus ?? submittedPill(ra?.status),

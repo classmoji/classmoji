@@ -1,0 +1,363 @@
+import { useState } from 'react';
+import dayjs from 'dayjs';
+import { Link, redirect, useNavigate } from 'react-router';
+import { IconChevronLeft, IconExternalLink } from '@tabler/icons-react';
+import { ClassmojiService } from '@classmoji/services';
+import { openToStudents } from '@classmoji/utils';
+import type { Route } from './+types/route';
+import { assertClassroomAccess } from '~/utils/helpers';
+import { gitContextFor } from '~/utils/gitWeb';
+import { useGitWeb } from '~/hooks/useGitWeb';
+import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
+import { loadPagesNav } from '~/utils/pagesNav.server';
+import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
+import { PageViewPanel, sitePageUrl, type PageNavMessage } from '~/components/features/pages';
+import {
+  CourseworkStatusPill,
+  CourseworkTypeTag,
+  opensLabel,
+} from '~/components/features/assignments/CourseworkTags';
+import Emoji from '~/components/ui/display/Emoji';
+
+/**
+ * A REPO assignment's "instructions" screen: a student clicks the assignment
+ * name (the Assignments page, the Modules page, Up next) and lands here
+ * in-app, windowed inside the classroom layout — never bounced straight out
+ * to the git host. See `resolveRepoAssignmentHref` (`@classmoji/utils`),
+ * which every one of those rows now points here through.
+ *
+ * The properties row across the top (repo link, issue link, due date, status)
+ * is this screen's own version of the pattern pages-in-window (#1122) set for
+ * a page's status chip: the assignment's facts live in chrome THIS route
+ * draws, not inside the embedded pages iframe. Below it:
+ *
+ *   - the assignment's one linked PUBLISHED page (PR #484's heuristic, lowest
+ *     link order, first created wins — reused as-is, never a new column), if
+ *     one resolves, windowed exactly like `student.$class.pages_.$pageId`; or
+ *   - a generic "open the issue/repo" card when none does (0 linked pages, or
+ *     every linked one is still a draft) — so legacy data (an assignment
+ *     never required to carry exactly one linked page before this) never
+ *     degrades to a dead end.
+ *
+ * Reached only once this student already has a submission row (a repo, and
+ * in ISSUE mode usually an issue). A SCHEDULED or still-PREPARING assignment
+ * (no repo yet) never gets a link here from any of the row-level choke
+ * points, but a stale notification or a hand-typed URL still might: that
+ * state gets its own small notice rather than a broken page.
+ *
+ * REPO only, by design (confirmed with the user): QUIZ and FORM assignments
+ * keep their existing click destinations untouched. A quiz, a form, an id
+ * from another classroom, or an unpublished assignment all redirect back to
+ * the Assignments list rather than 404 — the same "missing" answer a hidden
+ * row gets everywhere else in this app, so no id probe tells a visitor
+ * whether it belongs to someone else's classroom.
+ */
+export const loader = async ({ params, request }: Route.LoaderArgs) => {
+  const classSlug = params.class!;
+  const assignmentId = params.id!;
+
+  // Same gate as the Assignments list this is reached from: a signed-in
+  // teaching-team member may browse it to see exactly what their students
+  // see (an existing, intentional pattern — see pages-in-window's role
+  // ceiling), never anyone else's classroom.
+  const { userId, classroom } = await assertClassroomAccess({
+    request,
+    classroomSlug: classSlug,
+    allowedRoles: ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'],
+    resourceType: 'STUDENT_ASSIGNMENTS',
+    attemptedAction: 'view_assignment_instructions',
+  });
+
+  const quizzesVisible = await loadQuizzesVisible(classroom.id);
+
+  // Resolved from the classroom's own published assignments, never trusted
+  // from the URL alone: an id for another classroom's assignment, an
+  // unpublished one, or one not yet open to students (repository still a
+  // draft) all read exactly like one that does not exist.
+  const published = await ClassmojiService.studentCoursework.listPublishedAssignments(classroom.id);
+  const assignment = published.find(a => a.id === assignmentId);
+  if (
+    !assignment ||
+    assignment.type !== 'REPO' ||
+    !openToStudents(assignment, new Date(), { quizzesVisible })
+  ) {
+    throw redirect(
+      `/student/${classSlug}/assignments?assignment=${encodeURIComponent(assignmentId)}`
+    );
+  }
+
+  const gitOrgLogin = classroom.git_organization?.login ?? null;
+  const [row] = await ClassmojiService.studentCoursework.listForStudent({
+    classroomId: classroom.id,
+    classroomSlug: classSlug,
+    userId,
+    quizzesVisible,
+    gitOrgLogin,
+    git: gitContextFor(classroom),
+    assignments: [assignment],
+    includeUnopened: true,
+  });
+  if (!row) throw new Response('Assignment not found', { status: 404 });
+
+  // The one page this assignment resolves to: the first linked PUBLISHED
+  // page, same (order, created_at) heuristic the staff grading view has used
+  // since #484 — restricted to published, so a student (or staff previewing
+  // their view) is never sent to a draft. Only asked once the student's own
+  // repo exists: with none yet there is nothing to show either way (the
+  // PREPARING/SCHEDULED notice below), so no need to look.
+  const primaryPages = row.repo
+    ? await ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
+        classroomId: classroom.id,
+        publishedOnly: true,
+      })
+    : {};
+  const primaryPage = primaryPages[assignment.id] ?? null;
+  const pagesNav = primaryPage ? await loadPagesNav(classroom.id) : null;
+
+  return {
+    assignment: {
+      id: assignment.id,
+      title: assignment.title,
+      moduleTitle: assignment.module.title,
+      isExtraCredit: assignment.is_extra_credit,
+    },
+    status: row.status,
+    opensAt: row.opensAt ?? null,
+    teamHref: row.teamHref ?? null,
+    deadline: row.deadline,
+    numLateHours: row.numLateHours,
+    isLateOverride: row.isLateOverride,
+    repo: row.repo
+      ? {
+          repositoryTitle: row.repo.repositoryTitle,
+          repoUrl: row.repo.repoUrl,
+          issueUrl: row.repo.issueUrl,
+          commitCount: row.repo.commitCount,
+          gradesReleased: row.repo.gradesReleased,
+          grades: row.repo.grades,
+        }
+      : null,
+    primaryPage,
+    pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
+    siteOrigin: pagesNav?.siteOrigin ?? null,
+    siteSlug: primaryPage ? (pagesNav?.siteSlugByPageId[primaryPage.id] ?? null) : null,
+  };
+};
+
+const Dash = () => <span className="text-gray-400 dark:text-gray-600">—</span>;
+
+const NotReadyNotice = ({
+  status,
+  opensAt,
+  teamHref,
+}: {
+  status: 'SCHEDULED' | 'PREPARING';
+  opensAt: string | null;
+  teamHref: string | null;
+}) => (
+  <div className="rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800 p-8 text-center">
+    <div className="font-medium text-ink-1">
+      {status === 'SCHEDULED' ? (opensAt ? opensLabel(opensAt) : 'Scheduled') : 'Being set up'}
+    </div>
+    <p className="text-sm text-ink-3 mt-1">
+      {status === 'SCHEDULED'
+        ? 'This assignment hasn’t opened yet. Come back once it does.'
+        : teamHref
+          ? 'Join a team to get your repository for this assignment.'
+          : 'Your repository for this assignment is still being set up.'}
+    </p>
+    {teamHref && (
+      <Link
+        to={teamHref}
+        className="btn btn-sm btn-primary text-white! hover:text-white! inline-flex mt-4"
+      >
+        Join a team
+      </Link>
+    )}
+  </div>
+);
+
+const FallbackCard = ({
+  issueUrl,
+  repoUrl,
+}: {
+  issueUrl: string | null;
+  repoUrl: string | null;
+}) => {
+  const web = useGitWeb();
+  const href = issueUrl ?? repoUrl;
+  return (
+    <div className="rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800 p-8 text-center">
+      <div className="font-medium text-ink-1">No instructions page yet</div>
+      <p className="text-sm text-ink-3 mt-1">
+        {href
+          ? `Open the linked ${issueUrl ? web.label + ' issue' : web.terms.repo} to view instructions for this assignment.`
+          : 'No instructions are available for this assignment yet.'}
+      </p>
+      {href && (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          className="btn btn-sm btn-primary text-white! hover:text-white! inline-flex items-center gap-1.5 mt-4"
+        >
+          {issueUrl ? `Open the ${web.label} issue` : `Open your ${web.terms.repo}`}
+          <IconExternalLink size={14} />
+        </a>
+      )}
+    </div>
+  );
+};
+
+const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) => {
+  const {
+    assignment,
+    status,
+    opensAt,
+    teamHref,
+    deadline,
+    numLateHours,
+    isLateOverride,
+    repo,
+    primaryPage,
+    pagesUrl,
+    siteOrigin,
+    siteSlug,
+  } = loaderData;
+  const classSlug = params.class!;
+  const navigate = useNavigate();
+  const web = useGitWeb();
+
+  useAskMojiViewing({ kind: 'assignment', id: assignment.id, title: assignment.title });
+
+  const [current, setCurrent] = useState(
+    primaryPage ? { pageId: primaryPage.id, title: primaryPage.title } : null
+  );
+  const onNav = (message: PageNavMessage) =>
+    setCurrent(previous => ({
+      pageId: message.pageId,
+      title: message.title || previous?.title || primaryPage!.title,
+    }));
+
+  const siteUrl = current ? sitePageUrl(siteOrigin, siteSlug ?? undefined) : null;
+  const openTarget = siteUrl ? { url: siteUrl, isSite: true } : null;
+
+  const due = deadline ? dayjs(deadline).format('ddd MMM D, h:mm A') : null;
+  const isLate = numLateHours > 0 && !isLateOverride;
+  const notReady = status === 'SCHEDULED' || status === 'PREPARING';
+
+  return (
+    <div className="min-h-full relative">
+      <nav
+        aria-label="Breadcrumb"
+        className="flex items-center gap-1.5 mt-2 mb-3 text-sm text-gray-500 dark:text-gray-400 flex-wrap"
+      >
+        <button
+          type="button"
+          onClick={() => navigate(`/student/${classSlug}/assignments`)}
+          className="hover:text-gray-800 dark:hover:text-gray-200"
+          aria-label="Back to Assignments"
+        >
+          <IconChevronLeft size={16} className="shrink-0" />
+        </button>
+        <Link
+          to={`/student/${classSlug}/assignments`}
+          className="hover:text-gray-800 dark:hover:text-gray-200"
+        >
+          Assignments
+        </Link>
+        <span aria-hidden="true" className="text-gray-400 dark:text-gray-600">
+          ›
+        </span>
+        <span className="font-semibold text-gray-700 dark:text-gray-200 truncate max-w-[20rem]">
+          {assignment.title}
+        </span>
+      </nav>
+
+      {/* Properties row: the same kind of facts line pages-in-window and the
+          repository page use for their own status chip, specialised to what
+          an assignment carries (repo link, issue link, due date) instead of
+          a page's publish state. */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 mb-4 text-sm">
+        <CourseworkTypeTag type="REPO" />
+        {!notReady && (
+          <span className="flex items-center gap-1.5">
+            <CourseworkStatusPill status={status!} />
+            {isLate && (
+              <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300">
+                {numLateHours}h late
+              </span>
+            )}
+          </span>
+        )}
+        <span className="text-ink-3">
+          Due <span className="text-ink-1 font-medium">{due ?? 'No deadline'}</span>
+        </span>
+        {repo?.repoUrl && (
+          <a
+            href={repo.repoUrl}
+            target="_blank"
+            rel="noreferrer"
+            title={`Open your ${web.terms.repo} on ${web.label}`}
+            className="inline-flex items-center gap-1 text-ink-1 hover:underline underline-offset-2"
+          >
+            {repo.repositoryTitle || web.terms.repo}
+            <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
+          </a>
+        )}
+        {repo?.issueUrl && (
+          <a
+            href={repo.issueUrl}
+            target="_blank"
+            rel="noreferrer"
+            title={`Open the ${web.label} issue for this assignment`}
+            className="inline-flex items-center gap-1 text-ink-1 hover:underline underline-offset-2"
+          >
+            {web.terms.issue}
+            <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
+          </a>
+        )}
+        {assignment.isExtraCredit && <span className="text-ink-3">Extra credit</span>}
+        {repo?.gradesReleased && repo.grades.length > 0 ? (
+          <span className="flex items-center gap-1">
+            {repo.grades.slice(0, 4).map((g, idx) => (
+              <Emoji key={g.id ?? idx} emoji={g.emoji} fontSize={16} />
+            ))}
+          </span>
+        ) : (
+          !notReady && <Dash />
+        )}
+      </div>
+
+      {notReady ? (
+        <NotReadyNotice
+          status={status as 'SCHEDULED' | 'PREPARING'}
+          opensAt={opensAt}
+          teamHref={teamHref}
+        />
+      ) : primaryPage ? (
+        <div className="min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+          <PageViewPanel
+            variant="docked"
+            pagesUrl={pagesUrl}
+            classSlug={classSlug}
+            pageRef={primaryPage.id}
+            title={current?.title ?? primaryPage.title}
+            openTarget={openTarget}
+            onNav={onNav}
+            homeRef={primaryPage.id}
+            homeTitle={primaryPage.title}
+            showTitle={false}
+            autoHeight
+            roleCeiling="STUDENT"
+            comments={false}
+          />
+        </div>
+      ) : (
+        <FallbackCard issueUrl={repo?.issueUrl ?? null} repoUrl={repo?.repoUrl ?? null} />
+      )}
+    </div>
+  );
+};
+
+export default AssignmentInstructions;
