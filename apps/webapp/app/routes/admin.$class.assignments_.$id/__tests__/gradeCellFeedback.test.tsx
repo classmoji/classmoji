@@ -7,7 +7,8 @@
  *     of its own), filled when a text exists and empty when none; none on
  *     the viewer's own unreleased row; read-only (only where a text exists)
  *     when the viewer cannot write.
- *   - On the issue: `#N`, linking to the row's issue.
+ *   - On the issue: a message-bubble icon, linking to the row's issue (no
+ *     visible #N — the roster's own Issue column already names it).
  *   - On the pull request (not offered yet): nothing.
  */
 
@@ -130,7 +131,7 @@ const render = async (place: string, canWriteFeedback = true) => {
 const rowEl = (id: string) => container.querySelector(`tr[data-row-key="${id}"]`)!;
 const button = (id: string) =>
   rowEl(id).querySelector<HTMLButtonElement>('[data-testid="submission-feedback-button"]');
-const issueLink = (id: string) => rowEl(id).querySelector('[data-testid="issue-feedback-link"] a');
+const issueLink = (id: string) => rowEl(id).querySelector('[data-testid="issue-feedback-icon"] a');
 /** The index of the Grade column among the header cells. */
 const gradeColumn = () =>
   [...container.querySelectorAll('thead th')].findIndex(th => th.textContent === 'Grade');
@@ -169,10 +170,10 @@ describe('the Grade cell: feedback In Classmoji', () => {
 });
 
 describe('the Grade cell: other places', () => {
-  it('on the issue: #N, linking to the issue', async () => {
+  it('on the issue: an icon, linking to the issue, no second #N', async () => {
     await render('ISSUE');
     const link = issueLink('ada')!;
-    expect(link.textContent).toBe('#7');
+    expect(link.textContent).toBe('');
     expect(link.getAttribute('href')).toBe('https://github.com/acme/lab-ada/issues/7');
     expect(link.getAttribute('aria-label')).toBe('Feedback on issue #7');
     expect(button('ada')).toBeNull();

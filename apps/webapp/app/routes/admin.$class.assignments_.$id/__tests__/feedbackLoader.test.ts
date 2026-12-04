@@ -55,6 +55,7 @@ vi.mock('@classmoji/services', () => ({
     autogradingResult: { findLatestByGitRepoIds: vi.fn(async () => new Map()) },
     classroomMembership: { findUsersByRoles: vi.fn(async () => []) },
     emojiMapping: { findByClassroomId: vi.fn(async () => []) },
+    classroom: { getClassroomSettingsForServer: vi.fn(async () => ({})) },
     submissionFeedback: {
       findManyForStaff: (...a: unknown[]) => mocks.findManyForStaff(...a),
     },

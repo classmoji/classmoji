@@ -21,7 +21,7 @@ import type { AssignmentRowData } from '~/components/features/assignments/Assign
 import ImportedBadge from './ImportedBadge';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import {
-  IssueFeedbackLink,
+  IssueFeedbackIcon,
   SubmissionFeedbackButton,
 } from '~/components/features/assignments/SubmissionFeedback';
 import type { StaffFeedbackView } from '~/utils/submissionFeedback';
@@ -680,7 +680,8 @@ const SubmissionsTable = ({
           (isIndividual ? (repo.student?.name ?? repo.student?.login) : repo.team?.name) ||
           repo.name;
         // Feedback sits beside the grade, so it widens nothing: the editor
-        // where it goes In Classmoji, the issue where it goes there.
+        // where it goes In Classmoji. On the issue, the Issue column already
+        // names it (#N, linked); this is icon-only, no second #N.
         const feedback =
           assignment.feedback_place === 'IN_APP' && repo.staff_feedback ? (
             <SubmissionFeedbackButton
@@ -690,9 +691,8 @@ const SubmissionsTable = ({
               editable={canWriteFeedback}
             />
           ) : assignment.feedback_place === 'ISSUE' && s.provider_issue_number != null ? (
-            <IssueFeedbackLink
+            <IssueFeedbackIcon
               href={web.issue(repo.name, s.provider_issue_number)}
-              label={`#${s.provider_issue_number}`}
               ariaLabel={`Feedback on ${terms.issue} #${s.provider_issue_number}`}
             />
           ) : null;
