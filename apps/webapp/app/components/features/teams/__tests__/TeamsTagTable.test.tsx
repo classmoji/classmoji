@@ -5,7 +5,10 @@
  *   - tags in human order (project-2 before project-10), untagged teams last;
  *   - a team with two tags under both, counted once in the total;
  *   - a collapsed tag hides its teams, and a search opens it again;
- *   - a tag lists TEAMS_PER_TAG teams and a "Show all" row, except under a search;
+ *   - the chevron works during a search; clearing the search brings back the
+ *     collapsed tags from before it, and a new search opens every tag again;
+ *   - a tag lists TEAMS_PER_TAG teams and a "Show all" row (named with its tag),
+ *     except under a search; a tag of exactly TEAMS_PER_TAG gets no such row;
  *   - View and Delete hand back the team of their row.
  */
 import { act } from 'react';
@@ -156,6 +159,78 @@ describe('TeamsTagTable', () => {
     await search('');
     expect(teamsUnder('project-10')).toEqual([]);
     expect(button('Expand project-10')).toBeTruthy();
+  });
+
+  it('lets the chevron collapse a tag during a search, and forgets it after', async () => {
+    await render(TEAMS);
+    // Before the search: lab-partners collapsed, project-10 open.
+    await click(button('Collapse lab-partners'));
+    expect(teamsUnder('lab-partners')).toEqual([]);
+
+    await search('Group');
+    expect(teamsUnder('project-10')).toEqual(many.map(t => t.name));
+    const chevron = button('Collapse project-10')!;
+    expect(chevron.getAttribute('aria-expanded')).toBe('true');
+
+    await click(chevron);
+    expect(teamsUnder('project-10')).toEqual([]);
+    expect(groupNames()).toEqual(['project-10']);
+    expect(button('Collapse project-10')).toBeUndefined();
+    expect(button('Expand project-10')!.getAttribute('aria-expanded')).toBe('false');
+
+    // Narrowing the same search keeps what was collapsed during it.
+    await search('Group 1');
+    expect(teamsUnder('project-10')).toEqual([]);
+    await click(button('Expand project-10'));
+    expect(teamsUnder('project-10')).toEqual(['Group 10', 'Group 11', 'Group 12']);
+    await click(button('Collapse project-10'));
+
+    // Cleared: exactly the collapsed set from before the search.
+    await search('');
+    expect(teamsUnder('lab-partners')).toEqual([]);
+    expect(button('Expand lab-partners')!.getAttribute('aria-expanded')).toBe('false');
+    expect(teamsUnder('project-10')).toHaveLength(TEAMS_PER_TAG);
+    expect(button('Collapse project-10')!.getAttribute('aria-expanded')).toBe('true');
+
+    // A new search starts with every tag open again.
+    await search('e');
+    expect(teamsUnder('lab-partners')).toEqual(['Delta', 'Cedar']);
+    expect(button('Collapse lab-partners')!.getAttribute('aria-expanded')).toBe('true');
+    expect(teamsUnder('project-2')).toEqual(['Delta']);
+  });
+
+  it('gives a tag of TEAMS_PER_TAG + 1 a "Show all" row and one of TEAMS_PER_TAG none', async () => {
+    const exact = Array.from({ length: TEAMS_PER_TAG }, (_, i) => team(`Exact ${i + 1}`, ['exact']));
+    const over = Array.from({ length: TEAMS_PER_TAG + 1 }, (_, i) =>
+      team(`Over ${i + 1}`, ['over'])
+    );
+    await render([...exact, ...over]);
+    expect(teamsUnder('exact')).toHaveLength(TEAMS_PER_TAG);
+    expect(teamsUnder('over')).toHaveLength(TEAMS_PER_TAG);
+    const showAll = [...container.querySelectorAll('button')].filter(b =>
+      b.textContent?.startsWith('Show all')
+    );
+    expect(showAll.map(b => b.getAttribute('aria-label'))).toEqual([
+      `Show all ${TEAMS_PER_TAG + 1} teams in over`,
+    ]);
+  });
+
+  it('names the "Show all" button with its tag and says whether the tag is fully shown', async () => {
+    const untagged = Array.from({ length: TEAMS_PER_TAG + 1 }, (_, i) => team(`Solo ${i + 1}`));
+    await render([...TEAMS, ...untagged]);
+
+    const showAll = button(`Show all ${many.length} teams in project-10`)!;
+    expect(showAll.textContent).toBe(`Show all ${many.length} teams`);
+    expect(showAll.getAttribute('aria-expanded')).toBe('false');
+    // The untagged group goes by its visible label.
+    const showAllUntagged = button(`Show all ${untagged.length + 1} teams in No tags`)!;
+    expect(showAllUntagged.textContent).toBe(`Show all ${untagged.length + 1} teams`);
+    expect(showAllUntagged.getAttribute('aria-expanded')).toBe('false');
+
+    await click(showAll);
+    const fewer = button('Show fewer teams in project-10')!;
+    expect(fewer.textContent).toBe('Show fewer');
+    expect(fewer.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('caps a tag at TEAMS_PER_TAG teams behind "Show all", except under a search', async () => {
