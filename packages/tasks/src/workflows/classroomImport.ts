@@ -41,6 +41,7 @@ import { retryOnDatabaseBlip } from '../helpers/databaseRetry.ts';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, describeTokenMintError, getGitProvider } from '@classmoji/services';
 import { parseAuditActor, type AuditActor } from '@classmoji/services/audit';
+import { CLASSROOM_IMPORT_TASK_ID } from '@classmoji/services/classroom-import-contract';
 /*
  * The zero-import progress module, via its package subpath export; tsc and the
  * bundler both resolve it.
@@ -1280,9 +1281,6 @@ interface PhasePlan {
   keys: ImportPhaseUpdate['phase'][];
 }
 
-/** The orchestrator's id, and the source of its system rows. */
-const CLASSROOM_IMPORT_SOURCE = 'classroom-import';
-
 /**
  * The orchestrator's payload: the job, and who started this attempt (the
  * create-classroom action's or the retry's `auditActor`), whose row records
@@ -1333,7 +1331,8 @@ async function recordImportFinished(
     } else {
       await ClassmojiService.audit.recordSystem({
         ...row,
-        source: CLASSROOM_IMPORT_SOURCE,
+        // The orchestrator's id is the source of its system rows.
+        source: CLASSROOM_IMPORT_TASK_ID,
         data: { ...data, requested_by: job.requested_by },
       });
     }
@@ -1343,7 +1342,8 @@ async function recordImportFinished(
 }
 
 export const classroomImportTask = task({
-  id: CLASSROOM_IMPORT_SOURCE,
+  // Shared with the service that starts it by id (`classroomImport.service.ts`).
+  id: CLASSROOM_IMPORT_TASK_ID,
   // A partial import must never be replayed from the top: the per-item creates
   // are not idempotent. Recovery is the user-driven retry, which resumes.
   retry: { maxAttempts: 1 },

@@ -1,9 +1,9 @@
 /**
  * Who records how a class-to-class import ended. The background run writes
- * that row (packages/tasks classroom-import), so the create flow hands it the
- * creator's actor (`web:classroom.import`, OWNER of the new classroom). A job
- * this request itself ends FAILED (no worker configured, or the hand-off
- * threw) never reaches a run, so the request writes the same row:
+ * that row (packages/tasks classroom-import), so `classroomImport.run` hands
+ * it the creator's actor (`web:classroom.import` from the web, OWNER of the
+ * new classroom). A job the call itself ends FAILED (no worker configured, or
+ * the hand-off threw) never reaches a run, so the call writes the same row:
  * IMPORT_JOB / UPDATE, `event: 'import_finished'`, in the NEW classroom,
  * never the source.
  */
@@ -30,36 +30,30 @@ vi.mock('@classmoji/database', () => ({
     repository: { findMany: async () => [] },
   }),
 }));
-vi.mock('@classmoji/services', () => ({
-  ClassmojiService: {
-    emojiMapping: { ensureDefaultScale: (...a: unknown[]) => mocks.ensureDefaultScale(...a) },
-    templateImport: { groupTemplateRefs: () => [] },
-  },
+vi.mock('../emojiMapping.service.ts', () => ({
+  ensureDefaultScale: (...a: unknown[]) => mocks.ensureDefaultScale(...a),
+}));
+vi.mock('../templateImport.service.ts', () => ({ groupTemplateRefs: () => [] }));
+vi.mock('../../git/index.ts', () => ({
   describeTokenMintError: () => '',
   getGitProvider: () => ({}),
 }));
-vi.mock('@classmoji/services/import-progress', async importOriginal => importOriginal());
-vi.mock('@classmoji/services/trigger-config', () => ({
+vi.mock('../../helper/triggerConfig.ts', () => ({
   isTriggerConfigured: () => mocks.triggerConfigured(),
 }));
-vi.mock('@classmoji/tasks', () => ({
-  default: { classroomImportTask: { trigger: (...a: unknown[]) => mocks.trigger(...a) } },
+vi.mock('@trigger.dev/sdk', () => ({
+  tasks: { trigger: (...a: unknown[]) => mocks.trigger(...a) },
 }));
-vi.mock('~/utils/classroomProFlag.server', () => ({ quizzesVisibleOrThrow: async () => true }));
+vi.mock('../entitlement.service.ts', () => ({ quizzesVisibleOrThrow: async () => true }));
 // The real row builder; only the write is captured.
-vi.mock('@classmoji/services/audit', async importOriginal => ({
-  ...(await importOriginal<typeof import('@classmoji/services/audit')>()),
+vi.mock('../audit.service.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../audit.service.ts')>()),
   recordForActor: (...a: unknown[]) => mocks.recordForActor(...a),
 }));
-vi.mock('../sourceAccess', async () => ({
-  resolveSourceAccess: vi.fn(),
-  SOURCE_ROLES: ['OWNER', 'TEACHER'],
-  API_KEYS_STRIPPED_WARNING: (await import('@classmoji/services/import-progress'))
-    .API_KEYS_STRIPPED_NOTE,
-}));
 
-const { runClassroomImport } = await import('../importFlow.server');
-const { actorAuditRow } = await import('@classmoji/services/audit');
+const { run } = await import('../classroomImport.service.ts');
+const { actorAuditRow } = await import('../audit.service.ts');
+const { CLASSROOM_IMPORT_TASK_ID } = await import('../classroomImport.contract.ts');
 
 const NEW_CLASSROOM = { id: 'class-new', slug: 'cs-new' };
 const SOURCE = 'class-source';
@@ -73,7 +67,7 @@ const CREATOR = {
 };
 
 const importModules = (actor = CREATOR) =>
-  runClassroomImport({
+  run({
     state: {
       sourceClassroomId: SOURCE,
       configSelections: {},
@@ -151,7 +145,7 @@ describe('class-to-class import: who records how it ended', () => {
     const result = await importModules();
 
     expect(result.importJobId).toBe('job-1');
-    expect(mocks.trigger).toHaveBeenCalledExactlyOnceWith({
+    expect(mocks.trigger).toHaveBeenCalledExactlyOnceWith(CLASSROOM_IMPORT_TASK_ID, {
       importJobId: 'job-1',
       auditActor: {
         userId: 'creator-1',
@@ -194,7 +188,10 @@ describe('class-to-class import: who records how it ended', () => {
 
     mocks.triggerConfigured.mockReturnValue(true);
     await importModules(viewedAs);
-    expect(mocks.trigger).toHaveBeenLastCalledWith({ importJobId: 'job-1', auditActor: viewedAs });
+    expect(mocks.trigger).toHaveBeenLastCalledWith(CLASSROOM_IMPORT_TASK_ID, {
+      importJobId: 'job-1',
+      auditActor: viewedAs,
+    });
   });
 
   it('no row when the failure could not be saved on the job', async () => {

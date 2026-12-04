@@ -36,10 +36,6 @@ vi.mock('~/utils/helpers', () => ({
   addClassroomAuditLog: (...a: unknown[]) => mocks.addClassroomAuditLog(...a),
 }));
 
-vi.mock('../importFlow.server', () => ({
-  prepareClassroomImport: (...a: unknown[]) => mocks.prepareClassroomImport(...a),
-  runClassroomImport: (...a: unknown[]) => mocks.runClassroomImport(...a),
-}));
 vi.mock('../activeClassGate.server', () => ({
   gateClassroomCreate: (...a: unknown[]) => mocks.gateClassroomCreate(...a),
   finishArchiveAndContinue: vi.fn(async () => null),
@@ -63,6 +59,10 @@ vi.mock('@classmoji/services', () => ({
     gitlabInstance: { hostFor: vi.fn(async () => 'https://gitlab.com') },
     classroom: { deleteById: (...a: unknown[]) => mocks.deleteById(...a) },
     page: { ensureContentRepo: (...a: unknown[]) => mocks.ensureContentRepo(...a) },
+    classroomImport: {
+      prepare: (...a: unknown[]) => mocks.prepareClassroomImport(...a),
+      run: (...a: unknown[]) => mocks.runClassroomImport(...a),
+    },
   },
   ClassroomSlugUnavailableError: class ClassroomSlugUnavailableError extends Error {},
   GitHubProvider: {

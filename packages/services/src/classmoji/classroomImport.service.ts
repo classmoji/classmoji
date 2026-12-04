@@ -1,13 +1,18 @@
 /**
- * Classroom import, shared by both create paths (Github and GitLab): copy
- * settings, repositories (+ assignments, quizzes), and hand content, template
- * copies and modules to the `classroom-import` background task.
+ * Class-to-class import into a new classroom, shared by both create paths
+ * (Github and GitLab): copy settings, repositories (+ assignments, quizzes),
+ * and hand content, template copies and modules to the `classroom-import`
+ * background task.
  *
- * Two halves around the classroom's creation: `prepareClassroomImport` runs
- * every check that can refuse the create BEFORE the classroom exists, and
- * `runClassroomImport` does the work once it does.
+ * Two halves around the classroom's creation: `prepare` runs every check that
+ * can refuse the create BEFORE the classroom exists, and `run` does the work
+ * once it does.
  */
-import { ClassmojiService, describeTokenMintError, getGitProvider } from '@classmoji/services';
+import { tasks } from '@trigger.dev/sdk';
+import getPrisma from '@classmoji/database';
+import { describeTokenMintError, getGitProvider } from '../git/index.ts';
+// Background work needs Trigger.dev; without it the async phases can't run.
+import { isTriggerConfigured } from '../helper/triggerConfig.ts';
 import {
   applyPhaseUpdates,
   buildInitialProgress,
@@ -19,14 +24,19 @@ import {
   type ImportPhaseSelections,
   type ImportProgress,
   type ImportSummaryCounts,
-} from '@classmoji/services/import-progress';
-import Tasks from '@classmoji/tasks';
-import getPrisma from '@classmoji/database';
-import { recordForActor, type AuditActor } from '@classmoji/services/audit';
-import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
-// Background work needs Trigger.dev; without it the async phases can't run.
-import { isTriggerConfigured } from '@classmoji/services/trigger-config';
-import { resolveSourceAccess, SOURCE_ROLES, API_KEYS_STRIPPED_WARNING } from './sourceAccess';
+} from './importProgress.ts';
+import { recordForActor, type AuditActor } from './audit.service.ts';
+import { CLASSROOM_IMPORT_TASK_ID } from './classroomImport.contract.ts';
+import {
+  API_KEYS_STRIPPED_WARNING,
+  resolveSourceAccess,
+  SOURCE_ROLES,
+} from './classroomImportSource.ts';
+import * as classroomConfigImportService from './classroomConfigImport.service.ts';
+import * as emojiMappingService from './emojiMapping.service.ts';
+import * as entitlementService from './entitlement.service.ts';
+import * as repositoryImportService from './repositoryImport.service.ts';
+import * as templateImportService from './templateImport.service.ts';
 
 /**
  * Cap on the import pre-flight's token mint.
@@ -91,7 +101,7 @@ export interface ImportRequestState {
  * Every import check that can refuse the create; runs BEFORE the classroom is
  * created.
  */
-export async function prepareClassroomImport(
+export async function prepare(
   userId: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   importConfig: any
@@ -251,7 +261,7 @@ export interface ImportRunResult {
  * FAILED (no worker, or the hand-off failed) gets the same row here, since no
  * run will.
  */
-export async function runClassroomImport({
+export async function run({
   state,
   classroom,
   gitOrgLogin,
@@ -302,7 +312,7 @@ export async function runClassroomImport({
   if (importRequested && sourceClassroomId) {
     if (anyConfigSelected) {
       try {
-        configSummary = await ClassmojiService.classroomConfigImport.importClassroomConfig(
+        configSummary = await classroomConfigImportService.importClassroomConfig(
           sourceClassroomId,
           classroom.id,
           user.id,
@@ -323,10 +333,12 @@ export async function runClassroomImport({
     // a repository with its quizzes, or the modules, which bring the quizzes
     // placed in them along (with or without a repository).
     if (requestedRepos.some(r => r.includeQuizzes) || contentSelections.modules) {
-      copyQuizzes = await quizzesVisibleOrThrow(classroom.id).catch((error: unknown) => {
-        console.error('Quiz visibility lookup failed; copying no quizzes:', error);
-        return false;
-      });
+      copyQuizzes = await entitlementService
+        .quizzesVisibleOrThrow(classroom.id)
+        .catch((error: unknown) => {
+          console.error('Quiz visibility lookup failed; copying no quizzes:', error);
+          return false;
+        });
     }
 
     if (requestedRepos.length > 0) {
@@ -351,7 +363,7 @@ export async function runClassroomImport({
       }
       if (repoConfigs.length > 0) {
         try {
-          importResult = await ClassmojiService.repositoryImport.cloneModulesWithRelations(
+          importResult = await repositoryImportService.cloneModulesWithRelations(
             classroom.id,
             repoConfigs,
             { stripDeadlines: true }
@@ -367,7 +379,7 @@ export async function runClassroomImport({
   // A grading scale from day one. Runs after the config import above so a
   // copied scale wins; only a classroom with no mappings gets the default.
   try {
-    await ClassmojiService.emojiMapping.ensureDefaultScale(classroom.id);
+    await emojiMappingService.ensureDefaultScale(classroom.id);
   } catch (error: unknown) {
     console.error('Default grading scale seeding failed:', error);
   }
@@ -429,8 +441,7 @@ export async function runClassroomImport({
     const phaseCounts: ImportPhaseCounts = {
       repositories: importResult?.repositories.length ?? 0,
       // Distinct templates, not rows: several assignments commonly share one.
-      templates: ClassmojiService.templateImport.groupTemplateRefs(templateRows, gitOrg.login)
-        .length,
+      templates: templateImportService.groupTemplateRefs(templateRows, gitOrg.login).length,
       pages: sourcePages,
       slides: sourceSlides,
     };
@@ -513,7 +524,7 @@ export async function runClassroomImport({
       } else {
         // The creator is OWNER of the classroom just made: the run records
         // how the job ended for them.
-        await Tasks.classroomImportTask.trigger({ importJobId: job.id, auditActor: actor });
+        await tasks.trigger(CLASSROOM_IMPORT_TASK_ID, { importJobId: job.id, auditActor: actor });
       }
     } catch (error: unknown) {
       // The classroom itself is fine and everything synchronous already landed,

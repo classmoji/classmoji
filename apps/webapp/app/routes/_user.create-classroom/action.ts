@@ -16,7 +16,6 @@ import { readOrganizationAdmin } from '~/utils/githubOrgAdmin.server';
 import { slugify } from './utils';
 import { pickContentNamespace } from './contentNamespace.server';
 import { createGitLabClassroom } from './createGitLabClassroom.server';
-import { prepareClassroomImport, runClassroomImport } from './importFlow.server';
 import { auditActor } from '~/utils/auditActor.server';
 import {
   finishArchiveAndContinue,
@@ -217,7 +216,7 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
   // ALL validation that can refuse creation must run BEFORE the transaction —
   // returning an error after it leaves an orphaned classroom that also blocks
   // a same-slug retry. Source-ownership for imports is part of that gate.
-  const prepared = await prepareClassroomImport(user.id, importConfig);
+  const prepared = await ClassmojiService.classroomImport.prepare(user.id, importConfig);
   if ('error' in prepared) return { error: prepared.error };
 
   // The Free plan's one-active-class rule (activeClassGate.server.ts).
@@ -313,10 +312,10 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
     },
   });
 
-  // Import from a source classroom if configured (see importFlow.server.ts).
+  // Import from a source classroom if configured (`ClassmojiService.classroomImport`).
   // The classroom teams are made before the background work is handed off.
   const { successMessage, importJobId, importWarnings, unreachableSourceOrg } =
-    await runClassroomImport({
+    await ClassmojiService.classroomImport.run({
       state: prepared.state,
       classroom,
       gitOrgLogin: gitOrg.login,
