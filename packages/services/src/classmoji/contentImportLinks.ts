@@ -94,6 +94,10 @@ export function ownHostsOf(origins: readonly (string | null | undefined)[]): Set
   return hosts;
 }
 
+/** ASCII whitespace, control characters and `\`: see `remapInternalUrl`. */
+// oxlint-disable-next-line no-control-regex
+const UNSAFE_URL_CHARS_RE = /[\u0000- \u007f\\]/;
+
 /** scheme, //authority, path, ?query, #hash — split by hand, so nothing is normalised. */
 const URL_PARTS_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*:)?(\/\/[^/?#]*)?([^?#]*)(\?[^#]*)?(#[\s\S]*)?$/;
 
@@ -168,6 +172,10 @@ function remapQuery(query: string, ctx: ImportLinkContext): string | null {
  */
 export function remapInternalUrl(href: string, ctx: ImportLinkContext): string | null {
   if (typeof href !== 'string' || href.length === 0 || href.length > 4096) return null;
+  // A browser drops spaces, tabs, newlines and control characters from a URL
+  // and reads `\` as `/`, so a value holding one may name a host this parse
+  // does not see. Never rewritten.
+  if (UNSAFE_URL_CHARS_RE.test(href)) return null;
   const parts = URL_PARTS_RE.exec(href);
   if (!parts) return null;
   const [, scheme = '', authority = '', path = '', query = '', hash = ''] = parts;
@@ -177,7 +185,12 @@ export function remapInternalUrl(href: string, ctx: ImportLinkContext): string |
   if (authority && !isOwnHost(authority, ctx.ownHosts)) return null;
 
   const nextPath = remapPath(path, ctx);
-  const nextQuery = query ? remapQuery(query, ctx) : null;
+  // The query is rewritten whatever the path is, so the path has to be one
+  // that cannot name a host: on our own host, or relative and either empty or
+  // rooted (`/…`), and without `&` (in HTML an entity there, `&sol;` or
+  // `&colon;`, decodes into a host the parse above never saw).
+  const queryIsOurs = !path.includes('&') && (authority !== '' || path === '' || path[0] === '/');
+  const nextQuery = query && queryIsOurs ? remapQuery(query, ctx) : null;
   if (nextPath === null && nextQuery === null) return null;
   return `${scheme}${authority}${nextPath ?? path}${nextQuery ?? query}${hash}`;
 }

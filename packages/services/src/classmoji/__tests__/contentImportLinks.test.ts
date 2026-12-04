@@ -95,6 +95,71 @@ describe('remapInternalUrl: only relative URLs and our own hosts', () => {
   });
 });
 
+describe('remapInternalUrl: a spelling a browser reads as another host', () => {
+  const OUT = 'other.example';
+  // Each of these resolves to other.example in a browser (leading whitespace
+  // dropped, tabs and newlines removed, `\` read as `/`, entities decoded in
+  // HTML), while a plain split sees a relative URL.
+  const spellings = [
+    `\nhttps://${OUT}/?slideId=${DECK_X}`,
+    ` https://${OUT}/?slideId=${DECK_X}`,
+    `ht\ttps://${OUT}/?slideId=${DECK_X}`,
+    `\\\\${OUT}/?slideId=${DECK_X}`,
+    `\\/${OUT}?slideId=${DECK_X}`,
+    `/\\/${OUT}/?slideId=${DECK_X}`,
+    `/\t/${OUT}/?slideId=${DECK_X}`,
+    `https&colon;&sol;&sol;${OUT}/?slideId=${DECK_X}`,
+    `&bsol;&bsol;${OUT}/?slideId=${DECK_X}`,
+    `/&bsol;${OUT}/?slideId=${DECK_X}`,
+    `&NewLine;https://${OUT}/?slideId=${DECK_X}`,
+    `\u0000/${DECK_X}`,
+    `/${DECK_X}\\present`,
+  ];
+
+  it.each(spellings)('leaves %j as it was', href => {
+    expect(remapInternalUrl(href, ctx)).toBeNull();
+  });
+
+  it('leaves them alone in slide html, deck attrs and a page embed', () => {
+    const html = spellings
+      .filter(href => !href.includes('\u0000'))
+      .map(href => `<iframe data-src="${href}"></iframe>`)
+      .join('');
+    const deck = JSON.stringify({
+      slides: [
+        {
+          id: 's1',
+          html,
+          attrs: { 'data-background-iframe': ` https://${OUT}/?slideId=${DECK_X}` },
+        },
+      ],
+    });
+    expect(rewriteImportedLinks('slides/one/deck.json', deck, ctx)).toBeNull();
+    expect(rewriteImportedLinks('slides/one/index.html', html, ctx)).toBeNull();
+    const page = JSON.stringify({
+      blocks: [
+        {
+          id: 'b1',
+          type: 'embed',
+          props: { url: `\\\\${OUT}/?slideId=${DECK_X}` },
+          children: [],
+        },
+      ],
+    });
+    expect(rewriteImportedLinks('pages/one/content.json', page, ctx)).toBeNull();
+  });
+
+  it('still rewrites the query of a rooted or query-only relative URL', () => {
+    expect(remapInternalUrl(`/content/org/repo/game.html?v=8&amp;slideId=${DECK_X}`, ctx)).toBe(
+      `/content/org/repo/game.html?v=8&amp;slideId=${NEW_X}`
+    );
+    expect(remapInternalUrl(`?slideId=${DECK_X}`, ctx)).toBe(`?slideId=${NEW_X}`);
+    expect(remapInternalUrl(`https://slides.classmoji.io/x?slideId=${DECK_X}`, ctx)).toBe(
+      `https://slides.classmoji.io/x?slideId=${NEW_X}`
+    );
+  });
+});
+
 describe('remapInternalUrl: an empty slug', () => {
   it.each([
     ['empty target slug', { ...ctx, targetSlug: '' }],
