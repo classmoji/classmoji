@@ -41,6 +41,7 @@ vi.mock('@classmoji/services', () => ({
 vi.mock('@classmoji/services/import-progress', async importOriginal => importOriginal());
 
 const { API_KEYS_STRIPPED_NOTE } = await import('@classmoji/services/import-progress');
+const { CLASSROOM_IMPORT_TASK_ID } = await import('@classmoji/services/classroom-import-contract');
 const workflows = await import('../classroomImport.ts');
 const { classroomImportTask, importModulesTask } = workflows;
 
@@ -110,6 +111,13 @@ const actorRow = () => {
   expect(recordSystem).not.toHaveBeenCalled();
   return recordForActor.mock.calls[0] as unknown as [unknown, Row];
 };
+
+describe('classroom-import: the task', () => {
+  it('is registered under the id the service starts it by', () => {
+    expect((classroomImportTask as unknown as { id: string }).id).toBe(CLASSROOM_IMPORT_TASK_ID);
+    expect(CLASSROOM_IMPORT_TASK_ID).toBe('classroom-import');
+  });
+});
 
 describe('classroom-import: the row of a finished attempt', () => {
   it('completed: one row for the actor, in the destination, with the counts', async () => {

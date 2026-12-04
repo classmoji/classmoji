@@ -1,38 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * Quiz import on create-classroom follows whether the NEW classroom shows
- * quizzes: `entitlement.quizzesVisibleOrThrow` (the quiz runtime is configured,
- * Pro, quizzes not switched off).
+ * The create-classroom action's side of a class-to-class import: the import's
+ * checks (`classroomImport.prepare`) run with the request's import config
+ * before the classroom exists, and can refuse the create; the import itself
+ * (`classroomImport.run`) runs on the classroom just created, after its owner
+ * membership exists, for its creator as OWNER under `web:classroom.import`.
  *
- * The wizard offers "Include Quizzes" to Pro creators only, where the quiz
- * runtime is configured, but the flag arrives in the request body, so the
- * action decides
- * again once the classroom and its owner membership exist, and after the
- * settings copy — a copied `quizzes_enabled: false` counts. Hidden quizzes (or
- * a failed lookup) mean every repository is cloned with `includeQuizzes:
- * false`. The flag is cleared on the configs the job row also stores, so the
- * background import cannot bring it back either.
- *
- * Copying the modules brings the quizzes placed in them along (with or
- * without a repository), so asking for the modules asks the same question, and
- * the job row stores the answer (`selections.quizzes`) for the background
- * modules phase, beside the modules the repository copy made (`id_maps`), which
- * that phase reuses.
- *
- * `~/utils/classroomProFlag.server` is NOT mocked: the action's answer comes
- * from the real helper, over the entitlement service (whose own tests cover the
- * runtime check).
+ * What the import copies, and the quiz rule it applies on that classroom, are
+ * the service's own tests (packages/services
+ * `classroomImport.quizImport.test.ts`).
  */
 
 const mocks = vi.hoisted(() => ({
   getAuthSession: vi.fn(),
   findById: vi.fn(),
   membershipCreate: vi.fn(),
-  quizzesVisible: vi.fn(),
-  importClassroomConfig: vi.fn(),
-  cloneModulesWithRelations: vi.fn(),
-  importJobCreate: vi.fn(),
+  prepare: vi.fn(),
+  run: vi.fn(),
 }));
 
 vi.mock('@classmoji/auth/server', () => ({
@@ -56,15 +41,10 @@ vi.mock('@classmoji/services', () => ({
       assertCanCreateActive: vi.fn(async () => {}),
       isActiveClassroomLimitError: () => false,
     },
-    entitlement: { quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisible(...a) },
-    classroomConfigImport: {
-      importClassroomConfig: (...a: unknown[]) => mocks.importClassroomConfig(...a),
+    classroomImport: {
+      prepare: (...a: unknown[]) => mocks.prepare(...a),
+      run: (...a: unknown[]) => mocks.run(...a),
     },
-    repositoryImport: {
-      cloneModulesWithRelations: (...a: unknown[]) => mocks.cloneModulesWithRelations(...a),
-    },
-    emojiMapping: { ensureDefaultScale: vi.fn().mockResolvedValue(undefined) },
-    templateImport: { groupTemplateRefs: vi.fn(() => []) },
   },
   ClassroomSlugUnavailableError: class ClassroomSlugUnavailableError extends Error {},
   GitHubProvider: {
@@ -89,22 +69,6 @@ vi.mock('@classmoji/services', () => ({
   ensureClassroomTeam: vi.fn().mockResolvedValue(undefined),
 }));
 
-const withIdMaps = vi.hoisted(() => vi.fn(() => ({})));
-vi.mock('@classmoji/services/import-progress', async importOriginal => ({
-  // The note's text, as sourceAccess re-exports it.
-  API_KEYS_STRIPPED_NOTE: (
-    await importOriginal<typeof import('@classmoji/services/import-progress')>()
-  ).API_KEYS_STRIPPED_NOTE,
-  applyPhaseUpdates: vi.fn(() => ({})),
-  buildInitialProgress: vi.fn(() => ({})),
-  buildSummaryParts: vi.fn(() => []),
-  importFinishedAuditData: vi.fn(() => null),
-  withCounts: vi.fn(() => ({})),
-  withIdMaps,
-}));
-
-vi.mock('@classmoji/tasks', () => ({ default: {} }));
-
 vi.mock('@classmoji/database', () => ({
   default: () => ({
     gitOrganization: {
@@ -118,15 +82,6 @@ vi.mock('@classmoji/database', () => ({
     classroom: {
       findMany: vi.fn().mockResolvedValue([]),
       findFirst: vi.fn().mockResolvedValue(null),
-    },
-    // The requester owns the source classroom.
-    classroomMembership: { findMany: vi.fn().mockResolvedValue([{ role: 'OWNER' }]) },
-    repository: {
-      findMany: vi.fn().mockResolvedValue([{ id: 'repo-1', template: null }, { id: 'repo-2' }]),
-    },
-    importJob: {
-      create: (...a: unknown[]) => mocks.importJobCreate(...a),
-      update: vi.fn().mockResolvedValue({}),
     },
     $transaction: (fn: (tx: unknown) => unknown) =>
       fn({
@@ -150,17 +105,17 @@ vi.mock('~/constants', () => ({ ActionTypes: {} }));
 
 const { action } = await import('../action.ts');
 
-const REPOS = [
-  { id: 'repo-1', includeQuizzes: true },
-  { id: 'repo-2', includeQuizzes: false },
-];
+const IMPORT_CONFIG = {
+  sourceClassroomId: 'source-1',
+  repositories: [{ id: 'repo-1', includeQuizzes: true }],
+  config: {},
+  content: { modules: true },
+};
 
-const call = (
-  repositories: Array<{ id: string; includeQuizzes?: boolean }> = REPOS,
-  config: Record<string, boolean> = {},
-  // Modules alone: pure DB here, and enough to write the job row.
-  content: Record<string, boolean> = { modules: true }
-) =>
+/** What `prepare` answers for an import it allows. */
+const STATE = { sourceClassroomId: 'source-1', importRequested: true };
+
+const call = () =>
   (
     action as unknown as (args: { request: Request; params: Record<string, string> }) => Promise<{
       error?: string;
@@ -170,84 +125,63 @@ const call = (
     request: new Request('http://localhost/create-classroom', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        git_org_id: 'org-1',
-        name: 'Web Dev',
-        importConfig: {
-          sourceClassroomId: 'source-1',
-          repositories,
-          config,
-          content,
-        },
-      }),
+      body: JSON.stringify({ git_org_id: 'org-1', name: 'Web Dev', importConfig: IMPORT_CONFIG }),
     }),
     params: {},
   });
 
-/** The repository configs as the clone saw them, and as the job row stored them. */
-const clonedConfigs = () => mocks.cloneModulesWithRelations.mock.calls[0]?.[1];
-/* eslint-disable no-unsafe-optional-chaining -- pre-existing in a test; ESLint did not look through the `as` cast */
-const storedSelections = () =>
-  (
-    mocks.importJobCreate.mock.calls[0]?.[0] as {
-      data: { selections: { repositories: unknown; quizzes?: boolean } };
-    }
-  ).data.selections;
-/* eslint-enable no-unsafe-optional-chaining */
-const storedConfigs = () => storedSelections().repositories;
-
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubEnv('TRIGGER_SECRET_KEY', '');
-  vi.stubEnv('TRIGGER_ACCESS_TOKEN', '');
   mocks.getAuthSession.mockResolvedValue({ userId: 'user-1', token: 'gh-token' });
   mocks.findById.mockResolvedValue({ id: 'user-1', login: 'instructor' });
   mocks.membershipCreate.mockResolvedValue({});
-  mocks.quizzesVisible.mockResolvedValue(true);
-  mocks.importClassroomConfig.mockResolvedValue({
-    settings_fields: [],
-    emoji_mappings: 0,
-    letter_grade_mappings: 0,
-    calendar_events: 0,
+  mocks.prepare.mockResolvedValue({ state: STATE });
+  mocks.run.mockResolvedValue({
+    successMessage: 'Classroom created successfully!',
+    importJobId: 'job-1',
+    importWarnings: [],
+    unreachableSourceOrg: null,
   });
-  mocks.cloneModulesWithRelations.mockResolvedValue({
-    repositories: [{ id: 'new-repo-1' }, { id: 'new-repo-2' }],
-    assignments: [],
-    quizzes: [],
-    idMaps: { repositories: {}, quizzes: {}, modules: { 'src-mod-1': 'new-mod-1' } },
-  });
-  mocks.importJobCreate.mockResolvedValue({ id: 'job-1' });
 });
 
-describe('create-classroom quiz import', () => {
-  const CLEARED = [
-    { id: 'repo-1', includeQuizzes: false },
-    { id: 'repo-2', includeQuizzes: false },
-  ];
+describe('create-classroom: the import', () => {
+  it("checks the import before the classroom exists, with the request's import config", async () => {
+    await call();
 
-  it('clears includeQuizzes where the new classroom hides quizzes, in the clone and the job row', async () => {
-    mocks.quizzesVisible.mockResolvedValue(false);
+    expect(mocks.prepare).toHaveBeenCalledExactlyOnceWith('user-1', IMPORT_CONFIG);
+    expect(mocks.prepare.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.membershipCreate.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('creates nothing when the import checks refuse', async () => {
+    mocks.prepare.mockResolvedValue({
+      error: 'You must own or teach the source classroom to import from it',
+    });
 
     const result = await call();
 
-    expect(result.error).toBeUndefined();
-    expect(clonedConfigs()).toEqual(CLEARED);
-    expect(storedConfigs()).toEqual(CLEARED);
+    expect(result.error).toBe('You must own or teach the source classroom to import from it');
+    expect(mocks.membershipCreate).not.toHaveBeenCalled();
+    expect(mocks.run).not.toHaveBeenCalled();
   });
 
-  it('keeps the flags as asked where the new classroom shows quizzes', async () => {
-    await call();
+  it('imports into the classroom just created, after its owner membership exists, for its creator as OWNER', async () => {
+    const result = await call();
 
-    expect(clonedConfigs()).toEqual(REPOS);
-    expect(storedConfigs()).toEqual(REPOS);
-  });
-
-  it('decides on the classroom just created, after its owner membership exists', async () => {
-    mocks.quizzesVisible.mockResolvedValue(false);
-
-    await call();
-
-    expect(mocks.quizzesVisible).toHaveBeenCalledExactlyOnceWith('new-classroom');
+    expect(result.success).toBe('Classroom created successfully!');
+    expect(mocks.run).toHaveBeenCalledExactlyOnceWith({
+      state: STATE,
+      classroom: { id: 'new-classroom', slug: 'web-dev' },
+      gitOrgLogin: 'cs52-org',
+      actor: {
+        userId: 'user-1',
+        role: 'OWNER',
+        tool: 'web:classroom.import',
+        impersonatedBy: null,
+      },
+      beforeBackground: expect.any(Function),
+    });
     expect(mocks.membershipCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         classroom_id: 'new-classroom',
@@ -256,69 +190,7 @@ describe('create-classroom quiz import', () => {
       }),
     });
     expect(mocks.membershipCreate.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.quizzesVisible.mock.invocationCallOrder[0]
+      mocks.run.mock.invocationCallOrder[0]
     );
-  });
-
-  it('decides after the settings copy, so a copied quizzes switch counts', async () => {
-    // The copy may carry `quizzes_enabled: false` from the source classroom;
-    // asking before it had landed would read the new classroom's default.
-    await call(REPOS, { settings: true });
-
-    expect(mocks.importClassroomConfig).toHaveBeenCalledOnce();
-    expect(mocks.importClassroomConfig.mock.calls[0][1]).toBe('new-classroom');
-    expect(mocks.importClassroomConfig.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.quizzesVisible.mock.invocationCallOrder[0]
-    );
-  });
-
-  it('copies no quizzes when the visibility lookup fails, and still creates the classroom', async () => {
-    mocks.quizzesVisible.mockRejectedValue(new Error('db down'));
-
-    const result = await call();
-
-    expect(result.error).toBeUndefined();
-    expect(result.success).toBeDefined();
-    expect(clonedConfigs()).toEqual(CLEARED);
-  });
-
-  it('skips the lookup when no quizzes were asked for and no modules are copied', async () => {
-    const plain = [{ id: 'repo-1', includeQuizzes: false }, { id: 'repo-2' }];
-
-    await call(plain, {}, {});
-
-    expect(mocks.quizzesVisible).not.toHaveBeenCalled();
-    expect(clonedConfigs()).toEqual(plain);
-  });
-
-  it('asks when the modules are copied, even with no quizzes asked of a repository', async () => {
-    const plain = [{ id: 'repo-1', includeQuizzes: false }, { id: 'repo-2' }];
-
-    await call(plain);
-
-    expect(mocks.quizzesVisible).toHaveBeenCalledExactlyOnceWith('new-classroom');
-    // A repository's own choice stands; the answer is for the modules phase.
-    expect(clonedConfigs()).toEqual(plain);
-    expect(storedSelections().quizzes).toBe(true);
-  });
-
-  it('asks for a modules-only import too, and stores the answer for the modules phase', async () => {
-    mocks.quizzesVisible.mockResolvedValue(false);
-
-    await call([]);
-
-    expect(mocks.quizzesVisible).toHaveBeenCalledExactlyOnceWith('new-classroom');
-    expect(mocks.cloneModulesWithRelations).not.toHaveBeenCalled();
-    expect(storedSelections().quizzes).toBe(false);
-  });
-
-  it('hands the modules the repository copy made to the modules phase', async () => {
-    await call();
-
-    expect(withIdMaps).toHaveBeenCalledWith(expect.anything(), {
-      repositories: {},
-      quizzes: {},
-      modules: { 'src-mod-1': 'new-mod-1' },
-    });
   });
 });

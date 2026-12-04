@@ -1,15 +1,21 @@
 /**
- * Classroom import, shared by both create paths (Github and GitLab): copy
- * settings, repositories (+ assignments, quizzes), and hand content, template
- * copies and modules to the `classroom-import` background task.
+ * Class-to-class import into a new classroom, shared by both create paths
+ * (Github and GitLab): copy settings, repositories (+ assignments, quizzes),
+ * and hand content, template copies and modules to the `classroom-import`
+ * background task.
  *
- * Two halves around the classroom's creation: `prepareClassroomImport` runs
- * every check that can refuse the create BEFORE the classroom exists, and
- * `runClassroomImport` does the work once it does.
+ * Two halves around the classroom's creation: `prepare` runs every check that
+ * can refuse the create BEFORE the classroom exists, and `run` does the work
+ * once it does.
  */
-import { ClassmojiService, describeTokenMintError, getGitProvider } from '@classmoji/services';
+import { tasks } from '@trigger.dev/sdk';
+import getPrisma from '@classmoji/database';
+import { describeTokenMintError, getGitProvider } from '../git/index.ts';
+// Background work needs Trigger.dev; without it the async phases can't run.
+import { isTriggerConfigured } from '../helper/triggerConfig.ts';
 import {
   applyPhaseUpdates,
+  IMPORT_PHASE_ORDER,
   buildInitialProgress,
   buildSummaryParts,
   importFinishedAuditData,
@@ -19,15 +25,22 @@ import {
   type ImportPhaseSelections,
   type ImportProgress,
   type ImportSummaryCounts,
-} from '@classmoji/services/import-progress';
-import Tasks from '@classmoji/tasks';
-import getPrisma from '@classmoji/database';
-import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
-import { auditActor } from '~/utils/auditActor.server';
-import { addClassroomAuditLog } from '~/utils/helpers';
-// Background work needs Trigger.dev; without it the async phases can't run.
-import { isTriggerConfigured } from '@classmoji/services/trigger-config';
-import { resolveSourceAccess, SOURCE_ROLES, API_KEYS_STRIPPED_WARNING } from './sourceAccess';
+} from './importProgress.ts';
+import { recordForActor, type AuditActor } from './audit.service.ts';
+import {
+  CLASSROOM_IMPORT_TASK_ID,
+  type ClassroomImportPayload,
+} from './classroomImport.contract.ts';
+import {
+  API_KEYS_STRIPPED_WARNING,
+  resolveSourceAccess,
+  SOURCE_ROLES,
+} from './classroomImportSource.ts';
+import * as classroomConfigImportService from './classroomConfigImport.service.ts';
+import * as emojiMappingService from './emojiMapping.service.ts';
+import * as entitlementService from './entitlement.service.ts';
+import * as repositoryImportService from './repositoryImport.service.ts';
+import * as templateImportService from './templateImport.service.ts';
 
 /**
  * Cap on the import pre-flight's token mint.
@@ -92,7 +105,7 @@ export interface ImportRequestState {
  * Every import check that can refuse the create; runs BEFORE the classroom is
  * created.
  */
-export async function prepareClassroomImport(
+export async function prepare(
   userId: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   importConfig: any
@@ -240,35 +253,32 @@ export interface ImportRunResult {
   unreachableSourceOrg: string | null;
 }
 
-/** The surface the import's finished row names. */
-const IMPORT_TOOL = 'web:classroom.import';
-
 /**
  * The import itself, once the classroom exists. `beforeBackground` runs after
  * the synchronous copy and the default grading scale, before the background
  * job is handed off (the Github path makes its classroom teams there).
  *
- * The background run records how the job ended (IMPORT_JOB / UPDATE,
- * `event: 'import_finished'`) for the creator, whose `auditActor` its payload
- * carries; a job this request itself ends FAILED (no worker, or the hand-off
- * failed) gets the same row here, since no run will.
+ * `actor` is the creator, OWNER of the new classroom, with the tool that
+ * names the surface (`web:classroom.import` on the web). The background run
+ * records how the job ended (IMPORT_JOB / UPDATE, `event: 'import_finished'`)
+ * for that actor, which its payload carries; a job this call itself ends
+ * FAILED (no worker, or the hand-off failed) gets the same row here, since no
+ * run will.
  */
-export async function runClassroomImport({
-  request,
+export async function run({
   state,
   classroom,
   gitOrgLogin,
-  userId,
+  actor,
   beforeBackground,
 }: {
-  request: Request;
   state: ImportRequestState;
   classroom: { id: string; slug: string };
   gitOrgLogin: string;
-  userId: string;
+  actor: AuditActor;
   beforeBackground?: () => Promise<void>;
 }): Promise<ImportRunResult> {
-  const user = { id: userId };
+  const user = { id: actor.userId };
   const gitOrg = { login: gitOrgLogin };
   const {
     sourceClassroomId,
@@ -306,7 +316,7 @@ export async function runClassroomImport({
   if (importRequested && sourceClassroomId) {
     if (anyConfigSelected) {
       try {
-        configSummary = await ClassmojiService.classroomConfigImport.importClassroomConfig(
+        configSummary = await classroomConfigImportService.importClassroomConfig(
           sourceClassroomId,
           classroom.id,
           user.id,
@@ -327,10 +337,12 @@ export async function runClassroomImport({
     // a repository with its quizzes, or the modules, which bring the quizzes
     // placed in them along (with or without a repository).
     if (requestedRepos.some(r => r.includeQuizzes) || contentSelections.modules) {
-      copyQuizzes = await quizzesVisibleOrThrow(classroom.id).catch((error: unknown) => {
-        console.error('Quiz visibility lookup failed; copying no quizzes:', error);
-        return false;
-      });
+      copyQuizzes = await entitlementService
+        .quizzesVisibleOrThrow(classroom.id)
+        .catch((error: unknown) => {
+          console.error('Quiz visibility lookup failed; copying no quizzes:', error);
+          return false;
+        });
     }
 
     if (requestedRepos.length > 0) {
@@ -355,7 +367,7 @@ export async function runClassroomImport({
       }
       if (repoConfigs.length > 0) {
         try {
-          importResult = await ClassmojiService.repositoryImport.cloneModulesWithRelations(
+          importResult = await repositoryImportService.cloneModulesWithRelations(
             classroom.id,
             repoConfigs,
             { stripDeadlines: true }
@@ -371,7 +383,7 @@ export async function runClassroomImport({
   // A grading scale from day one. Runs after the config import above so a
   // copied scale wins; only a classroom with no mappings gets the default.
   try {
-    await ClassmojiService.emojiMapping.ensureDefaultScale(classroom.id);
+    await emojiMappingService.ensureDefaultScale(classroom.id);
   } catch (error: unknown) {
     console.error('Default grading scale seeding failed:', error);
   }
@@ -433,8 +445,7 @@ export async function runClassroomImport({
     const phaseCounts: ImportPhaseCounts = {
       repositories: importResult?.repositories.length ?? 0,
       // Distinct templates, not rows: several assignments commonly share one.
-      templates: ClassmojiService.templateImport.groupTemplateRefs(templateRows, gitOrg.login)
-        .length,
+      templates: templateImportService.groupTemplateRefs(templateRows, gitOrg.login).length,
       pages: sourcePages,
       slides: sourceSlides,
     };
@@ -517,14 +528,10 @@ export async function runClassroomImport({
       } else {
         // The creator is OWNER of the classroom just made: the run records
         // how the job ended for them.
-        await Tasks.classroomImportTask.trigger({
+        await tasks.trigger(CLASSROOM_IMPORT_TASK_ID, {
           importJobId: job.id,
-          auditActor: await auditActor(
-            request,
-            { userId, membership: { role: 'OWNER' } },
-            IMPORT_TOOL
-          ),
-        });
+          auditActor: actor,
+        } satisfies ClassroomImportPayload);
       }
     } catch (error: unknown) {
       // The classroom itself is fine and everything synchronous already landed,
@@ -545,7 +552,7 @@ export async function runClassroomImport({
     }
     // After the hand-off's try, so nothing the row's write does is ever taken
     // for a failed hand-off.
-    if (endedHere) await recordImportEndedHere(request, classroom.id, userId, endedHere);
+    if (endedHere) await recordImportEndedHere(actor, classroom.id, endedHere);
   }
 
   // Build success message — only what this request actually imported. The
@@ -587,22 +594,218 @@ type FinishedJob = Parameters<typeof importFinishedAuditData>[0] & {
   classroom_id: string;
 };
 
-async function recordImportEndedHere(
-  request: Request,
-  classroomId: string,
-  userId: string,
-  job: FinishedJob
-) {
+async function recordImportEndedHere(actor: AuditActor, classroomId: string, job: FinishedJob) {
   const data = importFinishedAuditData(job);
   if (!data || job.classroom_id !== classroomId) return;
-  await addClassroomAuditLog({
-    request,
+  await recordForActor(actor, {
     classroomId,
-    userId,
-    role: 'OWNER',
     action: 'UPDATE',
     resourceType: 'IMPORT_JOB',
     resourceId: job.id,
-    metadata: { tool: IMPORT_TOOL, ...data },
+    data,
   });
+}
+
+// ─── The job: its view and its retry ─────────────────────────────────────────
+
+/** Lifecycle of an `ImportJob` row (mirrors the `ImportJobStatus` enum). */
+export type ImportJobStatusValue = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+
+/**
+ * The ONLY fields a job's poll exposes. Deliberately narrower than the row:
+ * `selections`, `requested_by` and `source_classroom_id` describe the request
+ * and the source classroom, and nothing polling this needs them — so the
+ * view is built field by field rather than spread, which is what stops a
+ * later column being leaked by accident.
+ */
+export interface ImportJobView {
+  id: string;
+  status: ImportJobStatusValue;
+  phase: string | null;
+  progress: ImportProgress;
+  warnings: string[];
+  error: string | null;
+  /** ISO 8601 — serialized here so the wire type is a string, not a Date. */
+  updated_at: string;
+}
+
+/** The part of an `ImportJob` row the view and the retry read. */
+export interface ImportJobRow {
+  id: string;
+  classroom_id: string;
+  status: string;
+  phase: string | null;
+  progress: unknown;
+  warnings: unknown;
+  error: string | null;
+  updated_at: Date;
+}
+
+/**
+ * Row → wire shape. `progress` and `warnings` are Json columns; the writers
+ * (`run` above and the import task) are the single source of these shapes.
+ */
+export const toJobView = (job: Omit<ImportJobRow, 'classroom_id'>): ImportJobView => ({
+  id: job.id,
+  status: job.status as ImportJobStatusValue,
+  phase: job.phase,
+  progress: job.progress as ImportProgress,
+  warnings: (job.warnings ?? []) as string[],
+  error: job.error,
+  updated_at: job.updated_at.toISOString(),
+});
+
+/**
+ * A job still PENDING or RUNNING whose row has not moved for this long is dead.
+ * The orchestrator records FAILED when it throws, but a crashed process or a
+ * killed run never reaches that catch, and the row stays RUNNING forever. Every
+ * phase writes progress as it goes (each item, each rate-limit wait), and no
+ * single phase may run past an hour, so two quiet hours means nothing is
+ * working on it any more.
+ */
+export const STALLED_AFTER_MS = 2 * 60 * 60 * 1000;
+
+const STALLED_ERROR = 'The import stopped responding. Retry to resume it from where it stopped.';
+
+export const isStalled = (job: { status: string; updated_at: Date }, now = Date.now()) =>
+  (job.status === 'PENDING' || job.status === 'RUNNING') &&
+  now - job.updated_at.getTime() > STALLED_AFTER_MS;
+
+/** A stalled job reads as FAILED, so the banner offers Retry instead of polling forever. */
+export const viewOfJob = (job: Omit<ImportJobRow, 'classroom_id'>): ImportJobView =>
+  isStalled(job) ? { ...toJobView(job), status: 'FAILED', error: STALLED_ERROR } : toJobView(job);
+
+/** A retry's answer: the HTTP status the caller answers with, and its body. */
+export type ImportRetryResult =
+  | { status: 200 | 502; body: ImportJobView }
+  | { status: 409; body: { error: string } };
+
+/**
+ * Retry a FAILED import, for `actor` (the job's classroom OWNER, with the
+ * tool naming the surface). `job` is the row the caller authorized on: every
+ * row written goes in its own `classroom_id`.
+ *
+ * This function checks no role. The CALLER must have read `job` from the
+ * database and gated `actor` as OWNER of `job.classroom_id` before calling it
+ * (the web route's `assertClassroomAccess`); a job id from a request is never
+ * enough on its own.
+ *
+ * Resumes; it does not restart. Only the phases that actually FAILED go back to
+ * `pending`; every phase already `done` keeps its status, and the orchestrator
+ * skips those on the next run. That is what makes retrying safe when the
+ * per-item creates are not idempotent — nothing already imported is touched.
+ *
+ * Refused for any status but FAILED: retrying a live PENDING or RUNNING job
+ * would put two workers on the same row, and a COMPLETED one has nothing to
+ * redo. A stalled one (see `isStalled`) has no worker left, so it counts as
+ * FAILED.
+ */
+export async function retry(job: ImportJobRow, actor: AuditActor): Promise<ImportRetryResult> {
+  const stalled = isStalled(job);
+  if (job.status !== 'FAILED' && !stalled) {
+    return {
+      status: 409,
+      body: { error: `Only a failed import can be retried (this one is ${job.status}).` },
+    };
+  }
+
+  const progress = job.progress as unknown as ImportProgress;
+  // A stalled run died mid-phase without marking it failed: its `running`
+  // phases are the ones to redo.
+  const redo = IMPORT_PHASE_ORDER.filter(key => {
+    const status = progress.phases?.[key]?.status;
+    return status === 'failed' || (stalled && status === 'running');
+  });
+  const reset = applyPhaseUpdates(
+    progress,
+    redo.map(phase => ({
+      phase,
+      status: 'pending' as const,
+      note: null,
+    }))
+  );
+
+  // Claim the row with `status: 'FAILED'` in the WHERE, not just the read above:
+  // the import pipeline is not idempotent, and two POSTs arriving together would
+  // both see FAILED and both trigger it. Exactly one `updateMany` can move the
+  // row off FAILED, and only that one goes on to trigger.
+  //
+  // PENDING before the trigger: if the trigger throws, the row is left claiming
+  // a run that never started, which the caller sees and can retry again.
+  // A stalled job is claimed on the same `updated_at` the check read, so a run
+  // that wakes up and writes in between keeps the row.
+  //
+  // `phase` is cleared with the error: it names the phase THIS attempt is in,
+  // so an attempt that fails before any phase runs is recorded as `start`,
+  // not as the phase the previous attempt stopped in.
+  //
+  // `classroom_id` is in the WHERE too: the rows below are written in
+  // `job.classroom_id`, so a row handed in with another classroom's id claims
+  // nothing rather than retrying one classroom's import under another's name.
+  const { count } = await getPrisma().importJob.updateMany({
+    where: stalled
+      ? {
+          id: job.id,
+          classroom_id: job.classroom_id,
+          status: job.status as ImportJobStatusValue,
+          updated_at: job.updated_at,
+        }
+      : { id: job.id, classroom_id: job.classroom_id, status: 'FAILED' },
+    data: {
+      status: 'PENDING',
+      phase: null,
+      error: null,
+      progress: reset as unknown as object,
+    },
+  });
+
+  if (count !== 1) {
+    return {
+      status: 409,
+      body: { error: 'This import was already retried — poll for its current status.' },
+    };
+  }
+
+  const updated = await getPrisma().importJob.findUniqueOrThrow({ where: { id: job.id } });
+
+  try {
+    // The run records how this attempt ended, for the person retrying it.
+    await tasks.trigger(CLASSROOM_IMPORT_TASK_ID, {
+      importJobId: job.id,
+      auditActor: actor,
+    } satisfies ClassroomImportPayload);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('Failed to re-trigger classroom import:', error);
+    const failed = await getPrisma().importJob.update({
+      where: { id: job.id },
+      data: { status: 'FAILED', error: `Could not restart the import: ${message}` },
+    });
+    // No run will record how this attempt ended, so this call does, as `run`
+    // does for a job it ends itself: the import_finished row, for the person
+    // retrying.
+    const data = importFinishedAuditData(failed);
+    if (data) {
+      await recordForActor(actor, {
+        classroomId: job.classroom_id,
+        action: 'UPDATE',
+        resourceType: 'IMPORT_JOB',
+        resourceId: job.id,
+        data,
+      });
+    }
+    return { status: 502, body: toJobView(failed) };
+  }
+
+  // The retry is under way: one row, on the job (a retry whose run could not
+  // start went back to FAILED above and records how it ended instead).
+  await recordForActor(actor, {
+    classroomId: job.classroom_id,
+    action: 'UPDATE',
+    resourceType: 'IMPORT_JOB',
+    resourceId: job.id,
+    data: { phases_reset: redo.length, stalled },
+  });
+
+  return { status: 200, body: toJobView(updated) };
 }

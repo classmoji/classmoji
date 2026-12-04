@@ -53,6 +53,9 @@ vi.mock('@classmoji/services', () => ({
     gitOrganization: {
       repairInstallation: (...a: unknown[]) => mocks.repairInstallation(...a),
     },
+    // These requests import nothing: the import's checks pass (its own tests
+    // are packages/services classroomImport.*).
+    classroomImport: { prepare: vi.fn(async () => ({ state: { importRequested: false } })) },
   },
   ClassroomSlugUnavailableError: class ClassroomSlugUnavailableError extends Error {},
   GitHubProvider: {
@@ -70,20 +73,6 @@ vi.mock('@classmoji/services', () => ({
   getGitProvider: vi.fn(),
   ensureClassroomTeam: vi.fn(),
 }));
-
-vi.mock('@classmoji/services/import-progress', async importOriginal => ({
-  // The note's text, as sourceAccess re-exports it.
-  API_KEYS_STRIPPED_NOTE: (
-    await importOriginal<typeof import('@classmoji/services/import-progress')>()
-  ).API_KEYS_STRIPPED_NOTE,
-  applyPhaseUpdates: vi.fn(),
-  buildInitialProgress: vi.fn(),
-  buildSummaryParts: vi.fn(),
-  withCounts: vi.fn(),
-  withIdMaps: vi.fn(),
-}));
-
-vi.mock('@classmoji/tasks', () => ({ default: {} }));
 
 vi.mock('@classmoji/database', () => ({
   default: () => ({

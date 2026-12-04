@@ -36,10 +36,6 @@ vi.mock('~/utils/helpers', () => ({
   addClassroomAuditLog: (...a: unknown[]) => mocks.addClassroomAuditLog(...a),
 }));
 
-vi.mock('../importFlow.server', () => ({
-  prepareClassroomImport: (...a: unknown[]) => mocks.prepareClassroomImport(...a),
-  runClassroomImport: (...a: unknown[]) => mocks.runClassroomImport(...a),
-}));
 vi.mock('../activeClassGate.server', () => ({
   gateClassroomCreate: (...a: unknown[]) => mocks.gateClassroomCreate(...a),
   finishArchiveAndContinue: vi.fn(async () => null),
@@ -63,6 +59,10 @@ vi.mock('@classmoji/services', () => ({
     gitlabInstance: { hostFor: vi.fn(async () => 'https://gitlab.com') },
     classroom: { deleteById: (...a: unknown[]) => mocks.deleteById(...a) },
     page: { ensureContentRepo: (...a: unknown[]) => mocks.ensureContentRepo(...a) },
+    classroomImport: {
+      prepare: (...a: unknown[]) => mocks.prepareClassroomImport(...a),
+      run: (...a: unknown[]) => mocks.runClassroomImport(...a),
+    },
   },
   ClassroomSlugUnavailableError: class ClassroomSlugUnavailableError extends Error {},
   GitHubProvider: {
@@ -297,5 +297,40 @@ describe('creating a Gitlab classroom', () => {
     await create();
     expect(mocks.classroomCreate).not.toHaveBeenCalled();
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The import's rows (how a background import ended, written by the run or by
+ * `classroomImport.run`) are for the creator as OWNER of the new classroom,
+ * under `web:classroom.import`, with the admin viewing as them when there is
+ * one: both create paths build that actor from the request's session.
+ */
+describe("the import's actor", () => {
+  const CREATOR = { userId: 'user-1', role: 'OWNER', tool: 'web:classroom.import' };
+  const runActor = () => (mocks.runClassroomImport.mock.calls[0][0] as { actor: unknown }).actor;
+
+  it('a Github create hands the import its creator', async () => {
+    await callAction({ git_org_id: 'org-1', name: 'Web Dev' });
+    expect(runActor()).toEqual({ ...CREATOR, impersonatedBy: null });
+  });
+
+  it('a Gitlab create hands the import its creator', async () => {
+    await createGitLabClassroom(
+      'user-1',
+      { group_id: '7', name: 'Web Dev' },
+      { request: request({}), impersonatedBy: null }
+    );
+    expect(runActor()).toEqual({ ...CREATOR, impersonatedBy: null });
+  });
+
+  it('under View as, the actor carries the viewing admin from the session', async () => {
+    mocks.getAuthSession.mockResolvedValue({
+      userId: 'user-1',
+      token: 'gh-token',
+      session: { session: { impersonatedBy: 'admin-1' } },
+    });
+    await callAction({ git_org_id: 'org-1', name: 'Web Dev' });
+    expect(runActor()).toEqual({ ...CREATOR, impersonatedBy: 'admin-1' });
   });
 });
