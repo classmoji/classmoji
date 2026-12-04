@@ -6,10 +6,12 @@
  * The fixture (`tests/matrix/blocks.ts`) holds the default blocks, the custom
  * blocks, and the heading variants (toggle, colored, checkable). A block type
  * added to the schema without an entry there is the gap this exists to catch:
- * `schema block types` below fails until it has one.
+ * `the fixture holds every block type the schema has` below reads the
+ * reader's own schema and fails until the fixture has it.
  */
 import { expect, test, type Page } from '@playwright/test';
 
+import { viewerSchema } from '~/components/viewer/viewerBlocks.tsx';
 import { mountReader } from '../helpers/readerHarness.ts';
 import { b, everyBlock, h, li, p, table, text } from '../matrix/blocks.ts';
 
@@ -75,33 +77,24 @@ for (const dark of [false, true]) {
 }
 
 test('the fixture holds every block type the schema has', async () => {
-  // The types the editor's schema defines (apps/pages/app/components/editor/blocks).
-  const schemaTypes = [
-    'audio',
-    'bulletListItem',
-    'callout',
-    'checkListItem',
-    'codeBlock',
-    'column',
-    'columnList',
-    'divider',
-    'embed',
-    'file',
-    'heading',
-    'image',
-    'lockedSection',
-    'navGrid',
-    'numberedListItem',
-    'pageLink',
-    'paragraph',
-    'profile',
-    'quote',
-    'table',
-    'terminal',
-    'toggleListItem',
-    'video',
-  ];
-  expect(typesInFixture(everyBlock())).toEqual(expect.arrayContaining(schemaTypes));
+  // The reader's own schema (the one this matrix renders with; page-schema
+  // parity pins it to the editor's and the server's), so a block type added to
+  // the schema fails here until the fixture has it.
+  const schemaTypes = Object.keys(viewerSchema.blockSchema).sort();
+  // Not vacuous: the schema has the default blocks, the custom ones and the
+  // multi-column pair.
+  expect(schemaTypes).toEqual(
+    expect.arrayContaining([
+      'paragraph',
+      'table',
+      'terminal',
+      'lockedSection',
+      'columnList',
+      'column',
+    ])
+  );
+  const missing = schemaTypes.filter(type => !typesInFixture(everyBlock()).includes(type));
+  expect(missing, 'block types the fixture does not hold').toEqual([]);
 });
 
 test('every list type starts its text the same distance in', async ({ page }) => {
