@@ -11,7 +11,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { mountReader } from '../helpers/readerHarness.ts';
-import { everyBlock, li, p, table } from '../matrix/blocks.ts';
+import { b, everyBlock, h, li, p, table, text } from '../matrix/blocks.ts';
 
 const SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="200"><rect width="360" height="200" fill="#9db7e8"/></svg>';
@@ -305,3 +305,75 @@ for (const dark of [false, true]) {
   });
 }
 
+test('an H5 or H6 is muted unless the author coloured it', async ({ page }) => {
+  await mountReader(
+    page,
+    [
+      h(5, 'Plain five'),
+      b('heading', { level: 5, textColor: 'red' }, [text('Red five')]),
+      h(6, 'Plain six'),
+      b('heading', { level: 6, textColor: 'blue' }, [text('Blue six')]),
+      b('paragraph', { textColor: 'red' }, [text('Red paragraph')]),
+      b('paragraph', { textColor: 'blue' }, [text('Blue paragraph')]),
+      p('Plain paragraph'),
+    ].map((block, i) => ({ ...block, id: 'c' + i })),
+    { width: 700 }
+  );
+  await page.addStyleTag({ content: NO_TRANSITIONS });
+  const color = await page.evaluate(() =>
+    [0, 1, 2, 3, 4, 5, 6].map(
+      i =>
+        getComputedStyle(document.querySelector(`.bn-block[data-id="c${i}"] .bn-inline-content`)!)
+          .color
+    )
+  );
+  const [plain5, red5, plain6, blue6, redP, blueP, plainP] = color;
+  expect(red5).toBe(redP);
+  expect(blue6).toBe(blueP);
+  // Without a colour they are the muted label colour, not the body's.
+  expect(plain5).not.toBe(plainP);
+  expect(plain6).toBe(plain5);
+});
+
+/** WCAG contrast of two `rgb()` colours. */
+const contrast = (a: string, b: string) => {
+  const lum = (rgb: string) => {
+    const [r, g, bl] = rgb
+      .match(/[\d.]+/g)!
+      .slice(0, 3)
+      .map(Number)
+      .map(v => v / 255)
+      .map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+for (const [dark, pageColor] of [
+  [false, 'rgb(255, 255, 255)'],
+  [true, 'rgb(25, 25, 25)'],
+] as const) {
+  test(`an empty check box has an edge that shows on the page (${dark ? 'dark' : 'light'})`, async ({
+    page,
+  }) => {
+    await mountReader(
+      page,
+      [li('checkListItem', 'Empty', [], { checked: false })].map(block => ({ ...block, id: 'e0' })),
+      { width: 700 }
+    );
+    await page.evaluate(d => {
+      if (d) document.documentElement.classList.add('dark');
+    }, dark);
+    await page.addStyleTag({ content: NO_TRANSITIONS });
+    const edge = await page.evaluate(() => {
+      const s = getComputedStyle(document.querySelector('.bn-block[data-id="e0"] input')!);
+      return { width: s.borderTopWidth, style: s.borderTopStyle, color: s.borderTopColor };
+    });
+    expect(edge.width).toBe('1px');
+    expect(edge.style).toBe('solid');
+    // Opaque, and at least 3:1 against the page (WCAG's non-text contrast).
+    expect(edge.color).toMatch(/^rgb\(/);
+    expect(contrast(edge.color, pageColor)).toBeGreaterThanOrEqual(3);
+  });
+}

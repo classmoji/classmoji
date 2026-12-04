@@ -235,12 +235,20 @@
   --heading-lh: 1.5;
 }
 
-/* H5 and H6 read as quiet labels: 13px, muted, and H5 in capitals. */
-.bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]) {
+/* H5 and H6 read as quiet labels: 13px, muted, and H5 in capitals. Muted only
+   when the author set no text colour: a red H5 stays red. */
+.bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]):is(
+    :not([data-text-color]),
+    [data-text-color="default"]
+  ) {
   color: var(--color-text-subtle, rgba(55, 53, 47, 0.65));
 }
 
-.dark .bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]) {
+.dark
+  .bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]):is(
+    :not([data-text-color]),
+    [data-text-color="default"]
+  ) {
   color: var(--color-text-subtle, rgba(255, 255, 255, 0.55));
 }
 
@@ -314,15 +322,19 @@
   );
 }
 
-/* One gray for the numbered circle and the check box. */
+/* One gray for the numbered circle and the check box. The check box also has
+   a 1px edge, so an empty box shows on the page: 3.15:1 against the white
+   page, 3.53:1 against the dark page's #191919. */
 .bn-editor {
   --list-marker-bg: #e3e8ee;
   --list-marker-fg: #697386;
+  --check-box-edge: #8792a2;
 }
 
 .dark .bn-editor {
   --list-marker-bg: rgba(255, 255, 255, 0.14);
   --list-marker-fg: rgba(255, 255, 255, 0.7);
+  --check-box-edge: #6a707c;
 }
 
 .bn-block-content[data-content-type="numberedListItem"]::before {
@@ -436,7 +448,7 @@
   width: 18px;
   height: 18px;
   margin: 0 13px 0 1px;
-  border: 0;
+  border: 1px solid var(--check-box-edge);
   border-radius: 6px;
   background-color: var(--list-marker-bg);
   background-repeat: no-repeat;

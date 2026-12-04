@@ -246,6 +246,8 @@
   > div
   > input.pg-personal-check.pg-personal-check:checked {
   background-color: var(--pg-primary);
+  /* The box's gray edge would ring the green; the edge takes the fill. */
+  border-color: var(--pg-primary);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 7.4l2.7 2.7L11 4.6' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
