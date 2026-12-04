@@ -527,22 +527,40 @@ export const updateForClassroom = async (
   return { module, audit };
 };
 
+/** `code` on the Error `deleteById` throws for a module held only by hidden quizzes. */
+export const MODULE_HAS_HIDDEN_QUIZZES = 'MODULE_HAS_HIDDEN_QUIZZES';
+
 /**
- * Delete a module. A module that still owns assignments is refused: deleting
- * it would cascade into their submissions, grades and regrades.
+ * What every surface (the Modules page, MCP `module_delete`) says when a module
+ * whose only assignments are quiz ones is refused while the classroom does not
+ * show quizzes: to its owner the module looks empty, so the reason has to be
+ * said. Names no quiz and counts none.
+ */
+export const MODULE_HIDDEN_QUIZZES_MESSAGE =
+  "This module holds quizzes, which this class doesn't show right now, so it wasn't " +
+  'deleted. Once quizzes show in this class again, move or delete them, then delete the module.';
+
+/** Whether `error` is `deleteById`'s refusal of a module held only by hidden quizzes. */
+export const isHiddenQuizzesRefusal = (error: unknown): error is Error & { code: string } =>
+  error instanceof Error && (error as { code?: unknown }).code === MODULE_HAS_HIDDEN_QUIZZES;
+
+/**
+ * Delete a module. A module that still owns assignments is refused, whatever
+ * the classroom shows: deleting it would cascade into their submissions,
+ * grades and regrades (and a quiz assignment's attempts lose their place).
  *
- * One exception, for a classroom whose quizzes are hidden (`quizzesHidden`,
- * the caller's reading of the classroom): its owner cannot see quiz
- * assignments, so a module whose only assignments are quiz ones would refuse
- * for a reason nobody can see. There those QUIZ assignment rows go with the
- * module; the quizzes and their attempts stay, and each quiz is set back to
- * DRAFT, so it shows as an unpublished quiz in no module once quizzes are
- * back. `deleted_quiz_assignment_ids` names them.
+ * Where the classroom does not show quizzes (`quizzesHidden`, the caller's
+ * reading of the classroom, the one its listing used), its owner cannot see
+ * quiz assignments, so a module whose only assignments are quiz ones looks
+ * empty. That module is refused too, never deleted with them (an import onto
+ * the Free plan copies quizzes that stay hidden, so such modules are
+ * expected), with a coded error (`MODULE_HAS_HIDDEN_QUIZZES`,
+ * `MODULE_HIDDEN_QUIZZES_MESSAGE`) so every surface can say why. Any other
+ * refusal for assignments throws 'Module still has assignments'.
  *
  * Recorded for `actor` after the commit: MODULES / DELETE on the module, with
- * its `title`, `slug`, `was_published`, `items_removed` (every item row that
- * went with it) and `quiz_assignment_ids` when quiz assignments went too.
- * `actor: null`: no row.
+ * its `title`, `slug`, `was_published` and `items_removed` (every item row
+ * that went with it). `actor: null`: no row. A refusal records nothing.
  */
 export const deleteById = async (
   id: string,
@@ -567,33 +585,24 @@ export const deleteById = async (
     // into their submissions, grades and regrades. Move or delete them first.
     const owned = await tx.assignment.findMany({
       where: { module_id: id },
-      select: { id: true, type: true, quiz_id: true },
+      select: { type: true },
     });
-    const onlyQuizzes = owned.length > 0 && owned.every(a => a.type === 'QUIZ');
-    if (owned.length > 0 && !(quizzesHidden && onlyQuizzes)) {
-      throw new Error('Module still has assignments');
-    }
-    const deletedQuizAssignmentIds = owned.map(a => a.id);
-    if (deletedQuizAssignmentIds.length > 0) {
-      await tx.assignment.deleteMany({
-        where: { id: { in: deletedQuizAssignmentIds }, type: 'QUIZ' },
-      });
-      // Each quiz comes back as a draft in no module, for the owner to place
-      // and publish again: a quiz with no assignment is shown to students by
-      // its own status, and none of them saw it while quizzes were hidden.
-      // After the assignments, so the rows are locked in the order every
-      // other writer takes them (assignment, then quiz).
-      const quizIds = owned.flatMap(a => (a.quiz_id ? [a.quiz_id] : []));
-      if (quizIds.length > 0) {
-        await tx.quiz.updateMany({ where: { id: { in: quizIds } }, data: { status: 'DRAFT' } });
+    if (owned.length > 0) {
+      // Held only by quiz assignments its owner cannot see: say why, since
+      // the module looks empty to them.
+      if (quizzesHidden && owned.every(a => a.type === 'QUIZ')) {
+        throw Object.assign(new Error(MODULE_HIDDEN_QUIZZES_MESSAGE), {
+          code: MODULE_HAS_HIDDEN_QUIZZES,
+        });
       }
+      throw new Error('Module still has assignments');
     }
     const itemsRemoved = await tx.moduleItem.count({ where: { module_id: id } });
     // ModuleItem rows cascade; the underlying pages/quizzes/slides/forms remain.
     const module = await tx.module.delete({ where: { id } });
-    return { module, deletedQuizAssignmentIds, itemsRemoved };
+    return { module, itemsRemoved };
   });
-  const { module, deletedQuizAssignmentIds, itemsRemoved } = deleted;
+  const { module, itemsRemoved } = deleted;
   const audit = await recordForActor(actor, {
     classroomId,
     resourceType: 'MODULES',
@@ -604,12 +613,9 @@ export const deleteById = async (
       slug: module.slug,
       was_published: module.is_published,
       items_removed: itemsRemoved,
-      ...(deletedQuizAssignmentIds.length > 0
-        ? { quiz_assignment_ids: deletedQuizAssignmentIds }
-        : {}),
     },
   });
-  return { module, deleted_quiz_assignment_ids: deletedQuizAssignmentIds, audit };
+  return { module, audit };
 };
 
 /**

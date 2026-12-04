@@ -67,6 +67,12 @@ vi.mock('@classmoji/services', () => ({
       QUIZ_ITEM_REFUSAL: 'A quiz is placed in a module from the quiz form',
       findById: (...a: unknown[]) => mocks.moduleFindById(...a),
       deleteById: (...a: unknown[]) => mocks.moduleDeleteById(...a),
+      // The service's own line and predicate (module.service.ts).
+      MODULE_HIDDEN_QUIZZES_MESSAGE:
+        "This module holds quizzes, which this class doesn't show right now, so it wasn't deleted.",
+      isHiddenQuizzesRefusal: (error: unknown) =>
+        error instanceof Error &&
+        (error as { code?: unknown }).code === 'MODULE_HAS_HIDDEN_QUIZZES',
       listModuleContentsForClassroom: (...a: unknown[]) => mocks.moduleListContents(...a),
       reorderModules: (...a: unknown[]) => mocks.moduleReorderModules(...a),
       reorderItems: (...a: unknown[]) => mocks.moduleReorderItems(...a),
@@ -664,6 +670,8 @@ describe('module_item_add and quizzes', () => {
 // ─── module_delete ──────────────────────────────────────────────────────────
 
 describe('module_delete', () => {
+  const HIDDEN_QUIZZES_LINE =
+    "This module holds quizzes, which this class doesn't show right now, so it wasn't deleted.";
   const ARGS = { classroom: 'org/w26', module_id: 'mod-1' };
   const lab = { id: 'asg-lab', title: 'Lab 1', type: 'REPO' };
   const quizAssignment = { id: 'asg-quiz', title: 'Midterm quiz', type: 'QUIZ' };
@@ -681,11 +689,7 @@ describe('module_delete', () => {
 
   beforeEach(() => {
     mocks.moduleFindById.mockResolvedValue(owning([]));
-    mocks.moduleDeleteById.mockResolvedValue({
-      module: { id: 'mod-1' },
-      deleted_quiz_assignment_ids: [],
-      audit: WRITTEN,
-    });
+    mocks.moduleDeleteById.mockResolvedValue({ module: { id: 'mod-1' }, audit: WRITTEN });
   });
 
   it('is destructive, closed-world, and says what goes and what stays', () => {
@@ -698,6 +702,7 @@ describe('module_delete', () => {
     const text = moduleDeleteTool.description;
     expect(text).toMatch(/owns no assignments/);
     expect(text).toMatch(/assignment_update with module_id/);
+    expect(text).toMatch(/MODULE_HAS_HIDDEN_QUIZZES/);
     expect(text).toMatch(/CANNOT BE UNDONE/);
     expect(text).toMatch(/themselves are untouched/);
     expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(1500);
@@ -789,37 +794,44 @@ describe('module_delete', () => {
       mocks.quizzesVisible.mockResolvedValue(false);
     });
 
-    it('deletes a module held back by quiz assignments alone, with them, saying nothing of them', async () => {
-      // The owner cannot see them: as on the web, they go with the module (the
-      // quizzes and attempts stay, in no module) and only the audit row names
-      // them.
+    it('refuses a module held back by quiz assignments alone, saying why, and deletes nothing', async () => {
+      // The owner cannot see them, so the module looks empty: the refusal is
+      // the module service's line, which names and counts no quiz.
       mocks.moduleFindById.mockResolvedValue(owning([quizAssignment], [pageItem]));
-      mocks.moduleDeleteById.mockResolvedValue({
-        module: { id: 'mod-1' },
-        deleted_quiz_assignment_ids: ['asg-quiz'],
-        audit: WRITTEN,
+
+      const error = await refusal();
+
+      expect(error).toMatchObject({
+        kind: 'invalid_params',
+        code: 'MODULE_HAS_HIDDEN_QUIZZES',
+        message: HIDDEN_QUIZZES_LINE,
       });
+      expect(error.data).toBeUndefined();
+      expect(error.message).not.toMatch(/Midterm|asg-quiz|\d/);
+      expect(mocks.quizzesVisible).toHaveBeenCalledWith('class-1');
+      expect(mocks.moduleDeleteById).not.toHaveBeenCalled();
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+    });
 
-      const payload = parse(await run());
-
-      expect(mocks.moduleDeleteById).toHaveBeenCalledWith(
-        'mod-1',
-        'class-1',
-        { quizzesHidden: true },
-        actorFor('module_delete')
+    it('gives the same refusal when the service finds only hidden quiz ones under its lock', async () => {
+      // The read saw a listed assignment; it was moved out before the delete
+      // ran, leaving the hidden quiz one holding the module.
+      mocks.moduleFindById.mockResolvedValue(owning([]));
+      mocks.moduleDeleteById.mockRejectedValue(
+        Object.assign(new Error(HIDDEN_QUIZZES_LINE), { code: 'MODULE_HAS_HIDDEN_QUIZZES' })
       );
-      expect(payload).toEqual({
-        success: true,
-        deleted_module_id: 'mod-1',
-        title: 'starterpack',
-        items_removed: 1,
+
+      expect(await refusal()).toMatchObject({
+        kind: 'invalid_params',
+        code: 'MODULE_HAS_HIDDEN_QUIZZES',
+        message: HIDDEN_QUIZZES_LINE,
       });
-      expect(JSON.stringify(payload)).not.toMatch(/quiz/i);
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
     });
 
     it('refuses a module that also owns a listed assignment, naming only that one', async () => {
-      // Moving the listed assignment is all it takes: the hidden quiz one then
-      // goes with the module. Nothing here may say a quiz exists.
+      // Only the listed one is named; nothing here may say a quiz exists (once
+      // it is moved, a retry gets the hidden-quizzes refusal).
       mocks.moduleFindById.mockResolvedValue(owning([lab, quizAssignment]));
 
       const error = await refusal();

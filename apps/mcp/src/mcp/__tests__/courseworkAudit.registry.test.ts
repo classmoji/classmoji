@@ -237,11 +237,7 @@ beforeEach(() => {
     audit: WRITTEN,
   });
   mocks.moduleFindById.mockResolvedValue(MODULE_ROW);
-  mocks.moduleDeleteById.mockResolvedValue({
-    module: MODULE_ROW,
-    deleted_quiz_assignment_ids: [],
-    audit: WRITTEN,
-  });
+  mocks.moduleDeleteById.mockResolvedValue({ module: MODULE_ROW, audit: WRITTEN });
   mocks.moduleReorderItems.mockResolvedValue({ audit: WRITTEN });
   mocks.teamsByClassroom.mockResolvedValue([TEAM_ROW]);
   mocks.createTeam.mockResolvedValue({
@@ -403,7 +399,7 @@ const CASES: Case[] = [
     args: { classroom: C, module_id: MODULE_ID },
     mock: mocks.moduleDeleteById,
     actorAt: 3,
-    answer: audit => ({ module: MODULE_ROW, deleted_quiz_assignment_ids: [], audit }),
+    answer: audit => ({ module: MODULE_ROW, audit }),
   },
   {
     tool: 'module_reorder',

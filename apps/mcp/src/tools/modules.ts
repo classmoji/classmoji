@@ -26,13 +26,12 @@
  * module_delete mirrors the Modules page's Delete (same route, same tier): a
  * module that still owns ASSIGNMENTS is refused, because the foreign key would
  * cascade the delete into their submissions and grades; its content items are
- * only links and go with it. Where the classroom shows no quizzes, its owner
- * cannot see quiz assignments, so a module whose only assignments are quiz
- * ones is deleted with them (module.deleteById's `quizzesHidden`, as the web
- * page does; the quizzes and their attempts stay, as drafts in no module) and
- * the audit row names them. A module that also owns listed assignments is
- * refused with MODULE_HAS_ASSIGNMENTS naming the listed ones only: once they
- * are moved, the hidden quiz ones no longer hold it back.
+ * only links and go with it. Hidden quiz assignments hold a module too: where
+ * the classroom shows no quizzes, its owner cannot see them, so a module whose
+ * only assignments are quiz ones is refused with MODULE_HAS_HIDDEN_QUIZZES and
+ * the module service's line saying why (module.deleteById's `quizzesHidden`,
+ * as the web page does). A module that also owns listed assignments is
+ * refused with MODULE_HAS_ASSIGNMENTS naming the listed ones only.
  *
  * module_reorder is the Modules page's three drags in one tool (`kind`): the
  * assignments of a module, the content items of a module, or the modules of
@@ -469,7 +468,8 @@ export const moduleDeleteTool: ToolDefinition<ModuleDeleteArgs> = {
     'owns assignments is refused and nothing is deleted: move them to another module first ' +
     '(assignment_update with module_id; a quiz with quiz_update module_id), or delete a REPO ' +
     'one (assignment_delete); ' +
-    'list_modules shows what a module owns. The module’s content items go with it and are counted in the ' +
+    'list_modules shows what a module owns. Quiz assignments the class does not show hold it ' +
+    'too (MODULE_HAS_HIDDEN_QUIZZES). The module’s content items go with it and are counted in the ' +
     'response: they are only its links to pages, slides and forms, and the pages, ' +
     'slides and forms themselves are untouched. THIS CANNOT BE UNDONE: the module and ' +
     'the order of its items are gone. A published module is deleted like any other, so ' +
@@ -496,15 +496,21 @@ export const moduleDeleteTool: ToolDefinition<ModuleDeleteArgs> = {
       module.assignments.some(a => a.type === 'QUIZ') &&
       !(await ClassmojiService.entitlement.quizzesVisible(classroom.classroomId));
     const listed = module.assignments.filter(a => !(quizzesHidden && a.type === 'QUIZ'));
-    // Held back only by quiz assignments its owner cannot see: those go with
-    // the module (the quizzes and their attempts stay, in no module), as on the
-    // web Modules page.
-    const onlyHiddenQuizzes = quizzesHidden && listed.length === 0;
+    const hiddenQuizzes = listed.length < module.assignments.length;
 
-    // Reached only while the module owns listed assignments: one held back by
-    // hidden quiz ones alone is deleted above. Only the listed ones are named
-    // and counted (a hidden quiz is never confirmed), and moving them is
-    // enough: the hidden quiz assignments then go with the module.
+    // Held back only by quiz assignments its owner cannot see: the module
+    // looks empty to them, so the refusal is the service's own line saying
+    // why (no quiz named or counted), as on the web Modules page.
+    const refuseHiddenQuizzes = (): never => {
+      throw new ToolError(
+        'invalid_params',
+        ClassmojiService.module.MODULE_HIDDEN_QUIZZES_MESSAGE,
+        'MODULE_HAS_HIDDEN_QUIZZES'
+      );
+    };
+    // While the module owns listed assignments: only those are named and
+    // counted (a hidden quiz is never confirmed here, as on the web page). Once
+    // they are moved, a retry held by hidden quiz ones alone gets the line above.
     const refuseOwned = (): never => {
       const quizMove = listed.some(a => a.type === 'QUIZ')
         ? '; a quiz with quiz_update module_id'
@@ -518,12 +524,12 @@ export const moduleDeleteTool: ToolDefinition<ModuleDeleteArgs> = {
         { assignments: listed.map(a => ({ id: a.id, title: a.title, type: a.type })) }
       );
     };
-    if (module.assignments.length > 0 && !onlyHiddenQuizzes) refuseOwned();
+    if (listed.length > 0) refuseOwned();
+    if (hiddenQuizzes) refuseHiddenQuizzes();
 
     try {
       // The module service records the delete (MODULES / DELETE: title, slug,
-      // was_published, the true items_removed and any quiz assignments that
-      // went with it).
+      // was_published, the true items_removed).
       const deleted = await ClassmojiService.module.deleteById(
         module.id,
         classroom.classroomId,
@@ -536,6 +542,7 @@ export const moduleDeleteTool: ToolDefinition<ModuleDeleteArgs> = {
         // The service re-checks under a lock: an assignment moved in, or the
         // module deleted, since the read above.
         if (error.message === 'Module not found in classroom') throw scopedNotFound('Module');
+        if (ClassmojiService.module.isHiddenQuizzesRefusal(error)) refuseHiddenQuizzes();
         if (error.message === 'Module still has assignments') {
           throw new ToolError(
             'invalid_params',
