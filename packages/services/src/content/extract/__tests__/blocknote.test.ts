@@ -225,6 +225,81 @@ describe('extractText — blocknote', () => {
     );
   });
 
+  describe('step numbers and locked bodies', () => {
+    const h = (id: string, level: number, label: string, step = true) => ({
+      id,
+      type: 'heading',
+      props: { level, ...(step ? { step: true } : {}) },
+      content: label ? [{ type: 'text', text: label, styles: {} }] : [],
+      children: [],
+    });
+    const locked = (id: string, children: unknown[]) => ({
+      id,
+      type: 'lockedSection',
+      props: { title: `Locked ${id}` },
+      content: [],
+      children,
+    });
+    /** Every locked body removed, written out here rather than with the library's redaction. */
+    const withoutBodies = (blocks: unknown[]): unknown[] =>
+      blocks.map(raw => {
+        const block = raw as { type: string; children?: unknown[] };
+        if (block.type === 'lockedSection') return { ...block, children: [] };
+        return Array.isArray(block.children)
+          ? { ...block, children: withoutBodies(block.children) }
+          : block;
+      });
+
+    it('a step inside a locked body never changes a visible number, even with the same id', () => {
+      const page = [
+        h('v', 1, 'Visible'),
+        locked('L', [h('x1', 1, 'Hidden A'), h('x2', 1, 'Hidden B'), h('v', 1, 'Hidden C')]),
+        h('w', 1, 'Next'),
+      ];
+      expect(blocknote(page).text).toBe(['1. Visible', 'Locked L', '2. Next'].join('\n'));
+    });
+
+    it('an empty step gives no line, and the next step still counts it', () => {
+      const page = [h('a', 1, 'First'), h('e', 1, ''), h('b', 1, 'Third')];
+      expect(blocknote(page).text).toBe(['1. First', '3. Third'].join('\n'));
+      expect(blocknote([h('e', 1, '   ')]).text).toBe('');
+    });
+
+    it('the text of any document is the text of the document without its locked bodies', () => {
+      // mulberry32: deterministic, and every bit of it varies.
+      let seed = 11;
+      const rand = (n: number) => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) % n;
+      };
+      // A small id pool, so ids repeat inside and outside locked bodies.
+      const id = () => `id${rand(6)}`;
+      const block = (depth: number): unknown => {
+        const pick = rand(depth > 1 ? 3 : 4);
+        if (pick === 0)
+          return {
+            id: id(),
+            type: 'paragraph',
+            props: {},
+            content: [{ type: 'text', text: `p${rand(100)}`, styles: {} }],
+            children: [],
+          };
+        if (pick === 3)
+          return locked(
+            id(),
+            Array.from({ length: 1 + rand(5) }, () => block(depth + 1))
+          );
+        return h(id(), 1 + rand(3), rand(5) === 0 ? '' : `t${rand(100)}`, rand(4) !== 0);
+      };
+      for (let doc = 0; doc < 300; doc++) {
+        const page = Array.from({ length: 3 + rand(10) }, () => block(0));
+        expect(blocknote(page), `doc ${doc}`).toEqual(blocknote(withoutBodies(page)));
+      }
+    });
+  });
+
   it('a student check list item extracts like any check list item (no per-reader state)', () => {
     const item = (props: Record<string, unknown>) => [
       {

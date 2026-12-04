@@ -470,8 +470,10 @@ export interface StepInfo {
  * Ids: the drawing is keyed on block ids, so a step heading without a string
  * id cannot be drawn. It is not a step: like a plain heading of its level, it
  * ends its run (the step before it has no line down to it, and the next step
- * is numbered 1). Any other block without a string id is left out of its
- * step's `ids` (it is not indented and carries no line).
+ * is numbered 1). The same goes for a step heading whose id an earlier block
+ * in document order already gave a step: the first one keeps it. Any other
+ * block without a string id is left out of its step's `ids` (it is not
+ * indented and carries no line).
  *
  * Levels: only a real heading level counts (`headingLevel`, 1 to 6). A
  * heading drawn with any other level is body text: not a step, part of the
@@ -495,7 +497,7 @@ export function stepLayout(blocks: unknown): Map<string, StepInfo> {
           previous[l] = undefined;
         }
         const id = blockId(block);
-        if (id && isStepHeading(block)) {
+        if (id && !steps.has(id) && isStepHeading(block)) {
           const before = previous[level];
           counter[level] = (counter[level] ?? 0) + 1;
           const info: StepInfo = {

@@ -267,10 +267,13 @@ describe('heading levels', () => {
       return out;
     };
     // Deterministic pseudo-random documents.
+    // mulberry32: deterministic, and every bit of it varies.
     let seed = 7;
     const rand = (n: number) => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed % n;
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % n;
     };
     for (let doc = 0; doc < 200; doc++) {
       const blocks = Array.from({ length: 4 + rand(14) }, (_, i) =>
@@ -282,6 +285,34 @@ describe('heading levels', () => {
       for (const [id, info] of before)
         expect(now.get(id), `doc ${doc} ${id}`).toMatchObject(info);
     }
+  });
+});
+
+describe('duplicate ids', () => {
+  it('the first step heading with an id keeps it; a later one is not a step and ends its run', () => {
+    const layout = stepLayout([
+      heading('dup', 1, true),
+      para('a'),
+      { ...para('wrap'), children: [heading('s1', 1, true), heading('dup', 1, true)] },
+      heading('s2', 1, true),
+    ]);
+    expect(layout.get('dup')).toMatchObject({ number: 1, ids: ['dup', 'a', 'wrap'] });
+    expect(layout.get('s2')?.number).toBe(2);
+    expect(layout.get('s1')).toMatchObject({ number: 1, hasNext: false });
+  });
+
+  it('a step inside a locked body does not renumber a visible heading with its id', () => {
+    const blocks = [
+      heading('v', 1, true),
+      {
+        id: 'L',
+        type: 'lockedSection',
+        props: { title: 'Locked' },
+        content: [],
+        children: [heading('x1', 1, true), heading('x2', 1, true), heading('v', 1, true)],
+      },
+    ];
+    expect(stepLayout(blocks).get('v')?.number).toBe(1);
   });
 });
 

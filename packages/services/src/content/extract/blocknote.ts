@@ -29,14 +29,17 @@
  * for every role.
  *
  * A step heading (`props.step`, H1 and H2) starts with its number as the
- * reader draws it, `3. Run it`: `stepLayout` (`@classmoji/page-schema/sections`,
- * pure and DOM-free) of the same blocks this walks, so a caller that hands in
- * a viewer's redacted tree gets that viewer's numbers.
+ * reader draws it, `3. Run it` (an empty one gives nothing, though it keeps
+ * its number): `stepLayout` (`@classmoji/page-schema/sections`, pure and
+ * DOM-free) of the very blocks this walks, the document with every locked
+ * body removed (`redactLockedSections`, revealing none), so nothing inside a
+ * locked body can change a number in the text, and the text of a whole
+ * document is the text of its redacted tree.
  *
- * Imports only that. Takes JSON in, returns text out.
+ * Imports only those two. Takes JSON in, returns text out.
  */
 
-import { stepLayout } from '@classmoji/page-schema/sections';
+import { redactLockedSections, stepLayout } from '@classmoji/page-schema/sections';
 
 // ─── navGrid entries ─────────────────────────────────────────────────────────
 //
@@ -308,8 +311,7 @@ function collectBlock(block: unknown, sink: Sink): void {
     }
     const trimmed = inline.trim();
     const step = type === 'heading' && typeof node.id === 'string' ? sink.steps.get(node.id) : null;
-    if (step) sink.text.push(`${step.number}. ${trimmed}`.trim());
-    else if (trimmed) sink.text.push(trimmed);
+    if (trimmed) sink.text.push(step ? `${step.number}. ${trimmed}` : trimmed);
   }
 
   // 2. prop-carried text — the whole point; `collectText` never even received
@@ -398,7 +400,10 @@ export function extractBlockNoteText(json: unknown): BlockNoteText {
       error: 'page content could not be parsed: not a BlockNote document',
     };
   }
-  const sink: Sink = { text: [], refs: [], steps: stepLayout(blocks) };
-  collectBlock(blocks, sink);
+  // Locked bodies never reach the text, so the walk and the step numbers both
+  // read the document without them.
+  const visible = redactLockedSections(blocks, () => false);
+  const sink: Sink = { text: [], refs: [], steps: stepLayout(visible) };
+  collectBlock(visible, sink);
   return { text: sink.text.join('\n'), references: dedupe(sink.refs) };
 }
