@@ -481,6 +481,21 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 7.4l2.7 2.7L11 4.6' fill='none' stroke='%23ffffffb3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
+/* The bullet dot, the number's circle, and the check box's fill and tick are
+   all backgrounds, which a browser drops when it prints with "background
+   graphics" off: bullets vanished and a ticked box printed empty. These
+   markers print their backgrounds whatever that setting says. */
+@media print {
+  .bn-block-content:is(
+      [data-content-type="bulletListItem"],
+      [data-content-type="numberedListItem"]
+    )::before,
+  .bn-block-content[data-content-type="checkListItem"] > div > input {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
+
 .bn-block-outer
   > .bn-block
   > .bn-toggle-frame:has(> .bn-toggle-slot > .bn-block-content[data-content-type="toggleListItem"])
