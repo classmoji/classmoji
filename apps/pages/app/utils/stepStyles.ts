@@ -1,5 +1,7 @@
 import type { StepInfo } from '@classmoji/page-schema/sections';
 
+import { cssAttrValue } from '~/components/preview/previewHighlight.ts';
+
 /**
  * The CSS that draws a page's steps: a numbered circle on each step heading
  * and a line joining one step to the next.
@@ -57,7 +59,6 @@ interface Layer {
 }
 
 const px = (value: number) => `${Math.round(value * 100) / 100}px`;
-const attr = (id: string) => id.replace(/["\\]/g, '\\$&');
 
 export function stepStylesheet(layout: ReadonlyMap<string, StepInfo>): string {
   if (layout.size === 0) return '';
@@ -78,11 +79,12 @@ export function stepStylesheet(layout: ReadonlyMap<string, StepInfo>): string {
   // An ordinary block is a `.bn-block-outer`; a column list is not (it sits in
   // the block group beside them, and is a flex row), so the indent and the line
   // go on whatever carries the id, and `display: flow-root` only on the former.
-  const outer = (id: string) => `.page-editor .bn-block-outer[data-id="${attr(id)}"]`;
+  // Block ids are document data: `cssAttrValue` quotes and escapes them.
+  const outer = (id: string) => `.page-editor .bn-block-outer[data-id=${cssAttrValue(id)}]`;
   // `data-id` is also on the inner `.bn-block`, so name the two that carry a
   // block's place in its list.
   const block = (id: string) =>
-    `.page-editor :is(.bn-block-outer, .bn-block-column-list)[data-id="${attr(id)}"]`;
+    `.page-editor :is(.bn-block-outer, .bn-block-column-list)[data-id=${cssAttrValue(id)}]`;
   const content = '.bn-block-content[data-content-type="heading"]::before';
 
   for (const [headingId, step] of layout) {

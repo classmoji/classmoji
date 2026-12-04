@@ -85,7 +85,60 @@ test.describe('stepStylesheet', () => {
     expect(out).not.toContain('[data-id="x"] {');
     expect(out).toContain('x\\"]');
   });
+
+  test('ids with line breaks, tags, quotes and backslashes stay inside their selector', async ({
+    page,
+  }) => {
+    for (const odd of HOSTILE_IDS) {
+      const out = css(oddPage(odd));
+      // One rule per line: no raw line break, and no tag, comes from an id.
+      expect(out, JSON.stringify(odd)).not.toMatch(/[\r\f]/);
+      for (const line of out.split('\n')) expect(line).toMatch(/^\.page-editor .*\}$/);
+      expect(out).not.toContain('<');
+
+      // Parsed by Chromium: as many rules as the same page with a plain id in
+      // its place, every one a `.page-editor` rule, and the rules naming only
+      // the plain ids identical, in order.
+      const [oddRules, plainRules] = [
+        await parseSelectors(page, out),
+        await parseSelectors(page, css(oddPage('PLAIN'))),
+      ];
+      expect(oddRules.length, JSON.stringify(odd)).toBe(plainRules.length);
+      expect(oddRules.every(selector => selector.startsWith('.page-editor '))).toBe(true);
+      const others = (rules: string[], prefix: string) =>
+        rules.filter(selector => !selector.includes(`data-id="${prefix}`));
+      expect(others(oddRules, odd.slice(0, 2))).toEqual(others(plainRules, 'PLAIN'));
+    }
+  });
 });
+
+/** Block ids are document data: hostile ones, each with a rule after it. */
+const HOSTILE_IDS = [
+  'lf\n] {} body { color: rgb(255, 0, 0) } [x=',
+  'cr\r] {} body { color: rgb(255, 0, 0) } [x=',
+  'ff\f] {} body { color: rgb(255, 0, 0) } [x=',
+  'tag</style><style>body { color: rgb(255, 0, 0) }',
+  'quote"] {} body { color: rgb(255, 0, 0) } [x="',
+  'slash\\"] {} body { color: rgb(255, 0, 0) } [x=\\',
+];
+
+/** Three steps; the second heading and the paragraph after it carry `odd` ids. */
+const oddPage = (odd: string) => [
+  heading('s1', 1, true),
+  paragraph('a'),
+  { ...heading(odd, 1, true), content: text('odd') },
+  { ...paragraph(odd + '-p'), content: text('odd body') },
+  heading('s3', 1, true),
+  paragraph('b'),
+];
+
+/** The selectors of `sheet` as Chromium parses it. */
+const parseSelectors = (page: Page, sheet: string) =>
+  page.evaluate(source => {
+    const parsed = new CSSStyleSheet();
+    parsed.replaceSync(source);
+    return [...parsed.cssRules].map(rule => (rule as CSSStyleRule).selectorText ?? '');
+  }, sheet);
 
 test.describe('steps in the reader', () => {
   const load = (page: Page, blocks: unknown[]) => mountReader(page, blocks, { width: 760 });
@@ -163,6 +216,29 @@ test.describe('steps in the reader', () => {
     expect(Math.abs(circleCentre - textCentre)).toBeLessThan(1);
     // 46px left of the text: the circle starts where the page's text column starts.
     expect(textLeft - circleLeft).toBe(46);
+  });
+
+  test('a rule inside a block id does not apply, and every step keeps its circle', async ({
+    page,
+  }) => {
+    for (const odd of HOSTILE_IDS.slice(0, 3)) {
+      await load(page, oddPage(odd));
+      const read = await page.evaluate(() => ({
+        colour: getComputedStyle(document.body).color,
+        numbers: [...document.querySelectorAll('.bn-block-content[data-content-type="heading"]')].map(
+          el => getComputedStyle(el, '::before').content
+        ),
+        pad: getComputedStyle(
+          [...document.querySelectorAll('.bn-block-outer')].find(
+            el => el.querySelector('.bn-block-content')?.textContent === 'odd body'
+          )!
+        ).paddingLeft,
+      }));
+      expect(read.colour, JSON.stringify(odd)).not.toBe('rgb(255, 0, 0)');
+      // The odd step is drawn too: its escaped id still matches its block.
+      expect(read.numbers.map(c => /\d+/.exec(c)?.[0])).toEqual(['1', '2', '3']);
+      expect(read.pad).toBe('46px');
+    }
   });
 
   test('a page with no steps gets no step stylesheet', async ({ page }) => {

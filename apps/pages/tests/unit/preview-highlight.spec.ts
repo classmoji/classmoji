@@ -88,6 +88,8 @@ test.describe('the highlight stylesheet', () => {
   test('an id cannot break out of its selector', () => {
     expect(cssAttrValue('a"] body { x')).toBe('"a\\"] body { x"');
     expect(cssAttrValue('a\\b')).toBe('"a\\\\b"');
+    // A line break is escaped, never left raw (it would end the string).
+    expect(cssAttrValue('a\nb\rc\fd')).toBe('"a\\a b\\d c\\c d"');
     const css = previewHighlightCss(
       { changed: ['x"]}*{display:none}'], added: [], removed: 0 },
       's'

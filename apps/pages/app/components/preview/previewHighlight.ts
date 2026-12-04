@@ -115,7 +115,9 @@ export function coverDiffers(
 export function cssAttrValue(id: string): string {
   return `"${id
     .replace(/["\\]/g, ch => `\\${ch}`)
-    .replace(/[\n\r\f]/g, ' ')
+    // A raw line break would end the string; its CSS escape keeps it inside,
+    // and the selector still matches the block's attribute.
+    .replace(/[\n\r\f]/g, ch => `\\${ch.charCodeAt(0).toString(16)} `)
     // Never `</style>` inside a stylesheet, whatever the id says.
     .replace(/</g, '\\3c ')}"`;
 }
