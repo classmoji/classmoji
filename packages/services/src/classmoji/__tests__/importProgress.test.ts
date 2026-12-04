@@ -16,6 +16,7 @@ import {
   importFinishedAuditData,
   API_KEYS_STRIPPED_NOTE,
   FREE_PLAN_COPY_NOTE,
+  FORM_SCOPE_WIDENED_NOTE,
   isImportNote,
   withImportNote,
   importedSourceIds,
@@ -628,6 +629,17 @@ describe('importFinishedAuditData', () => {
     expect(FREE_PLAN_COPY_NOTE).not.toMatch(/\d/);
     expect(FREE_PLAN_COPY_NOTE).not.toMatch(/GitHub|GitLab|background|job|seconds|minutes/);
     expect(FREE_PLAN_COPY_NOTE).toContain('Free plan');
+  });
+
+  it('the widened peer review note is a fixed note: a complete import with it stays completed', () => {
+    expect(isImportNote(FORM_SCOPE_WIDENED_NOTE)).toBe(true);
+    expect(FORM_SCOPE_WIDENED_NOTE).not.toMatch(/\d|"/);
+    expect(FORM_SCOPE_WIDENED_NOTE).not.toMatch(/GitHub|GitLab|background|job|seconds|minutes/);
+    expect(importFinishedAuditData(job({ warnings: [FORM_SCOPE_WIDENED_NOTE] }))).toMatchObject({
+      status: 'completed',
+      warnings: 1,
+      notes: 1,
+    });
   });
 
   it('the Free-plan note names every kind that needs Pro, forms included', () => {

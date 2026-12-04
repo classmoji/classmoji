@@ -32,7 +32,11 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 
 import getPrisma from '@classmoji/database';
-import { FREE_PLAN_COPY_NOTE, importFinishedAuditData } from '../importProgress.ts';
+import {
+  FORM_SCOPE_WIDENED_NOTE,
+  FREE_PLAN_COPY_NOTE,
+  importFinishedAuditData,
+} from '../importProgress.ts';
 import type { ImportProgress } from '../importProgress.ts';
 
 // The background hand-off: accepted, never run (the test runs the modules
@@ -67,6 +71,8 @@ describe.skipIf(!RUN)('an import copies form definitions, never responses', () =
   let repoCopied: string;
   let repoNotCopied: string;
   let sourceTagId: string;
+  /** A tag of the OTHER classroom, named by a source form's peer review. */
+  let foreignTagId: string;
   let peerForm: string;
   let surveyForm: string;
   let widenedForm: string;
@@ -364,7 +370,15 @@ describe.skipIf(!RUN)('an import copies form definitions, never responses', () =
       data: { module_id: week.id, item_type: 'FORM', form_id: surveyForm, position: 3 },
     });
 
-    // 3. A form scoped to a repository the import does not copy.
+    // 3. A form with two peer reviews: one scoped to a repository the import
+    //    does not copy, one naming a tag of another classroom (a definition
+    //    an MCP call could have written). Neither may reach the target.
+    foreignTagId = (
+      await prisma.tag.create({
+        data: { classroom_id: otherId, name: `Foreign tag ${suite}` },
+        select: { id: true },
+      })
+    ).id;
     widenedForm = (
       await prisma.form.create({
         data: {
@@ -375,7 +389,10 @@ describe.skipIf(!RUN)('an import copies form definitions, never responses', () =
           created_by: ownerA,
           draft_fields: {
             definition_version: 1,
-            fields: [peerReview({ by: 'repository', repository_id: repoNotCopied }, [])],
+            fields: [
+              peerReview({ by: 'repository', repository_id: repoNotCopied }, []),
+              peerReview({ by: 'tag', tag_id: foreignTagId }, []),
+            ],
           },
         },
         select: { id: true },
@@ -457,7 +474,17 @@ describe.skipIf(!RUN)('an import copies form definitions, never responses', () =
   });
 
   it('carries no source person, tag or repository id in any copy', async () => {
-    const sourceIds = [ownerA, ownerB, studentC, sourceTagId, repoCopied, repoNotCopied, sourceId];
+    const sourceIds = [
+      ownerA,
+      ownerB,
+      studentC,
+      sourceTagId,
+      foreignTagId,
+      repoCopied,
+      repoNotCopied,
+      sourceId,
+      otherId,
+    ];
     for (const [classroomId, importer] of [
       [X, ownerA],
       [Y, ownerB],
@@ -506,10 +533,24 @@ describe.skipIf(!RUN)('an import copies form definitions, never responses', () =
     // A bare list stays a bare list.
     expect(Array.isArray(survey.draft_fields)).toBe(true);
 
-    expect(scopeOf(widened)).toEqual({ by: 'classroom' });
+    // Both of the third form's scopes cover the class: the repository was not
+    // copied, and the tag is another classroom's.
+    const widenedScopes = (
+      widened.draft_fields as { fields: Array<Record<string, unknown>> }
+    ).fields.map(f => (f.repeat as { scope: unknown }).scope);
+    expect(widenedScopes).toEqual([{ by: 'classroom' }, { by: 'classroom' }]);
+    // The other classroom's tag never reached a target, not even by name.
     expect(
-      resultX.importWarnings.filter(w => w.includes(`"Project review ${suite}"`))
-    ).toHaveLength(1);
+      await prisma.tag.count({
+        where: { classroom_id: { in: [X, Y] }, name: `Foreign tag ${suite}` },
+      })
+    ).toBe(0);
+    // Said once, as a note: every form was copied, so nothing reads as skipped.
+    for (const result of [resultX, resultY]) {
+      expect(result.importWarnings.filter(w => w === FORM_SCOPE_WIDENED_NOTE)).toHaveLength(1);
+      expect(result.successMessage).toContain(FORM_SCOPE_WIDENED_NOTE);
+      expect(result.successMessage).not.toMatch(/skipped/);
+    }
     expect(widenedForm).toBeTruthy();
   });
 
@@ -551,7 +592,8 @@ describe.skipIf(!RUN)('an import copies form definitions, never responses', () =
     expect(job.selections).toMatchObject({ content: { forms: true } });
     // The finished row counts them, and nothing else about them.
     const data = importFinishedAuditData({ ...job, status: 'COMPLETED' });
-    expect(data).toMatchObject({ counts: { forms: 3 } });
+    // Its two notes (the Free plan, the widened scope) leave it completed.
+    expect(data).toMatchObject({ counts: { forms: 3 }, status: 'completed', notes: 2 });
     expect(JSON.stringify(data)).not.toContain('Peer review');
   });
 
@@ -618,6 +660,7 @@ describe.skipIf(!RUN)('an import copies form definitions, never responses', () =
     expect(result.successMessage).not.toMatch(/form/);
     // Nothing needing Pro was copied into this Free class.
     expect(result.importWarnings).not.toContain(FREE_PLAN_COPY_NOTE);
+    expect(result.importWarnings).not.toContain(FORM_SCOPE_WIDENED_NOTE);
   });
 
   it('a module holding a form assignment is refused plainly, never as hidden quizzes', async () => {

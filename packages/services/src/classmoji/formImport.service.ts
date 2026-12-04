@@ -21,8 +21,9 @@
  * to rewrite. The ids it can hold are a field's own (`options_from`, kept as
  * they are) and a peer review's scope: a team tag, mapped by name onto the
  * target's tag (made when missing), or a repository, mapped onto its copy. A
- * scope that cannot be mapped covers the whole class instead, and a warning
- * names the form: a source id never lands in the target.
+ * scope that cannot be mapped covers the whole class instead
+ * (`widenedScopeForms` names those forms, for the server log; the import says
+ * so with a fixed note): a source id never lands in the target.
  */
 import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
@@ -46,8 +47,11 @@ export interface FormImportResult {
     /** Every source module a form assignment landed in (the modules phase reuses them). */
     modules: Record<string, string>;
   };
-  /** One per form whose peer review scope now covers the whole class. */
-  warnings: string[];
+  /**
+   * Source ids of the copied forms with a peer review whose scope could not be
+   * mapped, so it now covers the whole class.
+   */
+  widenedScopeForms: string[];
 }
 
 /** The ids a form copy's peer review scopes map through. */
@@ -217,7 +221,7 @@ export async function copyFormsForImport({
         forms: 0,
         assignments: 0,
         idMaps: { forms: {}, modules: {} },
-        warnings: [],
+        widenedScopeForms: [],
       };
 
       const sourceForms = await tx.form.findMany({
@@ -270,12 +274,7 @@ export async function copyFormsForImport({
         });
         result.idMaps.forms[form.id] = copy.id;
         result.forms += 1;
-        if (widenedScopes > 0) {
-          result.warnings.push(
-            `forms: "${form.title}" — its peer review was scoped to a team tag or repository ` +
-              'that was not copied, so it now covers the whole class'
-          );
-        }
+        if (widenedScopes > 0) result.widenedScopeForms.push(form.id);
       }
 
       // The assignments, in their source order: each is appended to its module.

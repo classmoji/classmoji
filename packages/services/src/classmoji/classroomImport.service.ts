@@ -19,6 +19,7 @@ import {
   IMPORT_PHASE_ORDER,
   buildInitialProgress,
   buildSummaryParts,
+  FORM_SCOPE_WIDENED_NOTE,
   FREE_PLAN_COPY_NOTE,
   importFinishedAuditData,
   isImportNote,
@@ -430,7 +431,15 @@ export async function run({
             modules: importResult?.idMaps.modules ?? {},
           },
         });
-        importWarnings.push(...formResult.warnings);
+        // Said outright as a note (every form was copied), and logged with
+        // the forms' ids so the server log says which.
+        if (formResult.widenedScopeForms.length > 0) {
+          console.warn('Import: peer review scopes widened to the class', {
+            classroomId: classroom.id,
+            sourceFormIds: formResult.widenedScopeForms,
+          });
+          importWarnings.push(FORM_SCOPE_WIDENED_NOTE);
+        }
       } catch (error: unknown) {
         console.error('Error importing forms:', error);
         importWarnings.push('form copy failed');

@@ -530,8 +530,23 @@ export const FREE_PLAN_COPY_NOTE =
   'and media files may not work without Pro, and once a class has more pages or slide decks than ' +
   "the Free plan's limits, it can only add more on Pro.";
 
+/**
+ * The note an import adds when a copied form had a peer review scoped to a
+ * team tag or repository that was not copied: the copy's peer review covers
+ * the whole class instead (it never names the source's tag or repository).
+ * Every form was still copied, so it is a note, not an item warning. Fixed
+ * text: no titles, no counts.
+ */
+export const FORM_SCOPE_WIDENED_NOTE =
+  'Some forms had peer reviews limited to a team tag or repository that was not copied; in this ' +
+  'class those peer reviews cover the whole class. Check them before you publish the forms.';
+
 /** Every job warning that is a note (see API_KEYS_STRIPPED_NOTE), not an item warning. */
-export const IMPORT_NOTES: readonly string[] = [API_KEYS_STRIPPED_NOTE, FREE_PLAN_COPY_NOTE];
+export const IMPORT_NOTES: readonly string[] = [
+  API_KEYS_STRIPPED_NOTE,
+  FREE_PLAN_COPY_NOTE,
+  FORM_SCOPE_WIDENED_NOTE,
+];
 
 /** Whether a stored job warning is a note rather than an item that failed or was skipped. */
 export const isImportNote = (warning: unknown): boolean =>
