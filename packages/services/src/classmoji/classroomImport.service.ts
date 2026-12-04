@@ -90,6 +90,11 @@ async function canMintOrgToken(org: Parameters<typeof getGitProvider>[0]): Promi
 
 /** What the request asked to import, after the checks. */
 export interface ImportRequestState {
+  /**
+   * The user `prepare` checked the import for. `run` refuses a state handed to
+   * it for anyone else: the source-access check above was this user's.
+   */
+  preparedFor: string;
   sourceClassroomId: string | undefined;
   configSelections: Record<string, boolean>;
   contentSelections: Record<string, boolean>;
@@ -233,6 +238,7 @@ export async function prepare(
 
   return {
     state: {
+      preparedFor: user.id,
       sourceClassroomId,
       configSelections,
       contentSelections,
@@ -278,6 +284,11 @@ export async function run({
   actor: AuditActor;
   beforeBackground?: () => Promise<void>;
 }): Promise<ImportRunResult> {
+  // A programmer error, never a user's: the state's checks were run for
+  // another user than the one this import records and copies for.
+  if (state.preparedFor !== actor.userId) {
+    throw new Error('classroomImport.run: the state was prepared for another user');
+  }
   const user = { id: actor.userId };
   const gitOrg = { login: gitOrgLogin };
   const {
