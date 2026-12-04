@@ -1046,15 +1046,15 @@ const PageRoute = () => {
     coverImage
   );
   const shownCover = liveMode ? liveCover.cover : coverImage;
-  // Absent reads as 'background' — the host draws the cover full-bleed behind
-  // its own chrome. 'inset' is the traditional boxed cover, rendered inline
+  // Absent reads as 'inset' — the traditional boxed cover, rendered inline
   // here like any page outside the embed, so the host is told there is none.
-  const coverStyle = shownCover?.style ?? 'background';
+  // 'glass' draws the cover full-bleed behind the host's own chrome.
+  const coverStyle = shownCover?.style ?? 'inset';
   // Tell the host which cover to draw. Posted when it changes, and `null` when
   // the page has none, its style is 'inset' (this document draws it inline
   // instead), or this document goes away, so a stale one never stays.
   const hostedCoverUrl =
-    coverStyle === 'background' && shownCover?.url
+    coverStyle === 'glass' && shownCover?.url
       ? (assets.displayUrl(shownCover.url) as string)
       : null;
   const hostedCoverPosition = shownCover?.position ?? 50;
@@ -1105,7 +1105,7 @@ const PageRoute = () => {
   // settle it once the request lands, so the click isn't left looking inert.
   const styleToastRef = useRef<string | number | null>(null);
   const handleChangeCoverStyle = useCallback(
-    (style: 'background' | 'inset') => {
+    (style: 'glass' | 'inset') => {
       if (!shownCover?.url) return;
       const position = shownCover.position ?? 50;
       if (liveCoverTarget) {
@@ -1629,7 +1629,7 @@ const PageRoute = () => {
             coverStyle={coverStyle}
             onChangeCoverStyle={coverHostOrigin ? handleChangeCoverStyle : undefined}
             hosted={
-              coverHostOrigin && coverStyle === 'background'
+              coverHostOrigin && coverStyle === 'glass'
                 ? { classroomSlug: classroom.slug, parentOrigin: coverHostOrigin }
                 : null
             }

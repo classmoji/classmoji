@@ -1649,13 +1649,13 @@ interface PageCoverSetArgs {
  */
 async function planCover(
   page: PageWithRepoRecord,
-  current: { url?: string; position?: number; style?: 'background' | 'inset' } | null | undefined,
+  current: { url?: string; position?: number; style?: 'glass' | 'inset' } | null | undefined,
   args: PageCoverSetArgs
 ): Promise<
   | { kind: 'unchanged'; result: ReturnType<typeof ok> }
   | {
       kind: 'write';
-      nextCover: { url: string; position: number; style?: 'background' | 'inset' } | null;
+      nextCover: { url: string; position: number; style?: 'glass' | 'inset' } | null;
     }
 > {
   // Removing a cover that isn't there changed nothing, and committing an

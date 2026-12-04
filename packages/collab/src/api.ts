@@ -27,7 +27,7 @@ export interface CollabActor {
 }
 
 /** See `@classmoji/page-schema`'s `PageCoverStyle` — duplicated here on purpose (types only, no runtime import). */
-export type PageCoverStyle = 'background' | 'inset';
+export type PageCoverStyle = 'glass' | 'inset';
 
 export interface PageCoverImage {
   url: string;

@@ -267,12 +267,12 @@ export function initialsOf(name: string): string {
 
 // ─── Cover image in the live document ────────────────────────────────────────
 
-export type CollabCoverStyle = 'background' | 'inset';
+export type CollabCoverStyle = 'glass' | 'inset';
 
 export interface CollabCoverImage {
   url: string;
   position: number;
-  /** Absent reads as 'background' (full-bleed, behind the host's chrome). */
+  /** Absent reads as 'inset'. 'glass' is full-bleed, behind the host's chrome. */
   style?: CollabCoverStyle;
 }
 
@@ -291,7 +291,7 @@ export function readCoverValue(value: unknown): CollabCoverImage | null {
   return {
     url,
     position: typeof position === 'number' ? position : 50,
-    ...(style === 'inset' || style === 'background' ? { style } : {}),
+    ...(style === 'inset' || style === 'glass' ? { style } : {}),
   };
 }
 

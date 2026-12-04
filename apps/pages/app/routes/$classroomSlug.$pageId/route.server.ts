@@ -553,7 +553,7 @@ export const loader = async ({
   }
 
   // Cover image: prefer JSON metadata, fall back to DB columns (legacy pages,
-  // which never carry a style — they read as the 'background' default).
+  // which never carry a style — they read as the 'inset' default).
   const coverImage: PageCoverImage | null =
     jsonCoverImage ||
     (page.header_image_url
@@ -1546,7 +1546,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         return Response.json({ error: 'Image not found' }, { status: 404 });
       }
       const coverStyle =
-        data.style === 'inset' || data.style === 'background' ? data.style : undefined;
+        data.style === 'inset' || data.style === 'glass' ? data.style : undefined;
       const coverImage = coverUrl
         ? {
             url: coverUrl,
