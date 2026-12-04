@@ -109,11 +109,12 @@ export function stepStylesheet(layout: ReadonlyMap<string, StepInfo>): string {
     }
     // A toggle heading keeps its content in BlockNote's frame (0.56+), one
     // level further in than a plain heading. The number's alternative text
-    // ("Step 3") is what a screen reader reads before the heading.
+    // ("Step 3") is what a screen reader reads before the heading; a browser
+    // without alternative text keeps the plain number before it.
     rules.push(
       `${outer(headingId)} > .bn-block > ${content}, ` +
         `${outer(headingId)} > .bn-block > .bn-toggle-frame > .bn-toggle-slot > ${content} ` +
-        `{ content: "${step.number}" / "Step ${step.number}"; top: ${px(offset)}; }`
+        `{ content: "${step.number}"; content: "${step.number}" / "Step ${step.number}"; top: ${px(offset)}; }`
     );
   }
 

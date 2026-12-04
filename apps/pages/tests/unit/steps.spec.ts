@@ -51,7 +51,7 @@ test.describe('stepStylesheet', () => {
         `[data-id="${id}"] > .bn-block > .bn-block-content[data-content-type="heading"]::before, `
       );
       expect(out).toContain(
-        `[data-id="${id}"] > .bn-block > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-content-type="heading"]::before { content: "${number}" / "Step ${number}";`
+        `[data-id="${id}"] > .bn-block > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-content-type="heading"]::before { content: "${number}"; content: "${number}" / "Step ${number}";`
       );
     }
     // Every block in a section is indented 46px.
@@ -89,9 +89,9 @@ test.describe('stepStylesheet', () => {
   test('ids with line breaks, tags, quotes and backslashes stay inside their selector', async ({
     page,
   }) => {
-    for (const odd of HOSTILE_IDS) {
+    for (const odd of ODD_IDS) {
       const out = css(oddPage(odd));
-      // One rule per line: no raw line break, and no tag, comes from an id.
+      // One rule per line, whatever the ids hold.
       expect(out, JSON.stringify(odd)).not.toMatch(/[\r\f]/);
       for (const line of out.split('\n')) expect(line).toMatch(/^\.page-editor .*\}$/);
       expect(out).not.toContain('<');
@@ -112,8 +112,8 @@ test.describe('stepStylesheet', () => {
   });
 });
 
-/** Block ids are document data: hostile ones, each with a rule after it. */
-const HOSTILE_IDS = [
+/** Block ids are document data: odd ones, with line breaks, tags, quotes and backslashes. */
+const ODD_IDS = [
   'lf\n] {} body { color: rgb(255, 0, 0) } [x=',
   'cr\r] {} body { color: rgb(255, 0, 0) } [x=',
   'ff\f] {} body { color: rgb(255, 0, 0) } [x=',
@@ -241,10 +241,8 @@ test.describe('steps in the reader', () => {
     expect(textLeft - circleLeft).toBe(46);
   });
 
-  test('a rule inside a block id does not apply, and every step keeps its circle', async ({
-    page,
-  }) => {
-    for (const odd of HOSTILE_IDS.slice(0, 3)) {
+  test('odd block ids: every step keeps its circle, and the page its colour', async ({ page }) => {
+    for (const odd of ODD_IDS.slice(0, 3)) {
       await load(page, oddPage(odd));
       const read = await page.evaluate(() => ({
         colour: getComputedStyle(document.body).color,
