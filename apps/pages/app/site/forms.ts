@@ -45,7 +45,11 @@ export const loader = async (args: LoaderFunctionArgs) => {
   const { site } = await resolveSiteContext(args);
   const headers = siteHeaders({ request, cacheable: false, noindex: true });
 
-  const path = siteFormsBridgePath(params['*'] ?? '');
+  // `forms/pages/:formSubpath` (see routes.ts) names the one segment its
+  // `forms/*` address would carry after `pages/`; rebuilt here into that splat.
+  const rest =
+    params.formSubpath !== undefined ? `pages/${params.formSubpath}` : (params['*'] ?? '');
+  const path = siteFormsBridgePath(rest);
   if (!path) return new Response('Not found', { status: 404, headers });
 
   // The query string is carried VERBATIM. `/verify?token=…` is the magic link

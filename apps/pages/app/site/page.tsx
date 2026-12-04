@@ -4,7 +4,9 @@ import type { HeadersFunction, LoaderFunctionArgs, MetaFunction } from 'react-ro
 import { CoverImage, EditPagePill } from './chrome.tsx';
 import { routeSiteHeaders, siteHeaders } from './headers.server.ts';
 import { isStaff, publicPathOf, resolveSiteContext, siteReadRole } from './tenant.server.ts';
-import { loadSitePageView, siteReaderPolicy, type SitePageRow } from './pageRender.server.ts';
+import { loadSitePageView, siteReaderPolicy } from './pageRender.server.ts';
+import { findSitePage } from './pageLookup.server.ts';
+import { siteNoPage } from './noPage.server.ts';
 import { siteArticleWidthClass } from './articleWidth.ts';
 import { imagePreloadMeta, imagePreloadsFor } from './imagePreloads.ts';
 import { pagesUrl } from './env.server.ts';
@@ -41,22 +43,10 @@ export const loader = async (args: LoaderFunctionArgs) => {
 
   const publicPath = publicPathOf(url.pathname, params.subdomain!);
 
-  const page = (await ClassmojiService.site.getPageBySlugForSite(
-    site.classroom_id,
-    params.pageSlug!
-  )) as SitePageRow | null;
-
-  if (!page || page.is_draft) {
-    // `no-page`, not `missing`: the layout resolved this site before this
-    // loader ran, so the visitor is on a course website that exists and is
-    // switched on — they just followed a link to nothing. `missing` is reserved
-    // for a hostname that resolves to no site at all, which is a different
-    // sentence to read (see the layout's ErrorBoundary).
-    throw new Response('no-page', {
-      status: 404,
-      headers: siteHeaders({ request, cacheable: false, noindex: true }),
-    });
-  }
+  // No such page, or a draft: the site's one "no such page" answer, shared with
+  // the not-found route and the web app's page address (`noPage.server.ts`).
+  const page = await findSitePage(site.classroom_id, params.pageSlug!);
+  if (!page) throw siteNoPage(request);
 
   if (!ClassmojiService.site.isPageVisibleOnSite(page, siteReadRole(viewer))) {
     if (!viewer.userId) {

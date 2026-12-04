@@ -527,7 +527,12 @@ export function hasPublicPages(pages: SitePageIndexEntry[]): boolean {
  * so every link this produces resolves back to the same row.
  */
 export function sitePagePath(page: { slug: string | null; id: string }): string {
-  return `/${page.slug || page.id}`;
+  return `/${sitePageSegment(page)}`;
+}
+
+/** The one path segment `sitePagePath` puts after the slash, unencoded. */
+export function sitePageSegment(page: { slug: string | null; id: string }): string {
+  return page.slug || page.id;
 }
 
 /**

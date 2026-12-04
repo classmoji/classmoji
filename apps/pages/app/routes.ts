@@ -99,6 +99,13 @@ export default [
     // Static `forms` outranks `:pageSlug`, and `forms` is in
     // RESERVED_PAGE_SLUGS so no page can hold the segment either.
     route('forms/*', 'site/forms.ts'),
+    // The same bridge for `/forms/pages/{one segment}`, which the web app's
+    // page address below (`:classroomSlug/pages/:pageId`) would otherwise take:
+    // it outranks `forms/*`, and `pages` is a legal form slug, so
+    // `/forms/pages/verify` is a real bridged address. This entry outranks that
+    // route in turn, and `site/forms.ts` reads its param as the splat it stands
+    // in for. Asserted in `tests/unit/site-routes.spec.ts`.
+    route('forms/pages/:formSubpath', 'site/forms.ts', { id: 'site/forms-pages' }),
 
     layout('site/layout.tsx', [
       index('site/home.tsx'),
@@ -106,6 +113,13 @@ export default [
       route('schedule', 'site/schedule.tsx'),
       route('app', 'site/app.tsx'),
       route(':pageSlug', 'site/page.tsx'),
+      // The web app's address for a page, `/{classroomSlug}/pages/{pageId}`,
+      // sent on to the page's slug when this site serves it; the site's 404
+      // otherwise. Inside the layout for that 404's branded page. Only a
+      // three-segment address can match it, so it takes nothing from the routes
+      // above; from the splat it takes exactly this shape (the `forms/pages`
+      // entry above keeps the bridge's).
+      route(':classroomSlug/pages/:pageId', 'site/pagePath.tsx'),
 
       // Everything else on a course site. Inside the layout ON PURPOSE: the
       // shell's ErrorBoundary is the only thing that renders a branded 404, and

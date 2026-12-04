@@ -401,9 +401,11 @@ export const siteReaderPolicy = () => ({ assetsOrigin: null, connect: true });
     'export const siteHeaders = () => ({}); export const routeSiteHeaders = () => new Headers();'
   ),
   './env.server.ts': stubModule("export const pagesUrl = () => 'http://pages';"),
+  './pageLookup.server.ts': stubModule(`
+export const findSitePage = async () => ({ id: 'page-1', title: 'Week 1', slug: 'week-1', content_path: 'pages/week-1', is_public: true, is_draft: false });
+`),
   '/app/utils/db.server.ts': stubModule(`
 export const ClassmojiService = { site: {
-  getPageBySlugForSite: async () => ({ id: 'page-1', title: 'Week 1', slug: 'week-1', content_path: 'pages/week-1', is_public: true, is_draft: false }),
   isPageVisibleOnSite: () => true,
 } };
 `),
