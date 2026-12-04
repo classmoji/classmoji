@@ -1363,7 +1363,19 @@
 }
 
 /* The editor's "Collapse long code" toggle, left of the copy toggle: the same
-   24px icon button, lit on a faint chip while on. */
+   24px icon button in the card's label colours, darker on a tinted chip while
+   on (a darker tint on the light bar, a lighter one on the dark bar). The
+   fallbacks are the dark bar's values. */
+.bn-container .bn-block-content[data-content-type="codeBlock"] {
+  --code-toggle-on: #36464e;
+  --code-toggle-on-bg: rgba(0, 0, 0, 0.1);
+}
+
+.dark .bn-container .bn-block-content[data-content-type="codeBlock"] {
+  --code-toggle-on: #e5e5e5;
+  --code-toggle-on-bg: rgba(255, 255, 255, 0.1);
+}
+
 .bn-collapse-toggle {
   display: inline-flex;
   align-items: center;
@@ -1375,7 +1387,7 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #8e8e8e;
+  color: var(--code-label, #8e8e8e);
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
@@ -1383,17 +1395,17 @@
 
 .bn-collapse-toggle:hover,
 .bn-collapse-toggle:focus-visible {
-  color: #d4d4d4;
+  color: var(--code-label-hover, #d4d4d4);
 }
 
 .bn-collapse-toggle:focus-visible {
-  outline: 1px solid #8e8e8e;
+  outline: 1px solid var(--code-label, #8e8e8e);
   outline-offset: 0;
 }
 
 .bn-collapse-toggle[aria-pressed="true"] {
-  color: #e5e5e5;
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--code-toggle-on, #e5e5e5);
+  background: var(--code-toggle-on-bg, rgba(255, 255, 255, 0.1));
 }
 
 .bn-collapse-toggle svg {
