@@ -1613,7 +1613,16 @@
 
 /* The tint is an image over the cell's own background, so a cell the author
    coloured keeps its colour under the pointer. Any row that holds a `td` (a
-   header column's cells too); a header row is never tinted. */
+   header column's cells too); a header row is never tinted.
+
+   The first rule is for browsers without `:has()` (the reader island still
+   runs on Safari 14), which drop the second whole: the row's `td` cells
+   alone, the same tint. Where `:has()` works it repeats the second rule on
+   cells that rule already tints, so it changes nothing there. */
+.bn-editor [data-content-type="table"] tbody tr:hover > td {
+  background-image: linear-gradient(rgba(0, 0, 0, 0.035), rgba(0, 0, 0, 0.035));
+}
+
 .bn-editor [data-content-type="table"] tbody tr:has(> td):hover > :is(th, td) {
   background-image: linear-gradient(rgba(0, 0, 0, 0.035), rgba(0, 0, 0, 0.035));
 }
@@ -1624,6 +1633,10 @@
 
 .dark .bn-editor [data-content-type="table"] tr:not(:first-child) > :is(th, td) {
   border-top-color: rgba(255, 255, 255, 0.14);
+}
+
+.dark .bn-editor [data-content-type="table"] tbody tr:hover > td {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.05));
 }
 
 .dark .bn-editor [data-content-type="table"] tbody tr:has(> td):hover > :is(th, td) {
