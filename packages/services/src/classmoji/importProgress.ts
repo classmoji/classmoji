@@ -484,12 +484,40 @@ const countOf = (value: unknown) =>
 export const API_KEYS_STRIPPED_NOTE =
   'AI API keys were not copied — only an owner of the source classroom can copy its keys.';
 
+/**
+ * The note an import into a class on the Free plan adds when it copied
+ * something that needs Pro to work: quizzes, the Ask Moji switch turned on,
+ * media files, or pages or slide decks past the Free plan's limits. Everything
+ * is copied whatever the target's plan (decided for #1127); the gates that
+ * decide what shows and works are unchanged, so this says what to expect.
+ * Fixed text: no titles, no counts.
+ */
+export const FREE_PLAN_COPY_NOTE =
+  'This class is on the Free plan. Everything was copied, but quizzes, Ask Moji and media ' +
+  "files need Pro to work, and once a class has more pages or slide decks than the Free plan's " +
+  'limits, it can only add more on Pro.';
+
 /** Every job warning that is a note (see API_KEYS_STRIPPED_NOTE), not an item warning. */
-export const IMPORT_NOTES: readonly string[] = [API_KEYS_STRIPPED_NOTE];
+export const IMPORT_NOTES: readonly string[] = [API_KEYS_STRIPPED_NOTE, FREE_PLAN_COPY_NOTE];
 
 /** Whether a stored job warning is a note rather than an item that failed or was skipped. */
 export const isImportNote = (warning: unknown): boolean =>
   typeof warning === 'string' && IMPORT_NOTES.includes(warning);
+
+/**
+ * `warnings` with `note` in it exactly once: kept where it is when already
+ * there (a retry, or the request and the background run both deciding it),
+ * otherwise put first, so a list already at its cap (`max`) keeps the note and
+ * drops its last item warning instead.
+ */
+export function withImportNote(
+  warnings: readonly string[],
+  note: string,
+  max = Number.POSITIVE_INFINITY
+): string[] {
+  if (warnings.includes(note)) return [...warnings];
+  return [note, ...warnings].slice(0, max);
+}
 
 /** The coarse phase names a failure is recorded under; anything else is `start`. */
 const FAILED_PHASES: readonly string[] = [

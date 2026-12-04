@@ -15,7 +15,9 @@ import {
   withIdMaps,
   importFinishedAuditData,
   API_KEYS_STRIPPED_NOTE,
+  FREE_PLAN_COPY_NOTE,
   isImportNote,
+  withImportNote,
   importedSourceIds,
   buildSummaryParts,
   overallPercent,
@@ -541,6 +543,30 @@ describe('importFinishedAuditData', () => {
     expect(isImportNote({ text: API_KEYS_STRIPPED_NOTE })).toBe(false);
   });
 
+  it('counts the Free-plan note as a note: a complete import with it stays completed', () => {
+    expect(isImportNote(FREE_PLAN_COPY_NOTE)).toBe(true);
+    expect(importFinishedAuditData(job({ warnings: [FREE_PLAN_COPY_NOTE] }))).toMatchObject({
+      status: 'completed',
+      warnings: 1,
+      notes: 1,
+    });
+    expect(
+      importFinishedAuditData(
+        job({ warnings: [FREE_PLAN_COPY_NOTE, API_KEYS_STRIPPED_NOTE, 'media: one skipped'] })
+      )
+    ).toMatchObject({ status: 'partial', warnings: 3, notes: 2 });
+    // Counts only: never the note's text.
+    expect(
+      JSON.stringify(importFinishedAuditData(job({ warnings: [FREE_PLAN_COPY_NOTE] })))
+    ).not.toContain('Free plan');
+  });
+
+  it('the Free-plan note is fixed text: no counts, product-general wording', () => {
+    expect(FREE_PLAN_COPY_NOTE).not.toMatch(/\d/);
+    expect(FREE_PLAN_COPY_NOTE).not.toMatch(/GitHub|GitLab|background|job|seconds|minutes/);
+    expect(FREE_PLAN_COPY_NOTE).toContain('Free plan');
+  });
+
   it('keeps counts and codes only: unknown keys, bad numbers and a free-text phase are dropped', () => {
     const data = importFinishedAuditData(
       job({
@@ -557,5 +583,24 @@ describe('importFinishedAuditData', () => {
       counts: { pages: 0, slides: 0, settings: false },
     });
     expect(JSON.stringify(data)).not.toMatch(/Secret|ghp_x/);
+  });
+});
+
+describe('withImportNote', () => {
+  it('puts the note first, once', () => {
+    expect(withImportNote(['pages: one skipped'], FREE_PLAN_COPY_NOTE)).toEqual([
+      FREE_PLAN_COPY_NOTE,
+      'pages: one skipped',
+    ]);
+  });
+
+  it('leaves a list that already has it as it is (a retry, or both halves deciding it)', () => {
+    const warnings = [API_KEYS_STRIPPED_NOTE, FREE_PLAN_COPY_NOTE, 'pages: one skipped'];
+    expect(withImportNote(warnings, FREE_PLAN_COPY_NOTE)).toEqual(warnings);
+  });
+
+  it('keeps the note in a list at its cap, dropping the last item warning', () => {
+    const full = ['a', 'b', 'c'];
+    expect(withImportNote(full, FREE_PLAN_COPY_NOTE, 3)).toEqual([FREE_PLAN_COPY_NOTE, 'a', 'b']);
   });
 });
