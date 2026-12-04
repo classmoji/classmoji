@@ -114,6 +114,11 @@ test.describe('editor parity', () => {
     return style![1];
   };
 
+  /** The wrapper each surface puts around a page: the editor's, the reader's
+   *  (in the app, the MCP render and the class site) and the class site's
+   *  article. A block rule scoped to one of them reaches one surface only. */
+  const SURFACE_WRAPPER = /\.page-editor|\.page-reader|\.site-article/;
+
   const overridesCss = (): string =>
     fs.readFileSync(new URL('../../app/styles/blocknote-overrides.css', import.meta.url), 'utf-8');
 
@@ -130,7 +135,7 @@ test.describe('editor parity', () => {
     for (const [selector, body] of rules(overridesCss())) {
       if (!/--level:/.test(body)) continue;
       expect(selector, '--level must not be scoped to one surface').not.toMatch(
-        /\.page-editor|\.site-article|\.page-viewer/
+        SURFACE_WRAPPER
       );
     }
   });
@@ -187,7 +192,7 @@ test.describe('editor parity', () => {
     expect(shared).toEqual(expect.arrayContaining(['.callout-block', '.divider-block hr']));
     for (const selector of shared) {
       expect(selector, 'block styling scoped to one surface').not.toMatch(
-        /\.page-editor|\.site-article|\.page-viewer/
+        SURFACE_WRAPPER
       );
     }
 
