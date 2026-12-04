@@ -117,8 +117,9 @@ export default [
       route('app', 'site/app.tsx'),
       route(':pageSlug', 'site/page.tsx'),
       // The web app's address for a page, `/{classroomSlug}/pages/{pageId}`,
-      // sent on to the page's slug when this site serves it; the site's 404
-      // otherwise. Inside the layout for that 404's branded page. Only a
+      // sent on to the page's site address when this site serves it (its slug
+      // for a visitor who may read it, else its id); the site's 404 otherwise.
+      // Inside the layout for that 404's branded page. Only a
       // three-segment address can match it, so it takes nothing from the routes
       // above; from the splat it takes exactly this shape (the bridge's
       // `forms/:formSlug/:formSubpath`, declared earlier, keeps `/forms/pages/…`).

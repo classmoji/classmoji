@@ -8,7 +8,7 @@ import { resolveSiteContext } from './tenant.server.ts';
 
 /**
  * `/{classroomSlug}/pages/{pageId}` on a class site: the web app's address for
- * a page, sent on to the page's address on this site, `/{pageSlug}`.
+ * a page, sent on to the page's address on this site.
  *
  * A page can hold a link written the web app's way without a host. On a class
  * site it resolves against the site's host, where pages live at their slug, so
@@ -16,14 +16,24 @@ import { resolveSiteContext } from './tenant.server.ts';
  * address on its own host with `alias/pagePath.ts`.)
  *
  * It redirects only when the address names THIS site's classroom (the one the
- * host resolved to, never one taken from the path), the page is one of that
- * classroom's, and the slug address would not answer "no such page" itself
- * (`sitePageAddress`, by the page route's own lookup and rule). Everything else
- * gets that same 404 (`siteNoPage`), so this address tells a visitor nothing
- * the slug address would not: not whether a draft or another classroom's page
- * exists, nor any slug the site does not serve. A members-only page is
- * redirected: the page route then asks the visitor to sign in, or answers 403,
- * exactly as it does for its slug.
+ * host resolved to, never one taken from the path) and the page is one of that
+ * classroom's and not a draft. Where to (`sitePageAddress`):
+ *
+ *  - `/{pageSlug}` when this visitor may read the page on the site (the page
+ *    route's own rule, `mayReadOnSite`) and the slug is not one of the site's
+ *    own paths (`/schedule` and the like answer before any page);
+ *  - `/{pageId}` otherwise. A visitor who may not read the page is sent to its
+ *    id address, not its slug; the page route there asks them to sign in, or
+ *    answers 403, as it does for anyone who types that address. A custom
+ *    domain has no session, so a members-only page always goes to its id there.
+ *
+ * Either way only when that address serves this same page. Everything else
+ * gets the site's 404 (`siteNoPage`), so this address tells a visitor nothing
+ * the address it points at would not: not whether a draft or another
+ * classroom's page exists, nor any slug the site does not show them.
+ *
+ * The answer depends on the viewer, so it is never shared-cacheable
+ * (`no-store`, `private, no-store` with a session).
  *
  * Inside the site layout, with a component, like `site/app.tsx`: the 404 has to
  * be rendered by the layout's ErrorBoundary as the branded not-found, and a
@@ -33,13 +43,13 @@ import { resolveSiteContext } from './tenant.server.ts';
  */
 export const loader = async (args: LoaderFunctionArgs) => {
   const { request, params, url } = args;
-  const { site } = await resolveSiteContext(args);
+  const { site, viewer } = await resolveSiteContext(args);
 
   // Both params are in the route's path, so both are always present. They are
   // only compared and looked up; the redirect is built from the page row.
   if (params.classroomSlug !== site.classroom.slug) throw siteNoPage(request);
 
-  const address = await sitePageAddress(site.classroom_id, params.pageId ?? '');
+  const address = await sitePageAddress(site.classroom_id, params.pageId ?? '', viewer);
   if (!address) throw siteNoPage(request);
 
   // A path on this host, the query carried (`?embed=true`, a preview flag).

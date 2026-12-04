@@ -3,15 +3,14 @@ import type { HeadersFunction, LoaderFunctionArgs, MetaFunction } from 'react-ro
 
 import { CoverImage, EditPagePill } from './chrome.tsx';
 import { routeSiteHeaders, siteHeaders } from './headers.server.ts';
-import { isStaff, publicPathOf, resolveSiteContext, siteReadRole } from './tenant.server.ts';
+import { isStaff, publicPathOf, resolveSiteContext } from './tenant.server.ts';
 import { loadSitePageView, siteReaderPolicy } from './pageRender.server.ts';
-import { findSitePage } from './pageLookup.server.ts';
+import { findSitePage, mayReadOnSite } from './pageLookup.server.ts';
 import { siteNoPage } from './noPage.server.ts';
 import { siteArticleWidthClass } from './articleWidth.ts';
 import { imagePreloadMeta, imagePreloadsFor } from './imagePreloads.ts';
 import { pagesUrl } from './env.server.ts';
 import { signInPathFor } from './returnTo.ts';
-import { ClassmojiService } from '~/utils/db.server.ts';
 import { LegacyPageNotice } from '~/components/LegacyPageNotice.tsx';
 import { ReaderIsland } from '~/reader-island/ReaderIsland.tsx';
 
@@ -48,7 +47,7 @@ export const loader = async (args: LoaderFunctionArgs) => {
   const page = await findSitePage(site.classroom_id, params.pageSlug!);
   if (!page) throw siteNoPage(request);
 
-  if (!ClassmojiService.site.isPageVisibleOnSite(page, siteReadRole(viewer))) {
+  if (!mayReadOnSite(page, viewer)) {
     if (!viewer.userId) {
       // On a custom domain every visitor is anonymous by construction, and
       // `memberLinkOrigin` sends them to the canonical subdomain's

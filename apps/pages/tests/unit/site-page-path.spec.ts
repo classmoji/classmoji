@@ -11,11 +11,14 @@ import { siteRouterContext } from '../../server/loadContext.ts';
  * The web app's address for a page, `/{classroomSlug}/pages/{pageId}`, on a
  * CLASS SITE host (`site/pagePath.tsx`).
  *
- * It sends the visitor on to the page's site address, `/{pageSlug}`, only when
- * the address names this site's classroom, the page is that classroom's, and
- * the slug address would not answer "no such page" itself. Every other case is
- * the site's 404, the very Response `site/not-found.tsx` and `site/page.tsx`
- * throw, so this address tells a visitor nothing the slug would not.
+ * It sends the visitor on to the page's site address only when the address
+ * names this site's classroom and the page is that classroom's and not a
+ * draft: `/{pageSlug}` when this visitor may read the page on the site (the
+ * page route's rule) and the slug is not one of the site's own paths,
+ * `/{pageId}` otherwise; either only when that address serves this same page.
+ * Every other case is the site's 404, the very Response `site/not-found.tsx`
+ * and `site/page.tsx` throw, so this address tells a visitor nothing the
+ * address it points at would not, and never a slug they may not read.
  *
  * The REAL route modules and tenant resolver run with only the database, the
  * session and the site services faked (`importTreeWithStubs`). Params come from
@@ -48,8 +51,28 @@ const PAGES = [
   { id: 'p-members', classroom_id: X, slug: 'members-only', is_public: false, is_draft: false },
   { id: 'p-draft', classroom_id: X, slug: 'draft', is_public: true, is_draft: true },
   { id: 'p-draft-members', classroom_id: X, slug: 'draft-2', is_public: false, is_draft: true },
+  { id: 'p-draft-noslug', classroom_id: X, slug: null, is_public: true, is_draft: true },
   // A legacy page whose title reduced to nothing: served at its id.
   { id: 'p-noslug', classroom_id: X, slug: null, is_public: true, is_draft: false },
+  // Slugs a static site route answers first (RESERVED_PAGE_SLUGS), from pages
+  // made before the reservation.
+  { id: 'p-reserved', classroom_id: X, slug: 'schedule', is_public: true, is_draft: false },
+  { id: 'p-reserved-members', classroom_id: X, slug: 'sign-in', is_public: false, is_draft: false },
+  // A members-only page whose id address serves another page.
+  {
+    id: 'p-members-shadowed',
+    classroom_id: X,
+    slug: 'members-shadowed',
+    is_public: false,
+    is_draft: false,
+  },
+  {
+    id: 'p-members-squatter',
+    classroom_id: X,
+    slug: 'p-members-shadowed',
+    is_public: true,
+    is_draft: false,
+  },
   // Characters a `Location` header must not carry raw.
   { id: 'p-odd', classroom_id: X, slug: 'a b/c?d#e\\f%', is_public: true, is_draft: false },
   // A slug that is another page's id: `/p-shadowed` serves p-squatter.
@@ -79,6 +102,8 @@ const SITES = {
 const MEMBERSHIPS = [
   { user: 'owner-x', classroom: X, role: 'OWNER', accepted: true },
   { user: 'student-x', classroom: X, role: 'STUDENT', accepted: true },
+  // Enrolled, invite not accepted yet.
+  { user: 'pending-x', classroom: X, role: 'STUDENT', accepted: false },
   { user: 'student-y', classroom: Y, role: 'STUDENT', accepted: true },
 ];
 
@@ -87,6 +112,8 @@ const fakes = {
   pageReads: [] as Array<Record<string, unknown>>,
   /** Every `getPageBySlugForSite` call. */
   slugReads: [] as Array<[string, string]>,
+  /** Every `isPageVisibleOnSite` call: the page's id and the role asked with. */
+  visibilityAsks: [] as Array<[string, string | null]>,
 };
 Object.assign(globalThis, {
   __pathFakes: fakes,
@@ -109,10 +136,12 @@ export const prisma = {
       .map(m => ({ role: m.role, has_accepted_invite: m.accepted })),
   },
   page: {
-    // Strict on purpose: a read by id alone finds nothing here.
+    // Strict on purpose: a read by id alone finds nothing here. \`is_draft\` is
+    // honoured when the where clause names it.
     findFirst: async ({ where, select }) => {
       f().pageReads.push(where);
-      const row = d().PAGES.find(p => 'classroom_id' in where && p.id === where.id && p.classroom_id === where.classroom_id);
+      const row = d().PAGES.find(p => 'classroom_id' in where && p.id === where.id && p.classroom_id === where.classroom_id
+        && (!('is_draft' in where) || p.is_draft === where.is_draft));
       if (!row) return null;
       return select ? Object.fromEntries(Object.keys(select).map(k => [k, row[k]])) : row;
     },
@@ -132,7 +161,10 @@ export const ClassmojiService = {
       const own = d().PAGES.filter(p => p.classroom_id === classroomId);
       return own.find(p => p.slug === slugOrId) ?? own.find(p => p.id === slugOrId) ?? null;
     },
-    isPageVisibleOnSite: visible,
+    isPageVisibleOnSite: (page, role) => {
+      f().visibilityAsks.push([page.id, role]);
+      return visible(page, role);
+    },
   },
 };
 `),
@@ -174,6 +206,7 @@ test.beforeAll(async () => {
 test.beforeEach(() => {
   fakes.pageReads = [];
   fakes.slugReads = [];
+  fakes.visibilityAsks = [];
 });
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -226,7 +259,12 @@ async function visit(
 async function snapshot(response: unknown) {
   expect(response).toBeInstanceOf(Response);
   const r = response as Response;
-  return { status: r.status, body: await r.clone().text(), headers: [...r.headers.entries()] };
+  return {
+    status: r.status,
+    statusText: r.statusText,
+    body: await r.clone().text(),
+    headers: [...r.headers.entries()],
+  };
 }
 
 /** The 404 `site/not-found.tsx` gives this visitor on this host. */
@@ -266,7 +304,7 @@ async function expectRedirect(publicPath: string, location: string, visitor: Vis
 
 // ─── The redirect ────────────────────────────────────────────────────────────
 
-test.describe('a page this site serves: redirected to its slug', () => {
+test.describe('a page this site serves: redirected to its site address', () => {
   test('a public page, the query carried', async () => {
     await expectRedirect(`/${CLASS}/pages/p-pub`, '/week-1');
     await expectRedirect(`/${CLASS}/pages/p-pub?embed=true&x=1`, '/week-1?embed=true&x=1');
@@ -279,10 +317,38 @@ test.describe('a page this site serves: redirected to its slug', () => {
     }
   });
 
-  test('a members-only page too: the page route then decides', async () => {
-    await expectRedirect(`/${CLASS}/pages/p-members`, '/members-only');
-    await expectRedirect(`/${CLASS}/pages/p-members`, '/members-only', { who: 'stranger' });
+  test('a members-only page: its slug to a member, its id to anyone else', async () => {
     await expectRedirect(`/${CLASS}/pages/p-members`, '/members-only', { who: 'student-x' });
+    await expectRedirect(`/${CLASS}/pages/p-members?embed=true`, '/members-only?embed=true', {
+      who: 'owner-x',
+    });
+    // Anonymous, signed in without a membership here, or a member of another
+    // classroom: the id address, the query carried, the slug nowhere.
+    for (const who of [null, 'stranger', 'student-y']) {
+      await expectRedirect(`/${CLASS}/pages/p-members`, '/p-members', { who });
+      const response = await expectRedirect(
+        `/${CLASS}/pages/p-members?embed=true`,
+        '/p-members?embed=true',
+        { who }
+      );
+      expect(JSON.stringify(await snapshot(response)), String(who)).not.toContain('members-only');
+    }
+  });
+
+  test('a pending member gets what the site lets a pending member read', async () => {
+    // The site's rule decides, not this route: the address it picks is the one
+    // where the page route serves the page to this visitor.
+    const { result } = await visit(`/${CLASS}/pages/p-members`, { who: 'pending-x' });
+    const location = (result as Response).headers.get('Location')!;
+    const atSlug = await visit('/members-only', { who: 'pending-x' });
+    const readable = JSON.stringify(atSlug.result) === JSON.stringify({ served: 'p-members' });
+    expect(location).toBe(readable ? '/members-only' : '/p-members');
+    // Both routes asked the site's rule with the same role.
+    const asked = fakes.visibilityAsks.filter(([id]) => id === 'p-members').map(([, r]) => r);
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toBe(asked[1]);
+    // AGENTS.md: a pending member reads the site's members-only pages.
+    expect(location).toBe('/members-only');
   });
 
   test('a page with no slug goes to its id, as the site links it', async () => {
@@ -307,35 +373,163 @@ test.describe('a page this site serves: redirected to its slug', () => {
   });
 });
 
-test.describe('the redirect lands where the slug address answers the same', () => {
-  // Follow each redirect into the REAL page route and check it serves (or
-  // refuses) the same page, for the same visitor.
-  const cases: Array<[pageId: string, who: string | null, expected: 'served' | 'sign-in' | 403]> = [
-    ['p-pub', null, 'served'],
-    ['p-noslug', null, 'served'],
-    ['p-odd', null, 'served'],
-    ['p-members', null, 'sign-in'],
-    ['p-members', 'stranger', 403],
-    ['p-members', 'student-y', 403],
-    ['p-members', 'student-x', 'served'],
-  ];
-  for (const [pageId, who, expected] of cases) {
-    test(`${pageId} for ${who ?? 'an anonymous visitor'}`, async () => {
-      const response = (await visit(`/${CLASS}/pages/${pageId}`, { who })).result as Response;
-      expect(response.status).toBe(302);
-      const location = response.headers.get('Location')!;
-      const { route, result } = await visit(location, { who });
-      expect(route).toBe('site/page.tsx');
-      if (expected === 'served') {
-        expect(result).toEqual({ served: pageId });
-      } else if (expected === 'sign-in') {
-        expect((result as Response).status).toBe(302);
-        expect((result as Response).headers.get('Location')).toContain('sign-in');
-      } else {
-        expect((result as Response).status).toBe(403);
-      }
-    });
+test.describe('the redirect lands where the page route answers the same', () => {
+  /** What the REAL page route answers this visitor at `publicPath`. */
+  async function pageRouteAnswer(publicPath: string, visitor: Visit) {
+    const { route, result } = await visit(publicPath, visitor);
+    expect(route, publicPath).toBe('site/page.tsx');
+    if (!(result instanceof Response)) return { kind: 'served', result };
+    if (result.status === 302 && result.headers.get('Location')!.includes('sign-in')) {
+      return { kind: 'sign-in', result };
+    }
+    return { kind: String(result.status), result };
   }
+
+  const pages = [
+    'p-pub',
+    'p-noslug',
+    'p-odd',
+    'p-members',
+    'p-members-shadowed',
+    'p-reserved',
+    'p-reserved-members',
+  ];
+  const visitors: Array<[label: string, visitor: Visit]> = [
+    ['anonymous', {}],
+    ['a signed-in non-member', { who: 'stranger' }],
+    ['a member of another classroom', { who: 'student-y' }],
+    ['a pending member', { who: 'pending-x' }],
+    ['a student', { who: 'student-x' }],
+    ['the owner', { who: 'owner-x' }],
+    ['a custom domain', { customDomain: 'course.example.edu' }],
+    ['a custom domain, with a cookie', { customDomain: 'course.example.edu', who: 'owner-x' }],
+  ];
+
+  for (const pageId of pages) {
+    const page = PAGES.find(p => p.id === pageId)!;
+    for (const [label, visitor] of visitors) {
+      test(`${pageId} for ${label}`, async () => {
+        const slugPath = page.slug ? `/${encodeURIComponent(page.slug)}` : null;
+        // A slug the site answers with one of its own routes (schedule,
+        // sign-in, ...) is no address of the page.
+        const slugIsPageAddress =
+          slugPath !== null &&
+          matchRoutes(routes, `/_site/cs52${slugPath}`)?.at(-1)?.route.id === 'site/page.tsx';
+        // What the page route answers at the page's slug and at its id,
+        // reached directly.
+        const atSlug = slugIsPageAddress ? await pageRouteAnswer(slugPath!, visitor) : null;
+        const atId = await pageRouteAnswer(`/${pageId}`, visitor);
+        const readable = atSlug?.kind === 'served' || atId.kind === 'served';
+
+        const asksBefore = fakes.visibilityAsks.length;
+        const { route, result } = await visit(`/${CLASS}/pages/${pageId}`, visitor);
+        const asked = fakes.visibilityAsks.slice(asksBefore);
+        expect(route).toBe('site/pagePath.tsx');
+        const response = result as Response;
+        const answer = JSON.stringify(await snapshot(response));
+        // Never the slug to a visitor who may not read the page.
+        if (page.slug && atSlug?.kind !== 'served') expect(answer).not.toContain(page.slug);
+
+        // The id address serves another page and the slug is not for this
+        // visitor: the site's 404, never that other page.
+        if (
+          atSlug?.kind !== 'served' &&
+          atId.kind === 'served' &&
+          (atId.result as { served: string }).served !== pageId
+        ) {
+          expect(await snapshot(response)).toEqual(await notFoundFor(visitor));
+          return;
+        }
+
+        expect(response.status).toBe(302);
+        const location = response.headers.get('Location')!;
+        // The slug exactly when the page route serves the page there to this
+        // visitor; the id otherwise.
+        expect(location).toBe(atSlug?.kind === 'served' ? slugPath : `/${pageId}`);
+
+        // Following it gives what that address gives when typed: this page
+        // served, or the refusal the slug address gives.
+        const followed = await pageRouteAnswer(location, visitor);
+        if (readable) {
+          expect(followed.kind).toBe('served');
+          expect(followed.result).toEqual({ served: pageId });
+        } else {
+          expect(followed.kind).not.toBe('served');
+          expect(followed.kind).toBe((atSlug ?? atId).kind);
+          // Nor anywhere in the refusal there.
+          if (slugIsPageAddress) {
+            expect(JSON.stringify(await snapshot(followed.result))).not.toContain(page.slug);
+          }
+        }
+
+        // When this route asked the site's rule, it asked with the role the
+        // page route asks with.
+        if (page.slug) {
+          expect(asked.length).toBeGreaterThan(0);
+          expect(asked[0][0]).toBe(pageId);
+          const pageRouteAsks = fakes.visibilityAsks.filter(([id]) => id === pageId);
+          for (const ask of pageRouteAsks) expect(ask[1]).toBe(asked[0][1]);
+        }
+      });
+    }
+  }
+});
+
+test.describe("a slug that is one of the site's own paths", () => {
+  test('goes to the id, which the page route serves', async () => {
+    // `/schedule` is the schedule route, not the page.
+    const atSlug = matchRoutes(routes, '/_site/cs52/schedule')?.at(-1);
+    expect(atSlug?.route.id).toBe('site/schedule.tsx');
+    for (const who of [null, 'student-x']) {
+      await expectRedirect(`/${CLASS}/pages/p-reserved?q=1`, '/p-reserved?q=1', { who });
+      const { route, result } = await visit('/p-reserved', { who });
+      expect(route).toBe('site/page.tsx');
+      expect(result).toEqual({ served: 'p-reserved' });
+    }
+    // Members-only too, to a member.
+    await expectRedirect(`/${CLASS}/pages/p-reserved-members`, '/p-reserved-members', {
+      who: 'student-x',
+    });
+  });
+});
+
+test.describe('never shared-cacheable: the address depends on the viewer', () => {
+  test('both targets and the 404, anonymous and signed in', async () => {
+    for (const [address, who] of [
+      [`/${CLASS}/pages/p-pub`, null],
+      [`/${CLASS}/pages/p-members`, null],
+      [`/${CLASS}/pages/no-such-page`, null],
+      [`/${CLASS}/pages/p-pub`, 'student-x'],
+      [`/${CLASS}/pages/p-members`, 'student-x'],
+      [`/${CLASS}/pages/p-members`, 'stranger'],
+      [`/${CLASS}/pages/no-such-page`, 'stranger'],
+    ] as const) {
+      const response = (await visit(address, { who })).result as Response;
+      expect(response.headers.get('Cache-Control'), `${address} ${who}`).toBe(
+        who ? 'private, no-store' : 'no-store'
+      );
+    }
+  });
+});
+
+test.describe('a draft costs what an unknown id costs', () => {
+  test('one read, with or without a slug, for every visitor', async () => {
+    for (const who of [null, 'student-x', 'owner-x']) {
+      const reads: Record<string, number> = {};
+      for (const pageId of ['no-such-page', 'p-draft', 'p-draft-members', 'p-draft-noslug']) {
+        fakes.pageReads = [];
+        fakes.slugReads = [];
+        await expect404(`/${CLASS}/pages/${pageId}`, { who });
+        reads[pageId] = fakes.pageReads.length + fakes.slugReads.length;
+      }
+      expect(reads, String(who)).toEqual({
+        'no-such-page': 1,
+        'p-draft': 1,
+        'p-draft-members': 1,
+        'p-draft-noslug': 1,
+      });
+    }
+  });
 });
 
 // ─── The 404s ────────────────────────────────────────────────────────────────
@@ -355,8 +549,8 @@ test.describe('everything else: the site 404, identical to not-found.tsx', () =>
     await expect404(`/${CLASS}/pages/p-y-members`);
     // The read was scoped by THIS site's classroom.
     expect(fakes.pageReads).toEqual([
-      { id: 'p-y', classroom_id: X },
-      { id: 'p-y-members', classroom_id: X },
+      { id: 'p-y', classroom_id: X, is_draft: false },
+      { id: 'p-y-members', classroom_id: X, is_draft: false },
     ]);
     // And from the other site, X's page is no page there.
     await expect404(`/dartmouth-cs53-26f/pages/p-pub`, { subdomain: 'cs53' });
@@ -426,8 +620,14 @@ test.describe('on a custom domain: the same answers, for its anonymous visitors'
 
   test('redirects stay on the custom domain', async () => {
     await expectRedirect(`/${CLASS}/pages/p-pub?embed=true`, '/week-1?embed=true', custom);
-    await expectRedirect(`/${CLASS}/pages/p-members`, '/members-only', custom);
     await expectRedirect(`/${CLASS}/pages/p-noslug`, '/p-noslug', custom);
+    await expectRedirect(`/${CLASS}/pages/p-reserved`, '/p-reserved', custom);
+  });
+
+  test('a members-only page goes to its id there, whatever cookie is sent', async () => {
+    await expectRedirect(`/${CLASS}/pages/p-members?embed=true`, '/p-members?embed=true', custom);
+    const withCookie = await visit(`/${CLASS}/pages/p-members`, { ...custom, who: 'owner-x' });
+    expect((withCookie.result as Response).headers.get('Location')).toBe('/p-members');
   });
 
   test('the 404s are the same', async () => {

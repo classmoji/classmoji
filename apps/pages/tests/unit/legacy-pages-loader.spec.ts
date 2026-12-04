@@ -403,6 +403,7 @@ export const siteReaderPolicy = () => ({ assetsOrigin: null, connect: true });
   './env.server.ts': stubModule("export const pagesUrl = () => 'http://pages';"),
   './pageLookup.server.ts': stubModule(`
 export const findSitePage = async () => ({ id: 'page-1', title: 'Week 1', slug: 'week-1', content_path: 'pages/week-1', is_public: true, is_draft: false });
+export const mayReadOnSite = () => true;
 `),
   '/app/utils/db.server.ts': stubModule(`
 export const ClassmojiService = { site: {
