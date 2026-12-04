@@ -7,6 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { stepLayout } from '@classmoji/page-schema/sections';
 
 import { stepSideMenuShift } from '~/components/editor/AlignedSideMenuController.tsx';
+import { previewHighlightCss } from '~/components/preview/previewHighlight.ts';
 import { stepStylesheet } from '~/utils/stepStyles.ts';
 import { mountReader } from '../helpers/readerHarness.ts';
 
@@ -346,6 +347,45 @@ test.describe('the guide line beside a nested list', () => {
       });
     }
   }
+});
+
+test.describe("the agent-edit preview's mark on a step", () => {
+  test('the circle stays on the step line, for an H1 and a nested H2', async ({ page }) => {
+    const blocks = [
+      heading('s1', 1, true),
+      paragraph('p1'),
+      heading('a1', 2, true),
+      paragraph('pa1'),
+      heading('a2', 2, true),
+      heading('s2', 1, true),
+    ];
+    await mountReader(page, blocks, { width: 700 });
+    const marks = previewHighlightCss({ changed: ['s1'], added: ['a1'], removed: 0 }, 'marked');
+    await page.evaluate(marks => {
+      document.querySelector('.site-article')!.classList.add('marked');
+      const style = document.createElement('style');
+      style.textContent = marks;
+      document.head.appendChild(style);
+    }, marks);
+    // Each step's circle centre against the x of the line on its own outer block.
+    const offsets = () =>
+      page.evaluate(() =>
+        ['s1', 'a1', 'a2'].map(id => {
+          const outer = document.querySelector(`.bn-block-outer[data-id="${id}"]`) as HTMLElement;
+          const content = outer.querySelector(':scope > .bn-block > .bn-block-content')!;
+          const circle = getComputedStyle(content, '::before');
+          const centre =
+            content.getBoundingClientRect().left +
+            parseFloat(circle.left) +
+            parseFloat(circle.width) / 2;
+          const xs = getComputedStyle(outer).backgroundPositionX.split(',').map(parseFloat);
+          const line = outer.getBoundingClientRect().left + Math.max(...xs) + 0.75;
+          return Math.round(centre - line);
+        })
+      );
+    // Polled: a pseudo-element can be restyled a moment after the sheet lands.
+    await expect.poll(offsets).toEqual([0, 0, 0]);
+  });
 });
 
 test.describe('a heading that is both a step and checkable', () => {

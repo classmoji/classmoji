@@ -1140,7 +1140,8 @@
 }
 
 /* The circle is the heading's `::before`, drawn 46px to the left of its text
-   (the step's indent). It is empty, so invisible, until a generated rule gives
+   (the step's indent; plus `--pg-mark-shift`, set by the agent-edit preview's
+   mark, which moves the heading's box left while the step line stays put). It is empty, so invisible, until a generated rule gives
    it the step's number: a heading with the prop at another level, or a step
    the generated rules do not know, shows nothing. Only H1 and H2 are steps. */
 .page-editor
@@ -1160,7 +1161,7 @@
   )::before {
   content: '';
   position: absolute;
-  left: -46px;
+  left: calc(-46px + var(--pg-mark-shift, 0px));
   top: 0;
   box-sizing: border-box;
   width: 30px;
@@ -1190,7 +1191,7 @@
     [data-level='2']
   )[data-checkable='true']
   .pg-section-check {
-  left: -78px;
+  left: calc(-78px + var(--pg-mark-shift, 0px));
 }
 
 .pg-reader-sections[data-section-checks='inline']
@@ -1206,5 +1207,5 @@
     [data-level='2']
   )[data-checkable='true']
   .pg-checkable-badge {
-  left: -70px;
+  left: calc(-70px + var(--pg-mark-shift, 0px));
 }
