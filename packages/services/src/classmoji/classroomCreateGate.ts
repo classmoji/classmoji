@@ -74,12 +74,15 @@ export const finishArchiveAndContinue = async ({
   newClassroomId,
   archiveClassroomId,
   userId,
+  tool,
   impersonatedBy = null,
   lifecycle = classroomLifecycleService,
 }: {
   newClassroomId: string;
   archiveClassroomId: string;
   userId: string;
+  /** Names the surface on the swap's audit rows (`web:classroom.create_archive_and_continue`). */
+  tool: string;
   /** The platform admin viewing as the user ("View as"), for the audit rows. */
   impersonatedBy?: string | null;
   lifecycle?: Pick<CreateGateLifecycle, 'swapActive'>;
@@ -89,7 +92,7 @@ export const finishArchiveAndContinue = async ({
       activateClassroomId: newClassroomId,
       archiveClassroomId,
       actorUserId: userId,
-      tool: 'web:classroom.create_archive_and_continue',
+      tool,
       ...(impersonatedBy ? { impersonatedBy } : {}),
     });
     return null;

@@ -18,6 +18,12 @@ export {
 export const gateClassroomCreate = (userId: string, archiveClassroomId: unknown) =>
   gateWith(userId, archiveClassroomId, ClassmojiService.classroomLifecycle);
 
+/** The web's archive-and-continue, under its own tool name. */
 export const finishArchiveAndContinue = (
-  args: Omit<Parameters<typeof finishWith>[0], 'lifecycle'>
-) => finishWith({ ...args, lifecycle: ClassmojiService.classroomLifecycle });
+  args: Omit<Parameters<typeof finishWith>[0], 'lifecycle' | 'tool'>
+) =>
+  finishWith({
+    ...args,
+    tool: 'web:classroom.create_archive_and_continue',
+    lifecycle: ClassmojiService.classroomLifecycle,
+  });
