@@ -11,7 +11,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { mountReader } from '../helpers/readerHarness.ts';
-import { everyBlock, li, p } from '../matrix/blocks.ts';
+import { everyBlock, li, p, table } from '../matrix/blocks.ts';
 
 const SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="200"><rect width="360" height="200" fill="#9db7e8"/></svg>';
@@ -229,4 +229,79 @@ test('a centred or right-aligned list item keeps its marker beside its text', as
   expect([m[4].rightOffset, m[5].rightOffset]).toEqual([0, 0]);
   expect(m[2].leftOffset).toBeGreaterThan(100);
 });
+
+for (const dark of [false, true]) {
+  test(`table rows: one line between rows, header columns too, author colours kept (${dark ? 'dark' : 'light'})`, async ({
+    page,
+  }) => {
+    await mountReader(
+      page,
+      [
+        table({ label: 'Head' }),
+        table({ label: 'Plain', headerRows: 0 }),
+        table({ label: 'Side', headerRows: 0, headerCols: 1, coloredCell: 'red' }),
+      ],
+      { width: 700 }
+    );
+    await page.evaluate(d => {
+      if (d) document.documentElement.classList.add('dark');
+    }, dark);
+    await page.addStyleTag({ content: NO_TRANSITIONS });
+    const cell = (label: string) => page.locator('th, td', { hasText: new RegExp(`^${label}$`) });
+    const read = () =>
+      page.evaluate(() => {
+        const cells = [...document.querySelectorAll('th, td')];
+        const byText = (t: string) => cells.find(c => c.textContent === t)!;
+        const style = (t: string) => getComputedStyle(byText(t));
+        return {
+          // Every cell's top border width, by its text.
+          tops: Object.fromEntries(
+            cells.map(c => [c.textContent, getComputedStyle(c).borderTopWidth])
+          ),
+          images: Object.fromEntries(
+            cells.map(c => [c.textContent, getComputedStyle(c).backgroundImage])
+          ),
+          red: style('Side R1 C1').backgroundColor,
+          plainGap:
+            byText('Plain R0 C0').getBoundingClientRect().top -
+            byText('Plain R0 C0').closest('table')!.getBoundingClientRect().top,
+          plainBorder: parseFloat(
+            getComputedStyle(byText('Plain R0 C0').closest('table')!).borderTopWidth
+          ),
+          sideIsTh: byText('Side R1 C0').tagName === 'TH',
+        };
+      });
+
+    const rest = await read();
+    expect(rest.sideIsTh, 'the fixture has a header column').toBe(true);
+    // (c) A table with no header row: no line on its first row, so its top
+    // is the table's own border alone.
+    for (const c of ['C0', 'C1', 'C2']) expect(rest.tops[`Plain R0 ${c}`]).toBe('0px');
+    expect(rest.plainGap).toBeCloseTo(rest.plainBorder, 1);
+    // (b) Lines between rows, on header-column `th` cells as on `td`.
+    for (const label of ['Head', 'Plain', 'Side'])
+      for (const r of ['R1', 'R2'])
+        for (const c of ['C0', 'C1', 'C2'])
+          expect(rest.tops[`${label} ${r} ${c}`], `${label} ${r} ${c}`).toBe('1px');
+    for (const c of ['C0', 'C1', 'C2']) expect(rest.tops[`Head R0 ${c}`]).toBe('0px');
+
+    // Hover a body row of the header-column table.
+    await cell('Side R1 C2').hover();
+    const hovered = await read();
+    // (a) The author's colour survives the hover.
+    expect(hovered.red).toBe(rest.red);
+    expect(hovered.red).not.toBe('rgba(0, 0, 0, 0)');
+    // (b) The whole row is tinted, its `th` as its `td`, the red cell too.
+    const tint = hovered.images['Side R1 C2'];
+    expect(tint).toMatch(/gradient/);
+    expect(hovered.images['Side R1 C0']).toBe(tint);
+    expect(hovered.images['Side R1 C1']).toBe(tint);
+    expect(hovered.images['Side R2 C0']).toBe('none');
+
+    // A header row is never tinted.
+    await cell('Head R0 C1').hover();
+    const header = await read();
+    for (const c of ['C0', 'C1', 'C2']) expect(header.images[`Head R0 ${c}`]).toBe('none');
+  });
+}
 

@@ -48,31 +48,42 @@ export const image = () =>
     showPreview: true,
     previewWidth: 360,
   });
-export const table = () => ({
+/**
+ * A 3×3 table. By default its first row is a header row; `headerRows: 0` is
+ * the table the slash menu inserts, `headerCols: 1` makes the first cell of
+ * every row a header cell (`th`), and `coloredCell` gives the middle cell an
+ * author background colour. Each cell reads `<label> R<row> C<col>`.
+ */
+export const table = ({
+  label = 'T',
+  headerRows = 1,
+  headerCols = 0,
+  coloredCell,
+}: {
+  label?: string;
+  headerRows?: number;
+  headerCols?: number;
+  coloredCell?: string;
+} = {}) => ({
   id: id(),
   type: 'table',
   props: {},
   children: [],
   content: {
     type: 'tableContent',
-    columnWidths: [null, null],
-    headerRows: 1,
-    rows: [
-      {
-        cells: [0, 1].map(i => ({
-          type: 'tableCell',
-          props: { colspan: 1 },
-          content: [text('Head ' + i)],
-        })),
-      },
-      {
-        cells: [0, 1].map(i => ({
-          type: 'tableCell',
-          props: { colspan: 1 },
-          content: [text('Cell ' + i)],
-        })),
-      },
-    ],
+    columnWidths: [null, null, null],
+    ...(headerRows ? { headerRows } : {}),
+    ...(headerCols ? { headerCols } : {}),
+    rows: [0, 1, 2].map(row => ({
+      cells: [0, 1, 2].map(col => ({
+        type: 'tableCell',
+        props: {
+          colspan: 1,
+          ...(coloredCell && row === 1 && col === 1 ? { backgroundColor: coloredCell } : {}),
+        },
+        content: [text(`${label} R${row} C${col}`)],
+      })),
+    })),
   },
 });
 export const columns = (...cols: unknown[][]) =>
@@ -125,8 +136,10 @@ export function everyBlock(): unknown[] {
     quote('A quote block.'),
     b('divider'),
     callout('A callout block with an emoji.'),
-    h(2, 'Table'),
-    table(),
+    h(2, 'Tables'),
+    table({ label: 'Head' }),
+    table({ label: 'Plain', headerRows: 0 }),
+    table({ label: 'Side', headerRows: 0, headerCols: 1, coloredCell: 'red' }),
     h(2, 'Code and terminal'),
     code('const a = 1;\nconsole.log(a);'),
     terminal('npm install\nnpm run dev'),
