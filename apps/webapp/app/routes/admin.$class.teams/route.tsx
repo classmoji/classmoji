@@ -110,6 +110,7 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
       <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <TeamsTagTable
           teams={filteredTeams}
+          query={query}
           onView={team => navigate(`./${team.slug}/edit`)}
           onDelete={onDeleteTeam}
           emptyText={
