@@ -23,7 +23,6 @@
     "./import-source-access": "./src/classmoji/classroomImportSource.ts",
     "./classroom-import-contract": "./src/classmoji/classroomImport.contract.ts",
     "./github-org-admin": "./src/git/githubOrgAdmin.ts",
-    "./classroom-content-namespace": "./src/classmoji/classroomContentNamespace.ts",
     "./classroom-create-gate": "./src/classmoji/classroomCreateGate.ts",
     "./markdown-importer": "./src/content/markdownImporter.ts",
     "./page-import-contract": "./src/classmoji/pageImport.contract.ts",

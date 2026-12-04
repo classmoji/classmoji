@@ -69,6 +69,7 @@ const CREATOR = {
 const importModules = (actor = CREATOR) =>
   run({
     state: {
+      preparedFor: actor.userId,
       sourceClassroomId: SOURCE,
       configSelections: {},
       contentSelections: { modules: true },

@@ -20,9 +20,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * modules phase, beside the modules the repository copy made (`id_maps`),
  * which that phase reuses.
  *
- * Moved from the webapp's create-classroom action test; the action's own
- * wiring stays there (apps/webapp `_user.create-classroom`
- * `action.quizImport.test.ts`).
+ * Moved from the webapp's create-classroom action test; the create's own
+ * wiring of the import is `classroomCreate.service.test.ts`.
  */
 
 const mocks = vi.hoisted(() => ({

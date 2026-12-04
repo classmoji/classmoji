@@ -1,0 +1,816 @@
+/**
+ * Creating a classroom, on Github or on Gitlab, with an optional class-to-class
+ * import and the Free plan's "Archive X and continue": the sequence the web's
+ * create wizard runs (apps/webapp `_user.create-classroom/action.ts`), for any
+ * caller that has the acting user's own credentials.
+ *
+ * Two entry points, not one with a provider switch: the checks run in a
+ * different order on each provider, the Gitlab one records its group before
+ * it can refuse the slug, and several refusals are worded differently.
+ *
+ * Every read and write is scoped by what the caller's own credentials prove:
+ * a Github organization only from a Github organization row, and only once
+ * Github says the user administers it (with the user's own token), a Gitlab
+ * group only from the groups the user's own Gitlab connection administers, a
+ * class to archive only from the user's own active classes, an import source
+ * only where the user owns or teaches.
+ *
+ * Who did it is the `actor` (the creator, OWNER of the new classroom, with the
+ * tool naming the create): the CLASSROOM / CREATE row is written for them (its
+ * result is a created outcome's `audit`), the import's rows for them under
+ * `tools.import`, and the archive swap's under `tools.archiveAndContinue`. The
+ * caller names the tools; nothing here does.
+ */
+import getPrisma from '@classmoji/database';
+import {
+  canonicalTimeZone,
+  defaultContentRepoName,
+  GITLAB_PROJECTS_SUBGROUP,
+  GITLAB_TEAMS_SUBGROUP,
+  sanitizeRepoName,
+  scopeGitlabId,
+} from '@classmoji/utils';
+import {
+  ensureClassroomTeam,
+  getGitProvider,
+  GitHubProvider,
+  GitLabProvider,
+} from '../git/index.ts';
+import { readOrganizationAdmin } from '../git/githubOrgAdmin.ts';
+import { recordForActor, type AuditActor, type ServiceAudit } from './audit.service.ts';
+import { pickContentNamespace } from './classroomContentNamespace.ts';
+import {
+  finishArchiveAndContinue,
+  gateClassroomCreate,
+  type CreateGate,
+} from './classroomCreateGate.ts';
+import * as classroomImportService from './classroomImport.service.ts';
+import * as classroomLifecycleService from './classroomLifecycle.service.ts';
+import * as classroomService from './classroom.service.ts';
+import { ClassroomSlugUnavailableError, createWithUniqueClassroomSlug } from './classroomSlug.ts';
+import * as gitlabConnectionService from './gitlabConnection.service.ts';
+import * as gitlabInstanceService from './gitlabInstance.service.ts';
+import * as gitOrganizationService from './gitOrganization.service.ts';
+import * as pageService from './page.service.ts';
+import type { ActiveClassroomSummary } from './planOwner.service.ts';
+import * as userService from './user.service.ts';
+
+/** Why a create was refused: one code per distinct refusal. */
+export type CreateRefusalReason =
+  // Both providers
+  | 'name_required'
+  | 'import_refused'
+  | 'active_class_limit'
+  | 'not_active_class'
+  | 'empty_slug'
+  | 'slug_taken'
+  // Github
+  | 'no_github_token'
+  | 'user_not_found'
+  | 'git_org_not_found'
+  | 'not_org_admin'
+  | 'org_admin_check_failed'
+  | 'github_app_not_connected'
+  | 'github_org_renamed'
+  | 'github_rate_limited'
+  | 'content_repo_taken'
+  | 'content_repo_exists'
+  | 'content_repo_race'
+  // Gitlab
+  | 'gitlab_group_required'
+  | 'gitlab_not_connected'
+  | 'gitlab_unreachable'
+  | 'not_group_admin'
+  | 'gitlab_subgroup_exists'
+  | 'gitlab_subgroup_failed';
+
+export type CreateOutcome =
+  | {
+      ok: true;
+      /** The classroom made; `slug` is the one that won the slug retry. */
+      classroom: { id: string; slug: string };
+      successMessage: string;
+      /** A sentence when "Archive X and continue" could not finish, else null. */
+      activationWarning: string | null;
+      importJobId: string | null;
+      importWarnings: string[];
+      /** The source's org or group when this environment could not read it, else null. */
+      unreachableSourceOrg: string | null;
+      /** The CLASSROOM / CREATE row: written, or owed and not written. */
+      audit: ServiceAudit;
+    }
+  | {
+      ok: false;
+      reason: CreateRefusalReason;
+      message: string;
+      /** With `active_class_limit`: the creator's classes holding the slot (may be empty). */
+      activeClassrooms?: ActiveClassroomSummary[];
+    };
+
+/** The tools of the rows the create hands on (the CREATE row's is the actor's). */
+export interface CreateTools {
+  /** The import's rows (`web:classroom.import`). */
+  import: string;
+  /** The archive-and-continue swap's rows (`web:classroom.create_archive_and_continue`). */
+  archiveAndContinue: string;
+}
+
+/** The Github create's refusal when the caller has no Github token. */
+export const GITHUB_REQUIRED_MESSAGE = 'Creating a classroom currently requires Github.';
+
+/**
+ * The create wizard's slug rule, the same as the web's `slugify`
+ * (apps/webapp `_user.create-classroom/utils.ts`). Not the services'
+ * `classroomSlug.slugify`, which coerces a non-string with `String()`: a
+ * request body's non-string name throws here, as it did in the web action.
+ */
+const slugifyName = (str: string) =>
+  str
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+const refuse = (
+  reason: CreateRefusalReason,
+  message: string
+): Extract<CreateOutcome, { ok: false }> => ({ ok: false, reason, message });
+
+const limitRefusal = (
+  message: string,
+  activeClassrooms: ActiveClassroomSummary[]
+): Extract<CreateOutcome, { ok: false }> => ({
+  ok: false,
+  reason: 'active_class_limit',
+  message,
+  activeClassrooms,
+});
+
+/** The gate's refusal as a create refusal: the limit (with its classes), or a class not theirs. */
+const gateRefusal = (
+  gate: Extract<CreateGate, { ok: false }>
+): Extract<CreateOutcome, { ok: false }> =>
+  'activeClassLimit' in gate.response
+    ? limitRefusal(gate.response.error, gate.response.activeClassLimit.activeClassrooms)
+    : refuse('not_active_class', gate.response.error);
+
+/** The caller's actor must be the creator, who becomes the classroom's OWNER. */
+const assertCreator = (userId: string, actor: AuditActor) => {
+  if (actor.userId !== userId || actor.role !== 'OWNER') {
+    throw new Error('classroomCreate: the actor must be the creating user, as OWNER');
+  }
+};
+
+interface CreateCommon {
+  /** The signed-in user creating the classroom (its OWNER and plan owner). */
+  userId: string;
+  name: unknown;
+  slug?: unknown;
+  /** The creator's browser zone; validated, else the course starts with none. */
+  timezone?: unknown;
+  importConfig?: unknown;
+  /** "Archive X and continue": one of the user's own active classes. */
+  archiveClassroomId?: unknown;
+  actor: AuditActor;
+  tools: CreateTools;
+}
+
+/** The new classroom's first row: CLASSROOM / CREATE in it, for its creator. */
+const recordCreate = (
+  actor: AuditActor,
+  classroomId: string,
+  data: {
+    provider: 'GITHUB' | 'GITLAB';
+    gitOrganizationId: string;
+    status: 'ACTIVE' | 'LOCKED';
+    state: classroomImportService.ImportRequestState;
+  }
+) =>
+  recordForActor(actor, {
+    classroomId,
+    action: 'CREATE',
+    resourceType: 'CLASSROOM',
+    resourceId: classroomId,
+    data: {
+      provider: data.provider,
+      git_organization_id: data.gitOrganizationId,
+      status: data.status,
+      ...(data.state.importRequested && data.state.sourceClassroomId
+        ? { import_source_classroom_id: data.state.sourceClassroomId }
+        : {}),
+    },
+  });
+
+/** "Archive X and continue", once the new classroom is provisioned; null when not asked. */
+const finishSwap = (
+  gate: Extract<CreateGate, { ok: true }>,
+  classroomId: string,
+  userId: string,
+  actor: AuditActor,
+  tools: CreateTools
+) =>
+  gate.archiveClassroomId
+    ? finishArchiveAndContinue({
+        newClassroomId: classroomId,
+        archiveClassroomId: gate.archiveClassroomId,
+        userId,
+        tool: tools.archiveAndContinue,
+        impersonatedBy: actor.impersonatedBy ?? null,
+      })
+    : Promise.resolve(null);
+
+/**
+ * Create a classroom in a Github organization the user administers.
+ * `githubToken` is the user's own Github token (the org-admin check is asked
+ * of Github with it); `gitOrgId` is the organization's row.
+ */
+export async function createGithub({
+  userId,
+  githubToken,
+  gitOrgId,
+  name,
+  slug: slugInput,
+  contentRepo: contentRepoInput,
+  timezone: browserTimeZone,
+  importConfig,
+  archiveClassroomId,
+  actor,
+  tools,
+}: CreateCommon & {
+  githubToken: string | null;
+  gitOrgId: unknown;
+  contentRepo?: unknown;
+}): Promise<CreateOutcome> {
+  assertCreator(userId, actor);
+
+  if (!githubToken) {
+    return refuse('no_github_token', GITHUB_REQUIRED_MESSAGE);
+  }
+  const octokit = GitHubProvider.getUserOctokit(githubToken);
+
+  const user = await userService.findById(userId);
+
+  if (!user) {
+    return refuse('user_not_found', 'Unauthorized');
+  }
+
+  // The creator's browser zone becomes the course's time zone. Validated
+  // against Intl and stored canonically; anything else is dropped (the course
+  // simply starts with no zone, which the owner can set in General settings)
+  // rather than failing the creation over a rendering preference.
+  const initialTimeZone = canonicalTimeZone(browserTimeZone);
+
+  if (!name) {
+    return refuse('name_required', 'Classroom name is required');
+  }
+
+  // Get GitOrganization. Reassigned by the installation guard below, which may
+  // hand back a repaired row carrying the installation id (and current login).
+  let gitOrg = await getPrisma().gitOrganization.findUnique({
+    where: { id: gitOrgId as string },
+  });
+
+  // A row that is not a Github organization is answered as a missing one.
+  if (!gitOrg || gitOrg.provider !== 'GITHUB') {
+    return refuse('git_org_not_found', 'GitHub organization not found');
+  }
+  // The row's own id from here on: the one the lookup above matched.
+  const orgId = gitOrg.id;
+
+  // Verify user is admin in the selected organization, asked of Github with
+  // the user's own token (githubOrgAdmin.ts).
+  try {
+    const organization = await readOrganizationAdmin(octokit, gitOrg.login);
+
+    if (!organization?.viewerCanAdminister) {
+      return refuse('not_org_admin', 'You must be an organization admin to create a classroom');
+    }
+  } catch (error: unknown) {
+    console.error('Error checking org membership:', error instanceof Error ? error.message : error);
+    return refuse('org_admin_check_failed', 'Unable to verify organization membership');
+  }
+
+  // An org with no installation id cannot be provisioned: `getGitProvider`
+  // throws on it, and it throws AFTER the transaction has already created the
+  // classroom, its settings and the owner membership — leaving a half-built
+  // classroom that also holds the slug the retry wants. Refuse here instead.
+  //
+  // The id is missing far more often than the app is: rows created GitHub-free
+  // by the Classroom ZIP import never had one, and a stale `installation.deleted`
+  // could clear one that a reinstall had replaced. So ask GitHub before
+  // refusing — most of these are one lookup away from working.
+  if (gitOrg.provider === 'GITHUB' && !gitOrg.github_installation_id) {
+    // `bypassCooldown` because this is a deliberate create, not a poll.
+    // The service's 15 s per-org cooldown exists to stop a button being mashed;
+    // honouring it here would have refused the create with "GitHub is rate
+    // limiting" when GitHub had never been asked — the instructor would have
+    // been told to wait on a limit that only ever lived in this process. One
+    // GitHub call per create is fine, and the in-flight map still collapses
+    // genuinely simultaneous callers into one request.
+    const repair = await gitOrganizationService.repairInstallation(gitOrg.id, {
+      bypassCooldown: true,
+    });
+
+    if (repair.status === 'connected' || repair.status === 'already-connected') {
+      if (!repair.org?.github_installation_id) {
+        return refuse(
+          'github_app_not_connected',
+          `Connect the Classmoji GitHub app to ${gitOrg.login} before creating a classroom.`
+        );
+      }
+
+      // The org admin check above ran against the login as it stood BEFORE the
+      // repair. A repaired row can come back under a different login (a rename
+      // GitHub reports on the installation), and adopting it here would mean
+      // provisioning into an organization nobody verified this user administers.
+      // Refuse and make the next attempt re-run the check against the new name.
+      if (repair.org.login !== gitOrg.login) {
+        return refuse(
+          'github_org_renamed',
+          'The GitHub organization for this classroom has changed name; reload and try again.'
+        );
+      }
+
+      gitOrg = repair.org;
+    } else if (repair.status === 'rate-limited') {
+      // With the local cooldown bypassed, this can now only be GitHub's own
+      // 403/429 (a `GitHubRateLimitedError` out of the lookup), so the sentence
+      // is allowed to name GitHub — which is what it always claimed.
+      return refuse(
+        'github_rate_limited',
+        `GitHub is rate limiting installation checks; try again in ${repair.retryAfterSeconds} seconds.`
+      );
+    } else {
+      return refuse(
+        'github_app_not_connected',
+        `Connect the Classmoji GitHub app to ${gitOrg.login} before creating a classroom.`
+      );
+    }
+  }
+  const org = gitOrg;
+
+  // Slug: prefer client-provided (user override / suggestion) when present, else derive from name.
+  // The slug is globally unique, so this is only the FIRST candidate — the
+  // create below retries down `slug`, `slug-{org}`, `slug-N` and the row's own
+  // slug is what gets returned.
+  const slug =
+    slugInput && typeof slugInput === 'string'
+      ? slugifyName(slugInput)
+      : slugifyName(name as string);
+
+  // An empty slug is not a URL. Refuse here rather than store one and let the
+  // global unique index reject the next classroom that also slugifies to ''.
+  if (!slug) {
+    return refuse(
+      'empty_slug',
+      'That name has no letters or numbers to build a URL from — add some, or set a slug'
+    );
+  }
+
+  // Internal identifier only — names no repo, and no longer user-editable.
+  //
+  // Deliberately pinned to the ORIGINAL slug and NOT re-derived if the slug
+  // retry suffixes it. Both this and `content_repo` below are unique PER ORG,
+  // while the slug suffix answers a GLOBAL collision — so the values picked
+  // here stay free whatever the slug ends up as. More importantly, `contentRepo`
+  // is validated against GitHub further down ("content repos must be created
+  // fresh") and may be a name the user typed; re-deriving it inside the retry
+  // would create a classroom pointing at a repo name that gate never saw.
+  const contentNamespace = await pickContentNamespace(orgId, org.login, slug);
+
+  // Content repo: the user's name when supplied, else `content-{namespace}`.
+  // Sanitized to what GitHub accepts so the stored name and the real repo can
+  // never diverge; an input that sanitizes away entirely falls back to the
+  // default rather than storing an empty name.
+  const contentRepo =
+    (typeof contentRepoInput === 'string' ? sanitizeRepoName(contentRepoInput) : '') ||
+    defaultContentRepoName(contentNamespace);
+
+  // Two classrooms in one org sharing a content repo would share (and could
+  // overwrite or delete) each other's content. The DB unique constraint
+  // backstops the race; this check gives a friendly error.
+  const repoTaken = await getPrisma().classroom.findFirst({
+    where: { git_org_id: orgId, content_repo: contentRepo },
+    select: { slug: true },
+  });
+  if (repoTaken) {
+    return refuse(
+      'content_repo_taken',
+      `Content repo '${contentRepo}' is already used by classroom '${repoTaken.slug}' in this organization — pick a different name`
+    );
+  }
+
+  // The content repo must be created FRESH. ensureContentRepo adopts a repo
+  // that already exists rather than failing, so an existing name here would
+  // silently make a student/template repo into this classroom's content repo
+  // (and a later classroom delete would offer to delete it). Refuse up front.
+  // Availability is best-effort: a failed check (network, rate limit) must not
+  // block creation — the DB constraint and ensure behavior are unchanged.
+  try {
+    await octokit.rest.repos.get({ owner: org.login, repo: contentRepo });
+    return refuse(
+      'content_repo_exists',
+      `Repository '${contentRepo}' already exists in ${org.login} — content repos must be created fresh; pick another name`
+    );
+  } catch (error: unknown) {
+    if ((error as { status?: number })?.status !== 404) {
+      console.warn(
+        `Could not verify content repo availability for ${org.login}/${contentRepo}:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+  }
+
+  // ALL validation that can refuse creation must run BEFORE the transaction —
+  // returning an error after it leaves an orphaned classroom that also blocks
+  // a same-slug retry. Source-ownership for imports is part of that gate.
+  const prepared = await classroomImportService.prepare(user.id, importConfig);
+  if ('error' in prepared) return refuse('import_refused', prepared.error);
+
+  // The Free plan's one-active-class rule (classroomCreateGate.ts).
+  const gate = await gateClassroomCreate(user.id, archiveClassroomId);
+  if (!gate.ok) return gateRefusal(gate);
+
+  // Create Classroom, Settings, and Membership in transaction.
+  //
+  // The slug guard wraps the WHOLE `$transaction` call: a P2002 inside an
+  // interactive transaction aborts it (Postgres 25P02), so retrying from within
+  // would fail every remaining candidate. `classroom.slug` below is therefore
+  // the slug that actually won, which is what the response redirects on.
+  let classroom;
+  try {
+    const created = await createWithUniqueClassroomSlug(
+      { slug, orgLogin: org.login },
+      classroomSlug =>
+        getPrisma().$transaction(async tx => {
+          // Re-checked under the creator's plan-owner lock, so two creates at
+          // once cannot both take the last slot.
+          if (gate.status === 'ACTIVE') {
+            await classroomLifecycleService.assertCanCreateActive(tx, user.id);
+          }
+          const row = await tx.classroom.create({
+            data: {
+              git_org_id: orgId,
+              slug: classroomSlug,
+              name: name as string,
+              content_namespace: contentNamespace,
+              content_repo: contentRepo,
+              created_by: user.id,
+              plan_owner_id: user.id,
+              status: gate.status,
+            },
+          });
+
+          await tx.classroomSettings.create({
+            data: { classroom_id: row.id, timezone: initialTimeZone },
+          });
+
+          await tx.classroomMembership.create({
+            data: {
+              classroom_id: row.id,
+              user_id: user.id,
+              role: 'OWNER',
+              has_accepted_invite: true,
+            },
+          });
+
+          return row;
+        })
+    );
+    classroom = created.result;
+  } catch (error: unknown) {
+    if (error instanceof ClassroomSlugUnavailableError) {
+      return refuse(
+        'slug_taken',
+        `'${slug}' and every variation of it are already taken — pick a different slug`
+      );
+    }
+    if (classroomLifecycleService.isActiveClassroomLimitError(error)) {
+      return limitRefusal(error.message, error.activeClassrooms ?? []);
+    }
+    // Unique-constraint race on something the guard does NOT retry: the content
+    // repo or the internal namespace, claimed between the pre-checks and the
+    // insert. A slug collision is no longer one of these, and the collision can
+    // be with a classroom in any organization — the slug is globally unique.
+    if ((error as { code?: string })?.code === 'P2002') {
+      return refuse(
+        'content_repo_race',
+        'That content repo name was just taken in this organization — adjust and try again'
+      );
+    }
+    throw error;
+  }
+
+  // The classroom exists, with its creator as OWNER: its first row. The
+  // import below, the teams and an archive swap record their own.
+  const audit = await recordCreate(actor, classroom.id, {
+    provider: 'GITHUB',
+    gitOrganizationId: org.id,
+    status: gate.status,
+    state: prepared.state,
+  });
+
+  // Import from a source classroom if configured (`classroomImport.service.ts`).
+  // The classroom teams are made before the background work is handed off.
+  const { successMessage, importJobId, importWarnings, unreachableSourceOrg } =
+    await classroomImportService.run({
+      state: prepared.state,
+      classroom,
+      gitOrgLogin: org.login,
+      // The creator is OWNER of the classroom just made.
+      actor: { ...actor, tool: tools.import },
+      beforeBackground: async () => {
+        // Create per-classroom GitHub teams (e.g., "cs101-25w-students", "cs101-25w-assistants")
+        const gitProvider = getGitProvider(org);
+
+        try {
+          await ensureClassroomTeam(gitProvider, org.login, classroom, 'STUDENT');
+        } catch (error: unknown) {
+          console.error(
+            `Failed to create students team: ${error instanceof Error ? error.message : error}`
+          );
+        }
+
+        try {
+          await ensureClassroomTeam(gitProvider, org.login, classroom, 'ASSISTANT');
+        } catch (error: unknown) {
+          console.error(
+            `Failed to create assistants team: ${error instanceof Error ? error.message : error}`
+          );
+        }
+      },
+    });
+
+  // "Archive X and continue": only now that the class exists and its teams
+  // were set up is the old class archived and this one made active.
+  const activationWarning = await finishSwap(gate, classroom.id, user.id, actor, tools);
+
+  return {
+    ok: true,
+    classroom: { id: classroom.id, slug: classroom.slug },
+    successMessage,
+    activationWarning,
+    importJobId,
+    importWarnings,
+    unreachableSourceOrg,
+    audit,
+  };
+}
+
+/**
+ * Create a classroom on GitLab: the group is the organization (connected
+ * through the user's GitLab connection, the counterpart of the Github App
+ * installation) and the classroom gets its own subgroup, which holds its
+ * student projects and whose members are its staff. `groupId` must be one of
+ * the groups the user's own connection administers.
+ */
+export async function createGitlab({
+  userId,
+  groupId: groupIdInput,
+  name: nameInput,
+  slug: slugInput,
+  timezone,
+  importConfig,
+  archiveClassroomId,
+  actor,
+  tools,
+}: CreateCommon & { groupId: unknown }): Promise<CreateOutcome> {
+  assertCreator(userId, actor);
+
+  const name = typeof nameInput === 'string' ? nameInput.trim() : '';
+  if (!name) return refuse('name_required', 'Classroom name is required');
+  const groupId =
+    typeof groupIdInput === 'string' || typeof groupIdInput === 'number'
+      ? String(groupIdInput)
+      : '';
+  if (!groupId) return refuse('gitlab_group_required', 'Pick a Gitlab group');
+
+  const connection = await gitlabConnectionService.findForUser(userId);
+  if (!connection) return refuse('gitlab_not_connected', 'Connect Gitlab first.');
+
+  // Import checks that can refuse the create run before anything is made.
+  const prepared = await classroomImportService.prepare(userId, importConfig ?? null);
+  if ('error' in prepared) return refuse('import_refused', prepared.error);
+
+  // The Free plan's one-active-class rule (classroomCreateGate.ts).
+  const gate = await gateClassroomCreate(userId, archiveClassroomId);
+  if (!gate.ok) return gateRefusal(gate);
+
+  // The connection's instance: gitlab.com, or the school's own GitLab.
+  const instanceId = connection.gitlab_instance_id ?? null;
+  const host = await gitlabInstanceService.hostFor(instanceId);
+  const provider = new GitLabProvider(
+    groupId,
+    null,
+    () => gitlabConnectionService.getConnectionToken(connection.id),
+    host
+  );
+
+  // The group must be one the connection's user administers (Maintainer+),
+  // exactly the list the picker offered. Never trust the id alone.
+  let group;
+  try {
+    group = (await provider.listGroups()).find(g => String(g.id) === groupId);
+  } catch (error: unknown) {
+    return refuse(
+      'gitlab_unreachable',
+      error instanceof Error ? error.message : 'Could not reach Gitlab'
+    );
+  }
+  if (!group) {
+    return refuse('not_group_admin', 'You need to be an Owner or Maintainer of that Gitlab group.');
+  }
+
+  // The GitLab counterpart of the org row an installation creates. The first
+  // connection to reach a group backs it; later ones don't take it over.
+  // Group ids repeat across instances: a self-managed one's are scoped.
+  const providerId = scopeGitlabId(instanceId, group.id);
+  const existing = await getPrisma().gitOrganization.findUnique({
+    where: { provider_provider_id: { provider: 'GITLAB', provider_id: providerId } },
+  });
+  const gitOrg = existing
+    ? await getPrisma().gitOrganization.update({
+        where: { id: existing.id },
+        data: {
+          login: group.full_path,
+          base_url: host,
+          ...(existing.gitlab_connection_id ? {} : { gitlab_connection_id: connection.id }),
+        },
+      })
+    : await getPrisma().gitOrganization.create({
+        data: {
+          provider: 'GITLAB',
+          provider_id: providerId,
+          login: group.full_path,
+          base_url: host,
+          gitlab_instance_id: instanceId,
+          gitlab_connection_id: connection.id,
+        },
+      });
+
+  const slug = slugifyName(typeof slugInput === 'string' && slugInput ? slugInput : name);
+  if (!slug) {
+    return refuse(
+      'empty_slug',
+      'That name has no letters or numbers to build a URL from — add some'
+    );
+  }
+  const contentNamespace = await pickContentNamespace(gitOrg.id, gitOrg.login, slug);
+  const groupShortName = group.full_path.split('/').pop() ?? group.full_path;
+
+  let classroom;
+  try {
+    const created = await createWithUniqueClassroomSlug(
+      { slug, orgLogin: groupShortName },
+      classroomSlug =>
+        getPrisma().$transaction(async tx => {
+          // Re-checked under the creator's plan-owner lock.
+          if (gate.status === 'ACTIVE') {
+            await classroomLifecycleService.assertCanCreateActive(tx, userId);
+          }
+          const row = await tx.classroom.create({
+            data: {
+              git_org_id: gitOrg.id,
+              slug: classroomSlug,
+              name,
+              content_namespace: contentNamespace,
+              content_repo: defaultContentRepoName(contentNamespace),
+              created_by: userId,
+              plan_owner_id: userId,
+              status: gate.status,
+            },
+          });
+          await tx.classroomSettings.create({
+            data: { classroom_id: row.id, timezone: canonicalTimeZone(timezone) },
+          });
+          await tx.classroomMembership.create({
+            data: {
+              classroom_id: row.id,
+              user_id: userId,
+              role: 'OWNER',
+              has_accepted_invite: true,
+            },
+          });
+          return row;
+        })
+    );
+    classroom = created.result;
+  } catch (error: unknown) {
+    if (error instanceof ClassroomSlugUnavailableError) {
+      return refuse(
+        'slug_taken',
+        `'${slug}' and every variation of it are already taken — pick another name`
+      );
+    }
+    if (classroomLifecycleService.isActiveClassroomLimitError(error)) {
+      return limitRefusal(error.message, error.activeClassrooms ?? []);
+    }
+    throw error;
+  }
+
+  // The class subgroup, named after the classroom. Its members are the staff
+  // (inherited access to every student project); students only ever join
+  // their own project. Without it the classroom can't hold repos, so a failure
+  // undoes the classroom rather than leaving a half-made one.
+  try {
+    // Never an existing subgroup: deleting the classroom deletes its subgroup,
+    // which must hold only what Classmoji made for it.
+    const subgroup = await provider.createSubgroup(group.full_path, name, classroom.slug, {
+      adopt: false,
+    });
+    await getPrisma().classroom.update({
+      where: { id: classroom.id },
+      // Created fresh above (adopt: false), so deleting the classroom may
+      // remove the whole subgroup.
+      data: { git_namespace: subgroup.full_path, git_namespace_created: true },
+    });
+  } catch (error: unknown) {
+    // Recorded like any classroom delete, marked as a create that did not
+    // finish (the delete and its row together, or neither: then the
+    // unfinished classroom is left and the error below is still the answer).
+    await classroomService
+      .deleteById(classroom.id, { actorId: userId, reason: 'create_rollback' })
+      .catch((rollbackError: unknown) => {
+        console.error(
+          '[create-classroom] Could not remove the unfinished classroom',
+          rollbackError
+        );
+      });
+    if ((error as { status?: number }).status === 422) {
+      return refuse(
+        'gitlab_subgroup_exists',
+        `A subgroup named '${classroom.slug}' already exists in ${group.full_path} on Gitlab. Pick a different classroom name, or rename or remove that subgroup.`
+      );
+    }
+    return refuse(
+      'gitlab_subgroup_failed',
+      `Could not create the class subgroup on Gitlab: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
+
+  // The classroom exists, in its own subgroup, with its creator as OWNER: its
+  // first row. (A create undone above was recorded as a delete, not this.)
+  const audit = await recordCreate(actor, classroom.id, {
+    provider: 'GITLAB',
+    gitOrganizationId: gitOrg.id,
+    status: gate.status,
+    state: prepared.state,
+  });
+
+  // `<group>/templates`: where template projects live, shared by every class
+  // in the group and kept apart from student work (GitLab's free plan has no
+  // "template repo" flag). Idempotent; the first classroom creates it.
+  try {
+    await provider.createSubgroup(group.full_path, 'Templates', 'templates');
+  } catch (error: unknown) {
+    console.error('Templates subgroup creation failed:', error);
+  }
+
+  // The whole class layout from the start, so the subgroup reads the same on
+  // day one as in week ten: `projects` (student and team projects), `teams`
+  // (team subgroups) and the Content project. Best-effort: each is also made
+  // on first use if this fails.
+  const namespace = `${group.full_path}/${classroom.slug}`;
+  for (const [path, title] of [
+    [GITLAB_PROJECTS_SUBGROUP, 'Projects'],
+    [GITLAB_TEAMS_SUBGROUP, 'Teams'],
+  ] as const) {
+    try {
+      await provider.createSubgroup(namespace, title, path);
+    } catch (error: unknown) {
+      console.error(`${title} subgroup creation failed:`, error);
+    }
+  }
+  try {
+    await pageService.ensureContentRepo(classroom.id);
+  } catch (error: unknown) {
+    console.error('Content project creation failed:', error);
+  }
+
+  // Import from a source classroom if asked (settings, repositories, and in
+  // the background content, template copies and modules); seeds the default
+  // grading scale either way.
+  const { successMessage, importJobId, importWarnings, unreachableSourceOrg } =
+    await classroomImportService.run({
+      state: prepared.state,
+      classroom,
+      gitOrgLogin: gitOrg.login,
+      // The creator is OWNER of the classroom just made.
+      actor: { ...actor, tool: tools.import },
+    });
+
+  // "Archive X and continue": the subgroup exists now, so the swap can run.
+  const activationWarning = await finishSwap(gate, classroom.id, userId, actor, tools);
+
+  return {
+    ok: true,
+    classroom: { id: classroom.id, slug: classroom.slug },
+    successMessage,
+    activationWarning,
+    importJobId,
+    importWarnings,
+    unreachableSourceOrg,
+    audit,
+  };
+}

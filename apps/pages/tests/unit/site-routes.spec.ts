@@ -150,7 +150,8 @@ test.describe("the web app's page address, `/{classroomSlug}/pages/{pageId}`", (
     expect(leafFor('/_site/pages/syllabus')).toBe('site/page.tsx');
     expect(leafFor(`${SITE}/pages`)).toBe('site/page.tsx');
     expect(leafFor(`${SITE}/pages/${PAGE_ID}`)).toBe('site/not-found.tsx');
-    expect(leafFor(`${SITE}/cs52-26f/pages/${PAGE_ID}`)).toBe('site/not-found.tsx');
+    // The same shape on a class site is the site tree's own route for it.
+    expect(leafFor(`${SITE}/cs52-26f/pages/${PAGE_ID}`)).toBe('site/pagePath.tsx');
   });
 
   test('redirects on this host, with the params React Router decodes from the path', async () => {
@@ -180,6 +181,80 @@ test.describe("the web app's page address, `/{classroomSlug}/pages/{pageId}`", (
     }
     // A path that already names a host is not this route's at all.
     expect(matchRoutes(routes, '//evil.example/pages/x')?.at(-1)?.route.id).not.toBe(ALIAS);
+  });
+});
+
+test.describe("the web app's page address on a class site, `/{classroomSlug}/pages/{pageId}`", () => {
+  const PAGE_PATH = 'site/pagePath.tsx';
+  const PAGE_ID = '3b8f2c1e-7a4d-4e5b-9c6f-1d2e3f4a5b6c';
+
+  test('reaches its route, inside the site layout', () => {
+    // Inside the layout: its 404 is the layout boundary's branded not-found.
+    const chain = chainFor(`${SITE}/dartmouth-cs52-26f/pages/${PAGE_ID}`);
+    expect(chain.at(-1)).toBe(PAGE_PATH);
+    expect(chain).toContain('site/layout.tsx');
+    expect(leafFor(`${SITE}/dartmouth-cs52-26f/pages/${PAGE_ID}/`)).toBe(PAGE_PATH);
+    // `pages` matches in any case, as every static segment does.
+    expect(leafFor(`${SITE}/dartmouth-cs52-26f/PAGES/${PAGE_ID}`)).toBe(PAGE_PATH);
+  });
+
+  test('every other site address keeps its module', () => {
+    expect(leafFor(`${SITE}`)).toBe('site/home.tsx');
+    expect(leafFor(`${SITE}/syllabus`)).toBe('site/page.tsx');
+    expect(leafFor(`${SITE}/pages`)).toBe('site/page.tsx');
+    expect(leafFor(`${SITE}/sign-in`)).toBe('site/sign-in.tsx');
+    expect(leafFor(`${SITE}/schedule`)).toBe('site/schedule.tsx');
+    expect(leafFor(`${SITE}/app`)).toBe('site/app.tsx');
+    expect(leafFor(`${SITE}/robots.txt`)).toBe('site/robots.ts');
+    // One segment short, one too many, or no `pages`: still the splat.
+    for (const pathname of [
+      `${SITE}/pages/${PAGE_ID}`,
+      `${SITE}/dartmouth-cs52-26f/pages`,
+      `${SITE}/dartmouth-cs52-26f/pages/${PAGE_ID}/more`,
+      `${SITE}/dartmouth-cs52-26f/page/${PAGE_ID}`,
+      `${SITE}/dartmouth-cs52-26f/forms/cs52-waitlist`,
+      `${SITE}/a/b`,
+      // A `%2F` stays inside its segment while React Router matches.
+      `${SITE}/dartmouth-cs52-26f%2Fpages/${PAGE_ID}`,
+    ]) {
+      expect(leafFor(pathname), pathname).toBe('site/not-found.tsx');
+    }
+  });
+
+  test('the forms bridge keeps `/forms/pages/…`, a form slugged `pages`', () => {
+    // `forms/*` scores below this route, so `forms/pages/{x}` would be taken
+    // from the bridge without its two-segment entry
+    // (`forms/:formSlug/:formSubpath`), which ties with this route and wins by
+    // being declared first.
+    for (const pathname of [
+      `${SITE}/forms/pages`,
+      `${SITE}/forms/pages/verify`,
+      `${SITE}/forms/pages/delivery`,
+      `${SITE}/forms/pages/${PAGE_ID}`,
+      `${SITE}/forms/pages/verify/`,
+      `${SITE}/forms/PAGES/verify`,
+      `${SITE}/forms/pages/a/b`,
+      `${SITE}/Forms/pages/verify`,
+      `${SITE}/forms/cs52-waitlist/verify`,
+    ]) {
+      expect(leafFor(pathname), pathname).toBe('site/forms.ts');
+    }
+    // That entry names both segments, the slug in the case it was sent.
+    const entry = matchRoutes(routes, `${SITE}/forms/PAGES/verify`)!.at(-1)!;
+    expect(entry.params).toMatchObject({
+      subdomain: 'cs52',
+      formSlug: 'PAGES',
+      formSubpath: 'verify',
+    });
+    // One or three segments: still the splat.
+    expect(matchRoutes(routes, `${SITE}/forms/pages`)!.at(-1)!.params['*']).toBe('pages');
+    expect(matchRoutes(routes, `${SITE}/forms/pages/a/b`)!.at(-1)!.params['*']).toBe('pages/a/b');
+  });
+
+  test('the top-level alias never takes a site address, and this route no top-level one', () => {
+    expect(leafFor('/_site/pages/syllabus')).toBe('site/page.tsx');
+    expect(leafFor(`/cs52-26f/pages/${PAGE_ID}`)).toBe('alias/pagePath.ts');
+    expect(leafFor(`/_site/cs52/pages/${PAGE_ID}`)).toBe('site/not-found.tsx');
   });
 });
 

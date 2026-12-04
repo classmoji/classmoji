@@ -44,6 +44,7 @@ import {
   callsService,
   createActionAuditChecker,
   localWriters,
+  toolIn,
 } from '@classmoji/utils/testing/action-audit';
 import { REPO_ROOT } from '@classmoji/utils/testing/route-actions';
 
@@ -72,8 +73,11 @@ const QUIZ_TIMING =
 /** Every (route, intent) the webapp handles, classified. Keys: `<route id>#<intent>`. */
 const ACTIONS: Record<string, Entry> = {
   // ── account and platform ──
-  '_user.create-classroom#create-gitlab': 'route:web:classroom.create',
-  '_user.create-classroom#*': 'route:web:classroom.create',
+  // The service writes the CREATE row for the actor, hands the import its rows
+  // (`classroomImport.run` and the `classroom-import` run) and the archive
+  // swap its own, under the tools the route names (SERVICE_TOOLS below).
+  '_user.create-classroom#create-gitlab': 'service:classroomCreate.createGitlab',
+  '_user.create-classroom#*': 'service:classroomCreate.createGithub',
   '_user.import-classroom#*': 'route:web:github_classroom.import',
   '_user.select-organization#*': 'route:select-organization',
   '_user.settings.billing#createCheckoutSession':
@@ -350,9 +354,6 @@ const OWN_ACTOR_TASKS = new Set(['update_regrade_request']);
 
 /** Intents whose writer is in a helper file of their own, read with them. */
 const WRITER_IN: Record<string, string> = {
-  // A Gitlab classroom is made, and its CREATE row written, by its own helper.
-  '_user.create-classroom#create-gitlab':
-    'apps/webapp/app/routes/_user.create-classroom/createGitLabClassroom.server.ts',
   // The calendars' rows (and their tool names) come from one builder.
   'admin.$class.calendar#create': 'apps/webapp/app/utils/calendarAudit.ts',
   'admin.$class.calendar#update': 'apps/webapp/app/utils/calendarAudit.ts',
@@ -374,6 +375,32 @@ const WRITER_IN: Record<string, string> = {
     'apps/webapp/app/routes/admin.$class.assignments_.$id.assign-graders/utils.ts',
   'admin.$class.repos_.$title.assign-graders#*':
     'apps/webapp/app/routes/admin.$class.assignments_.$id.assign-graders/utils.ts',
+};
+
+/**
+ * `service:` intents whose service writes rows under more than the actor's
+ * tool: the route hands it the other tools, and must name each one (in its
+ * own code or the code it shares with its other intents).
+ */
+const SERVICE_TOOLS: Record<string, string[]> = {
+  '_user.create-classroom#*': [
+    'web:classroom.create',
+    'web:classroom.import',
+    'web:classroom.create_archive_and_continue',
+  ],
+  '_user.create-classroom#create-gitlab': [
+    'web:classroom.create',
+    'web:classroom.import',
+    'web:classroom.create_archive_and_continue',
+  ],
+};
+
+/** The tools of `tools` that `intent` does not name (its own code, or the code it shares). */
+const missingServiceTools = (intent: WebActionIntent, tools: string[]) => {
+  const file = stripComments(readFileSync(resolve(REPO_ROOT, intent.file), 'utf8'));
+  return tools.filter(
+    tool => !toolIn(`${intent.shared}\n${intent.text}`, file, tool, intent.intent)
+  );
 };
 
 const helperText = (key: string) =>
@@ -735,6 +762,26 @@ describe('the web-action reader', () => {
     ]);
   });
 
+  it('finds the tools an intent hands its service, in its own code or the shared code', () => {
+    const routes = fixtureRoutes({
+      's.tools/route.tsx': `
+        export const action = async ({ request }) => {
+          const body = await request.json();
+          const actor = await auditActor(request, gate, 'web:s.create');
+          const tools = { import: 'web:s.import' };
+          if (body.intent === 'other') {
+            return ClassmojiService.s.createOther({ actor, tools, swap: 'web:s.swap' });
+          }
+          return ClassmojiService.s.create({ actor, tools });
+        };
+      `,
+    });
+    const read = new Map(webActionIntents(routes).map(i => [i.intent, i]));
+    const all = ['web:s.create', 'web:s.import', 'web:s.swap'];
+    expect(missingServiceTools(readIntent(read, 'other'), all)).toEqual([]);
+    expect(missingServiceTools(readIntent(read, '*'), all)).toEqual(['web:s.swap']);
+  });
+
   it('reads a namedAction member whose value holds commas as one intent', () => {
     const found = actionIntents(
       declarationText(
@@ -773,6 +820,20 @@ describe('web action audit manifest', () => {
 
   it('names a helper file only for an intent that exists', () => {
     expect(Object.keys(WRITER_IN).filter(key => !ACTIONS[key])).toEqual([]);
+  });
+
+  it('names every tool a service writes rows under, for the intents that hand it several', () => {
+    expect(Object.keys(SERVICE_TOOLS).filter(key => !ACTIONS[key]?.startsWith('service:'))).toEqual(
+      []
+    );
+    const problems: string[] = [];
+    for (const intent of intents) {
+      const key = keyOf(intent);
+      for (const tool of missingServiceTools(intent, SERVICE_TOOLS[key] ?? [])) {
+        problems.push(`${key}: should name the tool '${tool}' it hands its service`);
+      }
+    }
+    expect(problems).toEqual([]);
   });
 
   it("each intent's code reaches the writer its entry names", () => {
