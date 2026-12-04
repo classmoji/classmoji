@@ -362,35 +362,55 @@ for (const dark of [false, true]) {
   });
 }
 
-test('an H5 or H6 is muted unless the author coloured it', async ({ page }) => {
-  await mountReader(
+for (const dark of [false, true]) {
+  test(`an H5 or H6 is muted unless the author coloured it (${dark ? 'dark' : 'light'})`, async ({
     page,
-    [
-      h(5, 'Plain five'),
-      b('heading', { level: 5, textColor: 'red' }, [text('Red five')]),
-      h(6, 'Plain six'),
-      b('heading', { level: 6, textColor: 'blue' }, [text('Blue six')]),
-      b('paragraph', { textColor: 'red' }, [text('Red paragraph')]),
-      b('paragraph', { textColor: 'blue' }, [text('Blue paragraph')]),
-      p('Plain paragraph'),
-    ].map((block, i) => ({ ...block, id: 'c' + i })),
-    { width: 700 }
-  );
-  await page.addStyleTag({ content: NO_TRANSITIONS });
-  const color = await page.evaluate(() =>
-    [0, 1, 2, 3, 4, 5, 6].map(
-      i =>
-        getComputedStyle(document.querySelector(`.bn-block[data-id="c${i}"] .bn-inline-content`)!)
-          .color
-    )
-  );
-  const [plain5, red5, plain6, blue6, redP, blueP, plainP] = color;
-  expect(red5).toBe(redP);
-  expect(blue6).toBe(blueP);
-  // Without a colour they are the muted label colour, not the body's.
-  expect(plain5).not.toBe(plainP);
-  expect(plain6).toBe(plain5);
-});
+  }) => {
+    await mountReader(
+      page,
+      [
+        h(5, 'Plain five'),
+        b('heading', { level: 5, textColor: 'red' }, [text('Red five')]),
+        h(6, 'Plain six'),
+        b('heading', { level: 6, textColor: 'blue' }, [text('Blue six')]),
+        b('paragraph', { textColor: 'red' }, [text('Red paragraph')]),
+        b('paragraph', { textColor: 'blue' }, [text('Blue paragraph')]),
+        p('Plain paragraph'),
+        // A raw colour kept from pasted HTML: BlockNote stores it but paints
+        // only its named colours, so nothing colours these.
+        b('heading', { level: 5, textColor: 'rgb(200, 30, 30)' }, [text('Raw five')]),
+        b('heading', { level: 6, textColor: '#123456' }, [text('Raw six')]),
+      ].map((block, i) => ({ ...block, id: 'c' + i })),
+      { width: 700 }
+    );
+    await page.evaluate(d => {
+      if (d) document.documentElement.classList.add('dark');
+    }, dark);
+    await page.addStyleTag({ content: NO_TRANSITIONS });
+    const read = () =>
+      page.evaluate(() =>
+        [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => {
+          const content = document.querySelector(`.bn-block[data-id="c${i}"] > .bn-block-content`)!;
+          return {
+            attr: content.getAttribute('data-text-color'),
+            color: getComputedStyle(content.querySelector('.bn-inline-content')!).color,
+          };
+        })
+      );
+    const m = await read();
+    const [plain5, red5, plain6, blue6, redP, blueP, plainP, raw5, raw6] = m.map(r => r.color);
+    expect(red5).toBe(redP);
+    expect(blue6).toBe(blueP);
+    // Without a colour they are the muted label colour, not the body's.
+    expect(plain5).not.toBe(plainP);
+    expect(plain6).toBe(plain5);
+    // The raw value does reach the attribute, and the heading stays muted.
+    expect(m[7].attr).toBe('rgb(200, 30, 30)');
+    expect(m[8].attr).toBe('#123456');
+    expect(raw5).toBe(plain5);
+    expect(raw6).toBe(plain5);
+  });
+}
 
 /** WCAG contrast of two `rgb()` colours. */
 const contrast = (a: string, b: string) => {

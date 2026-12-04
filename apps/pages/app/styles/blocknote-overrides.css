@@ -235,19 +235,37 @@
   --heading-lh: 1.5;
 }
 
-/* H5 and H6 read as quiet labels: 13px, muted, and H5 in capitals. Muted only
-   when the author set no text colour: a red H5 stays red. */
-.bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]):is(
-    :not([data-text-color]),
-    [data-text-color="default"]
+/* H5 and H6 read as quiet labels: 13px, muted, and H5 in capitals. Muted
+   unless the author gave them one of the colours BlockNote paints: a red H5
+   stays red. Those are BlockNote 0.57's nine named text colours
+   (@blocknote/core style.css); any other value in the attribute (`default`,
+   or a raw colour kept from pasted HTML) is painted by nothing, so the
+   heading stays muted. */
+.bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]):not(
+    [data-text-color="gray"],
+    [data-text-color="brown"],
+    [data-text-color="red"],
+    [data-text-color="orange"],
+    [data-text-color="yellow"],
+    [data-text-color="green"],
+    [data-text-color="blue"],
+    [data-text-color="purple"],
+    [data-text-color="pink"]
   ) {
   color: var(--color-text-subtle, rgba(55, 53, 47, 0.65));
 }
 
 .dark
-  .bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]):is(
-    :not([data-text-color]),
-    [data-text-color="default"]
+  .bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]):not(
+    [data-text-color="gray"],
+    [data-text-color="brown"],
+    [data-text-color="red"],
+    [data-text-color="orange"],
+    [data-text-color="yellow"],
+    [data-text-color="green"],
+    [data-text-color="blue"],
+    [data-text-color="purple"],
+    [data-text-color="pink"]
   ) {
   color: var(--color-text-subtle, rgba(255, 255, 255, 0.55));
 }
