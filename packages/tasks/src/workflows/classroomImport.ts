@@ -52,8 +52,10 @@ import {
 import {
   applyPhaseUpdates,
   buildSummaryParts,
+  FREE_PLAN_COPY_NOTE,
   importFinishedAuditData,
   overallPercent,
+  withImportNote,
   withCounts,
   withIdMaps,
   withSummaryParts,
@@ -675,9 +677,10 @@ type SourceSlideRow = Awaited<ReturnType<PrismaClient['slide']['findMany']>>[num
  * TARGET classroom (the query is scoped to it), and taken only when the row is
  * at the content path the copy gives that source row. Source id → row id.
  *
- * Without this a retry on a Free plan would count those rows against the
- * allowance (they exist) AND plan new slots for them, marking as many other
- * items over the limit, with no row, no id pair and no link rewrite.
+ * Without this a retry would plan new rows for them under the same derived
+ * ids, and each insert would have to be adopted one by one after a unique
+ * violation (`adoptsEarlierRow`); the clone's link rewrite needs the ids before
+ * any insert runs.
  */
 async function unrecordedRows<Row extends { id: string; content_path: string }>(
   sourceRows: readonly Row[],
@@ -699,10 +702,15 @@ async function unrecordedRows<Row extends { id: string; content_path: string }>(
 }
 
 /**
- * Which source pages get a row and with which id: the job's recorded ids,
- * then the oldest pages up to the target's plan limit, each with the id derived
- * from the job (`importedContentId`). Computed once, before the clone, and
- * handed to both the clone (its link rewrite) and `importPageRows`.
+ * Which source pages get a row and with which id: the job's recorded ids, then
+ * every other page, oldest first, with the id derived from the job
+ * (`importedContentId`). Computed once, before the clone, and handed to both
+ * the clone (its link rewrite) and `importPageRows`.
+ *
+ * No plan limit: an import copies every page whatever the target's plan
+ * (decided for #1127). The Free plan's limit refuses only what is created
+ * afterwards (`planLimits.assertCanCreateContent`), and the finished import
+ * says so (`FREE_PLAN_COPY_NOTE`, `freePlanNoteDue`).
  */
 export async function planPageRows(
   prisma: PrismaClient,
@@ -713,13 +721,6 @@ export async function planPageRows(
     where: { classroom_id: job.source_classroom_id },
     orderBy: { created_at: 'asc' },
   });
-  // A free target takes pages up to its plan limit, oldest first; the rest are
-  // skipped with one warning. Their folders still arrive with the pushed tree,
-  // they just have no row. `null` = unlimited.
-  const { limit, remaining } = await ClassmojiService.planLimits.contentAllowance(
-    job.classroom_id,
-    'pages'
-  );
   const existing = progress.id_maps?.pages ?? {};
   const deriveId = (id: string) => importedContentId(job.id, 'page', id);
   const recovered = await unrecordedRows(sourceRows, existing, deriveId, ids =>
@@ -728,12 +729,19 @@ export async function planPageRows(
       select: { id: true, content_path: true },
     })
   );
-  return planContentRows({ sourceRows, existing, recovered, remaining, limit, deriveId });
+  return planContentRows({
+    sourceRows,
+    existing,
+    recovered,
+    remaining: null,
+    limit: null,
+    deriveId,
+  });
 }
 
 /**
- * Slide equivalent of `planPageRows`: the plan limit counts decks only, so a
- * file or link slide always gets a row (and an id).
+ * Slide equivalent of `planPageRows`: every deck, file and link gets a row (and
+ * an id), whatever the target's plan.
  */
 export async function planSlideRows(
   prisma: PrismaClient,
@@ -744,11 +752,6 @@ export async function planSlideRows(
     where: { classroom_id: job.source_classroom_id },
     orderBy: { created_at: 'asc' },
   });
-  const { countsTowardSlideLimit } = ClassmojiService.planLimits;
-  const { limit, remaining } = await ClassmojiService.planLimits.contentAllowance(
-    job.classroom_id,
-    'slides'
-  );
   const existing = progress.id_maps?.slides ?? {};
   const deriveId = (id: string) => importedContentId(job.id, 'slide', id);
   const recovered = await unrecordedRows(sourceRows, existing, deriveId, ids =>
@@ -761,9 +764,8 @@ export async function planSlideRows(
     sourceRows,
     existing,
     recovered,
-    remaining,
-    limit,
-    counts: slide => countsTowardSlideLimit(slide.kind),
+    remaining: null,
+    limit: null,
     deriveId,
   });
 }
@@ -855,8 +857,6 @@ export async function importPageRows({
     already,
     recovered,
     planned,
-    overLimit,
-    limit,
   } = plan ?? (await planPageRows(prisma, job, writer.progress));
   const total = sourcePages.length;
   writer.patch({ phase: 'pages', status: 'running', done: already.size, total });
@@ -892,7 +892,8 @@ export async function importPageRows({
       writer.patch({ phase: 'pages', status: 'running', done, total });
       continue;
     }
-    // Past the plan limit: no planned id, counted once, by the plan.
+    // Every row not already imported is planned (`planPageRows` sets no
+    // limit); a source row without an id is one the plan did not see.
     const id = planned.get(page.id);
     if (!id) {
       done++;
@@ -977,12 +978,6 @@ export async function importPageRows({
     }
   }
 
-  if (overLimit > 0 && limit !== null) {
-    warnings.push(
-      `pages: ${ClassmojiService.planLimits.skippedOverLimitText('pages', overLimit, limit)}`
-    );
-  }
-
   if (uncopiedRefs > 0) {
     logger.warn('content import: uncopied header image references', {
       refs: uncopiedRefs,
@@ -1058,14 +1053,10 @@ export async function importSlideRows({
     already,
     recovered,
     planned,
-    overLimit,
-    limit,
   } = plan ?? (await planSlideRows(prisma, job, writer.progress));
   const total = sourceSlides.length;
   writer.patch({ phase: 'slides', status: 'running', done: already.size, total });
 
-  // Same plan limit as importPageRows, on decks only: the oldest decks up to the
-  // room, the rest skipped; every file and link comes across (`planSlideRows`).
   let done = already.size;
   let created = 0;
   const warnings: string[] = [];
@@ -1093,7 +1084,8 @@ export async function importSlideRows({
       writer.patch({ phase: 'slides', status: 'running', done, total });
       continue;
     }
-    // Past the plan limit: no planned id, counted once, by the plan.
+    // Every row not already imported is planned (`planSlideRows` sets no
+    // limit); a source row without an id is one the plan did not see.
     const id = planned.get(slide.id);
     if (!id) {
       done++;
@@ -1176,12 +1168,6 @@ export async function importSlideRows({
     }
   }
 
-  if (overLimit > 0 && limit !== null) {
-    warnings.push(
-      `slides: ${ClassmojiService.planLimits.skippedOverLimitText('slides', overLimit, limit)}`
-    );
-  }
-
   writer.addWarnings(warnings);
   return created;
 }
@@ -1192,8 +1178,9 @@ export async function importSlideRows({
  * phase and carried here on the job row — including the modules the
  * repository copy already made, which are reused rather than created twice.
  *
- * Quizzes come along with the modules where the new classroom shows them
- * (`selections.quizzes`, decided by the create action): every quiz placed in a
+ * Quizzes come along with the modules where the create action decided they are
+ * copied (`selections.quizzes`, `classroomImport.quizzesCopyable`: on any plan;
+ * a class on the Free plan keeps them hidden until it is on Pro): every quiz placed in a
  * source module, with or without a repository, except the quizzes of a
  * repository the user chose to bring without them. A quiz the repository copy
  * already brought (with its assignment) is not copied twice. The ids this
@@ -1429,6 +1416,11 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
     // ── Finalize ──────────────────────────────────────────────────────────
     job = await loadJob(prisma, importJobId);
     const finished = withSummaryParts(job.progress, buildSummaryParts(job.progress.counts ?? {}));
+    // The Free-plan note, once, when this class got something that needs Pro
+    // (the create request may already have added it for what it copied).
+    const warnings = (await freePlanNoteDue(job))
+      ? withImportNote(job.warnings, FREE_PLAN_COPY_NOTE, MAX_WARNINGS)
+      : job.warnings;
     await prisma.importJob.update({
       where: { id: job.id },
       data: {
@@ -1436,6 +1428,7 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
         phase: null,
         error: null,
         progress: finished as unknown as object,
+        ...(warnings === job.warnings ? {} : { warnings: warnings as unknown as object }),
       },
     });
 
@@ -1445,6 +1438,41 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
       parts: finished.parts,
     });
     return { status: 'COMPLETED', parts: finished.parts };
+  }
+}
+
+/**
+ * Whether a finished import into a class on the Free plan copied something
+ * that needs Pro to work, so the job carries `FREE_PLAN_COPY_NOTE`: quizzes
+ * (the create request's and the modules phase's, `counts.quizzes`), media
+ * files (`id_maps.media`), or more pages or slide decks than the Free plan's
+ * limits (counted in the class, as the limit counts them). The Ask Moji switch
+ * copied on is the create request's to note: it copied it.
+ *
+ * A failed lookup answers false: the note only explains, and must never fail
+ * an import that copied everything.
+ */
+export async function freePlanNoteDue(
+  job: Pick<LoadedImportJob, 'classroom_id' | 'progress'>
+): Promise<boolean> {
+  try {
+    const { isPro } = await ClassmojiService.subscription.getProStateForClassroomId(
+      job.classroom_id
+    );
+    if (isPro) return false;
+    if ((job.progress.counts?.quizzes ?? 0) > 0) return true;
+    if (Object.keys(job.progress.id_maps?.media ?? {}).length > 0) return true;
+    for (const kind of ['pages', 'slides'] as const) {
+      const { limit, used } = await ClassmojiService.planLimits.contentAllowance(
+        job.classroom_id,
+        kind
+      );
+      if (limit !== null && used > limit) return true;
+    }
+    return false;
+  } catch (error: unknown) {
+    logger.warn('import: plan lookup for the Free-plan note failed', { error: errText(error) });
+    return false;
   }
 }
 
