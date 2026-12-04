@@ -19,7 +19,7 @@ import {
 } from '@blocknote/core';
 import { codeBlockOptions } from '@blocknote/code-block';
 import { ColumnBlock, ColumnListBlock } from '@blocknote/xl-multi-column';
-import type { EditorState } from 'prosemirror-state';
+import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state';
 
 import { customBlockConfigs, type CustomBlockType } from './configs.ts';
 import {
@@ -30,6 +30,7 @@ import {
   type CodeCollapseNodeView,
 } from './codeCollapse.ts';
 import { createCopyButton, createCopyToggle, isCopyable } from './copyControl.ts';
+import { STEP_MAX_LEVEL } from './sections.ts';
 
 /**
  * Default BlockNote blocks the pages app REPLACES with its own spec of the
@@ -158,7 +159,7 @@ export function createPageHeadingBlockSpec({ toggledState }: PageHeadingOptions 
         return { dom, contentDOM: dom };
       },
     },
-    [...(base.extensions ?? []), checkableHeadingEnterExtension]
+    [...(base.extensions ?? []), checkableHeadingEnterExtension, stepLevelExtension]
   )();
 }
 
@@ -262,6 +263,94 @@ const checkableHeadingEnterExtension = createExtension({
   keyboardShortcuts: {
     Enter: ({ editor }: { editor: AnyEditor }) => checkableHeadingEnter(editor),
   },
+});
+
+/**
+ * The meta keys of y-prosemirror's sync plugin (`ySyncPluginKey`: a remote
+ * change, or a Yjs undo/redo) and of prosemirror-history (an undo/redo).
+ */
+const Y_SYNC_META = 'y-sync$';
+const HISTORY_META = 'history$';
+
+type StepHeadings = Map<string | null, { level: number; step: boolean }>;
+
+/** Every heading in `doc` that is a step deeper than H2: its position, by block id. */
+function deepStepHeadings(doc: PMNode): Array<{ pos: number; id: string | null }> {
+  const found: Array<{ pos: number; id: string | null }> = [];
+  doc.descendants((node, pos, parent) => {
+    if (node.type.name === 'heading') {
+      if (node.attrs.step === true && Number(node.attrs.level) > STEP_MAX_LEVEL) {
+        const id = parent?.attrs.id;
+        found.push({ pos, id: typeof id === 'string' ? id : null });
+      }
+      return false;
+    }
+    // Block containers and groups hold blocks; text never holds one.
+    return !node.isTextblock;
+  });
+  return found;
+}
+
+/** Each heading's level and step flag, by block id. */
+function headingsById(doc: PMNode): StepHeadings {
+  const headings: StepHeadings = new Map();
+  doc.descendants((node, _pos, parent) => {
+    if (node.type.name === 'heading') {
+      const id = parent?.attrs.id;
+      if (typeof id === 'string') {
+        headings.set(id, { level: Number(node.attrs.level), step: node.attrs.step === true });
+      }
+      return false;
+    }
+    return !node.isTextblock;
+  });
+  return headings;
+}
+
+/**
+ * A step heading whose level goes past H2 stops being a step: `step` is
+ * cleared (to `undefined`, as the Step switch's off does). BlockNote merges
+ * props on every level change (the block menu, the slash menu, Mod-Alt-3,
+ * Markdown shortcuts), and the switch is hidden past H2, so otherwise
+ * H2 → H3 → H2 brings the step back without a word.
+ *
+ * Only this editor's own changes are fixed, and only a heading this change
+ * moved past H2 (or created there): a remote change in a live room (each
+ * peer fixes its own) and an undo/redo are left alone, and a stored H3 that
+ * already carried the prop is not rewritten. The fix is appended to the same
+ * change, so one undo takes both back.
+ */
+const stepLevelPlugin = new Plugin({
+  key: new PluginKey('page-step-heading-level'),
+  appendTransaction(transactions: readonly Transaction[], oldState, newState) {
+    if (!transactions.some(tr => tr.docChanged)) return null;
+    if (
+      transactions.some(tr => {
+        const sync = tr.getMeta(Y_SYNC_META) as { isChangeOrigin?: boolean } | undefined;
+        return Boolean(sync?.isChangeOrigin) || Boolean(tr.getMeta(HISTORY_META));
+      })
+    ) {
+      return null;
+    }
+    const deep = deepStepHeadings(newState.doc);
+    if (deep.length === 0) return null;
+    const before = headingsById(oldState.doc);
+    const tr = newState.tr;
+    for (const { pos, id } of deep) {
+      const old = id === null ? undefined : before.get(id);
+      // Already a step past H2 before this change: not this change's doing.
+      if (old && old.step && old.level > STEP_MAX_LEVEL) continue;
+      const node = tr.doc.nodeAt(pos);
+      if (!node) continue;
+      tr.setNodeMarkup(pos, undefined, { ...node.attrs, step: undefined });
+    }
+    return tr.docChanged ? tr : null;
+  },
+});
+
+const stepLevelExtension = createExtension({
+  key: 'step-heading-level',
+  prosemirrorPlugins: [stepLevelPlugin],
 });
 
 /**
