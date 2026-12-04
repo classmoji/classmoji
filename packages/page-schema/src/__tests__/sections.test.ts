@@ -301,6 +301,21 @@ describe('checkableSectionRanges', () => {
     expect(ranges.get('a')).toEqual(['a', 'x', 'y']);
   });
 
+  it('reads a heading whose level is not a real one as body text', () => {
+    const odd = (id: string, level: unknown, checkable?: boolean) => ({
+      ...h(id, 1, checkable),
+      props: { level, ...(checkable ? { checkable } : {}) },
+    });
+    for (const level of [0, -1e9, 1.5, 'x', null]) {
+      // Inside the section above; it ends nothing.
+      const ranges = checkableSectionRanges([h('a', 2, true), odd('o', level), p('x'), h('b', 2)]);
+      expect(ranges.get('a'), String(level)).toEqual(['a', 'o', 'x']);
+      // Checkable itself: its section ends at the next real heading of any level.
+      const own = checkableSectionRanges([odd('o', level, true), p('x'), h('c', 6), p('y')]);
+      expect(own.get('o'), String(level)).toEqual(['o', 'x']);
+    }
+  });
+
   it('stays within its own sibling list (columns, toggles, locked bodies)', () => {
     const doc = [
       {

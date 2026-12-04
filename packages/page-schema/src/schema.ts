@@ -30,7 +30,7 @@ import {
   type CodeCollapseNodeView,
 } from './codeCollapse.ts';
 import { createCopyButton, createCopyToggle, isCopyable } from './copyControl.ts';
-import { STEP_MAX_LEVEL } from './sections.ts';
+import { headingLevelValue, STEP_MAX_LEVEL } from './sections.ts';
 
 /**
  * Default BlockNote blocks the pages app REPLACES with its own spec of the
@@ -272,14 +272,20 @@ const checkableHeadingEnterExtension = createExtension({
 const Y_SYNC_META = 'y-sync$';
 const HISTORY_META = 'history$';
 
-type StepHeadings = Map<string | null, { level: number; step: boolean }>;
+type StepHeadings = Map<string | null, { stepLevel: boolean; step: boolean }>;
 
-/** Every heading in `doc` that is a step deeper than H2: its position, by block id. */
+/** A step can be drawn at this heading level (`headingLevelValue`: H1 or H2). */
+function isStepLevel(level: unknown): boolean {
+  const value = headingLevelValue(level);
+  return value !== null && value <= STEP_MAX_LEVEL;
+}
+
+/** Every heading in `doc` that has `step` at a level that cannot be one: its position, by block id. */
 function deepStepHeadings(doc: PMNode): Array<{ pos: number; id: string | null }> {
   const found: Array<{ pos: number; id: string | null }> = [];
   doc.descendants((node, pos, parent) => {
     if (node.type.name === 'heading') {
-      if (node.attrs.step === true && Number(node.attrs.level) > STEP_MAX_LEVEL) {
+      if (node.attrs.step === true && !isStepLevel(node.attrs.level)) {
         const id = parent?.attrs.id;
         found.push({ pos, id: typeof id === 'string' ? id : null });
       }
@@ -291,14 +297,17 @@ function deepStepHeadings(doc: PMNode): Array<{ pos: number; id: string | null }
   return found;
 }
 
-/** Each heading's level and step flag, by block id. */
+/** Whether each heading's level can be a step, and its step flag, by block id. */
 function headingsById(doc: PMNode): StepHeadings {
   const headings: StepHeadings = new Map();
   doc.descendants((node, _pos, parent) => {
     if (node.type.name === 'heading') {
       const id = parent?.attrs.id;
       if (typeof id === 'string') {
-        headings.set(id, { level: Number(node.attrs.level), step: node.attrs.step === true });
+        headings.set(id, {
+          stepLevel: isStepLevel(node.attrs.level),
+          step: node.attrs.step === true,
+        });
       }
       return false;
     }
@@ -339,7 +348,7 @@ const stepLevelPlugin = new Plugin({
     for (const { pos, id } of deep) {
       const old = id === null ? undefined : before.get(id);
       // Already a step past H2 before this change: not this change's doing.
-      if (old && old.step && old.level > STEP_MAX_LEVEL) continue;
+      if (old && old.step && !old.stepLevel) continue;
       const node = tr.doc.nodeAt(pos);
       if (!node) continue;
       tr.setNodeMarkup(pos, undefined, { ...node.attrs, step: undefined });

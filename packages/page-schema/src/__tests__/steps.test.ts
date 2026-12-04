@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isStepHeading, stepLayout } from '../sections.ts';
+import { headingLevel, isStepHeading, stepLayout } from '../sections.ts';
 import { validatePageBlocks } from '../validateContent.ts';
 
 const heading = (id: string, level: number, step?: boolean, children: unknown[] = []) => ({
@@ -152,6 +152,136 @@ describe('stepLayout', () => {
     );
     expect(stepLayout([heading('x', 1)]).size).toBe(0);
     expect(stepLayout([heading('x', 3, true)]).size).toBe(0);
+  });
+});
+
+describe('heading levels', () => {
+  const withLevel = (id: string, level: unknown, step = true) => ({
+    id,
+    type: 'heading',
+    props: { level, step },
+    content: [],
+    children: [],
+  });
+
+  it('reads a level as BlockNote draws it: 1 to 6, the digit as a string, 1 when missing', () => {
+    expect(headingLevel({ type: 'heading', props: {} })).toBe(1);
+    expect(headingLevel({ type: 'heading' })).toBe(1);
+    for (const level of [1, 2, 3, 4, 5, 6]) expect(headingLevel(withLevel('h', level))).toBe(level);
+    expect(headingLevel(withLevel('h', '2'))).toBe(2);
+    expect(headingLevel(withLevel('h', 2.0))).toBe(2);
+    for (const level of [
+      0,
+      -1,
+      -1e9,
+      1.5,
+      7,
+      '02',
+      'x',
+      '',
+      ' 2',
+      null,
+      true,
+      NaN,
+      Infinity,
+      -Infinity,
+    ])
+      expect(headingLevel(withLevel('h', level)), String(level)).toBeNull();
+    expect(headingLevel(para('p'))).toBeNull();
+  });
+
+  it('a heading whose level is not a real one costs nothing, even a hugely negative one', () => {
+    const blocks = [
+      withLevel('neg', -1e9),
+      heading('s1', 1, true),
+      withLevel('neg2', -1e9),
+      heading('s2', 1, true),
+    ];
+    const start = performance.now();
+    const layout = stepLayout(blocks);
+    expect(performance.now() - start).toBeLessThan(50);
+    expect([...layout.keys()]).toEqual(['s1', 's2']);
+  });
+
+  it('a heading with a level that is not a real one is body text: no step, no reset', () => {
+    for (const level of [0, -1e9, 1.5, '02', 'x', null, NaN, Infinity, 7]) {
+      const layout = stepLayout([
+        heading('s1', 1, true),
+        heading('a1', 2, true),
+        withLevel('odd', level),
+        heading('a2', 2, true),
+        heading('s2', 1, true),
+      ]);
+      expect([...layout.keys()], String(level)).toEqual(['s1', 'a1', 'a2', 's2']);
+      // Inside a1's section, and a2 goes on from a1: nothing was reset.
+      expect(layout.get('a1'), String(level)).toMatchObject({
+        number: 1,
+        ids: ['a1', 'odd'],
+        hasNext: true,
+      });
+      expect(layout.get('a2'), String(level)).toMatchObject({ number: 2, hasPrev: true });
+      expect(layout.get('s1')?.ids, String(level)).toEqual(['s1', 'a1', 'odd', 'a2']);
+      expect(layout.get('s2')?.number, String(level)).toBe(2);
+    }
+  });
+
+  it('the level written as a digit string is that level', () => {
+    const layout = stepLayout([heading('s1', 2, true), withLevel('s2', '2')]);
+    expect(layout.get('s2')).toMatchObject({ level: 2, number: 2 });
+  });
+
+  it('numbers documents with real levels exactly as before', () => {
+    // The layout before levels were checked, for documents whose levels are all 1 to 6.
+    const previous = (blocks: unknown[]) => {
+      const out = new Map<string, { number: number; ids: string[]; hasNext: boolean }>();
+      const visit = (list: unknown[]) => {
+        const counter: number[] = [];
+        const prev: Array<{ hasNext: boolean } | undefined> = [];
+        list.forEach((raw, i) => {
+          const block = raw as { id: string; type: string; props: { level: number; step?: boolean } };
+          if (block.type === 'heading') {
+            const level = block.props.level;
+            for (let l = level + 1; l <= 6; l++) {
+              counter[l] = 0;
+              prev[l] = undefined;
+            }
+            if (block.props.step === true && level <= 2) {
+              counter[level] = (counter[level] ?? 0) + 1;
+              const info = { number: counter[level], ids: [block.id], hasNext: false };
+              if (prev[level]) prev[level]!.hasNext = true;
+              prev[level] = info;
+              for (let j = i + 1; j < list.length; j++) {
+                const next = list[j] as typeof block;
+                if (next.type === 'heading' && next.props.level <= level) break;
+                info.ids.push(next.id);
+              }
+              out.set(block.id, info);
+            } else {
+              counter[level] = 0;
+              prev[level] = undefined;
+            }
+          }
+        });
+      };
+      visit(blocks);
+      return out;
+    };
+    // Deterministic pseudo-random documents.
+    let seed = 7;
+    const rand = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    for (let doc = 0; doc < 200; doc++) {
+      const blocks = Array.from({ length: 4 + rand(14) }, (_, i) =>
+        rand(3) === 0 ? para(`p${i}`) : heading(`h${i}`, 1 + rand(6), rand(3) !== 0)
+      );
+      const now = stepLayout(blocks);
+      const before = previous(blocks);
+      expect([...now.keys()]).toEqual([...before.keys()]);
+      for (const [id, info] of before)
+        expect(now.get(id), `doc ${doc} ${id}`).toMatchObject(info);
+    }
   });
 });
 
