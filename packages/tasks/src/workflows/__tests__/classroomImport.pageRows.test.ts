@@ -174,17 +174,19 @@ describe('importPageRows', () => {
     expect(writer.warnings).toEqual([]);
   });
 
-  it("stops at a free target's page limit, oldest first, and warns once", async () => {
+  it("copies every page into a class past the Free plan's page limit, warning nothing (#1127)", async () => {
+    // A Free target with room for one more: both pages still come across. The
+    // limit refuses only what is created afterwards; the finished import says
+    // so (FREE_PLAN_COPY_NOTE, `freePlanNoteDue`).
     mocks.contentAllowance.mockResolvedValue({ limit: 10, used: 9, remaining: 1 });
     const writer = makeWriter();
 
-    await expect(run(writer)).resolves.toBe(1);
+    await expect(run(writer)).resolves.toBe(2);
 
-    expect(mocks.contentAllowance).toHaveBeenCalledWith('target-class', 'pages');
-    expect(writer.idMaps).toEqual({ 'src-1': 'new-page' });
-    expect(writer.warnings).toEqual([
-      'pages: skipped 1 page. Free classes can have up to 10 pages. Upgrade to Pro for unlimited pages.',
-    ]);
+    // The plan reads no allowance at all.
+    expect(mocks.contentAllowance).not.toHaveBeenCalled();
+    expect(Object.keys(writer.idMaps)).toEqual(['src-1', 'src-2']);
+    expect(writer.warnings).toEqual([]);
   });
 
   it('rethrows a slug P2002 rather than warning the page away', async () => {
@@ -401,7 +403,7 @@ describe('importPageRows: planned ids', () => {
     expect(writer.idMaps).toEqual({ 'src-1': planned('src-1'), 'src-2': planned('src-2') });
   });
 
-  it('the plan and the rows agree on the free-plan cut-off', async () => {
+  it('the plan and the rows agree: every page is planned, whatever the plan', async () => {
     mocks.contentAllowance.mockResolvedValue({ limit: 10, used: 9, remaining: 1 });
     const writer = makeWriter();
 
@@ -410,8 +412,11 @@ describe('importPageRows: planned ids', () => {
       job,
       writer.progress as never
     );
-    expect([...plan.ids]).toEqual([['src-1', planned('src-1')]]);
-    expect(plan.overLimit).toBe(1);
+    expect([...plan.ids]).toEqual([
+      ['src-1', planned('src-1')],
+      ['src-2', planned('src-2')],
+    ]);
+    expect(plan.overLimit).toBe(0);
 
     // Handed the plan, the loop re-plans nothing and creates exactly it.
     mocks.pageFindMany.mockClear();
@@ -425,18 +430,16 @@ describe('importPageRows: planned ids', () => {
         target: REPO,
         plan,
       })
-    ).resolves.toBe(1);
+    ).resolves.toBe(2);
     expect(mocks.pageFindMany).not.toHaveBeenCalled();
     expect(mocks.contentAllowance).not.toHaveBeenCalled();
     expect(Object.entries(writer.idMaps)).toEqual([...plan.ids]);
-    expect(writer.warnings).toEqual([
-      'pages: skipped 1 page. Free classes can have up to 10 pages. Upgrade to Pro for unlimited pages.',
-    ]);
+    expect(writer.warnings).toEqual([]);
 
     // Without a plan it plans the same way itself.
     const fresh = makeWriter();
     mocks.pageCreate.mockClear();
-    await expect(run(fresh)).resolves.toBe(1);
+    await expect(run(fresh)).resolves.toBe(2);
     expect(Object.entries(fresh.idMaps)).toEqual([...plan.ids]);
   });
 
@@ -512,16 +515,15 @@ describe('importPageRows: planned ids', () => {
 });
 
 /**
- * A Free-plan retry after a crash that came before the id pairs were saved:
- * the rows exist (so the allowance counts them) but `id_maps` does not name
- * them. They must be found and recorded, not re-planned into slots they
- * already use, or the other pages would be wrongly skipped as over the limit.
+ * A retry after a crash that came before the id pairs were saved: the rows
+ * exist but `id_maps` does not name them. They must be found and recorded, not
+ * planned again (a second insert under the same derived id).
  */
 describe('importPageRows: a retry after a crash before id_maps was saved', () => {
   const planned = (sourceId: string) => importedContentId('job-1', 'page', sourceId);
   const eight = Array.from({ length: 8 }, (_, i) => sourcePage(`src-${i + 1}`, `Lab ${i + 1}`));
 
-  it('records all 8 earlier rows, creates nothing and warns about nothing (limit 10, 2 left)', async () => {
+  it('records all 8 earlier rows, creates nothing and warns about nothing (even on Free, 2 left)', async () => {
     mocks.contentAllowance.mockResolvedValue({ limit: 10, used: 8, remaining: 2 });
     mocks.pageFindMany.mockImplementation(async (args: { where: { id?: { in: string[] } } }) => {
       if (!args.where.id) return eight;

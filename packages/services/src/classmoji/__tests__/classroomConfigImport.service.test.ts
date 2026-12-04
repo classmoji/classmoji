@@ -185,6 +185,43 @@ describe('Ask Moji instructions are never imported', () => {
   });
 });
 
+describe('importClassroomConfig — the Ask Moji switch is copied as stored (#1127)', () => {
+  // The writer reads no plan at all: it imports nothing that could ask one
+  // (no subscription or entitlement module is mocked here, and none is used).
+  const run = async (syllabusBotEnabled: boolean) => {
+    const update = vi.fn().mockResolvedValue({});
+    const tx = {
+      classroomSettings: {
+        findUnique: vi.fn().mockResolvedValue({ syllabus_bot_enabled: syllabusBotEnabled }),
+        update,
+      },
+    };
+    const summary = await importClassroomConfig(
+      'source-classroom',
+      'free-target',
+      'user-1',
+      { features: true },
+      tx as never
+    );
+    return { summary, data: update.mock.calls[0]?.[0]?.data };
+  };
+
+  it('copies it ON onto any target, and reports it as needing Pro', async () => {
+    const { summary, data } = await run(true);
+
+    expect(data).toEqual({ syllabus_bot_enabled: true });
+    expect(summary.settings_fields).toEqual(['syllabus_bot_enabled']);
+    expect(summary.settings_needing_pro).toEqual(['syllabus_bot_enabled']);
+  });
+
+  it('copies it OFF verbatim, needing nothing', async () => {
+    const { summary, data } = await run(false);
+
+    expect(data).toEqual({ syllabus_bot_enabled: false });
+    expect(summary.settings_needing_pro).toEqual([]);
+  });
+});
+
 describe('importClassroomConfig — quiz models', () => {
   // A hand-rolled `tx`: the source's settings row, and the update the import
   // writes to the target.

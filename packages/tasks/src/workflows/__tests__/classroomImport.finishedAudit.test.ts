@@ -30,17 +30,27 @@ const db = {
     }),
   },
   classroomMembership: { findFirst: vi.fn() },
+  // What the destination holds, for the Free-plan note's look at the class.
+  quiz: { count: vi.fn(async (_args: unknown) => 0) },
+  mediaObject: { count: vi.fn(async (_args: unknown) => 0) },
 };
 vi.mock('@classmoji/database', () => ({ default: () => db }));
 
 const recordForActor = vi.fn(async () => ({ written: 1, missed: 0 }));
 const recordSystem = vi.fn(async () => ({ written: true }));
+const proState = vi.fn();
+const contentAllowance = vi.fn();
 vi.mock('@classmoji/services', () => ({
-  ClassmojiService: { audit: { recordForActor, recordSystem } },
+  ClassmojiService: {
+    audit: { recordForActor, recordSystem },
+    subscription: { getProStateForClassroomId: (...a: unknown[]) => proState(...a) },
+    planLimits: { contentAllowance: (...a: unknown[]) => contentAllowance(...a) },
+  },
 }));
 vi.mock('@classmoji/services/import-progress', async importOriginal => importOriginal());
 
-const { API_KEYS_STRIPPED_NOTE } = await import('@classmoji/services/import-progress');
+const { API_KEYS_STRIPPED_NOTE, FREE_PLAN_COPY_NOTE } =
+  await import('@classmoji/services/import-progress');
 const { CLASSROOM_IMPORT_TASK_ID } = await import('@classmoji/services/classroom-import-contract');
 const workflows = await import('../classroomImport.ts');
 const { classroomImportTask, importModulesTask } = workflows;
@@ -83,6 +93,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   failUpdates = false;
   jobRow = freshJob();
+  // A Pro destination unless a test says otherwise: no limit, no note.
+  proState.mockResolvedValue({ isPro: true });
+  contentAllowance.mockResolvedValue({ limit: null, used: 0, remaining: null });
   db.classroomMembership.findFirst.mockResolvedValue({ id: 'membership-1' });
   modulesStep.mockImplementation(async () => {
     // The modules phase adds its own count, as the child does.
@@ -267,5 +280,118 @@ describe('classroom-import: the row of a finished attempt', () => {
       status: 'COMPLETED',
     });
     expect(jobRow).toMatchObject({ status: 'COMPLETED' });
+  });
+});
+
+describe('classroom-import: the Free-plan note at the finish (#1127)', () => {
+  const free = () => {
+    proState.mockResolvedValue({ isPro: false });
+    contentAllowance.mockResolvedValue({ limit: 10, used: 0, remaining: 10 });
+  };
+  const notes = () => (jobRow!.warnings as string[]).filter(w => w === FREE_PLAN_COPY_NOTE);
+
+  it('adds it once to a Free class that got quizzes, and the import stays completed', async () => {
+    free();
+
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+
+    expect(proState).toHaveBeenCalledWith(DESTINATION);
+    expect(jobRow!.status).toBe('COMPLETED');
+    expect(notes()).toHaveLength(1);
+    const [, row] = actorRow();
+    expect(row.data).toMatchObject({ status: 'completed', warnings: 1, notes: 1 });
+    expect(JSON.stringify(row.data)).not.toContain('Free plan');
+  });
+
+  it('keeps it to one when the create request already added it (and on a retry)', async () => {
+    free();
+    jobRow = freshJob({ warnings: [FREE_PLAN_COPY_NOTE] });
+
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(notes()).toHaveLength(1);
+
+    // Run again over the finished row: still one.
+    jobRow = { ...jobRow, status: 'FAILED' };
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(notes()).toHaveLength(1);
+  });
+
+  it('adds it for media copied, or for pages or decks past the limits, with no quizzes', async () => {
+    free();
+    const noQuizzes = (extra: Row) => {
+      const job = freshJob();
+      const progress = job.progress as Row & { counts: Row };
+      return freshJob({
+        progress: { ...progress, counts: { ...progress.counts, quizzes: 0 }, ...extra },
+      });
+    };
+
+    jobRow = noQuizzes({ id_maps: { media: { 'src-media': 'copy-media' } } });
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(notes()).toHaveLength(1);
+
+    jobRow = noQuizzes({});
+    contentAllowance.mockImplementation(async (_id: string, kind: string) =>
+      kind === 'slides'
+        ? { limit: 10, used: 12, remaining: 0 }
+        : { limit: 10, used: 3, remaining: 7 }
+    );
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(notes()).toHaveLength(1);
+  });
+
+  it('adds it on a retry whose records are empty, from what the class holds', async () => {
+    free();
+    const noRecords = () => {
+      const job = freshJob();
+      const progress = job.progress as Row & { counts: Row };
+      return freshJob({ progress: { ...progress, counts: { ...progress.counts, quizzes: 0 } } });
+    };
+
+    // Quizzes an earlier attempt made: adopted, so this attempt counted none.
+    jobRow = noRecords();
+    db.quiz.count.mockResolvedValueOnce(2);
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(notes()).toHaveLength(1);
+    expect(db.quiz.count).toHaveBeenCalledWith({ where: { classroom_id: DESTINATION } });
+
+    // Media an earlier attempt copied: found again, so never recorded.
+    jobRow = noRecords();
+    db.mediaObject.count.mockResolvedValueOnce(1);
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(notes()).toHaveLength(1);
+    expect(db.mediaObject.count).toHaveBeenCalledWith({
+      where: { classroom_id: DESTINATION, status: 'READY' },
+    });
+  });
+
+  it('adds nothing to a Free class that got nothing needing Pro', async () => {
+    free();
+    const job = freshJob();
+    const progress = job.progress as Row & { counts: Row };
+    jobRow = freshJob({ progress: { ...progress, counts: { ...progress.counts, quizzes: 0 } } });
+
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+
+    expect(notes()).toHaveLength(0);
+    expect(contentAllowance).toHaveBeenCalledTimes(2);
+  });
+
+  it('adds nothing to a Pro class, whatever it got', async () => {
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+
+    expect(notes()).toHaveLength(0);
+    expect(contentAllowance).not.toHaveBeenCalled();
+    const [, row] = actorRow();
+    expect(row.data).toMatchObject({ status: 'completed', warnings: 0, notes: 0 });
+  });
+
+  it('a failed plan lookup adds nothing and the import still completes', async () => {
+    proState.mockRejectedValue(new Error('db down'));
+
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+
+    expect(jobRow!.status).toBe('COMPLETED');
+    expect(notes()).toHaveLength(0);
   });
 });

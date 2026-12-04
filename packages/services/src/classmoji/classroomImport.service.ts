@@ -18,7 +18,9 @@ import {
   IMPORT_PHASE_ORDER,
   buildInitialProgress,
   buildSummaryParts,
+  FREE_PLAN_COPY_NOTE,
   importFinishedAuditData,
+  isImportNote,
   withCounts,
   withIdMaps,
   type ImportPhaseCounts,
@@ -31,16 +33,32 @@ import {
   CLASSROOM_IMPORT_TASK_ID,
   type ClassroomImportPayload,
 } from './classroomImport.contract.ts';
-import {
-  API_KEYS_STRIPPED_WARNING,
-  resolveSourceAccess,
-  SOURCE_ROLES,
-} from './classroomImportSource.ts';
+import { resolveSourceAccess, SOURCE_ROLES } from './classroomImportSource.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as entitlementService from './entitlement.service.ts';
 import * as repositoryImportService from './repositoryImport.service.ts';
+import { getProStateForClassroomId } from './subscription.service.ts';
 import * as templateImportService from './templateImport.service.ts';
+
+/**
+ * Whether an import copies quizzes into `classroomId`: the quiz runtime is
+ * configured here and the classroom does not switch quizzes off. Its plan is
+ * NOT part of it (decided for #1127): a class on the Free plan gets its quizzes
+ * copied, and every surface still shows them only where
+ * `entitlement.quizzesVisible` says so, which this never changes. Not a gate:
+ * nothing but the import reads it.
+ *
+ * A failed lookup throws; the caller copies no quizzes then.
+ */
+export async function quizzesCopyable(classroomId: string): Promise<boolean> {
+  if (!entitlementService.isQuizRuntimeConfigured()) return false;
+  const settings = await getPrisma().classroomSettings.findUnique({
+    where: { classroom_id: classroomId },
+    select: { quizzes_enabled: true },
+  });
+  return settings?.quizzes_enabled !== false;
+}
 
 /**
  * Cap on the import pre-flight's token mint.
@@ -315,6 +333,7 @@ export async function run({
   let importResult = null;
   let configSummary: {
     settings_fields: string[];
+    settings_needing_pro: string[];
     emoji_mappings: number;
     letter_grade_mappings: number;
     calendar_events: number;
@@ -339,21 +358,20 @@ export async function run({
       }
     }
 
-    // Quizzes are copied only into a classroom that shows them: Pro, quizzes
-    // not switched off, and the quiz runtime configured; the wizard offers them on
-    // the same terms. Decided on the classroom just created, after its owner
-    // membership exists and after the settings copy above, so a copied
+    // Quizzes are copied where the quiz runtime is configured and the new
+    // classroom does not switch them off (`quizzesCopyable`), on any plan: a
+    // class on the Free plan gets them too, hidden by the usual gates until it
+    // is on Pro (the Free-plan note below says so). Decided on the classroom
+    // just created, after the settings copy above, so a copied
     // `quizzes_enabled: false` counts. A failed lookup copies none and the
     // classroom is still created. Asked only when something would copy a quiz:
     // a repository with its quizzes, or the modules, which bring the quizzes
     // placed in them along (with or without a repository).
     if (requestedRepos.some(r => r.includeQuizzes) || contentSelections.modules) {
-      copyQuizzes = await entitlementService
-        .quizzesVisibleOrThrow(classroom.id)
-        .catch((error: unknown) => {
-          console.error('Quiz visibility lookup failed; copying no quizzes:', error);
-          return false;
-        });
+      copyQuizzes = await quizzesCopyable(classroom.id).catch((error: unknown) => {
+        console.error('Quiz copy lookup failed; copying no quizzes:', error);
+        return false;
+      });
     }
 
     if (requestedRepos.length > 0) {
@@ -370,7 +388,7 @@ export async function run({
       if (repoConfigs.length !== requestedRepos.length) {
         importWarnings.push('repositories outside the source classroom were skipped');
       }
-      // No quizzes where the new classroom shows none (decided above). Cleared
+      // No quizzes where none are copied (decided above). Cleared
       // on `repoConfigs` itself, which the job row also keeps, so nothing later
       // can bring the flag back.
       if (!copyQuizzes && repoConfigs.some(r => r.includeQuizzes)) {
@@ -388,6 +406,26 @@ export async function run({
           importWarnings.push('repository copy failed');
         }
       }
+    }
+  }
+
+  // On the Free plan, say once what was copied that needs Pro: here the
+  // quizzes the repository copy brought and the Ask Moji switch copied on. The
+  // background run adds the same note for what it copies (`withImportNote`
+  // keeps it to one). A failed plan lookup adds nothing: the note only
+  // explains, and the classroom is fine either way.
+  if (
+    (importResult?.quizzes.length ?? 0) > 0 ||
+    (configSummary?.settings_needing_pro.length ?? 0) > 0
+  ) {
+    const onPro = await getProStateForClassroomId(classroom.id)
+      .then(state => state.isPro)
+      .catch((error: unknown) => {
+        console.error('Plan lookup for the import note failed:', error);
+        return true;
+      });
+    if (!onPro && !importWarnings.includes(FREE_PLAN_COPY_NOTE)) {
+      importWarnings.unshift(FREE_PLAN_COPY_NOTE);
     }
   }
 
@@ -578,17 +616,18 @@ export async function run({
   if (githubUnavailableNote) {
     successMessage += ` ${githubUnavailableNote}`;
   }
-  // Same treatment, same reason. The generic counter below points at server logs
-  // and at the job row's warning list, and a config-only import has neither: it
-  // writes no ImportJob, and this note is never logged. Said outright or the
-  // user is told "1 item skipped" with nowhere to find out which.
-  if (importWarnings.includes(API_KEYS_STRIPPED_WARNING)) {
-    successMessage += ` ${API_KEYS_STRIPPED_WARNING}`;
+  // Same treatment, same reason, for every note (`isImportNote`: the API keys
+  // not copied, the Free plan). The generic counter below points at server
+  // logs and at the job row's warning list, and a config-only import has
+  // neither: it writes no ImportJob, and a note is never logged. Said outright
+  // or the user is told "1 item skipped" with nowhere to find out which.
+  for (const note of importWarnings.filter(isImportNote)) {
+    successMessage += ` ${note}`;
   }
   if (importJobId) {
     successMessage += ' Import continuing in the background.';
   }
-  const countedWarnings = importWarnings.filter(w => w !== API_KEYS_STRIPPED_WARNING);
+  const countedWarnings = importWarnings.filter(w => !isImportNote(w));
   if (countedWarnings.length > 0) {
     successMessage += ` (${countedWarnings.length} item${countedWarnings.length === 1 ? '' : 's'} skipped — see server logs)`;
   }
