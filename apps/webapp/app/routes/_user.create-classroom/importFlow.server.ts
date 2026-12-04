@@ -22,9 +22,8 @@ import {
 } from '@classmoji/services/import-progress';
 import Tasks from '@classmoji/tasks';
 import getPrisma from '@classmoji/database';
+import { recordForActor, type AuditActor } from '@classmoji/services/audit';
 import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
-import { auditActor } from '~/utils/auditActor.server';
-import { addClassroomAuditLog } from '~/utils/helpers';
 // Background work needs Trigger.dev; without it the async phases can't run.
 import { isTriggerConfigured } from '@classmoji/services/trigger-config';
 import { resolveSourceAccess, SOURCE_ROLES, API_KEYS_STRIPPED_WARNING } from './sourceAccess';
@@ -240,35 +239,32 @@ export interface ImportRunResult {
   unreachableSourceOrg: string | null;
 }
 
-/** The surface the import's finished row names. */
-const IMPORT_TOOL = 'web:classroom.import';
-
 /**
  * The import itself, once the classroom exists. `beforeBackground` runs after
  * the synchronous copy and the default grading scale, before the background
  * job is handed off (the Github path makes its classroom teams there).
  *
- * The background run records how the job ended (IMPORT_JOB / UPDATE,
- * `event: 'import_finished'`) for the creator, whose `auditActor` its payload
- * carries; a job this request itself ends FAILED (no worker, or the hand-off
- * failed) gets the same row here, since no run will.
+ * `actor` is the creator, OWNER of the new classroom, with the tool that
+ * names the surface (`web:classroom.import` on the web). The background run
+ * records how the job ended (IMPORT_JOB / UPDATE, `event: 'import_finished'`)
+ * for that actor, which its payload carries; a job this call itself ends
+ * FAILED (no worker, or the hand-off failed) gets the same row here, since no
+ * run will.
  */
 export async function runClassroomImport({
-  request,
   state,
   classroom,
   gitOrgLogin,
-  userId,
+  actor,
   beforeBackground,
 }: {
-  request: Request;
   state: ImportRequestState;
   classroom: { id: string; slug: string };
   gitOrgLogin: string;
-  userId: string;
+  actor: AuditActor;
   beforeBackground?: () => Promise<void>;
 }): Promise<ImportRunResult> {
-  const user = { id: userId };
+  const user = { id: actor.userId };
   const gitOrg = { login: gitOrgLogin };
   const {
     sourceClassroomId,
@@ -517,14 +513,7 @@ export async function runClassroomImport({
       } else {
         // The creator is OWNER of the classroom just made: the run records
         // how the job ended for them.
-        await Tasks.classroomImportTask.trigger({
-          importJobId: job.id,
-          auditActor: await auditActor(
-            request,
-            { userId, membership: { role: 'OWNER' } },
-            IMPORT_TOOL
-          ),
-        });
+        await Tasks.classroomImportTask.trigger({ importJobId: job.id, auditActor: actor });
       }
     } catch (error: unknown) {
       // The classroom itself is fine and everything synchronous already landed,
@@ -545,7 +534,7 @@ export async function runClassroomImport({
     }
     // After the hand-off's try, so nothing the row's write does is ever taken
     // for a failed hand-off.
-    if (endedHere) await recordImportEndedHere(request, classroom.id, userId, endedHere);
+    if (endedHere) await recordImportEndedHere(actor, classroom.id, endedHere);
   }
 
   // Build success message — only what this request actually imported. The
@@ -587,22 +576,14 @@ type FinishedJob = Parameters<typeof importFinishedAuditData>[0] & {
   classroom_id: string;
 };
 
-async function recordImportEndedHere(
-  request: Request,
-  classroomId: string,
-  userId: string,
-  job: FinishedJob
-) {
+async function recordImportEndedHere(actor: AuditActor, classroomId: string, job: FinishedJob) {
   const data = importFinishedAuditData(job);
   if (!data || job.classroom_id !== classroomId) return;
-  await addClassroomAuditLog({
-    request,
+  await recordForActor(actor, {
     classroomId,
-    userId,
-    role: 'OWNER',
     action: 'UPDATE',
     resourceType: 'IMPORT_JOB',
     resourceId: job.id,
-    metadata: { tool: IMPORT_TOOL, ...data },
+    data,
   });
 }

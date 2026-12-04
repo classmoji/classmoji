@@ -17,6 +17,7 @@ import { addClassroomAuditLog } from '~/utils/helpers';
 import { slugify } from './utils';
 import { pickContentNamespace } from './contentNamespace.server';
 import { prepareClassroomImport, runClassroomImport } from './importFlow.server';
+import { auditActor } from '~/utils/auditActor.server';
 import {
   finishArchiveAndContinue,
   gateClassroomCreate,
@@ -267,11 +268,15 @@ export async function createGitLabClassroom(
   // grading scale either way.
   const { successMessage, importJobId, importWarnings, unreachableSourceOrg } =
     await runClassroomImport({
-      request,
       state: prepared.state,
       classroom,
       gitOrgLogin: gitOrg.login,
-      userId,
+      // The creator is OWNER of the classroom just made.
+      actor: await auditActor(
+        request,
+        { userId, membership: { role: 'OWNER' } },
+        'web:classroom.import'
+      ),
     });
 
   // "Archive X and continue": the subgroup exists now, so the swap can run.

@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   jobUpdate: vi.fn(),
   trigger: vi.fn(),
   triggerConfigured: vi.fn(),
-  addClassroomAuditLog: vi.fn(),
+  recordForActor: vi.fn(),
   ensureDefaultScale: vi.fn(),
 }));
 
@@ -46,15 +46,10 @@ vi.mock('@classmoji/tasks', () => ({
   default: { classroomImportTask: { trigger: (...a: unknown[]) => mocks.trigger(...a) } },
 }));
 vi.mock('~/utils/classroomProFlag.server', () => ({ quizzesVisibleOrThrow: async () => true }));
-vi.mock('~/utils/helpers', () => ({
-  addClassroomAuditLog: (...a: unknown[]) => mocks.addClassroomAuditLog(...a),
-}));
-vi.mock('~/utils/auditActor.server', () => ({
-  auditActor: async (
-    _request: Request,
-    gate: { userId: string; membership: { role: string } },
-    tool: string
-  ) => ({ userId: gate.userId, role: gate.membership.role, tool, impersonatedBy: null }),
+// The real row builder; only the write is captured.
+vi.mock('@classmoji/services/audit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/services/audit')>()),
+  recordForActor: (...a: unknown[]) => mocks.recordForActor(...a),
 }));
 vi.mock('../sourceAccess', async () => ({
   resolveSourceAccess: vi.fn(),
@@ -64,13 +59,21 @@ vi.mock('../sourceAccess', async () => ({
 }));
 
 const { runClassroomImport } = await import('../importFlow.server');
+const { actorAuditRow } = await import('@classmoji/services/audit');
 
 const NEW_CLASSROOM = { id: 'class-new', slug: 'cs-new' };
 const SOURCE = 'class-source';
 
-const importModules = () =>
+/** The creator, as the web builds them (`auditActor`, OWNER of the new classroom). */
+const CREATOR = {
+  userId: 'creator-1',
+  role: 'OWNER' as const,
+  tool: 'web:classroom.import',
+  impersonatedBy: null as string | null,
+};
+
+const importModules = (actor = CREATOR) =>
   runClassroomImport({
-    request: new Request('http://localhost/create-classroom', { method: 'POST' }),
     state: {
       sourceClassroomId: SOURCE,
       configSelections: {},
@@ -84,8 +87,14 @@ const importModules = () =>
     },
     classroom: NEW_CLASSROOM,
     gitOrgLogin: 'acme',
-    userId: 'creator-1',
+    actor,
   });
+
+/** The rows written, as stored: each captured call through the real row builder. */
+const writtenRows = () =>
+  mocks.recordForActor.mock.calls.map(([actor, row]) =>
+    actorAuditRow(actor as Parameters<typeof actorAuditRow>[0], row as never)
+  );
 
 const storedJob = (status: string) => ({
   id: 'job-1',
@@ -108,14 +117,13 @@ beforeEach(() => {
 });
 
 const FAILED_ROW = {
-  request: expect.any(Request),
-  classroomId: NEW_CLASSROOM.id,
-  userId: 'creator-1',
+  user_id: 'creator-1',
+  classroom_id: NEW_CLASSROOM.id,
   role: 'OWNER',
   action: 'UPDATE',
-  resourceType: 'IMPORT_JOB',
-  resourceId: 'job-1',
-  metadata: {
+  resource_type: 'IMPORT_JOB',
+  resource_id: 'job-1',
+  data: {
     tool: 'web:classroom.import',
     event: 'import_finished',
     status: 'failed',
@@ -152,7 +160,7 @@ describe('class-to-class import: who records how it ended', () => {
         impersonatedBy: null,
       },
     });
-    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+    expect(mocks.recordForActor).not.toHaveBeenCalled();
   });
 
   it('no worker configured: the job fails here, and this request writes its row in the new classroom', async () => {
@@ -161,7 +169,8 @@ describe('class-to-class import: who records how it ended', () => {
     await importModules();
 
     expect(mocks.trigger).not.toHaveBeenCalled();
-    expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith(FAILED_ROW);
+    expect(mocks.recordForActor).toHaveBeenCalledOnce();
+    expect(writtenRows()).toEqual([FAILED_ROW]);
   });
 
   it('the hand-off throws: the same row, with no error text', async () => {
@@ -169,8 +178,23 @@ describe('class-to-class import: who records how it ended', () => {
 
     await importModules();
 
-    expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith(FAILED_ROW);
-    expect(JSON.stringify(mocks.addClassroomAuditLog.mock.calls)).not.toContain('tr_secret');
+    expect(writtenRows()).toEqual([FAILED_ROW]);
+    expect(JSON.stringify(mocks.recordForActor.mock.calls)).not.toContain('tr_secret');
+  });
+
+  it('under View as: the run and the row carry the viewing admin', async () => {
+    const viewedAs = { ...CREATOR, impersonatedBy: 'admin-1' };
+    mocks.triggerConfigured.mockReturnValue(false);
+
+    await importModules(viewedAs);
+
+    expect(writtenRows()).toEqual([
+      { ...FAILED_ROW, data: { ...FAILED_ROW.data, impersonated_by: 'admin-1' } },
+    ]);
+
+    mocks.triggerConfigured.mockReturnValue(true);
+    await importModules(viewedAs);
+    expect(mocks.trigger).toHaveBeenLastCalledWith({ importJobId: 'job-1', auditActor: viewedAs });
   });
 
   it('no row when the failure could not be saved on the job', async () => {
@@ -179,26 +203,26 @@ describe('class-to-class import: who records how it ended', () => {
 
     await importModules();
 
-    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+    expect(mocks.recordForActor).not.toHaveBeenCalled();
   });
 
   it("the row is written after the hand-off's try: a failed write is never taken for a failed hand-off", async () => {
     mocks.triggerConfigured.mockReturnValue(false);
-    mocks.addClassroomAuditLog.mockRejectedValue(new Error('audit away'));
+    mocks.recordForActor.mockRejectedValue(new Error('audit away'));
 
     await expect(importModules()).rejects.toThrow('audit away');
     // The job was marked FAILED once, by the no-worker branch, and not again
     // with the write's error as if the hand-off had thrown.
     expect(mocks.jobUpdate).toHaveBeenCalledTimes(1);
     expect(mocks.jobUpdate.mock.calls[0][0].data.error).not.toContain('audit away');
-    expect(mocks.addClassroomAuditLog).toHaveBeenCalledTimes(1);
+    expect(mocks.recordForActor).toHaveBeenCalledTimes(1);
   });
 
   it('never writes in the source classroom', async () => {
     mocks.triggerConfigured.mockReturnValue(false);
     await importModules();
-    for (const [row] of mocks.addClassroomAuditLog.mock.calls) {
-      expect(row.classroomId).not.toBe(SOURCE);
+    for (const row of writtenRows()) {
+      expect(row.classroom_id).not.toBe(SOURCE);
     }
   });
 });

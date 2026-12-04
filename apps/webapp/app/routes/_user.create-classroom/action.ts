@@ -17,6 +17,7 @@ import { slugify } from './utils';
 import { pickContentNamespace } from './contentNamespace.server';
 import { createGitLabClassroom } from './createGitLabClassroom.server';
 import { prepareClassroomImport, runClassroomImport } from './importFlow.server';
+import { auditActor } from '~/utils/auditActor.server';
 import {
   finishArchiveAndContinue,
   gateClassroomCreate,
@@ -316,11 +317,15 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
   // The classroom teams are made before the background work is handed off.
   const { successMessage, importJobId, importWarnings, unreachableSourceOrg } =
     await runClassroomImport({
-      request,
       state: prepared.state,
       classroom,
       gitOrgLogin: gitOrg.login,
-      userId: user.id,
+      // The creator is OWNER of the classroom just made.
+      actor: await auditActor(
+        request,
+        { userId: user.id, membership: { role: 'OWNER' } },
+        'web:classroom.import'
+      ),
       beforeBackground: async () => {
         // Create per-classroom GitHub teams (e.g., "cs101-25w-students", "cs101-25w-assistants")
         const gitProvider = getGitProvider(gitOrg);
