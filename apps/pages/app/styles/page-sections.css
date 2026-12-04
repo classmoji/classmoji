@@ -181,14 +181,21 @@
   .bn-block-content[data-content-type='heading'][data-checkable='true']:has(
     > .pg-section-check:not([hidden])
   ) {
-  padding-left: calc(var(--heading-pad-left, 0px) + 32px + var(--pg-mark-shift, 0px)) !important;
+  padding-left: calc(
+    var(--heading-pad-left, 0px) + 32px + var(--pg-mark-check-shift, var(--pg-mark-shift, 0px))
+  ) !important;
 }
 
 /* `--pg-mark-shift`: the agent-edit preview's mark moved the heading's box
    left (previewHighlight.ts); this padding beats the mark's own, so the room,
-   the box and the text move back by it. */
+   the box and the text move back by it. `--pg-mark-check-shift`, when the
+   mark sets it, overrides it for the inline box and its room alone: a marked
+   coloured toggle heading keeps its chevron and text 12px left, and sets it
+   to 0 so the box stays with them (a step's circle still moves back). */
 .pg-reader-sections[data-section-checks='inline'] .pg-section-check {
-  left: calc(var(--heading-pad-left, 0px) - 2px + var(--pg-mark-shift, 0px));
+  left: calc(
+    var(--heading-pad-left, 0px) - 2px + var(--pg-mark-check-shift, var(--pg-mark-shift, 0px))
+  );
 }
 
 /* A toggle heading's chevron (in its frame, blocknote-overrides.css) goes
@@ -1200,7 +1207,9 @@
 .pg-reader-sections[data-section-checks='inline']
   .bn-block-content[data-content-type='heading'][data-step='true'][data-checkable='true']
   .pg-section-check {
-  left: calc(var(--heading-pad-left, 0px) - 2px + var(--pg-mark-shift, 0px));
+  left: calc(
+    var(--heading-pad-left, 0px) - 2px + var(--pg-mark-check-shift, var(--pg-mark-shift, 0px))
+  );
 }
 
 .bn-editor

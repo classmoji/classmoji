@@ -470,6 +470,119 @@ test.describe("the agent-edit preview's mark on a step", () => {
   });
 });
 
+test.describe("the agent-edit preview's mark on a checkable heading, check inside it (narrow page)", () => {
+  /** Mount `blocks` 400px wide for a member who can tick, then mark `marked`. */
+  const mountMarked = async (page: Page, blocks: unknown[], marked: string[]) => {
+    const data = siteIslandData(blocks);
+    data.payload.readerSections = {
+      ...data.payload.readerSections,
+      signedIn: true,
+      member: true,
+      showChecks: true,
+      canCheck: true,
+    };
+    await page.setViewportSize({ width: 420, height: 800 });
+    await mountReader(page, blocks, { width: 400, data });
+    expect(await page.locator('[data-section-checks="inline"]').count()).toBeGreaterThan(0);
+    const marks = previewHighlightCss({ changed: marked, added: [], removed: 0 }, 'marked');
+    await page.evaluate(marks => {
+      document.querySelector('.site-article')!.classList.add('marked');
+      const style = document.createElement('style');
+      style.textContent = marks;
+      document.head.appendChild(style);
+    }, marks);
+  };
+  /** From the block's outer edge: the check's hit area, the chevron, the first letter, the circle. */
+  const places = (page: Page, ids: string[]) =>
+    page.evaluate(
+      ids =>
+        ids.map(id => {
+          const outer = document.querySelector(`.bn-block-outer[data-id="${id}"]`)!;
+          const left = outer.getBoundingClientRect().left;
+          const at = (el: Element | null) => {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return [Math.round(r.left - left), Math.round(r.right - left)];
+          };
+          const content = outer.querySelector('.bn-block-content[data-content-type="heading"]')!;
+          const range = document.createRange();
+          range.selectNodeContents(outer.querySelector('h1, h2')!);
+          const circle = parseFloat(getComputedStyle(content, '::before').left);
+          return {
+            check: at(outer.querySelector('.pg-section-check')),
+            chevron: at(outer.querySelector('.bn-toggle-button')),
+            text: Math.round(range.getBoundingClientRect().left - left),
+            circle: Number.isNaN(circle)
+              ? null
+              : Math.round(content.getBoundingClientRect().left + circle - left),
+          };
+        }),
+      ids
+    );
+
+  test('a checkable heading that is not a step: the check and text keep their place', async ({
+    page,
+  }) => {
+    const checkable = (id: string) => ({
+      ...heading(id, 2),
+      props: { level: 2, checkable: true },
+    });
+    await mountMarked(page, [checkable('m'), paragraph('pm'), checkable('u')], ['m']);
+    // Polled: a stylesheet added after the mount can take a frame to apply.
+    await expect
+      .poll(async () => {
+        const [marked, unmarked] = await places(page, ['m', 'u']);
+        return JSON.stringify(marked) === JSON.stringify(unmarked) && marked.check !== null;
+      })
+      .toBe(true);
+  });
+
+  test('a coloured toggle heading: the check, chevron and text move together; a circle stays put', async ({
+    page,
+  }) => {
+    const coloured = (id: string, step: boolean) => ({
+      ...heading(id, step ? 1 : 2),
+      props: {
+        level: step ? 1 : 2,
+        isToggleable: true,
+        checkable: true,
+        backgroundColor: 'blue',
+        ...(step ? { step: true } : {}),
+      },
+      children: [paragraph(`${id}-kid`)],
+    });
+    const blocks = [
+      coloured('m', false),
+      paragraph('p1'),
+      coloured('u', false),
+      paragraph('p2'),
+      coloured('ms', true),
+      paragraph('p3'),
+      coloured('us', true),
+    ];
+    await mountMarked(page, blocks, ['m', 'ms']);
+    // Relative to the first letter: the same marked or not, and the check clear of the chevron.
+    const relative = (p: Awaited<ReturnType<typeof places>>[number]) => ({
+      check: p.check!.map(x => x - p.text),
+      chevron: p.chevron!.map(x => x - p.text),
+    });
+    // Polled: BlockNote's `.bn-block-content::before` transitions every property (0.2s).
+    await expect
+      .poll(async () => {
+        const [m, u, ms, us] = await places(page, ['m', 'u', 'ms', 'us']);
+        return {
+          plain: JSON.stringify(relative(m)) === JSON.stringify(relative(u)),
+          step: JSON.stringify(relative(ms)) === JSON.stringify(relative(us)),
+          clear: [m, ms].every(p => p.check![1] <= p.chevron![0]),
+          // The mark keeps a coloured toggle heading's text 12px left, as before.
+          textShift: [m.text - u.text, ms.text - us.text],
+          circle: ms.circle === us.circle,
+        };
+      })
+      .toEqual({ plain: true, step: true, clear: true, textShift: [-12, -12], circle: true });
+  });
+});
+
 test.describe('a heading that is both a step and checkable', () => {
   const read = (page: Page, level: number, editor: boolean) =>
     page.evaluate(

@@ -172,7 +172,10 @@ export function previewHighlightCss(changes: PreviewChanges, scope: string): str
     ids.map(id => `.${scope} .bn-block[data-id=${cssAttrValue(id)}] > ${LIST_ROW}`);
   // A colored heading's bar padding is `!important` and always beat the
   // mark's own padding, so a marked colored heading (chevron and text)
-  // sat 0.75rem further left; a toggle heading keeps that.
+  // sat 0.75rem further left; a toggle heading keeps that. Its inline check
+  // box (a narrow page) goes with them: `--pg-mark-check-shift: 0px` stops
+  // the box moving back by the mark's offset (page-sections.css), while a
+  // step's circle still does.
   const COLORED = `${HEADING}:is(${[
     'blue',
     'red',
@@ -203,7 +206,7 @@ export function previewHighlightCss(changes: PreviewChanges, scope: string): str
         .join(',\n')} { left: 0.75rem; }`,
       `${framedList(ids).join(',\n')} { ${look} padding-left: calc(32px + 0.75rem); margin-left: calc(-32px - 0.75rem); width: calc(100% + 32px); box-sizing: border-box; }`,
       `${framedHeading(ids).join(',\n')} { ${look} padding-left: calc(var(--heading-pad-left, 0px) + var(--toggle-check-room, 0px) + 24px + 0.75rem) !important; margin-left: -0.75rem; --pg-mark-shift: 0.75rem; }`,
-      `${coloredHeading(ids).join(',\n')} { padding-left: calc(var(--heading-pad-left, 0px) + var(--toggle-check-room, 0px) + 24px) !important; }`,
+      `${coloredHeading(ids).join(',\n')} { padding-left: calc(var(--heading-pad-left, 0px) + var(--toggle-check-room, 0px) + 24px) !important; --pg-mark-check-shift: 0px; }`,
       `${chevrons(ids).join(',\n')} { position: relative; z-index: 1; }`,
       `${coloredChevrons(ids).join(',\n')} { margin-left: calc(var(--toggle-pad-left, 0px) + var(--toggle-check-room, 0px) - 0.75rem); }`,
       `${all.map(s => `.dark ${s}`).join(',\n')} { ${dark} }`,
