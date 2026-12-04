@@ -112,7 +112,7 @@ const call = async (
 const clonedConfigs = () => mocks.cloneModulesWithRelations.mock.calls[0]?.[1];
 const storedSelections = () =>
   (
-    mocks.importJobCreate.mock.calls[0]?.[0] as {
+    mocks.importJobCreate.mock.calls[0][0] as {
       data: { selections: { repositories: unknown; quizzes?: boolean } };
     }
   ).data.selections;

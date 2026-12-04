@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { resolveSourceAccess, API_KEYS_STRIPPED_WARNING, SOURCE_ROLES } from '../classroomImportSource.ts';
+import {
+  resolveSourceAccess,
+  API_KEYS_STRIPPED_WARNING,
+  SOURCE_ROLES,
+} from '../classroomImportSource.ts';
 
 /**
  * The import source gate. Owners and teachers may copy a class; only owners may
