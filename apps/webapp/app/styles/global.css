@@ -619,22 +619,71 @@ label {
   }
 }
 
-/* Inline analytics drawer — smooth reveal for the expanded grading row. */
-@keyframes fadeSlideIn {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
+/* grid-template-rows 0fr <-> 1fr animates to the content's real height
+   without measuring it in JS. */
 .analytics-expanded-row > td {
   background-color: transparent !important;
+  /* antd's cell padding would inset the panel's gray fill from the table's
+     edges; the panel's own div supplies padding instead. */
+  padding: 0 !important;
+  border-top: none !important;
+  /* Color/style stay pinned so only width ever animates — toggling
+     border-bottom itself flashed the unresolved color as near-black for a frame. */
+  border-bottom-style: solid !important;
+  border-bottom-color: rgb(240, 240, 240) !important;
+  /* The row above already draws the top edge; drawing one here too would double it. */
+  border-bottom-width: 0 !important;
 }
+/* antd's expanded-row wrapper has padding/negative-margin sized to cancel the
+   table's default cell padding, which this td no longer has — zero both. */
 .analytics-expanded-row > td > .ant-table-expanded-row-fixed {
-  padding: 0 16px 12px 16px;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+/* Only needed while open — closed, it would double the next row's own top edge. */
+.analytics-expanded-row.is-open > td {
+  border-bottom-width: 1px !important;
+}
+.analytics-slide {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.analytics-slide.is-open {
+  grid-template-rows: 1fr;
+}
+.analytics-slide > div {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* antd paints each table layer with an opaque background, so every layer
+   needs forcing transparent for the panel's gray fill to show through. */
+.analytics-stats-table .ant-table,
+.analytics-stats-table .ant-table-container,
+.analytics-stats-table .ant-table-content,
+.analytics-stats-table table,
+.analytics-stats-table .ant-table-thead > tr > th,
+.analytics-stats-table .ant-table-tbody > tr > td {
+  background: transparent !important;
+}
+/* antd's default row rule is too faint against the panel's gray fill. */
+.analytics-stats-table .ant-table-thead > tr > th,
+.analytics-stats-table .ant-table-tbody > tr > td {
+  border-color: #d1d5db !important;
+}
+.dark .analytics-stats-table .ant-table-thead > tr > th,
+.dark .analytics-stats-table .ant-table-tbody > tr > td {
+  border-color: #4b5563 !important;
+}
+.analytics-stats-table .ant-table-thead > tr > th {
+  font-size: 12px;
+}
+/* padding-left only shifts the text — border-bottom still spans the whole
+   box, so the row rule stays edge to edge. */
+.analytics-stats-table .ant-table-thead > tr > th:first-child,
+.analytics-stats-table .ant-table-tbody > tr > td:first-child {
+  padding-left: 44px !important;
 }
 
 /* ============================================================

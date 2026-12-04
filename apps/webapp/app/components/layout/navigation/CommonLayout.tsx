@@ -646,7 +646,7 @@ const CommonLayout = ({
             {/* Recently-viewed: route-specific, so it lives with the content
                 (not the left nav). Rendered in-flow at the top-right above the
                 page so it never overlaps a page's header action buttons. */}
-            {recentViewers?.length >= 2 && (
+            {recentViewers?.length >= 2 && !pathname.includes('/grading') && (
               <div className="hidden sm:flex justify-end -mt-1 mb-1">
                 <RecentViewers viewers={recentViewers} groupByRole={groupViewersByRole} />
               </div>

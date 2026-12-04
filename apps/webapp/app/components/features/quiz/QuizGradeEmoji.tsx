@@ -83,14 +83,31 @@ export const LateWaivedChip = () => (
  * "→ 👀" with a tooltip. The quizzes list, the Assignments tab and the
  * dashboard show it the same way. Nothing when there is no counted emoji.
  */
-export const CountedEmoji = ({ emoji }: { emoji: string | null | undefined }) =>
+export const CountedEmoji = ({
+  emoji,
+  size,
+  arrowSize,
+}: {
+  emoji: string | null | undefined;
+  /** Px size for the counted emoji; defaults to 16px. */
+  size?: number;
+  /** Px size for the arrow, independent of the emoji's size; defaults to `size`. */
+  arrowSize?: number;
+}) =>
   emoji ? (
     <Tooltip title="What it counts for after the late penalty">
       <span
         data-testid="quiz-grade-counted"
-        className="inline-flex items-center gap-1 text-xs font-semibold text-orange-700 dark:text-orange-300 whitespace-nowrap"
+        className="inline-flex items-center gap-1.5 font-semibold text-orange-700 dark:text-orange-300 whitespace-nowrap"
       >
-        → <Emoji emoji={emoji} fontSize={16} />
+        <span
+          className={(arrowSize ?? size) ? undefined : 'text-xs'}
+          style={(arrowSize ?? size) ? { fontSize: arrowSize ?? size } : undefined}
+        >
+          →
+        </span>
+        {/* Not clickable — override Emoji's own unconditional cursor-pointer. */}
+        <Emoji emoji={emoji} fontSize={size ?? 16} className="!cursor-default" />
       </span>
     </Tooltip>
   ) : null;
