@@ -9,7 +9,7 @@ import { stepLayout } from '@classmoji/page-schema/sections';
 import { stepSideMenuShift } from '~/components/editor/AlignedSideMenuController.tsx';
 import { previewHighlightCss } from '~/components/preview/previewHighlight.ts';
 import { stepStylesheet } from '~/utils/stepStyles.ts';
-import { mountReader } from '../helpers/readerHarness.ts';
+import { mountReader, siteIslandData } from '../helpers/readerHarness.ts';
 
 const text = (value: string) => [{ type: 'text', text: value, styles: {} }];
 const heading = (id: string, level: number, step?: boolean) => ({
@@ -383,8 +383,57 @@ test.describe("the agent-edit preview's mark on a step", () => {
           return Math.round(centre - line);
         })
       );
-    // Polled: a pseudo-element can be restyled a moment after the sheet lands.
+    // Polled: BlockNote's `.bn-block-content::before` transitions every property (0.2s).
     await expect.poll(offsets).toEqual([0, 0, 0]);
+  });
+
+  test('with the check inside the heading (narrow page), the check and text keep their place', async ({
+    page,
+  }) => {
+    const step = (id: string) => ({
+      ...heading(id, 1, true),
+      props: { level: 1, step: true, checkable: true },
+    });
+    const blocks = [step('m'), paragraph('pm'), step('u'), paragraph('pu')];
+    const data = siteIslandData(blocks);
+    data.payload.readerSections = {
+      ...data.payload.readerSections,
+      signedIn: true,
+      member: true,
+      showChecks: true,
+      canCheck: true,
+    };
+    await page.setViewportSize({ width: 420, height: 700 });
+    await mountReader(page, blocks, { width: 400, data });
+    expect(await page.locator('[data-section-checks="inline"]').count()).toBeGreaterThan(0);
+    const marks = previewHighlightCss({ changed: ['m'], added: [], removed: 0 }, 'marked');
+    await page.evaluate(marks => {
+      document.querySelector('.site-article')!.classList.add('marked');
+      const style = document.createElement('style');
+      style.textContent = marks;
+      document.head.appendChild(style);
+    }, marks);
+    // The check box and the first letter, from the block's outer edge: the same marked or not.
+    const places = () =>
+      page.evaluate(() =>
+        ['m', 'u'].map(id => {
+          const outer = document.querySelector(`.bn-block-outer[data-id="${id}"]`)!;
+          const left = outer.getBoundingClientRect().left;
+          const box = outer.querySelector('.pg-section-check-box')!.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(outer.querySelector('h1')!);
+          return [
+            Math.round(box.left - left),
+            Math.round(range.getBoundingClientRect().left - left),
+          ];
+        })
+      );
+    await expect
+      .poll(async () => {
+        const [marked, unmarked] = await places();
+        return JSON.stringify(marked) === JSON.stringify(unmarked);
+      })
+      .toBe(true);
   });
 });
 

@@ -618,7 +618,7 @@ test.describe('list markers', () => {
           };
         });
       const want = RESTYLE[theme];
-      // Polled: the reader hands BlockNote the theme from the class a render later.
+      // Polled: BlockNote's `.bn-block-content::before` transitions every property (0.2s).
       await expect.poll(read, { timeout: 5_000 }).toEqual({
         dot: want.dot,
         nestedDotSame: true,

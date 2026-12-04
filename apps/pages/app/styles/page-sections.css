@@ -181,11 +181,14 @@
   .bn-block-content[data-content-type='heading'][data-checkable='true']:has(
     > .pg-section-check:not([hidden])
   ) {
-  padding-left: calc(var(--heading-pad-left, 0px) + 32px) !important;
+  padding-left: calc(var(--heading-pad-left, 0px) + 32px + var(--pg-mark-shift, 0px)) !important;
 }
 
+/* `--pg-mark-shift`: the agent-edit preview's mark moved the heading's box
+   left (previewHighlight.ts); this padding beats the mark's own, so the room,
+   the box and the text move back by it. */
 .pg-reader-sections[data-section-checks='inline'] .pg-section-check {
-  left: calc(var(--heading-pad-left, 0px) - 2px);
+  left: calc(var(--heading-pad-left, 0px) - 2px + var(--pg-mark-shift, 0px));
 }
 
 /* A toggle heading's chevron (in its frame, blocknote-overrides.css) goes
@@ -1197,7 +1200,7 @@
 .pg-reader-sections[data-section-checks='inline']
   .bn-block-content[data-content-type='heading'][data-step='true'][data-checkable='true']
   .pg-section-check {
-  left: calc(var(--heading-pad-left, 0px) - 2px);
+  left: calc(var(--heading-pad-left, 0px) - 2px + var(--pg-mark-shift, 0px));
 }
 
 .bn-editor
