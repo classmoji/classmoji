@@ -27,6 +27,9 @@ const STYLESHEETS = [
 ];
 
 let bundle: Promise<string> | null = null;
+let css: string | null = null;
+/** Pages whose requests to the harness origin are already answered. */
+const routed = new WeakSet<Page>();
 
 function editorBundle(): Promise<string> {
   bundle ??= (async () => {
@@ -71,18 +74,19 @@ export async function mountEditor(
   page: Page,
   { live = false }: { live?: boolean } = {}
 ): Promise<void> {
-  const code = await editorBundle();
-  const css = STYLESHEETS.map(file => readFileSync(file, 'utf-8')).join('\n');
-  await page.route(`${ORIGIN}/**`, route => {
-    if (new URL(route.request().url()).pathname === '/editor.js')
-      return route.fulfill({ body: code, contentType: 'text/javascript' });
-    return route.fulfill({
-      contentType: 'text/html',
-      body:
-        `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head>` +
-        `<body><div id="root"></div><script type="module" src="/editor.js"></script></body></html>`,
+  if (!routed.has(page)) {
+    routed.add(page);
+    const code = await editorBundle();
+    css ??= STYLESHEETS.map(file => readFileSync(file, 'utf-8')).join('\n');
+    const html =
+      `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head>` +
+      `<body><div id="root"></div><script type="module" src="/editor.js"></script></body></html>`;
+    await page.route(`${ORIGIN}/**`, route => {
+      if (new URL(route.request().url()).pathname === '/editor.js')
+        return route.fulfill({ body: code, contentType: 'text/javascript' });
+      return route.fulfill({ contentType: 'text/html', body: html });
     });
-  });
+  }
   await page.goto(`${ORIGIN}/${live ? '?collab=1' : ''}`);
   await page.waitForFunction(() => (window as unknown as { __ready?: boolean }).__ready === true);
   await page.locator('.bn-editor[contenteditable="true"]').waitFor();

@@ -25,7 +25,8 @@ const blocks = [
   {
     id: 'b',
     type: 'paragraph',
-    props: {},
+    // Not left-aligned, so "Align text left" has something to change.
+    props: { textAlignment: 'right' },
     content: text('Another paragraph with more text.'),
     children: [],
   },
