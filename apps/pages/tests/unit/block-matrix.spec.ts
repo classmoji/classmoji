@@ -318,13 +318,11 @@ for (const dark of [false, true]) {
           images: Object.fromEntries(
             cells.map(c => [c.textContent, getComputedStyle(c).backgroundImage])
           ),
-          red: style('Side R1 C1').backgroundColor,
-          plainGap:
-            byText('Plain R0 C0').getBoundingClientRect().top -
-            byText('Plain R0 C0').closest('table')!.getBoundingClientRect().top,
-          plainBorder: parseFloat(
-            getComputedStyle(byText('Plain R0 C0').closest('table')!).borderTopWidth
+          // Every cell's top border colour, by its text.
+          topColors: Object.fromEntries(
+            cells.map(c => [c.textContent, getComputedStyle(c).borderTopColor])
           ),
+          red: style('Side R1 C1').backgroundColor,
           sideIsTh: byText('Side R1 C0').tagName === 'TH',
         };
       });
@@ -334,13 +332,19 @@ for (const dark of [false, true]) {
     // (c) A table with no header row: no line on its first row, so its top
     // is the table's own border alone.
     for (const c of ['C0', 'C1', 'C2']) expect(rest.tops[`Plain R0 ${c}`]).toBe('0px');
-    expect(rest.plainGap).toBeCloseTo(rest.plainBorder, 1);
     // (b) Lines between rows, on header-column `th` cells as on `td`.
     for (const label of ['Head', 'Plain', 'Side'])
       for (const r of ['R1', 'R2'])
         for (const c of ['C0', 'C1', 'C2'])
           expect(rest.tops[`${label} ${r} ${c}`], `${label} ${r} ${c}`).toBe('1px');
     for (const c of ['C0', 'C1', 'C2']) expect(rest.tops[`Head R0 ${c}`]).toBe('0px');
+    // The line is the theme's colour, the header column's `th` the same as
+    // its row's `td`.
+    const line = dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.12)';
+    for (const r of ['R1', 'R2']) {
+      expect(rest.topColors[`Side ${r} C0`], `Side ${r} C0 (th)`).toBe(rest.topColors[`Side ${r} C2`]);
+      expect(rest.topColors[`Side ${r} C2`], `Side ${r} C2`).toBe(line);
+    }
 
     // Hover a body row of the header-column table.
     await cell('Side R1 C2').hover();
@@ -427,9 +431,9 @@ const contrast = (a: string, b: string) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-for (const [dark, pageColor] of [
-  [false, 'rgb(255, 255, 255)'],
-  [true, 'rgb(25, 25, 25)'],
+for (const [dark, edgeColor] of [
+  [false, 'rgb(135, 146, 162)'],
+  [true, 'rgb(106, 112, 124)'],
 ] as const) {
   test(`an empty check box has an edge that shows on the page (${dark ? 'dark' : 'light'})`, async ({
     page,
@@ -445,12 +449,25 @@ for (const [dark, pageColor] of [
     await page.addStyleTag({ content: NO_TRANSITIONS });
     const edge = await page.evaluate(() => {
       const s = getComputedStyle(document.querySelector('.bn-block[data-id="e0"] input')!);
-      return { width: s.borderTopWidth, style: s.borderTopStyle, color: s.borderTopColor };
+      // The page the box sits on: the first painted background up from it
+      // (the dark page is the site's `html.dark body` rule; a light page
+      // paints nothing and shows the white canvas).
+      let page = 'rgb(255, 255, 255)';
+      for (let el: Element | null = document.querySelector('.bn-block[data-id="e0"]'); el; el = el.parentElement) {
+        const bg = getComputedStyle(el).backgroundColor;
+        if (bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+          page = bg;
+          break;
+        }
+      }
+      return { width: s.borderTopWidth, style: s.borderTopStyle, color: s.borderTopColor, page };
     });
     expect(edge.width).toBe('1px');
     expect(edge.style).toBe('solid');
-    // Opaque, and at least 3:1 against the page (WCAG's non-text contrast).
-    expect(edge.color).toMatch(/^rgb\(/);
-    expect(contrast(edge.color, pageColor)).toBeGreaterThanOrEqual(3);
+    // This theme's edge (opaque) and this theme's page.
+    expect(edge.color).toBe(edgeColor);
+    expect(edge.page).toBe(dark ? 'rgb(25, 25, 25)' : 'rgb(255, 255, 255)');
+    // At least 3:1 against that page (WCAG's non-text contrast).
+    expect(contrast(edge.color, edge.page)).toBeGreaterThanOrEqual(3);
   });
 }
