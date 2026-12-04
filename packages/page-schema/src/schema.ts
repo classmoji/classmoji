@@ -92,7 +92,8 @@ export interface PageHeadingOptions {
  * Enter is BlockNote's (the text after the cursor moves to a new paragraph
  * below), except at the very start of a non-empty checkable heading
  * (`checkableHeadingEnter`): the heading keeps its id (readers' ticks are
- * keyed by it) and the blank line above is a heading. BlockNote up to 0.55
+ * keyed by it) and the blank line above is a heading (a paragraph when the
+ * heading is also a step). BlockNote up to 0.55
  * left the id on an empty copy above and moved the text to a new block;
  * since 0.56 it keeps the id too, with an empty paragraph above.
  *
@@ -233,19 +234,25 @@ function enterAtStartAddsLineAbove(
 }
 
 /**
- * Enter at the start of a non-empty checkable or step heading: an empty
- * heading above (`enterAtStartAddsLineAbove`), the heading keeps its id and
- * text. The new line is what BlockNote's split leaves above today, the same
- * type and props (level, toggle, colours, alignment), minus `checkable` and
- * `step`: it is a blank line the author is about to write into, and a blank
- * heading with a reader tick box would be a section with nothing to tick, or
- * a numbered step with no title.
+ * Enter at the start of a non-empty checkable heading: an empty line above
+ * (`enterAtStartAddsLineAbove`), the heading keeps its id and text.
+ *
+ * - Not a step: the new line is what BlockNote's split leaves above today, a
+ *   heading with the same props (level, toggle, colours, alignment) minus
+ *   `checkable`: a blank heading with a reader tick box would be a section
+ *   with nothing to tick.
+ * - Also a step: an empty paragraph. A blank heading of the step's level
+ *   would end its run of steps (`stepLayout`), so the step would be numbered
+ *   1 again and lose the line from the step above.
+ *
+ * A step that is not checkable is left to BlockNote, whose Enter keeps the
+ * heading's id and adds an empty paragraph above.
  */
 function checkableHeadingEnter(editor: AnyEditor): boolean {
   return enterAtStartAddsLineAbove(editor, content => {
-    if (content.type.name !== 'heading') return null;
-    if (content.attrs.checkable !== true && content.attrs.step !== true) return null;
-    const { checkable: _checkable, step: _step, ...attrs } = content.attrs;
+    if (content.type.name !== 'heading' || content.attrs.checkable !== true) return null;
+    if (content.attrs.step === true) return { type: 'paragraph', attrs: {} };
+    const { checkable: _checkable, ...attrs } = content.attrs;
     return { type: 'heading', attrs };
   });
 }
