@@ -154,6 +154,15 @@ export function previewHighlightCss(changes: PreviewChanges, scope: string): str
       id => `${frame(id)}:has(> .bn-toggle-slot > ${HEADING}) > .bn-toggle-slot > ${HEADING}`
     );
   const chevrons = (ids: string[]) => ids.map(id => `${frame(id)} > .bn-toggle-button`);
+  // A bullet or numbered row reserves a 32px gutter with its own left padding
+  // and draws its marker absolutely in it (blocknote-overrides.css). The
+  // mark's padding would replace that gutter and put the text under the
+  // marker, so a marked row keeps the gutter and moves the marker over by the
+  // mark's offset: the marker and the text stay where they were.
+  const LIST_ROW =
+    '.bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"])';
+  const listRows = (ids: string[]) =>
+    ids.map(id => `.${scope} .bn-block[data-id=${cssAttrValue(id)}] > ${LIST_ROW}`);
   // A colored heading's bar padding is `!important` and always beat the
   // mark's own padding, so a marked colored heading (chevron and text)
   // sat 0.75rem further left; a toggle heading keeps that.
@@ -181,6 +190,10 @@ export function previewHighlightCss(changes: PreviewChanges, scope: string): str
     const all = [...plain(ids), ...framedList(ids), ...framedHeading(ids)];
     return [
       `${plain(ids).join(',\n')} { ${look} ${MARK_OFFSET} }`,
+      `${listRows(ids).join(',\n')} { padding-left: calc(32px + 0.75rem); }`,
+      `${listRows(ids)
+        .map(s => `${s}::before`)
+        .join(',\n')} { left: 0.75rem; }`,
       `${framedList(ids).join(',\n')} { ${look} padding-left: calc(32px + 0.75rem); margin-left: calc(-32px - 0.75rem); width: calc(100% + 32px); box-sizing: border-box; }`,
       `${framedHeading(ids).join(',\n')} { ${look} padding-left: calc(var(--heading-pad-left, 0px) + var(--toggle-check-room, 0px) + 24px + 0.75rem) !important; margin-left: -0.75rem; }`,
       `${coloredHeading(ids).join(',\n')} { padding-left: calc(var(--heading-pad-left, 0px) + var(--toggle-check-room, 0px) + 24px) !important; }`,

@@ -97,3 +97,79 @@ test('a marked toggle heading and toggle list item look as before', async ({ pag
     expect(after.chevronOnTop, `${id}: chevron on top`).toBe(true);
   }
 });
+
+test('a marked bullet, numbered or check row keeps its marker clear of its text', async ({
+  page,
+}) => {
+  // A bullet's and a number's marker is drawn absolutely in a 32px gutter the
+  // row reserves with its own padding (blocknote-overrides.css). The mark's
+  // padding replaced that gutter, so the text slid under the marker.
+  const item = (id: string, type: string, props: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    props,
+    content: text(`${type} ${id}`),
+    children: [],
+  });
+  const ids = ['b', 'n', 'k', 'bc', 'nr'];
+  await mountReader(page, [
+    item('b', 'bulletListItem'),
+    item('n', 'numberedListItem'),
+    item('k', 'checkListItem', { checked: true }),
+    item('bc', 'bulletListItem', { textAlignment: 'center' }),
+    item('nr', 'numberedListItem', { textAlignment: 'right' }),
+  ]);
+  // BlockNote transitions every marker (`.bn-block-content::before`); read
+  // where each one lands, not a frame of its move.
+  await page.addStyleTag({ content: '.bn-block-content::before { transition: none !important; }' });
+  const measure = () =>
+    page.evaluate(
+      ids =>
+        Object.fromEntries(
+          ids.map(id => {
+            const content = document.querySelector(
+              `.bn-block[data-id="${id}"] > .bn-block-content`
+            )!;
+            const textBox = content.querySelector('.bn-inline-content')!.getBoundingClientRect();
+            const input = content.querySelector('input');
+            const before = getComputedStyle(content, '::before');
+            const markerLeft = input
+              ? input.getBoundingClientRect().left
+              : content.getBoundingClientRect().left + parseFloat(before.left);
+            const markerRight = input
+              ? input.getBoundingClientRect().right
+              : markerLeft + parseFloat(before.width);
+            return [
+              id,
+              {
+                text: textBox.left,
+                markerLeft,
+                markerRight,
+                tint: getComputedStyle(content).backgroundColor,
+              },
+            ];
+          })
+        ),
+      ids
+    );
+  const before = await measure();
+  const css = previewHighlightCss(
+    { changed: ['b', 'k', 'bc'], added: ['n', 'nr'], removed: 0 },
+    'preview-highlight'
+  );
+  await page.evaluate(css => {
+    document.body.classList.add('preview-highlight');
+    const style = document.createElement('style');
+    style.textContent = css;
+    document.head.appendChild(style);
+  }, css);
+  const after = await measure();
+
+  for (const id of ids) {
+    expect(after[id].tint, `${id}: tint`).not.toBe('rgba(0, 0, 0, 0)');
+    // Neither the marker nor the text moves, and the text stays clear of it.
+    expect(after[id].text, `${id}: text`).toBeCloseTo(before[id].text, 0);
+    expect(after[id].markerLeft, `${id}: marker`).toBeCloseTo(before[id].markerLeft, 0);
+    expect(after[id].text - after[id].markerRight, `${id}: gap`).toBeGreaterThanOrEqual(0);
+  }
+});

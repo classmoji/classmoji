@@ -6,12 +6,14 @@
  * The fixture (`tests/matrix/blocks.ts`) holds the default blocks, the custom
  * blocks, and the heading variants (toggle, colored, checkable). A block type
  * added to the schema without an entry there is the gap this exists to catch:
- * `schema block types` below fails until it has one.
+ * `the fixture holds every block type the schema has` below reads the
+ * reader's own schema and fails until the fixture has it.
  */
 import { expect, test, type Page } from '@playwright/test';
 
+import { viewerSchema } from '~/components/viewer/viewerBlocks.tsx';
 import { mountReader } from '../helpers/readerHarness.ts';
-import { everyBlock, li, p } from '../matrix/blocks.ts';
+import { b, everyBlock, h, li, p, table, text } from '../matrix/blocks.ts';
 
 const SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="200"><rect width="360" height="200" fill="#9db7e8"/></svg>';
@@ -75,33 +77,24 @@ for (const dark of [false, true]) {
 }
 
 test('the fixture holds every block type the schema has', async () => {
-  // The types the editor's schema defines (apps/pages/app/components/editor/blocks).
-  const schemaTypes = [
-    'audio',
-    'bulletListItem',
-    'callout',
-    'checkListItem',
-    'codeBlock',
-    'column',
-    'columnList',
-    'divider',
-    'embed',
-    'file',
-    'heading',
-    'image',
-    'lockedSection',
-    'navGrid',
-    'numberedListItem',
-    'pageLink',
-    'paragraph',
-    'profile',
-    'quote',
-    'table',
-    'terminal',
-    'toggleListItem',
-    'video',
-  ];
-  expect(typesInFixture(everyBlock())).toEqual(expect.arrayContaining(schemaTypes));
+  // The reader's own schema (the one this matrix renders with; page-schema
+  // parity pins it to the editor's and the server's), so a block type added to
+  // the schema fails here until the fixture has it.
+  const schemaTypes = Object.keys(viewerSchema.blockSchema).sort();
+  // Not vacuous: the schema has the default blocks, the custom ones and the
+  // multi-column pair.
+  expect(schemaTypes).toEqual(
+    expect.arrayContaining([
+      'paragraph',
+      'table',
+      'terminal',
+      'lockedSection',
+      'columnList',
+      'column',
+    ])
+  );
+  const missing = schemaTypes.filter(type => !typesInFixture(everyBlock()).includes(type));
+  expect(missing, 'block types the fixture does not hold').toEqual([]);
 });
 
 test('every list type starts its text the same distance in', async ({ page }) => {
@@ -178,5 +171,202 @@ for (const dark of [false, true]) {
     expect(m.centerGap).toBeLessThan(1);
     expect(m.tick).toBe(true);
     expect(m.none).toBe('none');
+  });
+}
+
+/** BlockNote transitions every marker and block colour; read where they land. */
+const NO_TRANSITIONS =
+  '*, *::before, *::after { transition: none !important; animation: none !important; }';
+
+test('a centred or right-aligned list item keeps its marker beside its text', async ({ page }) => {
+  // The marker is drawn absolutely at the row's left (so a click right of the
+  // text lands at its end); an aligned row shrinks to its marker and text and
+  // moves instead, so the marker travels with the text as it did in the flow.
+  const rows = [
+    li('bulletListItem', 'Left bullet'),
+    li('numberedListItem', 'Left number'),
+    li('bulletListItem', 'Centred bullet', [], { textAlignment: 'center' }),
+    li('numberedListItem', 'Centred number', [], { textAlignment: 'center' }),
+    li('bulletListItem', 'Right bullet', [], { textAlignment: 'right' }),
+    li('numberedListItem', 'Right number', [], { textAlignment: 'right' }),
+  ].map((block, i) => ({ ...block, id: 'a' + i }));
+  await mountReader(page, rows, { width: 700 });
+  await page.addStyleTag({ content: NO_TRANSITIONS });
+  const m = await page.evaluate(() =>
+    [0, 1, 2, 3, 4, 5].map(i => {
+      const block = document.querySelector(`.bn-block[data-id="a${i}"]`)!;
+      const row = block.querySelector(':scope > .bn-block-content')!;
+      const marker = getComputedStyle(row, '::before');
+      const r = row.getBoundingClientRect();
+      const b = block.getBoundingClientRect();
+      return {
+        gap: Math.round(
+          row.querySelector('.bn-inline-content')!.getBoundingClientRect().left -
+            (r.left + parseFloat(marker.left))
+        ),
+        position: marker.position,
+        leftOffset: Math.round(r.left - b.left),
+        centreOffset: Math.round((r.left + r.right) / 2 - (b.left + b.right) / 2),
+        rightOffset: Math.round(b.right - r.right),
+      };
+    })
+  );
+  // The text starts 32px right of its marker on every row.
+  expect(m.map(row => row.gap)).toEqual([32, 32, 32, 32, 32, 32]);
+  // The marker stays out of the flow on every row.
+  expect(m.every(row => row.position === 'absolute')).toBe(true);
+  // Left rows start at the left; centred rows sit in the middle, right rows at the right.
+  expect([m[0].leftOffset, m[1].leftOffset]).toEqual([0, 0]);
+  expect(Math.abs(m[2].centreOffset)).toBeLessThanOrEqual(1);
+  expect(Math.abs(m[3].centreOffset)).toBeLessThanOrEqual(1);
+  expect([m[4].rightOffset, m[5].rightOffset]).toEqual([0, 0]);
+  expect(m[2].leftOffset).toBeGreaterThan(100);
+});
+
+for (const dark of [false, true]) {
+  test(`table rows: one line between rows, header columns too, author colours kept (${dark ? 'dark' : 'light'})`, async ({
+    page,
+  }) => {
+    await mountReader(
+      page,
+      [
+        table({ label: 'Head' }),
+        table({ label: 'Plain', headerRows: 0 }),
+        table({ label: 'Side', headerRows: 0, headerCols: 1, coloredCell: 'red' }),
+      ],
+      { width: 700 }
+    );
+    await page.evaluate(d => {
+      if (d) document.documentElement.classList.add('dark');
+    }, dark);
+    await page.addStyleTag({ content: NO_TRANSITIONS });
+    const cell = (label: string) => page.locator('th, td', { hasText: new RegExp(`^${label}$`) });
+    const read = () =>
+      page.evaluate(() => {
+        const cells = [...document.querySelectorAll('th, td')];
+        const byText = (t: string) => cells.find(c => c.textContent === t)!;
+        const style = (t: string) => getComputedStyle(byText(t));
+        return {
+          // Every cell's top border width, by its text.
+          tops: Object.fromEntries(
+            cells.map(c => [c.textContent, getComputedStyle(c).borderTopWidth])
+          ),
+          images: Object.fromEntries(
+            cells.map(c => [c.textContent, getComputedStyle(c).backgroundImage])
+          ),
+          red: style('Side R1 C1').backgroundColor,
+          plainGap:
+            byText('Plain R0 C0').getBoundingClientRect().top -
+            byText('Plain R0 C0').closest('table')!.getBoundingClientRect().top,
+          plainBorder: parseFloat(
+            getComputedStyle(byText('Plain R0 C0').closest('table')!).borderTopWidth
+          ),
+          sideIsTh: byText('Side R1 C0').tagName === 'TH',
+        };
+      });
+
+    const rest = await read();
+    expect(rest.sideIsTh, 'the fixture has a header column').toBe(true);
+    // (c) A table with no header row: no line on its first row, so its top
+    // is the table's own border alone.
+    for (const c of ['C0', 'C1', 'C2']) expect(rest.tops[`Plain R0 ${c}`]).toBe('0px');
+    expect(rest.plainGap).toBeCloseTo(rest.plainBorder, 1);
+    // (b) Lines between rows, on header-column `th` cells as on `td`.
+    for (const label of ['Head', 'Plain', 'Side'])
+      for (const r of ['R1', 'R2'])
+        for (const c of ['C0', 'C1', 'C2'])
+          expect(rest.tops[`${label} ${r} ${c}`], `${label} ${r} ${c}`).toBe('1px');
+    for (const c of ['C0', 'C1', 'C2']) expect(rest.tops[`Head R0 ${c}`]).toBe('0px');
+
+    // Hover a body row of the header-column table.
+    await cell('Side R1 C2').hover();
+    const hovered = await read();
+    // (a) The author's colour survives the hover.
+    expect(hovered.red).toBe(rest.red);
+    expect(hovered.red).not.toBe('rgba(0, 0, 0, 0)');
+    // (b) The whole row is tinted, its `th` as its `td`, the red cell too.
+    const tint = hovered.images['Side R1 C2'];
+    expect(tint).toMatch(/gradient/);
+    expect(hovered.images['Side R1 C0']).toBe(tint);
+    expect(hovered.images['Side R1 C1']).toBe(tint);
+    expect(hovered.images['Side R2 C0']).toBe('none');
+
+    // A header row is never tinted.
+    await cell('Head R0 C1').hover();
+    const header = await read();
+    for (const c of ['C0', 'C1', 'C2']) expect(header.images[`Head R0 ${c}`]).toBe('none');
+  });
+}
+
+test('an H5 or H6 is muted unless the author coloured it', async ({ page }) => {
+  await mountReader(
+    page,
+    [
+      h(5, 'Plain five'),
+      b('heading', { level: 5, textColor: 'red' }, [text('Red five')]),
+      h(6, 'Plain six'),
+      b('heading', { level: 6, textColor: 'blue' }, [text('Blue six')]),
+      b('paragraph', { textColor: 'red' }, [text('Red paragraph')]),
+      b('paragraph', { textColor: 'blue' }, [text('Blue paragraph')]),
+      p('Plain paragraph'),
+    ].map((block, i) => ({ ...block, id: 'c' + i })),
+    { width: 700 }
+  );
+  await page.addStyleTag({ content: NO_TRANSITIONS });
+  const color = await page.evaluate(() =>
+    [0, 1, 2, 3, 4, 5, 6].map(
+      i =>
+        getComputedStyle(document.querySelector(`.bn-block[data-id="c${i}"] .bn-inline-content`)!)
+          .color
+    )
+  );
+  const [plain5, red5, plain6, blue6, redP, blueP, plainP] = color;
+  expect(red5).toBe(redP);
+  expect(blue6).toBe(blueP);
+  // Without a colour they are the muted label colour, not the body's.
+  expect(plain5).not.toBe(plainP);
+  expect(plain6).toBe(plain5);
+});
+
+/** WCAG contrast of two `rgb()` colours. */
+const contrast = (a: string, b: string) => {
+  const lum = (rgb: string) => {
+    const [r, g, bl] = rgb
+      .match(/[\d.]+/g)!
+      .slice(0, 3)
+      .map(Number)
+      .map(v => v / 255)
+      .map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+for (const [dark, pageColor] of [
+  [false, 'rgb(255, 255, 255)'],
+  [true, 'rgb(25, 25, 25)'],
+] as const) {
+  test(`an empty check box has an edge that shows on the page (${dark ? 'dark' : 'light'})`, async ({
+    page,
+  }) => {
+    await mountReader(
+      page,
+      [li('checkListItem', 'Empty', [], { checked: false })].map(block => ({ ...block, id: 'e0' })),
+      { width: 700 }
+    );
+    await page.evaluate(d => {
+      if (d) document.documentElement.classList.add('dark');
+    }, dark);
+    await page.addStyleTag({ content: NO_TRANSITIONS });
+    const edge = await page.evaluate(() => {
+      const s = getComputedStyle(document.querySelector('.bn-block[data-id="e0"] input')!);
+      return { width: s.borderTopWidth, style: s.borderTopStyle, color: s.borderTopColor };
+    });
+    expect(edge.width).toBe('1px');
+    expect(edge.style).toBe('solid');
+    // Opaque, and at least 3:1 against the page (WCAG's non-text contrast).
+    expect(edge.color).toMatch(/^rgb\(/);
+    expect(contrast(edge.color, pageColor)).toBeGreaterThanOrEqual(3);
   });
 }
