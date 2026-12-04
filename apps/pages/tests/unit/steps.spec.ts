@@ -181,7 +181,8 @@ test.describe('steps in the reader', () => {
     ]);
     const tree = await page.locator('.page-editor').ariaSnapshot();
     const lines = tree.split('\n').map(line => line.trim());
-    const before = (name: string) => lines[lines.findIndex(l => l.startsWith(`- heading "${name}"`)) - 1];
+    const before = (name: string) =>
+      lines[lines.findIndex(l => l.startsWith(`- heading "${name}"`)) - 1];
     expect(before('Install')).toBe('- text: Step 1');
     expect(before('Configure')).toBe('- text: Step 2');
     expect(before('Edit')).toBe('- text: Step 1');
@@ -247,9 +248,9 @@ test.describe('steps in the reader', () => {
       await load(page, oddPage(odd));
       const read = await page.evaluate(() => ({
         colour: getComputedStyle(document.body).color,
-        numbers: [...document.querySelectorAll('.bn-block-content[data-content-type="heading"]')].map(
-          el => getComputedStyle(el, '::before').content
-        ),
+        numbers: [
+          ...document.querySelectorAll('.bn-block-content[data-content-type="heading"]'),
+        ].map(el => getComputedStyle(el, '::before').content),
         pad: getComputedStyle(
           [...document.querySelectorAll('.bn-block-outer')].find(
             el => el.querySelector('.bn-block-content')?.textContent === 'odd body'

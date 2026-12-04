@@ -181,7 +181,10 @@ describe('live (Yjs)', () => {
   });
 
   it('a stored H3 step is not rewritten by either editor', () => {
-    const { a, b, own } = pair([heading('h3', 'Deep', { level: 3, step: true }), para('p', 'Body')]);
+    const { a, b, own } = pair([
+      heading('h3', 'Deep', { level: 3, step: true }),
+      para('p', 'Body'),
+    ]);
     expect(own).toEqual({ a: 0, b: 0 });
     a.updateBlock('p', { content: 'Edited body' } as never);
     expect(own.b).toBe(0);
