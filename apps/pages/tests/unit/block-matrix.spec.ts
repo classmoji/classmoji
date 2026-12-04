@@ -180,3 +180,53 @@ for (const dark of [false, true]) {
     expect(m.none).toBe('none');
   });
 }
+
+/** BlockNote transitions every marker and block colour; read where they land. */
+const NO_TRANSITIONS =
+  '*, *::before, *::after { transition: none !important; animation: none !important; }';
+
+test('a centred or right-aligned list item keeps its marker beside its text', async ({ page }) => {
+  // The marker is drawn absolutely at the row's left (so a click right of the
+  // text lands at its end); an aligned row shrinks to its marker and text and
+  // moves instead, so the marker travels with the text as it did in the flow.
+  const rows = [
+    li('bulletListItem', 'Left bullet'),
+    li('numberedListItem', 'Left number'),
+    li('bulletListItem', 'Centred bullet', [], { textAlignment: 'center' }),
+    li('numberedListItem', 'Centred number', [], { textAlignment: 'center' }),
+    li('bulletListItem', 'Right bullet', [], { textAlignment: 'right' }),
+    li('numberedListItem', 'Right number', [], { textAlignment: 'right' }),
+  ].map((block, i) => ({ ...block, id: 'a' + i }));
+  await mountReader(page, rows, { width: 700 });
+  await page.addStyleTag({ content: NO_TRANSITIONS });
+  const m = await page.evaluate(() =>
+    [0, 1, 2, 3, 4, 5].map(i => {
+      const block = document.querySelector(`.bn-block[data-id="a${i}"]`)!;
+      const row = block.querySelector(':scope > .bn-block-content')!;
+      const marker = getComputedStyle(row, '::before');
+      const r = row.getBoundingClientRect();
+      const b = block.getBoundingClientRect();
+      return {
+        gap: Math.round(
+          row.querySelector('.bn-inline-content')!.getBoundingClientRect().left -
+            (r.left + parseFloat(marker.left))
+        ),
+        position: marker.position,
+        leftOffset: Math.round(r.left - b.left),
+        centreOffset: Math.round((r.left + r.right) / 2 - (b.left + b.right) / 2),
+        rightOffset: Math.round(b.right - r.right),
+      };
+    })
+  );
+  // The text starts 32px right of its marker on every row.
+  expect(m.map(row => row.gap)).toEqual([32, 32, 32, 32, 32, 32]);
+  // The marker stays out of the flow on every row.
+  expect(m.every(row => row.position === 'absolute')).toBe(true);
+  // Left rows start at the left; centred rows sit in the middle, right rows at the right.
+  expect([m[0].leftOffset, m[1].leftOffset]).toEqual([0, 0]);
+  expect(Math.abs(m[2].centreOffset)).toBeLessThanOrEqual(1);
+  expect(Math.abs(m[3].centreOffset)).toBeLessThanOrEqual(1);
+  expect([m[4].rightOffset, m[5].rightOffset]).toEqual([0, 0]);
+  expect(m[2].leftOffset).toBeGreaterThan(100);
+});
+
