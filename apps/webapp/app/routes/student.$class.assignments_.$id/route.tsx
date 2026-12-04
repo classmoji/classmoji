@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import dayjs from 'dayjs';
-import { Link, redirect, useNavigate } from 'react-router';
+import { Link, redirect, useLocation, useNavigate } from 'react-router';
+import { navFromItem } from '~/utils/navFrom';
 import { IconChevronLeft, IconExternalLink } from '@tabler/icons-react';
 import { ClassmojiService } from '@classmoji/services';
 import { openToStudents } from '@classmoji/utils';
@@ -237,6 +238,16 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
   const classSlug = params.class!;
   const navigate = useNavigate();
   const web = useGitWeb();
+  const location = useLocation();
+
+  // Reached from Modules, Calendar, or its own Assignments tab (each via a
+  // link that carries `?from=<section>`) — the breadcrumb leads back to
+  // whichever one, Assignments by default where none did.
+  const navFrom = navFromItem(location.search);
+  const backLabel = navFrom?.label ?? 'Assignments';
+  const backTo = navFrom
+    ? `/student/${classSlug}${navFrom.link}`
+    : `/student/${classSlug}/assignments`;
 
   useAskMojiViewing({ kind: 'assignment', id: assignment.id, title: assignment.title });
 
@@ -279,17 +290,14 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
       >
         <button
           type="button"
-          onClick={() => navigate(`/student/${classSlug}/assignments`)}
+          onClick={() => navigate(backTo)}
           className="hover:text-gray-800 dark:hover:text-gray-200"
-          aria-label="Back to Assignments"
+          aria-label={`Back to ${backLabel}`}
         >
           <IconChevronLeft size={16} className="shrink-0" />
         </button>
-        <Link
-          to={`/student/${classSlug}/assignments`}
-          className="hover:text-gray-800 dark:hover:text-gray-200"
-        >
-          Assignments
+        <Link to={backTo} className="hover:text-gray-800 dark:hover:text-gray-200">
+          {backLabel}
         </Link>
         <span aria-hidden="true" className="text-gray-400 dark:text-gray-600">
           ›

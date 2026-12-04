@@ -3,6 +3,8 @@ import { Link } from 'react-router';
 import dayjs from 'dayjs';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { gitTerms } from '~/utils/gitWeb';
+import { withNavFrom } from '~/utils/navFrom';
+import { withPagesBackLink } from '~/utils/pagesBackLink';
 import {
   IconFileText,
   IconFolder,
@@ -111,7 +113,25 @@ const AssignmentsTable = ({
           <IconFileText size={16} className="text-gray-400 shrink-0" />
           {a.type === 'REPO' ? (
             <Link
-              to={`/admin/${classSlug}/assignments/${a.id}`}
+              to={withNavFrom(`/admin/${classSlug}/assignments/${a.id}`, 'modules')}
+              className="text-ink-1 truncate hover:underline underline-offset-2"
+            >
+              {a.title}
+            </Link>
+          ) : a.type === 'QUIZ' && a.quiz && quizzesVisible ? (
+            <Link
+              to={withNavFrom(`/admin/${classSlug}/quizzes/${a.quiz.id}`, 'modules')}
+              className="text-ink-1 truncate hover:underline underline-offset-2"
+            >
+              {a.title}
+            </Link>
+          ) : a.type === 'FORM' ? (
+            <Link
+              to={withPagesBackLink(
+                `/admin/${classSlug}/forms${a.form?.slug ? `/${encodeURIComponent(a.form.slug)}` : ''}`,
+                'Modules',
+                `/admin/${classSlug}/modules`
+              )}
               className="text-ink-1 truncate hover:underline underline-offset-2"
             >
               {a.title}

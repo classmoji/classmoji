@@ -20,6 +20,7 @@ import { useRepositoryActions } from './useRepositoryActions';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
+import { withNavFrom } from '~/utils/navFrom';
 
 // An Assignment belongs to a Repository (origin schema: Assignment.repository_id).
 interface AssignmentRow {
@@ -184,7 +185,7 @@ const RepositoriesTable = ({
   const editAssignment = (id: string) => {
     const row = editor?.assignments.find(a => a.id === id) ?? null;
     if (row) setEditingAssignment(row);
-    else navigate(`/${rolePrefix}/${classSlug}/assignments/${id}?edit=1`);
+    else navigate(withNavFrom(`/${rolePrefix}/${classSlug}/assignments/${id}?edit=1`, 'repos'));
   };
   const {
     editRepository,

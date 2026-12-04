@@ -59,7 +59,10 @@ vi.mock('../formResponse.service.ts', () => ({
   findSubmittedForUserByFormIds: (...a: unknown[]) => mocks.findSubmittedForUserByFormIds(...a),
   findInProgressForUserByFormIds: (...a: unknown[]) => mocks.findInProgressForUserByFormIds(...a),
 }));
-vi.mock('../../emails/escape.ts', () => ({ pagesUrl: () => 'https://pages.test' }));
+vi.mock('../../emails/escape.ts', () => ({
+  pagesUrl: () => 'https://pages.test',
+  appUrl: () => 'https://app.test',
+}));
 
 const { linkedMaterials, listForStudent, upNext } = await import('../studentCoursework.service.ts');
 
@@ -434,7 +437,7 @@ describe('listForStudent — work the student cannot open yet (includeUnopened)'
     expect(
       rows.every(
         r =>
-          r.href === `/student/intro-101/assignments/${r.assignmentId}` &&
+          r.href === `/student/intro-101/assignments/${r.assignmentId}?from=assignments` &&
           r.external === false &&
           r.action === null &&
           !r.repo
@@ -537,9 +540,9 @@ describe('listForStudent — REPO rows keep every field the page showed', () => 
       // The title now opens the in-app windowed instructions screen, not the
       // git host directly (resolveRepoAssignmentHref) — the issue link itself
       // still shows on `row.repo.issueUrl`, asserted below.
-      href: '/student/intro-101/assignments/r-1',
+      href: '/student/intro-101/assignments/r-1?from=assignments',
       external: false,
-      action: { kind: 'OPEN', href: '/student/intro-101/assignments/r-1' },
+      action: { kind: 'OPEN', href: '/student/intro-101/assignments/r-1?from=assignments' },
     });
     expect(row.repo).toEqual({
       gitRepoAssignmentId: 'ra-1',
@@ -658,7 +661,7 @@ describe('listForStudent — REPO rows keep every field the page showed', () => 
     // Still resolves to the in-app screen from the repo link alone (no issue
     // in push mode): resolveRepoAssignmentHref only asks whether there is
     // anything to show at all.
-    expect(row.href).toBe('/student/intro-101/assignments/r-1');
+    expect(row.href).toBe('/student/intro-101/assignments/r-1?from=assignments');
     expect(row.external).toBe(false);
   });
 
@@ -933,13 +936,13 @@ describe('listForStudent — QUIZ rows', () => {
     return (await list())[0];
   };
 
-  it("is titled with the quiz's own name and linked to the quiz list", async () => {
+  it("is titled with the quiz's own name and linked to the quiz itself", async () => {
     const row = await quizRow([]);
 
     expect(row).toMatchObject({
       type: 'QUIZ',
       title: 'Quiz name quiz-a-q',
-      href: '/student/intro-101/quizzes?quiz=quiz-a-q',
+      href: '/student/intro-101/quizzes/quiz-a-q?from=assignments',
       external: false,
     });
   });
@@ -1376,14 +1379,17 @@ describe('listForStudent — FORM rows', () => {
 
   it('is Not submitted, with Fill out, and links to the fill page', async () => {
     const row = await formRow();
+    const href =
+      'https://pages.test/intro-101/forms/slug-form-a-f?fromLabel=Assignments&fromUrl=https%3A%2F%2Fapp.test%2Fstudent%2Fintro-101%2Fassignments';
 
     expect(row).toMatchObject({
       type: 'FORM',
       status: 'NOT_SUBMITTED',
       done: false,
-      href: 'https://pages.test/intro-101/forms/slug-form-a-f',
+      href,
       external: true,
-      action: { kind: 'FILL_OUT', href: 'https://pages.test/intro-101/forms/slug-form-a-f' },
+      externalSameTab: true,
+      action: { kind: 'FILL_OUT', href },
     });
   });
 
@@ -1413,7 +1419,8 @@ describe('listForStudent — FORM rows', () => {
   });
 
   it('keeps Fill out on a submitted form that takes several responses, while it is open', async () => {
-    const href = 'https://pages.test/intro-101/forms/slug-form-a-f';
+    const href =
+      'https://pages.test/intro-101/forms/slug-form-a-f?fromLabel=Assignments&fromUrl=https%3A%2F%2Fapp.test%2Fstudent%2Fintro-101%2Fassignments';
     expect(await formRow({ responses_per_person: 'MANY' }, true)).toMatchObject({
       status: 'SUBMITTED',
       done: true,

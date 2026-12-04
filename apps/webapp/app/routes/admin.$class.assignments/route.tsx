@@ -30,6 +30,7 @@ import { useRepositoryActions } from '~/components/features/repositories/useRepo
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { feedbackPlaceRefusalMessage } from '~/utils/submissionFeedback';
+import { withNavFrom } from '~/utils/navFrom';
 
 /** A `FeedbackPlaceError` from the assignment service, else null. */
 const feedbackPlaceError = (error: unknown) =>
@@ -121,7 +122,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       // the viewer's own prefix, since a TEACHER can't browse /admin. `from`
       // tells that page's breadcrumb to lead back here, not to Modules (its
       // default: it's reached from several other screens too).
-      href: `/${rolePrefix}/${classSlug}/assignments/${a.id}?from=assignments`,
+      href: withNavFrom(`/${rolePrefix}/${classSlug}/assignments/${a.id}`, 'assignments'),
       external: false,
       action: null,
     };

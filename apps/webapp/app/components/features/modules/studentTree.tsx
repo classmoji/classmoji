@@ -9,6 +9,7 @@ import {
 } from '~/components/features/modules/ReadOnlyModulesTree';
 import { gitContextFor, gitWeb, type ClassroomLike, type GitWebContext } from '~/utils/gitWeb';
 import { resolveRepoAssignmentHref } from '@classmoji/utils';
+import { withNavFrom } from '~/utils/navFrom';
 
 /**
  * Links for a repo row: the repo's own classroom when the row carries it (so a
@@ -182,12 +183,15 @@ export const buildAssignmentLeaf = (
     href:
       selfFormed && !selfFormed.hasTeam
         ? undefined
-        : (resolveRepoAssignmentHref(
-            ctx.classSlug,
-            String(a.id),
-            Boolean(issueUrl || ownRepoUrl),
-            ctx.rolePrefix
-          ).href ?? undefined),
+        : (() => {
+            const href = resolveRepoAssignmentHref(
+              ctx.classSlug,
+              String(a.id),
+              Boolean(issueUrl || ownRepoUrl),
+              ctx.rolePrefix
+            ).href;
+            return href ? withNavFrom(href, 'modules') : undefined;
+          })(),
     // The same three facts split out, so the student card can put each in its
     // own column; statusNode below keeps them together for the staff tree.
     submissionNode: teamStatus ?? submittedPill(ra?.status),

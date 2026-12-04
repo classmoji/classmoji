@@ -55,7 +55,7 @@ import {
   type StoredSubmissionFeedback,
   type StudentFeedbackView,
 } from '@classmoji/utils';
-import { pagesUrl } from '../emails/escape.ts';
+import { appUrl, pagesUrl } from '../emails/escape.ts';
 import * as formResponseService from './formResponse.service.ts';
 import * as helperService from './helper.service.ts';
 import * as submissionFeedbackService from './submissionFeedback.service.ts';
@@ -237,6 +237,13 @@ export interface StudentCourseworkRow {
   href: string | null;
   /** Whether `href` leaves the app (GitHub, the pages app). Always false for REPO now. */
   external: boolean;
+  /**
+   * FORM only: `href` leaves the app, but it's still a deliberate, in-place
+   * navigation to open the one form clicked — not a popup to glance at
+   * alongside this page, the way a git host link is. The title link opens it
+   * in the same tab.
+   */
+  externalSameTab?: boolean;
   action: CourseworkAction | null;
   repo?: RepoRowFields;
 }
@@ -698,7 +705,10 @@ export const listForStudent = async ({
           // Released work the student owes: counted, unlike a scheduled row.
           tracked: true,
           teamHref: needsTeam ? `/student/${classroomSlug}/repos/${repository.slug}/team` : null,
-          href,
+          // `?from=assignments` so the instructions screen's own breadcrumb
+          // leads back here (never a plain query string already, see
+          // resolveRepoAssignmentHref).
+          href: href ? `${href}?from=assignments` : href,
           external,
         });
         continue;
@@ -717,11 +727,16 @@ export const listForStudent = async ({
       // with no resolvable page falls back to that screen's own "open the
       // issue/repo" card. Nothing to show at all (no repo URL, broken git
       // state) keeps no link, same as before.
-      const { href, external } = resolveRepoAssignmentHref(
+      const resolved = resolveRepoAssignmentHref(
         classroomSlug,
         a.id,
         Boolean(repo.issueUrl || repo.repoUrl)
       );
+      // `?from=assignments` so the instructions screen's own breadcrumb leads
+      // back here (never a plain query string already, see
+      // resolveRepoAssignmentHref).
+      const href = resolved.href ? `${resolved.href}?from=assignments` : resolved.href;
+      const external = resolved.external;
       const submitted = ra.status === 'CLOSED';
       // Hours can be bought at any time, before the deadline or after it,
       // submitted or not. Nothing to buy: no deadline, no price, a late
@@ -846,7 +861,9 @@ export const listForStudent = async ({
         scoredAt: iso(counting.counting?.completed_at),
         attemptsUsed: standing.attemptsUsed,
         maxAttempts: quiz.max_attempts,
-        href: `/student/${classroomSlug}/quizzes?quiz=${encodeURIComponent(quiz.id)}`,
+        // The quiz's own landing screen (resume/review open directly; else a
+        // "ready to start?" confirmation) — not the quizzes list.
+        href: `/student/${classroomSlug}/quizzes/${encodeURIComponent(quiz.id)}?from=assignments`,
         external: false,
         action:
           status === 'IN_PROGRESS' && standing.inProgress
@@ -863,7 +880,15 @@ export const listForStudent = async ({
       const closed =
         form.status === 'CLOSED' ||
         (form.closes_at !== null && form.closes_at.getTime() <= now.getTime());
-      const href = `${pagesBase}/${classroomSlug}/forms/${form.slug}`;
+      // The pages app can't read this app's own `?from=<section>` convention
+      // (a different origin, no shared registry) — hand it a label and an
+      // absolute URL back directly instead, the same two query params the
+      // webapp's own `withPagesBackLink` builds (kept in sync by hand, since
+      // a service can't import that app-side helper). This link goes
+      // straight to the pages app, with no webapp hop left to make the URL
+      // absolute later, so it is built absolute right here (the same
+      // `appUrl()` emails already build absolute links with).
+      const href = `${pagesBase}/${classroomSlug}/forms/${form.slug}?fromLabel=Assignments&fromUrl=${encodeURIComponent(`${appUrl()}/student/${classroomSlug}/assignments`)}`;
       const isPublic = form.access === 'PUBLIC';
       const status: CourseworkStatus | null =
         !isPublic && submittedFormIds.has(form.id)
@@ -895,6 +920,7 @@ export const listForStudent = async ({
         done: status === 'SUBMITTED' || status === 'CLOSED',
         href,
         external: true,
+        externalSameTab: true,
         action: fillable ? { kind: 'FILL_OUT', href } : null,
       });
     }

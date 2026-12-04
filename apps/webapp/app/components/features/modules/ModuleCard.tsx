@@ -43,6 +43,8 @@ import {
 import AddContentItemModal from './AddContentItemModal';
 import { mergeDragProps, type CourseworkCardDrag } from './useCourseworkDrag';
 import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
+import { withNavFrom } from '~/utils/navFrom';
+import { withPagesBackLink } from '~/utils/pagesBackLink';
 import {
   TYPE_META,
   describeItem,
@@ -554,15 +556,15 @@ const ModuleCard = ({
     // so every kind resolves to the assignment page — which is the one they
     // came for: the roster with each submission's state and grade.
     if (!canEdit) {
-      navigate(`/${rolePrefix}/${classSlug}/assignments/${a.id}`);
+      navigate(withNavFrom(`/${rolePrefix}/${classSlug}/assignments/${a.id}`, 'modules'));
       return;
     }
     if (a.type === 'REPO' && a.repository) {
-      navigate(`/${rolePrefix}/${classSlug}/assignments/${a.id}`);
+      navigate(withNavFrom(`/${rolePrefix}/${classSlug}/assignments/${a.id}`, 'modules'));
     } else if (a.type === 'QUIZ' && a.quiz && quizzesVisible) {
-      navigate(`/${rolePrefix}/${classSlug}/quizzes/${a.quiz.id}`);
+      navigate(withNavFrom(`/${rolePrefix}/${classSlug}/quizzes/${a.quiz.id}`, 'modules'));
     } else if (a.type === 'FORM') {
-      navigate(formHref(a));
+      navigate(withPagesBackLink(formHref(a), 'Modules', `/${rolePrefix}/${classSlug}/modules`));
     } else {
       openAssignmentModal(undefined, a);
     }

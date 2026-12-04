@@ -21,6 +21,7 @@ import {
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
+import { withNavFrom } from '~/utils/navFrom';
 import {
   IssueFeedbackIcon,
   SubmissionFeedbackButton,
@@ -1132,7 +1133,10 @@ const RepositoryAssignmentsTable = ({
                     {classSlug && (
                       <>
                         <Link
-                          to={`/${rolePrefix}/${classSlug}/assignments/${group.assignmentId}`}
+                          to={withNavFrom(
+                            `/${rolePrefix}/${classSlug}/assignments/${group.assignmentId}`,
+                            'grading'
+                          )}
                           onClick={e => e.stopPropagation()}
                           className={`${smallTextActionClass} shrink-0`}
                         >

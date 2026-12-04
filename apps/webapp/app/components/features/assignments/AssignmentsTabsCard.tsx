@@ -155,6 +155,17 @@ const TitleLink = ({ row }: { row: CourseworkRow }) => {
       : row.repo?.issueUrl
         ? `Open the ${web.label} issue for this assignment`
         : 'Open the repository you submit this in';
+  // A form is still a deliberate, in-place navigation to the one thing
+  // clicked, not a popup to glance at — open it in the same tab, with no
+  // "opens elsewhere" icon implying otherwise. Everything else that leaves
+  // the app (the git host) keeps the new-tab treatment.
+  if (row.externalSameTab) {
+    return (
+      <a href={row.href} rel="noreferrer" title={title} className={className}>
+        {row.title}
+      </a>
+    );
+  }
   return (
     <a href={row.href} target="_blank" rel="noreferrer" title={title} className={className}>
       <span>{row.title}</span>

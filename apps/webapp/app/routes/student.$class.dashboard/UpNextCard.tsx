@@ -107,7 +107,12 @@ const UpNextCard = ({
   repositories = null,
 }: UpNextCardProps) => {
   const hydrated = useHydrated();
-  const { startQuiz, resumeQuiz, startingQuizId } = useStartQuiz(classSlug);
+  // The dashboard's own URL carries no `?from=`, so the attempt is tagged
+  // explicitly: leaving it should return here, not to the orphaned quizzes
+  // list.
+  const { startQuiz, resumeQuiz, startingQuizId } = useStartQuiz(classSlug, {
+    navFrom: 'dashboard',
+  });
 
   if (repositories) {
     return <RepositoriesCard rows={repositories} classSlug={classSlug} hydrated={hydrated} />;
@@ -155,8 +160,10 @@ const UpNextCard = ({
           </Link>
         );
       case 'FILL_OUT':
+        // Always a form: a deliberate, in-place navigation to the one
+        // clicked, not a popup to glance at — same tab, like everything else.
         return (
-          <a href={action.href} target="_blank" rel="noreferrer" className={secondaryButton}>
+          <a href={action.href} rel="noreferrer" className={secondaryButton}>
             {label}
           </a>
         );

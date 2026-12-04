@@ -100,7 +100,7 @@ describe('UpNextCard', () => {
     expect(html).toContain('href="/student/intro-101/assignments"');
   });
 
-  it('opens a REPO row in-app, never in a new tab (unlike the FORM row, still external)', () => {
+  it('opens a REPO row in-app and a FORM row same-tab, neither in a new tab', () => {
     const html = render([
       row({
         assignmentId: 'repo',
@@ -129,7 +129,9 @@ describe('UpNextCard', () => {
       /<a[^>]*href="https:\/\/pages\.test\/intro-101\/forms\/signup"[^>]*>/
     )?.[0];
     expect(formTag).toBeDefined();
-    expect(formTag).toContain('target="_blank"');
+    // A form is still a deliberate, in-place navigation to the one thing
+    // clicked — same tab, like the REPO row, not a popup.
+    expect(formTag).not.toContain('target="_blank"');
   });
 
   it("links a row's pages and decks under its module", () => {

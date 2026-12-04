@@ -443,7 +443,7 @@ describe('student dashboard loader — recent grades', () => {
         adjusted: false,
         numLateHours: 0,
         scoredAt: '2026-09-20T12:00:00.000Z',
-        href: '/student/test-class/quizzes?quiz=q-1',
+        href: '/student/test-class/quizzes/q-1?from=assignments',
       }),
       // A quiz with no counting score yet is no grade.
       courseworkRow({ assignmentId: 'a-unscored', type: 'QUIZ', score: null }),
@@ -465,7 +465,9 @@ describe('student dashboard loader — recent grades', () => {
         adjusted: false,
         countedScoreEmoji: null,
         lateHours: 0,
-        href: '/student/test-class/quizzes?quiz=q-1',
+        // Retagged for the dashboard: the service built this row's href for
+        // the Assignments tab (`from=assignments`), reused here.
+        href: '/student/test-class/quizzes/q-1?from=dashboard',
       },
       {
         id: 'ra-old',

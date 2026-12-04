@@ -39,7 +39,9 @@ describe('buildAssignmentLeaf href', () => {
       provider_issue_number: 7,
       git_repo: { name: 'lab-1-ada', classroom: { git_organization: { login: 'cs52-org' } } },
     };
-    expect(buildAssignmentLeaf(ASSIGNMENT, ra, CTX).href).toBe('/student/cs52/assignments/a-1');
+    expect(buildAssignmentLeaf(ASSIGNMENT, ra, CTX).href).toBe(
+      '/student/cs52/assignments/a-1?from=modules'
+    );
   });
 
   it('opens the in-app instructions screen from the repo alone (push mode, no issue)', () => {
@@ -48,7 +50,9 @@ describe('buildAssignmentLeaf href', () => {
       provider_issue_number: null,
       git_repo: { name: 'lab-1-ada', classroom: { git_organization: { login: 'cs52-org' } } },
     };
-    expect(buildAssignmentLeaf(ASSIGNMENT, ra, CTX).href).toBe('/student/cs52/assignments/a-1');
+    expect(buildAssignmentLeaf(ASSIGNMENT, ra, CTX).href).toBe(
+      '/student/cs52/assignments/a-1?from=modules'
+    );
   });
 
   it('follows the role prefix the tree happens to render under', () => {
@@ -58,7 +62,7 @@ describe('buildAssignmentLeaf href', () => {
       git_repo: { name: 'lab-1-ada', classroom: { git_organization: { login: 'cs52-org' } } },
     };
     expect(buildAssignmentLeaf(ASSIGNMENT, ra, { ...CTX, rolePrefix: 'teacher' }).href).toBe(
-      '/teacher/cs52/assignments/a-1'
+      '/teacher/cs52/assignments/a-1?from=modules'
     );
   });
 
