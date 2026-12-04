@@ -611,10 +611,7 @@ export async function createGitlab({
     );
   }
   if (!group) {
-    return refuse(
-      'not_group_admin',
-      'You need to be an Owner or Maintainer of that Gitlab group.'
-    );
+    return refuse('not_group_admin', 'You need to be an Owner or Maintainer of that Gitlab group.');
   }
 
   // The GitLab counterpart of the org row an installation creates. The first
