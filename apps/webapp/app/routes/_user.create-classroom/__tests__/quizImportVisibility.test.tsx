@@ -1,13 +1,15 @@
 /**
- * Create-classroom offers quiz import to Pro creators only, and only where the
- * quiz runtime (Trigger) is configured.
+ * Create-classroom offers quiz import wherever the quiz runtime (Trigger) is
+ * configured, on any plan, and tells a creator who is not on Pro what needs
+ * Pro (decided for #1127: an import copies everything, and the usual gates
+ * keep quizzes hidden on the Free plan).
  *
  * The new classroom's only owner is its creator, so its Pro state is theirs:
  * the loader reads the creator's current subscription with the same test the
- * classroom resolver applies per owner (tier PRO and still active). Without
- * it, or without the quiz runtime, the repository picker has no quiz columns and the
- * review step never mentions quizzes. The action re-decides on the created
- * classroom (action.quizImport.test.ts).
+ * classroom resolver applies per owner (tier PRO and still active) as `onPro`.
+ * Without the quiz runtime the repository picker has no quiz columns and the
+ * review step never mentions quizzes. The action re-decides the quiz copy on
+ * the created classroom (`classroomImport.quizzesCopyable`).
  */
 
 import { createElement } from 'react';
@@ -100,11 +102,11 @@ const load = async () =>
   (await loader({
     request: new Request('http://localhost/create-classroom'),
     params: {},
-  } as never)) as { quizzesVisible: boolean };
+  } as never)) as { quizzesOffered: boolean; onPro: boolean };
 
 const DAY = 24 * 60 * 60 * 1000;
 
-describe('create-classroom loader — quiz import follows the creator', () => {
+describe('create-classroom loader — quiz import follows the runtime, the notice the plan', () => {
   beforeEach(() => {
     mocks.getCurrent.mockReset();
     vi.unstubAllEnvs();
@@ -116,30 +118,32 @@ describe('create-classroom loader — quiz import follows the creator', () => {
     vi.unstubAllEnvs();
   });
 
-  it('offers it to a creator on an active Pro subscription', async () => {
+  it('offers it to a creator on an active Pro subscription, who is on Pro', async () => {
     mocks.getCurrent.mockResolvedValue({ id: 's-1', tier: 'PRO', ends_at: null });
-    expect((await load()).quizzesVisible).toBe(true);
+    expect(await load()).toMatchObject({ quizzesOffered: true, onPro: true });
     expect(mocks.getCurrent).toHaveBeenCalledWith('user-1');
   });
 
-  it('withholds it from a Pro creator when the quiz runtime is not configured', async () => {
+  it('withholds it when the quiz runtime is not configured, on any plan', async () => {
     vi.stubEnv('TRIGGER_SECRET_KEY', '');
     mocks.getCurrent.mockResolvedValue({ id: 's-1', tier: 'PRO', ends_at: null });
-    expect((await load()).quizzesVisible).toBe(false);
-  });
-
-  it('withholds it from a free creator', async () => {
+    expect(await load()).toMatchObject({ quizzesOffered: false, onPro: true });
     mocks.getCurrent.mockResolvedValue({ id: null, tier: 'FREE' });
-    expect((await load()).quizzesVisible).toBe(false);
+    expect(await load()).toMatchObject({ quizzesOffered: false, onPro: false });
   });
 
-  it('withholds it from a creator whose Pro subscription has lapsed', async () => {
+  it('offers it to a free creator too, who is not on Pro', async () => {
+    mocks.getCurrent.mockResolvedValue({ id: null, tier: 'FREE' });
+    expect(await load()).toMatchObject({ quizzesOffered: true, onPro: false });
+  });
+
+  it('reads a lapsed Pro subscription as not on Pro', async () => {
     mocks.getCurrent.mockResolvedValue({
       id: 's-1',
       tier: 'PRO',
       ends_at: new Date(Date.now() - DAY),
     });
-    expect((await load()).quizzesVisible).toBe(false);
+    expect(await load()).toMatchObject({ quizzesOffered: true, onPro: false });
   });
 });
 
@@ -147,19 +151,21 @@ const REPOSITORIES = [
   { id: 'repo-1', title: 'lab-1', type: 'INDIVIDUAL', _count: { assignments: 2, quizzes: 3 } },
 ];
 
-describe('repository picker and review — quizzes go unmentioned without Pro', () => {
-  const table = (quizzesVisible: boolean) =>
+const FREE_NOTICE = 'Your new class starts on the Free plan.';
+
+describe('repository picker and review — quizzes without the runtime, the Free-plan notice', () => {
+  const table = (quizzesOffered: boolean) =>
     renderToStaticMarkup(
       createElement(ModuleImportTable, {
         repositories: REPOSITORIES,
         selectedModules: new Map([['repo-1', { includeQuizzes: false }]]),
         onModuleToggle: () => {},
         onQuizToggle: () => {},
-        quizzesVisible,
+        quizzesOffered,
       })
     );
 
-  const review = (quizzesVisible: boolean) =>
+  const review = (quizzesOffered: boolean, onPro = true) =>
     renderToStaticMarkup(
       createElement(StepReview, {
         formValues: { git_org_id: 'org-1', name: 'Web Dev', slug: 'web-dev', content_repo: '' },
@@ -173,62 +179,82 @@ describe('repository picker and review — quizzes go unmentioned without Pro', 
           repositories: REPOSITORIES,
         },
         selectedModules: new Map([['repo-1', { includeQuizzes: false }]]),
-        quizzesVisible,
+        quizzesOffered,
+        onPro,
       })
     );
 
-  it('shows the quiz columns to a Pro creator', () => {
+  const step = (quizzesOffered: boolean, onPro = true) =>
+    renderToStaticMarkup(
+      createElement(StepImportModules, {
+        importableClassrooms: [
+          { id: 'source-1', name: 'CS 52', is_owner: true, repositories: REPOSITORIES },
+        ],
+        importEnabled: true,
+        setImportEnabled: () => {},
+        sourceClassroomId: 'source-1',
+        setSourceClassroomId: () => {},
+        selectedModules: new Map([['repo-1', { includeQuizzes: false }]]),
+        setSelectedModules: () => {},
+        importSelections: {
+          grading: true,
+          gradeScales: true,
+          tokens: true,
+          features: true,
+          aiConfig: true,
+          apiKeys: false,
+          calendar: false,
+          pages: true,
+          slides: true,
+          modules: true,
+          duplicateTemplates: true,
+        },
+        setImportSelections: () => {},
+        quizzesOffered,
+        onPro,
+      })
+    );
+
+  it('shows the quiz columns wherever quiz import is offered', () => {
     const html = table(true);
     expect(html).toContain('Include Quizzes');
     expect(html).toContain('Quizzes');
   });
 
-  it('leaves the quiz columns out otherwise', () => {
+  it('leaves the quiz columns out without the quiz runtime', () => {
     const html = table(false);
     expect(html).toContain('Assignments');
     expect(html).not.toMatch(/quiz/i);
   });
 
-  it('keeps the import step free of quizzes otherwise', () => {
-    const step = (quizzesVisible: boolean) =>
-      renderToStaticMarkup(
-        createElement(StepImportModules, {
-          importableClassrooms: [
-            { id: 'source-1', name: 'CS 52', is_owner: true, repositories: REPOSITORIES },
-          ],
-          importEnabled: true,
-          setImportEnabled: () => {},
-          sourceClassroomId: 'source-1',
-          setSourceClassroomId: () => {},
-          selectedModules: new Map([['repo-1', { includeQuizzes: false }]]),
-          setSelectedModules: () => {},
-          importSelections: {
-            grading: true,
-            gradeScales: true,
-            tokens: true,
-            features: true,
-            aiConfig: true,
-            apiKeys: false,
-            calendar: false,
-            pages: true,
-            slides: true,
-            modules: true,
-            duplicateTemplates: true,
-          },
-          setImportSelections: () => {},
-          quizzesVisible,
-        })
-      );
-
+  it('keeps the import step free of quizzes without the quiz runtime', () => {
     expect(step(true)).toContain('AI &amp; quiz config');
     expect(step(true)).toContain('Repositories and quizzes will start');
     expect(step(false)).toContain('AI config');
     expect(step(false)).not.toMatch(/quiz/i);
   });
 
-  it('keeps the review step free of quizzes otherwise', () => {
+  it('keeps the review step free of quizzes without the quiz runtime', () => {
     expect(review(true)).toMatch(/Quizzes/);
     expect(review(false)).not.toMatch(/quiz/i);
     expect(review(false)).toContain('Repositories will start unpublished.');
+  });
+
+  it('tells a creator not on Pro, on both steps, that what needs Pro is copied anyway', () => {
+    for (const html of [step(true, false), review(true, false)]) {
+      expect(html).toContain(FREE_NOTICE);
+      expect(html).toContain('Everything you select is copied');
+      expect(html).toContain('quizzes, Ask Moji and media files need Pro');
+    }
+    // Without the runtime the notice names no quizzes either.
+    for (const html of [step(false, false), review(false, false)]) {
+      expect(html).toContain(FREE_NOTICE);
+      expect(html).not.toMatch(/quiz/i);
+    }
+  });
+
+  it('says nothing of the plan to a creator on Pro', () => {
+    expect(step(true, true)).not.toContain(FREE_NOTICE);
+    expect(review(true, true)).not.toContain(FREE_NOTICE);
   });
 });
