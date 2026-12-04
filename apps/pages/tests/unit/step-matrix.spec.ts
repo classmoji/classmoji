@@ -46,7 +46,9 @@ for (const dark of [false, true]) {
     );
 
     for (const [headingId, step] of layout) {
-      expect(read.numbers[headingId], `circle of step ${headingId}`).toBe(`"${step.number}"`);
+      expect(read.numbers[headingId], `circle of step ${headingId}`).toBe(
+        `"${step.number}" / "Step ${step.number}"`
+      );
       for (const id of step.ids) {
         const pad = parseFloat(read.indents[id] ?? '0');
         expect(pad, `block ${id} in step ${headingId} is indented`).toBeGreaterThanOrEqual(46);

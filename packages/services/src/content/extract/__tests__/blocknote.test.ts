@@ -161,6 +161,70 @@ describe('extractText — blocknote', () => {
     expect(blocknote(heading({ checkable: true })).text).toBe('Step 1');
   });
 
+  it('a step heading starts with its number as the reader draws it', () => {
+    const h = (id: string, level: number, label: string, props: Record<string, unknown> = {}) => ({
+      id,
+      type: 'heading',
+      props: { level, ...props },
+      content: [{ type: 'text', text: label, styles: {} }],
+      children: [],
+    });
+    const p = (id: string, label: string) => ({
+      id,
+      type: 'paragraph',
+      props: {},
+      content: [{ type: 'text', text: label, styles: {} }],
+      children: [],
+    });
+    const column = (id: string, children: unknown[]) => ({
+      id,
+      type: 'column',
+      props: {},
+      children,
+    });
+    const page = [
+      h('s1', 1, 'Install', { step: true }),
+      p('a', 'Get the tools.'),
+      h('s2', 1, 'Configure', { step: true, checkable: true }),
+      h('s2a', 2, 'Edit the file', { step: true }),
+      h('s2b', 2, 'Save it', { step: true }),
+      // The prop on an H3 is not a step.
+      h('deep', 3, 'Deep heading', { step: true }),
+      // A column is a list of its own.
+      {
+        id: 'cols',
+        type: 'columnList',
+        props: {},
+        children: [column('c1', [h('cs', 2, 'In a column', { step: true })])],
+      },
+      // A locked body is never in this text.
+      {
+        id: 'lock',
+        type: 'lockedSection',
+        props: { title: 'Hint' },
+        children: [h('ls', 1, 'Hidden step', { step: true })],
+      },
+      h('s3', 1, 'Run it', { step: true }),
+      h('plain', 1, 'Plain heading'),
+      h('s4', 1, 'Starts again', { step: true }),
+    ];
+    expect(blocknote(page).text).toBe(
+      [
+        '1. Install',
+        'Get the tools.',
+        '2. Configure',
+        '1. Edit the file',
+        '2. Save it',
+        'Deep heading',
+        '1. In a column',
+        'Hint',
+        '3. Run it',
+        'Plain heading',
+        '1. Starts again',
+      ].join('\n')
+    );
+  });
+
   it('a student check list item extracts like any check list item (no per-reader state)', () => {
     const item = (props: Record<string, unknown>) => [
       {

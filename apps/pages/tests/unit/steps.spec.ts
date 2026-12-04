@@ -51,7 +51,7 @@ test.describe('stepStylesheet', () => {
         `[data-id="${id}"] > .bn-block > .bn-block-content[data-content-type="heading"]::before, `
       );
       expect(out).toContain(
-        `[data-id="${id}"] > .bn-block > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-content-type="heading"]::before { content: "${number}";`
+        `[data-id="${id}"] > .bn-block > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-content-type="heading"]::before { content: "${number}" / "Step ${number}";`
       );
     }
     // Every block in a section is indented 46px.
@@ -160,12 +160,34 @@ test.describe('steps in the reader', () => {
       heading('plain', 2),
       heading('deep', 3, true),
     ]);
-    expect(await circle(page, 'one')).toBe('"1"');
-    expect(await circle(page, 'two')).toBe('"2"');
+    expect(await circle(page, 'one')).toBe('"1" / "Step 1"');
+    expect(await circle(page, 'two')).toBe('"2" / "Step 2"');
     // No number (a heading may carry an empty pseudo-element from other rules).
     expect(await circle(page, 'plain')).not.toMatch(/\d/);
     // H3 carries the prop but is not a step.
     expect(await circle(page, 'deep')).not.toMatch(/\d/);
+  });
+
+  test('a screen reader hears "Step N" before each step heading, nested steps their own', async ({
+    page,
+  }) => {
+    await load(page, [
+      paragraph('intro'),
+      heading('Install', 1, true),
+      heading('Configure', 1, true),
+      heading('Edit', 2, true),
+      heading('Save', 2, true),
+      heading('Plain', 1),
+    ]);
+    const tree = await page.locator('.page-editor').ariaSnapshot();
+    const lines = tree.split('\n').map(line => line.trim());
+    const before = (name: string) => lines[lines.findIndex(l => l.startsWith(`- heading "${name}"`)) - 1];
+    expect(before('Install')).toBe('- text: Step 1');
+    expect(before('Configure')).toBe('- text: Step 2');
+    expect(before('Edit')).toBe('- text: Step 1');
+    expect(before('Save')).toBe('- text: Step 2');
+    // A plain heading has nothing read before it.
+    expect(before('Plain')).not.toMatch(/Step/);
   });
 
   test('indents a step and its section by the circle, and joins steps with a line', async ({
@@ -409,9 +431,9 @@ test.describe('steps around every kind of block', () => {
         })
     );
     expect(numbers).toEqual([
-      ['a', '"1"', '46px'],
-      ['t', '"2"', '46px'],
-      ['c', '"3"', '46px'],
+      ['a', '"1" / "Step 1"', '46px'],
+      ['t', '"2" / "Step 2"', '46px'],
+      ['c', '"3" / "Step 3"', '46px'],
     ]);
   });
 
