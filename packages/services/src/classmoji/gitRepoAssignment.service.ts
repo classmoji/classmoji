@@ -1154,8 +1154,9 @@ const GRADE_CODE_MAX = 40;
 /**
  * What a submission's delete takes with it, as the delete reads it under the
  * row lock: its grades (the oldest `DELETED_GRADES_MAX`, code and grader id)
- * and how many of each row the schema deletes with it (onDelete: Cascade).
- * Bounded: the grades are read with `take`, everything else is a count.
+ * and how many of each row the schema deletes with it (onDelete: Cascade),
+ * its feedback text by id only (never the text). Bounded: the grades are read
+ * with `take`, everything else is a count or an id.
  */
 export const DELETED_SUBMISSION_SELECT = {
   grades: {
@@ -1167,6 +1168,7 @@ export const DELETED_SUBMISSION_SELECT = {
     select: { grades: true, graders: true, regrade_requests: true, token_transactions: true },
   },
   analytics_snapshot: { select: { id: true } },
+  feedback: { select: { id: true } },
 } satisfies Prisma.GitRepoAssignmentSelect;
 
 /** One submission's part of a delete's snapshot (`DELETED_SUBMISSION_SELECT`). */
@@ -1180,6 +1182,8 @@ export interface DeletedSubmissionRows {
     token_transactions: number;
   };
   analytics_snapshot: { id: string } | null;
+  /** The submission's in-app feedback (`submission_feedback`), by id. */
+  feedback: { id: string } | null;
 }
 
 /**
@@ -1204,6 +1208,7 @@ export function deletedSubmissionRowsAuditData(rows: readonly DeletedSubmissionR
     regrade_requests_count: sum(row => row._count.regrade_requests),
     token_transactions_count: sum(row => row._count.token_transactions),
     analytics_snapshot_count: sum(row => (row.analytics_snapshot ? 1 : 0)),
+    submission_feedback_count: sum(row => (row.feedback ? 1 : 0)),
   };
 }
 
@@ -1220,7 +1225,7 @@ interface DeletedSubmissionSnapshot extends DeletedSubmissionRows {
  * the grades the delete removed with it (each grade's code and grader id, at
  * most `DELETED_GRADES_MAX`, and their count), and how many of its other rows
  * the delete removed with it (grader assignments, regrade requests, token
- * transactions, the analytics snapshot). Never a name, a comment, an amount or
+ * transactions, the analytics snapshot, the feedback text). Never a name, a comment, an amount or
  * anything else from those rows.
  */
 export function submissionDeletedAuditData(row: DeletedSubmissionSnapshot, sender?: unknown) {

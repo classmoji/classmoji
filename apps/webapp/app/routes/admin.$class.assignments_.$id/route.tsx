@@ -27,6 +27,9 @@ import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { withContributions } from '~/utils/repoContributions.server';
 import { recordView } from '~/utils/viewAudit.server';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
+import { canMutate } from '~/utils/mutationRefusal.server';
+import { staffFeedbackView } from '~/utils/submissionFeedback';
 
 /**
  * The assignment page: one REPO assignment, every student (or team) copy of
@@ -42,7 +45,7 @@ import { recordView } from '~/utils/viewAudit.server';
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { class: classSlug, id } = params;
 
-  const { classroom, userId, membership } = await requireClassroomTeachingTeam(
+  const { classroom, userId, membership, impersonatedBy } = await requireClassroomTeachingTeam(
     request,
     classSlug!,
     { resourceType: 'ASSIGNMENT', action: 'view_assignment' }
@@ -103,10 +106,29 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     repository: assignment.repository,
     repos: gitRepos,
   });
-  const repos = withStats.map(({ assignments: rows, ...repo }) => ({
+  const withSubmissions = withStats.map(({ assignments: rows, ...repo }) => ({
     ...repo,
     submission: rows.find(ra => ra.assignment_id === assignment.id) ?? null,
     autograding_result: autogradingByRepo.get(repo.id) ?? null,
+  }));
+  // The in-app feedback texts, only where feedback goes In Classmoji (a text
+  // left from an earlier place is not read). The viewer's own submission
+  // carries none until its grades are released. Covered by the page's VIEW row below.
+  const feedbackReads =
+    assignment.feedback_place === 'IN_APP'
+      ? await ClassmojiService.submissionFeedback.findManyForStaff({
+          classroomId: classroom.id,
+          gitRepoAssignmentIds: withSubmissions.flatMap(r =>
+            r.submission ? [r.submission.id] : []
+          ),
+          viewerId: userId,
+        })
+      : null;
+  const repos = withSubmissions.map(repo => ({
+    ...repo,
+    staff_feedback: repo.submission
+      ? staffFeedbackView(assignment.feedback_place, feedbackReads?.get(repo.submission.id))
+      : null,
   }));
 
   // Every student's submission of this assignment (the MCP's list_submissions
@@ -144,6 +166,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     latePenaltyPointsPerHour,
     classroom: classroomForClient(classroom),
     rolePrefix,
+    // Feedback is written where the classroom takes changes, never while
+    // viewing as someone (it is shown under its author's name).
+    canWriteFeedback: canMutate(classroom, membership?.role) && !impersonatedBy,
     autogradingTestCount: autogradingTests.length,
     studentCount: students.length,
     modules: modules.map(m => ({ id: m.id, title: m.title })),
@@ -191,6 +216,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     repositories,
     candidates,
     boundFormIds,
+    canWriteFeedback,
   } = loaderData;
   const classSlug = classroom.slug;
   useAskMojiViewing({ kind: 'assignment', id: params.id, title: assignment.title });
@@ -527,6 +553,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           contributors={contributors}
           canManageGraders={canManage}
           canDeleteSubmissions={canManage}
+          canWriteFeedback={canWriteFeedback}
           total={rows.length}
         />
       </div>

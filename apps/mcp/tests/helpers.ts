@@ -563,6 +563,7 @@ export const MCP_TOOL_NAMES = new Set([
   'token_grant',
   'extension_purchase',
   'student_grade_update',
+  'submission_feedback_update',
   // Reads of other people's data write VIEW rows too (mcp/audit.ts).
   'list_quiz_attempts',
   'get_quiz_attempt',

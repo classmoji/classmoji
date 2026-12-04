@@ -12,11 +12,16 @@ import {
   type SubmissionPanelOutletContext,
 } from '../admin.$class.grades/gradingWalk';
 import type { SubmissionPanelData } from './panel.server';
+import {
+  IssueFeedbackLink,
+  SubmissionFeedbackEditor,
+  useSaveSubmissionFeedback,
+} from '~/components/features/assignments/SubmissionFeedback';
 
 type Dateish = Date | string | null | undefined;
 
 export type SubmissionPanelProps = {
-  data: SubmissionPanelData & { canMutate: boolean };
+  data: SubmissionPanelData & { canMutate: boolean; viewingAs?: boolean };
   context: SubmissionPanelOutletContext;
 };
 
@@ -76,6 +81,9 @@ const SubmissionPanel = ({ data, context }: SubmissionPanelProps) => {
   const web = useGitWeb();
   const { user } = useUser();
   const { fetcher } = useGlobalFetcher();
+  // Above the per-submission content (keyed below), so a feedback save the
+  // editor starts on blur still reports back once J / K has moved on.
+  const feedbackSaver = useSaveSubmissionFeedback();
   // Grading waits while a regrade resolution for this panel is in flight.
   const regradeBusy = Boolean(
     fetcher && fetcher.state !== 'idle' && fetcher.formAction?.includes('updateRegradeRequest')
@@ -383,6 +391,28 @@ const SubmissionPanel = ({ data, context }: SubmissionPanelProps) => {
               !graded && <span className="text-xs text-ink-3">No grade yet</span>
             )}
           </Section>
+
+          {assignment.feedback_place === 'IN_APP' && data.feedback && (
+            <Section label="Feedback">
+              <SubmissionFeedbackEditor
+                submissionId={submission.id}
+                feedback={data.feedback}
+                editable={data.canMutate && !data.viewingAs}
+                saver={feedbackSaver}
+              />
+            </Section>
+          )}
+          {assignment.feedback_place === 'ISSUE' && issueNumber != null && (
+            <Section label="Feedback">
+              <div className="flex flex-col gap-1.5 rounded-lg ring-1 ring-line p-3 text-sm">
+                <IssueFeedbackLink
+                  href={web.issue(submission.repo_name, issueNumber)}
+                  label={`${web.terms.Issue} #${issueNumber} comments`}
+                />
+                <span className="text-xs text-ink-3">{submission.repo_name}</span>
+              </div>
+            </Section>
+          )}
         </div>
       </Drawer>
     </ConfigProvider>

@@ -20,6 +20,7 @@ import { gradeAddTool, gradeRemoveTool, gradeRemoveAllTool } from './grades.ts';
 import { graderAssignTool, graderUnassignTool, graderAssignBulkTool } from './graders.ts';
 import { submissionLateOverrideTool } from './lateOverride.ts';
 import { studentGradeUpdateTool } from './studentGrade.ts';
+import { submissionFeedbackUpdateTool } from './submissionFeedback.ts';
 import { emojiMappingUpsertTool, letterGradeMappingUpsertTool } from './mappings.ts';
 import { assignmentCreateTool, assignmentUpdateTool, assignmentDeleteTool } from './assignments.ts';
 import { regradeCreateTool, regradeResolveTool } from './regrades.ts';
@@ -170,6 +171,10 @@ export function registerAllTools(): void {
   // A student's letter override and private staff note (OWNER+TEACHER — the
   // gradebook's feedback modal and the student report).
   registerToolDefinition(studentGradeUpdateTool);
+
+  // A submission's feedback text (teaching team, the grading tier): the one
+  // shared text the student reads once the assignment's grades are released.
+  registerToolDefinition(submissionFeedbackUpdateTool);
 
   // Grader assignment: single add/remove OWNER+TEACHER (the web assignment
   // page); bulk (OWNER, the web assign-graders route) distributes across a

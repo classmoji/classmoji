@@ -55,6 +55,8 @@ const WRITES: Record<string, Entry> = {
   grader_assign: grading('HelperService.addGraderInClassroom'),
   grader_unassign: grading('HelperService.removeGraderInClassroom'),
   grader_assign_bulk: grading('gitRepoAssignmentGrader.assignGradersToAssignment'),
+  // Only when the text changed (lengths, never the text).
+  submission_feedback_update: grading('submissionFeedback.setForSubmission'),
   // Repo mode: gitRepoAssignment.setLateOverrideInClassroom; quiz mode writes
   // its QUIZ_LATE_WAIVER row itself.
   submission_late_override: {

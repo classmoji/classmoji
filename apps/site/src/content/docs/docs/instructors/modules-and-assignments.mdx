@@ -35,6 +35,7 @@ The assignment form asks for:
 - **Tokens per hour**: what an hour of extension costs a student. Leave it empty to use the classroom's price from **Settings > Extension**; 0 turns extensions off for this assignment. See [Configure tokens](/docs/instructors/tokens).
 - **Linked pages and slides**: content shown next to the assignment.
 - **Submission mode** (repository assignments only, see below). It locks once any student has submitted.
+- **Where feedback goes** (repository assignments only, see [below](#where-feedback-goes)): **In Classmoji** or **Issue**.
 
 On the module card, an assignment row shows its title, a caption like `lab-1 · push · 10%` (or `· issue`), a **Published** or **Draft** tag, and **Edit**. Clicking the row opens its submissions; for a quiz that's the quiz results, for a form the responses. The row's **⋮** menu has **Edit repository** / **Edit quiz** / **Edit form** (the thing itself, not the assignment) and **Delete assignment**.
 
@@ -52,6 +53,18 @@ A repository assignment has one of two submission modes.
 **Issue mode** is the older flow. When the assignment is released, Classmoji opens a Github issue in each student repo. Closing the issue submits; reopening it un-submits. Make sure students know that closing the issue is the submit button.
 
 For both modes, students push their code to their repo the usual way. Push mode simply removes the extra step.
+
+### Where feedback goes
+
+A repository assignment's feedback goes to one of two places.
+
+**In Classmoji** is the default for new assignments, in either submission mode. The teaching team writes one feedback text per submission, beside the grade. A team submission gets one text, which every member of the team reads.
+
+**Issue** is for issue mode only. Graders write their feedback as comments on the assignment's issue in the student's repo, and Classmoji links students to that issue.
+
+Students see the feedback on their Assignments page once you release the assignment's grades. Switching an assignment from issue mode to push mode changes **Issue** to **In Classmoji**. Feedback already written in Classmoji is never deleted when you change the setting. It is hidden while the setting is **Issue**, and shows again if you switch back.
+
+How to write feedback is covered in [Grading](/docs/instructors/grading#giving-feedback).
 
 ### The assignment page
 
@@ -71,7 +84,7 @@ Each roster row is one submission, a student (or team) and their repo:
 - **Autograding**: a passed/total pill when [autograding](/docs/instructors/autograding) is set up
 - **Submission**: *Submitted* with the time, *Late Nh*, *Not submitted*, or *Missing*
 - **Graders**: the assigned graders; **Assign** or **Change** opens a checklist of grader-flagged staff
-- **Grade**: the grades given.
+- **Grade**: the grades given. When feedback goes **In Classmoji**, a speech-bubble icon to the right of the grades opens the submission's feedback; it is filled once feedback exists. When feedback goes on the **Issue**, the issue's number is there instead and links to it.
 - **Actions**: hovering **Grade** opens the picker (emoji, or score badges on a numeric scale); **View** opens the student's repo (or issue, in issue mode). Late rows get a **⋮** with **Waive late penalty** / **Restore late penalty**.
 
 Grading itself is covered in [Grade assignments](/docs/instructors/grading).

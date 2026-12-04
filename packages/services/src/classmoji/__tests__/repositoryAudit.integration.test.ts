@@ -508,6 +508,7 @@ describe.skipIf(!RUN)('repository services write their audit rows (integration)'
             regrade_requests_count: 0,
             token_transactions_count: 0,
             analytics_snapshot_count: 0,
+            submission_feedback_count: 0,
           },
         },
       ]);
@@ -585,6 +586,9 @@ describe.skipIf(!RUN)('repository services write their audit rows (integration)'
       await prisma.gitRepoAssignmentGrader.create({
         data: { git_repo_assignment_id: mine.id, grader_id: f.ownerId },
       });
+      await prisma.submissionFeedback.create({
+        data: { git_repo_assignment_id: ours.id, body: 'Good work.', author_id: f.ownerId },
+      });
       await prisma.regradeRequest.create({
         data: {
           git_repo_assignment_id: mine.id,
@@ -626,6 +630,7 @@ describe.skipIf(!RUN)('repository services write their audit rows (integration)'
       grader_assignments: 1,
       regrade_requests: 1,
       token_transactions: 1,
+      submission_feedback: 1,
     };
 
     it('deleteById: the repository with everything under it, one row with counts of what went', async () => {

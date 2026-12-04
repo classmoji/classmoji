@@ -20,6 +20,11 @@ import useStore from '~/store';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import ImportedBadge from './ImportedBadge';
 import GradeBadges from '~/components/features/grading/GradeBadges';
+import {
+  IssueFeedbackIcon,
+  SubmissionFeedbackButton,
+} from '~/components/features/assignments/SubmissionFeedback';
+import type { StaffFeedbackView } from '~/utils/submissionFeedback';
 import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
 import {
@@ -94,6 +99,11 @@ export interface SubmissionsRepo {
   contribution_stats?: RepoContributions | null;
   contributions_calculated_at?: string | Date | null;
   contributions_error?: string | null;
+  /**
+   * This assignment's in-app feedback on the row's submission, where feedback
+   * goes In Classmoji (null otherwise, and without a submission).
+   */
+  staff_feedback?: StaffFeedbackView | null;
   [key: string]: unknown;
 }
 
@@ -141,6 +151,11 @@ interface SubmissionsTableProps {
    * the classroom. An assistant still opens every submission to grade it.
    */
   canDeleteSubmissions: boolean;
+  /**
+   * Whether the viewer may write feedback here (the classroom takes changes,
+   * and they are not viewing as someone). Otherwise a text is shown read-only.
+   */
+  canWriteFeedback?: boolean;
   /** Unfiltered row count, for the footer. */
   total: number;
 }
@@ -183,6 +198,7 @@ const SubmissionsTable = ({
   contributors = {},
   canManageGraders,
   canDeleteSubmissions,
+  canWriteFeedback = false,
   total,
 }: SubmissionsTableProps) => {
   const { fetcher, notify } = useGlobalFetcher();
@@ -660,6 +676,26 @@ const SubmissionsTable = ({
         s.repository = repo;
         s.studentId = repo.student_id;
         s.teamId = repo.team_id;
+        const name =
+          (isIndividual ? (repo.student?.name ?? repo.student?.login) : repo.team?.name) ||
+          repo.name;
+        // Feedback sits beside the grade, so it widens nothing: the editor
+        // where it goes In Classmoji. On the issue, the Issue column already
+        // names it (#N, linked); this is icon-only, no second #N.
+        const feedback =
+          assignment.feedback_place === 'IN_APP' && repo.staff_feedback ? (
+            <SubmissionFeedbackButton
+              submissionId={s.id}
+              name={name}
+              feedback={repo.staff_feedback}
+              editable={canWriteFeedback}
+            />
+          ) : assignment.feedback_place === 'ISSUE' && s.provider_issue_number != null ? (
+            <IssueFeedbackIcon
+              href={web.issue(repo.name, s.provider_issue_number)}
+              ariaLabel={`Feedback on ${terms.issue} #${s.provider_issue_number}`}
+            />
+          ) : null;
         const grades = s.grades ?? [];
         const isGraded = grades.length > 0;
         const hasLateHours = (s.num_late_hours ?? 0) > 0;
@@ -686,20 +722,23 @@ const SubmissionsTable = ({
             ? gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)
             : null;
         const main = (
-          <div className="flex items-center gap-1.5">
-            {!isGraded ? (
-              grader(s)
-            ) : (
-              <GradeBadges
-                grades={grades}
-                emojiMappings={emojiMappings}
-                showGraderTooltip={false}
-                repositoryAssignment={
-                  s as Parameters<typeof GradeBadges>[0]['repositoryAssignment']
-                }
-              />
-            )}
-            {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1.5">
+              {!isGraded ? (
+                grader(s)
+              ) : (
+                <GradeBadges
+                  grades={grades}
+                  emojiMappings={emojiMappings}
+                  showGraderTooltip={false}
+                  repositoryAssignment={
+                    s as Parameters<typeof GradeBadges>[0]['repositoryAssignment']
+                  }
+                />
+              )}
+              {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
+            </div>
+            {feedback && <span className="ml-auto inline-flex shrink-0">{feedback}</span>}
           </div>
         );
         return <Centered main={main} />;

@@ -41,16 +41,20 @@ import {
   isReleased,
   openToStudents,
   scheduledForStudents,
+  studentFeedbackView,
   quizStanding,
   quizAttemptGrade,
   quizPercentageEmoji,
   quizLateHours,
   titleToIdentifier,
   type GitWebContext,
+  type StoredSubmissionFeedback,
+  type StudentFeedbackView,
 } from '@classmoji/utils';
 import { pagesUrl } from '../emails/escape.ts';
 import * as formResponseService from './formResponse.service.ts';
 import * as helperService from './helper.service.ts';
+import * as submissionFeedbackService from './submissionFeedback.service.ts';
 import * as teamService from './team.service.ts';
 import * as quizAttemptService from './quizAttempt.service.ts';
 import { netQuizExtensionHours } from './quizGradeItems.service.ts';
@@ -111,6 +115,13 @@ export interface RepoRowFields {
   submissionMode: 'REPO' | 'ISSUE' | null;
   /** When it was submitted (the issue closed, or the counted push). */
   closedAt: string | null;
+  /**
+   * The feedback the student may read, built only by `studentFeedbackView`
+   * (@classmoji/utils): null until the assignment's grades are released (no
+   * grade needed), then the in-app text (when one exists) or the issue link,
+   * by the assignment's feedback place.
+   */
+  feedback: StudentFeedbackView | null;
 }
 
 export interface StudentCourseworkRow {
@@ -280,7 +291,9 @@ const repoFields = (
   gitOrgLogin: string | null,
   git: GitWebContext | null,
   now: Date,
-  classroomTokensPerHour: number
+  classroomTokensPerHour: number,
+  /** The submission's released in-app text (`releasedTextsForStudent`), or null. */
+  feedbackText: StoredSubmissionFeedback | null
 ): { repo: RepoRowFields; late: LateFields } => {
   const login = gitOrgLogin ?? ra.git_repo?.classroom?.git_organization?.login ?? null;
   const web = gitWeb(
@@ -353,6 +366,7 @@ const repoFields = (
       .join(', '),
     submissionMode: ra.assignment?.submission_mode ?? null,
     closedAt: iso(ra.closed_at),
+    feedback: studentFeedbackView({ assignment: ra.assignment, feedback: feedbackText, issueUrl }),
   };
   const late: LateFields = {
     numLateHours,
@@ -589,6 +603,11 @@ export const listForStudent = async ({
       submissionByAssignment.set(ra.assignment_id, ra);
     }
   }
+  // The released in-app feedback of the submissions shown (none is asked for
+  // before release). A failed read shows the rows without it.
+  const feedbackTexts = await submissionFeedbackService
+    .releasedTextsForStudent({ userId, submissions: [...submissionByAssignment.values()] })
+    .catch(degraded('submission feedback', context, new Map<string, StoredSubmissionFeedback>()));
   const quizById = new Map(quizzes.map(q => [q.id, q]));
   const formById = new Map(forms.map(f => [f.id, f]));
   const submittedFormIds = new Set(submittedResponses.map(r => r.form_id));
@@ -656,7 +675,14 @@ export const listForStudent = async ({
         });
         continue;
       }
-      const { repo, late } = repoFields(ra, gitOrgLogin, git, now, classroomTokensPerHour);
+      const { repo, late } = repoFields(
+        ra,
+        gitOrgLogin,
+        git,
+        now,
+        classroomTokensPerHour,
+        feedbackTexts.get(ra.id) ?? null
+      );
       const href = repo.issueUrl ?? repo.repoUrl;
       const submitted = ra.status === 'CLOSED';
       // Hours can be bought at any time, before the deadline or after it,
