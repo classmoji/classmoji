@@ -16,8 +16,9 @@ import type { ActiveClassroomSummary } from './planOwner.service.ts';
  * class exactly as it was.
  *
  * Both functions take the lifecycle service they call (the sibling service
- * by default): the webapp passes `ClassmojiService.classroomLifecycle`, the
- * same functions, which its route tests stub.
+ * by default, as `classroomCreate.service.ts` uses them); the webapp's
+ * `activeClassGate.server.ts` passes `ClassmojiService.classroomLifecycle`,
+ * the same functions, which its tests stub.
  */
 
 /** The lifecycle calls the gate makes (`classroomLifecycle.service.ts`). */

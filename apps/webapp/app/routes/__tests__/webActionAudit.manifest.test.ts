@@ -395,6 +395,14 @@ const SERVICE_TOOLS: Record<string, string[]> = {
   ],
 };
 
+/** The tools of `tools` that `intent` does not name (its own code, or the code it shares). */
+const missingServiceTools = (intent: WebActionIntent, tools: string[]) => {
+  const file = stripComments(readFileSync(resolve(REPO_ROOT, intent.file), 'utf8'));
+  return tools.filter(
+    tool => !toolIn(`${intent.shared}\n${intent.text}`, file, tool, intent.intent)
+  );
+};
+
 const helperText = (key: string) =>
   WRITER_IN[key] ? stripComments(readFileSync(resolve(REPO_ROOT, WRITER_IN[key]), 'utf8')) : '';
 
@@ -754,6 +762,26 @@ describe('the web-action reader', () => {
     ]);
   });
 
+  it('finds the tools an intent hands its service, in its own code or the shared code', () => {
+    const routes = fixtureRoutes({
+      's.tools/route.tsx': `
+        export const action = async ({ request }) => {
+          const body = await request.json();
+          const actor = await auditActor(request, gate, 'web:s.create');
+          const tools = { import: 'web:s.import' };
+          if (body.intent === 'other') {
+            return ClassmojiService.s.createOther({ actor, tools, swap: 'web:s.swap' });
+          }
+          return ClassmojiService.s.create({ actor, tools });
+        };
+      `,
+    });
+    const read = new Map(webActionIntents(routes).map(i => [i.intent, i]));
+    const all = ['web:s.create', 'web:s.import', 'web:s.swap'];
+    expect(missingServiceTools(readIntent(read, 'other'), all)).toEqual([]);
+    expect(missingServiceTools(readIntent(read, '*'), all)).toEqual(['web:s.swap']);
+  });
+
   it('reads a namedAction member whose value holds commas as one intent', () => {
     const found = actionIntents(
       declarationText(
@@ -801,11 +829,8 @@ describe('web action audit manifest', () => {
     const problems: string[] = [];
     for (const intent of intents) {
       const key = keyOf(intent);
-      const file = stripComments(readFileSync(resolve(REPO_ROOT, intent.file), 'utf8'));
-      for (const tool of SERVICE_TOOLS[key] ?? []) {
-        if (!toolIn(`${intent.shared}\n${intent.text}`, file, tool, intent.intent)) {
-          problems.push(`${key}: should name the tool '${tool}' it hands its service`);
-        }
+      for (const tool of missingServiceTools(intent, SERVICE_TOOLS[key] ?? [])) {
+        problems.push(`${key}: should name the tool '${tool}' it hands its service`);
       }
     }
     expect(problems).toEqual([]);
