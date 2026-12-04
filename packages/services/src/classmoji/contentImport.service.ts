@@ -49,6 +49,17 @@ import {
 } from '../slides/slideSource.ts';
 import type { Prisma, SlideKind } from '@classmoji/database/client';
 
+// The whole-repo copy's link rewrite (pages and decks repointed at their
+// copies), next to the repo-URL rewrite it runs beside.
+export {
+  importLinkFileKind,
+  ownHostsOf,
+  remapInternalUrl,
+  rewriteImportedLinks,
+  type ImportLinkContext,
+  type ImportLinkFileKind,
+} from './contentImportLinks.ts';
+
 /** Cap on retained warnings and on per-warning detail length (bounded output). */
 const MAX_WARNINGS = 50;
 const WARNING_DETAIL_MAX = 200;

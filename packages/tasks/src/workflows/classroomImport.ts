@@ -49,7 +49,6 @@ import {
   applyPhaseUpdates,
   buildSummaryParts,
   importFinishedAuditData,
-  importedSourceIds,
   overallPercent,
   withCounts,
   withIdMaps,
@@ -67,6 +66,12 @@ import {
   type ContentRepoCoordinates,
   type RolloverMediaCopy,
 } from '../helpers/cloneContentRepo.ts';
+import {
+  importedContentId,
+  isUniqueViolation,
+  planContentRows,
+  type ContentRowPlan,
+} from '../helpers/importContentPlan.ts';
 
 /**
  * Minimum spacing between `progress` writes.
@@ -499,6 +504,20 @@ export const importContentTask = task({
         copyIdSeed: job.id,
       });
 
+      // The rows' ids are decided BEFORE the push (see importContentPlan.ts),
+      // so the one pushed commit already links the target's own pages and
+      // decks. The row loops below create exactly these rows, with these ids.
+      const [pagePlan, slidePlan, slugs] = await Promise.all([
+        wantPages ? planPageRows(prisma, job, writer.progress) : null,
+        wantSlides ? planSlideRows(prisma, job, writer.progress) : null,
+        prisma.classroom.findMany({
+          where: { id: { in: [job.source_classroom_id, job.classroom_id] } },
+          select: { id: true, slug: true },
+        }),
+      ]);
+      const slugOf = (id: string) => slugs.find(row => row.id === id)?.slug ?? '';
+      const targetSlug = slugOf(job.classroom_id);
+
       const clone = await cloneContentRepo({
         source,
         target,
@@ -508,6 +527,25 @@ export const importContentTask = task({
         onStep: note => writer.patch(...activePhases.map(phase => ({ phase, note }))),
         warn: detail => writer.addWarnings([`content: ${detail}`]),
         media,
+        // No target slug, no rewrite at all: a link must never be built
+        // without the class it points into. (An empty SOURCE slug only turns
+        // the slugged shapes off; deck links need no slug.)
+        ...(targetSlug
+          ? {
+              links: {
+                sourceSlug: slugOf(job.source_classroom_id),
+                targetSlug,
+                pages: pagePlan?.ids ?? new Map(),
+                slides: slidePlan?.ids ?? new Map(),
+                // Absolute URLs are rewritten only on the product's own hosts.
+                ownHosts: ClassmojiService.contentImport.ownHostsOf([
+                  process.env.WEBAPP_URL,
+                  process.env.PAGES_URL,
+                  process.env.SLIDES_URL,
+                ]),
+              },
+            }
+          : {}),
       });
       writer.patch(...activePhases.map(phase => ({ phase, note: null })));
       await writer.flush();
@@ -563,6 +601,7 @@ export const importContentTask = task({
           target,
           copied: clone.copied,
           media,
+          ...(pagePlan ? { plan: pagePlan } : {}),
         });
       }
       if (wantSlides) {
@@ -572,6 +611,7 @@ export const importContentTask = task({
           writer,
           copied: clone.copied,
           media,
+          ...(slidePlan ? { plan: slidePlan } : {}),
         });
       }
 
@@ -622,6 +662,138 @@ function describeEmptyCopy(
   return `content: nothing was copied — ${reason}. No pages or decks were created.`;
 }
 
+type SourcePageRow = Awaited<ReturnType<PrismaClient['page']['findMany']>>[number];
+type SourceSlideRow = Awaited<ReturnType<PrismaClient['slide']['findMany']>>[number];
+
+/**
+ * Rows an earlier attempt of this job created but never recorded: it died
+ * before its id pairs reached `id_maps`. Found by their derived ids, in the
+ * TARGET classroom (the query is scoped to it), and taken only when the row is
+ * at the content path the copy gives that source row. Source id → row id.
+ *
+ * Without this a retry on a Free plan would count those rows against the
+ * allowance (they exist) AND plan new slots for them, marking as many other
+ * items over the limit, with no row, no id pair and no link rewrite.
+ */
+async function unrecordedRows<Row extends { id: string; content_path: string }>(
+  sourceRows: readonly Row[],
+  existing: Readonly<Record<string, string>>,
+  deriveId: (sourceId: string) => string,
+  findInTarget: (ids: string[]) => Promise<{ id: string; content_path: string }[]>
+): Promise<Record<string, string>> {
+  const bySourceRow = new Map<string, Row>();
+  for (const row of sourceRows) {
+    if (!Object.hasOwn(existing, row.id)) bySourceRow.set(deriveId(row.id), row);
+  }
+  if (bySourceRow.size === 0) return {};
+  const found: Record<string, string> = {};
+  for (const row of await findInTarget([...bySourceRow.keys()])) {
+    const source = bySourceRow.get(row.id);
+    if (source && row.content_path === source.content_path) found[source.id] = row.id;
+  }
+  return found;
+}
+
+/**
+ * Which source pages get a row and with which id: the job's recorded ids,
+ * then the oldest pages up to the target's plan limit, each with the id derived
+ * from the job (`importedContentId`). Computed once, before the clone, and
+ * handed to both the clone (its link rewrite) and `importPageRows`.
+ */
+export async function planPageRows(
+  prisma: PrismaClient,
+  job: Pick<LoadedImportJob, 'id' | 'classroom_id' | 'source_classroom_id'>,
+  progress: ImportProgress
+): Promise<ContentRowPlan<SourcePageRow>> {
+  const sourceRows = await prisma.page.findMany({
+    where: { classroom_id: job.source_classroom_id },
+    orderBy: { created_at: 'asc' },
+  });
+  // A free target takes pages up to its plan limit, oldest first; the rest are
+  // skipped with one warning. Their folders still arrive with the pushed tree,
+  // they just have no row. `null` = unlimited.
+  const { limit, remaining } = await ClassmojiService.planLimits.contentAllowance(
+    job.classroom_id,
+    'pages'
+  );
+  const existing = progress.id_maps?.pages ?? {};
+  const deriveId = (id: string) => importedContentId(job.id, 'page', id);
+  const recovered = await unrecordedRows(sourceRows, existing, deriveId, ids =>
+    prisma.page.findMany({
+      where: { classroom_id: job.classroom_id, id: { in: ids } },
+      select: { id: true, content_path: true },
+    })
+  );
+  return planContentRows({ sourceRows, existing, recovered, remaining, limit, deriveId });
+}
+
+/**
+ * Slide equivalent of `planPageRows`: the plan limit counts decks only, so a
+ * file or link slide always gets a row (and an id).
+ */
+export async function planSlideRows(
+  prisma: PrismaClient,
+  job: Pick<LoadedImportJob, 'id' | 'classroom_id' | 'source_classroom_id'>,
+  progress: ImportProgress
+): Promise<ContentRowPlan<SourceSlideRow>> {
+  const sourceRows = await prisma.slide.findMany({
+    where: { classroom_id: job.source_classroom_id },
+    orderBy: { created_at: 'asc' },
+  });
+  const { countsTowardSlideLimit } = ClassmojiService.planLimits;
+  const { limit, remaining } = await ClassmojiService.planLimits.contentAllowance(
+    job.classroom_id,
+    'slides'
+  );
+  const existing = progress.id_maps?.slides ?? {};
+  const deriveId = (id: string) => importedContentId(job.id, 'slide', id);
+  const recovered = await unrecordedRows(sourceRows, existing, deriveId, ids =>
+    prisma.slide.findMany({
+      where: { classroom_id: job.classroom_id, id: { in: ids } },
+      select: { id: true, content_path: true },
+    })
+  );
+  return planContentRows({
+    sourceRows,
+    existing,
+    recovered,
+    remaining,
+    limit,
+    counts: slide => countsTowardSlideLimit(slide.kind),
+    deriveId,
+  });
+}
+
+/**
+ * May this failed insert adopt the row already holding its planned id?
+ *
+ * The ids are derived, so a retry whose earlier attempt created the row but
+ * died before its id pair reached `id_maps` inserts the same id again. That
+ * row is this import's own work, and it is adopted instead of failing — but
+ * only when it is provably that row: in the TARGET classroom, at the SAME
+ * content path. Decided by the row, never by which constraint the error
+ * names: an orphan collides on id, title and slug at once, and Postgres
+ * reports one of them. A unique violation with no row at the planned id (a
+ * title or slug clash with some other row) is never adopted.
+ */
+async function adoptsEarlierRow(
+  error: unknown,
+  findById: () => Promise<{ classroom_id: string; content_path: string } | null>,
+  expected: { classroom_id: string; content_path: string }
+): Promise<boolean> {
+  if (!isUniqueViolation(error)) return false;
+  try {
+    const row = await findById();
+    return (
+      row !== null &&
+      row.classroom_id === expected.classroom_id &&
+      row.content_path === expected.content_path
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Create the target Page rows for every source page not already imported.
  *
@@ -644,6 +816,7 @@ export async function importPageRows({
   target,
   copied,
   media,
+  plan,
 }: {
   prisma: PrismaClient;
   job: LoadedImportJob;
@@ -665,26 +838,24 @@ export async function importPageRows({
    * rewriting on this column.
    */
   copied?: ReadonlySet<string>;
+  /**
+   * The plan the clone's link rewrite used (`planPageRows`): which pages get a
+   * row, with which id. Absent: planned here, by the same function.
+   */
+  plan?: ContentRowPlan<SourcePageRow>;
 }): Promise<number> {
   const { rewriteContentUrls } = ClassmojiService.contentImport;
   const { createWithUniquePageSlug, isPageSlugConflict } = ClassmojiService.page;
-  const sourcePages = await prisma.page.findMany({
-    where: { classroom_id: job.source_classroom_id },
-    orderBy: { created_at: 'asc' },
-  });
-  const already = importedSourceIds(writer.progress, 'pages');
+  const {
+    sourceRows: sourcePages,
+    already,
+    recovered,
+    planned,
+    overLimit,
+    limit,
+  } = plan ?? (await planPageRows(prisma, job, writer.progress));
   const total = sourcePages.length;
   writer.patch({ phase: 'pages', status: 'running', done: already.size, total });
-
-  // A free target takes pages up to its plan limit, oldest first; the rest are
-  // skipped with one warning. Their folders still arrive with the pushed tree,
-  // they just have no row. `null` = unlimited.
-  const { limit, remaining } = await ClassmojiService.planLimits.contentAllowance(
-    job.classroom_id,
-    'pages'
-  );
-  let room = remaining;
-  let overLimit = 0;
 
   let done = already.size;
   let created = 0;
@@ -700,14 +871,26 @@ export async function importPageRows({
   // imported are left out: their rows exist, and copying their covers again
   // would only make copies nothing names.
   await media?.prepare(
-    sourcePages.filter(page => !already.has(page.id)).map(page => page.header_image_url)
+    sourcePages
+      .filter(page => !already.has(page.id) && !recovered.has(page.id))
+      .map(page => page.header_image_url)
   );
   for (const page of sourcePages) {
     // Resume: this page's row already exists from an earlier attempt. It still
     // counts as done — it IS imported — and it is not warned about.
     if (already.has(page.id)) continue;
-    if (room !== null && room <= 0) {
-      overLimit++;
+    // An earlier attempt's row that never reached `id_maps`: record it.
+    const found = recovered.get(page.id);
+    if (found) {
+      writer.mergeIdMaps({ pages: { [page.id]: found } });
+      created++;
+      done++;
+      writer.patch({ phase: 'pages', status: 'running', done, total });
+      continue;
+    }
+    // Past the plan limit: no planned id, counted once, by the plan.
+    const id = planned.get(page.id);
+    if (!id) {
       done++;
       writer.patch({ phase: 'pages', status: 'running', done, total });
       continue;
@@ -721,6 +904,8 @@ export async function importPageRows({
       const row = await createWithUniquePageSlug(page.title, slug =>
         prisma.page.create({
           data: {
+            // The planned id: the pushed content already links to it.
+            id,
             classroom_id: job.classroom_id,
             title: page.title,
             slug,
@@ -755,7 +940,6 @@ export async function importPageRows({
       );
       writer.mergeIdMaps({ pages: { [page.id]: row.id } });
       created++;
-      if (room !== null) room--;
     } catch (error: unknown) {
       // A slug collision is NOT a warning. The walker above absorbs every 23505
       // it can act on and exhausts into PAGE_SLUG_UNAVAILABLE, so a raw P2002 on
@@ -767,6 +951,21 @@ export async function importPageRows({
       // silently incomplete classroom. Throwing fails the phase and keeps the
       // job retryable, the same trade the 'missing' clone branch makes above.
       if (isPageSlugConflict(error)) throw error;
+      if (
+        await adoptsEarlierRow(
+          error,
+          () =>
+            prisma.page.findUnique({
+              where: { id },
+              select: { classroom_id: true, content_path: true },
+            }),
+          { classroom_id: job.classroom_id, content_path: page.content_path }
+        )
+      ) {
+        writer.mergeIdMaps({ pages: { [page.id]: id } });
+        created++;
+        continue;
+      }
       warnings.push(`pages: DB row failed for "${page.title}": ${errText(error)}`);
     } finally {
       done++;
@@ -828,6 +1027,7 @@ export async function importSlideRows({
   writer,
   copied,
   media,
+  plan,
 }: {
   prisma: PrismaClient;
   job: LoadedImportJob;
@@ -846,25 +1046,22 @@ export async function importSlideRows({
    * nothing here). Absent: such a slide is skipped.
    */
   media?: RolloverMediaCopy & { copyObject(sourceMediaId: string): Promise<string | null> };
+  /** The plan the clone's link rewrite used (`planSlideRows`). Absent: planned here. */
+  plan?: ContentRowPlan<SourceSlideRow>;
 }): Promise<number> {
-  const sourceSlides = await prisma.slide.findMany({
-    where: { classroom_id: job.source_classroom_id },
-    orderBy: { created_at: 'asc' },
-  });
-  const already = importedSourceIds(writer.progress, 'slides');
+  const {
+    sourceRows: sourceSlides,
+    already,
+    recovered,
+    planned,
+    overLimit,
+    limit,
+  } = plan ?? (await planSlideRows(prisma, job, writer.progress));
   const total = sourceSlides.length;
   writer.patch({ phase: 'slides', status: 'running', done: already.size, total });
 
   // Same plan limit as importPageRows, on decks only: the oldest decks up to the
-  // room, the rest skipped; every file and link comes across.
-  const { countsTowardSlideLimit } = ClassmojiService.planLimits;
-  const { limit, remaining } = await ClassmojiService.planLimits.contentAllowance(
-    job.classroom_id,
-    'slides'
-  );
-  let room = remaining;
-  let overLimit = 0;
-
+  // room, the rest skipped; every file and link comes across (`planSlideRows`).
   let done = already.size;
   let created = 0;
   const warnings: string[] = [];
@@ -872,14 +1069,29 @@ export async function importSlideRows({
   // query) — the per-slide `copyObject` below then only looks the copy up.
   await media?.prepare(
     sourceSlides
-      .filter(slide => !already.has(slide.id) && slide.kind === 'FILE' && slide.media_id)
+      .filter(
+        slide =>
+          !already.has(slide.id) &&
+          !recovered.has(slide.id) &&
+          slide.kind === 'FILE' &&
+          slide.media_id
+      )
       .map(slide => `media://${slide.media_id}`)
   );
   for (const slide of sourceSlides) {
     if (already.has(slide.id)) continue;
-    const counted = countsTowardSlideLimit(slide.kind);
-    if (counted && room !== null && room <= 0) {
-      overLimit++;
+    // An earlier attempt's row that never reached `id_maps`: record it.
+    const found = recovered.get(slide.id);
+    if (found) {
+      writer.mergeIdMaps({ slides: { [slide.id]: found } });
+      created++;
+      done++;
+      writer.patch({ phase: 'slides', status: 'running', done, total });
+      continue;
+    }
+    // Past the plan limit: no planned id, counted once, by the plan.
+    const id = planned.get(slide.id);
+    if (!id) {
       done++;
       writer.patch({ phase: 'slides', status: 'running', done, total });
       continue;
@@ -912,6 +1124,8 @@ export async function importSlideRows({
 
       const row = await prisma.slide.create({
         data: {
+          // The planned id: the pushed content already links to it.
+          id,
           classroom_id: job.classroom_id,
           title: slide.title,
           slug: slide.slug,
@@ -935,8 +1149,22 @@ export async function importSlideRows({
       });
       writer.mergeIdMaps({ slides: { [slide.id]: row.id } });
       created++;
-      if (counted && room !== null) room--;
     } catch (error: unknown) {
+      if (
+        await adoptsEarlierRow(
+          error,
+          () =>
+            prisma.slide.findUnique({
+              where: { id },
+              select: { classroom_id: true, content_path: true },
+            }),
+          { classroom_id: job.classroom_id, content_path: slide.content_path }
+        )
+      ) {
+        writer.mergeIdMaps({ slides: { [slide.id]: id } });
+        created++;
+        continue;
+      }
       warnings.push(`slides: DB row failed for "${slide.title}": ${errText(error)}`);
     } finally {
       done++;
