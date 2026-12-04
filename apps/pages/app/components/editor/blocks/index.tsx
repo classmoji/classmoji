@@ -2,7 +2,11 @@ import type { JSX } from 'react';
 import { BlockNoteSchema, type BlockNoteEditor } from '@blocknote/core';
 import { insertOrUpdateBlockForSlashMenu } from '@blocknote/core/extensions';
 import { ColumnBlock, ColumnListBlock } from '@blocknote/xl-multi-column';
-import { createPageCodeBlockSpec, pageDefaultBlockSpecs } from '@classmoji/page-schema';
+import {
+  createPageCodeBlockSpec,
+  pageDefaultBlockSpecs,
+  STEP_SET_META,
+} from '@classmoji/page-schema';
 import {
   IconBulb,
   IconTerminal,
@@ -258,10 +262,15 @@ export const customSlashMenuItems: Array<{
     // Directly after the Checkable heading of the same level (slashMenuOrder.ts).
     placeAfter: `checkable_heading_${level}`,
     icon: <IconListNumbers size={18} />,
+    // Marked as setting the step on purpose, so a deeper heading that still
+    // carries `step` keeps the one asked for here (the level plugin, schema.ts).
     onItemClick: (editor: PageBlockEditor) => {
-      insertOrUpdateBlockForSlashMenu(editor, {
-        type: 'heading',
-        props: { level, step: true },
+      editor.transact(tr => {
+        tr.setMeta(STEP_SET_META, true);
+        insertOrUpdateBlockForSlashMenu(editor, {
+          type: 'heading',
+          props: { level, step: true },
+        });
       });
     },
   })),

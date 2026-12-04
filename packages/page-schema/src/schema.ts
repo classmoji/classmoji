@@ -274,20 +274,31 @@ const HISTORY_META = 'history$';
 
 type StepHeadings = Map<string | null, { stepLevel: boolean; step: boolean }>;
 
+/**
+ * Transaction meta: this change sets `step` on purpose (the slash menu's
+ * "Step heading" turning a deeper heading into a step), so the level plugin
+ * keeps it. `editor.transact(tr => { tr.setMeta(STEP_SET_META, true); ... })`.
+ */
+export const STEP_SET_META = 'page-step-set';
+
 /** A step can be drawn at this heading level (`headingLevelValue`: H1 or H2). */
 function isStepLevel(level: unknown): boolean {
   const value = headingLevelValue(level);
   return value !== null && value <= STEP_MAX_LEVEL;
 }
 
-/** Every heading in `doc` that has `step` at a level that cannot be one: its position, by block id. */
-function deepStepHeadings(doc: PMNode): Array<{ pos: number; id: string | null }> {
-  const found: Array<{ pos: number; id: string | null }> = [];
+/** Every heading in `doc` that has `step`: its position, block id and whether its level can be a step. */
+function stepHeadings(doc: PMNode): Array<{ pos: number; id: string | null; stepLevel: boolean }> {
+  const found: Array<{ pos: number; id: string | null; stepLevel: boolean }> = [];
   doc.descendants((node, pos, parent) => {
     if (node.type.name === 'heading') {
-      if (node.attrs.step === true && !isStepLevel(node.attrs.level)) {
+      if (node.attrs.step === true) {
         const id = parent?.attrs.id;
-        found.push({ pos, id: typeof id === 'string' ? id : null });
+        found.push({
+          pos,
+          id: typeof id === 'string' ? id : null,
+          stepLevel: isStepLevel(node.attrs.level),
+        });
       }
       return false;
     }
@@ -317,17 +328,26 @@ function headingsById(doc: PMNode): StepHeadings {
 }
 
 /**
- * A step heading whose level goes past H2 stops being a step: `step` is
- * cleared (to `undefined`, as the Step switch's off does). BlockNote merges
- * props on every level change (the block menu, the slash menu, Mod-Alt-3,
- * Markdown shortcuts), and the switch is hidden past H2, so otherwise
- * H2 → H3 → H2 brings the step back without a word.
+ * `step` only lives on an H1 or H2 the author made a step there:
+ *
+ * - A step heading whose level goes past H2 stops being a step: `step` is
+ *   cleared (to `undefined`, as the Step switch's off does). BlockNote merges
+ *   props on every level change (the block menu, the slash menu, Mod-Alt-3,
+ *   Markdown shortcuts), and the switch is hidden past H2, so otherwise
+ *   H2 → H3 → H2 brings the step back without a word.
+ * - A heading deeper than H2 can still carry `step` (two people in a live
+ *   room: one moves an H2 step to H3 while the other turns Step on; or a
+ *   document written elsewhere). When a change moves it back to H1 or H2, the
+ *   `step` it carried while deep is dropped too, unless the change sets the
+ *   step on purpose (`STEP_SET_META`, the slash menu's "Step heading").
  *
  * Only this editor's own changes are fixed, and only a heading this change
- * moved past H2 (or created there): a remote change in a live room (each
+ * moved across H2 (or created past it): a remote change in a live room (each
  * peer fixes its own) and an undo/redo are left alone, and a stored H3 that
- * already carried the prop is not rewritten. The fix is appended to the same
- * change, so one undo takes both back.
+ * already carried the prop is not rewritten while it stays deep. The fix is
+ * appended to the same change, so one undo takes both back; a change that
+ * needs no fix appends nothing. The whole document is read on each change:
+ * the comparison is by block id, which a changed range does not give.
  */
 const stepLevelPlugin = new Plugin({
   key: new PluginKey('page-step-heading-level'),
@@ -341,14 +361,20 @@ const stepLevelPlugin = new Plugin({
     ) {
       return null;
     }
-    const deep = deepStepHeadings(newState.doc);
-    if (deep.length === 0) return null;
+    const found = stepHeadings(newState.doc);
+    if (found.length === 0) return null;
+    const explicit = transactions.some(tr => Boolean(tr.getMeta(STEP_SET_META)));
     const before = headingsById(oldState.doc);
     const tr = newState.tr;
-    for (const { pos, id } of deep) {
+    for (const { pos, id, stepLevel } of found) {
       const old = id === null ? undefined : before.get(id);
-      // Already a step past H2 before this change: not this change's doing.
-      if (old && old.step && !old.stepLevel) continue;
+      if (stepLevel) {
+        // Back at H1/H2 with the `step` it carried while deep: drop it.
+        if (!old || old.stepLevel || !old.step || explicit) continue;
+      } else {
+        // Already a step past H2 before this change: not this change's doing.
+        if (old && old.step && !old.stepLevel) continue;
+      }
       const node = tr.doc.nodeAt(pos);
       if (!node) continue;
       tr.setNodeMarkup(pos, undefined, { ...node.attrs, step: undefined });
