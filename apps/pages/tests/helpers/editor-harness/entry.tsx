@@ -2,9 +2,10 @@
  * Browser entry for the unit suite's editor harness (`editorHarness.ts`): the
  * real `PageEditor`, alone on a page, optionally bound to a local Yjs
  * document (live editing). `window.__rerender()` re-renders its parent, the
- * way any state change in the page route does.
+ * way any state change in the page route does; with live editing, so does
+ * every awareness change, as in the real route.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as Y from 'yjs';
 import { Awareness } from 'y-protocols/awareness';
@@ -45,6 +46,17 @@ const collab = live
 function Page() {
   const [renders, setRenders] = useState(0);
   (window as unknown as { __rerender: () => void }).__rerender = () => setRenders(n => n + 1);
+  // With live editing the page route re-renders the editor on every awareness
+  // change (the collab session's peers, `useCollabSession`): the cursor moves,
+  // and focus leaving the editor clears it. The harness does the same.
+  const [, setAwarenessChanges] = useState(0);
+  useEffect(() => {
+    const awareness = collab?.provider.awareness;
+    if (!awareness) return;
+    const onChange = () => setAwarenessChanges(n => n + 1);
+    awareness.on('change', onChange);
+    return () => awareness.off('change', onChange);
+  }, []);
   return (
     <div className="site-article" style={{ width: 700, padding: 40 }} data-renders={renders}>
       <PageEditor
