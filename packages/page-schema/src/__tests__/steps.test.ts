@@ -238,7 +238,11 @@ describe('heading levels', () => {
         const counter: number[] = [];
         const prev: Array<{ hasNext: boolean } | undefined> = [];
         list.forEach((raw, i) => {
-          const block = raw as { id: string; type: string; props: { level: number; step?: boolean } };
+          const block = raw as {
+            id: string;
+            type: string;
+            props: { level: number; step?: boolean };
+          };
           if (block.type === 'heading') {
             const level = block.props.level;
             for (let l = level + 1; l <= 6; l++) {
@@ -282,8 +286,7 @@ describe('heading levels', () => {
       const now = stepLayout(blocks);
       const before = previous(blocks);
       expect([...now.keys()]).toEqual([...before.keys()]);
-      for (const [id, info] of before)
-        expect(now.get(id), `doc ${doc} ${id}`).toMatchObject(info);
+      for (const [id, info] of before) expect(now.get(id), `doc ${doc} ${id}`).toMatchObject(info);
     }
   });
 });
