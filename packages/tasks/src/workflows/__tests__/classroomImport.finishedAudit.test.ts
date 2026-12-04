@@ -32,6 +32,7 @@ const db = {
   classroomMembership: { findFirst: vi.fn() },
   // What the destination holds, for the Free-plan note's look at the class.
   quiz: { count: vi.fn(async (_args: unknown) => 0) },
+  form: { count: vi.fn(async (_args: unknown) => 0) },
   mediaObject: { count: vi.fn(async (_args: unknown) => 0) },
 };
 vi.mock('@classmoji/database', () => ({ default: () => db }));
@@ -110,6 +111,7 @@ const COUNTS = {
   repositories: 2,
   assignments: 5,
   quizzes: 1,
+  forms: 0,
   grade_mappings: 3,
   calendar_events: 0,
   pages: 0,
@@ -363,6 +365,31 @@ describe('classroom-import: the Free-plan note at the finish (#1127)', () => {
     expect(db.mediaObject.count).toHaveBeenCalledWith({
       where: { classroom_id: DESTINATION, status: 'READY' },
     });
+  });
+
+  it('adds it for forms copied, or for forms the class holds on a retry', async () => {
+    free();
+    const noQuizzes = (counts: Row) => {
+      const job = freshJob();
+      const progress = job.progress as Row & { counts: Row };
+      return freshJob({
+        progress: { ...progress, counts: { ...progress.counts, quizzes: 0, ...counts } },
+      });
+    };
+
+    // The create request copied forms and counted them.
+    jobRow = noQuizzes({ forms: 2 });
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(notes()).toHaveLength(1);
+    expect(db.form.count).not.toHaveBeenCalled();
+
+    // No count on the row: the class holds forms, which only an import gives
+    // a Free class.
+    jobRow = noQuizzes({});
+    db.form.count.mockResolvedValueOnce(3);
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(notes()).toHaveLength(1);
+    expect(db.form.count).toHaveBeenCalledWith({ where: { classroom_id: DESTINATION } });
   });
 
   it('adds nothing to a Free class that got nothing needing Pro', async () => {

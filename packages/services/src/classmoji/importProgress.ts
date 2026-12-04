@@ -21,6 +21,8 @@
  * (config|repositories|templates|content|modules — what the user is told is
  * happening), while progress carries `pages` and `slides` as SEPARATE counted
  * phases. One column value, `content`, covers both — see CONTENT_PHASE_KEYS.
+ * `forms` has no column value at all: the create request copies forms itself,
+ * with the repositories, so no run is ever in that phase.
  */
 
 /** Per-phase lifecycle. `skipped` means the user never selected that phase. */
@@ -33,6 +35,7 @@ export type ImportPhaseName = 'config' | 'repositories' | 'templates' | 'content
 export type ImportPhaseKey =
   | 'config'
   | 'repositories'
+  | 'forms'
   | 'templates'
   | 'pages'
   | 'slides'
@@ -45,12 +48,19 @@ export const CONTENT_PHASE_KEYS = ['pages', 'slides'] as const;
 export const SUMMARY_PHASE_KEYS = ['config', 'modules'] as const;
 
 /** Phases long enough to deserve a done/total bar. */
-export const COUNTED_PHASE_KEYS = ['repositories', 'templates', 'pages', 'slides'] as const;
+export const COUNTED_PHASE_KEYS = [
+  'repositories',
+  'forms',
+  'templates',
+  'pages',
+  'slides',
+] as const;
 
 /** Stable render order for the per-phase breakdown. */
 export const IMPORT_PHASE_ORDER: readonly ImportPhaseKey[] = [
   'config',
   'repositories',
+  'forms',
   'templates',
   'pages',
   'slides',
@@ -61,6 +71,7 @@ export const IMPORT_PHASE_ORDER: readonly ImportPhaseKey[] = [
 export const IMPORT_PHASE_LABELS: Record<ImportPhaseKey, string> = {
   config: 'Settings, scales & calendar',
   repositories: 'Repositories',
+  forms: 'Forms',
   templates: 'Template repositories',
   pages: 'Pages',
   slides: 'Slide decks',
@@ -118,6 +129,8 @@ export interface ImportIdMaps {
   modules?: Record<string, string>;
   pages?: Record<string, string>;
   slides?: Record<string, string>;
+  /** Source form → its copy, made by the create request; the modules phase places them. */
+  forms?: Record<string, string>;
   templates?: Record<string, string>;
   /**
    * Source media object id → the copy made in the destination, recorded as
@@ -131,6 +144,11 @@ export interface ImportProgress {
   phases: {
     config: SummaryPhaseProgress;
     repositories: CountedPhaseProgress;
+    /**
+     * Absent on jobs created before forms were copied: every reader treats a
+     * missing phase as `skipped`.
+     */
+    forms?: CountedPhaseProgress;
     templates: CountedPhaseProgress;
     pages: CountedPhaseProgress;
     slides: CountedPhaseProgress;
@@ -184,6 +202,11 @@ export interface ImportJobSelections {
     slides?: boolean;
     modules?: boolean;
     duplicateTemplates?: boolean;
+    /**
+     * Copy the source's form definitions (never their responses). The create
+     * request does it; kept here for the record.
+     */
+    forms?: boolean;
   };
 }
 
@@ -191,6 +214,7 @@ export interface ImportJobSelections {
 export interface ImportPhaseSelections {
   config?: boolean;
   repositories?: boolean;
+  forms?: boolean;
   templates?: boolean;
   pages?: boolean;
   slides?: boolean;
@@ -203,6 +227,7 @@ export interface ImportPhaseSelections {
  */
 export interface ImportPhaseCounts {
   repositories?: number;
+  forms?: number;
   templates?: number;
   pages?: number;
   slides?: number;
@@ -231,6 +256,7 @@ export function buildInitialProgress(
     phases: {
       config: summaryPhase(!!selections.config),
       repositories: countedPhase(!!selections.repositories, counts.repositories ?? 0),
+      forms: countedPhase(!!selections.forms, counts.forms ?? 0),
       templates: countedPhase(!!selections.templates, counts.templates ?? 0),
       pages: countedPhase(!!selections.pages, counts.pages ?? 0),
       slides: countedPhase(!!selections.slides, counts.slides ?? 0),
@@ -297,7 +323,8 @@ export function applyPhaseUpdate(
   const phases = { ...progress.phases };
 
   if (isCountedKey(phase)) {
-    const current = progress.phases[phase];
+    // A phase a job created before it existed lacks (see `forms`) starts skipped.
+    const current = progress.phases[phase] ?? countedPhase(false, 0);
     const next: CountedPhaseProgress = { ...current };
     if (update.status !== undefined) next.status = update.status;
     if (update.total !== undefined) next.total = Math.max(0, Math.trunc(update.total));
@@ -336,6 +363,7 @@ const ID_MAP_KINDS: readonly (keyof ImportIdMaps)[] = [
   'modules',
   'pages',
   'slides',
+  'forms',
   'templates',
   'media',
 ];
@@ -384,6 +412,8 @@ export interface ImportSummaryCounts {
   repositories?: number;
   assignments?: number;
   quizzes?: number;
+  /** Forms copied (their definitions; their assignments are not in `assignments`). */
+  forms?: number;
   /** true when any ClassroomSettings field was actually copied. */
   settings?: boolean;
   /** emoji + letter-grade mappings, already summed. */
@@ -415,6 +445,7 @@ export function buildSummaryParts(counts: ImportSummaryCounts): string[] {
   if (counts.repositories) parts.push(plural(counts.repositories, 'repository', 'repositories'));
   if (counts.assignments) parts.push(plural(counts.assignments, 'assignment'));
   if (counts.quizzes) parts.push(plural(counts.quizzes, 'quiz', 'quizzes'));
+  if (counts.forms) parts.push(plural(counts.forms, 'form'));
   if (counts.settings) parts.push('settings');
   if (counts.grade_mappings) parts.push(plural(counts.grade_mappings, 'grade mapping'));
   if (counts.calendar_events) parts.push(plural(counts.calendar_events, 'calendar event'));
@@ -440,7 +471,8 @@ export function overallPercent(progress: ImportProgress): number {
   let total = 0;
   for (const key of IMPORT_PHASE_ORDER) {
     const phase = progress.phases[key];
-    if (phase.status === 'skipped') continue;
+    // A phase the job predates (see `forms`) counts as skipped.
+    if (!phase || phase.status === 'skipped') continue;
     total += 1;
     if (phase.status === 'done' || phase.status === 'failed') {
       done += 1;
@@ -462,6 +494,7 @@ const FINISHED_COUNT_KEYS = [
   'repositories',
   'assignments',
   'quizzes',
+  'forms',
   'grade_mappings',
   'calendar_events',
   'pages',
@@ -486,16 +519,16 @@ export const API_KEYS_STRIPPED_NOTE =
 
 /**
  * The note an import into a class on the Free plan adds when it copied
- * something that needs Pro to work: quizzes, the Ask Moji switch turned on,
- * media files, or pages or slide decks past the Free plan's limits. Everything
- * is copied whatever the target's plan (decided for #1127); the gates that
- * decide what shows and works are unchanged, so this says what to expect.
- * Fixed text: no titles, no counts.
+ * something that needs Pro to work: quizzes, forms, the Ask Moji switch turned
+ * on, media files, or pages or slide decks past the Free plan's limits.
+ * Everything is copied whatever the target's plan (decided for #1127); the
+ * gates that decide what shows and works are unchanged, so this says what to
+ * expect. Fixed text: no titles, no counts.
  */
 export const FREE_PLAN_COPY_NOTE =
-  'This class is on the Free plan. Everything you chose was copied, but quizzes, Ask Moji and ' +
-  'media files may not work without Pro, and once a class has more pages or slide decks than the ' +
-  "Free plan's limits, it can only add more on Pro.";
+  'This class is on the Free plan. Everything you chose was copied, but quizzes, forms, Ask Moji ' +
+  'and media files may not work without Pro, and once a class has more pages or slide decks than ' +
+  "the Free plan's limits, it can only add more on Pro.";
 
 /** Every job warning that is a note (see API_KEYS_STRIPPED_NOTE), not an item warning. */
 export const IMPORT_NOTES: readonly string[] = [API_KEYS_STRIPPED_NOTE, FREE_PLAN_COPY_NOTE];

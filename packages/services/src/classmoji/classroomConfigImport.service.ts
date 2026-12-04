@@ -310,13 +310,20 @@ export const importClassroomConfig = async (
 /**
  * Maps of source resource id → cloned/target resource id, one per resource kind
  * a ModuleItem can point at. Filled by the various import passes (repositories
- * and quizzes come from repositoryImport; pages/slides from content import).
+ * and quizzes come from repositoryImport; pages/slides from content import;
+ * forms from the form copy).
  */
 export interface ModuleImportIdMaps {
   repositories: Record<string, string>;
   quizzes: Record<string, string>;
   pages: Record<string, string>;
   slides: Record<string, string>;
+  /**
+   * Forms the create request copied (`formImport.copyFormsForImport`). Absent
+   * or empty: a FORM item is skipped, like any item whose resource was not
+   * imported.
+   */
+  forms?: Record<string, string>;
   /**
    * Source module → the target module the repository copy already put
    * assignments in. Reused here rather than creating a second module of the
@@ -336,6 +343,7 @@ export interface SourceModuleItemShape {
   repository_id: string | null;
   quiz_id: string | null;
   slide_id: string | null;
+  form_id: string | null;
 }
 
 /**
@@ -359,6 +367,7 @@ export interface RemappedItem {
   repository_id: string | null;
   quiz_id: string | null;
   slide_id: string | null;
+  form_id: string | null;
 }
 
 /**
@@ -368,17 +377,13 @@ export interface RemappedItem {
  * items. Every item references an imported resource, so there is no
  * verbatim/no-remap case.
  *
- * FORM is deliberately a null case rather than a mapping: forms are not part of
- * the classroom config bundle at all — nothing exports them and `idMaps` has no
- * `forms` entry to remap through — so a FORM module item is DROPPED on import,
- * exactly as an unmapped page is. When forms join the bundle, add `forms` to
- * ModuleImportIdMaps, `form_id` to SourceModuleItemShape/RemappedItem, and turn
- * this case into the mapping its siblings already are.
+ * A FORM item maps through `idMaps.forms`, which only an import that copied
+ * the forms fills: without it the item is skipped, as an unmapped page is.
  *
  * The `default` throws instead of returning null. That reversal is the point:
- * the old `default: return null` is precisely how a FORM item would have been
- * silently swallowed by an importer nobody remembered to teach, and the next
- * ModuleItemType would go the same way. `never` makes it a compile error the
+ * a `default: return null` is how a FORM item was once silently swallowed by
+ * an importer nobody had taught, and the next ModuleItemType would go the same
+ * way. `never` makes it a compile error the
  * day the enum grows, and a loud one if a row ever carries a type this build
  * does not know.
  *
@@ -397,6 +402,7 @@ export function remapModuleItem(
     repository_id: null,
     quiz_id: null,
     slide_id: null,
+    form_id: null,
   };
 
   switch (item.item_type) {
@@ -420,10 +426,11 @@ export function remapModuleItem(
       if (!mapped) return null;
       return { ...base, slide_id: mapped };
     }
-    case ModuleItemType.FORM:
-      // Not in the config bundle yet — see the note above. Dropped, not thrown:
-      // a source classroom that happens to hold a form must still import.
-      return null;
+    case ModuleItemType.FORM: {
+      const mapped = item.form_id ? idMaps.forms?.[item.form_id] : undefined;
+      if (!mapped) return null;
+      return { ...base, form_id: mapped };
+    }
     default:
       return unhandledModuleItemType(item.item_type);
   }
@@ -560,11 +567,17 @@ export const importModules = async (
     // re-created: each resource may appear only once per module.
     const existing = await tx.moduleItem.findMany({
       where: { module_id: targetModuleId },
-      select: { page_id: true, repository_id: true, quiz_id: true, slide_id: true },
+      select: {
+        page_id: true,
+        repository_id: true,
+        quiz_id: true,
+        slide_id: true,
+        form_id: true,
+      },
     });
     const present = new Set(
       existing.flatMap(row =>
-        [row.page_id, row.repository_id, row.quiz_id, row.slide_id].filter(
+        [row.page_id, row.repository_id, row.quiz_id, row.slide_id, row.form_id].filter(
           (id): id is string => id !== null
         )
       )
@@ -579,7 +592,11 @@ export const importModules = async (
         continue;
       }
       const targetId =
-        remapped.page_id ?? remapped.repository_id ?? remapped.quiz_id ?? remapped.slide_id;
+        remapped.page_id ??
+        remapped.repository_id ??
+        remapped.quiz_id ??
+        remapped.slide_id ??
+        remapped.form_id;
       if (targetId && present.has(targetId)) {
         summary.items += 1;
         continue;
@@ -593,6 +610,7 @@ export const importModules = async (
           repository_id: remapped.repository_id,
           quiz_id: remapped.quiz_id,
           slide_id: remapped.slide_id,
+          form_id: remapped.form_id,
         },
       });
       if (targetId) present.add(targetId);
