@@ -87,13 +87,17 @@ describe.skipIf(!RUN)('an import into a Free class copies everything, gates unch
     return row.id;
   };
 
-  const importInto = (classroomId: string, owner: string) =>
+  const importInto = (
+    classroomId: string,
+    owner: string,
+    // `features` carries the Ask Moji switch; no content, so no job.
+    config: Record<string, boolean> = { features: true }
+  ) =>
     classroomImport
       .prepare(owner, {
         sourceClassroomId: sourceId,
         repositories: [{ id: sourceRepoId, includeQuizzes: true }],
-        // `features` carries the Ask Moji switch; no content, so no job.
-        config: { features: true },
+        config,
         content: {},
       })
       .then(prepared => {
@@ -204,6 +208,16 @@ describe.skipIf(!RUN)('an import into a Free class copies everything, gates unch
     expect(rows[0].quiz?.classroom_id).toBe(X);
     expect(await prisma.quiz.count({ where: { classroom_id: X } })).toBe(1);
     expect(await prisma.module.count({ where: { classroom_id: X } })).toBe(1);
+  });
+
+  it('copies quizzes into a new Free class with no settings copied at all', async () => {
+    // A new class's own stored switch (the schema default) is what decides.
+    const Z = await makeClassroom('z', [ownerA]);
+    const result = await importInto(Z, ownerA, {});
+
+    expect(await quizAssignmentsIn(Z)).toHaveLength(1);
+    expect(await entitlement.quizzesVisible(Z)).toBe(false);
+    expect(result.importWarnings).toContain(FREE_PLAN_COPY_NOTE);
   });
 
   it('leaves the quiz hidden there: the visibility gate is unchanged', async () => {

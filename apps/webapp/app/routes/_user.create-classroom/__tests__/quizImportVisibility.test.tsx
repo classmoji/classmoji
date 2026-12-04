@@ -244,7 +244,7 @@ describe('repository picker and review — quizzes without the runtime, the Free
     for (const html of [step(true, false), review(true, false)]) {
       expect(html).toContain(FREE_NOTICE);
       expect(html).toContain('Everything you select is copied');
-      expect(html).toContain('quizzes, Ask Moji and media files need Pro');
+      expect(html).toContain('quizzes, Ask Moji and media files may not work without Pro');
     }
     // Without the runtime the notice names no quizzes either.
     for (const html of [step(false, false), review(false, false)]) {

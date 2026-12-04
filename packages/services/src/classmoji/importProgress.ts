@@ -494,8 +494,8 @@ export const API_KEYS_STRIPPED_NOTE =
  */
 export const FREE_PLAN_COPY_NOTE =
   'This class is on the Free plan. Everything was copied, but quizzes, Ask Moji and media ' +
-  "files need Pro to work, and once a class has more pages or slide decks than the Free plan's " +
-  'limits, it can only add more on Pro.';
+  'files may not work without Pro, and once a class has more pages or slide decks than the Free ' +
+  "plan's limits, it can only add more on Pro.";
 
 /** Every job warning that is a note (see API_KEYS_STRIPPED_NOTE), not an item warning. */
 export const IMPORT_NOTES: readonly string[] = [API_KEYS_STRIPPED_NOTE, FREE_PLAN_COPY_NOTE];
