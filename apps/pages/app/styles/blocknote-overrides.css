@@ -262,19 +262,37 @@
   --heading-lh: 1.5;
 }
 
-/* H5 and H6 read as quiet labels: 13px, muted, and H5 in capitals. Muted only
-   when the author set no text colour: a red H5 stays red. */
-.bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]):is(
-    :not([data-text-color]),
-    [data-text-color="default"]
+/* H5 and H6 read as quiet labels: 13px, muted, and H5 in capitals. Muted
+   unless the author gave them one of the colours BlockNote paints: a red H5
+   stays red. Those are BlockNote 0.57's nine named text colours
+   (@blocknote/core style.css); any other value in the attribute (`default`,
+   or a raw colour kept from pasted HTML) is painted by nothing, so the
+   heading stays muted. */
+.bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]):not(
+    [data-text-color="gray"],
+    [data-text-color="brown"],
+    [data-text-color="red"],
+    [data-text-color="orange"],
+    [data-text-color="yellow"],
+    [data-text-color="green"],
+    [data-text-color="blue"],
+    [data-text-color="purple"],
+    [data-text-color="pink"]
   ) {
   color: var(--color-text-subtle, rgba(55, 53, 47, 0.65));
 }
 
 .dark
-  .bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]):is(
-    :not([data-text-color]),
-    [data-text-color="default"]
+  .bn-block-content[data-content-type="heading"]:is([data-level="5"], [data-level="6"]):not(
+    [data-text-color="gray"],
+    [data-text-color="brown"],
+    [data-text-color="red"],
+    [data-text-color="orange"],
+    [data-text-color="yellow"],
+    [data-text-color="green"],
+    [data-text-color="blue"],
+    [data-text-color="purple"],
+    [data-text-color="pink"]
   ) {
   color: var(--color-text-subtle, rgba(255, 255, 255, 0.55));
 }
@@ -372,11 +390,11 @@
   align-self: flex-start;
   flex: none;
   min-width: 20px;
-  width: 20px;
+  width: auto;
   height: 20px;
   margin: 2.8px 0 0;
-  padding: 0;
-  border-radius: 50%;
+  padding: 0 2px;
+  border-radius: 10px;
   background-color: var(--list-marker-bg);
   color: var(--list-marker-fg);
   font-size: 12px;
@@ -408,12 +426,26 @@
   width: 32px;
 }
 
+/* A number of three digits or more widens the circle into a pill (two
+   digits still fit the 20px circle, 2px padding each side). The text cannot
+   make room for it (the marker is out of the flow), so the pill grows right
+   until it is 26px wide, 6px short of the text (three digits), and any wider
+   pill grows to the left from there: the text keeps at least 6px clear at
+   any width, and a four-digit pill reaches about 8px into the margin. A
+   translate, not `right`, so whatever sets `left` (the agent-edit preview's
+   mark) still places it. */
+.bn-block-content[data-content-type="numberedListItem"]::before {
+  transform: translateX(min(0px, calc(26px - 100%)));
+}
+
 /* A centred or right-aligned item: the row shrinks to its marker and text and
    moves instead, so the marker stays beside the text as it did when it was in
    the flow. `.bn-block` is a flex column, so `align-self` places the row; text
    that fills the line keeps the row full width, its marker at the left as
-   before. The text is still the row's only in-flow child, so a click beside
-   it still lands at its end. */
+   before. The marker stays out of the flow, so a click beside the text
+   still lands at its end. (The editor's placeholder, BlockNote's `::after`
+   on the row, is the one other in-flow child, and only while the row is
+   empty, when there is no text to click past.) */
 .bn-block-content:is(
     [data-content-type="bulletListItem"],
     [data-content-type="numberedListItem"]
@@ -515,6 +547,21 @@
 
 .dark .bn-block-outer .bn-block-content[data-content-type="checkListItem"] > div > input:checked {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 7.4l2.7 2.7L11 4.6' fill='none' stroke='%23a4a9b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* The bullet dot, the number's circle, and the check box's fill and tick are
+   all backgrounds, which a browser drops when it prints with "background
+   graphics" off: bullets vanished and a ticked box printed empty. These
+   markers print their backgrounds whatever that setting says. */
+@media print {
+  .bn-block-content:is(
+      [data-content-type="bulletListItem"],
+      [data-content-type="numberedListItem"]
+    )::before,
+  .bn-block-content[data-content-type="checkListItem"] > div > input {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
 }
 
 .bn-block-outer
@@ -1411,7 +1458,19 @@
 }
 
 /* The editor's "Collapse long code" toggle, left of the copy toggle: the same
-   24px icon button, lit on a faint chip while on. */
+   24px icon button in the card's label colours, darker on a tinted chip while
+   on (a darker tint on the light bar, a lighter one on the dark bar). The
+   fallbacks are the dark bar's values. */
+.bn-container .bn-block-content[data-content-type="codeBlock"] {
+  --code-toggle-on: #36464e;
+  --code-toggle-on-bg: rgba(0, 0, 0, 0.1);
+}
+
+.dark .bn-container .bn-block-content[data-content-type="codeBlock"] {
+  --code-toggle-on: #e5e5e5;
+  --code-toggle-on-bg: rgba(255, 255, 255, 0.1);
+}
+
 .bn-collapse-toggle {
   display: inline-flex;
   align-items: center;
@@ -1423,7 +1482,7 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #8e8e8e;
+  color: var(--code-label, #8e8e8e);
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
@@ -1431,17 +1490,17 @@
 
 .bn-collapse-toggle:hover,
 .bn-collapse-toggle:focus-visible {
-  color: #d4d4d4;
+  color: var(--code-label-hover, #d4d4d4);
 }
 
 .bn-collapse-toggle:focus-visible {
-  outline: 1px solid #8e8e8e;
+  outline: 1px solid var(--code-label, #8e8e8e);
   outline-offset: 0;
 }
 
 .bn-collapse-toggle[aria-pressed="true"] {
-  color: #e5e5e5;
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--code-toggle-on, #e5e5e5);
+  background: var(--code-toggle-on-bg, rgba(255, 255, 255, 0.1));
 }
 
 .bn-collapse-toggle svg {
@@ -1604,7 +1663,16 @@
 
 /* The tint is an image over the cell's own background, so a cell the author
    coloured keeps its colour under the pointer. Any row that holds a `td` (a
-   header column's cells too); a header row is never tinted. */
+   header column's cells too); a header row is never tinted.
+
+   The first rule is for browsers without `:has()` (the reader island still
+   runs on Safari 14), which drop the second whole: the row's `td` cells
+   alone, the same tint. Where `:has()` works it repeats the second rule on
+   cells that rule already tints, so it changes nothing there. */
+.bn-editor [data-content-type="table"] tbody tr:hover > td {
+  background-image: linear-gradient(rgba(0, 0, 0, 0.035), rgba(0, 0, 0, 0.035));
+}
+
 .bn-editor [data-content-type="table"] tbody tr:has(> td):hover > :is(th, td) {
   background-image: linear-gradient(rgba(0, 0, 0, 0.035), rgba(0, 0, 0, 0.035));
 }
@@ -1615,6 +1683,10 @@
 
 .dark .bn-editor [data-content-type="table"] tr:not(:first-child) > :is(th, td) {
   border-top-color: rgba(255, 255, 255, 0.14);
+}
+
+.dark .bn-editor [data-content-type="table"] tbody tr:hover > td {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.05));
 }
 
 .dark .bn-editor [data-content-type="table"] tbody tr:has(> td):hover > :is(th, td) {

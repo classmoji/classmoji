@@ -111,13 +111,24 @@ test('a marked bullet, numbered or check row keeps its marker clear of its text'
     content: text(`${type} ${id}`),
     children: [],
   });
-  const ids = ['b', 'n', 'k', 'bc', 'nr'];
+  // A centred or right-aligned row whose text wraps is as wide as the column;
+  // the mark's negative margin must not move it.
+  const wrapped = (id: string, type: string, props: Record<string, unknown>) => ({
+    ...item(id, type, props),
+    content: text(
+      `${type} ${id}, long enough to wrap onto a second line so the row fills the column `.repeat(3)
+    ),
+  });
+  const ids = ['b', 'n', 'k', 'bc', 'nr', 'bcw', 'brw', 'nrw'];
   await mountReader(page, [
     item('b', 'bulletListItem'),
     item('n', 'numberedListItem'),
     item('k', 'checkListItem', { checked: true }),
     item('bc', 'bulletListItem', { textAlignment: 'center' }),
     item('nr', 'numberedListItem', { textAlignment: 'right' }),
+    wrapped('bcw', 'bulletListItem', { textAlignment: 'center' }),
+    wrapped('brw', 'bulletListItem', { textAlignment: 'right' }),
+    wrapped('nrw', 'numberedListItem', { textAlignment: 'right' }),
   ]);
   // BlockNote transitions every marker (`.bn-block-content::before`); read
   // where each one lands, not a frame of its move.
@@ -143,6 +154,7 @@ test('a marked bullet, numbered or check row keeps its marker clear of its text'
               id,
               {
                 text: textBox.left,
+                textHeight: textBox.height,
                 markerLeft,
                 markerRight,
                 tint: getComputedStyle(content).backgroundColor,
@@ -154,7 +166,7 @@ test('a marked bullet, numbered or check row keeps its marker clear of its text'
     );
   const before = await measure();
   const css = previewHighlightCss(
-    { changed: ['b', 'k', 'bc'], added: ['n', 'nr'], removed: 0 },
+    { changed: ['b', 'k', 'bc', 'bcw', 'brw'], added: ['n', 'nr', 'nrw'], removed: 0 },
     'preview-highlight'
   );
   await page.evaluate(css => {
@@ -164,6 +176,9 @@ test('a marked bullet, numbered or check row keeps its marker clear of its text'
     document.head.appendChild(style);
   }, css);
   const after = await measure();
+  // The long rows wrap (two lines or more).
+  for (const id of ['bcw', 'brw', 'nrw'])
+    expect(before[id].textHeight, `${id}: wraps`).toBeGreaterThan(40);
 
   for (const id of ids) {
     expect(after[id].tint, `${id}: tint`).not.toBe('rgba(0, 0, 0, 0)');
