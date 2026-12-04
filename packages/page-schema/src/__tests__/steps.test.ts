@@ -25,6 +25,39 @@ describe('isStepHeading', () => {
     expect(isStepHeading(heading('a', 1, false))).toBe(false);
     expect(isStepHeading({ ...para('p'), props: { step: true } })).toBe(false);
   });
+
+  it('needs a level of exactly 1 or 2; no level is an H1', () => {
+    for (const level of [0, -3, 1.5, 2.0001, 3])
+      expect(isStepHeading(heading('a', level, true)), String(level)).toBe(false);
+    expect(isStepHeading({ ...heading('a', 1, true), props: { level: '2', step: true } })).toBe(
+      true
+    );
+    expect(isStepHeading({ ...heading('a', 1, true), props: { step: true } })).toBe(true);
+    expect(stepLayout([heading('z', 0, true), heading('h', 1.5, true)]).size).toBe(0);
+  });
+});
+
+describe('a step heading without an id', () => {
+  it('is not drawn, and ends its run like a plain heading of its level', () => {
+    const { id: _id, ...noId } = heading('x', 1, true);
+    const layout = stepLayout([
+      heading('s1', 1, true),
+      para('a'),
+      noId,
+      para('b'),
+      heading('s2', 1, true),
+    ]);
+    expect([...layout.keys()]).toEqual(['s1', 's2']);
+    // s1's section stops at it, with no line down from s1; s2 starts again at 1.
+    expect(layout.get('s1')).toMatchObject({ ids: ['s1', 'a'], hasNext: false });
+    expect(layout.get('s2')).toMatchObject({ number: 1, hasPrev: false });
+  });
+
+  it('another block without an id is left out of its step’s ids', () => {
+    const { id: _id, ...noId } = para('n');
+    const layout = stepLayout([heading('s1', 1, true), noId, para('a')]);
+    expect(layout.get('s1')?.ids).toEqual(['s1', 'a']);
+  });
 });
 
 describe('stepLayout', () => {

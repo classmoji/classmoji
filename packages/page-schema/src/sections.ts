@@ -65,16 +65,16 @@ export const STEP_MAX_LEVEL = 2;
 
 /**
  * A heading the author made a step (`props.step === true`) at a level that can
- * be one (H1 and H2). The prop on a deeper heading, from an older client or a
- * level change, is ignored rather than drawn.
+ * be one: exactly 1 or 2 (a heading with no level is an H1, BlockNote's
+ * default). The prop on any other level (a deeper heading from an older
+ * client, or a level no editor writes, such as 0 or 1.5) is ignored rather
+ * than drawn.
  */
 export function isStepHeading(block: unknown): block is SectionBlock {
-  return (
-    isHeading(block) &&
-    isObject(block.props) &&
-    (block.props as Record<string, unknown>).step === true &&
-    headingLevel(block) <= STEP_MAX_LEVEL
-  );
+  if (!isHeading(block) || !isObject(block.props)) return false;
+  if ((block.props as Record<string, unknown>).step !== true) return false;
+  const level = headingLevel(block);
+  return Number.isInteger(level) && level >= 1 && level <= STEP_MAX_LEVEL;
 }
 
 export const CHECK_LIST_ITEM_TYPE = 'checkListItem';
@@ -443,7 +443,12 @@ export interface StepInfo {
  * below it, and a heading of the same level that is NOT a step ends its own
  * run, so the numbers start again at 1 after it. Headings at any depth (columns,
  * toggles, locked sections) are numbered within their own sibling list.
- * Blocks without a string id are skipped.
+ *
+ * Ids: the drawing is keyed on block ids, so a step heading without a string
+ * id cannot be drawn. It is not a step: like a plain heading of its level, it
+ * ends its run (the step before it has no line down to it, and the next step
+ * is numbered 1). Any other block without a string id is left out of its
+ * step's `ids` (it is not indented and carries no line).
  */
 export function stepLayout(blocks: unknown): Map<string, StepInfo> {
   const steps = new Map<string, StepInfo>();
