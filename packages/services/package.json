@@ -21,6 +21,7 @@
     "./trigger-config": "./src/helper/triggerConfig.ts",
     "./import-progress": "./src/classmoji/importProgress.ts",
     "./import-source-access": "./src/classmoji/classroomImportSource.ts",
+    "./github-org-admin": "./src/git/githubOrgAdmin.ts",
     "./markdown-importer": "./src/content/markdownImporter.ts",
     "./page-import-contract": "./src/classmoji/pageImport.contract.ts",
     "./media/router": "./src/media/storageRouter.ts",
