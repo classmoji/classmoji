@@ -4,6 +4,7 @@ import {
 } from '@classmoji/auth/refusal-audit';
 import { redirect } from 'react-router';
 import { gitWeb } from '@classmoji/utils';
+import type { PageCoverImage } from '@classmoji/page-schema';
 import {
   DOCUMENT_SAVE_MAX_BYTES,
   DOCUMENT_SAVE_MAX_LABEL,
@@ -36,6 +37,7 @@ import { coverChangeData } from '~/utils/pageEditAudit.ts';
 import { resolutionList } from '~/utils/collabAccept.server.ts';
 import { pageMutationBlocked } from '~/utils/auth.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
+import { parseRoleCeiling } from '~/utils/roleCeiling.ts';
 import {
   loadPageContent,
   savePageContent,
@@ -228,11 +230,16 @@ export const loader = async ({
   //     An editor must never receive a redacted document, or saving it would
   //     delete the bodies. Everyone else gets each body removed unless they
   //     unlocked it themselves.
+  // The embedding host asking to see no more than this role's capability —
+  // see roleCeiling.ts. Only the webapp's student/assistant page view sends
+  // this; every other reader of this URL is unaffected.
+  const roleCeiling = parseRoleCeiling(url.searchParams.get('roleCeiling'));
   const [sectionViewer, sectionState] = authData?.userId
     ? await Promise.all([
         ClassmojiService.pageSections.sectionViewer({
           userId: authData.userId,
           classroomId: page.classroom.id,
+          roleCeiling,
         }),
         ClassmojiService.pageSections.readerState({
           pageId: page.id,
@@ -545,8 +552,9 @@ export const loader = async ({
     }
   }
 
-  // Cover image: prefer JSON metadata, fall back to DB columns (legacy pages)
-  const coverImage =
+  // Cover image: prefer JSON metadata, fall back to DB columns (legacy pages,
+  // which never carry a style — they read as the 'inset' default).
+  const coverImage: PageCoverImage | null =
     jsonCoverImage ||
     (page.header_image_url
       ? { url: page.header_image_url, position: page.header_image_position ?? 50 }
@@ -597,6 +605,11 @@ export const loader = async ({
             previewActive,
             surface: 'app',
             offerDownloads: viewerShown,
+            // The embedding host asking to drop comments entirely (the
+            // webapp's student page view) — not just hidden, never fetched.
+            // Default true: every other reader of this page (a notification
+            // link, the Pages hub, the assistant view) is unaffected.
+            comments: url.searchParams.get('comments') !== 'false',
           },
           // A signed-out reader's way in: each locked section links here.
           signInUrl: () => signInUrlFor(url.href),
@@ -1532,10 +1545,13 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       if (!(await ClassmojiService.pageContent.coverMediaRefAllowed(actionPage, coverUrl))) {
         return Response.json({ error: 'Image not found' }, { status: 404 });
       }
+      const coverStyle =
+        data.style === 'inset' || data.style === 'glass' ? data.style : undefined;
       const coverImage = coverUrl
         ? {
             url: coverUrl,
             position: typeof data.position === 'number' ? data.position : 50,
+            ...(coverStyle ? { style: coverStyle } : {}),
           }
         : null;
       const { sha, previous } = await savePageCoverImage(actionPage, coverImage);

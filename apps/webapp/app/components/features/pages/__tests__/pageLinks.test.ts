@@ -272,3 +272,60 @@ describe('peekReducer', () => {
     ).toEqual(INITIAL_PEEK_STATE);
   });
 });
+
+describe('the cover message (a host that draws the cover itself)', () => {
+  const frameWindow = { name: 'frame' };
+  const ctx = { pagesOrigin: PAGES_ORIGIN, frameWindow, classSlug: 'cs52' };
+  const cover = (over: Record<string, unknown> = {}) => ({
+    type: 'classmoji:page-cover',
+    classroomSlug: 'cs52',
+    pageId: 'p1',
+    url: 'https://cdn.example.com/cover.png?sig=abc',
+    position: 30,
+    ...over,
+  });
+  const read = (data: unknown, c = ctx) =>
+    readPagesMessage({ origin: PAGES_ORIGIN, data, source: frameWindow }, c);
+
+  it('accepts a cover from our frame, with its image and position', () => {
+    expect(read(cover())).toEqual(cover());
+  });
+
+  it('accepts "no cover" (null url)', () => {
+    expect(read(cover({ url: null }))).toMatchObject({ url: null });
+  });
+
+  it('keeps only http(s) urls: anything else is refused, not drawn', () => {
+    for (const url of [
+      'javascript:alert(1)',
+      'data:image/svg+xml,<svg/>',
+      'file:///etc/passwd',
+      'not a url',
+    ]) {
+      expect(read(cover({ url }))).toBeNull();
+    }
+  });
+
+  it('clamps the position to 0..100 and defaults a bad one to 50', () => {
+    expect(read(cover({ position: 400 }))).toMatchObject({ position: 100 });
+    expect(read(cover({ position: -5 }))).toMatchObject({ position: 0 });
+    expect(read(cover({ position: 'x' }))).toMatchObject({ position: 50 });
+  });
+
+  it("refuses another classroom's cover, another origin and another window", () => {
+    expect(read(cover({ classroomSlug: 'cs99' }))).toBeNull();
+    expect(
+      readPagesMessage({ origin: 'https://evil.test', data: cover(), source: frameWindow }, ctx)
+    ).toBeNull();
+    expect(readPagesMessage({ origin: PAGES_ORIGIN, data: cover(), source: {} }, ctx)).toBeNull();
+  });
+
+  it('is asked for with coverHost, and only then', () => {
+    expect(
+      buildEmbedUrl({ pagesUrl: PAGES_URL, classSlug: 'cs52', pageRef: 'p1', coverHost: true })
+    ).toBe('http://localhost:7140/cs52/p1?embed=true&coverHost=true');
+    expect(buildEmbedUrl({ pagesUrl: PAGES_URL, classSlug: 'cs52', pageRef: 'p1' })).not.toContain(
+      'coverHost'
+    );
+  });
+});
