@@ -305,7 +305,7 @@ test.describe('the guide line beside a nested list', () => {
               for (const rule of [...sheet.cssRules]) {
                 if (
                   rule instanceof CSSStyleRule &&
-                  rule.selectorText.includes('.bn-block-group .bn-block-group') &&
+                  rule.selectorText.includes(':not(:has(.bn-toggle-wrapper)) .bn-block-group') &&
                   rule.selectorText.includes('[data-prev-depth-changed])::before') &&
                   rule.style.borderLeft.includes('var(--st-line')
                 )
@@ -347,6 +347,39 @@ test.describe('the guide line beside a nested list', () => {
       });
     }
   }
+
+  test('a toggle list item, a toggle heading and a block holding a toggle draw none, as in BlockNote', async ({
+    page,
+  }) => {
+    const toggleHeading = {
+      ...item('th', 'heading', [item('th-kid', 'paragraph')]),
+      props: { level: 2, isToggleable: true },
+    };
+    await mountReader(
+      page,
+      [
+        item('tl', 'toggleListItem', [item('tl-kid', 'paragraph')]),
+        toggleHeading,
+        item('holder', 'bulletListItem', [
+          item('holder-kid', 'bulletListItem'),
+          item('inner-toggle', 'toggleListItem'),
+        ]),
+        item('cl', 'checkListItem', [item('cl-kid', 'paragraph')]),
+        item('bl', 'bulletListItem', [item('bl-kid', 'bulletListItem')]),
+      ],
+      { width: 700 }
+    );
+    const lines = await page.evaluate(() =>
+      ['tl-kid', 'th-kid', 'holder-kid', 'cl-kid', 'bl-kid'].map(id => {
+        const guide = getComputedStyle(
+          document.querySelector(`.bn-block-outer[data-id="${id}"]`)!,
+          '::before'
+        );
+        return guide.borderLeftStyle === 'none' ? 'none' : guide.borderLeftColor;
+      })
+    );
+    expect(lines).toEqual(['none', 'none', 'none', 'rgb(223, 228, 238)', 'rgb(223, 228, 238)']);
+  });
 });
 
 test.describe("the agent-edit preview's mark on a step", () => {

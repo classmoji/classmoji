@@ -477,13 +477,17 @@
   content: var(--prev-index) !important;
 }
 
-/* The guide line beside a nested block is the steps line: 1.5px, the same pale
-   colour (--st-line, page-sections.css) in both themes. BlockNote's own
-   colour rule is (0,7,1), so this one is `!important`. */
+/* The guide line beside a nested block is the steps line: 1.5px in its colour
+   (--st-line, page-sections.css: --line in the light theme, --line-2 in the
+   dark). BlockNote's own colour rule is (0,7,1), so this one is `!important`.
+   Its selector is BlockNote's, so a block that holds a toggle (a toggle list
+   item, a toggle heading, or any block with one inside) gets no line for its
+   children, as with BlockNote's own. */
 .page-editor
   .bn-block-group
+  .bn-block:not(:has(.bn-toggle-wrapper))
   .bn-block-group
-  > .bn-block-outer:not([data-prev-depth-changed])::before {
+  .bn-block-outer:not([data-prev-depth-changed])::before {
   border-left: 1.5px solid var(--st-line, #dfe4ee) !important;
 }
 
