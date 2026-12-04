@@ -94,6 +94,12 @@ export type {
   ImportRetryResult,
   ImportRunResult,
 } from './classmoji/classroomImport.service.ts';
+// Creating a classroom on Github or Gitlab (`ClassmojiService.classroomCreate`).
+export type {
+  CreateOutcome,
+  CreateRefusalReason,
+  CreateTools,
+} from './classmoji/classroomCreate.service.ts';
 
 // Git provider abstraction layer
 export {
