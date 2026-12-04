@@ -520,7 +520,7 @@ export const IssueFeedbackIcon = ({
       rel="noreferrer"
       aria-label={ariaLabel}
       title={ariaLabel}
-      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-4! transition-colors hover:bg-stone-100 hover:text-ink-1! dark:hover:bg-neutral-800"
+      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-4! transition-colors hover:bg-stone-100! hover:text-ink-1! dark:hover:bg-neutral-800!"
     >
       <IconMessage size={17} />
     </a>
