@@ -755,6 +755,184 @@ describe('createGitlab refusals', () => {
   });
 });
 
+// ─── The Gitlab create's order, group row and subgroups ──────────────────────
+
+/**
+ * On Gitlab the import checks and the Free plan gate run before the group is
+ * looked up among the groups the user's connection administers.
+ */
+describe('createGitlab: the checks before the group', () => {
+  it('answers a refused import, not the group check, for a user with no rights on the group', async () => {
+    mocks.prepare.mockResolvedValue({
+      error: 'You must own or teach the source classroom to import from it',
+    });
+    mocks.listGroups.mockResolvedValue([]);
+
+    expect(refusal(await gitlab({ importConfig: { sourceClassroomId: 'src' } }))).toEqual({
+      ok: false,
+      reason: 'import_refused',
+      message: 'You must own or teach the source classroom to import from it',
+    });
+    expect(mocks.listGroups).not.toHaveBeenCalled();
+    expect(mocks.allowanceFor).not.toHaveBeenCalled();
+  });
+
+  it('answers the active-class limit, not the group check, for a user with no rights on the group', async () => {
+    mocks.allowanceFor.mockResolvedValue({ limit: 1, active: [], canCreate: false });
+    mocks.listGroups.mockResolvedValue([]);
+
+    expect(refusal(await gitlab()).reason).toBe('active_class_limit');
+    expect(mocks.listGroups).not.toHaveBeenCalled();
+  });
+
+  it('reads the groups only after the import check and the gate', async () => {
+    await gitlab();
+    const listed = mocks.listGroups.mock.invocationCallOrder[0];
+    expect(mocks.prepare.mock.invocationCallOrder[0]).toBeLessThan(listed);
+    expect(mocks.allowanceFor.mock.invocationCallOrder[0]).toBeLessThan(listed);
+  });
+});
+
+/**
+ * The group's organization row: its provider id is the group id, scoped by
+ * the connection's instance on a self-managed Gitlab (`scopeGitlabId`), and
+ * bare on gitlab.com.
+ */
+describe('createGitlab: the organization row', () => {
+  it('scopes the provider id and records the instance on a self-managed Gitlab', async () => {
+    mocks.findForUser.mockResolvedValue({ id: 'conn-1', gitlab_instance_id: 'inst-1' });
+    mocks.hostFor.mockResolvedValue('https://gitlab.school.edu');
+
+    await gitlab();
+
+    expect(mocks.hostFor).toHaveBeenCalledExactlyOnceWith('inst-1');
+    expect(mocks.gitOrgFindUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { provider_provider_id: { provider: 'GITLAB', provider_id: 'inst-1:7' } },
+    });
+    expect(mocks.gitOrgCreate).toHaveBeenCalledExactlyOnceWith({
+      data: {
+        provider: 'GITLAB',
+        provider_id: 'inst-1:7',
+        login: 'school/cs',
+        base_url: 'https://gitlab.school.edu',
+        gitlab_instance_id: 'inst-1',
+        gitlab_connection_id: 'conn-1',
+      },
+    });
+  });
+
+  it.each([null, ''])(
+    'uses the bare group id on gitlab.com (instance %j)',
+    async instance => {
+      mocks.findForUser.mockResolvedValue({ id: 'conn-1', gitlab_instance_id: instance });
+
+      await gitlab();
+
+      expect(mocks.gitOrgFindUnique).toHaveBeenCalledExactlyOnceWith({
+        where: { provider_provider_id: { provider: 'GITLAB', provider_id: '7' } },
+      });
+      expect(mocks.gitOrgCreate).toHaveBeenCalledExactlyOnceWith({
+        data: {
+          provider: 'GITLAB',
+          provider_id: '7',
+          login: 'school/cs',
+          base_url: 'https://gitlab.com',
+          gitlab_instance_id: instance,
+          gitlab_connection_id: 'conn-1',
+        },
+      });
+    }
+  );
+});
+
+/**
+ * The class subgroup is made fresh (never adopted) and marked as made, then
+ * the CREATE row, then the group's Templates subgroup, the class's Projects
+ * and Teams subgroups and its Content project, then the import.
+ */
+describe('createGitlab: the subgroups', () => {
+  it('makes the class subgroup fresh, marks it made, then the rest of the layout', async () => {
+    const order: string[] = [];
+    mocks.createSubgroup.mockImplementation(async (_parent: string, title: string) => {
+      order.push(`subgroup:${title}`);
+      return { full_path: 'school/cs/web-dev' };
+    });
+    mocks.classroomUpdate.mockImplementation(async () => {
+      order.push('update');
+      return {};
+    });
+    mocks.recordForActor.mockImplementation(async () => {
+      order.push('audit');
+      return { written: 1, missed: 0 };
+    });
+    mocks.ensureContentRepo.mockImplementation(async () => {
+      order.push('content');
+      return { repoName: 'content-web-dev' };
+    });
+    mocks.run.mockImplementation(async () => {
+      order.push('import');
+      return { successMessage: 'ok', importJobId: null, importWarnings: [] };
+    });
+
+    expect(await gitlab()).toMatchObject({ ok: true });
+
+    expect(mocks.createSubgroup.mock.calls).toEqual([
+      ['school/cs', 'Web Dev', 'web-dev', { adopt: false }],
+      ['school/cs', 'Templates', 'templates'],
+      ['school/cs/web-dev', 'Projects', 'projects'],
+      ['school/cs/web-dev', 'Teams', 'teams'],
+    ]);
+    expect(mocks.classroomUpdate).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'class-new' },
+      data: { git_namespace: 'school/cs/web-dev', git_namespace_created: true },
+    });
+    expect(mocks.ensureContentRepo).toHaveBeenCalledExactlyOnceWith('class-new');
+    expect(order).toEqual([
+      'subgroup:Web Dev',
+      'update',
+      'audit',
+      'subgroup:Templates',
+      'subgroup:Projects',
+      'subgroup:Teams',
+      'content',
+      'import',
+    ]);
+  });
+
+  it('carries on when the Templates, Projects, Teams subgroups or the Content project fail', async () => {
+    mocks.createSubgroup.mockImplementation(async (_parent: string, title: string) => {
+      if (title === 'Web Dev') return { full_path: 'school/cs/web-dev' };
+      throw new Error(`${title} failed`);
+    });
+    mocks.ensureContentRepo.mockRejectedValue(new Error('content failed'));
+
+    expect(await gitlab()).toMatchObject({ ok: true, classroom: { id: 'class-new' } });
+    expect(mocks.createSubgroup).toHaveBeenCalledTimes(4);
+    expect(mocks.deleteById).not.toHaveBeenCalled();
+    expect(mocks.run).toHaveBeenCalledTimes(1);
+  });
+
+  it('under View as, undoes a create whose subgroup failed as the creator alone, and writes no CREATE row', async () => {
+    mocks.createSubgroup.mockRejectedValue(new Error('boom'));
+    mocks.deleteById.mockResolvedValue(undefined);
+
+    const outcome = await gitlab({ actor: { ...CREATOR, impersonatedBy: 'admin-1' } });
+
+    expect(refusal(outcome)).toEqual({
+      ok: false,
+      reason: 'gitlab_subgroup_failed',
+      message: 'Could not create the class subgroup on Gitlab: boom',
+    });
+    expect(mocks.deleteById).toHaveBeenCalledExactlyOnceWith('class-new', {
+      actorId: 'user-1',
+      reason: 'create_rollback',
+    });
+    expect(mocks.classroomUpdate).not.toHaveBeenCalled();
+    expect(mocks.recordForActor).not.toHaveBeenCalled();
+    expect(mocks.run).not.toHaveBeenCalled();
+  });
+});
+
 // ─── Archive X and continue ──────────────────────────────────────────────────
 
 describe('archive and continue', () => {
