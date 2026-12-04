@@ -447,23 +447,39 @@ test.describe('on a custom domain: the same answers, for its anonymous visitors'
 
 // ─── The forms bridge keeps `/forms/pages/…` ─────────────────────────────────
 
-test.describe('the forms bridge, for a form slugged `pages`', () => {
-  test('answers through its own entry exactly as through `forms/*`', async () => {
+test.describe('the forms bridge keeps its addresses', () => {
+  // `forms/*` as declared, alone: the params it gave the bridge before the
+  // two-segment entry (`forms/:formSlug/:formSubpath`) took those addresses.
+  const splatOnly = [{ path: '/_site/:subdomain/forms/*', id: 'splat' }] as RouteObject[];
+
+  test('every address answers through the real routes exactly as through `forms/*`', async () => {
     for (const rest of [
       'pages/verify',
       'pages/VERIFY',
       'pages/delivery',
       'pages/nope',
+      // Static segments match in any case; a slug never does.
+      'PAGES/verify',
+      'Pages/delivery',
+      'cs52-waitlist',
+      'cs52-waitlist/verify',
+      'cs52-waitlist/verify/',
+      'cs52-waitlist/edit',
+      'CS52-waitlist/verify',
       'pages/x%2Fy',
+      'a%2Fb/verify',
+      'pages',
+      'x/y/z',
+      '',
     ]) {
       const viaRoutes = await visit(`/forms/${rest}?token=abc`);
       expect(viaRoutes.route, rest).toBe('site/forms.ts');
-      // What `forms/*` would have handed the same loader.
+      const splat = matchRoutes(splatOnly, `/_site/cs52/forms/${rest}`)!.at(-1)!;
       let viaSplat: unknown;
       try {
         viaSplat = await formsLoader({
           ...routerArgs(`${SUBDOMAIN_HOST}/_site/cs52/forms/${rest}?token=abc`),
-          params: { subdomain: 'cs52', '*': decodeURIComponent(rest) },
+          params: splat.params,
           context: siteRouterContext({ customDomain: null, siteSubdomain: null }),
         });
       } catch (thrown) {
@@ -476,5 +492,7 @@ test.describe('the forms bridge, for a form slugged `pages`', () => {
     expect(verify.headers.get('Location')).toMatch(
       /\/dartmouth-cs52-26f\/forms\/pages\/verify\?token=abc$/
     );
+    // The slug's case is kept, so a form named in capitals is no form.
+    expect(((await visit('/forms/PAGES/verify')).result as Response).status).toBe(404);
   });
 });

@@ -223,21 +223,31 @@ test.describe("the web app's page address on a class site, `/{classroomSlug}/pag
 
   test('the forms bridge keeps `/forms/pages/…`, a form slugged `pages`', () => {
     // `forms/*` scores below this route, so `forms/pages/{x}` would be taken
-    // from the bridge without its own entry (`forms/pages/:formSubpath`).
+    // from the bridge without its two-segment entry
+    // (`forms/:formSlug/:formSubpath`), which ties with this route and wins by
+    // being declared first.
     for (const pathname of [
       `${SITE}/forms/pages`,
       `${SITE}/forms/pages/verify`,
       `${SITE}/forms/pages/delivery`,
       `${SITE}/forms/pages/${PAGE_ID}`,
       `${SITE}/forms/pages/verify/`,
+      `${SITE}/forms/PAGES/verify`,
       `${SITE}/forms/pages/a/b`,
       `${SITE}/Forms/pages/verify`,
+      `${SITE}/forms/cs52-waitlist/verify`,
     ]) {
       expect(leafFor(pathname), pathname).toBe('site/forms.ts');
     }
-    // Its own entry stands in for the splat with the one segment named.
-    const guard = matchRoutes(routes, `${SITE}/forms/pages/verify`)!.at(-1)!;
-    expect(guard.params).toMatchObject({ subdomain: 'cs52', formSubpath: 'verify' });
+    // That entry names both segments, the slug in the case it was sent.
+    const entry = matchRoutes(routes, `${SITE}/forms/PAGES/verify`)!.at(-1)!;
+    expect(entry.params).toMatchObject({
+      subdomain: 'cs52',
+      formSlug: 'PAGES',
+      formSubpath: 'verify',
+    });
+    // One or three segments: still the splat.
+    expect(matchRoutes(routes, `${SITE}/forms/pages`)!.at(-1)!.params['*']).toBe('pages');
     expect(matchRoutes(routes, `${SITE}/forms/pages/a/b`)!.at(-1)!.params['*']).toBe('pages/a/b');
   });
 
