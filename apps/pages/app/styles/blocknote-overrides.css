@@ -496,6 +496,22 @@
   left: -22.75px !important;
 }
 
+/* A centred or right-aligned bullet or number moves its marker with its text
+   (below), so no line can run down from it: its nested blocks get none. A
+   wider number (three digits or more) keeps the line; it stays under the
+   pill, within a few pixels of its middle. */
+.page-editor
+  .bn-block:has(
+    > .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"]):is(
+        [data-text-alignment="center"],
+        [data-text-alignment="right"]
+      )
+  )
+  > .bn-block-group
+  > .bn-block-outer:not([data-prev-depth-changed])::before {
+  border-left-color: transparent !important;
+}
+
 .bn-block-content:is(
     [data-content-type="bulletListItem"],
     [data-content-type="numberedListItem"],

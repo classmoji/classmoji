@@ -323,6 +323,28 @@ test.describe('the guide line beside a nested list', () => {
       expect(read.steps.toLowerCase()).toBe('#dfe4ee');
       expect(read.colour).toBe('rgb(223, 228, 238)');
     });
+
+    for (const textAlignment of ['center', 'right']) {
+      test(`${type}: a ${textAlignment}-aligned parent, whose marker moves with its text, draws no line`, async ({
+        page,
+      }) => {
+        const parent = { ...item('parent', type, [item('child', type)]), props: { textAlignment } };
+        await mountReader(page, [parent, item('other', type, [item('kid', type)])], {
+          width: 700,
+        });
+        const colours = await page.evaluate(() =>
+          ['child', 'kid'].map(
+            id =>
+              getComputedStyle(
+                document.querySelector(`.bn-block-outer[data-id="${id}"]`)!,
+                '::before'
+              ).borderLeftColor
+          )
+        );
+        // The aligned parent's child has none; a left-aligned parent's keeps it.
+        expect(colours).toEqual(['rgba(0, 0, 0, 0)', 'rgb(223, 228, 238)']);
+      });
+    }
   }
 });
 
