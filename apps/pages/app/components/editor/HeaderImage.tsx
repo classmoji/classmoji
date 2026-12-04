@@ -33,14 +33,14 @@ interface HeaderImageProps {
    * is being repositioned, and its position is sent out as it moves.
    */
   hosted?: { classroomSlug: string; parentOrigin: string } | null;
-  /** Absent reads as 'background' — see `PageCoverStyle`. */
-  coverStyle?: 'background' | 'inset';
+  /** Absent reads as 'inset' — see `PageCoverStyle`. */
+  coverStyle?: 'glass' | 'inset';
   /**
    * Offered only where the choice matters (embedded in the windowed host):
-   * toggles between the host's full-bleed background and the traditional
+   * toggles between the host's full-bleed glass cover and the traditional
    * inset cover rendered inline.
    */
-  onChangeCoverStyle?: (style: 'background' | 'inset') => void;
+  onChangeCoverStyle?: (style: 'glass' | 'inset') => void;
   /**
    * True while the comments panel is open (or opening): the toolbar's
    * Comments button sits right over this cover, and the instant it's
@@ -68,7 +68,7 @@ const HeaderImage = ({
   live = null,
   highlighted = false,
   hosted = null,
-  coverStyle = 'background',
+  coverStyle = 'inset',
   onChangeCoverStyle,
   suppressHoverMenu = false,
 }: HeaderImageProps) => {
@@ -280,7 +280,7 @@ const HeaderImage = ({
             {onChangeCoverStyle && (
               <button
                 type="button"
-                onClick={() => onChangeCoverStyle(coverStyle === 'inset' ? 'background' : 'inset')}
+                onClick={() => onChangeCoverStyle(coverStyle === 'inset' ? 'glass' : 'inset')}
                 className="hosted-cover-btn"
               >
                 {coverStyle === 'inset' ? 'Glass' : 'Inset'}
@@ -387,7 +387,7 @@ const HeaderImage = ({
           {onChangeCoverStyle && (
             <button
               type="button"
-              onClick={() => onChangeCoverStyle(coverStyle === 'inset' ? 'background' : 'inset')}
+              onClick={() => onChangeCoverStyle(coverStyle === 'inset' ? 'glass' : 'inset')}
               className="header-image-btn"
             >
               {coverStyle === 'inset' ? 'Glass' : 'Inset'}
