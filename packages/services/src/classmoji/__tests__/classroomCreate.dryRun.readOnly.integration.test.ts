@@ -34,6 +34,8 @@ vi.mock('../../git/index.ts', async importOriginal => ({
   GitLabProvider: class {
     listGroups = async () => [{ id: 5151, full_path: 'school-ro/cs' }];
     getGroup = async () => Promise.reject(Object.assign(new Error('404'), { status: 404 }));
+    repositoryExists = async () => false;
+    searchSubgroups = async () => [];
     createSubgroup = async () => {
       throw new Error('a dry run makes nothing on Gitlab');
     };

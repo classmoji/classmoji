@@ -39,6 +39,8 @@ vi.mock('../../git/index.ts', async importOriginal => ({
     listGroups = async () => git.groups;
     // No group at any class subgroup path.
     getGroup = async () => Promise.reject(Object.assign(new Error('404'), { status: 404 }));
+    repositoryExists = async () => false;
+    searchSubgroups = async () => [];
     createSubgroup = async (parent: string, _name: string, path: string) => ({
       full_path: `${parent}/${path}`,
     });

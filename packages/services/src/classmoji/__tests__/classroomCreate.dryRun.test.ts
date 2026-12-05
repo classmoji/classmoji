@@ -36,6 +36,10 @@ const mocks = vi.hoisted(() => ({
   listGroups: vi.fn(),
   createSubgroup: vi.fn(),
   getGroup: vi.fn(),
+  repositoryExists: vi.fn(),
+  searchSubgroups: vi.fn(),
+  /** Every Gitlab provider method called, by name. */
+  gitlabCalls: [] as string[],
   findForUser: vi.fn(),
   getConnectionToken: vi.fn(),
   hostFor: vi.fn(),
@@ -82,10 +86,29 @@ vi.mock('@classmoji/database', () => ({
 
 vi.mock('../../git/index.ts', () => ({
   GitHubProvider: { getUserOctokit: (...a: unknown[]) => mocks.getUserOctokit(...a) },
+  // Every method the create calls is recorded by name, so a test can say
+  // which were used; one without a stub answers as a write would, by throwing.
   GitLabProvider: class {
-    listGroups = (...a: unknown[]) => mocks.listGroups(...a);
-    createSubgroup = (...a: unknown[]) => mocks.createSubgroup(...a);
-    getGroup = (...a: unknown[]) => mocks.getGroup(...a);
+    constructor() {
+      const stubs: Record<string, (...a: unknown[]) => unknown> = {
+        listGroups: (...a) => mocks.listGroups(...a),
+        createSubgroup: (...a) => mocks.createSubgroup(...a),
+        getGroup: (...a) => mocks.getGroup(...a),
+        repositoryExists: (...a) => mocks.repositoryExists(...a),
+        searchSubgroups: (...a) => mocks.searchSubgroups(...a),
+      };
+      return new Proxy(this, {
+        get: (_target, name) =>
+          typeof name !== 'string' || name === 'then'
+            ? undefined
+            : (...a: unknown[]) => {
+                mocks.gitlabCalls.push(name);
+                const stub = stubs[name];
+                if (!stub) throw new Error(`unstubbed Gitlab call: ${name}`);
+                return stub(...a);
+              },
+      });
+    }
   },
   getGitProvider: (...a: unknown[]) => mocks.getGitProvider(...a),
   ensureClassroomTeam: (...a: unknown[]) => mocks.ensureClassroomTeam(...a),
@@ -216,7 +239,8 @@ const expectNothingWritten = () => {
 };
 
 const defaults = () => {
-  for (const m of Object.values(mocks)) m.mockReset();
+  for (const m of Object.values(mocks)) if (typeof m === 'function') m.mockReset();
+  mocks.gitlabCalls.length = 0;
   takenSlugs = [];
   mocks.getUserOctokit.mockReturnValue({
     graphql: (...a: unknown[]) => mocks.graphql(...a),
@@ -265,6 +289,9 @@ const defaults = () => {
   mocks.createSubgroup.mockResolvedValue({ full_path: 'school/cs/web-dev' });
   // No group at the class subgroup's path.
   mocks.getGroup.mockRejectedValue(Object.assign(new Error('404'), { status: 404 }));
+  // Nor a project there, nor a subgroup of that name.
+  mocks.repositoryExists.mockResolvedValue(false);
+  mocks.searchSubgroups.mockResolvedValue([]);
   mocks.gitOrgCreate.mockResolvedValue({ id: 'gl-org-1', login: 'school/cs' });
   mocks.gitOrgUpdate.mockResolvedValue({ id: 'gl-org-1', login: 'school/cs' });
   mocks.ensureContentRepo.mockResolvedValue({ repoName: 'content-web-dev' });
@@ -494,8 +521,57 @@ describe('the plan is what the create would make', () => {
       contentRepo: null,
       checks: { organizationAdmin: true, app: null, contentRepo: null, subgroup: 'available' },
     });
-    // A read of the path, and nothing made.
+    // Reads of the path, a project there and the name, and nothing made.
     expect(mocks.getGroup).toHaveBeenCalledExactlyOnceWith('school/cs/web-dev-cs');
+    expect(mocks.repositoryExists).toHaveBeenCalledExactlyOnceWith('school/cs', 'web-dev-cs');
+    expect(mocks.searchSubgroups).toHaveBeenCalledExactlyOnceWith('school/cs', 'Web Dev');
+    expect([...new Set(mocks.gitlabCalls)].sort()).toEqual([
+      'getGroup',
+      'listGroups',
+      'repositoryExists',
+      'searchSubgroups',
+    ]);
+    expectNothingWritten();
+  });
+
+  it('Gitlab: a project at the class subgroup path is refused as the create refuses it', async () => {
+    mocks.repositoryExists.mockResolvedValue(true);
+    const dry = await gitlabDry();
+    expectNothingWritten();
+
+    defaults();
+    mocks.createSubgroup.mockRejectedValue(Object.assign(new Error('taken'), { status: 422 }));
+    mocks.deleteById.mockResolvedValue(undefined);
+    expect(dry).toEqual(await gitlab());
+    expect(dry).toMatchObject({ ok: false, reason: 'gitlab_subgroup_exists' });
+  });
+
+  it.each([
+    ['the same name', 'Web Dev'],
+    ['the same name but for case', 'web dev'],
+  ])(
+    'Gitlab: a subgroup with %s at another path is unverified, never available',
+    async (_case, existing) => {
+      mocks.searchSubgroups.mockResolvedValue([
+        { id: 3, path: 'cs52-fall', name: existing },
+        { id: 4, path: 'other', name: 'Web Development' },
+      ]);
+      expect(planOf(await gitlabDry()).checks.subgroup).toBe('unverified');
+      expectNothingWritten();
+    }
+  );
+
+  it('Gitlab: a name that only contains the classroom name is no clash', async () => {
+    mocks.searchSubgroups.mockResolvedValue([{ id: 4, path: 'other', name: 'Web Development' }]);
+    expect(planOf(await gitlabDry()).checks.subgroup).toBe('available');
+  });
+
+  it.each([
+    ['the project read', () => mocks.repositoryExists.mockRejectedValue(new Error('502'))],
+    ['the subgroup search', () => mocks.searchSubgroups.mockRejectedValue(new Error('502'))],
+  ])('Gitlab: %s failing leaves the check unverified', async (_read, fail) => {
+    fail();
+    expect(planOf(await gitlabDry()).checks.subgroup).toBe('unverified');
     expectNothingWritten();
   });
 

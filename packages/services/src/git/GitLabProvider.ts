@@ -1382,6 +1382,21 @@ export class GitLabProvider extends GitProvider {
     }));
   }
 
+  /**
+   * The direct subgroups of `group` whose name or path matches `search`
+   * (Gitlab's own matching; an exact comparison is the caller's). A read.
+   * Throws with `.status` when Gitlab refuses it.
+   */
+  async searchSubgroups(
+    group: string,
+    search: string
+  ): Promise<Array<{ id: number; path: string; name: string }>> {
+    const rows = await this.paginate<{ id: number; path: string; name: string }>(
+      `/api/v4/groups/${encodeURIComponent(group)}/subgroups?search=${encodeURIComponent(search)}&per_page=100`
+    );
+    return rows.map(g => ({ id: g.id, path: g.path, name: g.name }));
+  }
+
   /** Delete a team subgroup. Already gone is fine. */
   async deleteTeam(group: string, subgroupPath: string): Promise<void> {
     const { ok, status } = await this.request(

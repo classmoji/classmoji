@@ -167,9 +167,12 @@ export interface CreatePlan {
      */
     contentRepo: 'available' | 'unverified' | null;
     /**
-     * Gitlab: no group at the class subgroup's path (`available`), or Gitlab
-     * could not say (`unverified`); one there is refused as the create would.
-     * Null on Github.
+     * Gitlab: `available` when nothing under the group is at the class
+     * subgroup's path and no subgroup has its name; `unverified` when a read
+     * failed, or a subgroup has the same name (Gitlab's documentation states
+     * a name clash only for a project transfer, so whether it refuses a new
+     * subgroup for it is not settled). A group or project at the path is
+     * refused as the create refuses it. Null on Github.
      */
     subgroup: 'available' | 'unverified' | null;
     /** The organization's row exists, or the create would record it. */
@@ -243,6 +246,42 @@ const refuse = (reason: CreateRefusalReason, message: string): CreateRefusal => 
 /** The refusal when every slug candidate is taken; `hint` says what to change. */
 const slugTakenMessage = (slug: string, hint: string) =>
   `'${slug}' and every variation of it are already taken — ${hint}`;
+
+/** The reads of a Gitlab group's contents a dry run makes (`GitLabProvider`). */
+type SubgroupReads = Pick<GitLabProvider, 'getGroup' | 'repositoryExists' | 'searchSubgroups'>;
+
+/**
+ * Whether Gitlab will take a class subgroup at `<parent>/<path>` named `name`,
+ * by reads only: `taken` when a group or a project is at that path (a full
+ * path names one of them); `unverified` when a subgroup of the parent has the
+ * same name, exactly or but for case, or a read failed; else `available`.
+ */
+async function classSubgroupCheck(
+  reads: SubgroupReads,
+  parent: string,
+  path: string,
+  name: string
+): Promise<'taken' | 'unverified' | 'available'> {
+  type Read = 'taken' | 'unknown' | 'free';
+  const outcomes: Read[] = await Promise.all([
+    reads.getGroup(`${parent}/${path}`).then(
+      (): Read => 'taken',
+      (error: unknown): Read =>
+        (error as { status?: number })?.status === 404 ? 'free' : 'unknown'
+    ),
+    reads.repositoryExists(parent, path).then(
+      (exists): Read => (exists ? 'taken' : 'free'),
+      (): Read => 'unknown'
+    ),
+    reads.searchSubgroups(parent, name).then(
+      (subgroups): Read =>
+        subgroups.some(g => g.name.toLowerCase() === name.toLowerCase()) ? 'unknown' : 'free',
+      (): Read => 'unknown'
+    ),
+  ]);
+  if (outcomes.includes('taken')) return 'taken';
+  return outcomes.includes('unknown') ? 'unverified' : 'available';
+}
 
 /** The refusal when the class subgroup's path is already a group on Gitlab. */
 const subgroupExistsMessage = (slug: string, parent: string) =>
@@ -337,28 +376,28 @@ async function dryRunPlan({
     checks: Omit<CreatePlan['checks'], 'subgroup'>;
   };
   /**
-   * Gitlab: the group the class subgroup would be made in, and a READ of a
-   * group by its full path (throws with `status` 404 when there is none).
+   * Gitlab: the group the class subgroup would be made in, the name the
+   * create gives it, and the provider's reads of the group's contents.
    */
-  subgroup?: { parent: string; lookup: (fullPath: string) => Promise<unknown> };
+  subgroup?: { parent: string; name: string; reads: SubgroupReads };
 }): Promise<CreateDryRunOutcome> {
   const likely = await firstFreeClassroomSlug(slug, slugOrgLogin);
   if (!likely) return refuse('slug_taken', slugTakenMessage(slug, slugTakenHint));
   const planned = await classroomImportService.planImport(state, userId);
   if ('error' in planned) return refuse('import_refused', planned.error);
 
-  // The create makes the class subgroup at `<group>/<slug>` and refuses a path
-  // already taken (a subgroup left from a deleted class, say) only after
-  // making the classroom and undoing it; looked up here instead.
+  // The create makes the class subgroup at `<group>/<slug>`, named after the
+  // classroom, and learns that Gitlab refuses it (a subgroup left from a
+  // deleted class, say) only after making the classroom and undoing it;
+  // looked up here instead.
   let subgroupCheck: CreatePlan['checks']['subgroup'] = null;
   const subgroupPath = subgroup ? `${subgroup.parent}/${likely}` : null;
-  if (subgroup && subgroupPath) {
-    try {
-      await subgroup.lookup(subgroupPath);
+  if (subgroup) {
+    const found = await classSubgroupCheck(subgroup.reads, subgroup.parent, likely, subgroup.name);
+    if (found === 'taken') {
       return refuse('gitlab_subgroup_exists', subgroupExistsMessage(likely, subgroup.parent));
-    } catch (error: unknown) {
-      subgroupCheck = (error as { status?: number })?.status === 404 ? 'available' : 'unverified';
     }
+    subgroupCheck = found;
   }
   const checks = { ...plan.checks, subgroup: subgroupCheck };
   return {
@@ -957,7 +996,7 @@ export async function createGitlab({
           organizationRow: existing ? 'exists' : 'made_at_create',
         },
       },
-      subgroup: { parent: group.full_path, lookup: fullPath => provider.getGroup(fullPath) },
+      subgroup: { parent: group.full_path, name, reads: provider },
     });
   }
   // Recorded above whenever this is not a dry run.
