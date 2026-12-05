@@ -77,6 +77,25 @@ vi.mock('@trigger.dev/sdk', () => ({
   tasks: { trigger: (...a: unknown[]) => triggerTask(...a) },
 }));
 
+const reportErrorMock = vi.fn();
+vi.mock('@classmoji/utils/error-report', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/utils/error-report')>()),
+  reportError: (...a: unknown[]) => reportErrorMock(...a),
+}));
+
+// Rows the service records for an actor land here instead of the database.
+const auditCreate = vi.fn();
+vi.mock('../audit.service.ts', async importOriginal => {
+  const original = await importOriginal<typeof import('../audit.service.ts')>();
+  return {
+    ...original,
+    recordForActor: (
+      actor: Parameters<typeof original.recordForActor>[0],
+      row: Parameters<typeof original.recordForActor>[1]
+    ) => original.recordForActorWith(r => auditCreate(r), actor, row),
+  };
+});
+
 const staff = await import('../staff.service.ts');
 
 const CLASSROOM = {
@@ -352,6 +371,160 @@ describe('staff.addStaff', () => {
     });
 
     expect(result).toMatchObject({ created: false, alreadyExists: true, userId: 'u-1' });
+  });
+});
+
+/**
+ * Where a co-owner added on Github is left when the add's own acceptance step
+ * does not happen: the membership stays pending, and adding them again sends
+ * nothing (the class picker is what sends the invite again or accepts them).
+ */
+describe('staff.addStaff: a co-owner on Github', () => {
+  beforeEach(() => {
+    findByClassroomAndUser.mockResolvedValue(null);
+    membershipCreate.mockResolvedValue({ id: 'm-owner' });
+    inviteToOrganization.mockResolvedValue(undefined);
+    addTeamMember.mockResolvedValue(undefined);
+    triggerTask.mockResolvedValue({ id: 'run-1' });
+  });
+
+  /** Ada already holds the OWNER row the first add created. */
+  const ownerRowExists = () => {
+    userFindFirst.mockResolvedValue({ id: 'u-1', login: 'ada', name: 'Ada L' });
+    findByClassroomAndUser.mockResolvedValue({
+      id: 'm-owner',
+      role: 'OWNER',
+      has_accepted_invite: false,
+    });
+  };
+
+  it('keeps the membership pending when the organization invite cannot be sent', async () => {
+    inviteToOrganization.mockRejectedValue(Object.assign(new Error('boom'), { status: 502 }));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await staff.addStaff({
+      actor: null,
+      classroomId: 'class-1',
+      login: 'ada',
+      role: 'OWNER',
+    });
+
+    // The add goes on: the row is written pending (the column's default),
+    // and nothing is queued to accept it.
+    expect(result).toMatchObject({ created: true, role: 'OWNER', alreadyOrgMember: false });
+    expect(membershipCreate).toHaveBeenCalledWith({
+      data: { classroom_id: 'class-1', user_id: 'u-1', role: 'OWNER' },
+    });
+    expect(triggerTask).not.toHaveBeenCalled();
+    expect(updateById).not.toHaveBeenCalled();
+    logged.mockRestore();
+
+    // Adding them again answers "already there" before any Github call.
+    vi.clearAllMocks();
+    ownerRowExists();
+    const again = await staff.addStaff({
+      actor: null,
+      classroomId: 'class-1',
+      login: 'ada',
+      role: 'OWNER',
+    });
+    expect(again).toMatchObject({ created: false, alreadyExists: true });
+    expect(inviteToOrganization).not.toHaveBeenCalled();
+    expect(triggerTask).not.toHaveBeenCalled();
+  });
+
+  it('makes the add when an organization member cannot be activated, and reports it', async () => {
+    isUserMemberOfOrganization.mockResolvedValue(true);
+    const failure = new Error('trigger down');
+    triggerTask.mockRejectedValue(failure);
+    auditCreate.mockResolvedValue({ id: 'row-1' });
+
+    const result = await staff.addStaff({
+      actor: { userId: 'owner-1', role: 'OWNER', tool: 'web:staff.create' },
+      classroomId: 'class-1',
+      login: 'ada',
+      role: 'OWNER',
+    });
+
+    // The add stands: the row is written (pending), the team add happened,
+    // and the caller is told it was created.
+    expect(membershipCreate).toHaveBeenCalledWith({
+      data: { classroom_id: 'class-1', user_id: 'u-1', role: 'OWNER' },
+    });
+    expect(addTeamMember).toHaveBeenCalledWith('cs1-org', 'cs1-25f-assistants', 'ada');
+    expect(updateById).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      created: true,
+      alreadyExists: false,
+      role: 'OWNER',
+      alreadyOrgMember: true,
+      activationQueued: false,
+      audit: { written: 1, missed: 0 },
+    });
+    // Its STAFF / CREATE row, as for any other add, saying the activation
+    // was not queued.
+    expect(auditCreate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        user_id: 'owner-1',
+        classroom_id: 'class-1',
+        action: 'CREATE',
+        resource_type: 'STAFF',
+        resource_id: 'u-1',
+        data: expect.objectContaining({
+          tool: 'web:staff.create',
+          role: 'OWNER',
+          already_org_member: true,
+          activation_queued: false,
+        }),
+      })
+    );
+    // Reported with ids only.
+    expect(reportErrorMock).toHaveBeenCalledExactlyOnceWith(failure, {
+      surface: 'staff.activate',
+      tags: { classroom_id: 'class-1', user_id: 'u-1' },
+    });
+  });
+
+  it('says nothing of the activation when it was queued', async () => {
+    isUserMemberOfOrganization.mockResolvedValue(true);
+    auditCreate.mockResolvedValue({ id: 'row-1' });
+
+    const result = await staff.addStaff({
+      actor: { userId: 'owner-1', role: 'OWNER', tool: 'web:staff.create' },
+      classroomId: 'class-1',
+      login: 'ada',
+      role: 'OWNER',
+    });
+
+    expect(triggerTask).toHaveBeenCalledTimes(1);
+    expect(result).not.toHaveProperty('activationQueued');
+    expect(auditCreate.mock.calls[0][0].data).not.toHaveProperty('activation_queued');
+    expect(reportErrorMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'the team add',
+      () => addTeamMember.mockRejectedValue(Object.assign(new Error('nope'), { status: 500 })),
+    ],
+    ['the membership write', () => membershipCreate.mockRejectedValue(new Error('db down'))],
+  ])('a failure at %s still fails the add and records nothing', async (_step, fail) => {
+    isUserMemberOfOrganization.mockResolvedValue(true);
+    auditCreate.mockResolvedValue({ id: 'row-1' });
+    fail();
+
+    await expect(
+      staff.addStaff({
+        actor: { userId: 'owner-1', role: 'OWNER', tool: 'web:staff.create' },
+        classroomId: 'class-1',
+        login: 'ada',
+        role: 'OWNER',
+      })
+    ).rejects.toThrow();
+
+    expect(triggerTask).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+    expect(reportErrorMock).not.toHaveBeenCalled();
   });
 });
 

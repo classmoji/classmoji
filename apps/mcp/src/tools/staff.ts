@@ -263,10 +263,15 @@ export const staffAddTool: ToolDefinition<StaffAddArgs> = {
       // else gets an org invite they must accept before access is live.
       github: result.alreadyOrgMember ? 'team_added' : 'invited',
       invite_pending: !result.alreadyOrgMember,
+      // Already in the org, but the run that accepts the membership could not
+      // be queued: the membership is made and still pending.
+      ...(result.activationQueued === false ? { activation_queued: false } : {}),
       message: result.alreadyOrgMember
         ? gitTermsFor(ctx).platform === 'Gitlab'
           ? `${result.login} has been added to the class subgroup on Gitlab as ${result.role}; their access is live now.`
-          : `${result.login} was already in the Github org and has been added to the staff team as ${result.role}.`
+          : result.activationQueued === false
+            ? `${result.login} was already in the Github org and has been added to the staff team as ${result.role}. Their membership here is still pending: in an active class it is accepted the next time they open the class picker.`
+            : `${result.login} was already in the Github org and has been added to the staff team as ${result.role}.`
         : `${result.login} has been invited to the Github organization as ${result.role} — their access goes live once they accept the invite.`,
     });
   },

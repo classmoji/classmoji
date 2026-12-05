@@ -250,6 +250,44 @@ describe('staff_add', () => {
 
     const payload = parse(await staffAddTool.handler(ARGS, CTX));
     expect(payload).toMatchObject({ github: 'team_added', invite_pending: false });
+    expect(payload).not.toHaveProperty('activation_queued');
+    expect(payload.message).not.toContain('pending');
+  });
+
+  it('says the membership is still pending when its activation could not be queued', async () => {
+    mocks.addStaff.mockResolvedValue({
+      created: true,
+      alreadyExists: false,
+      userId: 'ta-1',
+      login: 'ta-ann',
+      name: 'Ann',
+      role: 'ASSISTANT',
+      alreadyOrgMember: true,
+      activationQueued: false,
+      audit: WRITTEN,
+    });
+
+    const payload = parse(await staffAddTool.handler(ARGS, CTX));
+    expect(payload).toMatchObject({
+      created: true,
+      github: 'team_added',
+      invite_pending: false,
+      activation_queued: false,
+    });
+    expect(payload.message).toContain('still pending');
+    expect(Object.keys(payload).sort()).toEqual([
+      'activation_queued',
+      'already_exists',
+      'created',
+      'github',
+      'invite_pending',
+      'login',
+      'message',
+      'name',
+      'role',
+      'success',
+      'user_id',
+    ]);
   });
 
   it('is idempotent per role: an existing membership is a no-op and writes NO audit row', async () => {
