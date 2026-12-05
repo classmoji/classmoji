@@ -216,8 +216,8 @@ export const REFUSALS_AFTER_DRY_RUN: Record<
   Record<CreatePlan['provider'], RefusalAfterDryRun>
 > = {
   name_required: {
-    GITHUB: { settled: 'the name the request sends' },
-    GITLAB: { settled: 'the name the request sends' },
+    GITHUB: { settled: 'the name the request sends, refused when not non-empty text' },
+    GITLAB: { settled: 'the name the request sends, refused when not non-empty text' },
   },
   import_refused: {
     GITHUB: { stillPossible: 'with_import', why: 'the source membership or the source can go' },
@@ -248,7 +248,10 @@ export const REFUSALS_AFTER_DRY_RUN: Record<
     GITLAB: NOT_GITLAB,
   },
   git_org_not_found: {
-    GITHUB: { stillPossible: 'always', why: 'the organization row is read again' },
+    GITHUB: {
+      stillPossible: 'always',
+      why: 'the organization row is read again (an id that is not text is refused from the request alone)',
+    },
     GITLAB: NOT_GITLAB,
   },
   not_org_admin: {
