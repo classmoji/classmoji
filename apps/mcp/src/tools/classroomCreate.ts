@@ -592,7 +592,7 @@ async function resolveArchive(
 
 /** What the answer says when a named class was left alone: a slot is free. */
 const archiveIgnoredNote = (ref: string) =>
-  `'${ref}' was not archived: your plan has a free slot for this class, so none needs archiving.`;
+  `'${providerText(ref)}' was not archived: your plan has a free slot for this class, so none needs archiving.`;
 
 /** The import job of `classroomId`, as an agent reads it, or null when it has none. */
 export async function loadAgentJob(classroomId: string) {
@@ -735,7 +735,10 @@ function dryRunAnswer(plan: CreatePlan, args: ClassroomCreateArgs, notes: string
       content_repo: plan.contentRepo,
       subgroup_path: plan.subgroupPath === null ? null : providerText(plan.subgroupPath),
       time_zone: plan.timeZone,
-      archive_classroom: plan.archiveClassroomId ? (args.archive_classroom ?? null) : null,
+      archive_classroom:
+        plan.archiveClassroomId && args.archive_classroom
+          ? providerText(args.archive_classroom)
+          : null,
     },
     checks: {
       organization_admin: plan.checks.organizationAdmin,
@@ -910,27 +913,44 @@ async function guardedCreate(
       }
       let outcome: CreateOutcome;
       let resolved: Resolved;
+      // The same clock the classroom's `created_at` comes from: the Prisma
+      // client fills that default in this process (`@default(now())`, set on
+      // the client, not by the database), and the create service runs here.
       const startedAt = new Date();
-      try {
-        resolved = await resolveRequest(userId, args);
-        outcome = await create(resolved);
-      } catch (error: unknown) {
-        // The creates can throw after the classroom is saved: the budget comes
-        // back only when this call made none.
-        const orgId = await gitOrgId().catch(() => null);
-        const made =
-          orgId !== null &&
-          (await classroomMadeSince({
+      /**
+       * Whether this call made its classroom. A lookup that fails counts as
+       * made, so the budget stays spent; only a lookup that finds none gives
+       * it back.
+       */
+      const madeByThisCall = async (): Promise<boolean> => {
+        try {
+          const orgId = await gitOrgId();
+          if (orgId === null) return false;
+          return await classroomMadeSince({
             userId,
             gitOrgId: orgId,
             name: args.name,
             since: startedAt,
-          }).catch(() => true));
-        if (!made) giveBack(key, COMMIT_RATE_LIMIT);
+          });
+        } catch {
+          return true;
+        }
+      };
+      try {
+        resolved = await resolveRequest(userId, args);
+        outcome = await create(resolved);
+      } catch (error: unknown) {
+        // The creates can throw after the classroom is saved.
+        if (!(await madeByThisCall())) giveBack(key, COMMIT_RATE_LIMIT);
         throw error;
       }
       if (!outcome.ok) {
-        giveBack(key, COMMIT_RATE_LIMIT);
+        // A Gitlab subgroup refusal comes after the classroom was saved, and
+        // its row stays when the undo could not remove it.
+        const mayLeaveClassroom =
+          outcome.reason === 'gitlab_subgroup_failed' ||
+          outcome.reason === 'gitlab_subgroup_exists';
+        if (!mayLeaveClassroom || !(await madeByThisCall())) giveBack(key, COMMIT_RATE_LIMIT);
         throw await createRefusalError(outcome);
       }
       return createdAnswer(

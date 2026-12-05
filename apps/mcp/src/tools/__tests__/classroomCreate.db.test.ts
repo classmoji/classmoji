@@ -367,6 +367,29 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     expect(foreign.json).toMatchObject({ error: 'not_found' });
   });
 
+  it("a classroom's created_at comes from this process's clock, the one the guard compares", async () => {
+    // `classroomMadeSince` compares `created_at` with a time read in this
+    // process: that holds because the Prisma client fills the default here.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2001-01-01T00:00:00Z'));
+    try {
+      const slug = `create-${unique('clock')}`;
+      const { created_at } = await prisma.classroom.create({
+        data: {
+          slug,
+          git_org_id: orgId,
+          name: slug,
+          content_namespace: slug,
+          content_repo: `content-${slug}`,
+        },
+        select: { created_at: true },
+      });
+      expect(created_at.toISOString()).toBe('2001-01-01T00:00:00.000Z');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('the guard matches only the same user, organization and name, recently, as owner', async () => {
     const { recentSameNameClassroom } = await import('../classroomCreateGuard.ts');
     const c = await makeUser('c');

@@ -126,7 +126,9 @@ export async function recentSameNameClassroom({
  * Whether `userId` made a classroom named `name` (trimmed) in the organization
  * or group row `gitOrgId` at or after `since`: whether a create that then
  * threw had already made its classroom. One query on the creator's
- * classrooms.
+ * classrooms. `since` is read from this process's clock, the one a create
+ * here stamps `created_at` with (the Prisma client fills that default, not
+ * the database).
  */
 export async function classroomMadeSince({
   userId,

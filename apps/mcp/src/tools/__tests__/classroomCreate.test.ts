@@ -624,6 +624,30 @@ describe('classroom_create resolves every id for the caller', () => {
     expect(made).toMatchObject({ created: true, notes: [expect.stringMatching(/not archived/)] });
   });
 
+  it('bounds the class name it echoes back', async () => {
+    const named = `org-a/${'c'.repeat(200)}\u202e\u0007`;
+    const dry = await call('user-A', github({ dry_run: true, archive_classroom: named }));
+    expect(dry.notes[0]).toContain(`org-a/${'c'.repeat(200)}`);
+    expect(dry.notes[0]).not.toContain('\u202e');
+    expect(dry.notes[0]).not.toContain('\u0007');
+
+    mocks.allowance.mockResolvedValue({
+      limit: 1,
+      canCreate: false,
+      active: [{ id: 'act-1', name: 'Current', slug: 'cur' }],
+    });
+    mocks.createGithub.mockResolvedValue({
+      ok: true,
+      dryRun: true,
+      plan: { ...plan, archiveClassroomId: 'act-1' },
+    });
+    const archived = await call(
+      'user-A',
+      github({ dry_run: true, archive_classroom: 'Org-A/cur' })
+    );
+    expect(archived.would_create.archive_classroom).toBe('Org-A/cur');
+  });
+
   it('lists NOT_ACTIVE_CLASS only when the request names a class to archive', async () => {
     const dry = await call('user-A', github({ dry_run: true }));
     expect(dry.refusals_still_possible).not.toContain('NOT_ACTIVE_CLASS');
@@ -772,6 +796,74 @@ describe('classroom_create duplicate guard and budgets', () => {
     await expect(call('user-A', github({ allow_same_name: true }))).rejects.toMatchObject({
       code: 'CREATE_RATE_LIMITED',
     });
+  });
+
+  it('keeps the budget spent when the lookup after a throw fails, and gives it back when it finds none', async () => {
+    mocks.createGithub.mockRejectedValue(new Error('failed after the save'));
+    // The organization row is read once inside the create; the lookup after
+    // the throw then fails.
+    let reads = 0;
+    setPrismaRows({
+      gitOrganization: {
+        findUnique: () => {
+          reads += 1;
+          if (reads % 2 === 0) throw new Error('database unavailable');
+          return { id: 'org-row-a' };
+        },
+      },
+    });
+    for (let i = 0; i < COMMIT_RATE_LIMIT.capacity; i++) {
+      await expect(call('user-A', github({ allow_same_name: true }))).rejects.toThrow(
+        'failed after the save'
+      );
+    }
+    expect(mocks.madeSince).not.toHaveBeenCalled();
+    await expect(call('user-A', github({ allow_same_name: true }))).rejects.toMatchObject({
+      code: 'CREATE_RATE_LIMITED',
+    });
+
+    // A lookup that answers "none made": every throw gives the budget back.
+    resetRateLimits();
+    setPrismaRows({ gitOrganization: { findUnique: { id: 'org-row-a' } } });
+    mocks.madeSince.mockResolvedValue(false);
+    for (let i = 0; i < COMMIT_RATE_LIMIT.capacity + 2; i++) {
+      await expect(call('user-A', github({ allow_same_name: true }))).rejects.toThrow(
+        'failed after the save'
+      );
+    }
+  });
+
+  it.each(['gitlab_subgroup_failed', 'gitlab_subgroup_exists'] as const)(
+    'keeps the budget spent for %s when the classroom was left in place',
+    async reason => {
+      mocks.findConnection.mockResolvedValue({ id: 'conn-1', gitlab_instance_id: null });
+      setPrismaRows({ gitOrganization: { findUnique: { id: 'gl-row' } } });
+      mocks.createGitlab.mockResolvedValue({ ok: false, reason, message: 'subgroup refused' });
+      const gitlab = { provider: 'gitlab', gitlab_group_id: '42', name: 'Intro', dry_run: false };
+
+      // The undo removed it: the budget comes back each time.
+      mocks.madeSince.mockResolvedValue(false);
+      for (let i = 0; i < COMMIT_RATE_LIMIT.capacity + 2; i++) {
+        await expect(call('user-A', gitlab)).rejects.toMatchObject({ code: reason.toUpperCase() });
+      }
+      // The classroom stayed: the budget is spent.
+      mocks.madeSince.mockResolvedValue(true);
+      for (let i = 0; i < COMMIT_RATE_LIMIT.capacity; i++) {
+        await expect(call('user-A', gitlab)).rejects.toMatchObject({ code: reason.toUpperCase() });
+      }
+      expect(mocks.madeSince).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'user-A', gitOrgId: 'gl-row', name: 'Intro' })
+      );
+      await expect(call('user-A', gitlab)).rejects.toMatchObject({ code: 'CREATE_RATE_LIMITED' });
+    }
+  );
+
+  it('gives the budget back for any other refusal without looking for a classroom', async () => {
+    mocks.createGithub.mockResolvedValue({ ok: false, reason: 'not_org_admin', message: 'no' });
+    for (let i = 0; i < COMMIT_RATE_LIMIT.capacity + 2; i++) {
+      await expect(call('user-A', github())).rejects.toMatchObject({ code: 'NOT_ORG_ADMIN' });
+    }
+    expect(mocks.madeSince).not.toHaveBeenCalled();
   });
 
   it('replays a create that archived a class, before the archived class is resolved again', async () => {
