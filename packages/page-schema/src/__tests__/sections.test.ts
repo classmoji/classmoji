@@ -8,6 +8,7 @@ import {
   checkableHeadingIds,
   checkableSectionRanges,
   findBlock,
+  headingLevelValue,
   isCheckListItem,
   isCheckTarget,
   isCheckableHeading,
@@ -301,38 +302,84 @@ describe('checkableSectionRanges', () => {
     expect(ranges.get('a')).toEqual(['a', 'x', 'y']);
   });
 
-  it('ends a section whose heading has no real level at the next heading of any kind', () => {
-    const odd = (id: string) => ({ ...h(id, 1, true), props: { level: 0, checkable: true } });
-    const ranges = checkableSectionRanges([
-      odd('o1'),
-      odd('o2'),
-      p('x'),
-      odd('o3'),
-      h('c', 6),
-      p('y'),
-    ]);
-    expect(ranges.get('o1')).toEqual(['o1']);
-    expect(ranges.get('o2')).toEqual(['o2', 'x']);
-    expect(ranges.get('o3')).toEqual(['o3']);
+  it('a heading whose stored level is no level is an H1: it ends sections, and holds lower ones', () => {
+    const odd = (id: string, level: unknown, checkable?: boolean) => ({
+      ...h(id, 1, checkable),
+      props: { level, ...(checkable ? { checkable } : {}) },
+    });
+    for (const level of [0, -1e9, 1.5, 7, 'x', null, [2]]) {
+      // It ends the H2 section above it, as an H1 does.
+      const ranges = checkableSectionRanges([h('a', 2, true), odd('o', level), p('x'), h('b', 2)]);
+      expect(ranges.get('a'), String(level)).toEqual(['a']);
+      // Checkable itself: its section runs past lower headings to the next H1.
+      const own = checkableSectionRanges([
+        odd('o', level, true),
+        p('x'),
+        h('c', 6),
+        p('y'),
+        h('d', 1),
+      ]);
+      expect(own.get('o'), String(level)).toEqual(['o', 'x', 'c', 'y']);
+    }
     // A long run of them stays linear: one id each.
-    const run = checkableSectionRanges(Array.from({ length: 5000 }, (_, i) => odd(`r${i}`)));
+    const run = checkableSectionRanges(
+      Array.from({ length: 5000 }, (_, i) => odd(`r${i}`, 0, true))
+    );
     let total = 0;
     for (const range of run.values()) total += range.length;
     expect(total).toBe(5000);
   });
 
-  it('reads a heading whose level is not a real one as no section boundary', () => {
-    const odd = (id: string, level: unknown, checkable?: boolean) => ({
-      ...h(id, 1, checkable),
+  it('a level written loosely counts as that level', () => {
+    const loose = (id: string, level: string, checkable?: boolean) => ({
+      ...h(id, 2, checkable),
       props: { level, ...(checkable ? { checkable } : {}) },
     });
-    for (const level of [0, -1e9, 1.5, 'x', null]) {
-      // Inside the section above; it ends nothing.
-      const ranges = checkableSectionRanges([h('a', 2, true), odd('o', level), p('x'), h('b', 2)]);
-      expect(ranges.get('a'), String(level)).toEqual(['a', 'o', 'x']);
-      // Checkable itself: its section ends at the next real heading of any level.
-      const own = checkableSectionRanges([odd('o', level, true), p('x'), h('c', 6), p('y')]);
-      expect(own.get('o'), String(level)).toEqual(['o', 'x']);
+    for (const level of ['2 ', ' 2', '02', '2.0']) {
+      const ranges = checkableSectionRanges([
+        loose('a', level, true),
+        p('x'),
+        h('sub', 3),
+        p('y'),
+        loose('b', level),
+        p('z'),
+      ]);
+      expect(ranges.get('a'), level).toEqual(['a', 'x', 'sub', 'y']);
+    }
+  });
+
+  it('ranges any stored levels exactly as the same document with the levels it is drawn at', () => {
+    const LEVELS: unknown[] = [1, 2, 3, 6, '2', '2 ', '02', 0, 1.5, 7, 'x', null, [2]];
+    let seed = 5;
+    const rand = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+    for (let doc = 0; doc < 300; doc++) {
+      const stored = Array.from({ length: 4 + rand(14) }, (_, i) =>
+        rand(3) === 0
+          ? p(`p${i}`)
+          : {
+              ...h(`h${i}`, 1),
+              props: { level: LEVELS[rand(LEVELS.length)], checkable: rand(2) === 0 },
+            }
+      );
+      const drawn = stored.map(block =>
+        block.type === 'heading'
+          ? {
+              ...block,
+              props: {
+                ...block.props,
+                level: headingLevelValue((block.props as { level?: unknown }).level),
+              },
+            }
+          : block
+      );
+      expect([...checkableSectionRanges(stored)], `doc ${doc}`).toEqual([
+        ...checkableSectionRanges(drawn),
+      ]);
     }
   });
 

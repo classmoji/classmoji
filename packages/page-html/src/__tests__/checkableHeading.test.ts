@@ -106,6 +106,39 @@ describe('heading.checkable', () => {
     expect(external).toContain('<details');
     expect(external).toContain('<h2');
   });
+
+  it('draws a stored level at the level it reads as, on screen and in copied HTML', async () => {
+    const editor = getServerEditor();
+    const cases: Array<[unknown, string]> = [
+      ['2 ', 'h2'],
+      ['02', 'h2'],
+      [3, 'h3'],
+      ['x', 'h1'],
+      [7, 'h1'],
+      [0, 'h1'],
+      [null, 'h1'],
+      [[2], 'h1'],
+    ];
+    for (const [level, tag] of cases) {
+      const blocks = [
+        { id: 'h', type: 'heading', props: { level }, content: text('Setup') },
+      ] as never;
+      const full = await editor.blocksToFullHTML(blocks);
+      const external = await editor.blocksToHTMLLossy(blocks);
+      for (const html of [full, external]) {
+        expect(html.match(/<h\w+/g), `${JSON.stringify(level)}: ${html}`).toEqual([`<${tag}`]);
+      }
+    }
+  });
+
+  it('keeps the stored level through the live document: nothing rewrites it', () => {
+    for (const level of ['2 ', '02', 'x', 7, 0, [2]]) {
+      const [heading] = yjsTrip([
+        { id: 'h', type: 'heading', props: { level }, content: text('Setup') },
+      ]);
+      expect(heading.props.level, JSON.stringify(level)).toEqual(level);
+    }
+  });
 });
 
 describe('lockedSection', () => {

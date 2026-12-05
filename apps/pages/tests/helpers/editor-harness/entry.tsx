@@ -6,7 +6,8 @@
  * every awareness change, as in the real route. `window.__remoteCaret(n)`
  * puts a collaborator's caret at character `n` of the first paragraph, the
  * awareness update a peer's caret move delivers; `window.__remoteSetAttribute`
- * changes a block's attribute in the live document as a peer's update would.
+ * changes a block's attribute in the live document as a peer's update would,
+ * and `window.__liveAttributes` reads them back.
  *
  * The document is the default below, or the blocks a spec passes in the
  * `blocks` query parameter (JSON).
@@ -85,6 +86,17 @@ if (collab) {
       (element as Y.XmlElement).setAttribute(attribute, value as string);
     }, 'peer');
   };
+  // What the live document holds: `attribute` of every `nodeName` element.
+  (
+    window as unknown as {
+      __liveAttributes: (nodeName: string, attribute: string) => unknown[];
+    }
+  ).__liveAttributes = (nodeName, attribute) =>
+    [
+      ...collab.doc
+        .getXmlFragment(FRAGMENT)
+        .createTreeWalker(node => node instanceof Y.XmlElement && node.nodeName === nodeName),
+    ].map(element => (element as Y.XmlElement).getAttribute(attribute));
 }
 
 function Page() {

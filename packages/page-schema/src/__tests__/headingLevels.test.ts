@@ -1,17 +1,14 @@
 /**
- * A heading always has a real level, 1 to 6 (`headingLevelValue`).
+ * What a heading's stored `props.level` means, and what a write may store.
  *
- * BlockNote builds a heading with any stored `level` and draws it as the tag
- * `h${level}`: `"2 "` is no tag name (the page shows nothing), 7, `"x"`, 0 or
- * null draw an element that is no heading. Such a value can come only from
- * raw content (an MCP write, a push to the content repository). Writes are
- * refused (`validatePageBlocks`), readers get it cleaned (`cleanPageBlocks`),
- * and a live document is seeded with a real level (`blocksToYDoc`).
+ * Reading (`headingLevelValue`): one rule for the heading's element, sections,
+ * steps and the text extractor, so every surface agrees on any stored value
+ * without the content being changed. Writing (`validatePageBlocks`): only a
+ * number from 1 to 6, or no level.
  */
 import { describe, expect, it } from 'vitest';
 
-import { cleanHeadingLevels, cleanPageBlocks } from '../cleanContent.ts';
-import { pageContentToYDoc, yDocToBlocks } from '../server.ts';
+import { headingLevelValue } from '../sections.ts';
 import { validatePageBlocks } from '../validateContent.ts';
 
 const text = (t: string, styles: Record<string, unknown> = {}) => ({
@@ -26,19 +23,65 @@ const heading = (id: string, props: Record<string, unknown>, t = 'Setup') => ({
   content: [text(t)],
   children: [],
 });
-const para = (id: string, children: unknown[] = []) => ({
-  id,
-  type: 'paragraph',
-  props: {},
-  content: [text('Body')],
-  children,
+
+describe('headingLevelValue', () => {
+  it('a whole number from 1 to 6, as a number or a string with spaces or zeros around it', () => {
+    for (const level of [1, 2, 3, 4, 5, 6]) expect(headingLevelValue(level)).toBe(level);
+    const read: Array<[unknown, number]> = [
+      [2.0, 2],
+      ['2', 2],
+      ['2 ', 2],
+      [' 2', 2],
+      ['\t6\n', 6],
+      ['02', 2],
+      ['2.0', 2],
+      ['+3', 3],
+    ];
+    for (const [level, value] of read)
+      expect(headingLevelValue(level), JSON.stringify(level)).toBe(value);
+  });
+
+  it('missing, or anything else, is 1: the level the heading is drawn at', () => {
+    expect(headingLevelValue(undefined)).toBe(1);
+    for (const level of [
+      0,
+      -1,
+      -1e9,
+      1.5,
+      7,
+      1e9,
+      'x',
+      '',
+      ' ',
+      '1.5',
+      '7',
+      '2 x',
+      null,
+      true,
+      false,
+      NaN,
+      Infinity,
+      -Infinity,
+      [2],
+      ['2'],
+      { level: 2 },
+    ])
+      expect(headingLevelValue(level), JSON.stringify(level) ?? String(level)).toBe(1);
+  });
+
+  it('costs nothing for a long string', () => {
+    const long = `${' '.repeat(1_000_000)}2`;
+    const start = performance.now();
+    for (let i = 0; i < 1000; i++) headingLevelValue(long);
+    expect(performance.now() - start).toBeLessThan(50);
+    expect(headingLevelValue(long)).toBe(1);
+  });
 });
 
-const NOT_LEVELS: unknown[] = ['2 ', ' 2', 7, 'x', 0, -1, 1.5, '02', null, true];
-const LEVELS: unknown[] = [1, 2, 3, 4, 5, 6, '1', '6'];
+describe('validatePageBlocks: what a write may store', () => {
+  const NOT_STORABLE: unknown[] = ['2 ', ' 2', '02', '2', 7, 'x', 0, -1, 1.5, null, true, [2], {}];
 
-describe('validatePageBlocks', () => {
-  it.each(NOT_LEVELS)('reports a heading whose level is %j, naming the block', level => {
+  it.each(NOT_STORABLE)('refuses a heading whose level is %j, naming the block', level => {
     expect(validatePageBlocks([heading('h1', { level })])).toEqual([
       {
         blockId: 'h1',
@@ -49,26 +92,24 @@ describe('validatePageBlocks', () => {
     ]);
   });
 
-  it.each(LEVELS)('passes a heading whose level is %j', level => {
+  it.each([1, 2, 3, 4, 5, 6, 2.0])('takes a heading whose level is %j', level => {
     expect(validatePageBlocks([heading('h1', { level })])).toEqual([]);
   });
 
-  it('passes a heading with no level: BlockNote draws it as an H1', () => {
+  it('takes a heading with no level (an H1) and no props at all', () => {
     expect(validatePageBlocks([heading('h1', {})])).toEqual([]);
+    const { props: _props, ...bare } = heading('h2', {});
+    expect(validatePageBlocks([bare])).toEqual([]);
   });
 
-  it('reports a heading at any depth, in document order with the other problems', () => {
+  it('a heading at any depth, in document order with the other problems', () => {
     const blocks = [
-      para('p1', [heading('deep', { level: 9 }, 'Deep')]),
       {
-        id: 'cols',
-        type: 'columnList',
+        id: 'p1',
+        type: 'paragraph',
         props: {},
-        content: undefined,
-        children: [
-          { id: 'c1', type: 'column', props: {}, children: [para('p2')] },
-          { id: 'c2', type: 'column', props: {}, children: [heading('col', { level: 'x' })] },
-        ],
+        content: [text('Body')],
+        children: [heading('deep', { level: 9 }, 'Deep')],
       },
       {
         id: 'bold-code',
@@ -77,85 +118,32 @@ describe('validatePageBlocks', () => {
         content: [text('useFetcher', { bold: true, code: true })],
         children: [],
       },
+      heading('last', { level: 'x' }),
     ];
     expect(validatePageBlocks(blocks).map(p => [p.blockId, p.problem])).toEqual([
       ['deep', 'heading level must be 1, 2, 3, 4, 5 or 6 (it is 9)'],
-      ['col', 'heading level must be 1, 2, 3, 4, 5 or 6 (it is "x")'],
       ['bold-code', "inline code can't also be bold"],
+      ['last', 'heading level must be 1, 2, 3, 4, 5 or 6 (it is "x")'],
     ]);
   });
-});
 
-describe('cleanPageBlocks', () => {
-  it.each(NOT_LEVELS)('sets a heading level of %j to 1 and says so', level => {
-    const blocks = [heading('h1', { level, textColor: 'red', isToggleable: true })];
-    const { blocks: cleaned, changes } = cleanPageBlocks(blocks);
-    expect(cleaned).toEqual([heading('h1', { level: 1, textColor: 'red', isToggleable: true })]);
-    expect(changes).toEqual([
-      {
-        blockId: 'h1',
-        blockType: 'heading',
-        change: 'set a heading level that is not 1 to 6 to 1',
-        text: 'Setup',
-      },
-    ]);
-    expect(validatePageBlocks(cleaned)).toEqual([]);
-    // Once is enough.
-    expect(cleanPageBlocks(cleaned).blocks).toBe(cleaned);
-  });
-
-  it('leaves real levels and a missing level alone: the same array', () => {
-    const blocks = [...LEVELS.map((level, i) => heading(`h${i}`, { level })), heading('none', {})];
-    const { blocks: cleaned, changes } = cleanPageBlocks(blocks);
-    expect(cleaned).toBe(blocks);
-    expect(changes).toEqual([]);
-  });
-
-  it('cleans a nested heading and the runs of the same heading together', () => {
-    const bad = {
-      ...heading('h', { level: '3 ' }),
-      content: [text('npm i', { code: true, italic: true })],
+  it("does not stop the whole document's check: a problem only it finds is still named", () => {
+    // A column outside a column list builds on its own; only the document
+    // check finds it out of place.
+    const column = {
+      id: 'col',
+      type: 'column',
+      props: {},
+      children: [{ id: 'cp', type: 'paragraph', props: {}, content: [text('x')], children: [] }],
     };
-    const { blocks: cleaned, changes } = cleanPageBlocks([para('p', [bad])]);
-    expect((cleaned[0] as { children: unknown[] }).children[0]).toEqual({
-      ...bad,
-      props: { level: 1 },
-      content: [text('npm i', { code: true })],
+    const misplaced = expect.objectContaining({
+      blockId: null,
+      problem: expect.stringContaining('Invalid content for node blockGroup'),
     });
-    expect(changes.map(c => c.change)).toEqual([
-      'set a heading level that is not 1 to 6 to 1',
-      'dropped italic from inline code (the code stays)',
+    expect(validatePageBlocks([column])).toEqual([misplaced]);
+    expect(validatePageBlocks([heading('h', { level: '2 ' }), column])).toEqual([
+      expect.objectContaining({ blockId: 'h' }),
+      misplaced,
     ]);
-  });
-});
-
-describe('cleanHeadingLevels', () => {
-  it('sets the level and leaves every text run as it is', () => {
-    const bad = {
-      ...heading('h', { level: 7 }),
-      content: [text('npm i', { code: true, bold: true })],
-    };
-    expect(cleanHeadingLevels([bad])).toEqual([{ ...bad, props: { level: 1 } }]);
-  });
-
-  it('returns the same array when every level is real', () => {
-    const blocks = [heading('h', { level: 2 }), para('p')];
-    expect(cleanHeadingLevels(blocks)).toBe(blocks);
-  });
-});
-
-describe('a live document', () => {
-  it.each(NOT_LEVELS)('is seeded with level 1 for a heading stored with %j', level => {
-    const doc = pageContentToYDoc({ blocks: [heading('h1', { level })] } as never);
-    const [block] = yDocToBlocks(doc) as Array<{ props: { level: unknown } }>;
-    doc.destroy();
-    expect(block.props.level).toBe(1);
-  });
-
-  it('keeps a real level', () => {
-    const doc = pageContentToYDoc({ blocks: [heading('h1', { level: 3 })] } as never);
-    const [block] = yDocToBlocks(doc) as Array<{ props: { level: unknown } }>;
-    doc.destroy();
-    expect(block.props.level).toBe(3);
   });
 });

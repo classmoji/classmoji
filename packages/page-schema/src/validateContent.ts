@@ -3,7 +3,6 @@ import { blockToNode } from '@blocknote/core';
 import { CODE_EXCLUDED_STYLES, runSnippet } from './cleanContent.ts';
 import { normalizeCodeBlockContent } from './codeContent.ts';
 import { getPageEditor } from './editor.ts';
-import { headingLevelValue } from './sections.ts';
 
 /** ProseMirror's node and mark, as BlockNote builds them. */
 type PMNode = ReturnType<typeof blockToNode>;
@@ -15,8 +14,8 @@ type Mark = PMNode['marks'][number];
  * block built with
  * `blockToNode`, the document assembled and `check()`ed. A document that
  * passes here opens in the editor and the reader; one that does not would
- * throw there and show nothing. A heading must also have a real level (1 to
- * 6): BlockNote builds any value but draws it as a tag name.
+ * throw there and show nothing. A heading's level must also be a number from
+ * 1 to 6, or none.
  *
  * The blocks are first normalized as every reader does
  * (`normalizeCodeBlockContent`), so a code block's stored runs and links are
@@ -198,19 +197,27 @@ function stripBlocks(
   return out ?? blocks;
 }
 
+/** A level a write may store: none, or a whole number from 1 to 6. */
+function isStorableLevel(level: unknown): boolean {
+  return (
+    level === undefined ||
+    (typeof level === 'number' && Number.isInteger(level) && level >= 1 && level <= 6)
+  );
+}
+
 /**
- * Every heading whose `props.level` is not a real level (`headingLevelValue`:
- * 1 to 6, or none), at any depth. BlockNote builds such a heading without
- * complaint and then draws the level as a tag name: `"2 "` throws and the page
- * shows nothing, 7 or `"x"` draws an element that is no heading.
+ * Every heading whose `props.level` a write may not store, at any depth: only
+ * a number from 1 to 6, or no level. A reader draws any other value at some
+ * level (`headingLevelValue`: `"2 "` as an H2, `"x"` as an H1), but content
+ * is written in the one form the editor itself writes.
  */
 function reportHeadingLevels(blocks: unknown[], report: Report): void {
   for (const block of blocks) {
     if (!block || typeof block !== 'object' || Array.isArray(block)) continue;
     const b = block as { type?: unknown; props?: unknown; content?: unknown; children?: unknown };
-    if (b.type === 'heading' && b.props && typeof b.props === 'object' && 'level' in b.props) {
+    if (b.type === 'heading' && b.props && typeof b.props === 'object') {
       const level = (b.props as { level?: unknown }).level;
-      if (headingLevelValue(level) === null) {
+      if (!isStorableLevel(level)) {
         const text = Array.isArray(b.content)
           ? b.content.map(run => (run as { text?: unknown } | null)?.text ?? '').join('')
           : '';
@@ -417,20 +424,28 @@ export function validatePageBlocks(blocks: unknown): PageContentProblem[] {
     styles: new Set(Object.keys(schema.styleSchema)),
     inline: new Set(Object.keys(schema.inlineContentSchema)),
   };
-  const report: Report = (block, problem, text) => {
-    const snippet = runSnippet(text);
-    problems.push({
-      blockId: idOf(block),
-      blockType: typeOf(block),
-      problem,
-      ...(snippet ? { text: snippet } : {}),
-    });
-  };
+  const reportTo =
+    (list: PageContentProblem[]): Report =>
+    (block, problem, text) => {
+      const snippet = runSnippet(text);
+      list.push({
+        blockId: idOf(block),
+        blockType: typeOf(block),
+        problem,
+        ...(snippet ? { text: snippet } : {}),
+      });
+    };
   // What cannot be built at all is reported here, run by run, and taken out,
   // so building the rest still finds everything else.
-  const normalized = stripBlocks(normalizeCodeBlockContent(blocks) as unknown[], known, report);
-  // What builds but cannot be drawn.
-  reportHeadingLevels(normalized, report);
+  const normalized = stripBlocks(
+    normalizeCodeBlockContent(blocks) as unknown[],
+    known,
+    reportTo(problems)
+  );
+  // Levels a write may not store. Kept apart: such a heading builds, so it
+  // must not stop the whole document's check below from running.
+  const levelProblems: PageContentProblem[] = [];
+  reportHeadingLevels(normalized, reportTo(levelProblems));
 
   const sourceIds = new Set<string>();
   const types = new Map<string, string>();
@@ -448,31 +463,31 @@ export function validatePageBlocks(blocks: unknown): PageContentProblem[] {
     nodes.push(node);
     problems.push(...builtProblems(node, sourceIds, types));
   }
-  if (problems.length > 0 || nodes.length === 0) {
-    // In document order (blocks as they appear; a block's own problems in
-    // the order found).
-    const order = new Map([...sourceIds].map((id, i) => [id, i]));
-    const at = (p: PageContentProblem) =>
-      p.blockId !== null ? (order.get(p.blockId) ?? order.size) : order.size;
-    return problems
-      .map((problem, i) => ({ problem, i }))
-      .sort((a, b) => at(a.problem) - at(b.problem) || a.i - b.i)
-      .map(({ problem }) => problem);
+  // The document as BlockNote assembles it, blocks in the root blockGroup,
+  // once every block has built cleanly.
+  if (problems.length === 0 && nodes.length > 0) {
+    try {
+      const doc = pmSchema.nodeFromJSON({
+        type: 'doc',
+        content: [{ type: 'blockGroup', content: nodes.map(node => node.toJSON()) }],
+      });
+      doc.check();
+    } catch (error) {
+      problems.push({
+        blockId: null,
+        blockType: null,
+        problem: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
-  // The document as BlockNote assembles it: blocks in the root blockGroup.
-  try {
-    const doc = pmSchema.nodeFromJSON({
-      type: 'doc',
-      content: [{ type: 'blockGroup', content: nodes.map(node => node.toJSON()) }],
-    });
-    doc.check();
-  } catch (error) {
-    problems.push({
-      blockId: null,
-      blockType: null,
-      problem: error instanceof Error ? error.message : String(error),
-    });
-  }
-  return problems;
+  // In document order (blocks as they appear; a block's own problems in the
+  // order found).
+  const order = new Map([...sourceIds].map((id, i) => [id, i]));
+  const at = (p: PageContentProblem) =>
+    p.blockId !== null ? (order.get(p.blockId) ?? order.size) : order.size;
+  return [...levelProblems, ...problems]
+    .map((problem, i) => ({ problem, i }))
+    .sort((a, b) => at(a.problem) - at(b.problem) || a.i - b.i)
+    .map(({ problem }) => problem);
 }
