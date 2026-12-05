@@ -426,6 +426,19 @@ describe('a dry run gives every refusal the create gives, with the same reason a
     expectNothingWritten();
   });
 
+  // AFTER THE REBASE onto the create request check (t3/create-request-types):
+  // the create then refuses a name that is not a string beside `if (!name)`,
+  // before the slug is made from it, and this test passes, so `it.fails`
+  // fails until it is turned into a plain `it`. Today the slug is made first
+  // and throws, in the create and its dry run alike.
+  it.fails('Github: a name that is not a string, with no slug, is refused as name_required', async () => {
+    expect(await githubDry({ name: 42 })).toEqual({
+      ok: false,
+      reason: 'name_required',
+      message: 'Classroom name is required',
+    });
+  });
+
   it('answers the refusal of an import whose source can no longer be read', async () => {
     mocks.planImport.mockResolvedValue({
       error: 'You must own or teach the source classroom to import from it',
