@@ -22,12 +22,54 @@ describe('REFUSALS_AFTER_DRY_RUN', () => {
     }
   });
 
+  /**
+   * The body of one create, from its implementation's signature to the end
+   * of the function, with comments removed: not the helpers, not the dry
+   * run's own steps, not the documentation.
+   */
+  const bodyOf = (name: 'createGithub' | 'createGitlab') => {
+    const start = SOURCE.indexOf(`export async function ${name}({`);
+    expect(start, name).toBeGreaterThan(-1);
+    const end = SOURCE.indexOf('\n}\n', start);
+    expect(end, name).toBeGreaterThan(start);
+    return SOURCE.slice(start, end)
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+  };
+
+  /** The reasons a body refuses with: directly, or through the plan limit's helpers. */
+  const reasonsIn = (body: string) => {
+    const given = new Set([...body.matchAll(/refuse\(\s*'([a-z_]+)'/g)].map(match => match[1]));
+    if (/limitRefusal\(/.test(body)) given.add('active_class_limit');
+    if (/gateRefusal\(/.test(body)) {
+      given.add('active_class_limit');
+      given.add('not_active_class');
+    }
+    return given;
+  };
+
   it('lists exactly the reasons the two creates refuse with', () => {
-    const given = new Set([...SOURCE.matchAll(/refuse\(\s*'([a-z_]+)'/g)].map(match => match[1]));
-    // The plan limit's two refusals come through their own helpers.
-    if (/limitRefusal\(/.test(SOURCE)) given.add('active_class_limit');
-    if (/refuse\('not_active_class'|gateRefusal\(/.test(SOURCE)) given.add('not_active_class');
-    expect([...given].sort()).toEqual([...CREATE_REFUSAL_REASONS].sort());
+    const github = reasonsIn(bodyOf('createGithub'));
+    const gitlab = reasonsIn(bodyOf('createGitlab'));
+    // Not vacuous: each body gives many.
+    expect(github.size).toBeGreaterThanOrEqual(15);
+    expect(gitlab.size).toBeGreaterThanOrEqual(10);
+    expect([...new Set([...github, ...gitlab])].sort()).toEqual([...CREATE_REFUSAL_REASONS].sort());
+  });
+
+  it("settles nothing a provider's create actually refuses with, but what the request decides", () => {
+    for (const [provider, name] of [
+      ['GITHUB', 'createGithub'],
+      ['GITLAB', 'createGitlab'],
+    ] as const) {
+      const notOurs = CREATE_REFUSAL_REASONS.filter(r => {
+        const row = REFUSALS_AFTER_DRY_RUN[r][provider];
+        return 'settled' in row && /^not a (Github|Gitlab) refusal$/.test(row.settled);
+      });
+      for (const reason of reasonsIn(bodyOf(name))) {
+        expect(notOurs, `${provider} refuses ${reason}`).not.toContain(reason);
+      }
+    }
   });
 
   it('gives every row a reason in words', () => {

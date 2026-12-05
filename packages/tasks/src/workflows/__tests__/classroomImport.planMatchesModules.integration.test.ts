@@ -131,7 +131,12 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
     const [week, homework] = await Promise.all(
       ['Week', 'Homework'].map(async (title, position) => {
         const { id } = await prisma.module.create({
-          data: { classroom_id: S, title: `${title} ${suite}`, slug: `${title}-${suite}`, position },
+          data: {
+            classroom_id: S,
+            title: `${title} ${suite}`,
+            slug: `${title}-${suite}`,
+            position,
+          },
           select: { id: true },
         });
         return id;
@@ -187,8 +192,13 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
     if (owner) await prisma.user.delete({ where: { id: owner } }).catch(() => {});
   });
 
-  it.each<[string, () => Request]>([
+  // The counts each case must copy, fixed by the fixture, so a comparison of
+  // two zeros cannot pass: R1's two quizzes, R2's two, and the placed and
+  // loose quiz on no repository; the Week and Homework modules.
+  it.each<[string, () => Request, { quizzes: number; modules: number }]>([
     [
+      // R1 with its quizzes (2); R2 picked without them (none of its own);
+      // on no repository, the loose one and, with the modules, the placed one.
       'one repository with its quizzes, one without, and the modules',
       () => ({
         repositories: [
@@ -197,13 +207,18 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
         ],
         content: { modules: true },
       }),
+      { quizzes: 4, modules: 2 },
     ],
-    ['the modules alone', () => ({ repositories: [], content: { modules: true } })],
-  ])('%s', async (_case, request) => {
+    [
+      // No repository picked: every quiz comes, placed ones with the modules.
+      'the modules alone',
+      () => ({ repositories: [], content: { modules: true } }),
+      { quizzes: 6, modules: 2 },
+    ],
+  ])('%s', async (_case, request, expected) => {
     const plan = await planned(request());
     const copied = await imported(request());
-    expect(plan).toMatchObject({ quizzes: copied.quizzes, modules: copied.modules });
-    // Not vacuous.
-    expect(copied.modules).toBe(2);
+    expect(copied).toEqual(expected);
+    expect(plan).toMatchObject(expected);
   });
 });
