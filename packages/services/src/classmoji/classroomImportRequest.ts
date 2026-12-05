@@ -74,7 +74,12 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   !Array.isArray(value) &&
   (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 
-const isId = (value: unknown): value is string =>
+/**
+ * Whether `value` is an id an import request may name (`ID_PATTERN`, at most
+ * `MAX_IMPORT_ID_LENGTH`): the one rule for the request's ids and for any
+ * other read of a source by its id (`classroomCreateOptions.loadImportSource`).
+ */
+export const isImportId = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= MAX_IMPORT_ID_LENGTH && ID_PATTERN.test(value);
 
 const own = (object: Record<string, unknown>, key: string) =>
@@ -117,7 +122,7 @@ function readRepositories(value: unknown): ImportRepositoryRequest[] | null {
   for (const entry of value) {
     if (!isPlainObject(entry)) return null;
     const id = own(entry, 'id');
-    if (!isId(id)) return null;
+    if (!isImportId(id)) return null;
     const asked = Object.prototype.hasOwnProperty.call(entry, 'includeQuizzes');
     const includeQuizzes = own(entry, 'includeQuizzes') === true;
     const seen = byId.get(id);
@@ -145,7 +150,7 @@ export function parseImportRequest(raw: unknown): ParsedImportRequest {
   if (!isPlainObject(raw)) return { ok: false };
 
   const source = own(raw, 'sourceClassroomId');
-  if (source !== undefined && source !== null && !isId(source)) return { ok: false };
+  if (source !== undefined && source !== null && !isImportId(source)) return { ok: false };
 
   const repositories = readRepositories(own(raw, 'repositories'));
   const config = readSwitches(own(raw, 'config'), CONFIG_SWITCHES);

@@ -12,6 +12,7 @@
 import getPrisma from '@classmoji/database';
 import type { RepositoryType } from '@classmoji/database/client';
 import { GitLabProvider } from '../git/index.ts';
+import { isImportId } from './classroomImportRequest.ts';
 import { sourceMembershipWhere } from './classroomImportSource.ts';
 import * as gitlabConnectionService from './gitlabConnection.service.ts';
 import * as gitlabInstanceService from './gitlabInstance.service.ts';
@@ -156,14 +157,14 @@ export type ImportableClassroomSource = Awaited<
 /**
  * One import source, or null when `classroomId` is not a classroom this user
  * may import from (one query, the user's membership in its `where`). An id
- * that is not a non-empty string answers null without a query: without it the
- * list would not be narrowed to one classroom.
+ * the import request would refuse (`isImportId`, the parser's rule) answers
+ * null without a query, so a dry run and a create refuse the same ids.
  */
 export async function loadImportSource(
   userId: string,
   classroomId: string
 ): Promise<ImportableClassroomSource | null> {
-  if (typeof classroomId !== 'string' || !classroomId) return null;
+  if (!isImportId(classroomId)) return null;
   const [source] = await loadImportableClassrooms(userId, { classroomId });
   return source ?? null;
 }

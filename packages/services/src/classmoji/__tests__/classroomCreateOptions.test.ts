@@ -62,7 +62,7 @@ describe('the import picker asks only for accepted OWNER and TEACHER memberships
 });
 
 describe('one source is read only for a classroom id', () => {
-  it.each([undefined, null, '', 42])(
+  it.each([undefined, null, '', 42, 'class/../x', 'a b', 'x'.repeat(129)])(
     'answers null for %s, without listing the sources',
     async classroomId => {
       db.classroomFindMany.mockResolvedValue([{ id: 'newest-source' }]);
@@ -71,4 +71,14 @@ describe('one source is read only for a classroom id', () => {
       expect(db.classroomFindMany).not.toHaveBeenCalled();
     }
   );
+});
+
+describe('one source is read for an id the import request accepts', () => {
+  it('queries for a uuid, and for the longest id the request accepts', async () => {
+    for (const id of ['0b5e7c1e-8f3a-4c2d-9e1f-2a3b4c5d6e7f', 'x'.repeat(128)]) {
+      db.classroomFindMany.mockClear();
+      await options.loadImportSource('user-a', id);
+      expect(db.classroomFindMany).toHaveBeenCalledTimes(1);
+    }
+  });
 });
