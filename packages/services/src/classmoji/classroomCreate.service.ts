@@ -479,6 +479,10 @@ interface CreateCommon {
   dryRun?: boolean;
 }
 
+/** Whether the request names a class to archive ("Archive X and continue"). */
+const namesClassToArchive = (archiveClassroomId: unknown) =>
+  typeof archiveClassroomId === 'string' && archiveClassroomId !== '';
+
 /**
  * A dry run's last steps, at the point where the create would commit: the
  * likely slug (refused as the create would when every candidate is taken)
@@ -486,6 +490,7 @@ interface CreateCommon {
  */
 async function dryRunPlan({
   userId,
+  archiveRequested,
   slug,
   slugOrgLogin,
   slugTakenHint,
@@ -495,6 +500,12 @@ async function dryRunPlan({
 }: {
   /** The creator, the user `prepare` checked the import for. */
   userId: string;
+  /**
+   * Whether the request names a class to archive. Not the gate's answer: with
+   * a free slot the gate archives nothing, yet the create can still refuse
+   * that class (`not_active_class`) once the slot is taken.
+   */
+  archiveRequested: boolean;
   slug: string;
   slugOrgLogin: string;
   slugTakenHint: string;
@@ -541,7 +552,7 @@ async function dryRunPlan({
       import: planned.plan,
       refusalsStillPossible: refusalsStillPossible(plan.provider, {
         import: planned.plan !== null,
-        archive: plan.archiveClassroomId !== null,
+        archive: archiveRequested,
       }),
     },
   };
@@ -834,6 +845,7 @@ export async function createGithub({
   if (dryRun) {
     return dryRunPlan({
       userId: user.id,
+      archiveRequested: namesClassToArchive(archiveClassroomId),
       slug,
       slugOrgLogin: org.login,
       slugTakenHint: 'pick a different slug',
@@ -1108,6 +1120,7 @@ export async function createGitlab({
   if (dryRun) {
     return dryRunPlan({
       userId,
+      archiveRequested: namesClassToArchive(archiveClassroomId),
       slug,
       slugOrgLogin: groupShortName,
       slugTakenHint: 'pick another name',

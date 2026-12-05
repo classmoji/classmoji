@@ -673,6 +673,32 @@ describe('the plan is what the create would make', () => {
     }
   );
 
+  it.each([
+    ['Github', githubDry, github],
+    ['Gitlab', gitlabDry, gitlab],
+  ] as const)(
+    '%s: a class to archive named with a free slot still lists not_active_class',
+    async (_p, dry, real) => {
+      // A free slot: the gate archives nothing, and the dry run passes.
+      const plan = planOf(await dry({ archiveClassroomId: 'class-a' }));
+      expect(plan).toMatchObject({ status: 'ACTIVE', archiveClassroomId: null });
+      expect(plan.refusalsStillPossible).toContain('not_active_class');
+
+      // Meanwhile the slot is taken by another class: the create refuses the one named.
+      NO_SLOT();
+      expect(await real({ archiveClassroomId: 'class-a' })).toMatchObject({
+        ok: false,
+        reason: 'not_active_class',
+      });
+    }
+  );
+
+  it('an empty class to archive is no class named', async () => {
+    expect(planOf(await githubDry({ archiveClassroomId: '' })).refusalsStillPossible).not.toContain(
+      'not_active_class'
+    );
+  });
+
   it("carries the import's plan as `planImport` answers it", async () => {
     const importPlan = { source: { id: 'class-src' }, counts: { quizzes: 3 } };
     mocks.planImport.mockResolvedValue({ plan: importPlan });
