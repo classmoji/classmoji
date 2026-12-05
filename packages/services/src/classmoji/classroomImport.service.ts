@@ -429,16 +429,23 @@ export async function run({
     }
 
     // The quizzes in no module (no assignment), wherever quizzes are copied:
-    // not those the repository copy just brought, nor those of a repository
-    // picked without its quizzes. Each lands in no module, as a draft.
+    // those with no repository, and those of a repository copied WITH its
+    // quizzes, not already brought by that copy. A repository not picked,
+    // picked without its quizzes, or whose copy failed (no map) brings none.
+    // Each lands in no module, as a draft.
     if (copyQuizzes) {
+      const copiedRepositories = importResult?.idMaps.repositories ?? {};
+      const repositoriesWithQuizzes = Object.fromEntries(
+        repoConfigs
+          .filter(r => r.includeQuizzes && copiedRepositories[r.id])
+          .map(r => [r.id, copiedRepositories[r.id]])
+      );
       try {
         noModuleQuizzes = await repositoryImportService.copyQuizzesInNoModule({
           sourceClassroomId,
           targetClassroomId: classroom.id,
-          repositories: importResult?.idMaps.repositories ?? {},
+          repositoriesWithQuizzes,
           alreadyCopied: importResult?.idMaps.quizzes ?? {},
-          declinedRepositoryIds: repoConfigs.filter(r => !r.includeQuizzes).map(r => r.id),
           stripDeadlines: true,
         });
       } catch (error: unknown) {

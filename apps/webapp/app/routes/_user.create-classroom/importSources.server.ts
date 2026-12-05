@@ -47,6 +47,9 @@ export async function loadImportableClassrooms(userId: string) {
           calendar_events: true,
           emoji_mappings: true,
           letter_grade_mappings: true,
+          // The quizzes in no module with no repository: the import copies
+          // them whenever it copies quizzes (`quizzes_in_no_module` below).
+          quizzes: { where: { repository_id: null, assignment: { is: null } } },
         },
       },
       repositories: {
@@ -67,8 +70,12 @@ export async function loadImportableClassrooms(userId: string) {
     },
     orderBy: { created_at: 'desc' },
   });
-  return classrooms.map(({ memberships, ...classroom }) => ({
-    ...classroom,
-    is_owner: memberships.some(m => m.role === 'OWNER'),
-  }));
+  return classrooms.map(
+    ({ memberships, _count: { quizzes: quizzesInNoModule, ...counts }, ...classroom }) => ({
+      ...classroom,
+      _count: counts,
+      quizzes_in_no_module: quizzesInNoModule,
+      is_owner: memberships.some(m => m.role === 'OWNER'),
+    })
+  );
 }

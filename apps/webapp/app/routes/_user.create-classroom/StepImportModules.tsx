@@ -8,6 +8,7 @@ import {
 } from '@ant-design/icons';
 import FreePlanCopyNotice from './FreePlanCopyNotice';
 import ModuleSelectionDrawer from './ModuleSelectionDrawer';
+import { quizzesToImport } from './utils';
 import type { ClassroomModule, ImportSelections, ImportableClassroom } from './types';
 
 interface ModuleConfig {
@@ -118,11 +119,14 @@ const StepImportModules = ({
     sourceClassroom.repositories?.forEach((m: ClassroomModule) => {
       if (selectedModules.has(m.id)) {
         totalAssignments += m._count?.assignments || 0;
-        const config = selectedModules.get(m.id);
-        if (config?.includeQuizzes) {
-          totalQuizzes += m._count?.quizzes || 0;
-        }
       }
+    });
+    totalQuizzes = quizzesToImport({
+      repositories: sourceClassroom.repositories ?? [],
+      selectedModules,
+      quizzesInNoModule: sourceClassroom.quizzes_in_no_module ?? 0,
+      quizzesOffered,
+      modulesSelected: importSelections.modules,
     });
   }
 

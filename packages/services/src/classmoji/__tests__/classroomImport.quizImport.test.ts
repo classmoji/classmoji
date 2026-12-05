@@ -349,10 +349,10 @@ describe('classroom import: quizzes in no module', () => {
     expect(mocks.copyQuizzesInNoModule).toHaveBeenCalledWith({
       sourceClassroomId: 'source-1',
       targetClassroomId: 'new-classroom',
-      repositories: { 'repo-1': 'new-repo-1', 'repo-2': 'new-repo-2' },
+      // repo-2 was picked without its quizzes: not a repository whose
+      // quizzes in no module come along.
+      repositoriesWithQuizzes: { 'repo-1': 'new-repo-1' },
       alreadyCopied: { 'q-src-1': 'q-new-1' },
-      // repo-2 was picked without its quizzes.
-      declinedRepositoryIds: ['repo-2'],
       stripDeadlines: true,
     });
     // In the quiz count, and in the map the links phase reads.
@@ -363,6 +363,16 @@ describe('classroom import: quizzes in no module', () => {
     expect(withIdMaps).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ quizzes: { 'q-src-1': 'q-new-1', loose: 'loose-new' } })
+    );
+  });
+
+  it('copies only those with no repository when the repository copy failed', async () => {
+    mocks.cloneModulesWithRelations.mockRejectedValue(new Error('transaction failed'));
+
+    await call();
+
+    expect(mocks.copyQuizzesInNoModule).toHaveBeenCalledWith(
+      expect.objectContaining({ repositoriesWithQuizzes: {}, alreadyCopied: {} })
     );
   });
 

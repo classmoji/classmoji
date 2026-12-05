@@ -207,11 +207,12 @@ function quizCopyData(
  * as `cloneQuiz` writes it (a draft, no due date unless `stripDeadlines` is
  * false), with no assignment: it was in no module, and lands in none.
  *
- * Left out: the quizzes an earlier copy of this import already brought
- * (`alreadyCopied`, the repository copy's quiz map) and those of a repository
- * the user chose to bring WITHOUT its quizzes (`declinedRepositoryIds`). A
- * quiz's repository is mapped through `repositories` (the repository copy's
- * map), or dropped when that repository was not copied.
+ * Which: a quiz with no repository, and a quiz of a repository this import
+ * copied WITH its quizzes (`repositoriesWithQuizzes`: source → copy, built
+ * from what the repository copy actually made), onto that copy. A quiz of a
+ * repository not picked, picked without its quizzes, or whose copy failed is
+ * left out; so are the quizzes the repository copy already brought
+ * (`alreadyCopied`, its quiz map).
  *
  * One read and one `createMany`, with the ids chosen here so the map is
  * known without reading the rows back.
@@ -219,37 +220,39 @@ function quizCopyData(
 export const copyQuizzesInNoModule = async ({
   sourceClassroomId,
   targetClassroomId,
-  repositories,
+  repositoriesWithQuizzes,
   alreadyCopied,
-  declinedRepositoryIds,
   stripDeadlines = true,
 }: {
   sourceClassroomId: string;
   targetClassroomId: string;
-  repositories: Readonly<Record<string, string>>;
+  repositoriesWithQuizzes: Readonly<Record<string, string>>;
   alreadyCopied: Readonly<Record<string, string>>;
-  declinedRepositoryIds: readonly string[];
   stripDeadlines?: boolean;
 }): Promise<{ quizzes: number; idMap: Record<string, string> }> => {
-  const declined = new Set(declinedRepositoryIds);
   const copied = Object.keys(alreadyCopied);
-  const sourceQuizzes = (
-    await getPrisma().quiz.findMany({
-      where: {
-        classroom_id: sourceClassroomId,
-        assignment: { is: null },
-        ...(copied.length > 0 ? { id: { notIn: copied } } : {}),
-      },
-      orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
-    })
-  ).filter(quiz => !(quiz.repository_id && declined.has(quiz.repository_id)));
+  const withQuizzes = Object.keys(repositoriesWithQuizzes);
+  const sourceQuizzes = await getPrisma().quiz.findMany({
+    where: {
+      classroom_id: sourceClassroomId,
+      assignment: { is: null },
+      OR: [
+        { repository_id: null },
+        ...(withQuizzes.length > 0 ? [{ repository_id: { in: withQuizzes } }] : []),
+      ],
+      ...(copied.length > 0 ? { id: { notIn: copied } } : {}),
+    },
+    orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+  });
   if (sourceQuizzes.length === 0) return { quizzes: 0, idMap: {} };
 
   const idMap: Record<string, string> = {};
   const data = sourceQuizzes.map(quiz => {
     const id = randomUUID();
     idMap[quiz.id] = id;
-    const repositoryId = quiz.repository_id ? (repositories[quiz.repository_id] ?? null) : null;
+    const repositoryId = quiz.repository_id
+      ? (repositoriesWithQuizzes[quiz.repository_id] ?? null)
+      : null;
     return {
       id,
       ...quizCopyData(quiz, targetClassroomId, repositoryId, { setDraft: true, stripDeadlines }),

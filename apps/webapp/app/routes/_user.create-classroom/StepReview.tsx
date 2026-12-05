@@ -13,6 +13,7 @@ import type {
   ImportableClassroom,
 } from './types';
 import FreePlanCopyNotice from './FreePlanCopyNotice';
+import { quizzesToImport } from './utils';
 
 interface StepReviewProps {
   formValues: CreateClassroomFormValues;
@@ -88,11 +89,14 @@ const StepReview = ({
     sourceClassroom.repositories?.forEach(m => {
       if (selectedModules.has(m.id)) {
         totalAssignments += m._count?.assignments || 0;
-        const config = selectedModules.get(m.id);
-        if (config?.includeQuizzes) {
-          totalQuizzes += m._count?.quizzes || 0;
-        }
       }
+    });
+    totalQuizzes = quizzesToImport({
+      repositories: sourceClassroom.repositories ?? [],
+      selectedModules,
+      quizzesInNoModule: sourceClassroom.quizzes_in_no_module ?? 0,
+      quizzesOffered,
+      modulesSelected: !!importSelections?.modules,
     });
   }
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { slugify, slugifyInput } from '../utils.ts';
+import { quizzesToImport, slugify, slugifyInput } from '../utils.ts';
 
 describe('slugify', () => {
   it('normalizes a name into a slug', () => {
@@ -59,5 +59,44 @@ describe('slugifyInput', () => {
   it('leaves a value that slugify then settles on blur', () => {
     expect(slugify(slugifyInput('cs-101-'))).toBe('cs-101');
     expect(slugify(slugifyInput('CS 101 -- Fall'))).toBe('cs-101-fall');
+  });
+});
+
+describe('quizzesToImport', () => {
+  const repositories = [
+    { id: 'r1', title: 'lab-1', type: 'INDIVIDUAL', _count: { assignments: 2, quizzes: 3 } },
+    { id: 'r2', title: 'lab-2', type: 'INDIVIDUAL', _count: { assignments: 1, quizzes: 4 } },
+    { id: 'r3', title: 'lab-3', type: 'INDIVIDUAL', _count: { assignments: 1, quizzes: 5 } },
+  ];
+  const count = (
+    picked: Array<[string, boolean]>,
+    { offered = true, modules = false, inNoModule = 2 } = {}
+  ) =>
+    quizzesToImport({
+      repositories,
+      selectedModules: new Map(picked.map(([id, includeQuizzes]) => [id, { includeQuizzes }])),
+      quizzesInNoModule: inNoModule,
+      quizzesOffered: offered,
+      modulesSelected: modules,
+    });
+
+  it("adds the quizzes in no module to the picked repositories' quizzes when quizzes are copied", () => {
+    // r1 with its quizzes, r2 without, r3 not picked.
+    expect(
+      count([
+        ['r1', true],
+        ['r2', false],
+      ])
+    ).toBe(3 + 2);
+  });
+
+  it('adds them when only the modules bring quizzes', () => {
+    expect(count([['r1', false]], { modules: true })).toBe(2);
+  });
+
+  it('adds none when no quizzes are copied: none picked with quizzes and no modules, or not offered', () => {
+    expect(count([['r1', false]])).toBe(0);
+    expect(count([['r1', true]], { offered: false })).toBe(3);
+    expect(count([['r1', false]], { offered: false, modules: true })).toBe(0);
   });
 });

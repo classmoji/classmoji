@@ -17,9 +17,10 @@
  *     failed first run missed;
  *   - with no background run (calendar and repositories only) the create
  *     request copies the links whose ends it made, and makes no job;
- *   - the quizzes in no module are copied wherever quizzes are (not those of a
- *     repository picked without its quizzes, and once only for those the
- *     repository copy brought), as drafts, with no assignment;
+ *   - the quizzes in no module are copied wherever quizzes are, when they
+ *     have no repository or their repository was copied with its quizzes
+ *     (once only for those the repository copy brought), as drafts, with no
+ *     assignment; not those of a repository not picked or picked without;
  *   - someone who neither owns nor teaches the source (B) is refused before
  *     anything is copied; B's own import into Y gets only Y's links.
  *
@@ -938,15 +939,15 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
     });
     const named = (name: string) => copies.filter(q => q.name === `${name} ${suite}`);
     expect(named('Loose')).toHaveLength(1);
-    expect(named('Loose unpicked')).toHaveLength(1);
-    // Picked without its quizzes: left out. Brought by its repository: once.
+    // A repository not picked, or picked without its quizzes: left out.
+    // Picked with them: once, on its copy.
+    expect(named('Loose unpicked')).toHaveLength(0);
     expect(named('Loose declined')).toHaveLength(0);
     expect(named('Loose picked')).toHaveLength(1);
-    for (const copy of [...named('Loose'), ...named('Loose unpicked')]) {
+    for (const copy of [...named('Loose'), ...named('Loose picked')]) {
       expect(copy).toMatchObject({ status: 'DRAFT', due_date: null, assignment: null });
     }
-    // Its repository was not copied: it names none (never the source's).
-    expect(named('Loose unpicked')[0].repository_id).toBeNull();
+    expect(named('Loose')[0].repository_id).toBeNull();
     expect(named('Loose picked')[0].repository_id).toBe(inTarget.X[src.R1]);
     // The placed quizzes came as before, once each.
     expect(named('Quiz one')).toHaveLength(1);
@@ -955,14 +956,30 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
     for (const copy of copies) expect(foreignIds.has(copy.id)).toBe(false);
   });
 
+  it('copies only the quizzes with no repository when no repository came with its quizzes', async () => {
+    // As after a failed repository copy: the allow-list is empty.
+    const T = await makeClassroom('t', ownerA);
+    const repositoryImport = await import('../repositoryImport.service.ts');
+    const result = await repositoryImport.copyQuizzesInNoModule({
+      sourceClassroomId: S,
+      targetClassroomId: T,
+      repositoriesWithQuizzes: {},
+      alreadyCopied: {},
+    });
+    const copies = await prisma.quiz.findMany({ where: { classroom_id: T } });
+    expect(result.quizzes).toBe(1);
+    expect(copies.map(q => [q.name, q.repository_id])).toEqual([[`Loose ${suite}`, null]]);
+  });
+
   it('hands the links phase its maps on the job, and seeds the phase', async () => {
     const job = await jobOf(X);
     expect(job.progress.phases.links?.status).toBe('pending');
     expect(Object.keys(job.progress.id_maps?.calendar_events ?? {}).sort()).toEqual(
       [src.E1, src.E2].sort()
     );
-    // The request's quiz count holds the quizzes in no module it copied.
-    expect(job.progress.counts?.quizzes).toBe(4);
+    // The request's quiz count holds the quizzes in no module it copied:
+    // Quiz two and Loose picked with R1, and Loose.
+    expect(job.progress.counts?.quizzes).toBe(3);
   });
 
   it('refuses B on a source B neither owns nor teaches, before anything is copied', async () => {

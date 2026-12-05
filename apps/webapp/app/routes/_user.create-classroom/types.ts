@@ -39,6 +39,11 @@ export interface ImportableClassroom {
     [key: string]: unknown;
   } | null;
   repositories?: ClassroomModule[];
+  /**
+   * Quizzes with no assignment and no repository: the import copies them
+   * whenever it copies quizzes, beside the picked repositories' quizzes.
+   */
+  quizzes_in_no_module?: number;
   _count?: {
     pages: number;
     slides: number;
