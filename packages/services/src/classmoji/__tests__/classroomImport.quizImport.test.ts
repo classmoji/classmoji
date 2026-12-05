@@ -353,9 +353,10 @@ describe('classroom import: quizzes in no module', () => {
     expect(mocks.copyQuizzesInNoModule).toHaveBeenCalledWith({
       sourceClassroomId: 'source-1',
       targetClassroomId: 'new-classroom',
-      // repo-2 was picked without its quizzes: not a repository whose
-      // quizzes in no module come along.
-      repositoriesWithQuizzes: { 'repo-1': 'new-repo-1' },
+      // repo-2 was picked without its quizzes: its quizzes stay behind, the
+      // modules phase's rule (the job's repositories give it the same list).
+      declinedRepositoryIds: ['repo-2'],
+      repositoryCopies: { 'repo-1': 'new-repo-1', 'repo-2': 'new-repo-2' },
       alreadyCopied: { 'q-src-1': 'q-new-1' },
       stripDeadlines: true,
     });
@@ -370,14 +371,28 @@ describe('classroom import: quizzes in no module', () => {
     );
   });
 
-  it('copies only those with no repository when the repository copy failed', async () => {
+  it('when the repository copy failed, still leaves out only the declined repositories, with no copies', async () => {
     mocks.cloneModulesWithRelations.mockRejectedValue(new Error('transaction failed'));
 
     await call();
 
     expect(mocks.copyQuizzesInNoModule).toHaveBeenCalledWith(
-      expect.objectContaining({ repositoriesWithQuizzes: {}, alreadyCopied: {} })
+      expect.objectContaining({
+        declinedRepositoryIds: ['repo-2'],
+        repositoryCopies: {},
+        alreadyCopied: {},
+      })
     );
+  });
+
+  it('declines the same repositories the modules phase reads from the job', async () => {
+    await call();
+    const declined = (
+      mocks.copyQuizzesInNoModule.mock.calls[0][0] as { declinedRepositoryIds: string[] }
+    ).declinedRepositoryIds;
+    const jobRepositories = storedConfigs() as Array<{ id: string; includeQuizzes?: boolean }>;
+    // The task's own expression (`importModulesTask`).
+    expect(declined).toEqual(jobRepositories.filter(r => r.includeQuizzes !== true).map(r => r.id));
   });
 
   it('copies none where quizzes are not copied', async () => {

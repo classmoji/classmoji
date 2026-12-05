@@ -497,6 +497,15 @@ describe('importModules — items, modules and quizzes', () => {
           ...data,
         })),
       },
+      // The target classroom's repositories: 'r-dst' only.
+      repository: {
+        findMany: vi.fn(
+          async ({ where }: { where: { id: { in: string[] }; classroom_id: string } }) =>
+            where.classroom_id === 'target-classroom'
+              ? where.id.in.filter(id => id === 'r-dst').map(id => ({ id }))
+              : []
+        ),
+      },
     };
     const run = (maps: Partial<ModuleImportIdMaps> = {}, options = {}) =>
       importModules(
@@ -608,6 +617,34 @@ describe('importModules — items, modules and quizzes', () => {
 
     await run();
     expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBe('r-dst');
+  });
+
+  it("drops a repository map entry that is not the target's: the quiz lands on no repository", async () => {
+    const { tx, run } = setup({
+      assignments: [
+        { ...QUIZ_ASSIGNMENT, quiz: { ...QUIZ_ASSIGNMENT.quiz, repository_id: 'r-src' } },
+      ],
+    });
+
+    // The "copy" is the source repository itself (or any row outside the target).
+    await run({ repositories: { 'r-src': 'r-src' } });
+    expect(tx.repository.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['r-src'] }, classroom_id: 'target-classroom' },
+      select: { id: true },
+    });
+    expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBeNull();
+  });
+
+  it('brings a quiz of a repository not picked, on no repository', async () => {
+    const { tx, run } = setup({
+      assignments: [
+        { ...QUIZ_ASSIGNMENT, quiz: { ...QUIZ_ASSIGNMENT.quiz, repository_id: 'r-unpicked' } },
+      ],
+    });
+
+    const summary = await run({}, { declinedQuizRepositoryIds: ['r-src'] });
+    expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBeNull();
+    expect(summary.quizzes).toBe(1);
   });
 
   it('leaves out the quizzes of a repository brought without its quizzes', async () => {

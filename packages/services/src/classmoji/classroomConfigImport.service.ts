@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
 import { ModuleItemType } from '@classmoji/database/client';
+import { importBringsQuiz } from '@classmoji/utils';
 import { isAllowedModel } from '@classmoji/utils/ai-models';
 import { meetingLinkForCopy } from './calendarPolicy.ts';
 import {
@@ -9,6 +10,7 @@ import {
   cloneQuiz,
   cloneQuizAssignment,
   ensureTargetModule,
+  repositoryCopiesInTarget,
 } from './repositoryImport.service.ts';
 
 type RepositoryImportClient = Prisma.TransactionClient | ReturnType<typeof getPrisma>;
@@ -515,10 +517,11 @@ export interface ImportModulesSummary {
  * assignment of a source module is: its quiz
  * is copied unless an earlier phase copied it (`idMaps.quizzes`; that phase
  * also gave it its assignment), with its repository link mapped through
- * `idMaps.repositories` or dropped, and its assignment is created in the
+ * `idMaps.repositories` (a copy proven to be in the target) or dropped, and its assignment is created in the
  * target module, unpublished, deadlines stripped unless `stripDeadlines` is
  * false. A quiz whose repository the user chose to bring WITHOUT its quizzes
- * (`declinedQuizRepositoryIds`) is left out. Each quiz and its assignment are
+ * (`declinedQuizRepositoryIds`) is left out (`importBringsQuiz`, the rule
+ * `copyQuizzesInNoModule` shares). Each quiz and its assignment are
  * written together, in one transaction when `tx` is not one already.
  *
  * @param {string} sourceClassroomId - Classroom to copy modules from
@@ -543,6 +546,14 @@ export const importModules = async (
 ): Promise<ImportModulesSummary> => {
   const { quizzesImported = true, stripDeadlines = true } = options;
   const declined = new Set(options.declinedQuizRepositoryIds ?? []);
+  // A copied quiz's repository: the copy of its own, proven to be a
+  // repository of the target, else none. Never a source id. Read once, the
+  // first time a quiz on a repository is copied.
+  let repositoryCopies: Promise<Record<string, string>> | null = null;
+  const repositoryCopyOf = async (sourceRepositoryId: string) => {
+    repositoryCopies ??= repositoryCopiesInTarget(idMaps.repositories, targetClassroomId, tx);
+    return (await repositoryCopies)[sourceRepositoryId] ?? null;
+  };
   const sourceModules = await tx.module.findMany({
     where: { classroom_id: sourceClassroomId },
     include: {
@@ -661,7 +672,7 @@ export const importModules = async (
     for (const assignment of sourceModule.assignments) {
       const sourceQuiz = assignment.quiz;
       if (!sourceQuiz) continue;
-      if (sourceQuiz.repository_id && declined.has(sourceQuiz.repository_id)) continue;
+      if (!importBringsQuiz(sourceQuiz.repository_id, declined)) continue;
 
       const copiedId = idMaps.quizzes[sourceQuiz.id] ?? summary.id_maps.quizzes[sourceQuiz.id];
       await together(async client => {
@@ -693,7 +704,7 @@ export const importModules = async (
         }
         if (!target) {
           const repositoryId = sourceQuiz.repository_id
-            ? (idMaps.repositories[sourceQuiz.repository_id] ?? null)
+            ? await repositoryCopyOf(sourceQuiz.repository_id)
             : null;
           const cloned = await cloneQuiz(
             sourceQuiz.id,

@@ -956,15 +956,17 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
     });
     const named = (name: string) => copies.filter(q => q.name === `${name} ${suite}`);
     expect(named('Loose')).toHaveLength(1);
-    // A repository not picked, or picked without its quizzes: left out.
-    // Picked with them: once, on its copy.
-    expect(named('Loose unpicked')).toHaveLength(0);
+    // The modules phase's rule: a repository picked without its quizzes:
+    // left out. Not picked: comes, on no repository. Picked with them: once,
+    // on its copy.
     expect(named('Loose declined')).toHaveLength(0);
+    expect(named('Loose unpicked')).toHaveLength(1);
     expect(named('Loose picked')).toHaveLength(1);
-    for (const copy of [...named('Loose'), ...named('Loose picked')]) {
+    for (const copy of [...named('Loose'), ...named('Loose unpicked'), ...named('Loose picked')]) {
       expect(copy).toMatchObject({ status: 'DRAFT', due_date: null, assignment: null });
     }
     expect(named('Loose')[0].repository_id).toBeNull();
+    expect(named('Loose unpicked')[0].repository_id).toBeNull();
     expect(named('Loose picked')[0].repository_id).toBe(inTarget.X[src.R1]);
     // The placed quizzes came as before, once each.
     expect(named('Quiz one')).toHaveLength(1);
@@ -973,19 +975,45 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
     for (const copy of copies) expect(foreignIds.has(copy.id)).toBe(false);
   });
 
-  it('copies only the quizzes with no repository when no repository came with its quizzes', async () => {
-    // As after a failed repository copy: the allow-list is empty.
+  it('after a failed repository copy, brings every quiz but the declined ones, on no repository', async () => {
+    // As the request calls it when the repository copy failed: no copies, R1
+    // still picked with its quizzes, R2 without.
     const T = await makeClassroom('t', ownerA);
     const repositoryImport = await import('../repositoryImport.service.ts');
     const result = await repositoryImport.copyQuizzesInNoModule({
       sourceClassroomId: S,
       targetClassroomId: T,
-      repositoriesWithQuizzes: {},
+      declinedRepositoryIds: [src.R2],
+      repositoryCopies: {},
+      alreadyCopied: {},
+    });
+    const copies = await prisma.quiz.findMany({
+      where: { classroom_id: T },
+      orderBy: { name: 'asc' },
+    });
+    expect(result.quizzes).toBe(3);
+    expect(copies.map(q => [q.name, q.repository_id])).toEqual([
+      [`Loose ${suite}`, null],
+      [`Loose picked ${suite}`, null],
+      [`Loose unpicked ${suite}`, null],
+    ]);
+  });
+
+  it("never lands a quiz on a repository outside the target, the source's own included", async () => {
+    // Repository "copies" that are a source repository and another
+    // classroom's: neither is the target's, so the quizzes land on none.
+    const T = await makeClassroom('t2', ownerA);
+    const repositoryImport = await import('../repositoryImport.service.ts');
+    await repositoryImport.copyQuizzesInNoModule({
+      sourceClassroomId: S,
+      targetClassroomId: T,
+      declinedRepositoryIds: [src.R2],
+      repositoryCopies: { [src.R1]: src.R1, [src.R3]: src.OR },
       alreadyCopied: {},
     });
     const copies = await prisma.quiz.findMany({ where: { classroom_id: T } });
-    expect(result.quizzes).toBe(1);
-    expect(copies.map(q => [q.name, q.repository_id])).toEqual([[`Loose ${suite}`, null]]);
+    expect(copies).toHaveLength(3);
+    for (const copy of copies) expect(copy.repository_id).toBeNull();
   });
 
   it('hands the links phase its maps on the job, and seeds the phase', async () => {
@@ -995,8 +1023,9 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
       [src.E1, src.E2].sort()
     );
     // The request's quiz count holds the quizzes in no module it copied:
-    // Quiz two and Loose picked with R1, and Loose.
-    expect(job.progress.counts?.quizzes).toBe(3);
+    // Quiz two and Loose picked with R1, Loose, and Loose unpicked (R3 not
+    // picked).
+    expect(job.progress.counts?.quizzes).toBe(4);
   });
 
   describe('the student start page', () => {
