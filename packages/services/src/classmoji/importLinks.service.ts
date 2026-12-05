@@ -428,10 +428,11 @@ const DISPLAY_ORDER = [
 /**
  * Put each copied module's assignments back in the source module's order.
  *
- * The copiers each append after the module's last assignment when they run:
- * the create request's REPO and FORM assignments first, the background modules
- * phase's QUIZ assignments later, so a module came out grouped by kind rather
- * than in its source order. This reorders every target module that is the
+ * The copiers place assignments as they run, by kind: the create request's
+ * REPO copies at the column's default position (0), its quiz and FORM copies
+ * after the module's last assignment, and the background modules phase's
+ * QUIZ copies after those, so a module came out grouped by kind rather than
+ * in its source order. This reorders every target module that is the
  * copy of a source module (`idMaps.modules`): the assignments matched to an
  * assignment of THAT source module (the same match `copyImportLinks` uses:
  * a REPO one by its repository's copy and title, a QUIZ one by its quiz's
@@ -456,10 +457,16 @@ export async function orderImportedModuleAssignments({
   sourceClassroomId,
   targetClassroomId,
   idMaps,
+  timeoutMs = MODULE_ORDER_TX_TIMEOUT_MS,
 }: {
   sourceClassroomId: string;
   targetClassroomId: string;
   idMaps: ModuleOrderIdMaps;
+  /**
+   * Each module's transaction limit, Prisma's and its statements' (tests
+   * shorten it).
+   */
+  timeoutMs?: number;
 }): Promise<ModuleOrderSummary> {
   const prisma = getPrisma();
   const summary: ModuleOrderSummary = { modules: 0, assignments: 0 };
@@ -528,7 +535,7 @@ export async function orderImportedModuleAssignments({
 
     const written = await prisma.$transaction(
       async tx => {
-        await limitStatements(tx, MODULE_ORDER_TX_TIMEOUT_MS);
+        await limitStatements(tx, timeoutMs);
         const locked = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM modules
           WHERE id = ${targetModuleId} AND classroom_id = ${targetClassroomId}
@@ -563,7 +570,7 @@ export async function orderImportedModuleAssignments({
         }
         return count;
       },
-      { timeout: MODULE_ORDER_TX_TIMEOUT_MS }
+      { timeout: timeoutMs }
     );
     if (written > 0) {
       summary.modules += 1;

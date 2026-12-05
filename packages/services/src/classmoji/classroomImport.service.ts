@@ -25,6 +25,7 @@ import {
   FREE_PLAN_COPY_NOTE,
   importFinishedAuditData,
   isImportNote,
+  MODULE_ORDER_WARNING,
   withCounts,
   withIdMaps,
   type ImportPhaseCounts,
@@ -517,12 +518,14 @@ export async function run({
     }
 
     // Each copied module's assignments in the source's order: the repository
-    // and form copies each appended theirs in turn, by kind. Always, like the
-    // links above: a background run without a links phase (templates only)
-    // or on a worker older than the step never orders them, and with a links
-    // phase it orders them again once the modules phase has added the quiz
-    // assignments (idempotent: a module already in order is not written).
-    // Logged only, never a warning: the classroom is complete either way.
+    // and form copies placed theirs by kind (a REPO copy at the column's
+    // default position, the others after the module's last). Always: this is the order an import
+    // with no job keeps, and the backstop for a job whose links phase never
+    // runs (no job could be made, a worker older than that phase, a failure
+    // before it that is never retried). With a links phase that phase orders
+    // the modules again once the quiz assignments exist, and records it; this
+    // request records nothing. A failure warns only when no links phase is
+    // planned: with one, that phase orders them anyway.
     try {
       await importLinksService.orderImportedModuleAssignments({
         sourceClassroomId,
@@ -536,6 +539,7 @@ export async function run({
       });
     } catch (error: unknown) {
       console.error('Error ordering imported module assignments:', error);
+      if (!linksInBackground) importWarnings.push(MODULE_ORDER_WARNING);
     }
   }
 

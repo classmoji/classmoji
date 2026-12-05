@@ -87,6 +87,7 @@ vi.mock('../importProgress.ts', async importOriginal => {
     // The notes and their rule, as they are.
     API_KEYS_STRIPPED_NOTE: real.API_KEYS_STRIPPED_NOTE,
     FREE_PLAN_COPY_NOTE: real.FREE_PLAN_COPY_NOTE,
+    MODULE_ORDER_WARNING: real.MODULE_ORDER_WARNING,
     isImportNote: real.isImportNote,
     applyPhaseUpdates: vi.fn(() => ({})),
     buildInitialProgress: vi.fn(() => ({})),
@@ -520,13 +521,13 @@ describe('classroom import: links', () => {
 
 describe("classroom import: each module's assignment order", () => {
   it('orders the modules this request filled, with or without a links phase after it', async () => {
-    // With a links phase (modules selected), and without one (no content).
-    const contents: Array<Record<string, boolean>> = [{ modules: true }, {}];
+    // Without one (no content), and with one (modules): the request is the
+    // backstop for a job whose links phase never runs.
+    const contents: Array<Record<string, boolean>> = [{}, { modules: true }];
     for (const content of contents) {
       mocks.orderImportedModuleAssignments.mockClear();
       await call(REPOS, {}, content);
-      expect(mocks.orderImportedModuleAssignments).toHaveBeenCalledTimes(1);
-      expect(mocks.orderImportedModuleAssignments).toHaveBeenCalledWith({
+      expect(mocks.orderImportedModuleAssignments).toHaveBeenCalledExactlyOnceWith({
         sourceClassroomId: 'source-1',
         targetClassroomId: 'new-classroom',
         idMaps: {
@@ -539,7 +540,7 @@ describe("classroom import: each module's assignment order", () => {
     }
   });
 
-  it('after the links, and a failure is logged, never a warning', async () => {
+  it('after the links; a failure warns when no links phase is planned', async () => {
     const calls: string[] = [];
     mocks.copyImportLinks.mockImplementationOnce(async () => {
       calls.push('links');
@@ -552,13 +553,21 @@ describe("classroom import: each module's assignment order", () => {
 
     const result = (await call([{ id: 'repo-1' }], { calendar: true }, {})) as {
       importWarnings: string[];
+      successMessage: string;
     };
 
     expect(calls).toEqual(['links', 'order']);
-    expect(result.importWarnings).toEqual([]);
-    expect(console.error).toHaveBeenCalledWith(
-      'Error ordering imported module assignments:',
-      expect.any(Error)
+    expect(result.importWarnings).toEqual([
+      "Some modules' assignments could not be put in the source class's order.",
+    ]);
+    expect(result.successMessage).toMatch(/^Classroom created/);
+  });
+
+  it('a failure does not warn when a links phase is planned: that phase orders them', async () => {
+    mocks.orderImportedModuleAssignments.mockRejectedValueOnce(new Error('db down'));
+    const result = (await call(REPOS, {}, { modules: true })) as { importWarnings: string[] };
+    expect(result.importWarnings).not.toContain(
+      "Some modules' assignments could not be put in the source class's order."
     );
   });
 });

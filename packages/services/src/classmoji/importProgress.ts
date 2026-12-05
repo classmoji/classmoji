@@ -193,6 +193,15 @@ export interface ImportProgress {
    */
   start_page_source_id?: string;
   /**
+   * True once the links phase has put every copied module's assignments in
+   * the source's order (`orderImportedModuleAssignments`), which it does once
+   * per import: a later run of that phase (a retry) leaves the modules as they
+   * are, so an order someone made after the import ordered them is kept.
+   * Only the links phase sets it (only then does every assignment exist);
+   * absent on jobs made before it existed. Never shown.
+   */
+  modules_ordered?: boolean;
+  /**
    * What each finished phase actually imported, accumulated as the run goes.
    * The action seeds the phases it ran synchronously; the task adds its own.
    * `buildSummaryParts` turns this into the final success line — which is why
@@ -384,6 +393,11 @@ export function applyPhaseUpdates(
   return updates.reduce(applyPhaseUpdate, progress);
 }
 
+/** Mark the copied modules as ordered (see `modules_ordered`; returns a new object). */
+export function withModulesOrdered(progress: ImportProgress): ImportProgress {
+  return { ...progress, modules_ordered: true };
+}
+
 /** Attach the final success-message parts (returns a new object). */
 export function withSummaryParts(progress: ImportProgress, parts: string[]): ImportProgress {
   return { ...progress, parts };
@@ -550,6 +564,14 @@ const FINISHED_COUNT_KEYS = [
 /** A count as stored, or 0: a non-negative whole number only. */
 const countOf = (value: unknown) =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0;
+
+/**
+ * The item warning an import adds when it could not put some copied modules'
+ * assignments back in the source class's order (`orderImportedModuleAssignments`).
+ * Everything was copied; only the order may differ. Fixed text.
+ */
+export const MODULE_ORDER_WARNING =
+  "Some modules' assignments could not be put in the source class's order.";
 
 /**
  * A job warning that is a note about what the importer may copy, not an item

@@ -127,6 +127,23 @@ describe('classroom-import: the links phase in the plan', () => {
     );
   });
 
+  it("keeps the links child's ordering record through the job's FAILED and COMPLETED writes", async () => {
+    for (const outcome of [{ ok: false, error: new Error('links away') }, { ok: true }] as const) {
+      jobRow = jobWith(buildInitialProgress({ modules: true, links: true }));
+      // The child records the ordering on the row, then succeeds or fails.
+      linksStep.mockImplementationOnce(async () => {
+        jobRow = {
+          ...jobRow,
+          progress: { ...(jobRow?.progress as object), modules_ordered: true },
+        };
+        return outcome;
+      });
+      await runOrchestrator({ importJobId: 'job-1', auditActor: ACTOR });
+      expect(jobRow?.status).toBe(outcome.ok ? 'COMPLETED' : 'FAILED');
+      expect((jobRow?.progress as { modules_ordered?: boolean }).modules_ordered).toBe(true);
+    }
+  });
+
   it('is never planned for a job made before links were copied, which completes as before', async () => {
     const progress = buildInitialProgress({ modules: true });
     const { links: _links, ...phases } = progress.phases;
@@ -399,18 +416,71 @@ describe('import-links: the child', () => {
       expect(jobRow?.warnings).toEqual([]);
     });
 
-    it('a failed ordering still copies the links and sets the start page, then fails the phase', async () => {
+    it('a failed ordering is a warning: the links are copied, the start page set, the phase done', async () => {
       jobRow = withStartPage();
       copyImportLinks.mockResolvedValue({
-        content_links: 0,
+        content_links: 3,
         placed_links: 0,
         calendar_links: 0,
         left_out: 0,
       });
       orderImportedModuleAssignments.mockRejectedValueOnce(new Error('db away'));
-      await expect(runLinks({ importJobId: 'job-1' })).rejects.toThrow('db away');
+      await runLinks({ importJobId: 'job-1' });
       expect(copyImportLinks).toHaveBeenCalledTimes(1);
       expect(placeStartPage).toHaveBeenCalledTimes(1);
+      expect(jobRow?.warnings).toEqual([
+        "Some modules' assignments could not be put in the source class's order.",
+      ]);
+      expect(phase()).toBe('done');
+      expect(counts()).toMatchObject({ content_links: 3 });
+    });
+
+    it('a failed ordering beside a failed link copy: the phase fails on the links, no warning', async () => {
+      jobRow = withStartPage();
+      copyImportLinks.mockRejectedValueOnce(new Error('links away'));
+      orderImportedModuleAssignments.mockRejectedValueOnce(new Error('db away'));
+      await expect(runLinks({ importJobId: 'job-1' })).rejects.toThrow('links away');
+      expect(jobRow?.warnings).toEqual([]);
+    });
+  });
+
+  describe('orders the copied modules once per import (`modules_ordered`)', () => {
+    const ordered = () => (jobRow?.progress as { modules_ordered?: boolean }).modules_ordered;
+    const LINKS = { content_links: 0, placed_links: 0, calendar_links: 0, left_out: 0 };
+
+    it('records it after a successful ordering', async () => {
+      jobRow = jobWith(buildInitialProgress({ modules: true, links: true }));
+      copyImportLinks.mockResolvedValue(LINKS);
+      await runLinks({ importJobId: 'job-1' });
+      expect(orderImportedModuleAssignments).toHaveBeenCalledTimes(1);
+      expect(ordered()).toBe(true);
+    });
+
+    it('records nothing when the ordering throws', async () => {
+      jobRow = jobWith(buildInitialProgress({ modules: true, links: true }));
+      copyImportLinks.mockResolvedValue(LINKS);
+      orderImportedModuleAssignments.mockRejectedValueOnce(new Error('db away'));
+      await runLinks({ importJobId: 'job-1' });
+      expect(ordered()).toBeUndefined();
+    });
+
+    it('records it even when the link copy then fails the phase', async () => {
+      jobRow = jobWith(buildInitialProgress({ modules: true, links: true }));
+      copyImportLinks.mockRejectedValueOnce(new Error('links away'));
+      await expect(runLinks({ importJobId: 'job-1' })).rejects.toThrow('links away');
+      expect(ordered()).toBe(true);
+    });
+
+    it('skips the ordering when an earlier run recorded it (a retry)', async () => {
+      jobRow = jobWith({
+        ...buildInitialProgress({ modules: true, links: true }),
+        modules_ordered: true,
+      });
+      copyImportLinks.mockResolvedValue(LINKS);
+      await runLinks({ importJobId: 'job-1' });
+      expect(orderImportedModuleAssignments).not.toHaveBeenCalled();
+      expect(copyImportLinks).toHaveBeenCalledTimes(1);
+      expect(ordered()).toBe(true);
     });
   });
 

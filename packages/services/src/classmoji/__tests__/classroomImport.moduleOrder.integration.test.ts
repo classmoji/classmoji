@@ -2,9 +2,9 @@
  * The class-to-class import keeps each module's assignments in the source's
  * order, against a REAL Postgres.
  *
- * The copiers each append after the module's last assignment when they run:
- * the create request's REPO and FORM assignments first, the modules phase's
- * QUIZ assignments later. `importLinks.orderImportedModuleAssignments`, run by
+ * The copiers place assignments by kind as they run: the create request's
+ * REPO copies at the column's default position (0), its quiz and FORM copies
+ * after the module's last assignment, the modules phase's QUIZ copies later. `importLinks.orderImportedModuleAssignments`, run by
  * the request and again by the links phase, puts them back:
  *
  *   1. a source module of quiz, quiz, FORM, REPO, quiz (created out of order)
@@ -19,7 +19,18 @@
  *   5. two source modules are ordered each from its own source module;
  *   6. a source module never rearranged by hand (every row on one position,
  *      shown by deadline) reads in that order, though the copy's deadlines
- *      are stripped and its rows were created in another order.
+ *      are stripped and its rows were created in another order;
+ *   7. "Week 1": REPO copies at the column's default position, a quiz of a
+ *      repository copied in the request, a form and a second repository's
+ *      assignment, every source row at one position: the copy lists the six
+ *      in source order, and a control module beside it too;
+ *   8. the create request orders on its own: an import with no job, and one
+ *      whose job could not be made;
+ *   9. the order step's statements are held to its transaction's limit.
+ *
+ * The links phase orders once per import (`modules_ordered`, set by the task;
+ * its retry and the drag it must keep are tested in packages/tasks against
+ * the real task).
  *
  * The background phases are stood in for as the task runs them, from the job
  * row: the modules phase and the links phase through their services.
@@ -34,7 +45,12 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 
 import getPrisma from '@classmoji/database';
-import { withIdMaps, type ImportProgress, type ImportIdMaps } from '../importProgress.ts';
+import {
+  withIdMaps,
+  withModulesOrdered,
+  type ImportProgress,
+  type ImportIdMaps,
+} from '../importProgress.ts';
 
 // The background hand-off: accepted, never run (the test runs the phases).
 vi.mock('@trigger.dev/sdk', () => ({
@@ -210,7 +226,12 @@ describe.skipIf(!RUN)("an import keeps each module's assignments in the source's
     };
   };
 
-  /** What the `import-links` child does, from the job row. */
+  /**
+   * What the `import-links` child does, from the job row: the links, then
+   * the order once per import (skipped when `modules_ordered` is set, which
+   * a successful ordering sets). Answers the order step's summary, or null
+   * when it was skipped.
+   */
   const runLinksPhase = async (classroomId: string) => {
     const job = await jobOf(classroomId);
     const maps = job.progress.id_maps ?? {};
@@ -226,11 +247,18 @@ describe.skipIf(!RUN)("an import keeps each module's assignments in the source's
         calendar_events: maps.calendar_events ?? {},
       },
     });
-    return importLinks.orderImportedModuleAssignments({
+    if (job.progress.modules_ordered) return null;
+    const summary = await importLinks.orderImportedModuleAssignments({
       sourceClassroomId: job.source_classroom_id,
       targetClassroomId: classroomId,
       idMaps: await orderMapsOf(classroomId),
     });
+    const progress = withModulesOrdered((await jobOf(classroomId)).progress);
+    await prisma.importJob.update({
+      where: { id: job.id },
+      data: { progress: progress as unknown as object },
+    });
+    return summary;
   };
 
   /** Each module's assignment titles in the order the Modules page shows them. */
@@ -477,8 +505,19 @@ describe.skipIf(!RUN)("an import keeps each module's assignments in the source's
 
   it('(3) run again, it writes nothing', async () => {
     const before = await snapshot(X);
-    const again = await runLinksPhase(X);
-    expect(again).toEqual({ modules: 0, assignments: 0 });
+    // The links phase ordered once: its retry skips the order step.
+    expect((await jobOf(X)).progress.modules_ordered).toBe(true);
+    expect(await runLinksPhase(X)).toBeNull();
+    expect(await snapshot(X)).toEqual(before);
+    // And the step itself, with nothing recorded, writes nothing to a module
+    // already in order.
+    expect(
+      await importLinks.orderImportedModuleAssignments({
+        sourceClassroomId: S,
+        targetClassroomId: X,
+        idMaps: await orderMapsOf(X),
+      })
+    ).toEqual({ modules: 0, assignments: 0 });
     expect(await snapshot(X)).toEqual(before);
     expect(await listed(X)).toEqual(afterLinks);
     // Positions are 0..n-1 in display order.
@@ -594,5 +633,218 @@ describe.skipIf(!RUN)("an import keeps each module's assignments in the source's
     const now = await listed(X);
     expect(now[HTML]).toEqual(sourceListed[HTML].filter(title => title !== 'Lab'));
     expect(now[CSS]).toEqual([...sourceListed[CSS], 'Lab', 'Extra']);
+  });
+  describe('(7) "Week 1": the shape the creation-order rule got wrong', () => {
+    const WEEK1 = `Week 1 ${suite}`;
+    const WEEK2 = `Week 2 ${suite}`;
+    const w: Record<string, string> = {};
+    let W: string;
+    let sourceWeek: Record<string, string[]>;
+    const day = (d: number) => new Date(Date.UTC(2026, 8, d));
+    const repoQuiz = async (classroomId: string, name: string, repositoryId: string) =>
+      (
+        await prisma.quiz.create({
+          data: {
+            classroom_id: classroomId,
+            repository_id: repositoryId,
+            name,
+            rubric_prompt: 'Grade it.',
+            status: 'PUBLISHED',
+          },
+          select: { id: true },
+        })
+      ).id;
+    const PICKS = () => [
+      { id: w.labA, includeQuizzes: true },
+      { id: w.projectB, includeQuizzes: false },
+    ];
+    /** Import W into class T with `content`: the request only. */
+    const importW = async (T: string, content: Record<string, boolean>) => {
+      const prepared = await classroomImport.prepare(ownerA, {
+        sourceClassroomId: W,
+        repositories: PICKS(),
+        config: {},
+        content,
+      });
+      if ('error' in prepared) throw new Error(prepared.error);
+      return classroomImport.run({
+        state: prepared.state,
+        classroom: { id: T, slug: slugOf[T] },
+        gitOrgLogin: `mo-${suite}`,
+        actor: { userId: ownerA, role: 'OWNER', tool: 'web:classroom.import' },
+      });
+    };
+
+    beforeAll(async () => {
+      W = await makeClassroom('week-source', ownerA);
+      w.labA = await repository(W, `lab-a-${suite}`);
+      w.projectB = await repository(W, `project-b-${suite}`);
+      w.week1 = await module(W, WEEK1, 0);
+      w.week2 = await module(W, WEEK2, 1);
+      // Every row at position 0, never dragged: listed by deadline. Made in
+      // another order than they list.
+      w.qa = await quiz(W, `QA ${suite}`);
+      w.qb = await repoQuiz(W, `QB ${suite}`, w.labA);
+      w.form = await form(W, `Week survey ${suite}`);
+      const row = (data: Parameters<typeof assignment>[0]) => assignment(data);
+      await row({
+        module_id: w.week1,
+        type: 'REPO',
+        repository_id: w.labA,
+        title: 'Lab 2',
+        position: 0,
+        student_deadline: day(2),
+      });
+      await row({
+        module_id: w.week1,
+        type: 'REPO',
+        repository_id: w.projectB,
+        title: 'Project',
+        position: 0,
+        student_deadline: day(6),
+      });
+      await row({
+        module_id: w.week1,
+        type: 'FORM',
+        form_id: w.form,
+        title: `Week survey ${suite}`,
+        position: 0,
+        student_deadline: day(4),
+      });
+      await row({
+        module_id: w.week1,
+        type: 'QUIZ',
+        quiz_id: w.qb,
+        title: `QB ${suite}`,
+        position: 0,
+        student_deadline: day(3),
+      });
+      await row({
+        module_id: w.week1,
+        type: 'QUIZ',
+        quiz_id: w.qa,
+        title: `QA ${suite}`,
+        position: 0,
+        student_deadline: day(1),
+      });
+      // Made after "Lab 2", and sorts before it by title.
+      await row({
+        module_id: w.week1,
+        type: 'REPO',
+        repository_id: w.labA,
+        title: 'Lab 10',
+        position: 0,
+        student_deadline: day(5),
+      });
+      // The control: one REPO assignment and one quiz.
+      w.qc = await quiz(W, `QC ${suite}`);
+      await row({
+        module_id: w.week2,
+        type: 'REPO',
+        repository_id: w.labA,
+        title: 'Lab 3',
+        position: 0,
+        student_deadline: day(8),
+      });
+      await row({
+        module_id: w.week2,
+        type: 'QUIZ',
+        quiz_id: w.qc,
+        title: `QC ${suite}`,
+        position: 0,
+        student_deadline: day(7),
+      });
+      sourceWeek = await listed(W);
+    });
+
+    it('lists the six in source order after the request and the background phases', async () => {
+      expect(sourceWeek[WEEK1]).toEqual([
+        `QA ${suite}`,
+        'Lab 2',
+        `QB ${suite}`,
+        `Week survey ${suite}`,
+        'Lab 10',
+        'Project',
+      ]);
+      expect(sourceWeek[WEEK2]).toEqual([`QC ${suite}`, 'Lab 3']);
+
+      const T = await makeClassroom('week-t', ownerA);
+      await importW(T, { modules: true, forms: true });
+      await runModulesPhase(T);
+      await runLinksPhase(T);
+
+      const now = await listed(T);
+      expect(now[WEEK1]).toEqual(sourceWeek[WEEK1]);
+      expect(now[WEEK2]).toEqual(sourceWeek[WEEK2]);
+    });
+
+    it('(8) an import with no job is ordered by the create request', async () => {
+      // Repositories and forms only: nothing for the background.
+      const T = await makeClassroom('week-nojob', ownerA);
+      await importW(T, { forms: true });
+      expect(await prisma.importJob.count({ where: { classroom_id: T } })).toBe(0);
+      const now = await listed(T);
+      // QA has no repository and is placed: only the modules phase brings it,
+      // and QC with it.
+      expect(now[WEEK1]).toEqual(sourceWeek[WEEK1].filter(t => t !== `QA ${suite}`));
+      expect(now[WEEK2]).toEqual(['Lab 3']);
+    });
+
+    it('(8) an import whose job could not be made is ordered by the create request', async () => {
+      const T = await makeClassroom('week-nojobrow', ownerA);
+      // A job row already there for this class: the request's own create fails.
+      await prisma.importJob.create({
+        data: {
+          classroom_id: T,
+          source_classroom_id: W,
+          requested_by: ownerA,
+          status: 'COMPLETED',
+        },
+      });
+      const result = await importW(T, { modules: true, forms: true });
+      expect(result.importWarnings).toContain('could not start the background import');
+      const now = await listed(T);
+      expect(now[WEEK1]).toEqual(sourceWeek[WEEK1].filter(t => t !== `QA ${suite}`));
+    });
+  });
+
+  it("(9) holds the order step's statements to its transaction's limit, in Postgres", async () => {
+    // Another transaction holds X's HTML copy's module row lock longer than
+    // the limit; the order step's locked SELECT is cancelled at the limit.
+    const maps = await orderMapsOf(X);
+    let release!: () => void;
+    const released = new Promise<void>(resolve => (release = resolve));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>(resolve => (locked = resolve));
+    const holder = prisma.$transaction(
+      async tx => {
+        await tx.$queryRaw`SELECT id FROM modules WHERE id = ${maps.modules[src.M1]} FOR UPDATE`;
+        locked();
+        await released;
+      },
+      { timeout: 20_000 }
+    );
+    await lockTaken;
+    const safety = setTimeout(release, 4_000);
+    const started = Date.now();
+    try {
+      const outcome = await importLinks
+        .orderImportedModuleAssignments({
+          sourceClassroomId: S,
+          targetClassroomId: X,
+          idMaps: maps,
+          timeoutMs: 400,
+        })
+        .then(
+          () => 'done',
+          (error: unknown) => String((error as Error).message ?? error)
+        );
+      expect(outcome).toMatch(/statement timeout/i);
+      expect(Date.now() - started).toBeLessThan(3_000);
+    } finally {
+      clearTimeout(safety);
+      release();
+      await holder;
+    }
   });
 });
