@@ -458,10 +458,10 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     expect(await readyIn(X)).toHaveLength(4);
   });
 
-  it('a retry leaves a copy the new class deleted deleted, and counts it out', async () => {
+  it('a retry copies again a file whose copy was READY and is now deleted', async () => {
     const job = await jobOf(X);
     const deletedCopy = job.progress.id_maps!.media![file.U2];
-    // The new class's owner deletes the copy (a READY copy, tombstoned).
+    // The copy (READY, under its derived id) is tombstoned in the new class.
     await prisma.mediaObject.update({
       where: { id: deletedCopy },
       data: { status: 'DELETED', deleted_at: new Date() },
@@ -469,11 +469,39 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     const before = sent.filter(call => call.name === 'CopyObject').length;
 
     const { result } = await runMediaPhase(X);
-    expect(result).toEqual({ total: 3, inPlace: 3, stopped: false, warnings: [] });
-    expect(sent.filter(call => call.name === 'CopyObject').length).toBe(before);
-    expect((await readyIn(X)).map(row => row.filename)).not.toContain(
-      `unused-small-${suite}.pdf`
-    );
+    expect(result).toEqual({ total: 4, inPlace: 4, stopped: false, warnings: [] });
+    const made = sent.filter(call => call.name === 'CopyObject').slice(before);
+    expect(made).toHaveLength(1);
+    expect(String(made[0].input.CopySource)).toContain(file.U2);
+    expect(String(made[0].input.Key)).not.toContain(deletedCopy);
+    const ready = await readyIn(X);
+    expect(ready).toHaveLength(4);
+    expect(ready.map(row => row.filename)).toContain(`unused-small-${suite}.pdf`);
+  });
+
+  it('a content commit that failed discards its copies; the library pass brings the file back', async () => {
+    const D = await makeClassroom('d', ownerA);
+    expect(await importInto(D, ownerA, S)).not.toHaveProperty('error');
+    // The content phase copies the referenced file and records the pair as it
+    // lands; then its commit fails and it discards the copies it made, as
+    // `cloneContentRepo` does.
+    const { media, pairs } = await sessionFor(D);
+    await media.prepare([`![diagram](media://${file.REF})`]);
+    expect(Object.keys(pairs)).toEqual([file.REF]);
+    await saveProgress(D, { maps: { media: pairs } });
+    await media.discard();
+    const discarded = await prisma.mediaObject.findUniqueOrThrow({ where: { id: pairs[file.REF] } });
+    // What `deleteMedia` leaves: tombstoned, `ready_at` kept.
+    expect(discarded.status).toBe('DELETED');
+    expect(discarded.ready_at).not.toBeNull();
+
+    const { result, ticks } = await runMediaPhase(D);
+    expect(result).toEqual({ total: 4, inPlace: 4, stopped: false, warnings: [] });
+    expect(ticks[ticks.length - 1]).toEqual({ done: 4, total: 4 });
+    const ready = await readyIn(D);
+    expect(ready.map(row => row.filename)).toContain(`referenced-${suite}.png`);
+    expect(ready.map(row => row.id)).not.toContain(pairs[file.REF]);
+    expect((await jobOf(D)).progress.counts?.media_files).toBe(4);
   });
 
   it('a retry copies again a file whose copy never got as far as READY', async () => {

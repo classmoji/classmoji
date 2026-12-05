@@ -72,9 +72,10 @@ export { uuidV5 };
  * already copied is reused, and everything else goes through `copyOne`.
  * Unlike `prepare`, the pass warns nothing file by file: it answers a few
  * summaries, one per reason, which the caller stores in place of an earlier
- * run's; it asks the source again just before each reservation (a file deleted
- * there since its page was read is no longer part of the library); and it
- * leaves this import's copy deleted when the new class deleted it.
+ * run's; and it asks the source again just before each reservation (a file
+ * deleted there since its page was read is no longer part of the library). A
+ * deleted copy under a file's derived id is copied again under a fresh id, as
+ * `prepare` does: the import's own `discard` leaves exactly such a row.
  *
  * ## Across runs: a retried import reuses its copies
  *
@@ -540,18 +541,10 @@ type Reservation =
 type CopyOutcome = { id: string; made: boolean };
 
 /**
- * `copyOne` found this import's own finished copy deleted in the destination
- * (only asked for with `keepDeletedCopies`): the person who owns the new class
- * removed it, so it is not copied again.
- */
-const DELETED_IN_DESTINATION = 'deleted-in-destination' as const;
-
-/**
  * One object: reserve, copy, READY — or back out and say why.
  *
  * Returns the outcome, or null when the object was not copied (already
- * reported through `onFailure`, or by default warned about one by one), or
- * `DELETED_IN_DESTINATION`.
+ * reported through `onFailure`, or by default warned about one by one).
  */
 async function copyOne({
   client,
@@ -560,7 +553,6 @@ async function copyOne({
   opts,
   onQuotaFull,
   onFailure,
-  keepDeletedCopies = false,
 }: {
   client: S3Client;
   bucket: string;
@@ -574,15 +566,7 @@ async function copyOne({
    * always given.
    */
   onFailure?: (row: MediaRow, reason: string) => void;
-  /**
-   * A copy of this object under its derived id that was READY once and is now
-   * deleted in the destination is left deleted (`DELETED_IN_DESTINATION`)
-   * rather than made again under a fresh id. For the library pass: nothing
-   * references such a copy, so it was deleted on purpose. `prepare` keeps
-   * copying again (a discarded copy is deleted too, and its content needs it).
-   */
-  keepDeletedCopies?: boolean;
-}): Promise<CopyOutcome | null | typeof DELETED_IN_DESTINATION> {
+}): Promise<CopyOutcome | null> {
   const { sourceClassroomId, targetClassroomId, warn } = opts;
   const fail = (reason: string) =>
     onFailure
@@ -606,26 +590,15 @@ async function copyOne({
   let marker: Date | null = null;
   if (opts.copyIdSeed) {
     const derivedId = importCopyId(opts.copyIdSeed, row.id);
-    let holder: { classroom_id: string; status: string; ready_at?: Date | null } | null;
+    let holder: { classroom_id: string; status: string } | null;
     try {
       holder = (await getPrisma().mediaObject.findUnique({
         where: { id: derivedId },
-        select: { classroom_id: true, status: true, ready_at: true },
-      })) as { classroom_id: string; status: string; ready_at?: Date | null } | null;
+        select: { classroom_id: true, status: true },
+      })) as { classroom_id: string; status: string } | null;
     } catch (error) {
       fail(errText(error));
       return null;
-    }
-    // A copy that was READY (`ready_at`) and has since been deleted, in the
-    // destination: removed there, not a reservation released or tombstoned
-    // on its way to READY (those never got a `ready_at`).
-    if (
-      keepDeletedCopies &&
-      holder?.classroom_id === targetClassroomId &&
-      holder.status === 'DELETED' &&
-      holder.ready_at
-    ) {
-      return DELETED_IN_DESTINATION;
     }
     if (!holder) {
       newId = derivedId;
@@ -1121,7 +1094,7 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
       opts,
       onQuotaFull: full => noRoom.push(full),
     });
-    if (outcome && outcome !== DELETED_IN_DESTINATION) await recordCopy(row, outcome);
+    if (outcome) await recordCopy(row, outcome);
   }
 
   /** A copy that landed: mapped, its job queued, and its pair handed on. */
@@ -1138,9 +1111,9 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
 
   /**
    * One library file: 'copied', 'failed' (reported to `failures`), or 'gone':
-   * no longer in the source's library (deleted there since its page was read),
-   * or this import's copy of it was deleted in the destination. A file that is
-   * gone is not part of the library this pass copies, and nobody is warned.
+   * no longer in the source's library (deleted there since its page was read).
+   * A file that is gone is not part of the library this pass copies, and
+   * nobody is warned.
    */
   async function copyLibraryRow(
     storage: { client: S3Client; bucket: string },
@@ -1161,9 +1134,7 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
       opts,
       onQuotaFull: full => failures.add(full, DESTINATION_FULL_REASON),
       onFailure: (failed, reason) => failures.add(failed, reason),
-      keepDeletedCopies: true,
     });
-    if (outcome === DELETED_IN_DESTINATION) return 'gone';
     if (!outcome) return 'failed';
     await recordCopy(row, outcome);
     return 'copied';
