@@ -172,11 +172,15 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
       },
     });
 
-  /** A classroom `userId` owns (an import source), with its settings row as every classroom has. */
-  const ownedSource = async (userId: string, label = 'source') => {
+  /**
+   * A classroom `userId` owns (an import source), with a settings row, as
+   * every classroom made through the create has; `{ settings: false }` for one
+   * without (a classroom can lack it).
+   */
+  const ownedSource = async (userId: string, label = 'source', { settings = true } = {}) => {
     const source = await makeClassroom(label);
     await member(source.id, userId, 'OWNER');
-    await prisma.classroomSettings.create({ data: { classroom_id: source.id } });
+    if (settings) await prisma.classroomSettings.create({ data: { classroom_id: source.id } });
     return source;
   };
 
@@ -608,5 +612,70 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     // A Free plan creator: the note the commit's warnings carry, the dry run said.
     expect(dry.json.import.warnings[0]).toMatch(/Free plan/);
     expect(made.json.import.warnings).toEqual(dry.json.import.warnings);
+  });
+
+  it('a source with no settings row: grade scales and events are copied, as the dry run said', async () => {
+    const f = await makeUser('f');
+    const source = await ownedSource(f, 'bare', { settings: false });
+    for (const [emoji, grade] of [
+      ['🎉', 95],
+      ['👍', 80],
+    ] as const) {
+      await prisma.emojiMapping.create({ data: { classroom_id: source.id, emoji, grade } });
+    }
+    await prisma.letterGradeMapping.create({
+      data: { classroom_id: source.id, letter_grade: 'A', min_grade: 90 },
+    });
+    const start = new Date(Date.UTC(2027, 1, 2, 15));
+    await prisma.calendarEvent.create({
+      data: {
+        classroom_id: source.id,
+        title: 'Office hours',
+        start_time: start,
+        end_time: new Date(start.getTime() + 3_600_000),
+        created_by: f,
+      },
+    });
+
+    // Settings groups asked for (the default) beside the scales and calendar.
+    const request = {
+      source: source.ref,
+      settings: { calendar: true },
+      content: {
+        pages: false,
+        slides: false,
+        modules: false,
+        forms: false,
+        duplicate_templates: false,
+      },
+    };
+    const name = `Bare ${unique('n')}`;
+    const dry = await call(
+      f,
+      'classroom_create',
+      createArgs(name, { dry_run: true, import: request })
+    );
+    expect(dry.isError).toBe(false);
+    expect(dry.json.import.counts).toMatchObject({ grade_mappings: 3, calendar_events: 1 });
+    expect(dry.json.import.warnings).toContain(
+      'The source classroom has no settings saved, so no settings were copied.'
+    );
+
+    const made = await call(f, 'classroom_create', createArgs(name, { import: request }));
+    expect(made.json.created).toBe(true);
+    const target = made.json.classroom.id;
+    const inTarget = { classroom_id: target };
+    const mappings =
+      (await prisma.emojiMapping.count({ where: inTarget })) +
+      (await prisma.letterGradeMapping.count({ where: inTarget }));
+    expect({
+      grade_mappings: mappings,
+      calendar_events: await prisma.calendarEvent.count({ where: inTarget }),
+    }).toEqual({
+      grade_mappings: dry.json.import.counts.grade_mappings,
+      calendar_events: dry.json.import.counts.calendar_events,
+    });
+    expect(made.json.import.warnings).toEqual(dry.json.import.warnings);
+    expect(made.json.import.warnings).not.toContain('settings copy failed');
   });
 });
