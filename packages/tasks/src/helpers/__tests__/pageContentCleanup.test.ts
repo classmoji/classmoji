@@ -5,7 +5,6 @@
  * as read, or git under its sha), and that a dry run writes nothing.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { cleanPageBlocks } from '@classmoji/page-schema';
 
 import {
   FatalCleanupError,
@@ -151,26 +150,6 @@ describe('updateOpsFor', () => {
       { op: 'update', id: 'c', block: after[2] },
     ]);
     expect(guard).toEqual({ kid: 'h:kid', c: 'h:c' });
-  });
-
-  it('a heading whose level the cleaning set is updated too (its props changed, not its runs)', () => {
-    const heading = {
-      id: 'h',
-      type: 'heading',
-      props: { level: '2 ' },
-      content: [run('Setup')],
-      children: [],
-    };
-    const before = [para('p', [run('x')], [heading])];
-    const { blocks: after, changes } = cleanPageBlocks(before);
-    expect(changes).toHaveLength(1);
-    const { ops, expect: guard } = updateOpsFor(
-      before,
-      after,
-      b => `h:${(b as { id: string }).id}`
-    );
-    expect(ops).toEqual([{ op: 'update', id: 'h', block: { ...heading, props: { level: 1 } } }]);
-    expect(guard).toEqual({ h: 'h:h' });
   });
 });
 

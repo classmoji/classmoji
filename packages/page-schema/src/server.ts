@@ -4,7 +4,6 @@ import {
   yDocToBlocks as coreYDocToBlocks,
 } from '@blocknote/core/yjs';
 
-import { cleanHeadingLevels } from './cleanContent.ts';
 import { normalizeCodeBlockContent } from './codeContent.ts';
 import { COVER_IMAGE_KEY, FRAGMENT, META_MAP } from './constants.ts';
 import type { PageContent, PageCoverImage } from './content.ts';
@@ -41,16 +40,10 @@ export function cloneDoc(doc: Y.Doc): Y.Doc {
  * Blocks -> a new Y.Doc with the blocks in FRAGMENT. For SEEDING only (a new
  * document); never use it to rewrite a live document. Code blocks are seeded
  * as plain text (`normalizeCodeBlockContent`): BlockNote 0.55 refuses a link
- * inside one. Every heading is seeded with a real level (`cleanHeadingLevels`):
- * the editor draws the level as a tag name, and a stored value such as `"2 "`
- * left every editor of the room with nothing to show.
+ * inside one.
  */
 export function blocksToYDoc(blocks: unknown[], editor: PageEditor = getPageEditor()): Y.Doc {
-  return coreBlocksToYDoc(
-    editor,
-    cleanHeadingLevels(normalizeCodeBlockContent(blocks)) as never,
-    FRAGMENT
-  );
+  return coreBlocksToYDoc(editor, normalizeCodeBlockContent(blocks) as never, FRAGMENT);
 }
 
 /**

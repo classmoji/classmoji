@@ -49,18 +49,26 @@ const documentWith = (type: RowType, alignment: Alignment) => [
   },
 ];
 
-/** The row's line: its vertical middle, and the left and right edges of the block it sits in. */
+/**
+ * The row's line: its vertical middle, the left and right edges of the block
+ * it sits in, where its text starts and ends, and the editor's right edge.
+ */
 const rowLine = (page: Page) =>
   page.evaluate(() => {
     const block = document.querySelector('.bn-block[data-id="row"]')!;
-    const line = block.querySelector('.bn-inline-content')!.getBoundingClientRect();
+    const inline = block.querySelector('.bn-inline-content')!;
+    const line = inline.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(inline);
+    const text = range.getBoundingClientRect();
     const outer = block.getBoundingClientRect();
     return {
       y: line.y + line.height / 2,
       left: outer.left,
       right: outer.right,
-      textLeft: line.left,
-      textRight: line.right,
+      textLeft: text.left,
+      textRight: text.right,
+      editorRight: document.querySelector('.bn-editor')!.getBoundingClientRect().right,
     };
   });
 
@@ -78,7 +86,14 @@ for (const { type, alignment } of ROWS) {
   test(`a click at the far right of ${name} lands at the end of its text`, async ({ page }) => {
     await mountEditor(page, { blocks: documentWith(type, alignment) });
     const line = await rowLine(page);
-    await clickAndType(page, line.right - 4, line.y);
+    // The far right of the line, clear of the text. A right-aligned row's text
+    // ends at the editor's edge, with no room after it: there the click is on
+    // the last pixel of the last letter, which puts the caret after it.
+    const room = line.textRight + 8 <= line.editorRight - 2;
+    const x = room ? Math.max(line.textRight + 8, line.right - 4) : line.textRight - 1;
+    expect(room || alignment === 'right', 'only a right-aligned row has no room').toBe(true);
+    expect(x, 'at or right of the end of the text').toBeGreaterThanOrEqual(line.textRight - 1);
+    await clickAndType(page, x, line.y);
     await expect.poll(() => rowText(page)).toBe(TEXT + MARK);
   });
 

@@ -1,8 +1,7 @@
 /**
  * Cleaning stored page content to BlockNote's stock style rules
  * (`cleanPageBlocks`): inline code that is also bold/italic/…, code inside a
- * link, a link stored as a text style, a heading level that is not 1 to 6.
- * The logic of
+ * link, a link stored as a text style. The logic of
  * `scripts/cleanPageContent.ts`, with every database, git and collab call
  * injected so it is testable with fakes.
  *
@@ -12,7 +11,7 @@
  *    MCP's page_content_get reads it (the live document when the page is
  *    open or holds unsaved edits, else what an open would seed from git).
  *    Written back the way the MCP's live apply writes: `update` ops on the
- *    blocks whose own runs or props changed, through the collab server, so open
+ *    blocks whose own runs changed, through the collab server, so open
  *    editors see the change and the checkpoint carries it to git. Each op is
  *    guarded by the hash of the block as read (`expect`): a block someone
  *    changed meanwhile is refused (nothing applied) and reported.
@@ -198,14 +197,14 @@ export function parseArgs(argv: string[]): CleanupOptions {
 
 // ─── The plan for one page ───────────────────────────────────────────────────
 
-type Block = { id?: unknown; props?: unknown; content?: unknown; children?: unknown };
+type Block = { id?: unknown; content?: unknown; children?: unknown };
 
 /**
  * `update` ops turning `before` into `after` (the same tree, as
- * `cleanPageBlocks` returns it): one per block whose own runs or props (a
- * heading's level) changed, its cleaned children riding along; a block whose
- * children changed but not its own runs or props is descended into instead.
- * `expect` holds the hash of each block as read.
+ * `cleanPageBlocks` returns it): one per block whose own runs changed, its
+ * cleaned children riding along; a block whose children changed but not its
+ * own runs is descended into instead. `expect` holds the hash of each block
+ * as read.
  */
 export function updateOpsFor(
   before: unknown[],
@@ -220,7 +219,7 @@ export function updateOpsFor(
       if (block === old) return;
       const b = block as Block;
       const o = old as Block;
-      if (b.content !== o.content || b.props !== o.props) {
+      if (b.content !== o.content) {
         if (typeof o.id !== 'string') throw new Error('a changed block has no id');
         ops.push({ op: 'update', id: o.id, block });
         expect[o.id] = hash(old);

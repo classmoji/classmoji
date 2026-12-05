@@ -1,7 +1,5 @@
 import { defaultStyleSpecs } from '@blocknote/core';
 
-import { headingLevelValue } from './sections.ts';
-
 /**
  * Stored page content made to fit BlockNote's STOCK style rules, the rules
  * every page is judged by (`validatePageBlocks` in
@@ -26,13 +24,6 @@ import { headingLevelValue } from './sections.ts';
  * A style whose value is falsy (`bold: false`) builds no mark, so it is no
  * conflict and is left as it is. Code blocks are not touched: their content
  * is flattened to plain text before it is drawn (`normalizeCodeBlockContent`).
- *
- * And one block prop: a heading's `level` is a real level, 1 to 6
- * (`headingLevelValue`). Any other stored value (`"2 "`, 7, `"x"`, 0, null)
- * becomes 1, the level BlockNote gives a heading without one: BlockNote draws
- * the level as the tag name `h${level}`, so such a value drew an element that
- * is no heading or, with a space in it, nothing at all (`cleanHeadingLevels`
- * alone does just this). A heading with no level is left as it is.
  *
  * Idempotent; content with nothing to clean comes back as the SAME array
  * (byte-identical when serialized), and otherwise only the blocks on the path
@@ -71,16 +62,13 @@ type Link = { type: 'link'; href: unknown; content?: unknown };
 type BlockLike = {
   id?: unknown;
   type?: unknown;
-  props?: unknown;
   content?: unknown;
   children?: unknown;
 };
 
-/** One call's state: what it found, and whether it cleans text runs too. */
+/** One call's state: what it found. */
 interface Pass {
   changes: PageContentChange[];
-  /** Headings' levels only (`cleanHeadingLevels`): text runs are left alone. */
-  levelsOnly: boolean;
 }
 
 /** The pass, at one block. */
@@ -237,27 +225,6 @@ function cleanTable(table: Record<string, unknown>, ctx: Ctx): Record<string, un
   return nextRows ? { ...table, rows: nextRows } : table;
 }
 
-/** The level a heading gets when its stored one is not real: BlockNote's default. */
-const DEFAULT_HEADING_LEVEL = 1;
-
-/** A heading's props with a real level: the same props when it has one (or none). */
-function cleanHeadingProps(block: BlockLike, ctx: Ctx): unknown {
-  const props = block.props;
-  if (!props || typeof props !== 'object' || Array.isArray(props)) return props;
-  if (!('level' in props)) return props;
-  const level = (props as { level?: unknown }).level;
-  if (headingLevelValue(level) !== null) return props;
-  ctx.changes.push({
-    blockId: ctx.blockId,
-    blockType: ctx.blockType,
-    change: `set a heading level that is not 1 to 6 to ${DEFAULT_HEADING_LEVEL}`,
-    text: Array.isArray(block.content)
-      ? runSnippet(block.content.map(run => (isRun(run) ? run.text : '')).join(''))
-      : '',
-  });
-  return { ...props, level: DEFAULT_HEADING_LEVEL };
-}
-
 function cleanBlock(block: unknown, pass: Pass): unknown {
   if (!block || typeof block !== 'object' || Array.isArray(block)) return block;
   const b = block as BlockLike;
@@ -267,11 +234,7 @@ function cleanBlock(block: unknown, pass: Pass): unknown {
     ...pass,
   };
   let next: BlockLike | undefined;
-  if (b.type === 'heading') {
-    const props = cleanHeadingProps(b, ctx);
-    if (props !== b.props) next = { ...b, props };
-  }
-  if (!pass.levelsOnly && b.type !== 'codeBlock') {
+  if (b.type !== 'codeBlock') {
     const content = b.content;
     let cleaned: unknown = content;
     if (Array.isArray(content)) cleaned = cleanInline(content, false, ctx);
@@ -282,7 +245,7 @@ function cleanBlock(block: unknown, pass: Pass): unknown {
     ) {
       cleaned = cleanTable(content as Record<string, unknown>, ctx);
     }
-    if (cleaned !== content) next = { ...(next ?? b), content: cleaned };
+    if (cleaned !== content) next = { ...b, content: cleaned };
   }
   if (Array.isArray(b.children)) {
     const children = cleanList(b.children, pass);
@@ -305,9 +268,8 @@ function cleanList(blocks: unknown[], pass: Pass): unknown[] {
 
 /**
  * `blocks` (anything; only an array is read) with every text run made to fit
- * BlockNote's stock style rules and every heading given a real level, at any
- * depth (children, columns, table cells), and what was changed. See the
- * module comment for the rules.
+ * BlockNote's stock style rules, at any depth (children, columns, table
+ * cells), and what was changed. See the module comment for the rules.
  */
 export function cleanPageBlocks<T>(blocks: T): {
   blocks: T;
@@ -315,16 +277,5 @@ export function cleanPageBlocks<T>(blocks: T): {
 } {
   const changes: PageContentChange[] = [];
   if (!Array.isArray(blocks)) return { blocks, changes };
-  return { blocks: cleanList(blocks, { changes, levelsOnly: false }) as T, changes };
-}
-
-/**
- * `blocks` with every heading's level made a real one (the heading rule of
- * `cleanPageBlocks`, and nothing else), at any depth; the same array when
- * there is nothing to change. For content that becomes a live document
- * (`blocksToYDoc`), which no other cleaning reaches.
- */
-export function cleanHeadingLevels<T>(blocks: T): T {
-  if (!Array.isArray(blocks)) return blocks;
-  return cleanList(blocks, { changes: [], levelsOnly: true }) as T;
+  return { blocks: cleanList(blocks, { changes }) as T, changes };
 }
