@@ -208,9 +208,11 @@ describe('the media phase', () => {
       done: 0,
       total: 0,
     });
-    expect(buildInitialProgress({ pages: true, media: true }, { media: 9 }).phases.media).toEqual(
-      { status: 'pending', done: 0, total: 9 }
-    );
+    expect(buildInitialProgress({ pages: true, media: true }, { media: 9 }).phases.media).toEqual({
+      status: 'pending',
+      done: 0,
+      total: 9,
+    });
   });
 
   it('counts the media files in the finished row, and names itself as the phase a failure stopped in', () => {
@@ -265,7 +267,7 @@ describe('the media phase', () => {
 describe('the media phase warnings', () => {
   const earlier = ['config: a', 'media library: 3 files (…) not copied: full', 'modules: b'];
 
-  it('are told apart from the content phase\'s media warnings', () => {
+  it("are told apart from the content phase's media warnings", () => {
     expect(isMediaLibraryWarning('media library: x')).toBe(true);
     expect(isMediaLibraryWarning('media: Skipped video "a.mp4": full')).toBe(false);
     expect(isMediaLibraryWarning(42)).toBe(false);

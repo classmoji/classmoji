@@ -490,7 +490,9 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     expect(Object.keys(pairs)).toEqual([file.REF]);
     await saveProgress(D, { maps: { media: pairs } });
     await media.discard();
-    const discarded = await prisma.mediaObject.findUniqueOrThrow({ where: { id: pairs[file.REF] } });
+    const discarded = await prisma.mediaObject.findUniqueOrThrow({
+      where: { id: pairs[file.REF] },
+    });
     // What `deleteMedia` leaves: tombstoned, `ready_at` kept.
     expect(discarded.status).toBe('DELETED');
     expect(discarded.ready_at).not.toBeNull();
@@ -652,7 +654,12 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     };
     try {
       const { result } = await runMediaPhase(T);
-      expect(result).toEqual({ total: count - 2, inPlace: count - 2, stopped: false, warnings: [] });
+      expect(result).toEqual({
+        total: count - 2,
+        inPlace: count - 2,
+        stopped: false,
+        warnings: [],
+      });
     } finally {
       duringSend = null;
     }
@@ -664,7 +671,9 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
       count - 2
     );
     // Nothing left reserved in the target for the files that left.
-    expect(await prisma.mediaObject.count({ where: { classroom_id: T, NOT: { status: 'READY' } } })).toBe(0);
+    expect(
+      await prisma.mediaObject.count({ where: { classroom_id: T, NOT: { status: 'READY' } } })
+    ).toBe(0);
   });
 
   it('warnings: one per reason after the content already skipped files, and after every retry', async () => {

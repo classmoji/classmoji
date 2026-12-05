@@ -1952,7 +1952,10 @@ describe('copyLibrary: the media library pass (no database)', () => {
   it('a READY row that carries a deletion is not part of the library', async () => {
     library([
       row({ id: DOC, kind: 'DOCUMENT', filename: 'kept.pdf', ext: 'pdf' }),
-      { ...row({ id: GONE, kind: 'DOCUMENT', filename: 'gone.pdf', ext: 'pdf' }), deleted_at: new Date() },
+      {
+        ...row({ id: GONE, kind: 'DOCUMENT', filename: 'gone.pdf', ext: 'pdf' }),
+        deleted_at: new Date(),
+      },
     ]);
     const copier = createMediaImportCopier({
       sourceClassroomId: SOURCE,
@@ -2033,7 +2036,11 @@ describe('copyLibrary: the media library pass (no database)', () => {
 
   it('progress counts files in place: a refused library reads 0 done', async () => {
     library([row({ id: DOC, kind: 'DOCUMENT', filename: 'a.pdf', ext: 'pdf' })]);
-    uploadCapabilityFor.mockResolvedValue({ isPro: false, repoFileTypes: 'allowlist', media: null });
+    uploadCapabilityFor.mockResolvedValue({
+      isPro: false,
+      repoFileTypes: 'allowlist',
+      media: null,
+    });
     const ticks: { done: number; total: number }[] = [];
     const copier = createMediaImportCopier({
       sourceClassroomId: SOURCE,
@@ -2115,11 +2122,17 @@ describe('copyLibrary: the media library pass (no database)', () => {
       `Skipped video "${'a'.repeat(200)}": full`
     );
     database({ sourceRows: [row({ filename: 'bad\nname.mp4' })] });
-    uploadCapabilityFor.mockResolvedValue({ isPro: false, repoFileTypes: 'allowlist', media: null });
+    uploadCapabilityFor.mockResolvedValue({
+      isPro: false,
+      repoFileTypes: 'allowlist',
+      media: null,
+    });
     const { list, warn } = warnings();
-    await createMediaImportCopier({ sourceClassroomId: SOURCE, targetClassroomId: TARGET, warn }).prepare([
-      `media://${VIDEO}`,
-    ]);
+    await createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      warn,
+    }).prepare([`media://${VIDEO}`]);
     expect(list[0]).toMatch(/^Skipped video "badname\.mp4": /);
   });
 

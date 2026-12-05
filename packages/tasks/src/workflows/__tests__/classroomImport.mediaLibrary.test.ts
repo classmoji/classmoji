@@ -212,10 +212,9 @@ describe('classroom-import: the media phase in the plan', () => {
 
 describe('import-media: the child', () => {
   it("opens the content phase's copy from the job row and records what it copies", async () => {
-    const seeded = withIdMaps(
-      buildInitialProgress({ pages: true, media: true }, { media: 3 }),
-      { media: { 'src-ref': 'copy-ref' } }
-    );
+    const seeded = withIdMaps(buildInitialProgress({ pages: true, media: true }, { media: 3 }), {
+      media: { 'src-ref': 'copy-ref' },
+    });
     jobRow = {
       ...jobWith(seeded),
       // A content warning, and what an earlier attempt of this phase said.

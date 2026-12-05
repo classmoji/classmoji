@@ -1182,8 +1182,7 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
     let total = await getPrisma().mediaObject.count({
       where: libraryRowsWhere(sourceClassroomId),
     });
-    const tick = () =>
-      options.onProgress?.({ done: inPlace, total: Math.max(total, inPlace) });
+    const tick = () => options.onProgress?.({ done: inPlace, total: Math.max(total, inPlace) });
 
     for (;;) {
       // Keyset pages, ordered by id: stable across runs, and a file added or

@@ -718,7 +718,8 @@ export async function copyMediaLibrary({
   const result = await media.copyLibrary({
     shouldStop: () => now() >= deadline,
     // `done` is the files in place, the same number `media_files` records.
-    onProgress: ({ done, total }) => writer.patch({ phase: 'media', status: 'running', done, total }),
+    onProgress: ({ done, total }) =>
+      writer.patch({ phase: 'media', status: 'running', done, total }),
   });
   writer.mergeCounts({ media_files: result.inPlace });
   // A few summaries for this run, replacing an earlier attempt's: a retried
