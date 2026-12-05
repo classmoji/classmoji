@@ -219,3 +219,35 @@ test('a checkable heading stored as "2 " ticks the section of an H2 in the reade
   expect(await faded(2)).toEqual(['x', 'sub', 'y']);
   expect(await faded('2 ')).toEqual(['x', 'sub', 'y']);
 });
+
+for (const live of [false, true]) {
+  test(`a heading stored as "2 " stays H2-sized as step and checkable are toggled${live ? ' (live room)' : ''}`, async ({
+    page,
+  }) => {
+    const errors = pageErrors(page);
+    await mountEditor(page, { live, blocks: documentWith('2 ') });
+    const content = page.locator('.bn-block[data-id="odd"] > .bn-block-content');
+    const isH2Sized = () =>
+      expect
+        .poll(async () => {
+          const { tag, size, sizes } = await drawn(page, 'odd');
+          return `${tag} ${size === sizes.H2 ? 'H2-sized' : size}`;
+        })
+        .toBe('H2 H2-sized');
+    // Toggles `label` (", off" → ", on") from the heading's drag-handle menu.
+    const toggle = async (label: string) => {
+      await content.hover();
+      await page.locator('.bn-side-menu button:has([data-test="dragHandle"])').click();
+      await page.getByRole('menuitem', { name: `${label}, off` }).click();
+      await page.keyboard.press('Escape');
+    };
+    await isH2Sized();
+    await toggle('Step');
+    await expect(content).toHaveAttribute('data-step', 'true');
+    await isH2Sized();
+    await toggle('Checkable section');
+    await expect(content).toHaveAttribute('data-checkable', 'true');
+    await isH2Sized();
+    expect(errors).toEqual([]);
+  });
+}

@@ -35,7 +35,7 @@ describe('headingLevelValue', () => {
       ['\t6\n', 6],
       ['02', 2],
       ['2.0', 2],
-      ['+3', 3],
+      [' 2 ', 2],
     ];
     for (const [level, value] of read)
       expect(headingLevelValue(level), JSON.stringify(level)).toBe(value);
@@ -56,6 +56,12 @@ describe('headingLevelValue', () => {
       '1.5',
       '7',
       '2 x',
+      '+2',
+      '-2',
+      '2e0',
+      '0x2',
+      '2.',
+      '.2e1',
       null,
       true,
       false,

@@ -3,6 +3,7 @@ import { blockToNode } from '@blocknote/core';
 import { CODE_EXCLUDED_STYLES, runSnippet } from './cleanContent.ts';
 import { normalizeCodeBlockContent } from './codeContent.ts';
 import { getPageEditor } from './editor.ts';
+import { HEADING_LEVEL_PROBLEM } from './sections.ts';
 
 /** ProseMirror's node and mark, as BlockNote builds them. */
 type PMNode = ReturnType<typeof blockToNode>;
@@ -223,7 +224,7 @@ function reportHeadingLevels(blocks: unknown[], report: Report): void {
           : '';
         report(
           block,
-          `heading level must be 1, 2, 3, 4, 5 or 6 (it is ${JSON.stringify(level) ?? String(level)})`,
+          `${HEADING_LEVEL_PROBLEM} (it is ${JSON.stringify(level) ?? String(level)})`,
           text
         );
       }

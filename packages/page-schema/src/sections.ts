@@ -65,6 +65,14 @@ export const STEP_MAX_LEVEL = 2;
 
 /** Longer than any way of writing a level: read as no level (constant time). */
 const LEVEL_TEXT_MAX = 16;
+/** A level written as text: plain decimal digits, with an optional `.0…`. */
+const LEVEL_TEXT = /^\d+(?:\.0+)?$/;
+
+/**
+ * The start of the problem `validatePageBlocks` names for a heading level a
+ * write may not store: a page with it still opens and draws.
+ */
+export const HEADING_LEVEL_PROBLEM = 'heading level must be 1, 2, 3, 4, 5 or 6';
 
 /**
  * The level a heading is drawn at, 1 to 6, from its `props.level`. The one
@@ -73,10 +81,10 @@ const LEVEL_TEXT_MAX = 16;
  * stored value without the content being changed.
  *
  * - missing: 1, BlockNote's default;
- * - a number, or a string that after trimming reads as a number, that is a
- *   whole number from 1 to 6: that level (`2`, `2.0`, `"2"`, `"2 "`, `"02"`);
- * - anything else (0, 7, 1.5, `"x"`, null, true, an array, an object): 1, the
- *   level such a heading is drawn at.
+ * - a whole number from 1 to 6, as a number or as plain decimal digits once
+ *   trimmed: that level (`2`, `2.0`, `"2"`, `" 2 "`, `"02"`, `"2.0"`);
+ * - anything else (0, 7, 1.5, `"x"`, `"+2"`, `"2e0"`, `"0x2"`, null, true, an
+ *   array, an object): 1, the level such a heading is drawn at.
  *
  * Writes are held to the strict form, a number from 1 to 6
  * (`validatePageBlocks`); this is how what is already stored is read.
@@ -86,7 +94,7 @@ export function headingLevelValue(level: unknown): number {
   if (typeof level === 'number') value = level;
   else if (typeof level === 'string') {
     const text = level.length <= LEVEL_TEXT_MAX ? level.trim() : '';
-    value = text === '' ? NaN : Number(text);
+    value = LEVEL_TEXT.test(text) ? Number(text) : NaN;
   } else return 1;
   return Number.isInteger(value) && value >= 1 && value <= 6 ? value : 1;
 }
@@ -296,7 +304,7 @@ export function checkableSectionRanges(blocks: unknown): Map<string, string[]> {
       if (!isObject(block)) continue;
       const id = blockId(block);
       if (id && isCheckableHeading(block) && !ranges.has(id)) {
-        const level = headingLevel(block) ?? 1;
+        const level = headingLevelValue((block.props as Record<string, unknown>).level);
         const range = [id];
         for (let j = i + 1; j < list.length; j++) {
           const next = list[j];
