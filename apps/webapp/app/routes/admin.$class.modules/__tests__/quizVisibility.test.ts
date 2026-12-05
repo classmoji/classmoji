@@ -13,13 +13,14 @@
  * page never saw: the service takes a module's FULL list, so the action puts
  * each hidden row back after the row it follows now.
  *
- * Deleting: a module whose only assignments are hidden quiz ones is deleted
- * with them (the service is told quizzes are hidden), and the module service's
- * audit row records which assignments went (the route passes its actor and
- * writes no row of its own). A module that lists some assignments and
- * owns hidden ones as well cannot be deleted; the loader flags it (a boolean,
- * nothing else) so the page offers no Delete, and a delete posted from a stale
- * page gets a line naming nothing.
+ * Deleting: a module that owns any assignment is refused, hidden quiz ones
+ * included. One whose only assignments are hidden quiz ones looks empty, so
+ * the page offers Delete and the refusal carries the module service's line
+ * saying why (the service is told quizzes are hidden; the route passes its
+ * actor and writes no row of its own). A module that lists some assignments
+ * and owns hidden ones as well: the loader flags it (a boolean, nothing else)
+ * so the page offers no Delete, and a delete posted from a stale page gets a
+ * line naming nothing.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,6 +83,10 @@ vi.mock('@classmoji/services', () => ({
       reorderItems: (...a: unknown[]) => mocks.reorderItems(...a),
       moveItemToModule: (...a: unknown[]) => mocks.moveItemToModule(...a),
       deleteById: (...a: unknown[]) => mocks.deleteById(...a),
+      // The service's own predicate: its code is what the route reads.
+      isHiddenQuizzesRefusal: (error: unknown) =>
+        error instanceof Error &&
+        (error as { code?: unknown }).code === 'MODULE_HAS_HIDDEN_QUIZZES',
       create: (...a: unknown[]) => mocks.moduleCreate(...a),
       updateForClassroom: (...a: unknown[]) => mocks.moduleUpdate(...a),
       setPublished: (...a: unknown[]) => mocks.setPublished(...a),
@@ -213,11 +218,7 @@ beforeEach(() => {
   ]);
   mocks.repositoryFindByClassroomId.mockResolvedValue([]);
   mocks.tagFindByClassroomId.mockResolvedValue([]);
-  mocks.deleteById.mockResolvedValue({
-    module: { id: 'mod-x' },
-    deleted_quiz_assignment_ids: [],
-    audit: AUDIT,
-  });
+  mocks.deleteById.mockResolvedValue({ module: { id: 'mod-x' }, audit: AUDIT });
   mocks.addClassroomAuditLog.mockResolvedValue(undefined);
   mocks.requestImpersonator.mockResolvedValue(null);
   for (const m of [
@@ -284,7 +285,7 @@ describe('Modules loader', () => {
 
     expect(result.modules.map(m => [m.id, m.hasUnlistedAssignments])).toEqual([
       ['mod-1', true], // lists its repo and form assignments, owns a quiz one too
-      ['mod-2', false], // owns only quiz ones, which go with it: it can be deleted
+      ['mod-2', false], // owns only quiz ones: Delete is offered, and refused saying why
       ['mod-3', false], // owns none
       ['mod-4', false], // lists every one it owns
     ]);
@@ -344,8 +345,7 @@ describe('Modules action — delete', () => {
   });
 
   it('deletes nothing when it cannot tell whether the classroom shows quizzes', async () => {
-    // Fails closed: a failed lookup is never read as "quizzes hidden", which
-    // would take quiz assignments with the module.
+    // A failed lookup is never guessed at: the delete is not attempted.
     mocks.quizzesVisibleOrThrow.mockRejectedValue(new Error('db down'));
 
     const result = await post('delete', { id: 'mod-2' });
@@ -355,23 +355,28 @@ describe('Modules action — delete', () => {
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 
-  it('leaves the row naming the quiz assignments to the service, and says only "Module deleted"', async () => {
+  it('refuses a module held only by hidden quiz assignments with the service’s line', async () => {
+    // To its owner the module looks empty: the line says what holds it, and
+    // nothing is deleted or recorded.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.loadQuizzesVisible.mockResolvedValue(false);
-    mocks.deleteById.mockResolvedValue({
-      module: { id: 'mod-2' },
-      deleted_quiz_assignment_ids: ['asg-quiz-2', 'asg-quiz-3'],
-      audit: AUDIT,
-    });
+    const HIDDEN_QUIZZES_LINE =
+      "This module holds quizzes, which this class doesn't show right now, so it wasn't deleted.";
+    mocks.deleteById.mockRejectedValue(
+      Object.assign(new Error(HIDDEN_QUIZZES_LINE), { code: 'MODULE_HAS_HIDDEN_QUIZZES' })
+    );
 
     const result = await post('delete', { id: 'mod-2' });
 
-    expect(result).toEqual({ success: 'Module deleted' });
+    expect(result).toEqual({ error: HIDDEN_QUIZZES_LINE });
     expect(mocks.deleteById).toHaveBeenCalledExactlyOnceWith(
       'mod-2',
       CLASSROOM_ID,
       { quizzesHidden: true },
       actorFor('delete')
     );
+    // The service's line is enough: the module is not looked up again.
+    expect(mocks.listModuleContents).not.toHaveBeenCalled();
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 

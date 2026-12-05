@@ -39,8 +39,9 @@ export { uuidV5 };
  *      every other media read. A reference to some third classroom's object is
  *      never in hand, so it cannot be copied; it is left exactly as it was and
  *      named in a warning;
- *   2. asks whether the destination can hold media at all — Pro, a configured
- *      bucket, a classroom whose content can be served (`uploadCapabilityFor`).
+ *   2. asks whether the destination can hold media at all — a configured
+ *      bucket, a classroom whose content can be served — on any plan
+ *      (`destinationRefusal`; an import copies media onto a Free class too).
  *      If not, nothing is copied and each object is named in a warning;
  *   3. RESERVES the destination's quota before a byte moves, with the exact
  *      lock-sum-insert `createUpload` uses: `SELECT … FOR UPDATE` on the
@@ -401,17 +402,18 @@ export function copiesRendition(row: Pick<MediaRow, 'processing' | 'rendition_ke
 /**
  * Why the destination cannot take media at all, or null when it can.
  *
- * `uploadCapabilityFor` answers the question the editor's upload button asks —
- * Pro, a configured bucket, a classroom whose content can be served — but only
- * as yes/no. The warning has to say WHICH, because each one is a different
- * thing for the instructor to do, so the reason is recovered from the pieces in
- * the same order `createUpload` checks them.
+ * An import copies media onto any plan (decided for #1127): a class on the Free
+ * plan gets its course's files as a Pro one does, and the import says those
+ * need Pro (`FREE_PLAN_COPY_NOTE`). Uploading is unchanged: the editor's
+ * upload button still asks `uploadCapabilityFor`, which offers media on Pro
+ * only. What an import needs is the rest of that question — a configured
+ * bucket and a classroom whose content can be served (media is only ever
+ * served signed) — and the warning says which one is missing.
  */
 async function destinationRefusal(targetClassroomId: string): Promise<string | null> {
   if (!isMediaConfigured()) return 'media storage is not configured on this deployment';
   const capability = await uploadCapabilityFor({ id: targetClassroomId });
-  if (capability.media) return null;
-  if (!capability.isPro) return 'the destination class has no media storage (Pro)';
+  if (capability.repoFileTypes === 'any') return null;
   return 'the destination class cannot serve media (content delivery is not available for it)';
 }
 

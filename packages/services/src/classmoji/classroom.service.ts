@@ -1135,7 +1135,9 @@ export const updateClassroomSettings = async (
   //
   // NOT the only writer: `classroomConfigImport` and the classroom-creation
   // paths write `classroomSettings` directly. Those are handled at their own
-  // sites (config import gates the field in; creation paths default it false).
+  // sites (config import copies the field as the source stores it, on any plan,
+  // decided for #1127; creation paths default it false). A stored `true` on a
+  // Free classroom turns nothing on: `askMojiAvailable` still asks for Pro.
   // Any NEW raw writer has to account for this itself.
   //
   // Tested against anything other than `false`/absent rather than `=== true`,

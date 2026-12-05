@@ -262,41 +262,38 @@ describe('importSlideRows: the behaviour it already had', () => {
   });
 });
 
-describe("importSlideRows: a free target's slide limit counts decks only", () => {
+describe("importSlideRows: the Free plan's deck limit does not cut the copy (#1127)", () => {
   const deck2 = sourceSlide({ id: 'src-2', title: 'Week 2', slug: 'week-2' });
   const deck3 = sourceSlide({ id: 'src-3', title: 'Week 3', slug: 'week-3' });
 
-  it('caps the decks, oldest first, and brings every file and link regardless', async () => {
+  it('brings every deck, file and link into a Free target with room for one deck', async () => {
     mocks.contentAllowance.mockResolvedValue({ limit: 10, used: 9, remaining: 1 });
     mocks.slideFindMany.mockResolvedValue([deck, file, deck2, link, deck3]);
     const writer = makeWriter();
 
-    await expect(run(writer, wholeRepo)).resolves.toBe(3);
+    await expect(run(writer, wholeRepo)).resolves.toBe(5);
 
-    expect(mocks.contentAllowance).toHaveBeenCalledWith('target-class', 'slides');
+    // The plan reads no allowance at all.
+    expect(mocks.contentAllowance).not.toHaveBeenCalled();
     expect(createdRows().map(row => [row.kind, row.title])).toEqual([
       ['DECK', 'Week 1'],
       ['FILE', 'Lecture 1'],
+      ['DECK', 'Week 2'],
       ['LINK', 'Reading list'],
+      ['DECK', 'Week 3'],
     ]);
-    expect(writer.warnings).toEqual([
-      'slides: skipped 2 slide decks. Free classes can have up to 10 slide decks. ' +
-        "Uploaded files and links don't count. Upgrade to Pro for unlimited slide decks.",
-    ]);
+    expect(writer.warnings).toEqual([]);
   });
 
-  it('brings files and links into a target already over the deck limit', async () => {
+  it('brings decks into a target already over the deck limit too', async () => {
     mocks.contentAllowance.mockResolvedValue({ limit: 10, used: 14, remaining: 0 });
     mocks.slideFindMany.mockResolvedValue([deck, file, link]);
     const writer = makeWriter();
 
-    await expect(run(writer, wholeRepo)).resolves.toBe(2);
+    await expect(run(writer, wholeRepo)).resolves.toBe(3);
 
-    expect(createdRows().map(row => row.kind)).toEqual(['FILE', 'LINK']);
-    expect(writer.warnings).toEqual([
-      'slides: skipped 1 slide deck. Free classes can have up to 10 slide decks. ' +
-        "Uploaded files and links don't count. Upgrade to Pro for unlimited slide decks.",
-    ]);
+    expect(createdRows().map(row => row.kind)).toEqual(['DECK', 'FILE', 'LINK']);
+    expect(writer.warnings).toEqual([]);
   });
 });
 
@@ -407,7 +404,7 @@ describe('importSlideRows: planned ids', () => {
     });
   });
 
-  it('the plan and the rows agree on the deck cut-off; files and links always planned', async () => {
+  it('the plan and the rows agree: every deck, file and link is planned, whatever the plan', async () => {
     mocks.contentAllowance.mockResolvedValue({ limit: 10, used: 9, remaining: 1 });
     mocks.slideFindMany.mockResolvedValue([deck, file, deck2, link]);
     const writer = makeWriter();
@@ -417,8 +414,8 @@ describe('importSlideRows: planned ids', () => {
       job,
       writer.progress as never
     );
-    expect([...plan.ids.keys()]).toEqual(['src-1', 'src-file', 'src-link']);
-    expect(plan.overLimit).toBe(1);
+    expect([...plan.ids.keys()]).toEqual(['src-1', 'src-file', 'src-2', 'src-link']);
+    expect(plan.overLimit).toBe(0);
 
     mocks.slideFindMany.mockClear();
     await expect(
@@ -429,10 +426,10 @@ describe('importSlideRows: planned ids', () => {
         copied: wholeRepo,
         plan,
       })
-    ).resolves.toBe(3);
+    ).resolves.toBe(4);
     expect(mocks.slideFindMany).not.toHaveBeenCalled();
     expect(Object.entries(writer.idMaps)).toEqual([...plan.ids]);
-    expect(writer.warnings).toHaveLength(1);
+    expect(writer.warnings).toEqual([]);
   });
 
   it('an id an earlier attempt recorded wins over the derived one', async () => {
@@ -507,7 +504,7 @@ describe('importSlideRows: a retry after a crash before id_maps was saved', () =
     })
   );
 
-  it('records all 8 earlier decks, creates nothing and warns about nothing (limit 10, 2 left)', async () => {
+  it('records all 8 earlier decks, creates nothing and warns about nothing (even on Free, 2 left)', async () => {
     mocks.contentAllowance.mockResolvedValue({ limit: 10, used: 8, remaining: 2 });
     mocks.slideFindMany.mockImplementation(async (args: { where: { id?: { in: string[] } } }) => {
       if (!args.where.id) return eight;

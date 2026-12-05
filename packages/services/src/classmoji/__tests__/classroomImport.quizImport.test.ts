@@ -1,18 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * Quiz import into a new classroom follows whether the NEW classroom shows
- * quizzes: `entitlement.quizzesVisibleOrThrow` (the quiz runtime is
- * configured, Pro, quizzes not switched off).
+ * Quiz import into a new classroom: quizzes are copied wherever the quiz
+ * runtime is configured and the NEW classroom does not switch them off
+ * (`classroomImport.quizzesCopyable`), on ANY plan (decided for #1127). On the
+ * Free plan they are copied and stay hidden: every surface still reads
+ * `entitlement.quizzesVisible`, which this never changes (pinned against the
+ * real rows in `classroomImport.freePlan.integration.test.ts`).
  *
- * The wizard offers "Include Quizzes" to Pro creators only, where the quiz
- * runtime is configured, but the flag arrives in the request body, so
- * `classroomImport.run` decides again on the classroom it is handed (created,
- * with its owner membership, before the call), after the settings copy — a
- * copied `quizzes_enabled: false` counts. Hidden quizzes (or a failed lookup)
- * mean every repository is cloned with `includeQuizzes: false`. The flag is
- * cleared on the configs the job row also stores, so the background import
- * cannot bring it back either.
+ * The wizard offers "Include Quizzes" wherever the quiz runtime is configured,
+ * but the flag arrives in the request body, so `classroomImport.run` decides
+ * again on the classroom it is handed (created, with its owner membership,
+ * before the call), after the settings copy — a copied
+ * `quizzes_enabled: false` counts. Not copyable (or a failed lookup) means
+ * every repository is cloned with `includeQuizzes: false`. The flag is cleared
+ * on the configs the job row also stores, so the background import cannot
+ * bring it back either.
  *
  * Copying the modules brings the quizzes placed in them along (with or
  * without a repository), so asking for the modules asks the same question, and
@@ -20,19 +23,32 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * modules phase, beside the modules the repository copy made (`id_maps`),
  * which that phase reuses.
  *
+ * On the Free plan, what this request copied that needs Pro (quizzes, the Ask
+ * Moji switch copied on) adds the one fixed note (`FREE_PLAN_COPY_NOTE`) to
+ * the warnings and the success line, never counted as a skipped item.
+ *
  * Moved from the webapp's create-classroom action test; the create's own
  * wiring of the import is `classroomCreate.service.test.ts`.
  */
 
 const mocks = vi.hoisted(() => ({
-  quizzesVisible: vi.fn(),
+  runtimeConfigured: vi.fn(),
+  settingsFindUnique: vi.fn(),
+  proState: vi.fn(),
   importClassroomConfig: vi.fn(),
   cloneModulesWithRelations: vi.fn(),
   importJobCreate: vi.fn(),
 }));
 
 vi.mock('../entitlement.service.ts', () => ({
-  quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisible(...a),
+  isQuizRuntimeConfigured: () => mocks.runtimeConfigured(),
+  // Never asked by the import: the visibility gate is not what decides a copy.
+  quizzesVisibleOrThrow: () => {
+    throw new Error('the import must not read the visibility gate');
+  },
+}));
+vi.mock('../subscription.service.ts', () => ({
+  getProStateForClassroomId: (...a: unknown[]) => mocks.proState(...a),
 }));
 vi.mock('../classroomConfigImport.service.ts', () => ({
   importClassroomConfig: (...a: unknown[]) => mocks.importClassroomConfig(...a),
@@ -50,22 +66,27 @@ vi.mock('../../git/index.ts', () => ({
 }));
 
 const withIdMaps = vi.hoisted(() => vi.fn(() => ({})));
-vi.mock('../importProgress.ts', async importOriginal => ({
-  // The note's text, as classroomImportSource re-exports it.
-  API_KEYS_STRIPPED_NOTE: (await importOriginal<typeof import('../importProgress.ts')>())
-    .API_KEYS_STRIPPED_NOTE,
-  applyPhaseUpdates: vi.fn(() => ({})),
-  buildInitialProgress: vi.fn(() => ({})),
-  buildSummaryParts: vi.fn(() => []),
-  importFinishedAuditData: vi.fn(() => null),
-  withCounts: vi.fn(() => ({})),
-  withIdMaps,
-}));
+vi.mock('../importProgress.ts', async importOriginal => {
+  const real = await importOriginal<typeof import('../importProgress.ts')>();
+  return {
+    // The notes and their rule, as they are.
+    API_KEYS_STRIPPED_NOTE: real.API_KEYS_STRIPPED_NOTE,
+    FREE_PLAN_COPY_NOTE: real.FREE_PLAN_COPY_NOTE,
+    isImportNote: real.isImportNote,
+    applyPhaseUpdates: vi.fn(() => ({})),
+    buildInitialProgress: vi.fn(() => ({})),
+    buildSummaryParts: vi.fn(() => []),
+    importFinishedAuditData: vi.fn(() => null),
+    withCounts: vi.fn(() => ({})),
+    withIdMaps,
+  };
+});
 
 vi.mock('@classmoji/database', () => ({
   default: () => ({
     // The requester owns the source classroom.
     classroomMembership: { findMany: vi.fn().mockResolvedValue([{ role: 'OWNER' }]) },
+    classroomSettings: { findUnique: (...a: unknown[]) => mocks.settingsFindUnique(...a) },
     repository: {
       findMany: vi.fn().mockResolvedValue([{ id: 'repo-1', template: null }, { id: 'repo-2' }]),
     },
@@ -76,7 +97,9 @@ vi.mock('@classmoji/database', () => ({
   }),
 }));
 
-const { prepare, run } = await import('../classroomImport.service.ts');
+const { prepare, run, quizzesCopyable } = await import('../classroomImport.service.ts');
+const { FREE_PLAN_COPY_NOTE } =
+  await vi.importActual<typeof import('../importProgress.ts')>('../importProgress.ts');
 
 const REPOS = [
   { id: 'repo-1', includeQuizzes: true },
@@ -109,33 +132,66 @@ const call = async (
 
 /** The repository configs as the clone saw them, and as the job row stored them. */
 const clonedConfigs = () => mocks.cloneModulesWithRelations.mock.calls[0]?.[1];
-const storedSelections = () =>
+const storedJob = () =>
   (
     mocks.importJobCreate.mock.calls[0][0] as {
-      data: { selections: { repositories: unknown; quizzes?: boolean } };
+      data: { selections: { repositories: unknown; quizzes?: boolean }; warnings: string[] };
     }
-  ).data.selections;
+  ).data;
+const storedSelections = () => storedJob().selections;
 const storedConfigs = () => storedSelections().repositories;
+
+/** The repository copy brought `quizzes` quizzes along. */
+const cloneWith = (quizzes: number) =>
+  mocks.cloneModulesWithRelations.mockResolvedValue({
+    repositories: [{ id: 'new-repo-1' }, { id: 'new-repo-2' }],
+    assignments: [],
+    quizzes: Array.from({ length: quizzes }, (_, i) => ({ id: `q-${i}` })),
+    idMaps: { repositories: {}, quizzes: {}, modules: { 'src-mod-1': 'new-mod-1' } },
+  });
+
+const configSummary = (settingsNeedingPro: string[] = []) => ({
+  settings_fields: settingsNeedingPro,
+  settings_needing_pro: settingsNeedingPro,
+  emoji_mappings: 0,
+  letter_grade_mappings: 0,
+  calendar_events: 0,
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv('TRIGGER_SECRET_KEY', '');
   vi.stubEnv('TRIGGER_ACCESS_TOKEN', '');
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  mocks.quizzesVisible.mockResolvedValue(true);
-  mocks.importClassroomConfig.mockResolvedValue({
-    settings_fields: [],
-    emoji_mappings: 0,
-    letter_grade_mappings: 0,
-    calendar_events: 0,
-  });
-  mocks.cloneModulesWithRelations.mockResolvedValue({
-    repositories: [{ id: 'new-repo-1' }, { id: 'new-repo-2' }],
-    assignments: [],
-    quizzes: [],
-    idMaps: { repositories: {}, quizzes: {}, modules: { 'src-mod-1': 'new-mod-1' } },
-  });
+  mocks.runtimeConfigured.mockReturnValue(true);
+  mocks.settingsFindUnique.mockResolvedValue({ quizzes_enabled: true });
+  // A class on the Free plan unless a test says otherwise.
+  mocks.proState.mockResolvedValue({ isPro: false });
+  mocks.importClassroomConfig.mockResolvedValue(configSummary());
+  cloneWith(0);
   mocks.importJobCreate.mockResolvedValue({ id: 'job-1' });
+});
+
+describe('quizzesCopyable', () => {
+  it('copies where the runtime is configured and quizzes are not switched off, on any plan', async () => {
+    expect(await quizzesCopyable('new-classroom')).toBe(true);
+    expect(mocks.settingsFindUnique).toHaveBeenCalledWith({
+      where: { classroom_id: 'new-classroom' },
+      select: { quizzes_enabled: true },
+    });
+    // The plan is never asked.
+    expect(mocks.proState).not.toHaveBeenCalled();
+  });
+
+  it('does not copy where quizzes are switched off, or without the runtime', async () => {
+    mocks.settingsFindUnique.mockResolvedValue({ quizzes_enabled: false });
+    expect(await quizzesCopyable('new-classroom')).toBe(false);
+
+    mocks.settingsFindUnique.mockClear();
+    mocks.runtimeConfigured.mockReturnValue(false);
+    expect(await quizzesCopyable('new-classroom')).toBe(false);
+    expect(mocks.settingsFindUnique).not.toHaveBeenCalled();
+  });
 });
 
 describe('classroom import: quizzes', () => {
@@ -144,29 +200,52 @@ describe('classroom import: quizzes', () => {
     { id: 'repo-2', includeQuizzes: false },
   ];
 
-  it('clears includeQuizzes where the new classroom hides quizzes, in the clone and the job row', async () => {
-    mocks.quizzesVisible.mockResolvedValue(false);
+  it('keeps the flags as asked on a class on the Free plan, in the clone and the job row', async () => {
+    const result = await call();
+
+    expect('error' in result).toBe(false);
+    expect(clonedConfigs()).toEqual(REPOS);
+    expect(storedConfigs()).toEqual(REPOS);
+    expect(storedSelections().quizzes).toBe(true);
+  });
+
+  it('keeps them as asked on a Pro class too, as before', async () => {
+    mocks.proState.mockResolvedValue({ isPro: true });
+
+    await call();
+
+    expect(clonedConfigs()).toEqual(REPOS);
+    expect(storedConfigs()).toEqual(REPOS);
+    expect(storedSelections().quizzes).toBe(true);
+  });
+
+  it('clears includeQuizzes where the new classroom switches quizzes off, in the clone and the job row', async () => {
+    mocks.settingsFindUnique.mockResolvedValue({ quizzes_enabled: false });
 
     const result = await call();
 
     expect('error' in result).toBe(false);
     expect(clonedConfigs()).toEqual(CLEARED);
     expect(storedConfigs()).toEqual(CLEARED);
+    expect(storedSelections().quizzes).toBe(false);
   });
 
-  it('keeps the flags as asked where the new classroom shows quizzes', async () => {
+  it('clears them where the quiz runtime is not configured', async () => {
+    mocks.runtimeConfigured.mockReturnValue(false);
+
     await call();
 
-    expect(clonedConfigs()).toEqual(REPOS);
-    expect(storedConfigs()).toEqual(REPOS);
+    expect(clonedConfigs()).toEqual(CLEARED);
+    expect(storedSelections().quizzes).toBe(false);
   });
 
   it('decides on the classroom it is handed, the one just created', async () => {
-    mocks.quizzesVisible.mockResolvedValue(false);
-
     await call();
 
-    expect(mocks.quizzesVisible).toHaveBeenCalledExactlyOnceWith('new-classroom');
+    expect(mocks.settingsFindUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { classroom_id: 'new-classroom' },
+      select: { quizzes_enabled: true },
+    });
   });
 
   it('decides after the settings copy, so a copied quizzes switch counts', async () => {
@@ -177,12 +256,12 @@ describe('classroom import: quizzes', () => {
     expect(mocks.importClassroomConfig).toHaveBeenCalledOnce();
     expect(mocks.importClassroomConfig.mock.calls[0][1]).toBe('new-classroom');
     expect(mocks.importClassroomConfig.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.quizzesVisible.mock.invocationCallOrder[0]
+      mocks.settingsFindUnique.mock.invocationCallOrder[0]
     );
   });
 
-  it('copies no quizzes when the visibility lookup fails, and still finishes', async () => {
-    mocks.quizzesVisible.mockRejectedValue(new Error('db down'));
+  it('copies no quizzes when the lookup fails, and still finishes', async () => {
+    mocks.settingsFindUnique.mockRejectedValue(new Error('db down'));
 
     const result = await call();
 
@@ -196,7 +275,7 @@ describe('classroom import: quizzes', () => {
 
     await call(plain, {}, {});
 
-    expect(mocks.quizzesVisible).not.toHaveBeenCalled();
+    expect(mocks.settingsFindUnique).not.toHaveBeenCalled();
     expect(clonedConfigs()).toEqual(plain);
   });
 
@@ -205,18 +284,18 @@ describe('classroom import: quizzes', () => {
 
     await call(plain);
 
-    expect(mocks.quizzesVisible).toHaveBeenCalledExactlyOnceWith('new-classroom');
+    expect(mocks.settingsFindUnique).toHaveBeenCalledOnce();
     // A repository's own choice stands; the answer is for the modules phase.
     expect(clonedConfigs()).toEqual(plain);
     expect(storedSelections().quizzes).toBe(true);
   });
 
   it('asks for a modules-only import too, and stores the answer for the modules phase', async () => {
-    mocks.quizzesVisible.mockResolvedValue(false);
+    mocks.settingsFindUnique.mockResolvedValue({ quizzes_enabled: false });
 
     await call([]);
 
-    expect(mocks.quizzesVisible).toHaveBeenCalledExactlyOnceWith('new-classroom');
+    expect(mocks.settingsFindUnique).toHaveBeenCalledOnce();
     expect(mocks.cloneModulesWithRelations).not.toHaveBeenCalled();
     expect(storedSelections().quizzes).toBe(false);
   });
@@ -229,5 +308,72 @@ describe('classroom import: quizzes', () => {
       quizzes: {},
       modules: { 'src-mod-1': 'new-mod-1' },
     });
+  });
+});
+
+describe('classroom import: the Free-plan note', () => {
+  const notesIn = (warnings: string[]) => warnings.filter(w => w === FREE_PLAN_COPY_NOTE);
+
+  it('notes quizzes copied onto a class on the Free plan, once, on the job and the success line', async () => {
+    cloneWith(3);
+
+    const result = (await call()) as { successMessage: string; importWarnings: string[] };
+
+    expect(mocks.proState).toHaveBeenCalledWith('new-classroom');
+    expect(notesIn(result.importWarnings)).toHaveLength(1);
+    expect(notesIn(storedJob().warnings)).toHaveLength(1);
+    expect(result.successMessage).toContain(FREE_PLAN_COPY_NOTE);
+    // A note, not a skipped item: with no worker configured here, the one
+    // item counted is the background import that could not start.
+    expect(result.importWarnings).toHaveLength(2);
+    expect(result.successMessage).toMatch(/\(1 item skipped/);
+  });
+
+  it('notes the Ask Moji switch copied on, with no quizzes at all', async () => {
+    mocks.importClassroomConfig.mockResolvedValue(configSummary(['syllabus_bot_enabled']));
+
+    const result = (await call([], { features: true }, {})) as {
+      successMessage: string;
+      importWarnings: string[];
+      importJobId: string | null;
+    };
+
+    // A config-only import writes no job: the success line is where it is said.
+    expect(result.importJobId).toBeNull();
+    expect(result.importWarnings).toEqual([FREE_PLAN_COPY_NOTE]);
+    expect(result.successMessage).toContain(FREE_PLAN_COPY_NOTE);
+    expect(result.successMessage).not.toMatch(/skipped/);
+  });
+
+  it('says nothing on a Pro class, whatever was copied', async () => {
+    mocks.proState.mockResolvedValue({ isPro: true });
+    cloneWith(3);
+    mocks.importClassroomConfig.mockResolvedValue(configSummary(['syllabus_bot_enabled']));
+
+    const result = (await call(REPOS, { features: true })) as {
+      successMessage: string;
+      importWarnings: string[];
+    };
+
+    expect(result.importWarnings).not.toContain(FREE_PLAN_COPY_NOTE);
+    expect(storedJob().warnings).not.toContain(FREE_PLAN_COPY_NOTE);
+    expect(result.successMessage).not.toContain(FREE_PLAN_COPY_NOTE);
+  });
+
+  it('says nothing, and asks no plan, when nothing this request copied needs Pro', async () => {
+    const result = (await call()) as { importWarnings: string[] };
+
+    expect(mocks.proState).not.toHaveBeenCalled();
+    expect(result.importWarnings).not.toContain(FREE_PLAN_COPY_NOTE);
+  });
+
+  it('a failed plan lookup adds no note and the import still finishes', async () => {
+    cloneWith(2);
+    mocks.proState.mockRejectedValue(new Error('db down'));
+
+    const result = (await call()) as { successMessage?: string; importWarnings: string[] };
+
+    expect(result.successMessage).toBeDefined();
+    expect(result.importWarnings).not.toContain(FREE_PLAN_COPY_NOTE);
   });
 });

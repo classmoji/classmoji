@@ -6,6 +6,7 @@ import {
   FileTextOutlined,
   QuestionCircleOutlined,
 } from '@ant-design/icons';
+import FreePlanCopyNotice from './FreePlanCopyNotice';
 import ModuleSelectionDrawer from './ModuleSelectionDrawer';
 import type { ClassroomModule, ImportSelections, ImportableClassroom } from './types';
 
@@ -25,8 +26,13 @@ interface StepImportModulesProps {
   setImportSelections: (selections: ImportSelections) => void;
   /** Gitlab wording (projects, the group's templates subgroup). */
   isGitLab?: boolean;
-  /** Quiz import is offered to Pro creators only; otherwise quizzes go unmentioned. */
-  quizzesVisible: boolean;
+  /**
+   * Quiz import is offered wherever the quiz runtime is configured, on any
+   * plan; without it quizzes go unmentioned.
+   */
+  quizzesOffered: boolean;
+  /** The creator is on Pro (so is the new class). Off: the Free-plan notice shows. */
+  onPro: boolean;
 }
 
 /** One "Also copy" toggle row: key, label, sublabel, and an item count that
@@ -49,7 +55,8 @@ const StepImportModules = ({
   importSelections,
   setImportSelections,
   isGitLab = false,
-  quizzesVisible,
+  quizzesOffered,
+  onPro,
 }: StepImportModulesProps) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -170,6 +177,10 @@ const StepImportModules = ({
                 </Select>
               </div>
 
+              {sourceClassroomId && !onPro && (
+                <FreePlanCopyNotice quizzesOffered={quizzesOffered} />
+              )}
+
               {sourceClassroomId && (
                 <div className="p-4 border border-gray-200 dark:border-neutral-700 rounded-lg">
                   <div className="flex items-center justify-between mb-3">
@@ -226,7 +237,7 @@ const StepImportModules = ({
                   {selectedModules.size > 0 && (
                     <div className="mt-3 text-xs text-gray-500">
                       Deadlines will be removed.{' '}
-                      {quizzesVisible ? 'Repositories and quizzes' : 'Repositories'} will start
+                      {quizzesOffered ? 'Repositories and quizzes' : 'Repositories'} will start
                       unpublished.
                     </div>
                   )}
@@ -269,7 +280,7 @@ const StepImportModules = ({
                         },
                         {
                           key: 'aiConfig',
-                          label: quizzesVisible ? 'AI & quiz config' : 'AI config',
+                          label: quizzesOffered ? 'AI & quiz config' : 'AI config',
                           sublabel: 'models, reasoning effort, Ask Moji',
                         },
                         // Owners only. A teacher may copy a class they teach but
@@ -300,9 +311,9 @@ const StepImportModules = ({
                           key: 'modules',
                           label: 'Modules',
                           count: sourceClassroom?._count?.modules ?? 0,
-                          // A module brings the quizzes placed in it, where the
-                          // new classroom shows quizzes.
-                          sublabel: quizzesVisible
+                          // A module brings the quizzes placed in it, wherever
+                          // quiz import is offered.
+                          sublabel: quizzesOffered
                             ? 'with their quizzes; other items link only to content you import'
                             : 'items link only to content you import',
                         },
@@ -358,7 +369,7 @@ const StepImportModules = ({
                 selectedModules={selectedModules}
                 onModuleToggle={handleModuleToggle}
                 onQuizToggle={handleQuizToggle}
-                quizzesVisible={quizzesVisible}
+                quizzesOffered={quizzesOffered}
                 onSelectAll={handleSelectAll}
                 onDeselectAll={handleDeselectAll}
               />
