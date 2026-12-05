@@ -694,6 +694,12 @@ export const isMediaLibraryWarning = (warning: unknown): boolean =>
  * retried media phase never adds to what an earlier attempt said, and the job
  * holds one run's few summaries however many times it ran. Capped at `max`,
  * like every other write of the list.
+ *
+ * Room is kept for the first of this run's lines even when the other warnings
+ * already fill the list: they then keep `max - 1` places (the last one goes).
+ * Every other phase's warning is about an item of its own; a library line is
+ * the only record that files of the library were left out, and with the list
+ * full, appending and cutting would drop it on every run.
  */
 export function withMediaLibraryWarnings(
   warnings: readonly string[],
@@ -703,8 +709,10 @@ export function withMediaLibraryWarnings(
   const next = details.map(detail => `${MEDIA_LIBRARY_WARNING_PREFIX}${detail}`);
   const first = warnings.findIndex(isMediaLibraryWarning);
   const others = warnings.filter(warning => !isMediaLibraryWarning(warning));
-  const at = first === -1 ? others.length : first;
-  return [...others.slice(0, at), ...next, ...others.slice(at)].slice(0, max);
+  if (next.length === 0) return others.slice(0, max);
+  const kept = others.length >= max ? others.slice(0, Math.max(0, max - 1)) : others;
+  const at = Math.min(first === -1 ? kept.length : first, kept.length);
+  return [...kept.slice(0, at), ...next, ...kept.slice(at)].slice(0, max);
 }
 
 /** The coarse phase names a failure is recorded under; anything else is `start`. */

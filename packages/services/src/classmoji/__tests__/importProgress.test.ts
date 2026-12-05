@@ -295,11 +295,36 @@ describe('the media phase warnings', () => {
       'media library: x not copied: full',
     ]);
     expect(withMediaLibraryWarnings(earlier, [])).toEqual(['config: a', 'modules: b']);
+    // Room for two of three: the first library line lands, the second is cut.
     expect(withMediaLibraryWarnings(['a', 'b'], ['x', 'y'], 3)).toEqual([
       'a',
       'b',
       'media library: x',
     ]);
+  });
+
+  it('a full list still takes the first library line, in its last slot', () => {
+    const full = Array.from({ length: 50 }, (_, i) => `content: w${i}`);
+    const next = withMediaLibraryWarnings(full, ['x not copied: full', 'y not copied: gone'], 50);
+    expect(next).toHaveLength(50);
+    expect(next.slice(0, 49)).toEqual(full.slice(0, 49));
+    expect(next[49]).toBe('media library: x not copied: full');
+    // And again on the next run: replaced, never dropped, never doubled.
+    const again = withMediaLibraryWarnings(next, ['z not copied: full'], 50);
+    expect(again.filter(isMediaLibraryWarning)).toEqual(['media library: z not copied: full']);
+    expect(again).toHaveLength(50);
+  });
+
+  it('a full list whose earlier library line sits in the middle keeps it there', () => {
+    const full = [
+      ...Array.from({ length: 10 }, (_, i) => `a${i}`),
+      'media library: old',
+      ...Array.from({ length: 39 }, (_, i) => `b${i}`),
+    ];
+    const next = withMediaLibraryWarnings(full, ['new'], 50);
+    expect(next).toHaveLength(50);
+    expect(next[10]).toBe('media library: new');
+    expect(next.filter(isMediaLibraryWarning)).toHaveLength(1);
   });
 });
 
