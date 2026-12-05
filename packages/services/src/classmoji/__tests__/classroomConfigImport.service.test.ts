@@ -173,7 +173,7 @@ describe('Ask Moji instructions are never imported', () => {
       letterGradeMapping: { findMany: vi.fn().mockResolvedValue([]) },
       calendarEvent: { findMany: vi.fn().mockResolvedValue([]) },
     };
-    // A teacher of the source: the webapp strips apiKeys (sourceAccess.ts).
+    // A teacher of the source: prepare strips apiKeys (classroomImportSource.ts).
     const teacher = { ...all, apiKeys: false };
     for (const selections of [teacher, all]) {
       update.mockClear();
