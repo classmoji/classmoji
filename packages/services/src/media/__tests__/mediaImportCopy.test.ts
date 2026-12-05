@@ -142,10 +142,18 @@ function unconfigure(): void {
   resetR2Client();
 }
 
+/** The destination's live rows the quota sum adds up (`database`). */
+let targetLiveRows: ReturnType<typeof row>[] = [];
+
+/** `billedBytes`, as the reservation's SQL sum bills each row. */
+const billed = (r: ReturnType<typeof row>) =>
+  r.original_deleted_at !== null && r.rendition_bytes !== null
+    ? Number(r.rendition_bytes)
+    : Number(r.size_bytes);
+
 /**
  * The source lookup answers with `sourceRows` (filtered by the ids asked for,
- * as the SQL would); the destination's live-rows read answers with
- * `targetLive`. Told apart by the classroom in the WHERE clause.
+ * as the SQL would); the destination's quota sum adds up `targetLive`.
  */
 function database({
   sourceRows = [row()],
@@ -154,6 +162,7 @@ function database({
   sourceRows?: ReturnType<typeof row>[];
   targetLive?: ReturnType<typeof row>[];
 } = {}) {
+  targetLiveRows = targetLive;
   prisma.mediaObject.findMany.mockImplementation(
     async ({ where }: { where: { classroom_id: string; id?: { in: string[] } } }) => {
       order.push(`findMany:${where.classroom_id === SOURCE ? 'source' : 'target'}`);
@@ -193,7 +202,13 @@ beforeEach(() => {
       txDepth -= 1;
     }
   });
-  prisma.$queryRaw.mockImplementation(async () => {
+  targetLiveRows = [];
+  // The lock, or the quota sum (`usedBytesInDatabase`), told apart by the SQL.
+  prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+    if (strings.join('?').includes('SUM(')) {
+      order.push(`sum:${txDepth}`);
+      return [{ used: String(targetLiveRows.reduce((total, r) => total + billed(r), 0)) }];
+    }
     order.push(`lock:${txDepth}`);
     return [];
   });
@@ -358,7 +373,7 @@ describe('createMediaImportCopier: success', () => {
     expect(order).toEqual([
       'findMany:source',
       'lock:1',
-      'findMany:target',
+      'sum:1',
       'create:1',
       'CopyObject',
       'CopyObject',
@@ -1095,9 +1110,11 @@ describe('createMediaImportCopier: copy ids derived from the import', () => {
       }) => {
         if (where.classroom_id === SOURCE) return [row()].filter(r => where.id?.in.includes(r.id));
         if (where.status === 'READY') return [];
-        return [row({ id: PDF, classroom_id: TARGET, size_bytes: BigInt(PRO_QUOTA_BYTES) })];
+        return [];
       }
     );
+    // The destination is full: the quota sum adds this up.
+    targetLiveRows = [row({ id: PDF, classroom_id: TARGET, size_bytes: BigInt(PRO_QUOTA_BYTES) })];
     const { list, warn } = warnings();
     const copier = createMediaImportCopier({
       sourceClassroomId: SOURCE,
@@ -1166,6 +1183,8 @@ describe('createMediaImportCopier: two attempts writing one derived id', () => {
     row({ id: derived(), classroom_id: TARGET, status: 'UPLOADING', created_at: OTHER_MARKER });
 
   function destination({ live = [] as ReturnType<typeof row>[] } = {}) {
+    // The quota sum adds these up.
+    targetLiveRows = live;
     prisma.mediaObject.findMany.mockImplementation(
       async ({
         where,

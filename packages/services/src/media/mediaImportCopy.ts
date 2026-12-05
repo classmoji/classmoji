@@ -8,9 +8,9 @@ import {
   billedBytes,
   findMediaRow,
   libraryRowsWhere,
-  liveRowsWhere,
   mediaRef,
   toMediaRecord,
+  usedBytesInDatabase,
   type MediaRow,
 } from './mediaLookup.ts';
 import { quotaBytesFor } from './mediaQuota.ts';
@@ -684,10 +684,9 @@ async function copyOne({
         if (replaced?.created_at) after = replaced.created_at.getTime() + 1;
       }
 
-      const live = (await tx.mediaObject.findMany({
-        where: liveRowsWhere(targetClassroomId),
-      })) as MediaRow[];
-      const usedBytes = live.reduce((total, other) => total + billedBytes(other), 0);
+      // The live rows' cost, summed in the database under the lock above: the
+      // same rows and the same billing as `createUpload`'s sum.
+      const usedBytes = await usedBytesInDatabase(tx, targetClassroomId);
       if (usedBytes + bytes > quotaBytes) return { ok: false, full: true, usedBytes, quotaBytes };
 
       const createdAt = new Date(Math.max(Date.now(), after));
