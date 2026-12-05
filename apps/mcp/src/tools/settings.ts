@@ -280,6 +280,11 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
       if (error instanceof ClassroomSettingsEntitlementError) {
         throw new ToolError('forbidden', error.message, 'PRO_REQUIRED');
       }
+      // The service's own checks (the start page among them: the same rule
+      // as the web Settings page) answer as invalid input.
+      if (error instanceof ClassroomSettingsValidationError) {
+        throw new ToolError('invalid_params', error.message, error.code);
+      }
       throw error;
     }
 
