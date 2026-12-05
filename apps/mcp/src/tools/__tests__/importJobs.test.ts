@@ -169,12 +169,16 @@ const jobQueries = () =>
 
 const refusals = () =>
   mocks.auditCreate.mock.calls
-    .map(([r]) => r as { action?: string; role?: string; data?: { reason?: string; tool?: string } })
+    .map(
+      ([r]) => r as { action?: string; role?: string; data?: { reason?: string; tool?: string } }
+    )
     .filter(r => r.action === 'ACCESS_DENIED');
 
 describe('import_job_get', () => {
   it("reads the owner's own classroom's job, as an agent reads it", async () => {
-    const { isError, json } = await call(viewer('owner-x'), 'import_job_get', { classroom: 'org/x' });
+    const { isError, json } = await call(viewer('owner-x'), 'import_job_get', {
+      classroom: 'org/x',
+    });
     expect(isError).toBeFalsy();
     expect(jobQueries()).toEqual(['class-x']);
     expect(json.job).toMatchObject({
