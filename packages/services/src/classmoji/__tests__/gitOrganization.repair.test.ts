@@ -48,6 +48,7 @@ const {
   clearInstallationIfMatches,
   repairInstallation,
   syncUserInstallations,
+  listUserInstallations,
   __resetRepairThrottleForTests,
   __repairCooldownCountForTests,
 } = await import('../gitOrganization.service.ts');
@@ -704,5 +705,40 @@ describe('syncUserInstallations', () => {
     // The suspended and wrong-app rows are worth a line each; a personal
     // account is the documented filter, not an anomaly, so it stays quiet.
     expect(console.warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('listUserInstallations', () => {
+  it('returns what the identity gate passes, and writes nothing', async () => {
+    mocks.paginate.mockResolvedValue([
+      installation(),
+      installation({
+        id: 2,
+        suspended_at: '2026-09-01T00:00:00Z',
+        account: { id: 9002, login: 'org-9002', type: 'Organization', avatar_url: '' },
+      }),
+      installation({
+        id: 3,
+        app_slug: 'some-other-app',
+        account: { id: 9003, login: 'org-9003', type: 'Organization', avatar_url: '' },
+      }),
+      installation({
+        id: 4,
+        account: { id: 9004, login: 'someone', type: 'User', avatar_url: '' },
+      }),
+    ]);
+
+    const listed = await listUserInstallations(octokitStub());
+
+    expect(listed).toEqual([
+      {
+        provider_id: PROVIDER_ID,
+        login: 'dartmouth-cs',
+        github_installation_id: String(INSTALLATION_ID),
+        avatar_url: 'https://avatars.example/1',
+      },
+    ]);
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 });
