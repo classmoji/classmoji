@@ -404,7 +404,7 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
           content: { modules: true, forms: true },
           counts: {
             repositories: 1,
-            assignments: 1,
+            repositoryAssignments: 1,
             // Both of the repository's, and the one placed on none (modules).
             quizzes: 3,
             forms: 0,

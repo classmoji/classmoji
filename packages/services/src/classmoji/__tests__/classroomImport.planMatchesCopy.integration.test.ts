@@ -7,6 +7,10 @@
  * Quizzes, the rule both read: a repository outside the source asks for no
  * quizzes, alone or beside one of the source picked without them; and the
  * mixed case (one repository with its quizzes, one without, the modules on).
+ * Then every other count: repositories and their assignments, forms,
+ * calendar events and grade mappings against the rows copied; pages and
+ * decks, which the background run copies, against the totals the import
+ * writes onto its job; and, with no background service, none of those.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * (deleting the git organization cascades classrooms and everything in them).
@@ -18,6 +22,11 @@ import { randomUUID } from 'node:crypto';
 
 // The background hand-off: accepted, never run (the modules phase is run here).
 vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn(async () => ({ id: 'run_1' })) } }));
+// The source organization can be read here (the pre-flight's token mint).
+vi.mock('../../git/index.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../git/index.ts')>()),
+  getGitProvider: () => ({ getAccessToken: async () => 'token' }),
+}));
 
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
@@ -75,7 +84,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
     const target = await makeClassroom(`t${++serial}`);
     const prepared = await classroomImport.prepare(owner, { sourceClassroomId: S, ...request });
     if ('error' in prepared) throw new Error(prepared.error);
-    await classroomImport.run({
+    const result = await classroomImport.run({
       state: prepared.state,
       classroom: { id: target, slug: `planmatch-t${serial}-${suite}` },
       gitOrgLogin: `pm-${suite}`,
@@ -108,8 +117,25 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
         }
       );
     }
+    const job = await prisma.importJob.findUnique({ where: { classroom_id: target } });
+    const phases = (job?.progress as { phases?: Record<string, { total?: number }> } | undefined)
+      ?.phases;
     return {
       quizzes: await prisma.quiz.count({ where: { classroom_id: target } }),
+      repositories: await prisma.repository.count({ where: { classroom_id: target } }),
+      repositoryAssignments: await prisma.assignment.count({
+        where: { repository: { classroom_id: target } },
+      }),
+      forms: await prisma.form.count({ where: { classroom_id: target } }),
+      calendarEvents: await prisma.calendarEvent.count({ where: { classroom_id: target } }),
+      gradeMappings:
+        (await prisma.emojiMapping.count({ where: { classroom_id: target } })) +
+        (await prisma.letterGradeMapping.count({ where: { classroom_id: target } })),
+      // Copied by the background run; what the import sized it to copy.
+      pages: phases?.pages?.total ?? 0,
+      slides: phases?.slides?.total ?? 0,
+      // What the import answered the create with.
+      warnings: result.importWarnings,
     };
   };
 
@@ -185,6 +211,63 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
     }
   });
 
+  beforeAll(async () => {
+    // What the other counts read: an assignment on R1, two forms, three pages,
+    // a deck, two calendar events and a grade scale.
+    const moduleId = (await prisma.module.findFirstOrThrow({ where: { classroom_id: S } })).id;
+    await prisma.assignment.create({
+      data: { module_id: moduleId, repository_id: repo.R1, type: 'REPO', title: `HW ${suite}` },
+    });
+    for (const n of [1, 2]) {
+      await prisma.form.create({
+        data: {
+          classroom_id: S,
+          title: `Form ${n}`,
+          slug: `form-${n}-${suite}`,
+          created_by: owner,
+        },
+      });
+      const start = new Date(Date.UTC(2027, 0, n, 15));
+      await prisma.calendarEvent.create({
+        data: {
+          classroom_id: S,
+          title: `Event ${n}`,
+          start_time: start,
+          end_time: new Date(start.getTime() + 3_600_000),
+          created_by: owner,
+        },
+      });
+    }
+    for (const n of [1, 2, 3]) {
+      await prisma.page.create({
+        data: {
+          classroom_id: S,
+          title: `Page ${n}`,
+          content_path: `pages/planmatch-${n}-${suite}`,
+          created_by: owner,
+        },
+      });
+    }
+    await prisma.slide.create({
+      data: {
+        classroom_id: S,
+        title: 'Deck',
+        slug: `deck-${suite}`,
+        content_path: `slides/planmatch-${suite}`,
+        created_by: owner,
+      },
+    });
+    await prisma.emojiMapping.createMany({
+      data: [
+        { classroom_id: S, emoji: 'star', grade: 100 },
+        { classroom_id: S, emoji: 'ok', grade: 70 },
+      ],
+    });
+    await prisma.letterGradeMapping.create({
+      data: { classroom_id: S, letter_grade: 'A', min_grade: 90 },
+    });
+  });
+
   afterAll(async () => {
     vi.unstubAllEnvs();
     if (orgId) await prisma.gitOrganization.delete({ where: { id: orgId } }).catch(() => {});
@@ -221,5 +304,62 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
     const plan = await planned(request());
     const copied = await imported(request());
     expect(plan.counts.quizzes).toBe(copied.quizzes);
+  });
+
+  const EVERYTHING = (): Request => ({
+    repositories: [
+      { id: repo.R1, includeQuizzes: false },
+      { id: repo.R2, includeQuizzes: false },
+    ],
+    config: { gradeScales: true, calendar: true },
+    content: { forms: true, pages: true, slides: true },
+  });
+
+  it('every other count: what the request copies, and what the background is sized to', async () => {
+    const plan = await planned(EVERYTHING());
+    const copied = await imported(EVERYTHING());
+
+    expect(plan.counts).toMatchObject({
+      repositories: copied.repositories,
+      repositoryAssignments: copied.repositoryAssignments,
+      forms: copied.forms,
+      calendarEvents: copied.calendarEvents,
+      gradeMappings: copied.gradeMappings,
+      pages: copied.pages,
+      slides: copied.slides,
+    });
+    // Not vacuous: each kind is there to copy.
+    expect(copied).toMatchObject({
+      repositories: 2,
+      repositoryAssignments: 1,
+      forms: 2,
+      calendarEvents: 2,
+      gradeMappings: 3,
+      pages: 3,
+      slides: 1,
+    });
+  });
+
+  it('with no background service, promises none of what it copies, and says so as the import does', async () => {
+    vi.stubEnv('TRIGGER_SECRET_KEY', '');
+    try {
+      const plan = await planned(EVERYTHING());
+      const copied = await imported(EVERYTHING());
+
+      expect(plan.backgroundAvailable).toBe(false);
+      expect(plan.counts).toMatchObject({ pages: 0, slides: 0, modules: 0 });
+      // The import made its job and failed it at once: nothing is copied.
+      const note = 'background import service unavailable — import not started';
+      expect(plan.warnings).toContain(note);
+      expect(copied.warnings).toContain(note);
+      // What the request copies is unchanged.
+      expect(plan.counts).toMatchObject({
+        forms: copied.forms,
+        calendarEvents: copied.calendarEvents,
+        gradeMappings: copied.gradeMappings,
+      });
+    } finally {
+      vi.stubEnv('TRIGGER_SECRET_KEY', 'tr_dev_integration');
+    }
   });
 });

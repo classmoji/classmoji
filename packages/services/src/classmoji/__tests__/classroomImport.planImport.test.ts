@@ -141,6 +141,7 @@ describe('planImport', () => {
     const plan = await planOf(state());
     expect(plan.counts).toMatchObject({
       repositories: 2,
+      repositoryAssignments: 3,
       forms: 7,
       pages: 4,
       slides: 5,
@@ -176,5 +177,34 @@ describe('planImport', () => {
     mocks.loadImportSource.mockResolvedValue({ ...SOURCE, quizzes_enabled: false });
     plan = await planOf(state({ configSelections: { features: true } }));
     expect(plan.counts.quizzes).toBe(0);
+  });
+
+  it('promises nothing the background copies where it cannot run, and says why', async () => {
+    mocks.triggerConfigured.mockReturnValue(false);
+    const plan = await planOf(state());
+    expect(plan).toMatchObject({ runsInBackground: true, backgroundAvailable: false });
+    expect(plan.counts).toMatchObject({
+      pages: 0,
+      slides: 0,
+      modules: 0,
+      // repo-1 with its quizzes, and the one in no module on no repository;
+      // the placed one on no repository came only with the modules.
+      quizzes: 3 + 1,
+      // In the request: unchanged.
+      repositories: 2,
+      forms: 7,
+      calendarEvents: 8,
+      gradeMappings: 19,
+    });
+    expect(plan.warnings).toEqual([
+      'a note',
+      'background import service unavailable — import not started',
+    ]);
+  });
+
+  it('adds no background note when nothing runs in the background', async () => {
+    mocks.triggerConfigured.mockReturnValue(false);
+    const plan = await planOf(state({ contentSelections: { forms: true } }));
+    expect(plan).toMatchObject({ runsInBackground: false, warnings: ['a note'] });
   });
 });

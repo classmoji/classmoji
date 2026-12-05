@@ -66,6 +66,10 @@ import * as templateImportService from './templateImport.service.ts';
 /** The refusal for a source the creator may not use, or a request of the wrong shape. */
 const SOURCE_REFUSAL = 'You must own or teach the source classroom to import from it';
 
+/** The warning when part of an import needs the background service and it is not configured. */
+export const BACKGROUND_UNAVAILABLE_WARNING =
+  'background import service unavailable — import not started';
+
 /** The warning for links this request could not copy and no run will. */
 const LINK_COPY_FAILED = 'link copy failed';
 
@@ -330,19 +334,42 @@ export interface ImportPlan {
   settings: Record<string, boolean>;
   /** The content switches, after the check that the source can be read. */
   content: Record<string, boolean>;
-  /** How many of each the import would copy, read from the source now. */
+  /**
+   * How many of each the import would copy, read from the source now. A kind
+   * the background copies counts none where the background cannot run here
+   * (`backgroundAvailable: false`, said in `warnings`).
+   */
   counts: {
+    /** The picked repositories of the source, each copied with its assignments. */
     repositories: number;
-    assignments: number;
+    /**
+     * Those repositories' assignments (each submits through one of them).
+     * Quiz and form assignments come with their quizzes and forms and are
+     * not counted here.
+     */
+    repositoryAssignments: number;
+    /**
+     * The quizzes copied (`quizzesToImport`): in the request, and with the
+     * modules the ones placed in them, in the background.
+     */
     quizzes: number;
+    /** Every form of the source, its definition and assignment (never responses). */
     forms: number;
+    /** The source's pages, copied in the background. */
     pages: number;
+    /** The source's slide decks, copied in the background. */
     slides: number;
+    /** The source's modules, copied in the background. */
     modules: number;
+    /** The source's calendar events (the calendar settings group). */
     calendarEvents: number;
+    /** The source's emoji and letter grade mappings (the grade scales group). */
     gradeMappings: number;
   };
-  /** The notes `prepare` made (the API keys left out, a source it cannot read). */
+  /**
+   * The notes `prepare` made (the API keys left out, a source it cannot
+   * read), and the background's unavailability when part of it needs it.
+   */
   warnings: string[];
   /** Whether part of the import would run in the background after the create. */
   runsInBackground: boolean;
@@ -387,6 +414,11 @@ export async function planImport(
     sourceQuizzesEnabled: source.quizzes_enabled,
   });
   const counted = (selected: boolean | undefined, n: number) => (selected ? n : 0);
+  // Pages, decks and modules (and the quizzes placed in modules) are copied
+  // only by the background run: none where it cannot run.
+  const backgroundAvailable = isTriggerConfigured();
+  const inBackground = (selected: boolean | undefined) => backgroundAvailable && !!selected;
+  const runsInBackground = Object.values(backgroundPhases(content, picked.length)).some(Boolean);
 
   return {
     plan: {
@@ -406,29 +438,32 @@ export async function planImport(
       content: { ...content },
       counts: {
         repositories: picked.length,
-        assignments: picked.reduce((sum, p) => sum + p.repository._count.assignments, 0),
+        repositoryAssignments: picked.reduce((sum, p) => sum + p.repository._count.assignments, 0),
         quizzes: quizzesToImport({
           source,
           selectedModules: new Map(
             picked.map(p => [p.repository.id, { includeQuizzes: p.includeQuizzes }])
           ),
           quizzesOffered,
-          modulesSelected: !!content.modules,
+          modulesSelected: inBackground(content.modules),
           featuresSelected: !!settings.features,
         }),
         forms: counted(content.forms, source._count.forms),
-        pages: counted(content.pages, source._count.pages),
-        slides: counted(content.slides, source._count.slides),
-        modules: counted(content.modules, source._count.modules),
+        pages: counted(inBackground(content.pages), source._count.pages),
+        slides: counted(inBackground(content.slides), source._count.slides),
+        modules: counted(inBackground(content.modules), source._count.modules),
         calendarEvents: counted(settings.calendar, source._count.calendar_events),
         gradeMappings: counted(
           settings.gradeScales,
           source._count.emoji_mappings + source._count.letter_grade_mappings
         ),
       },
-      warnings: [...state.importWarnings],
-      runsInBackground: Object.values(backgroundPhases(content, picked.length)).some(Boolean),
-      backgroundAvailable: isTriggerConfigured(),
+      warnings: [
+        ...state.importWarnings,
+        ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
+      ],
+      runsInBackground,
+      backgroundAvailable,
     },
   };
 }
@@ -920,7 +955,7 @@ export async function run({
             error: 'The background job service (Trigger.dev) is not configured here.',
           },
         });
-        importWarnings.push('background import service unavailable — import not started');
+        importWarnings.push(BACKGROUND_UNAVAILABLE_WARNING);
         endedHere = failed;
       } else {
         // The creator is OWNER of the classroom just made: the run records
