@@ -100,6 +100,12 @@ export type {
   CreateRefusalReason,
   CreateTools,
 } from './classmoji/classroomCreate.service.ts';
+// What a person can create a classroom from (`ClassmojiService.classroomCreateOptions`).
+export type {
+  GitLabOptions,
+  ImportableClassroomSource,
+  ImportSourceRepository,
+} from './classmoji/classroomCreateOptions.service.ts';
 
 // Git provider abstraction layer
 export {
