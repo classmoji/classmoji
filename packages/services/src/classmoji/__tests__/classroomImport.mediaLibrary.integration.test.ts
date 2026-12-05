@@ -38,6 +38,8 @@ import { randomUUID } from 'node:crypto';
 
 /** Every storage call, in order. */
 const sent: { name: string; input: Record<string, unknown> }[] = [];
+/** Runs inside a storage call, before it answers (to change the database mid-pass). */
+let duringSend: ((name: string, input: Record<string, unknown>) => Promise<void>) | null = null;
 
 function command(name: string) {
   return class {
@@ -50,6 +52,7 @@ vi.mock('@aws-sdk/client-s3', () => ({
   S3Client: class {
     async send(cmd: { __name: string; input: Record<string, unknown> }) {
       sent.push({ name: cmd.__name, input: cmd.input });
+      await duringSend?.(cmd.__name, cmd.input);
       return {};
     }
   },
@@ -116,7 +119,7 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     return user.id;
   };
 
-  const makeClassroom = async (label: string, owner: string) => {
+  const makeClassroom = async (label: string, owner: string, { delivers = true } = {}) => {
     const row = await prisma.classroom.create({
       data: {
         slug: `medialib-${label}-${suite}`,
@@ -124,7 +127,7 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
         name: `Media library ${label} ${suite}`,
         content_namespace: `medialib-${label}-${suite}`,
         content_repo: `content-medialib-${label}-${suite}`,
-        content_delivery_enabled: true,
+        content_delivery_enabled: delivers,
       },
       select: { id: true },
     });
@@ -498,6 +501,75 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
       ].sort()
     );
     expect((await jobOf(Q)).progress.counts?.media_files).toBe(3);
+  });
+
+  it('a destination that cannot serve media: nothing is copied, one warning names the files', async () => {
+    const R = await makeClassroom('r', ownerA, { delivers: false });
+    expect(await importInto(R, ownerA, S)).not.toHaveProperty('error');
+    const before = sent.length;
+
+    const { result, warnings } = await runMediaPhase(R);
+    expect(result).toEqual({ total: 4, inPlace: 0, stopped: false });
+    expect(sent.length).toBe(before);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/^media: Skipped 4 media files \(/);
+    expect(warnings[0]).toContain(
+      'the destination class cannot serve media (content delivery is not available for it)'
+    );
+    expect(await prisma.mediaObject.count({ where: { classroom_id: R } })).toBe(0);
+    expect((await jobOf(R)).progress.counts?.media_files).toBe(0);
+  });
+
+  it('a library longer than one read: every file arrives once, even when a read page changes', async () => {
+    const big = await makeClassroom('big', ownerA);
+    const count = 205;
+    await prisma.mediaObject.createMany({
+      data: Array.from({ length: count }, (_, i) => ({
+        classroom_id: big,
+        kind: 'DOCUMENT' as const,
+        filename: `bulk-${i}-${suite}.pdf`,
+        ext: 'pdf',
+        content_type: 'application/pdf',
+        size_bytes: BigInt(10),
+        status: 'READY' as const,
+        uploaded_by: ownerA,
+        allow_download: true,
+        ready_at: new Date(),
+      })),
+    });
+    const ids = (
+      await prisma.mediaObject.findMany({
+        where: { classroom_id: big },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+      })
+    ).map(row => row.id);
+    const T = await makeClassroom('bigt', ownerA);
+    expect(await importInto(T, ownerA, big)).not.toHaveProperty('error');
+    expect((await jobOf(T)).progress.phases.media?.total).toBe(count);
+
+    // While the last file of the first read is copied, it leaves the source's
+    // library: the next read starts after it all the same.
+    const lastOfFirstPage = ids[199];
+    duringSend = async (name, input) => {
+      if (name === 'CopyObject' && String(input.CopySource).includes(lastOfFirstPage)) {
+        await prisma.mediaObject.update({
+          where: { id: lastOfFirstPage },
+          data: { status: 'DELETED', deleted_at: new Date() },
+        });
+      }
+    };
+    try {
+      const { result } = await runMediaPhase(T);
+      expect(result.stopped).toBe(false);
+      expect(result.inPlace).toBe(count);
+    } finally {
+      duringSend = null;
+    }
+    for (const id of ids) expect(copiesFrom(id)).toHaveLength(1);
+    expect(await prisma.mediaObject.count({ where: { classroom_id: T, status: 'READY' } })).toBe(
+      count
+    );
   });
 
   it('no pages or decks selected: no media phase, and the library stays where it is', async () => {

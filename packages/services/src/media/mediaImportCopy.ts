@@ -1057,7 +1057,7 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
     const noRoom: MediaRow[] = [];
     let done = 0;
     let stopped = false;
-    let cursor: string | null = null;
+    let after: string | null = null;
 
     // Counted before anything is copied, so the progress total is the
     // library's size from the first tick.
@@ -1067,17 +1067,19 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
     const tick = () => options.onProgress?.({ done, total: Math.max(total, done) });
 
     for (;;) {
-      // Ordered by id, the cursor's own column: stable across runs and pages,
-      // and a file added mid-pass lands in a page still to come or a page
-      // already read, never in two.
+      // Keyset pages, ordered by id: stable across runs, and a file added or
+      // removed mid-pass changes only its own row. (Not Prisma's `cursor`,
+      // which reads nothing at all once the row it names has been deleted.)
       const page = (await getPrisma().mediaObject.findMany({
-        where: libraryRowsWhere(sourceClassroomId),
+        where: {
+          ...libraryRowsWhere(sourceClassroomId),
+          ...(after ? { id: { gt: after } } : {}),
+        },
         orderBy: { id: 'asc' },
         take: LIBRARY_PAGE_SIZE,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       })) as MediaRow[];
       if (page.length === 0) break;
-      cursor = page[page.length - 1].id;
+      after = page[page.length - 1].id;
       for (const row of page) libraryIds.push(row.id);
 
       // What this run already settled (a content pass's copy, or its skip) and
