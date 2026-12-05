@@ -60,6 +60,11 @@ export interface ImportLinkIdMaps {
 export interface ImportLinksSummary {
   /** Page and deck links to repositories, assignments and quizzes in place in the target. */
   content_links: number;
+  /**
+   * Of those, the links that place a page or deck on a repository or an
+   * assignment: what the content manifest lists (a quiz link is not one).
+   */
+  placed_links: number;
   /** Calendar event links in place in the target. */
   calendar_links: number;
   /** Source links read but left out because one of their ends was not copied. */
@@ -110,7 +115,12 @@ export async function copyImportLinks({
   const prisma = getPrisma();
   const inSource = { classroom_id: sourceClassroomId };
   const inTargetClass = { classroom_id: targetClassroomId };
-  const summary: ImportLinksSummary = { content_links: 0, calendar_links: 0, left_out: 0 };
+  const summary: ImportLinksSummary = {
+    content_links: 0,
+    placed_links: 0,
+    calendar_links: 0,
+    left_out: 0,
+  };
 
   // ── The maps, each target proven to be in the target classroom ───────────
   const [pages, slides, repositories, quizzes, forms, events] = [
@@ -285,6 +295,9 @@ export async function copyImportLinks({
     await prisma.slideLink.createMany({ data: slideRows, skipDuplicates: true });
   }
   summary.content_links = pageRows.length + slideRows.length;
+  summary.placed_links = [...pageRows, ...slideRows].filter(
+    row => row.repository_id || row.assignment_id
+  ).length;
 
   // ── Calendar links ───────────────────────────────────────────────────────
   const calendarRow = <T extends { id: string; event_id: string }>(

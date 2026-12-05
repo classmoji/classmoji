@@ -1265,7 +1265,9 @@ export const importModulesTask = task({
  * A link with an end that was not copied is left out and logged, never warned:
  * the importer did not choose that end. Database only and idempotent (each
  * copy's id is derived from its source row), so a retry adds what a failed
- * run missed and nothing twice; the counts are the links in place.
+ * run missed and nothing twice; the counts are the links in place. When it
+ * placed a page or deck on a repository or assignment, the content manifest
+ * is rebuilt (best effort), since the content phase wrote it without them.
  *
  * Runs only for a job that carries the phase: a job made before links were
  * copied has none, and the orchestrator never plans it.
@@ -1301,6 +1303,16 @@ export const importLinksTask = task({
         importJobId,
         leftOut: summary.left_out,
       });
+    }
+    // The content manifest lists what sits on each repository and assignment,
+    // and the content phase saved it before any link existed. Rebuilt from
+    // the target's rows, best effort, as the content phase does.
+    if (summary.placed_links > 0) {
+      try {
+        await ClassmojiService.contentManifest.saveManifest(job.classroom_id);
+      } catch (error: unknown) {
+        writer.addWarnings([`manifest: failed to refresh target manifest: ${errText(error)}`]);
+      }
     }
 
     writer.mergeCounts({

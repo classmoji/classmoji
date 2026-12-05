@@ -178,7 +178,12 @@ beforeEach(() => {
   mocks.importClassroomConfig.mockResolvedValue(configSummary());
   cloneWith(0);
   mocks.copyQuizzesInNoModule.mockResolvedValue({ quizzes: 0, idMap: {} });
-  mocks.copyImportLinks.mockResolvedValue({ content_links: 0, calendar_links: 0, left_out: 0 });
+  mocks.copyImportLinks.mockResolvedValue({
+    content_links: 0,
+    placed_links: 0,
+    calendar_links: 0,
+    left_out: 0,
+  });
   mocks.importJobCreate.mockResolvedValue({ id: 'job-1' });
 });
 
@@ -391,7 +396,12 @@ describe('classroom import: links', () => {
       calendar_events: 1,
       calendar_event_ids: { 'ev-src': 'ev-new' },
     });
-    mocks.copyImportLinks.mockResolvedValue({ content_links: 0, calendar_links: 2, left_out: 1 });
+    mocks.copyImportLinks.mockResolvedValue({
+      content_links: 0,
+      placed_links: 0,
+      calendar_links: 2,
+      left_out: 1,
+    });
 
     await call([{ id: 'repo-1', includeQuizzes: false }], { calendar: true }, {});
 

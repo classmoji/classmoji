@@ -36,10 +36,12 @@ const db = {
 vi.mock('@classmoji/database', () => ({ default: () => db }));
 
 const copyImportLinks = vi.fn();
+const saveManifest = vi.fn(async (_classroomId: string) => true);
 const recordForActor = vi.fn(async () => ({ written: 1, missed: 0 }));
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     importLinks: { copyImportLinks: (...a: unknown[]) => copyImportLinks(...a) },
+    contentManifest: { saveManifest: (id: string) => saveManifest(id) },
     audit: { recordForActor, recordSystem: vi.fn() },
     subscription: { getProStateForClassroomId: async () => ({ isPro: true }) },
     planLimits: { contentAllowance: async () => ({ limit: null, used: 0 }) },
@@ -151,7 +153,12 @@ describe('import-links: the child', () => {
         modules: { m: 'm2' },
       })
     );
-    copyImportLinks.mockResolvedValue({ content_links: 5, calendar_links: 2, left_out: 1 });
+    copyImportLinks.mockResolvedValue({
+      content_links: 5,
+      placed_links: 3,
+      calendar_links: 2,
+      left_out: 1,
+    });
 
     await runLinks({ importJobId: 'job-1' });
 
@@ -175,11 +182,45 @@ describe('import-links: the child', () => {
     expect(progress.counts).toMatchObject({ content_links: 5, calendar_links: 2 });
     // Left out by design is not a warning.
     expect(jobRow?.warnings).toEqual([]);
+    // Pages and decks were placed on coursework: the manifest is rebuilt.
+    expect(saveManifest).toHaveBeenCalledWith('target');
+  });
+
+  it('leaves the manifest alone when nothing was placed (quiz material and calendar links only)', async () => {
+    jobRow = jobWith(buildInitialProgress({ links: true }));
+    copyImportLinks.mockResolvedValue({
+      content_links: 2,
+      placed_links: 0,
+      calendar_links: 4,
+      left_out: 0,
+    });
+    await runLinks({ importJobId: 'job-1' });
+    expect(saveManifest).not.toHaveBeenCalled();
+  });
+
+  it('a manifest that cannot be rebuilt is a warning, never a failed phase', async () => {
+    jobRow = jobWith(buildInitialProgress({ links: true }));
+    copyImportLinks.mockResolvedValue({
+      content_links: 1,
+      placed_links: 1,
+      calendar_links: 0,
+      left_out: 0,
+    });
+    saveManifest.mockRejectedValueOnce(new Error('github away'));
+    await runLinks({ importJobId: 'job-1' });
+    const progress = jobRow?.progress as { phases: { links: { status: string } } } | undefined;
+    expect(progress?.phases.links.status).toBe('done');
+    expect(jobRow?.warnings).toEqual(['manifest: failed to refresh target manifest: github away']);
   });
 
   it('reads a job with no maps as empty ones', async () => {
     jobRow = jobWith(buildInitialProgress({ links: true }));
-    copyImportLinks.mockResolvedValue({ content_links: 0, calendar_links: 0, left_out: 0 });
+    copyImportLinks.mockResolvedValue({
+      content_links: 0,
+      placed_links: 0,
+      calendar_links: 0,
+      left_out: 0,
+    });
     await runLinks({ importJobId: 'job-1' });
     expect(copyImportLinks.mock.calls[0][0]).toMatchObject({
       idMaps: { pages: {}, slides: {}, calendar_events: {} },

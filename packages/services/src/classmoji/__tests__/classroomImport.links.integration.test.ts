@@ -361,6 +361,44 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
       expect(link.assignment.module.classroom_id).toBe(classroomId);
       expect(foreignIds.has(link.assignment_id)).toBe(false);
     }
+
+    // And from the other end: every link whose coursework end, page, deck or
+    // assignment is in the classroom has its document or event in it too.
+    const inClass = { classroom_id: classroomId };
+    const courseworkInClass = [
+      { repository: inClass },
+      { assignment: { module: inClass } },
+      { quiz: inClass },
+    ];
+    for (const link of await prisma.pageLink.findMany({
+      where: { OR: courseworkInClass },
+      include: { page: { select: { classroom_id: true } } },
+    })) {
+      expect(link.page.classroom_id).toBe(classroomId);
+    }
+    for (const link of await prisma.slideLink.findMany({
+      where: { OR: courseworkInClass },
+      include: { slide: { select: { classroom_id: true } } },
+    })) {
+      expect(link.slide.classroom_id).toBe(classroomId);
+    }
+    const eventOf = { event: { select: { classroom_id: true } } };
+    for (const link of [
+      ...(await prisma.calendarEventPageLink.findMany({
+        where: { page: inClass },
+        include: eventOf,
+      })),
+      ...(await prisma.calendarEventSlideLink.findMany({
+        where: { slide: inClass },
+        include: eventOf,
+      })),
+      ...(await prisma.calendarEventAssignmentLink.findMany({
+        where: { assignment: { module: inClass } },
+        include: eventOf,
+      })),
+    ]) {
+      expect(link.event.classroom_id).toBe(classroomId);
+    }
     return links;
   };
 
@@ -486,6 +524,33 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
     // the source's link; neither may be read.
     src.OP = await page(O, 'Other page');
     src.OR = await repository(O, `other-${suite}`);
+    // The rest of O's rows, for the poisoned maps below.
+    src.OD = await slide(O, 'Other deck');
+    src.OQ = await quiz(O, 'Other quiz');
+    src.OF = (
+      await prisma.form.create({
+        data: {
+          classroom_id: O,
+          title: `Other form ${suite}`,
+          slug: `other-form-${suite}`,
+          created_by: ownerA,
+          draft_fields: { definition_version: 1, fields: [] },
+        },
+        select: { id: true },
+      })
+    ).id;
+    src.OE = (
+      await prisma.calendarEvent.create({
+        data: {
+          classroom_id: O,
+          title: `Other event ${suite}`,
+          start_time: new Date('2026-09-08T14:00:00Z'),
+          end_time: new Date('2026-09-08T15:00:00Z'),
+          created_by: ownerA,
+        },
+        select: { id: true },
+      })
+    ).id;
     await pl({ page_id: src.OP, repository_id: src.R1 });
     await pl({ page_id: src.P1, repository_id: src.OR });
 
@@ -691,6 +756,37 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
     expect(await prisma.pageLink.count({ where: { page: { classroom_id: O } } })).toBe(1);
   });
 
+  it('writes nothing through a map whose every "copy" is in another classroom, of any kind', async () => {
+    const V = await makeClassroom('v', ownerA);
+    const countOn = async () =>
+      (await prisma.pageLink.count({ where: { page_id: src.OP } })) +
+      (await prisma.pageLink.count({ where: { repository_id: src.OR } })) +
+      (await prisma.pageLink.count({ where: { quiz_id: src.OQ } })) +
+      (await prisma.slideLink.count({ where: { slide_id: src.OD } })) +
+      (await prisma.calendarEventPageLink.count({ where: { event_id: src.OE } })) +
+      (await prisma.calendarEventAssignmentLink.count({ where: { event_id: src.OE } })) +
+      (await prisma.assignment.count({ where: { form_id: src.OF } }));
+    const before = await countOn();
+
+    const summary = await importLinks.copyImportLinks({
+      sourceClassroomId: S,
+      targetClassroomId: V,
+      idMaps: {
+        pages: { [src.P1]: src.OP, [src.P2]: src.OP },
+        slides: { [src.D1]: src.OD },
+        repositories: { [src.R1]: src.OR },
+        quizzes: { [src.Q1]: src.OQ, [src.QL1]: src.OQ },
+        forms: { [src.FORM]: src.OF },
+        calendar_events: { [src.E1]: src.OE, [src.E2]: src.OE },
+      },
+    });
+
+    expect(summary).toMatchObject({ content_links: 0, placed_links: 0, calendar_links: 0 });
+    expect(await countOn()).toBe(before);
+    const links = await assertContained(V);
+    for (const rows of Object.values(links)) expect(rows).toHaveLength(0);
+  });
+
   it('the links phase run again writes nothing twice', async () => {
     const before = await linksOf(X);
     const again = await runLinksPhase(X);
@@ -733,6 +829,8 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
   });
 
   it('copies the quizzes in no module where quizzes are copied, as drafts with no assignment', async () => {
+    // A retried modules phase brings no quiz twice.
+    await runModulesPhase(X);
     const copies = await prisma.quiz.findMany({
       where: { classroom_id: X },
       include: { assignment: true },
