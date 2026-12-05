@@ -479,7 +479,8 @@ interface CreateCommon {
   tools: CreateTools;
   /**
    * Run every check, in the create's order and with its refusals, and write
-   * nothing: answer what the create would make (`CreateDryRunOutcome`).
+   * nothing (on Gitlab, except a refreshed connection token): answer what
+   * the create would make (`CreateDryRunOutcome`).
    */
   dryRun?: boolean;
 }
@@ -1012,8 +1013,12 @@ interface CreateGitlabArgs extends CreateCommon {
  * student projects and whose members are its staff. `groupId` must be one of
  * the groups the user's own connection administers.
  *
- * `dryRun` runs every check and writes nothing: the group's row is not
- * recorded, and nothing is made on Gitlab.
+ * `dryRun` runs every check and writes nothing except a refreshed Gitlab
+ * connection token: the group's row is not recorded, and nothing is made on
+ * Gitlab. Its reads of Gitlab get their token through
+ * `gitlabConnection.getConnectionToken`, which rotates a token near expiry
+ * and saves the new pair on the connection row, as any Gitlab read does (a
+ * refresh token is single-use, so the new one must be kept).
  */
 export async function createGitlab(
   args: CreateGitlabArgs & { dryRun?: false }

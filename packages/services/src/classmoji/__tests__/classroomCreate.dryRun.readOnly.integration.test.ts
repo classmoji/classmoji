@@ -15,6 +15,12 @@
  * Not row counts: other test files write to the same database while this one
  * runs, so a count before and after cannot tell their writes from a dry run's.
  *
+ * What this cannot see: a Gitlab dry run's one write, a refreshed connection
+ * token (`gitlabConnection.getConnectionToken` saves a rotated pair on the
+ * connection row when the token is near expiry). The Gitlab provider is
+ * replaced here, so no token is read; that write is accepted, and the dry
+ * run's documentation says so.
+ *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * (deleting the git organizations cascades classrooms and everything in them;
  * deleting the users cascades their rows). Skipped unless DATABASE_URL names a
