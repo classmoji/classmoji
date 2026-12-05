@@ -1127,22 +1127,23 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
     failures: LibraryFailures
   ): Promise<'copied' | 'failed' | 'gone'> {
     settled.add(row.id);
-    // Asked again just before the reservation: a page is read once, and a
-    // file can leave the source's library while the files before it copy.
-    const still = await getPrisma().mediaObject.findFirst({
+    // Read again just before the reservation, whole: a page is read once, and
+    // while the files before it copy, a file can leave the source's library,
+    // or change (the video job dropping its original for a rendition). The
+    // copy is made from the row as it is NOW, and its keys built from that.
+    const current = (await getPrisma().mediaObject.findFirst({
       where: { id: row.id, ...libraryRowsWhere(sourceClassroomId) },
-      select: { id: true },
-    });
-    if (!still) return 'gone';
+    })) as MediaRow | null;
+    if (!current) return 'gone';
     const outcome = await copyOne({
       ...storage,
-      row,
+      row: current,
       opts,
       onQuotaFull: full => failures.add(full, DESTINATION_FULL_REASON),
       onFailure: (failed, reason) => failures.add(failed, reason),
     });
     if (!outcome) return 'failed';
-    await recordCopy(row, outcome);
+    await recordCopy(current, outcome);
     return 'copied';
   }
 

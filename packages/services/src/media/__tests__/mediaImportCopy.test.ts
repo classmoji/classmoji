@@ -1841,10 +1841,12 @@ describe('copyLibrary: the media library pass (no database)', () => {
         take?: number;
       }) => {
         if (where.classroom_id !== SOURCE) return [];
+        // Copies: a page holds the rows as they were when it was read.
         return rows
           .filter(r => matches(r, where))
           .sort((a, b) => (a.id < b.id ? -1 : 1))
-          .slice(0, take ?? rows.length);
+          .slice(0, take ?? rows.length)
+          .map(r => ({ ...r }));
       }
     );
     prisma.mediaObject.findFirst.mockImplementation(
@@ -1984,6 +1986,49 @@ describe('copyLibrary: the media library pass (no database)', () => {
     const result = await copier.copyLibrary();
     expect(result).toEqual({ total: 1, inPlace: 1, stopped: false, warnings: [] });
     expect(copier.copiedIdFor(GONE)).toBeNull();
+  });
+
+  it('copies a file as it is when its turn comes, not as its page read it', async () => {
+    const rows = [
+      row({ id: DOC, kind: 'DOCUMENT', filename: 'first.pdf', ext: 'pdf', optimise: false }),
+      row({ processing: 'NONE', optimise: true }),
+    ];
+    library(rows);
+    // While the first file copies, the video job finishes the second: its
+    // original is dropped and a rendition and poster replace it.
+    sendImpl.mockImplementation(async (name: string, input: Record<string, unknown>) => {
+      if (name === 'CopyObject' && String(input.CopySource).includes(DOC)) {
+        Object.assign(rows[1], {
+          processing: 'DONE',
+          original_deleted_at: new Date(),
+          rendition_key: `m/${SOURCE}/${VIDEO}/web-0123456789ab.mp4`,
+          rendition_bytes: BigInt(400),
+          poster_key: `m/${SOURCE}/${VIDEO}/poster-0123456789ab.jpg`,
+        });
+      }
+      return {};
+    });
+    const copier = createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      warn: () => {},
+    });
+
+    await expect(copier.copyLibrary()).resolves.toMatchObject({ inPlace: 2, warnings: [] });
+
+    const videoSources = sent
+      .filter(c => c.name === 'CopyObject' && String(c.input.CopySource).includes(VIDEO))
+      .map(c => String(c.input.CopySource));
+    // The rendition and poster, never the original that is gone.
+    expect(videoSources).toEqual([
+      `media-bucket/m/${SOURCE}/${VIDEO}/web-0123456789ab.mp4`,
+      `media-bucket/m/${SOURCE}/${VIDEO}/poster-0123456789ab.jpg`,
+    ]);
+    const video = createdRows().find(data => data.kind === 'VIDEO')!;
+    expect(video).toMatchObject({ rendition_bytes: BigInt(400) });
+    expect(video.original_deleted_at).toBeInstanceOf(Date);
+    // A finished rendition came along: no optimising job for the copy.
+    expect(onMediaReady).not.toHaveBeenCalled();
   });
 
   it('progress counts files in place: a refused library reads 0 done', async () => {
