@@ -223,7 +223,7 @@ A submission is a `GitRepoAssignment` row, unique per (`git_repo_id`, `assignmen
 
 2. **Publishing**
    - The assignment becomes visible to students at `release_at`
-   - Publishing a repository triggers student repo creation
+   - Student and team repos are created at the repository's first released assignment (at publish when the repository has no assignments, or one is already released)
 
 3. **Distribution** ([packages/tasks/src/workflows/](packages/tasks/src/workflows/))
    - Background task creates repositories from the template
