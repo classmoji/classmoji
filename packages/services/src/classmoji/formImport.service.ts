@@ -27,6 +27,7 @@
  */
 import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
+import { titleToIdentifier } from '@classmoji/utils';
 import { ensureTargetModule } from './repositoryImport.service.ts';
 
 /** Source id → copy id, as the import knows them before forms are copied. */
@@ -300,7 +301,8 @@ export async function copyFormsForImport({
             type: 'FORM',
             form_id: result.idMaps.forms[formId],
             title: source.title,
-            slug: source.slug,
+            // Derived from the title, as creating an assignment does.
+            slug: titleToIdentifier(source.title),
             position: last ? last.position + 1 : 0,
             weight: source.weight,
             is_extra_credit: source.is_extra_credit,

@@ -16,6 +16,7 @@ import {
   importFinishedAuditData,
   API_KEYS_STRIPPED_NOTE,
   FREE_PLAN_COPY_NOTE,
+  FREE_PLAN_COPY_NOTE_BEFORE_FORMS,
   FORM_SCOPE_WIDENED_NOTE,
   isImportNote,
   withImportNote,
@@ -689,5 +690,26 @@ describe('withImportNote', () => {
   it('keeps the note in a list at its cap, dropping the last item warning', () => {
     const full = ['a', 'b', 'c'];
     expect(withImportNote(full, FREE_PLAN_COPY_NOTE, 3)).toEqual([FREE_PLAN_COPY_NOTE, 'a', 'b']);
+  });
+});
+
+describe('the Free-plan note as jobs stored it before forms were copied', () => {
+  it('is still a note: a complete import that holds it stays completed', () => {
+    expect(FREE_PLAN_COPY_NOTE_BEFORE_FORMS).not.toBe(FREE_PLAN_COPY_NOTE);
+    expect(isImportNote(FREE_PLAN_COPY_NOTE_BEFORE_FORMS)).toBe(true);
+    expect(
+      importFinishedAuditData({
+        status: 'COMPLETED',
+        phase: null,
+        source_classroom_id: 'src',
+        progress: {},
+        warnings: [FREE_PLAN_COPY_NOTE_BEFORE_FORMS],
+      })
+    ).toMatchObject({ status: 'completed', warnings: 1, notes: 1 });
+  });
+
+  it('counts as the note already being there: a retry adds no second wording', () => {
+    const stored = [FREE_PLAN_COPY_NOTE_BEFORE_FORMS, 'pages: one skipped'];
+    expect(withImportNote(stored, FREE_PLAN_COPY_NOTE)).toEqual(stored);
   });
 });

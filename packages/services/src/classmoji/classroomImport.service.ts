@@ -524,10 +524,13 @@ export async function run({
         : Promise.resolve([] as Array<{ template: string | null }>),
     ]);
 
+    // The Forms chip shows only for forms that were copied: a source with no
+    // forms, or a copy that failed (its warning says so), has nothing done.
+    const formsCopied = (formResult?.forms ?? 0) > 0;
     const phaseSelections: ImportPhaseSelections = {
       config: anyConfigSelected,
       repositories: repoConfigs.length > 0,
-      forms: formsSelected,
+      forms: formsCopied,
       templates: wantsTemplates,
       pages: wantsPages,
       slides: wantsSlides,
@@ -572,7 +575,7 @@ export async function run({
             },
           ]
         : []),
-      ...(formsSelected
+      ...(formsCopied
         ? [
             {
               phase: 'forms' as const,

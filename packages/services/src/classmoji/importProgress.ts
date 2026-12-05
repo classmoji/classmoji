@@ -541,10 +541,27 @@ export const FORM_SCOPE_WIDENED_NOTE =
   'Some forms had peer reviews limited to a team tag or repository that was not copied; in this ' +
   'class those peer reviews cover the whole class. Check them before you publish the forms.';
 
+/**
+ * `FREE_PLAN_COPY_NOTE` as jobs stored it before forms were copied. Notes are
+ * told apart by their exact text, so a job that holds this wording keeps it as
+ * a note, and it counts as the Free-plan note already being there
+ * (`withImportNote`): a retry never adds the newer wording beside it.
+ */
+export const FREE_PLAN_COPY_NOTE_BEFORE_FORMS =
+  'This class is on the Free plan. Everything you chose was copied, but quizzes, Ask Moji and ' +
+  'media files may not work without Pro, and once a class has more pages or slide decks than the ' +
+  "Free plan's limits, it can only add more on Pro.";
+
+/** The wordings a note was stored under before its current one. */
+const EARLIER_WORDINGS: Readonly<Record<string, readonly string[]>> = {
+  [FREE_PLAN_COPY_NOTE]: [FREE_PLAN_COPY_NOTE_BEFORE_FORMS],
+};
+
 /** Every job warning that is a note (see API_KEYS_STRIPPED_NOTE), not an item warning. */
 export const IMPORT_NOTES: readonly string[] = [
   API_KEYS_STRIPPED_NOTE,
   FREE_PLAN_COPY_NOTE,
+  FREE_PLAN_COPY_NOTE_BEFORE_FORMS,
   FORM_SCOPE_WIDENED_NOTE,
 ];
 
@@ -555,15 +572,16 @@ export const isImportNote = (warning: unknown): boolean =>
 /**
  * `warnings` with `note` in it exactly once: kept where it is when already
  * there (a retry, or the request and the background run both deciding it),
- * otherwise put first, so a list already at its cap (`max`) keeps the note and
- * drops its last item warning instead.
+ * under this wording or an earlier one, otherwise put first, so a list already
+ * at its cap (`max`) keeps the note and drops its last item warning instead.
  */
 export function withImportNote(
   warnings: readonly string[],
   note: string,
   max = Number.POSITIVE_INFINITY
 ): string[] {
-  if (warnings.includes(note)) return [...warnings];
+  const wordings = [note, ...(EARLIER_WORDINGS[note] ?? [])];
+  if (warnings.some(warning => wordings.includes(warning))) return [...warnings];
   return [note, ...warnings].slice(0, max);
 }
 

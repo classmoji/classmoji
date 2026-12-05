@@ -161,8 +161,10 @@ const StepReview = ({
               <div className="text-sm text-gray-700 dark:text-gray-300">
                 Copying from {sourceClassroom.name}: {parts.join(', ')}.
                 <div className="mt-1 text-xs text-gray-500">
-                  Pages, slide decks, forms and modules arrive as drafts. Forms come without their
-                  responses.
+                  Pages, slide decks, forms and modules arrive as drafts.
+                  {importSelections.forms &&
+                    (sourceClassroom._count?.forms ?? 0) > 0 &&
+                    ' Forms come without their responses.'}
                 </div>
               </div>
             ) : (
