@@ -5,7 +5,8 @@
  * web app and the worker was deployed first). The child hands the service
  * every id map on the job (`calendar_events` included) and saves the counts it
  * answers, the links in place; a failure fails the job in `links`, and the
- * finished row says so.
+ * finished row says so. It also puts each copied module's assignments back
+ * in the source's order, from the job's module, repository, quiz and form maps.
  *
  * The job row is a small in-memory store; the other children are stubbed with
  * `triggerAndWait`. `@classmoji/services/import-progress` is real.
@@ -37,6 +38,7 @@ vi.mock('@classmoji/database', () => ({ default: () => db }));
 
 const copyImportLinks = vi.fn();
 const placeStartPage = vi.fn(async () => true);
+const orderImportedModuleAssignments = vi.fn(async () => ({ modules: 0, assignments: 0 }));
 const saveManifest = vi.fn(async (_classroomId: string) => true);
 const recordForActor = vi.fn(async () => ({ written: 1, missed: 0 }));
 vi.mock('@classmoji/services', () => ({
@@ -44,6 +46,8 @@ vi.mock('@classmoji/services', () => ({
     importLinks: {
       copyImportLinks: (...a: unknown[]) => copyImportLinks(...a),
       placeStartPage: (...a: unknown[]) => placeStartPage(...(a as [])),
+      orderImportedModuleAssignments: (...a: unknown[]) =>
+        orderImportedModuleAssignments(...(a as [])),
     },
     contentManifest: { saveManifest: (id: string) => saveManifest(id) },
     audit: { recordForActor, recordSystem: vi.fn() },
@@ -303,6 +307,55 @@ describe('import-links: the child', () => {
     expect(placeStartPage).not.toHaveBeenCalled();
   });
 
+  it("orders each copied module's assignments from the job's maps, after the links", async () => {
+    jobRow = jobWith(
+      withIdMaps(buildInitialProgress({ modules: true, links: true }), {
+        repositories: { r: 'r2' },
+        quizzes: { q: 'q2' },
+        pages: { p: 'p2' },
+        forms: { f: 'f2' },
+        calendar_events: { e: 'e2' },
+        modules: { m: 'm2' },
+      })
+    );
+    const calls: string[] = [];
+    copyImportLinks.mockImplementationOnce(async () => {
+      calls.push('links');
+      return { content_links: 0, placed_links: 0, calendar_links: 0, left_out: 0 };
+    });
+    orderImportedModuleAssignments.mockImplementationOnce(async () => {
+      calls.push('order');
+      return { modules: 1, assignments: 3 };
+    });
+    await runLinks({ importJobId: 'job-1' });
+    expect(calls).toEqual(['links', 'order']);
+    expect(orderImportedModuleAssignments).toHaveBeenCalledWith({
+      sourceClassroomId: 'source',
+      targetClassroomId: 'target',
+      idMaps: {
+        modules: { m: 'm2' },
+        repositories: { r: 'r2' },
+        quizzes: { q: 'q2' },
+        forms: { f: 'f2' },
+      },
+    });
+    // No count of its own: the counts are the links'.
+    const progress = jobRow?.progress as { counts: Record<string, number> };
+    expect(Object.keys(progress.counts ?? {}).sort()).toEqual(['calendar_links', 'content_links']);
+  });
+
+  it('a failed ordering fails the phase (it is retried like the links)', async () => {
+    jobRow = jobWith(buildInitialProgress({ links: true }));
+    copyImportLinks.mockResolvedValue({
+      content_links: 0,
+      placed_links: 0,
+      calendar_links: 0,
+      left_out: 0,
+    });
+    orderImportedModuleAssignments.mockRejectedValueOnce(new Error('db away'));
+    await expect(runLinks({ importJobId: 'job-1' })).rejects.toThrow('db away');
+  });
+
   it('reads a job with no maps as empty ones', async () => {
     jobRow = jobWith(buildInitialProgress({ links: true }));
     copyImportLinks.mockResolvedValue({
@@ -315,5 +368,12 @@ describe('import-links: the child', () => {
     expect(copyImportLinks.mock.calls[0][0]).toMatchObject({
       idMaps: { pages: {}, slides: {}, calendar_events: {} },
     });
+    expect(orderImportedModuleAssignments.mock.calls[0]).toEqual([
+      {
+        sourceClassroomId: 'source',
+        targetClassroomId: 'target',
+        idMaps: { modules: {}, repositories: {}, quizzes: {}, forms: {} },
+      },
+    ]);
   });
 });

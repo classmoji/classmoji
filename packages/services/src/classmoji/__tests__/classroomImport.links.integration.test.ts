@@ -304,6 +304,16 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
         calendar_events: maps.calendar_events ?? {},
       },
     });
+    await importLinks.orderImportedModuleAssignments({
+      sourceClassroomId: job.source_classroom_id,
+      targetClassroomId: classroomId,
+      idMaps: {
+        modules: maps.modules ?? {},
+        repositories: maps.repositories ?? {},
+        quizzes: maps.quizzes ?? {},
+        forms: maps.forms ?? {},
+      },
+    });
     if (job.progress.start_page_source_id) {
       await importLinks.placeStartPage({
         targetClassroomId: classroomId,

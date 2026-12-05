@@ -1269,8 +1269,11 @@ export const importModulesTask = task({
  * placed a page or deck on a repository or assignment, the content manifest
  * is rebuilt (best effort), since the content phase wrote it without them.
  *
- * It also points the student start page at the copy of the source page it
- * named (`importLinks.placeStartPage`), when the settings copy brought one.
+ * It also puts each copied module's assignments back in the source's order
+ * (`importLinks.orderImportedModuleAssignments`): the request's REPO and FORM
+ * assignments were appended before the modules phase added the QUIZ ones. And
+ * it points the student start page at the copy of the source page it named
+ * (`importLinks.placeStartPage`), when the settings copy brought one.
  *
  * Runs only for a job that carries the phase: a job made before links were
  * copied has none, and the orchestrator never plans it.
@@ -1299,6 +1302,18 @@ export const importLinksTask = task({
         slides: idMaps.slides ?? {},
         forms: idMaps.forms ?? {},
         calendar_events: idMaps.calendar_events ?? {},
+      },
+    });
+    // Each copied module's assignments in the source's order, now that the
+    // modules phase has added the quiz assignments after the request's.
+    await ClassmojiService.importLinks.orderImportedModuleAssignments({
+      sourceClassroomId: job.source_classroom_id,
+      targetClassroomId: job.classroom_id,
+      idMaps: {
+        modules: idMaps.modules ?? {},
+        repositories: idMaps.repositories ?? {},
+        quizzes: idMaps.quizzes ?? {},
+        forms: idMaps.forms ?? {},
       },
     });
     // The student start page: the create request wrote the dashboard in
