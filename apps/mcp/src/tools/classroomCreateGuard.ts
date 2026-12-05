@@ -122,6 +122,31 @@ export async function recentSameNameClassroom({
   return candidates.find(classroom => classroom.name.trim() === wanted) ?? null;
 }
 
+/**
+ * Whether `userId` made a classroom named `name` (trimmed) in the organization
+ * or group row `gitOrgId` at or after `since`: whether a create that then
+ * threw had already made its classroom. One query on the creator's
+ * classrooms.
+ */
+export async function classroomMadeSince({
+  userId,
+  gitOrgId,
+  name,
+  since,
+}: {
+  userId: string;
+  gitOrgId: string;
+  name: string;
+  since: Date;
+}): Promise<boolean> {
+  const made = await getPrisma().classroom.findMany({
+    where: { created_by: userId, git_org_id: gitOrgId, created_at: { gte: since } },
+    select: { name: true },
+  });
+  const wanted = name.trim();
+  return made.some(classroom => classroom.name.trim() === wanted);
+}
+
 /** Test helper: forget every queue. */
 export function resetCreateLocks(): void {
   queues.clear();

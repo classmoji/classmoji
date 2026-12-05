@@ -40,6 +40,7 @@ import { ToolError, type ToolErrorKind } from '../mcp/errors.ts';
 import { giveBack, tryConsume, type RateLimitConfig } from '../mcp/rateLimit.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import {
+  classroomMadeSince,
   CreateLockBusyError,
   recentSameNameClassroom,
   withCreateLock,
@@ -571,9 +572,12 @@ async function resolveImport(
  * active classes. With a free slot the create archives nothing whatever is
  * named (the web's rule), so nothing is resolved: undefined.
  */
-async function resolveArchive(userId: string, ref: string): Promise<string | undefined> {
+async function resolveArchive(
+  userId: string,
+  ref: string
+): Promise<{ id: string | undefined; ignored: boolean }> {
   const allowance = await ClassmojiService.classroomLifecycle.allowanceFor(userId);
-  if (allowance.canCreate) return undefined;
+  if (allowance.canCreate) return { id: undefined, ignored: true };
   const refs = await activeClassroomRefs(allowance.active.map(c => c.id));
   const id = [...refs].find(([, candidate]) => sameClassroomRef(candidate, ref))?.[0];
   if (!id) {
@@ -583,8 +587,12 @@ async function resolveArchive(userId: string, ref: string): Promise<string | und
       'NOT_ACTIVE_CLASS'
     );
   }
-  return id;
+  return { id, ignored: false };
 }
+
+/** What the answer says when a named class was left alone: a slot is free. */
+const archiveIgnoredNote = (ref: string) =>
+  `'${ref}' was not archived: your plan has a free slot for this class, so none needs archiving.`;
 
 /** The import job of `classroomId`, as an agent reads it, or null when it has none. */
 export async function loadAgentJob(classroomId: string) {
@@ -674,7 +682,7 @@ const toolSwitchNames = (
 const importPlanAnswer = (planned: ImportPlan) => ({
   source: {
     classroom: planned.source.organization
-      ? `${planned.source.organization}/${planned.source.slug}`
+      ? providerText(`${planned.source.organization}/${planned.source.slug}`)
       : null,
     name: planned.source.name,
   },
@@ -706,12 +714,17 @@ const importPlanAnswer = (planned: ImportPlan) => ({
 const DRY_RUN_NEXT = 'Show this to the user; call again with dry_run: false to create it.';
 
 /** A dry run's answer: the plan the service returned, under the tools' names. */
-function dryRunAnswer(plan: CreatePlan, args: ClassroomCreateArgs) {
+function dryRunAnswer(plan: CreatePlan, args: ClassroomCreateArgs, notes: string[]) {
+  // A request naming a class to archive can still be refused for it: a slot
+  // free now can be taken before the create (the service lists it only when it
+  // was handed the class, which a free slot does not need).
+  const possible = new Set(plan.refusalsStillPossible);
+  if (args.archive_classroom) possible.add('not_active_class');
   return ok({
     dry_run: true,
     would_create: {
       provider: plan.provider,
-      organization: plan.organization,
+      organization: providerText(plan.organization),
       name: plan.name,
       slug: {
         requested: plan.slug.requested,
@@ -720,7 +733,7 @@ function dryRunAnswer(plan: CreatePlan, args: ClassroomCreateArgs) {
       },
       status: plan.status,
       content_repo: plan.contentRepo,
-      subgroup_path: plan.subgroupPath,
+      subgroup_path: plan.subgroupPath === null ? null : providerText(plan.subgroupPath),
       time_zone: plan.timeZone,
       archive_classroom: plan.archiveClassroomId ? (args.archive_classroom ?? null) : null,
     },
@@ -732,7 +745,10 @@ function dryRunAnswer(plan: CreatePlan, args: ClassroomCreateArgs) {
       organization_row: plan.checks.organizationRow,
     },
     import: plan.import ? importPlanAnswer(plan.import) : null,
-    refusals_still_possible: plan.refusalsStillPossible.map(createRefusalCode),
+    refusals_still_possible: ClassmojiService.classroomCreate.CREATE_REFUSAL_REASONS.filter(
+      reason => possible.has(reason)
+    ).map(createRefusalCode),
+    ...(notes.length > 0 ? { notes } : {}),
     next: DRY_RUN_NEXT,
   });
 }
@@ -747,7 +763,8 @@ function dryRunAnswer(plan: CreatePlan, args: ClassroomCreateArgs) {
 async function unrecordedOrganizationAnswer(
   userId: string,
   login: string,
-  importConfig: ImportConfig | null
+  importConfig: ImportConfig | null,
+  notes: string[]
 ) {
   let planned: ImportPlan | null = null;
   if (importConfig) {
@@ -773,6 +790,7 @@ async function unrecordedOrganizationAnswer(
     message:
       `Classmoji has not recorded ${login} yet. It is recorded when the classroom is made, and ` +
       'the checks of the organization run then; the import above is planned already.',
+    ...(notes.length > 0 ? { notes } : {}),
     next: DRY_RUN_NEXT,
   });
 }
@@ -781,7 +799,8 @@ async function unrecordedOrganizationAnswer(
 async function createdAnswer(
   ctx: ToolContext,
   outcome: Extract<CreateOutcome, { ok: true }>,
-  importSource: string | null
+  importSource: string | null,
+  notes: string[]
 ) {
   // The CLASSROOM / CREATE row, the import's rows and an archive swap's,
   // written by the services for the creator.
@@ -799,9 +818,13 @@ async function createdAnswer(
           source: importSource,
           job,
           warnings: outcome.importWarnings,
-          unreachable_source: outcome.unreachableSourceOrg,
+          unreachable_source:
+            outcome.unreachableSourceOrg === null
+              ? null
+              : providerText(outcome.unreachableSourceOrg),
         }
       : null,
+    ...(notes.length > 0 ? { notes } : {}),
     ...(next ? { next } : {}),
   });
 }
@@ -836,15 +859,23 @@ async function gitlabOrgRowId(userId: string, groupId: string): Promise<string |
 interface Resolved {
   importConfig: ImportConfig | null;
   archiveClassroomId: string | undefined;
+  /** What the answer says about the request (a named class left alone). */
+  notes: string[];
 }
 
 /** The import and the class to archive, each resolved for the caller (see above). */
-const resolveRequest = async (userId: string, args: ClassroomCreateArgs): Promise<Resolved> => ({
-  importConfig: args.import ? await resolveImport(userId, args.import) : null,
-  archiveClassroomId: args.archive_classroom
+const resolveRequest = async (userId: string, args: ClassroomCreateArgs): Promise<Resolved> => {
+  const importConfig = args.import ? await resolveImport(userId, args.import) : null;
+  const archive = args.archive_classroom
     ? await resolveArchive(userId, args.archive_classroom)
-    : undefined,
-});
+    : { id: undefined, ignored: false };
+  return {
+    importConfig,
+    archiveClassroomId: archive.id,
+    notes:
+      archive.ignored && args.archive_classroom ? [archiveIgnoredNote(args.archive_classroom)] : [],
+  };
+};
 
 /**
  * A committing create, under the caller's create lock: answered with the
@@ -879,11 +910,23 @@ async function guardedCreate(
       }
       let outcome: CreateOutcome;
       let resolved: Resolved;
+      const startedAt = new Date();
       try {
         resolved = await resolveRequest(userId, args);
         outcome = await create(resolved);
       } catch (error: unknown) {
-        giveBack(key, COMMIT_RATE_LIMIT);
+        // The creates can throw after the classroom is saved: the budget comes
+        // back only when this call made none.
+        const orgId = await gitOrgId().catch(() => null);
+        const made =
+          orgId !== null &&
+          (await classroomMadeSince({
+            userId,
+            gitOrgId: orgId,
+            name: args.name,
+            since: startedAt,
+          }).catch(() => true));
+        if (!made) giveBack(key, COMMIT_RATE_LIMIT);
         throw error;
       }
       if (!outcome.ok) {
@@ -893,7 +936,8 @@ async function guardedCreate(
       return createdAnswer(
         ctx,
         outcome,
-        resolved.importConfig ? (args.import?.source ?? null) : null
+        resolved.importConfig ? (args.import?.source ?? null) : null,
+        resolved.notes
       );
     });
   } catch (error: unknown) {
@@ -1077,13 +1121,14 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
     if (args.provider === 'gitlab') {
       const groupId = args.gitlab_group_id as string;
       if (args.dry_run) {
+        const resolved = await resolveRequest(userId, args);
         const outcome = await ClassmojiService.classroomCreate.createGitlab({
-          ...common(await resolveRequest(userId, args)),
+          ...common(resolved),
           groupId,
           dryRun: true,
         });
         if (!outcome.ok) throw await createRefusalError(outcome);
-        return dryRunAnswer(outcome.plan, args);
+        return dryRunAnswer(outcome.plan, args, resolved.notes);
       }
       return guardedCreate(
         ctx,
@@ -1125,7 +1170,12 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
       const resolved = await resolveRequest(userId, args);
       const row = await githubOrgRow(installation.provider_id);
       if (!row) {
-        return unrecordedOrganizationAnswer(userId, installation.login, resolved.importConfig);
+        return unrecordedOrganizationAnswer(
+          userId,
+          installation.login,
+          resolved.importConfig,
+          resolved.notes
+        );
       }
       const outcome = await ClassmojiService.classroomCreate.createGithub({
         ...common(resolved),
@@ -1134,7 +1184,7 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
         dryRun: true,
       });
       if (!outcome.ok) throw await createRefusalError(outcome);
-      return dryRunAnswer(outcome.plan, args);
+      return dryRunAnswer(outcome.plan, args, resolved.notes);
     }
 
     return guardedCreate(

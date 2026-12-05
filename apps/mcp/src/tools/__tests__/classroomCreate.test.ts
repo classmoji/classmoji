@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   createGitlab: vi.fn(),
   findConnection: vi.fn(),
   recentSameName: vi.fn(),
+  madeSince: vi.fn(),
   prepare: vi.fn(),
   planImport: vi.fn(),
 }));
@@ -73,6 +74,7 @@ vi.mock('@classmoji/services', async () => {
 vi.mock('../classroomCreateGuard.ts', async importOriginal => ({
   ...(await importOriginal<typeof import('../classroomCreateGuard.ts')>()),
   recentSameNameClassroom: mocks.recentSameName,
+  classroomMadeSince: mocks.madeSince,
 }));
 
 const { setPrismaRows, resetPrismaStub, prismaCallsFor } =
@@ -214,6 +216,7 @@ beforeEach(() => {
       : created()
   );
   mocks.recentSameName.mockResolvedValue(null);
+  mocks.madeSince.mockResolvedValue(false);
   setPrismaRows({
     gitOrganization: {
       findUnique: (args: { where: { provider_provider_id?: { provider_id: string } } }) =>
@@ -607,11 +610,24 @@ describe('classroom_create resolves every id for the caller', () => {
     ]);
   });
 
-  it('resolves no class to archive while the plan has a free slot (the create would archive none)', async () => {
-    await call('user-A', github({ dry_run: true, archive_classroom: 'org-b/anything' }));
+  it('resolves no class to archive while the plan has a free slot, and says so', async () => {
+    const dry = await call('user-A', github({ dry_run: true, archive_classroom: 'org-a/cur' }));
     expect(mocks.createGithub).toHaveBeenCalledWith(
       expect.objectContaining({ archiveClassroomId: undefined })
     );
+    expect(dry.notes).toEqual([expect.stringMatching(/'org-a\/cur' was not archived.*free slot/)]);
+    // Still possible: the slot can be taken before the create.
+    expect(dry.refusals_still_possible).toContain('NOT_ACTIVE_CLASS');
+    expect(dry.would_create.archive_classroom).toBeNull();
+
+    const made = await call('user-A', github({ archive_classroom: 'org-a/cur' }));
+    expect(made).toMatchObject({ created: true, notes: [expect.stringMatching(/not archived/)] });
+  });
+
+  it('lists NOT_ACTIVE_CLASS only when the request names a class to archive', async () => {
+    const dry = await call('user-A', github({ dry_run: true }));
+    expect(dry.refusals_still_possible).not.toContain('NOT_ACTIVE_CLASS');
+    expect(dry.notes).toBeUndefined();
   });
 
   it('matches the organization of a reference whatever its case, the slug exactly', async () => {
@@ -741,6 +757,23 @@ describe('classroom_create duplicate guard and budgets', () => {
     await expect(call('user-A', github())).rejects.toMatchObject({ code: 'CREATE_RATE_LIMITED' });
   });
 
+  it('keeps the budget spent for a create that made the classroom and then threw', async () => {
+    mocks.createGithub.mockRejectedValue(new Error('failed after the classroom was saved'));
+    mocks.madeSince.mockResolvedValue(true);
+    for (let i = 0; i < COMMIT_RATE_LIMIT.capacity; i++) {
+      await expect(call('user-A', github({ allow_same_name: true }))).rejects.toThrow(
+        'failed after the classroom was saved'
+      );
+    }
+    expect(mocks.madeSince).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user-A', gitOrgId: 'org-row-a', name: 'Intro to CS' })
+    );
+    mocks.createGithub.mockResolvedValue(created());
+    await expect(call('user-A', github({ allow_same_name: true }))).rejects.toMatchObject({
+      code: 'CREATE_RATE_LIMITED',
+    });
+  });
+
   it('replays a create that archived a class, before the archived class is resolved again', async () => {
     // After the first create the class it archived is no longer an active one.
     mocks.allowance.mockResolvedValue({ limit: 1, canCreate: false, active: [] });
@@ -855,6 +888,46 @@ describe('classroom_create refusals', () => {
         expect(error.data.active_classrooms).toEqual([{ classroom: 'org-a/cur', name: 'Current' }]);
       }
     }
+  });
+
+  it("bounds a Gitlab group's path wherever the answer carries it", async () => {
+    const long = `school/${'d'.repeat(1000)}`;
+    mocks.createGitlab.mockImplementation(async (args: { dryRun?: boolean }) =>
+      args.dryRun
+        ? {
+            ok: true,
+            dryRun: true,
+            plan: {
+              ...plan,
+              provider: 'GITLAB',
+              organization: long,
+              contentRepo: null,
+              subgroupPath: `${long}/intro`,
+              import: {
+                ...PLANNED_IMPORT,
+                source: { ...PLANNED_IMPORT.source, organization: long },
+              },
+            },
+          }
+        : created({ importJobId: null, unreachableSourceOrg: long })
+    );
+    const gitlab = (extra: Record<string, unknown>) => ({
+      provider: 'gitlab',
+      gitlab_group_id: '42',
+      name: 'Intro',
+      import: { source: 'org-a/x' },
+      ...extra,
+    });
+    const dry = await call('user-A', gitlab({ dry_run: true }));
+    for (const text of [
+      dry.would_create.organization,
+      dry.would_create.subgroup_path,
+      dry.import.source.classroom,
+    ]) {
+      expect(Array.from(text as string).length).toBeLessThanOrEqual(300);
+    }
+    const made = await call('user-A', gitlab({ dry_run: false }));
+    expect(Array.from(made.import.unreachable_source as string).length).toBeLessThanOrEqual(300);
   });
 
   it("bounds a refusal's text, which can carry a provider's answer", async () => {
