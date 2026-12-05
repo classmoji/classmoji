@@ -33,7 +33,12 @@ import {
   type ImportProgress,
   type ImportSummaryCounts,
 } from './importProgress.ts';
-import { recordForActor, type AuditActor } from './audit.service.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  type AuditActor,
+  type ServiceAudit,
+} from './audit.service.ts';
 // The read half of the media store only: no AWS SDK in this module.
 import { libraryRowsWhere } from '../media/mediaLookup.ts';
 import {
@@ -301,6 +306,11 @@ export interface ImportRunResult {
   importJobId: string | null;
   importWarnings: string[];
   unreachableSourceOrg: string | null;
+  /**
+   * The rows this call wrote: the job's finished row when it ended the job
+   * FAILED itself, else none (the background run writes its own).
+   */
+  audit: ServiceAudit;
 }
 
 /**
@@ -628,6 +638,7 @@ export async function run({
   };
 
   let importJobId: string | null = null;
+  let audit: ServiceAudit = NO_SERVICE_AUDIT;
   if (hasBackgroundWork) {
     // Cheap totals so the bars are sized before the task even starts — an
     // unsized bar is the thing that makes a slow import look broken. The task
@@ -804,7 +815,7 @@ export async function run({
     }
     // After the hand-off's try, so nothing the row's write does is ever taken
     // for a failed hand-off.
-    if (endedHere) await recordImportEndedHere(actor, classroom.id, endedHere);
+    if (endedHere) audit = await recordImportEndedHere(actor, classroom.id, endedHere);
   }
   // A links phase was planned but no job was made: nothing will copy the
   // links this request could not.
@@ -844,7 +855,7 @@ export async function run({
     successMessage += ` (${countedWarnings.length} item${countedWarnings.length === 1 ? '' : 's'} skipped — see server logs)`;
   }
 
-  return { successMessage, importJobId, importWarnings, unreachableSourceOrg };
+  return { successMessage, importJobId, importWarnings, unreachableSourceOrg, audit };
 }
 
 /**
@@ -856,10 +867,14 @@ type FinishedJob = Parameters<typeof importFinishedAuditData>[0] & {
   classroom_id: string;
 };
 
-async function recordImportEndedHere(actor: AuditActor, classroomId: string, job: FinishedJob) {
+async function recordImportEndedHere(
+  actor: AuditActor,
+  classroomId: string,
+  job: FinishedJob
+): Promise<ServiceAudit> {
   const data = importFinishedAuditData(job);
-  if (!data || job.classroom_id !== classroomId) return;
-  await recordForActor(actor, {
+  if (!data || job.classroom_id !== classroomId) return NO_SERVICE_AUDIT;
+  return recordForActor(actor, {
     classroomId,
     action: 'UPDATE',
     resourceType: 'IMPORT_JOB',
@@ -937,10 +952,13 @@ export const isStalled = (job: { status: string; updated_at: Date }, now = Date.
 export const viewOfJob = (job: Omit<ImportJobRow, 'classroom_id'>): ImportJobView =>
   isStalled(job) ? { ...toJobView(job), status: 'FAILED', error: STALLED_ERROR } : toJobView(job);
 
-/** A retry's answer: the HTTP status the caller answers with, and its body. */
+/**
+ * A retry's answer: the HTTP status the caller answers with, its body, and
+ * the rows the call wrote (`audit`, beside the body, never in it).
+ */
 export type ImportRetryResult =
-  | { status: 200 | 502; body: ImportJobView }
-  | { status: 409; body: { error: string } };
+  | { status: 200 | 502; body: ImportJobView; audit: ServiceAudit }
+  | { status: 409; body: { error: string }; audit: ServiceAudit };
 
 /**
  * Retry a FAILED import, for `actor` (the job's classroom OWNER, with the
@@ -968,6 +986,7 @@ export async function retry(job: ImportJobRow, actor: AuditActor): Promise<Impor
     return {
       status: 409,
       body: { error: `Only a failed import can be retried (this one is ${job.status}).` },
+      audit: NO_SERVICE_AUDIT,
     };
   }
 
@@ -1025,6 +1044,7 @@ export async function retry(job: ImportJobRow, actor: AuditActor): Promise<Impor
     return {
       status: 409,
       body: { error: 'This import was already retried — poll for its current status.' },
+      audit: NO_SERVICE_AUDIT,
     };
   }
 
@@ -1047,21 +1067,21 @@ export async function retry(job: ImportJobRow, actor: AuditActor): Promise<Impor
     // does for a job it ends itself: the import_finished row, for the person
     // retrying.
     const data = importFinishedAuditData(failed);
-    if (data) {
-      await recordForActor(actor, {
-        classroomId: job.classroom_id,
-        action: 'UPDATE',
-        resourceType: 'IMPORT_JOB',
-        resourceId: job.id,
-        data,
-      });
-    }
-    return { status: 502, body: toJobView(failed) };
+    const audit = data
+      ? await recordForActor(actor, {
+          classroomId: job.classroom_id,
+          action: 'UPDATE',
+          resourceType: 'IMPORT_JOB',
+          resourceId: job.id,
+          data,
+        })
+      : NO_SERVICE_AUDIT;
+    return { status: 502, body: toJobView(failed), audit };
   }
 
   // The retry is under way: one row, on the job (a retry whose run could not
   // start went back to FAILED above and records how it ended instead).
-  await recordForActor(actor, {
+  const audit = await recordForActor(actor, {
     classroomId: job.classroom_id,
     action: 'UPDATE',
     resourceType: 'IMPORT_JOB',
@@ -1069,5 +1089,5 @@ export async function retry(job: ImportJobRow, actor: AuditActor): Promise<Impor
     data: { phases_reset: redo.length, stalled },
   });
 
-  return { status: 200, body: toJobView(updated) };
+  return { status: 200, body: toJobView(updated), audit };
 }

@@ -150,6 +150,7 @@ describe('class-to-class import: who records how it ended', () => {
     const result = await importModules();
 
     expect(result.importJobId).toBe('job-1');
+    expect(result.audit).toEqual({ written: 0, missed: 0 });
     expect(mocks.trigger).toHaveBeenCalledExactlyOnceWith(CLASSROOM_IMPORT_TASK_ID, {
       importJobId: 'job-1',
       auditActor: {
@@ -164,12 +165,21 @@ describe('class-to-class import: who records how it ended', () => {
 
   it('no worker configured: the job fails here, and this request writes its row in the new classroom', async () => {
     mocks.triggerConfigured.mockReturnValue(false);
+    mocks.recordForActor.mockResolvedValue({ written: 1, missed: 0 });
 
-    await importModules();
+    const result = await importModules();
 
     expect(mocks.trigger).not.toHaveBeenCalled();
     expect(mocks.recordForActor).toHaveBeenCalledOnce();
     expect(writtenRows()).toEqual([FAILED_ROW]);
+    expect(result.audit).toEqual({ written: 1, missed: 0 });
+  });
+
+  it('answers the row it owed and could not write as missed', async () => {
+    mocks.triggerConfigured.mockReturnValue(false);
+    mocks.recordForActor.mockResolvedValue({ written: 0, missed: 1 });
+
+    expect((await importModules()).audit).toEqual({ written: 0, missed: 1 });
   });
 
   it('the hand-off throws: the same row, with no error text', async () => {

@@ -133,6 +133,9 @@ const realSlug = await vi.importActual<typeof import('../classroomSlug.ts')>('..
 
 type Outcome = Awaited<ReturnType<typeof createGithub>>;
 
+/** What `run` answers when it wrote no row (the background run writes its own). */
+const NO_ROWS = { written: 0, missed: 0 };
+
 const TOOLS = {
   import: 'web:classroom.import',
   archiveAndContinue: 'web:classroom.create_archive_and_continue',
@@ -225,6 +228,7 @@ beforeEach(() => {
     importJobId: null,
     importWarnings: [],
     unreachableSourceOrg: null,
+    audit: NO_ROWS,
   });
   mocks.recordForActor.mockResolvedValue({ written: 1, missed: 0 });
   mocks.ensureClassroomTeam.mockResolvedValue(undefined);
@@ -386,7 +390,7 @@ describe('the CREATE row', () => {
     });
     mocks.run.mockImplementation(async () => {
       order.push('import');
-      return { successMessage: 'ok', importJobId: null, importWarnings: [] };
+      return { successMessage: 'ok', importJobId: null, importWarnings: [], audit: NO_ROWS };
     });
 
     const outcome = await github();
@@ -440,6 +444,33 @@ describe('the CREATE row', () => {
     }
   );
 
+  it.each([
+    ['Github', github],
+    ['Gitlab', gitlab],
+  ] as const)(
+    "%s: the outcome adds the import's rows to the CREATE row, written and missed",
+    async (_provider, create) => {
+      mocks.run.mockResolvedValue({
+        successMessage: 'ok',
+        importJobId: 'job-1',
+        importWarnings: [],
+        unreachableSourceOrg: null,
+        audit: { written: 1, missed: 0 },
+      });
+      expect(await create()).toMatchObject({ ok: true, audit: { written: 2, missed: 0 } });
+
+      mocks.recordForActor.mockResolvedValue({ written: 0, missed: 1 });
+      mocks.run.mockResolvedValue({
+        successMessage: 'ok',
+        importJobId: 'job-1',
+        importWarnings: [],
+        unreachableSourceOrg: null,
+        audit: { written: 0, missed: 1 },
+      });
+      expect(await create()).toMatchObject({ ok: true, audit: { written: 0, missed: 2 } });
+    }
+  );
+
   it('a refused create writes no row', async () => {
     mocks.allowanceFor.mockResolvedValue({ limit: 1, active: [], canCreate: false });
     expect(refusal(await github()).reason).toBe('active_class_limit');
@@ -459,7 +490,7 @@ describe('the CREATE row', () => {
     });
     mocks.run.mockImplementation(async () => {
       order.push('import');
-      return { successMessage: 'ok', importJobId: null, importWarnings: [] };
+      return { successMessage: 'ok', importJobId: null, importWarnings: [], audit: NO_ROWS };
     });
 
     expect(await gitlab()).toMatchObject({ ok: true, classroom: { slug: 'web-dev' } });
@@ -586,6 +617,7 @@ describe('the import', () => {
       importJobId: 'job-1',
       importWarnings: ['w'],
       unreachableSourceOrg: 'old-org',
+      audit: NO_ROWS,
     });
 
     expect(await github({ importConfig: IMPORT_CONFIG })).toEqual({
@@ -622,7 +654,7 @@ describe('the import', () => {
     mocks.getGitProvider.mockReturnValue('provider');
     mocks.run.mockImplementation(async ({ beforeBackground }) => {
       await beforeBackground();
-      return { successMessage: 'ok', importJobId: null, importWarnings: [] };
+      return { successMessage: 'ok', importJobId: null, importWarnings: [], audit: NO_ROWS };
     });
     await github();
     expect(mocks.ensureClassroomTeam.mock.calls.map(c => [c[0], c[1], c[3]])).toEqual([
@@ -922,7 +954,7 @@ describe('createGitlab: the subgroups', () => {
     });
     mocks.run.mockImplementation(async () => {
       order.push('import');
-      return { successMessage: 'ok', importJobId: null, importWarnings: [] };
+      return { successMessage: 'ok', importJobId: null, importWarnings: [], audit: NO_ROWS };
     });
 
     expect(await gitlab()).toMatchObject({ ok: true });

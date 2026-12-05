@@ -37,7 +37,12 @@ import {
   GitLabProvider,
 } from '../git/index.ts';
 import { readOrganizationAdmin } from '../git/githubOrgAdmin.ts';
-import { recordForActor, type AuditActor, type ServiceAudit } from './audit.service.ts';
+import {
+  addServiceAudit,
+  recordForActor,
+  type AuditActor,
+  type ServiceAudit,
+} from './audit.service.ts';
 import { pickContentNamespace } from './classroomContentNamespace.ts';
 import {
   finishArchiveAndContinue,
@@ -96,7 +101,11 @@ export type CreateOutcome =
       importWarnings: string[];
       /** The source's org or group when this environment could not read it, else null. */
       unreachableSourceOrg: string | null;
-      /** The CLASSROOM / CREATE row: written, or owed and not written. */
+      /**
+       * The CLASSROOM / CREATE row and the rows the import's `run` wrote:
+       * written, or owed and not written. The archive swap and the background
+       * run record their own.
+       */
       audit: ServiceAudit;
     }
   | {
@@ -516,34 +525,39 @@ export async function createGithub({
 
   // Import from a source classroom if configured (`classroomImport.service.ts`).
   // The classroom teams are made before the background work is handed off.
-  const { successMessage, importJobId, importWarnings, unreachableSourceOrg } =
-    await classroomImportService.run({
-      state: prepared.state,
-      classroom,
-      gitOrgLogin: org.login,
-      // The creator is OWNER of the classroom just made.
-      actor: { ...actor, tool: tools.import },
-      beforeBackground: async () => {
-        // Create per-classroom GitHub teams (e.g., "cs101-25w-students", "cs101-25w-assistants")
-        const gitProvider = getGitProvider(org);
+  const {
+    successMessage,
+    importJobId,
+    importWarnings,
+    unreachableSourceOrg,
+    audit: importAudit,
+  } = await classroomImportService.run({
+    state: prepared.state,
+    classroom,
+    gitOrgLogin: org.login,
+    // The creator is OWNER of the classroom just made.
+    actor: { ...actor, tool: tools.import },
+    beforeBackground: async () => {
+      // Create per-classroom GitHub teams (e.g., "cs101-25w-students", "cs101-25w-assistants")
+      const gitProvider = getGitProvider(org);
 
-        try {
-          await ensureClassroomTeam(gitProvider, org.login, classroom, 'STUDENT');
-        } catch (error: unknown) {
-          console.error(
-            `Failed to create students team: ${error instanceof Error ? error.message : error}`
-          );
-        }
+      try {
+        await ensureClassroomTeam(gitProvider, org.login, classroom, 'STUDENT');
+      } catch (error: unknown) {
+        console.error(
+          `Failed to create students team: ${error instanceof Error ? error.message : error}`
+        );
+      }
 
-        try {
-          await ensureClassroomTeam(gitProvider, org.login, classroom, 'ASSISTANT');
-        } catch (error: unknown) {
-          console.error(
-            `Failed to create assistants team: ${error instanceof Error ? error.message : error}`
-          );
-        }
-      },
-    });
+      try {
+        await ensureClassroomTeam(gitProvider, org.login, classroom, 'ASSISTANT');
+      } catch (error: unknown) {
+        console.error(
+          `Failed to create assistants team: ${error instanceof Error ? error.message : error}`
+        );
+      }
+    },
+  });
 
   // "Archive X and continue": only now that the class exists and its teams
   // were set up is the old class archived and this one made active.
@@ -557,7 +571,7 @@ export async function createGithub({
     importJobId,
     importWarnings,
     unreachableSourceOrg,
-    audit,
+    audit: addServiceAudit(audit, importAudit),
   };
 }
 
@@ -796,14 +810,19 @@ export async function createGitlab({
   // Import from a source classroom if asked (settings, repositories, and in
   // the background content, template copies and modules); seeds the default
   // grading scale either way.
-  const { successMessage, importJobId, importWarnings, unreachableSourceOrg } =
-    await classroomImportService.run({
-      state: prepared.state,
-      classroom,
-      gitOrgLogin: gitOrg.login,
-      // The creator is OWNER of the classroom just made.
-      actor: { ...actor, tool: tools.import },
-    });
+  const {
+    successMessage,
+    importJobId,
+    importWarnings,
+    unreachableSourceOrg,
+    audit: importAudit,
+  } = await classroomImportService.run({
+    state: prepared.state,
+    classroom,
+    gitOrgLogin: gitOrg.login,
+    // The creator is OWNER of the classroom just made.
+    actor: { ...actor, tool: tools.import },
+  });
 
   // "Archive X and continue": the subgroup exists now, so the swap can run.
   const activationWarning = await finishSwap(gate, classroom.id, userId, actor, tools);
@@ -816,6 +835,6 @@ export async function createGitlab({
     importJobId,
     importWarnings,
     unreachableSourceOrg,
-    audit,
+    audit: addServiceAudit(audit, importAudit),
   };
 }

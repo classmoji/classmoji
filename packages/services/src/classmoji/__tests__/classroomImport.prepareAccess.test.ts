@@ -61,7 +61,10 @@ vi.mock('@classmoji/database', () => ({
 }));
 
 const recordForActor = vi.hoisted(() => vi.fn());
-vi.mock('../audit.service.ts', () => ({ recordForActor }));
+vi.mock('../audit.service.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../audit.service.ts')>()),
+  recordForActor,
+}));
 vi.mock('../../git/index.ts', () => ({
   describeTokenMintError: vi.fn(() => 'mint failed'),
   getGitProvider: vi.fn(),
