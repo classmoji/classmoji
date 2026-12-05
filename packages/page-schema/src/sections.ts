@@ -63,27 +63,45 @@ export function isCheckableHeading(block: unknown): block is SectionBlock {
 /** The heading levels that can be steps. */
 export const STEP_MAX_LEVEL = 2;
 
-const HEADING_LEVELS = ['1', '2', '3', '4', '5', '6'];
+/** Longer than any way of writing a level: read as no level (constant time). */
+const LEVEL_TEXT_MAX = 16;
+/** A level written as text: plain decimal digits, with an optional `.0…`. */
+const LEVEL_TEXT = /^\d+(?:\.0+)?$/;
 
 /**
- * A heading's `props.level` as BlockNote draws it, `h${level}`: 1 to 6 when
- * that is a real heading element (the number, or its digit as a string),
- * 1 when the level is missing (BlockNote's default), and null for anything
- * else (0, -1, 1.5, 7, "02", "x", null, true, NaN, Infinity), which draws an
- * element that is not a heading.
+ * The start of the problem `validatePageBlocks` names for a heading level a
+ * write may not store: a page with it still opens and draws.
  */
-export function headingLevelValue(level: unknown): number | null {
-  if (level === undefined) return 1;
-  const text = String(level);
-  return HEADING_LEVELS.includes(text) ? Number(text) : null;
+export const HEADING_LEVEL_PROBLEM = 'heading level must be 1, 2, 3, 4, 5 or 6';
+
+/**
+ * The level a heading is drawn at, 1 to 6, from its `props.level`. The one
+ * rule for every reader of a level: the heading's element (`h${level}`, page
+ * schema), sections, steps and the text extractor, so they all agree on any
+ * stored value without the content being changed.
+ *
+ * - missing: 1, BlockNote's default;
+ * - a whole number from 1 to 6, as a number or as plain decimal digits once
+ *   trimmed: that level (`2`, `2.0`, `"2"`, `" 2 "`, `"02"`, `"2.0"`);
+ * - anything else (0, 7, 1.5, `"x"`, `"+2"`, `"2e0"`, `"0x2"`, null, true, an
+ *   array, an object): 1, the level such a heading is drawn at.
+ *
+ * Writes are held to the strict form, a number from 1 to 6
+ * (`validatePageBlocks`); this is how what is already stored is read.
+ */
+export function headingLevelValue(level: unknown): number {
+  let value: number;
+  if (typeof level === 'number') value = level;
+  else if (typeof level === 'string') {
+    const text = level.length <= LEVEL_TEXT_MAX ? level.trim() : '';
+    value = LEVEL_TEXT.test(text) ? Number(text) : NaN;
+  } else return 1;
+  return Number.isInteger(value) && value >= 1 && value <= 6 ? value : 1;
 }
 
 /**
  * A heading block's level (`headingLevelValue` of its `props.level`; no props
- * is an H1), or null when it is not a heading or its level is not a real one.
- * A heading with a null level is not a heading for sections and steps (no
- * section boundary): it is never a step, and it neither ends another heading's
- * section nor resets a run of steps. (BlockNote still draws it bold.)
+ * is an H1), or null when it is not a heading.
  */
 export function headingLevel(block: unknown): number | null {
   if (!isHeading(block)) return null;
@@ -92,10 +110,9 @@ export function headingLevel(block: unknown): number | null {
 
 /**
  * A heading the author made a step (`props.step === true`) at a level that can
- * be one: exactly 1 or 2 (`headingLevel`; a heading with no level is an H1,
- * BlockNote's default). The prop on any other level (a deeper heading from an
- * older client, or a level no editor writes, such as 0 or 1.5) is ignored
- * rather than drawn.
+ * be one: 1 or 2 as `headingLevel` reads it (a heading with no level, or one
+ * drawn as an H1 because its stored level is no level, is an H1). The prop on
+ * a deeper heading (from an older client) is ignored rather than drawn.
  */
 export function isStepHeading(block: unknown): block is SectionBlock {
   if (!isHeading(block) || !isObject(block.props)) return false;
@@ -272,10 +289,9 @@ export function checkListRun(blocks: unknown, id: string): string[] {
 /**
  * Every checkable heading's section: heading id -> the ids of the heading and
  * of the siblings that follow it in the SAME list, up to (not including) the
- * next heading whose level is the same or higher (a smaller or equal number).
- * A checkable heading whose level is not a real one (`headingLevel` null) is
- * no boundary for the others; its own section ends at the next heading of any
- * kind. Children of a listed block are not listed: they render inside it.
+ * next heading whose level is the same or higher (a smaller or equal number),
+ * levels as `headingLevel` reads them. Children of a listed block are not
+ * listed: they render inside it.
  * Headings at any depth (columns, toggles, locked sections) get a range
  * within their own sibling list. Blocks without a string id are skipped.
  */
@@ -288,19 +304,12 @@ export function checkableSectionRanges(blocks: unknown): Map<string, string[]> {
       if (!isObject(block)) continue;
       const id = blockId(block);
       if (id && isCheckableHeading(block) && !ranges.has(id)) {
-        // A level that is not a real one is not a heading for sections and
-        // steps: its own section ends at the next heading of any kind, real
-        // level or not (so a run of them stays linear).
-        const level = headingLevel(block);
+        const level = headingLevelValue((block.props as Record<string, unknown>).level);
         const range = [id];
         for (let j = i + 1; j < list.length; j++) {
           const next = list[j];
-          if (level === null) {
-            if (isHeading(next)) break;
-          } else {
-            const nextLevel = headingLevel(next);
-            if (nextLevel !== null && nextLevel <= level) break;
-          }
+          const nextLevel = headingLevel(next);
+          if (nextLevel !== null && nextLevel <= level) break;
           const nextId = isObject(next) ? blockId(next) : null;
           if (nextId) range.push(nextId);
         }
@@ -483,10 +492,8 @@ export interface StepInfo {
  * block without a string id is left out of its step's `ids` (it is not
  * indented and carries no line).
  *
- * Levels: only a real heading level counts (`headingLevel`, 1 to 6). A
- * heading with any other level is not a heading for sections and steps (no
- * section boundary): not a step, part of the step section above it, and it
- * ends no run.
+ * Levels: as `headingLevel` reads them (always 1 to 6), so a heading counts at
+ * the level it is drawn at.
  */
 export function stepLayout(blocks: unknown): Map<string, StepInfo> {
   const steps = new Map<string, StepInfo>();
@@ -497,7 +504,6 @@ export function stepLayout(blocks: unknown): Map<string, StepInfo> {
     for (let i = 0; i < list.length; i++) {
       const block = list[i];
       if (!isObject(block)) continue;
-      // A heading whose level is not a real one (null) is no boundary here.
       const level = headingLevel(block);
       if (level !== null) {
         // Deeper runs end at any heading; this level's run ends unless this is a step.

@@ -23,7 +23,7 @@ export function StepSectionItem() {
 
   if (!block || block.type !== 'heading' || !Components) return null;
   const level = headingLevelValue((block.props as { level?: unknown }).level);
-  if (level === null || level > STEP_MAX_LEVEL) return null;
+  if (level > STEP_MAX_LEVEL) return null;
   const on = (block.props as { step?: unknown }).step === true;
 
   return (
