@@ -828,6 +828,51 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
     expect(after.eventPageLinks).toHaveLength(before.eventPageLinks.length);
   });
 
+  it('drops the calendar links of an event deleted since, and writes the rest', async () => {
+    const t = inTarget.X;
+    const gone = await prisma.calendarEvent.create({
+      data: {
+        classroom_id: X,
+        title: `Deleted since ${suite}`,
+        start_time: new Date('2026-09-08T14:00:00Z'),
+        end_time: new Date('2026-09-08T15:00:00Z'),
+        created_by: ownerA,
+      },
+      select: { id: true },
+    });
+    await prisma.calendarEvent.delete({ where: { id: gone.id } });
+    const row = (eventId: string) => ({
+      id: randomUUID(),
+      event_id: eventId,
+      page_id: t[src.P2],
+      occurrence_date: null,
+      order: 9,
+      featured: false,
+      created_at: new Date(),
+    });
+    const live = row(t[src.E1]);
+    const dead = row(gone.id);
+
+    const kept = await importLinks.writeCalendarLinks(prisma, X, {
+      pages: [live, dead],
+      slides: [],
+      assignments: [],
+    });
+
+    expect(kept).toBe(1);
+    expect(await prisma.calendarEventPageLink.count({ where: { id: live.id } })).toBe(1);
+    expect(await prisma.calendarEventPageLink.count({ where: { id: dead.id } })).toBe(0);
+    // An event of another classroom is not "live" for X either.
+    expect(
+      await importLinks.writeCalendarLinks(prisma, X, {
+        pages: [{ ...row(src.E1), page_id: t[src.P2] }],
+        slides: [],
+        assignments: [],
+      })
+    ).toBe(0);
+    await prisma.calendarEventPageLink.delete({ where: { id: live.id } });
+  });
+
   it('copies the quizzes in no module where quizzes are copied, as drafts with no assignment', async () => {
     // A retried modules phase brings no quiz twice.
     await runModulesPhase(X);

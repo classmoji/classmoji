@@ -340,14 +340,14 @@ export async function copyImportLinks({
   summary.left_out += sourceEventAssignmentLinks.length - eventAssignmentRows.length;
 
   const calendarRows = eventPageRows.length + eventSlideRows.length + eventAssignmentRows.length;
-  if (calendarRows > 0) {
-    await writeCalendarLinks(prisma, targetClassroomId, {
-      pages: eventPageRows,
-      slides: eventSlideRows,
-      assignments: eventAssignmentRows,
-    });
-  }
-  summary.calendar_links = calendarRows;
+  summary.calendar_links =
+    calendarRows > 0
+      ? await writeCalendarLinks(prisma, targetClassroomId, {
+          pages: eventPageRows,
+          slides: eventSlideRows,
+          assignments: eventAssignmentRows,
+        })
+      : 0;
 
   return summary;
 }
@@ -464,10 +464,17 @@ interface CalendarLinkRow {
   created_at: Date;
 }
 
+/** How long the calendar links' transaction may run (Prisma's default is 5 s). */
+const CALENDAR_LINKS_TX_TIMEOUT_MS = 30_000;
+
 /**
  * Write the calendar links in one transaction, under the target events' row
  * locks — the lock `calendar.updateEventLinks` takes, so a save of the same
- * event waits for this and this for it.
+ * event waits for this and this for it. Returns how many links it kept.
+ *
+ * The lock is also the existence check: an event of the target that is gone
+ * by now (deleted since the settings copy made it) returns no row, and its
+ * links are dropped rather than written against a missing event.
  *
  * At most one link across the three tables may carry the month view's star
  * for one (event, occurrence date). The source holds that rule and the copy
@@ -476,7 +483,7 @@ interface CalendarLinkRow {
  * that one, and the copy comes without its star. The per-table partial
  * indexes would otherwise refuse the row, and `skipDuplicates` would drop it.
  */
-async function writeCalendarLinks(
+export async function writeCalendarLinks(
   prisma: Db,
   targetClassroomId: string,
   rows: {
@@ -484,51 +491,70 @@ async function writeCalendarLinks(
     slides: Array<CalendarLinkRow & { slide_id: string }>;
     assignments: Array<CalendarLinkRow & { assignment_id: string }>;
   }
-) {
-  const eventIds = unique(
+): Promise<number> {
+  const requested = unique(
     [...rows.pages, ...rows.slides, ...rows.assignments].map(row => row.event_id)
   );
+  if (requested.length === 0) return 0;
   const bucket = (row: { event_id: string; occurrence_date: Date | null }) =>
     `${row.event_id}|${row.occurrence_date ? row.occurrence_date.toISOString() : ''}`;
 
-  await prisma.$transaction(async tx => {
-    await tx.$queryRaw`
-      SELECT id FROM calendar_events
-      WHERE id = ANY(${eventIds}::text[]) AND classroom_id = ${targetClassroomId}
-      ORDER BY id
-      FOR UPDATE
-    `;
-    const starredWhere = { event_id: { in: eventIds }, featured: true };
-    const starredSelect = { id: true, event_id: true, occurrence_date: true } as const;
-    // Sequential: one interactive transaction, one connection.
-    const starred = [
-      ...(await tx.calendarEventPageLink.findMany({ where: starredWhere, select: starredSelect })),
-      ...(await tx.calendarEventSlideLink.findMany({ where: starredWhere, select: starredSelect })),
-      ...(await tx.calendarEventAssignmentLink.findMany({
-        where: starredWhere,
-        select: starredSelect,
-      })),
-    ];
-    // A star already on one of OUR rows is that row's: it is skipped as a
-    // duplicate below, and claims its date like any other.
-    const taken = new Set(starred.map(bucket));
-    const star = <T extends CalendarLinkRow>(row: T): T => {
-      if (!row.featured) return row;
-      if (taken.has(bucket(row))) return { ...row, featured: false };
-      taken.add(bucket(row));
-      return row;
-    };
-    const pages = rows.pages.map(star);
-    const slides = rows.slides.map(star);
-    const assignments = rows.assignments.map(star);
-    if (pages.length > 0) {
-      await tx.calendarEventPageLink.createMany({ data: pages, skipDuplicates: true });
-    }
-    if (slides.length > 0) {
-      await tx.calendarEventSlideLink.createMany({ data: slides, skipDuplicates: true });
-    }
-    if (assignments.length > 0) {
-      await tx.calendarEventAssignmentLink.createMany({ data: assignments, skipDuplicates: true });
-    }
-  });
+  return prisma.$transaction(
+    async tx => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM calendar_events
+        WHERE id = ANY(${requested}::text[]) AND classroom_id = ${targetClassroomId}
+        ORDER BY id
+        FOR UPDATE
+      `;
+      const live = new Set(locked.map(row => row.id));
+      if (live.size === 0) return 0;
+      const eventIds = [...live];
+      const alive = <T extends CalendarLinkRow>(list: T[]) =>
+        list.filter(row => live.has(row.event_id));
+      const starredWhere = { event_id: { in: eventIds }, featured: true };
+      const starredSelect = { id: true, event_id: true, occurrence_date: true } as const;
+      // Sequential: one interactive transaction, one connection.
+      const starred = [
+        ...(await tx.calendarEventPageLink.findMany({
+          where: starredWhere,
+          select: starredSelect,
+        })),
+        ...(await tx.calendarEventSlideLink.findMany({
+          where: starredWhere,
+          select: starredSelect,
+        })),
+        ...(await tx.calendarEventAssignmentLink.findMany({
+          where: starredWhere,
+          select: starredSelect,
+        })),
+      ];
+      // A star already on one of OUR rows is that row's: it is skipped as a
+      // duplicate below, and claims its date like any other.
+      const taken = new Set(starred.map(bucket));
+      const star = <T extends CalendarLinkRow>(row: T): T => {
+        if (!row.featured) return row;
+        if (taken.has(bucket(row))) return { ...row, featured: false };
+        taken.add(bucket(row));
+        return row;
+      };
+      const pages = alive(rows.pages).map(star);
+      const slides = alive(rows.slides).map(star);
+      const assignments = alive(rows.assignments).map(star);
+      if (pages.length > 0) {
+        await tx.calendarEventPageLink.createMany({ data: pages, skipDuplicates: true });
+      }
+      if (slides.length > 0) {
+        await tx.calendarEventSlideLink.createMany({ data: slides, skipDuplicates: true });
+      }
+      if (assignments.length > 0) {
+        await tx.calendarEventAssignmentLink.createMany({
+          data: assignments,
+          skipDuplicates: true,
+        });
+      }
+      return pages.length + slides.length + assignments.length;
+    },
+    { timeout: CALENDAR_LINKS_TX_TIMEOUT_MS }
+  );
 }
