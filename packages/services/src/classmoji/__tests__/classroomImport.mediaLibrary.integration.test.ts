@@ -780,6 +780,33 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     expect(inSql).toBe(1000 + 300 + 50 + 70);
   });
 
+  it('the quota sum reads the 24-hour cutoff in UTC, whatever the session time zone', async () => {
+    const { usedBytesInDatabase, usedBytesFor } = await import('../../media/mediaLookup.ts');
+    const { RESERVATION_WINDOW_MS } = await import('../../media/mediaQuota.ts');
+    const V = await makeClassroom('v', ownerA);
+    const halfHour = 30 * 60 * 1000;
+    await makeFile(V, 'just-inside', {
+      status: 'UPLOADING',
+      size: 11,
+      extra: { created_at: new Date(Date.now() - RESERVATION_WINDOW_MS + halfHour) },
+    });
+    await makeFile(V, 'just-outside', {
+      status: 'UPLOADING',
+      size: 2200,
+      extra: { created_at: new Date(Date.now() - RESERVATION_WINDOW_MS - halfHour) },
+    });
+    // UTC+14: a cutoff read in the session's zone would move 14 hours and
+    // leave the row just inside out (or, the other way, let the stale one in).
+    const [zone, inSql] = await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SET LOCAL TIME ZONE 'Pacific/Kiritimati'`;
+      const [{ TimeZone }] = (await tx.$queryRaw`SHOW TIME ZONE`) as { TimeZone: string }[];
+      return [TimeZone, await usedBytesInDatabase(tx, V)] as const;
+    });
+    expect(zone).toBe('Pacific/Kiritimati');
+    expect(inSql).toBe(11);
+    expect(inSql).toBe(await usedBytesFor(V));
+  });
+
   it('no pages or decks selected: no media phase, and the library stays where it is', async () => {
     const M = await makeClassroom('m', ownerA);
     expect(await importInto(M, ownerA, S, { modules: true })).not.toHaveProperty('error');
