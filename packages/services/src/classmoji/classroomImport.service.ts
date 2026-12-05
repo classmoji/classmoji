@@ -65,6 +65,8 @@ import * as entitlementService from './entitlement.service.ts';
 import * as formImportService from './formImport.service.ts';
 import * as importLinksService from './importLinks.service.ts';
 import * as repositoryImportService from './repositoryImport.service.ts';
+import { PLAN_CONTENT_LIMITS } from './planLimits.ts';
+import { userIsPro } from './planOwner.service.ts';
 import { getProStateForClassroomId } from './subscription.service.ts';
 import * as templateImportService from './templateImport.service.ts';
 
@@ -499,6 +501,54 @@ export async function planImport(
         forms: !!content.forms,
       });
 
+  const counts: ImportPlan['counts'] = {
+    repositories: picked.length,
+    repositoryAssignments: picked.reduce((sum, p) => sum + p.repository._count.assignments, 0),
+    quizzes: quizzesToImport({
+      source,
+      selectedModules: new Map(
+        picked.map(p => [p.repository.id, { includeQuizzes: p.includeQuizzes }])
+      ),
+      quizzesOffered,
+      modulesSelected: inBackground(content.modules),
+      featuresSelected: !!settings.features,
+    }),
+    forms: counted(content.forms, source._count.forms),
+    pages: counted(inBackground(content.pages), source._count.pages),
+    slides: counted(inBackground(content.slides), source._count.slides),
+    mediaFiles,
+    modules,
+    calendarEvents: counted(settings.calendar, source._count.calendar_events),
+    gradeMappings: counted(
+      settings.gradeScales,
+      source._count.emoji_mappings + source._count.letter_grade_mappings
+    ),
+  };
+
+  // The Free-plan note the commit's warnings carry, in the cases it adds it:
+  // the request (`run`) for the quizzes and forms it copies and the Ask Moji
+  // switch copied on, the background run (`freePlanNoteDue` in the import
+  // task) for quizzes, forms, media files, and more pages or slide decks than
+  // the Free plan's limits. The new class is Pro exactly when its creator is
+  // (its only owner).
+  const askMojiCopiedOn =
+    !!settings.features &&
+    (
+      await getPrisma().classroomSettings.findUnique({
+        where: { classroom_id: source.id },
+        select: { syllabus_bot_enabled: true },
+      })
+    )?.syllabus_bot_enabled === true;
+  const freeLimits = PLAN_CONTENT_LIMITS.FREE;
+  const needsPro =
+    counts.quizzes > 0 ||
+    counts.forms > 0 ||
+    counts.mediaFiles > 0 ||
+    askMojiCopiedOn ||
+    (freeLimits.pages !== null && counts.pages > freeLimits.pages) ||
+    (freeLimits.slides !== null && counts.slides > freeLimits.slides);
+  const freePlanNote = needsPro && !(await userIsPro(getPrisma(), userId));
+
   return {
     plan: {
       source: {
@@ -515,30 +565,9 @@ export async function planImport(
       repositoriesOutsideSource: state.requestedRepos.length - picked.length,
       settings: knownSwitches(settings, CONFIG_SWITCHES),
       content: knownSwitches(content, CONTENT_SWITCHES),
-      counts: {
-        repositories: picked.length,
-        repositoryAssignments: picked.reduce((sum, p) => sum + p.repository._count.assignments, 0),
-        quizzes: quizzesToImport({
-          source,
-          selectedModules: new Map(
-            picked.map(p => [p.repository.id, { includeQuizzes: p.includeQuizzes }])
-          ),
-          quizzesOffered,
-          modulesSelected: inBackground(content.modules),
-          featuresSelected: !!settings.features,
-        }),
-        forms: counted(content.forms, source._count.forms),
-        pages: counted(inBackground(content.pages), source._count.pages),
-        slides: counted(inBackground(content.slides), source._count.slides),
-        mediaFiles,
-        modules,
-        calendarEvents: counted(settings.calendar, source._count.calendar_events),
-        gradeMappings: counted(
-          settings.gradeScales,
-          source._count.emoji_mappings + source._count.letter_grade_mappings
-        ),
-      },
+      counts,
       warnings: [
+        ...(freePlanNote ? [FREE_PLAN_COPY_NOTE] : []),
         ...state.importWarnings,
         ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
       ],

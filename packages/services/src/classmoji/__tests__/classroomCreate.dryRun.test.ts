@@ -655,11 +655,11 @@ describe('the plan is what the create would make', () => {
     ['Github', githubDry],
     ['Gitlab', gitlabDry],
   ] as const)(
-    '%s: "Archive X and continue" plans a LOCKED class and names the one archived',
+    '%s: "Archive X and continue" plans the ACTIVE class a successful swap leaves, and names the one archived',
     async (_p, dry) => {
       NO_SLOT();
       const plan = planOf(await dry({ archiveClassroomId: 'class-old' }));
-      expect(plan.status).toBe('LOCKED');
+      expect(plan.status).toBe('ACTIVE');
       expect(plan.archiveClassroomId).toBe('class-old');
       expect(mocks.swapActive).not.toHaveBeenCalled();
     }

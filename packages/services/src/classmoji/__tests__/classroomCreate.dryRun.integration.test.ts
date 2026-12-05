@@ -54,6 +54,7 @@ const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
 const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
 const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+const { FREE_PLAN_COPY_NOTE } = await import('../importProgress.ts');
 
 describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
   const suite = randomUUID().slice(0, 8);
@@ -331,7 +332,8 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
             calendarEvents: 0,
             gradeMappings: 0,
           },
-          warnings: [],
+          // User A is on the Free plan, and quizzes are copied.
+          warnings: [FREE_PLAN_COPY_NOTE],
           runsInBackground: true,
           backgroundAvailable: true,
         },
