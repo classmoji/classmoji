@@ -902,6 +902,67 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
     expect([content, calendar]).toEqual([8, 6]);
   });
 
+  it("holds the calendar links' statements to the transaction's limit, in Postgres", async () => {
+    // Another transaction holds the event's row lock longer than the limit.
+    // Prisma would notice its own timeout only once the locked SELECT
+    // returned; the statement_timeout set in the transaction ends it at the
+    // limit instead.
+    const t = inTarget.X;
+    let release!: () => void;
+    const released = new Promise<void>(resolve => (release = resolve));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>(resolve => (locked = resolve));
+    const holder = prisma.$transaction(
+      async tx => {
+        await tx.$queryRaw`SELECT id FROM calendar_events WHERE id = ${t[src.E1]} FOR UPDATE`;
+        locked();
+        await released;
+      },
+      { timeout: 20_000 }
+    );
+    await lockTaken;
+    // Without the limit the write would wait for the lock: let it go after a
+    // while, so that case fails rather than hangs.
+    const safety = setTimeout(release, 4_000);
+    const started = Date.now();
+    try {
+      const outcome = await importLinks
+        .writeCalendarLinks(
+          prisma,
+          X,
+          {
+            pages: [
+              {
+                id: randomUUID(),
+                event_id: t[src.E1],
+                page_id: t[src.P2],
+                occurrence_date: null,
+                order: 7,
+                featured: false,
+                created_at: new Date(),
+              },
+            ],
+            slides: [],
+            assignments: [],
+          },
+          { timeoutMs: 400 }
+        )
+        .then(
+          () => 'written',
+          (error: unknown) => String((error as Error).message ?? error)
+        );
+      const elapsed = Date.now() - started;
+      // Cancelled by Postgres (57014) at about the limit, while the lock is
+      // still held, not when it is released.
+      expect(outcome).toMatch(/statement timeout/i);
+      expect(elapsed).toBeLessThan(3_000);
+    } finally {
+      clearTimeout(safety);
+      release();
+      await holder;
+    }
+  });
+
   it('drops the calendar links of an event deleted since, and writes the rest', async () => {
     const t = inTarget.X;
     const gone = await prisma.calendarEvent.create({

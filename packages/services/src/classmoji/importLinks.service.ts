@@ -528,6 +528,7 @@ export async function orderImportedModuleAssignments({
 
     const written = await prisma.$transaction(
       async tx => {
+        await limitStatements(tx, MODULE_ORDER_TX_TIMEOUT_MS);
         const locked = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM modules
           WHERE id = ${targetModuleId} AND classroom_id = ${targetClassroomId}
@@ -688,6 +689,17 @@ interface CalendarLinkRow {
   created_at: Date;
 }
 
+/**
+ * Hold every statement of the caller's transaction to `ms`. Prisma checks its
+ * own transaction timeout only between statements, so a statement waiting on
+ * a lock (the event or module row lock these transactions take) would run on
+ * past it; Postgres ends it at the limit, for this transaction only, as the
+ * classroom delete does (`exampleClassroom.service.ts`).
+ */
+const limitStatements = async (tx: Prisma.TransactionClient, ms: number) => {
+  await tx.$queryRaw`SELECT set_config('statement_timeout', ${String(ms)}, true)`;
+};
+
 /** How long the calendar links' transaction may run (Prisma's default is 5 s). */
 const CALENDAR_LINKS_TX_TIMEOUT_MS = 30_000;
 
@@ -714,7 +726,8 @@ export async function writeCalendarLinks(
     pages: Array<CalendarLinkRow & { page_id: string }>;
     slides: Array<CalendarLinkRow & { slide_id: string }>;
     assignments: Array<CalendarLinkRow & { assignment_id: string }>;
-  }
+  },
+  { timeoutMs = CALENDAR_LINKS_TX_TIMEOUT_MS }: { timeoutMs?: number } = {}
 ): Promise<number> {
   const requested = unique(
     [...rows.pages, ...rows.slides, ...rows.assignments].map(row => row.event_id)
@@ -725,6 +738,7 @@ export async function writeCalendarLinks(
 
   return prisma.$transaction(
     async tx => {
+      await limitStatements(tx, timeoutMs);
       const locked = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM calendar_events
         WHERE id = ANY(${requested}::text[]) AND classroom_id = ${targetClassroomId}
@@ -779,6 +793,6 @@ export async function writeCalendarLinks(
       }
       return pages.length + slides.length + assignments.length;
     },
-    { timeout: CALENDAR_LINKS_TX_TIMEOUT_MS }
+    { timeout: timeoutMs }
   );
 }
