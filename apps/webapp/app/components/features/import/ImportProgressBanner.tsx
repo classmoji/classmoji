@@ -44,7 +44,7 @@ const COARSE_PHASE_LABELS: Record<string, string> = {
   templates: 'template repositories',
   content: 'content',
   modules: 'modules',
-  links: 'links',
+  links: 'linked materials',
 };
 
 const isCounted = (key: ImportPhaseKey): boolean =>

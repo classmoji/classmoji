@@ -150,10 +150,10 @@ describe('the forms phase', () => {
 });
 
 describe('the links phase', () => {
-  it('is a summary phase, the last one, labelled Links', () => {
+  it('is a summary phase, the last one, labelled Linked materials', () => {
     expect(SUMMARY_PHASE_KEYS).toContain('links');
     expect(IMPORT_PHASE_ORDER[IMPORT_PHASE_ORDER.length - 1]).toBe('links');
-    expect(IMPORT_PHASE_LABELS.links).toBe('Links');
+    expect(IMPORT_PHASE_LABELS.links).toBe('Linked materials');
   });
 
   it('starts skipped unless selected', () => {

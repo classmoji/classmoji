@@ -85,7 +85,7 @@ export const IMPORT_PHASE_LABELS: Record<ImportPhaseKey, string> = {
   pages: 'Pages',
   slides: 'Slide decks',
   modules: 'Modules',
-  links: 'Links',
+  links: 'Linked materials',
 };
 
 /**
