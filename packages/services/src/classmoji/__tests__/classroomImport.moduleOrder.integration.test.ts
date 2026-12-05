@@ -16,7 +16,10 @@
  *   3. run again it writes nothing (`updated_at` unchanged, counts 0);
  *   4. an id map that points at another classroom's module, repository, quiz
  *      or form (Y) moves nothing there, nor in the target;
- *   5. two source modules are ordered each from its own source module.
+ *   5. two source modules are ordered each from its own source module;
+ *   6. a source module never rearranged by hand (every row on one position,
+ *      shown by deadline) reads in that order, though the copy's deadlines
+ *      are stripped and its rows were created in another order.
  *
  * The background phases are stood in for as the task runs them, from the job
  * row: the modules phase and the links phase through their services.
@@ -161,6 +164,7 @@ describe.skipIf(!RUN)("an import keeps each module's assignments in the source's
     repository_id?: string;
     quiz_id?: string;
     form_id?: string;
+    student_deadline?: Date;
   }) => (await prisma.assignment.create({ data, select: { id: true } })).id;
 
   const jobOf = async (classroomId: string) => {
@@ -253,6 +257,7 @@ describe.skipIf(!RUN)("an import keeps each module's assignments in the source's
 
   const HTML = `HTML ${suite}`;
   const CSS = `CSS ${suite}`;
+  const JS = `JS ${suite}`;
   /** The source's order, as the source's own listing shows it. */
   let sourceListed: Record<string, string[]>;
 
@@ -339,6 +344,38 @@ describe.skipIf(!RUN)("an import keeps each module's assignments in the source's
       title: 'Project',
       position: 1,
     });
+    // JS: never rearranged by hand, every row at position 0, so the source
+    // shows them by deadline. Created in another order, and titled so that
+    // neither title nor creation order gives the deadline order.
+    src.R3 = await repository(S, `middle-${suite}`);
+    src.M3 = await module(S, JS, 2);
+    const sept = (day: number) => new Date(Date.UTC(2026, 8, day));
+    src.Q5 = await quiz(S, `Alpha quiz ${suite}`);
+    await assignment({
+      module_id: src.M3,
+      type: 'QUIZ',
+      quiz_id: src.Q5,
+      title: `Alpha quiz ${suite}`,
+      position: 0,
+      student_deadline: sept(15),
+    });
+    await assignment({
+      module_id: src.M3,
+      type: 'REPO',
+      repository_id: src.R3,
+      title: 'Middle lab',
+      position: 0,
+      student_deadline: sept(1),
+    });
+    src.Q6 = await quiz(S, `Beta quiz ${suite}`);
+    await assignment({
+      module_id: src.M3,
+      type: 'QUIZ',
+      quiz_id: src.Q6,
+      title: `Beta quiz ${suite}`,
+      position: 0,
+      student_deadline: sept(8),
+    });
     sourceListed = await listed(S);
 
     // ── Y: B's classroom, whose rows the poisoned maps name ───────────────
@@ -375,7 +412,7 @@ describe.skipIf(!RUN)("an import keeps each module's assignments in the source's
     X = await makeClassroom('x', ownerA);
     const prepared = await classroomImport.prepare(ownerA, {
       sourceClassroomId: S,
-      repositories: [{ id: src.R1 }, { id: src.R2 }],
+      repositories: [{ id: src.R1 }, { id: src.R2 }, { id: src.R3 }],
       config: {},
       content: { modules: true, forms: true },
     });
@@ -524,6 +561,14 @@ describe.skipIf(!RUN)("an import keeps each module's assignments in the source's
       idMaps: genuine,
     });
     expect((await listed(X))[HTML]).toEqual(sourceListed[HTML]);
+  });
+
+  it("(6) a module never rearranged by hand reads in the source's deadline order", () => {
+    expect(sourceListed[JS]).toEqual(['Middle lab', `Beta quiz ${suite}`, `Alpha quiz ${suite}`]);
+    // The copy's deadlines are stripped: before the step it listed the quizzes
+    // in the order the modules phase appended them.
+    expect(beforeOrder[JS]).toEqual(['Middle lab', `Alpha quiz ${suite}`, `Beta quiz ${suite}`]);
+    expect(afterLinks[JS]).toEqual(sourceListed[JS]);
   });
 
   it('(5) two source modules are each ordered from their own source module', async () => {
