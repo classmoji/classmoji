@@ -17,10 +17,11 @@
  *     failed first run missed;
  *   - with no background run (calendar and repositories only) the create
  *     request copies the links whose ends it made, and makes no job;
- *   - the quizzes in no module are copied wherever quizzes are, when they
- *     have no repository or their repository was copied with its quizzes
- *     (once only for those the repository copy brought), as drafts, with no
- *     assignment; not those of a repository not picked or picked without;
+ *   - the quizzes in no module are copied wherever quizzes are, by the
+ *     modules phase's rule: all but those of a repository picked without its
+ *     quizzes (once only for those the repository copy brought), as drafts,
+ *     with no assignment, on their repository's copy or on none, never on a
+ *     repository outside the target;
  *   - someone who neither owns nor teaches the source (B) is refused before
  *     anything is copied; B's own import into Y gets only Y's links.
  *
