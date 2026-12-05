@@ -8,7 +8,11 @@
  *   - when the link copy fails after the ordering succeeded, the job records
  *     the ordering anyway (written before the phase fails), a Retry of the
  *     job keeps it, and the retried phase copies the links without ordering
- *     again, so a drag made in between stays.
+ *     again, so a drag made in between stays;
+ *   - "Week 1": REPO copies (at the column's default position) among a quiz
+ *     with no repository, a quiz of a repository copied in the request, a
+ *     form and a second repository's assignment come out in the source's
+ *     order through the real tasks, and a control module beside it too.
  *
  * Only the link copy is wrapped, to fail on demand; everything else is the
  * real service. SAFETY: fixtures are namespaced with a fresh uuid and torn
@@ -287,5 +291,169 @@ describe.skipIf(!RUN)('the links phase orders the copied modules once per import
     await linksTask.run({ importJobId: jobId });
     expect(await rowsOf(T)).toEqual(before);
     expect(await listed(T)).toEqual(dragged);
+  });
+
+  it('"Week 1": REPO copies at position 0 among a quiz, a form and two repositories, in source order', async () => {
+    // Every source row at position 0, never dragged: listed by deadline, and
+    // made in another order than they list.
+    const W = await makeClassroom('week-source');
+    const repo = async (title: string) =>
+      (
+        await prisma.repository.create({
+          data: { classroom_id: W, title, slug: title, template: 'org/t', type: 'INDIVIDUAL' },
+          select: { id: true },
+        })
+      ).id;
+    const labA = await repo(`lab-a-${suite}`);
+    const projectB = await repo(`project-b-${suite}`);
+    const WEEK1 = `Week 1 ${suite}`;
+    const WEEK2 = `Week 2 ${suite}`;
+    const mod = async (title: string, position: number) =>
+      (
+        await prisma.module.create({
+          data: { classroom_id: W, title, slug: `${title.replace(/\W+/g, '-')}`, position },
+          select: { id: true },
+        })
+      ).id;
+    const week1 = await mod(WEEK1, 0);
+    const week2 = await mod(WEEK2, 1);
+    const quiz = async (name: string, repositoryId: string | null = null) =>
+      (
+        await prisma.quiz.create({
+          data: {
+            classroom_id: W,
+            repository_id: repositoryId,
+            name,
+            rubric_prompt: 'Grade it.',
+            status: 'PUBLISHED',
+          },
+          select: { id: true },
+        })
+      ).id;
+    const qa = await quiz(`QA ${suite}`);
+    const qb = await quiz(`QB ${suite}`, labA);
+    const qc = await quiz(`QC ${suite}`);
+    const form = (
+      await prisma.form.create({
+        data: {
+          classroom_id: W,
+          title: `Week survey ${suite}`,
+          slug: `week-survey-${suite}`,
+          created_by: owner,
+          draft_fields: { definition_version: 1, fields: [] },
+        },
+        select: { id: true },
+      })
+    ).id;
+    const day = (d: number) => new Date(Date.UTC(2026, 8, d));
+    for (const data of [
+      {
+        module_id: week1,
+        type: 'REPO' as const,
+        repository_id: labA,
+        title: 'Lab 2',
+        student_deadline: day(2),
+      },
+      {
+        module_id: week1,
+        type: 'REPO' as const,
+        repository_id: projectB,
+        title: 'Project',
+        student_deadline: day(6),
+      },
+      {
+        module_id: week1,
+        type: 'FORM' as const,
+        form_id: form,
+        title: `Week survey ${suite}`,
+        student_deadline: day(4),
+      },
+      {
+        module_id: week1,
+        type: 'QUIZ' as const,
+        quiz_id: qb,
+        title: `QB ${suite}`,
+        student_deadline: day(3),
+      },
+      {
+        module_id: week1,
+        type: 'QUIZ' as const,
+        quiz_id: qa,
+        title: `QA ${suite}`,
+        student_deadline: day(1),
+      },
+      // Made after "Lab 2", and sorts before it by title.
+      {
+        module_id: week1,
+        type: 'REPO' as const,
+        repository_id: labA,
+        title: 'Lab 10',
+        student_deadline: day(5),
+      },
+      // The control: one REPO assignment and one quiz.
+      {
+        module_id: week2,
+        type: 'REPO' as const,
+        repository_id: labA,
+        title: 'Lab 3',
+        student_deadline: day(8),
+      },
+      {
+        module_id: week2,
+        type: 'QUIZ' as const,
+        quiz_id: qc,
+        title: `QC ${suite}`,
+        student_deadline: day(7),
+      },
+    ]) {
+      await prisma.assignment.create({ data: { ...data, position: 0 } });
+    }
+    const listAll = async (classroomId: string) =>
+      Object.fromEntries(
+        (
+          await services.module.listForClassroom(slugOf[classroomId], {
+            includeUnpublished: true,
+            quizzesVisible: true,
+          })
+        ).map(m => [m.title, m.assignments.map(a => a.title)])
+      );
+    const source = await listAll(W);
+    expect(source[WEEK1]).toEqual([
+      `QA ${suite}`,
+      'Lab 2',
+      `QB ${suite}`,
+      `Week survey ${suite}`,
+      'Lab 10',
+      'Project',
+    ]);
+    expect(source[WEEK2]).toEqual([`QC ${suite}`, 'Lab 3']);
+
+    // The request (labA with its quizzes, projectB, modules and forms), then
+    // the real modules and links tasks.
+    const T = await makeClassroom('week-target');
+    const prepared = await services.classroomImport.prepare(owner, {
+      sourceClassroomId: W,
+      repositories: [
+        { id: labA, includeQuizzes: true },
+        { id: projectB, includeQuizzes: false },
+      ],
+      config: {},
+      content: { modules: true, forms: true },
+    });
+    if ('error' in prepared) throw new Error(prepared.error);
+    await services.classroomImport.run({
+      state: prepared.state,
+      classroom: { id: T, slug: slugOf[T] },
+      gitOrgLogin: `ot-${suite}`,
+      actor: { userId: owner, role: 'OWNER', tool: 'web:classroom.import' },
+    });
+    const { id: jobId } = await jobOf(T);
+    await modulesTask.run({ importJobId: jobId });
+    await linksTask.run({ importJobId: jobId });
+
+    const now = await listAll(T);
+    expect(now[WEEK1]).toEqual(source[WEEK1]);
+    expect(now[WEEK2]).toEqual(source[WEEK2]);
+    expect(await orderedFlag(T)).toBe(true);
   });
 });
