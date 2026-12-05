@@ -118,6 +118,8 @@ const COUNTS = {
   slides: 0,
   modules: 4,
   duplicated_templates: 0,
+  content_links: 0,
+  calendar_links: 0,
 };
 
 /** The one row the run wrote for its actor. */

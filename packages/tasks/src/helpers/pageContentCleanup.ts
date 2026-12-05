@@ -29,6 +29,7 @@
  */
 
 import { cleanPageBlocks, type PageContentChange } from '@classmoji/page-schema';
+import { HEADING_LEVEL_PROBLEM } from '@classmoji/page-schema/sections';
 
 // ─── Shapes ──────────────────────────────────────────────────────────────────
 
@@ -275,14 +276,18 @@ async function cleanOne(deps: CleanupDeps, page: CleanupPage, apply: boolean): P
   }
   const source = read.kind === 'live' ? 'live' : read.source;
   const { blocks, changes } = cleanPageBlocks(read.blocks);
-  const remaining = deps.remainingProblems(blocks);
-  const note =
-    remaining.length > 0
-      ? `still does not open: ${remaining.slice(0, 5).join('; ')}` +
-        (remaining.length > 5 ? `; and ${remaining.length - 5} more` : '')
-      : undefined;
+  const problems = deps.remainingProblems(blocks);
+  // A heading level stored loosely ("2 ") is refused on write but opens and
+  // draws: named, not counted as a page that does not open.
+  const loose = problems.filter(p => p.includes(HEADING_LEVEL_PROBLEM));
+  const remaining = problems.filter(p => !p.includes(HEADING_LEVEL_PROBLEM));
+  const listed = (list: string[]) =>
+    list.slice(0, 5).join('; ') + (list.length > 5 ? `; and ${list.length - 5} more` : '');
+  const note = remaining.length > 0 ? `still does not open: ${listed(remaining)}` : undefined;
+  const looseNote =
+    loose.length > 0 ? `heading level stored loosely, draws fine: ${listed(loose)}` : undefined;
   const report = (status: PageStatus, extra?: string): PageReport => {
-    const notes = [note, extra].filter(Boolean).join('; ');
+    const notes = [note, looseNote, extra].filter(Boolean).join('; ');
     return {
       ...base,
       source,

@@ -69,10 +69,13 @@ function editorBundle(): Promise<string> {
   return bundle;
 }
 
-/** Mount the editor and wait until it is drawn. */
+/**
+ * Mount the editor and wait until it is drawn: on the harness's default
+ * document, or on `blocks` (stored page blocks, as `content.json` holds them).
+ */
 export async function mountEditor(
   page: Page,
-  { live = false }: { live?: boolean } = {}
+  { live = false, blocks }: { live?: boolean; blocks?: unknown[] } = {}
 ): Promise<void> {
   if (!routed.has(page)) {
     routed.add(page);
@@ -87,7 +90,10 @@ export async function mountEditor(
       return route.fulfill({ contentType: 'text/html', body: html });
     });
   }
-  await page.goto(`${ORIGIN}/${live ? '?collab=1' : ''}`);
+  const query = new URLSearchParams();
+  if (live) query.set('collab', '1');
+  if (blocks) query.set('blocks', JSON.stringify(blocks));
+  await page.goto(`${ORIGIN}/${query.size ? `?${query}` : ''}`);
   await page.waitForFunction(() => (window as unknown as { __ready?: boolean }).__ready === true);
   await page.locator('.bn-editor[contenteditable="true"]').waitFor();
 }

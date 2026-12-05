@@ -3,18 +3,27 @@
  * real `PageEditor`, alone on a page, optionally bound to a local Yjs
  * document (live editing). `window.__rerender()` re-renders its parent, the
  * way any state change in the page route does; with live editing, so does
- * every awareness change, as in the real route.
+ * every awareness change, as in the real route. `window.__remoteCaret(n)`
+ * puts a collaborator's caret at character `n` of the first paragraph, the
+ * awareness update a peer's caret move delivers; `window.__remoteSetAttribute`
+ * changes a block's attribute in the live document as a peer's update would,
+ * and `window.__liveAttributes` reads them back.
+ *
+ * The document is the default below, or the blocks a spec passes in the
+ * `blocks` query parameter (JSON).
  */
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as Y from 'yjs';
-import { Awareness } from 'y-protocols/awareness';
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
+import { FRAGMENT } from '@classmoji/page-schema/constants';
 import { pageContentToYDoc } from '@classmoji/page-schema/server';
 
 import PageEditor from '~/components/editor/PageEditor.tsx';
 
+const params = new URLSearchParams(location.search);
 const text = (t: string) => [{ type: 'text', text: t, styles: {} }];
-const blocks = [
+const defaultBlocks = [
   {
     id: 'a',
     type: 'paragraph',
@@ -31,8 +40,9 @@ const blocks = [
     children: [],
   },
 ];
+const blocks: unknown[] = params.has('blocks') ? JSON.parse(params.get('blocks')!) : defaultBlocks;
 
-const live = new URLSearchParams(location.search).get('collab') === '1';
+const live = params.get('collab') === '1';
 const collab = live
   ? (() => {
       const doc = pageContentToYDoc({ blocks } as never) as Y.Doc;
@@ -43,6 +53,51 @@ const collab = live
       };
     })()
   : null;
+
+if (collab) {
+  // A second client's awareness, as a peer's provider would relay it.
+  const peer = new Awareness(new Y.Doc());
+  peer.setLocalStateField('user', { id: 'u2', name: 'Peer', color: '#cf222e' });
+  (window as unknown as { __remoteCaret: (at: number) => void }).__remoteCaret = at => {
+    const fragment = collab.doc.getXmlFragment(FRAGMENT);
+    const firstText = [...fragment.createTreeWalker(node => node instanceof Y.XmlText)][0];
+    const position = Y.relativePositionToJSON(
+      Y.createRelativePositionFromTypeIndex(firstText as Y.XmlText, at)
+    );
+    peer.setLocalStateField('cursor', { anchor: position, head: position });
+    applyAwarenessUpdate(
+      collab.provider.awareness,
+      encodeAwarenessUpdate(peer, [peer.clientID]),
+      'peer'
+    );
+  };
+  // A remote change that sets `attribute` on the first `nodeName` element of
+  // the live document, raw: whatever value a peer's update carries.
+  (
+    window as unknown as {
+      __remoteSetAttribute: (nodeName: string, attribute: string, value: unknown) => void;
+    }
+  ).__remoteSetAttribute = (nodeName, attribute, value) => {
+    const fragment = collab.doc.getXmlFragment(FRAGMENT);
+    const [element] = fragment.createTreeWalker(
+      node => node instanceof Y.XmlElement && node.nodeName === nodeName
+    );
+    collab.doc.transact(() => {
+      (element as Y.XmlElement).setAttribute(attribute, value as string);
+    }, 'peer');
+  };
+  // What the live document holds: `attribute` of every `nodeName` element.
+  (
+    window as unknown as {
+      __liveAttributes: (nodeName: string, attribute: string) => unknown[];
+    }
+  ).__liveAttributes = (nodeName, attribute) =>
+    [
+      ...collab.doc
+        .getXmlFragment(FRAGMENT)
+        .createTreeWalker(node => node instanceof Y.XmlElement && node.nodeName === nodeName),
+    ].map(element => (element as Y.XmlElement).getAttribute(attribute));
+}
 
 function Page() {
   const [renders, setRenders] = useState(0);

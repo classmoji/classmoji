@@ -135,6 +135,8 @@ const FAILED_ROW = {
       slides: 0,
       modules: 0,
       duplicated_templates: 0,
+      content_links: 0,
+      calendar_links: 0,
     },
     warnings: 0,
     notes: 0,

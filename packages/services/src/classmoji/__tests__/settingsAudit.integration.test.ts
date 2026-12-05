@@ -350,24 +350,42 @@ describe.skipIf(!RUN)('settings services write their audit rows (integration)', 
     });
 
     it('a listed field whose value is not its shape goes in by name only', async () => {
+      // `theme` is stored as sent; its audit shape is the product's themes.
+      const { theme: before } = await prisma.classroomSettings.findUniqueOrThrow({
+        where: { classroom_id: X.classroomId },
+        select: { theme: true },
+      });
       const { rows } = await newRows(X, () =>
         classroom.updateSettings(
           X.classroomId,
-          { default_student_page: KEY },
-          webActor(X, 'web:settings.general.default_page')
+          { theme: KEY },
+          webActor(X, 'web:settings.appearance')
         )
       );
       expect(rows.map(r => r.data)).toEqual([
         {
-          tool: 'web:settings.general.default_page',
-          fields: ['default_student_page'],
+          tool: 'web:settings.appearance',
+          fields: ['theme'],
           values: {},
           previous: {},
         },
       ]);
       expect(JSON.stringify(rows)).not.toContain('SECRETVALUE');
       // Put back, recording nothing.
-      await classroom.updateSettings(X.classroomId, { default_student_page: 'dashboard' }, null);
+      await classroom.updateSettings(X.classroomId, { theme: before }, null);
+    });
+
+    it('a start page that is not the dashboard or a page of the classroom is refused, unrecorded', async () => {
+      const { rows } = await newRows(X, () =>
+        expect(
+          classroom.updateSettings(
+            X.classroomId,
+            { default_student_page: KEY },
+            webActor(X, 'web:settings.general.default_page')
+          )
+        ).rejects.toMatchObject({ code: 'START_PAGE_INVALID' })
+      );
+      expect(rows).toEqual([]);
     });
 
     it('the gradebook release keeps its GRADES row and its key, with old and new', async () => {

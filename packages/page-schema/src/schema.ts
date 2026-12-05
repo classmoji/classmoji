@@ -131,8 +131,19 @@ export function createPageHeadingBlockSpec({ toggledState }: PageHeadingOptions 
     {
       ...implementation,
       render: block => {
-        const dom = document.createElement(`h${block.props.level}`);
-        return { dom, contentDOM: dom };
+        const level = headingLevelValue(block.props.level);
+        const dom = document.createElement(`h${level}`);
+        drawLevelAttribute(dom, block.props.level, level);
+        return {
+          dom,
+          contentDOM: dom,
+          // What `drawLevelAttribute` changes is drawing only: ProseMirror
+          // must not read it back into the document.
+          ignoreMutation: (mutation: MutationRecord | { type: 'selection' }) =>
+            mutation.type === 'attributes' &&
+            DRAWING_ATTRIBUTES.has((mutation as MutationRecord).attributeName ?? '') &&
+            (mutation as MutationRecord).target === dom.closest('.bn-block-content'),
+        };
       },
       // A toggle heading's chevron (and "Add block" while it is open and
       // empty), around its text and children; a plain heading has no frame.
@@ -146,7 +157,7 @@ export function createPageHeadingBlockSpec({ toggledState }: PageHeadingOptions 
         };
       },
       toExternalHTML: block => {
-        const dom = document.createElement(`h${block.props.level}`);
+        const dom = document.createElement(`h${headingLevelValue(block.props.level)}`);
         addDefaultPropsExternalHTML(block.props, dom);
         if (block.props.isToggleable) {
           const details = document.createElement('details');
@@ -161,6 +172,38 @@ export function createPageHeadingBlockSpec({ toggledState }: PageHeadingOptions 
     },
     [...(base.extensions ?? []), checkableHeadingEnterExtension, stepLevelExtension]
   )();
+}
+
+/** The attribute BlockNote writes a heading's level to, read by the page CSS. */
+const LEVEL_ATTRIBUTE = 'data-level';
+/** The block attributes `drawLevelAttribute` may change. */
+const DRAWING_ATTRIBUTES = new Set([LEVEL_ATTRIBUTE, 'style']);
+
+/**
+ * BlockNote writes a heading's STORED level into its block's `data-level`,
+ * which the page CSS sizes and spaces headings by, so a level stored as
+ * `"2 "` or `"x"` matched no rule. Once BlockNote has put `dom` (the heading
+ * element) in its block, the block gets the level the heading is drawn at
+ * (`level`), with no size transition; the stored prop is not touched. Nothing
+ * happens for a level stored as BlockNote itself writes it.
+ */
+function drawLevelAttribute(dom: HTMLElement, stored: unknown, level: number): void {
+  // What BlockNote writes: nothing for the default level 1, else the value.
+  const written = stored === undefined || stored === 1 ? null : String(stored);
+  const wanted = level === 1 ? null : String(level);
+  if (written === wanted || (wanted === null && written === '1')) return;
+  queueMicrotask(() => {
+    const block = dom.closest<HTMLElement>('.bn-block-content');
+    if (!block) return;
+    const style = block.getAttribute('style');
+    // BlockNote animates `font-size`: the size is set, not animated to.
+    block.style.transition = 'none';
+    if (wanted === null) block.removeAttribute(LEVEL_ATTRIBUTE);
+    else block.setAttribute(LEVEL_ATTRIBUTE, wanted);
+    void block.offsetHeight;
+    if (style === null) block.removeAttribute('style');
+    else block.setAttribute('style', style);
+  });
 }
 
 /** The check list item's extension key in BlockNote 0.55 (replaced, never doubled). */
@@ -283,8 +326,7 @@ export const STEP_SET_META = 'page-step-set';
 
 /** A step can be drawn at this heading level (`headingLevelValue`: H1 or H2). */
 function isStepLevel(level: unknown): boolean {
-  const value = headingLevelValue(level);
-  return value !== null && value <= STEP_MAX_LEVEL;
+  return headingLevelValue(level) <= STEP_MAX_LEVEL;
 }
 
 /** Every heading in `doc` that has `step`: its position, block id and whether its level can be a step. */

@@ -1135,6 +1135,21 @@ describe('page_content_apply refuses content the page editor cannot open', () =>
     ]);
   });
 
+  it('a heading whose level is not 1 to 6, naming the level it has', async () => {
+    const error = await refused({
+      ops: [
+        {
+          op: 'update',
+          id: 'h1',
+          block: { type: 'heading', props: { level: '2 ' }, content: [run('Setup')] },
+        },
+      ],
+    });
+    expect(error.message).toContain(
+      `block 'h1' (heading, "Setup"): heading level must be 1, 2, 3, 4, 5 or 6 (it is "2 ")`
+    );
+  });
+
   it('inserted blocks: code inside a link, and a link stored as a text style', async () => {
     const error = await refused({
       mode: 'live',
