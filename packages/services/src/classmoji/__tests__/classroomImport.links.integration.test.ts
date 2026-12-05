@@ -38,7 +38,12 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 
 import getPrisma from '@classmoji/database';
-import { withIdMaps, type ImportProgress, type ImportIdMaps } from '../importProgress.ts';
+import {
+  withCounts,
+  withIdMaps,
+  type ImportProgress,
+  type ImportIdMaps,
+} from '../importProgress.ts';
 
 // The background hand-off: accepted, never run (the test runs the phases
 // itself, as the task does).
@@ -282,11 +287,11 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
     await mergeMaps(classroomId, summary.id_maps);
   };
 
-  /** What the `import-links` child does, from the job row. */
+  /** What the `import-links` child does, from the job row, its counts included. */
   const runLinksPhase = async (classroomId: string) => {
     const job = await jobOf(classroomId);
     const maps = job.progress.id_maps ?? {};
-    return importLinks.copyImportLinks({
+    const summary = await importLinks.copyImportLinks({
       sourceClassroomId: job.source_classroom_id,
       targetClassroomId: classroomId,
       idMaps: {
@@ -298,6 +303,16 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
         calendar_events: maps.calendar_events ?? {},
       },
     });
+    // The task's `writer.mergeCounts`: `withCounts`, which replaces a key.
+    const after = withCounts((await jobOf(classroomId)).progress, {
+      content_links: summary.content_links,
+      calendar_links: summary.calendar_links,
+    });
+    await prisma.importJob.update({
+      where: { id: job.id },
+      data: { progress: after as unknown as object },
+    });
+    return summary;
   };
 
   /** Every link row whose page, deck or event is in `classroomId`, both ends read. */
@@ -405,6 +420,12 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
   /** Target counterparts, by the source row's name. */
   const inTarget: Record<string, Record<string, string>> = {};
   let firstRun: Awaited<ReturnType<typeof runLinksPhase>>;
+  /** X right after its create request, before any background phase. */
+  let afterRequest: {
+    counts: ImportProgress['counts'];
+    eventAssignmentLinkIds: string[];
+    contentLinks: number;
+  };
   let refused: Awaited<ReturnType<typeof importInto>>;
 
   const D1 = new Date('2026-09-08T00:00:00Z');
@@ -615,6 +636,12 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
       ],
     });
     if ('error' in result) throw new Error(result.error);
+    const requested = await linksOf(X);
+    afterRequest = {
+      counts: (await jobOf(X)).progress.counts,
+      eventAssignmentLinkIds: requested.eventAssignmentLinks.map(l => l.id).sort(),
+      contentLinks: requested.pageLinks.length + requested.slideLinks.length,
+    };
     const content = await runContentPhase(X, [src.P1, src.P2], [src.D1, src.F1]);
     // A poisoned entry: P3's "copy" is a page of another classroom.
     await mergeMaps(X, { pages: { [src.P3]: src.OP } });
@@ -826,6 +853,35 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
     expect(after.eventSlideLinks.find(l => l.event_id === t[src.E1])?.featured).toBe(true);
     expect(after.pageLinks).toHaveLength(before.pageLinks.length);
     expect(after.eventPageLinks).toHaveLength(before.eventPageLinks.length);
+  });
+
+  it('copies in the request what it can, and the links phase adds the rest once, counting the total', async () => {
+    // The request, with a links phase still to come, copied the events'
+    // links to the repository's assignment (both ends were its own): an
+    // older worker that never runs the phase still leaves them in place.
+    expect(afterRequest.eventAssignmentLinkIds).toHaveLength(2);
+    expect(afterRequest.contentLinks).toBe(0);
+    expect(afterRequest.counts).toMatchObject({ content_links: 0, calendar_links: 2 });
+
+    // After the links phase: those rows are still the same rows, nothing is
+    // there twice, and the job counts what is in place, not request + phase.
+    const links = await linksOf(X);
+    const ids = Object.values(links).flatMap(rows => rows.map(l => l.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(links.eventAssignmentLinks.map(l => l.id)).toEqual(
+      expect.arrayContaining(afterRequest.eventAssignmentLinkIds)
+    );
+    const calendar =
+      links.eventPageLinks.length +
+      links.eventSlideLinks.length +
+      links.eventAssignmentLinks.length;
+    const content = links.pageLinks.length + links.slideLinks.length;
+    const job = await jobOf(X);
+    expect(job.progress.counts).toMatchObject({
+      content_links: content,
+      calendar_links: calendar,
+    });
+    expect([content, calendar]).toEqual([8, 6]);
   });
 
   it('drops the calendar links of an event deleted since, and writes the rest', async () => {

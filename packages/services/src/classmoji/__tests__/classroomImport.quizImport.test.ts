@@ -385,9 +385,44 @@ describe('classroom import: quizzes in no module', () => {
 });
 
 describe('classroom import: links', () => {
-  it('leaves the links to the background run when it copies modules, pages or decks', async () => {
-    await call();
-    expect(mocks.copyImportLinks).not.toHaveBeenCalled();
+  it('copies the links of what it made even when the background run has a links phase', async () => {
+    // A run on a worker older than that phase never copies them.
+    mocks.importClassroomConfig.mockResolvedValue({
+      ...configSummary(),
+      calendar_events: 1,
+      calendar_event_ids: { 'ev-src': 'ev-new' },
+    });
+    mocks.copyImportLinks.mockResolvedValue({
+      content_links: 0,
+      placed_links: 0,
+      calendar_links: 2,
+      left_out: 1,
+    });
+
+    await call(REPOS, { calendar: true });
+
+    expect(mocks.copyImportLinks).toHaveBeenCalledTimes(1);
+    expect(mocks.copyImportLinks.mock.calls[0][0]).toMatchObject({
+      idMaps: { calendar_events: { 'ev-src': 'ev-new' } },
+    });
+    // Seeded on the job; the links phase's own counts replace them.
+    expect(withCounts).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ content_links: 0, calendar_links: 2 })
+    );
+  });
+
+  it('warns of a failed link copy only when no links phase follows to redo it', async () => {
+    mocks.copyImportLinks.mockRejectedValue(new Error('db down'));
+
+    const withPhase = (await call()) as { importWarnings: string[] };
+    expect(withPhase.importWarnings).not.toContain('link copy failed');
+
+    mocks.importJobCreate.mockClear();
+    const without = (await call([{ id: 'repo-1' }], { calendar: true }, {})) as {
+      importWarnings: string[];
+    };
+    expect(without.importWarnings).toContain('link copy failed');
   });
 
   it('copies the links of what this request made when no background run copies content', async () => {

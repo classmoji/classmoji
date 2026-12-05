@@ -4,8 +4,8 @@
  * the quizzes in no module and forms (their definitions and assignments, never
  * their responses), and hand content, template copies, modules and the links
  * between coursework and content to the `classroom-import` background task
- * (the links both of whose ends this request copied are copied here when no
- * background run copies pages, decks or modules).
+ * (the links both of whose ends this request copied are copied here too, so
+ * they arrive even when no background run copies links).
  *
  * Two halves around the classroom's creation: `prepare` runs every check that
  * can refuse the create BEFORE the classroom exists, and `run` does the work
@@ -354,7 +354,7 @@ export async function run({
   /**
    * The background run copies pages, decks or modules: its last phase copies
    * every link between coursework and content, and every calendar link, once
-   * those exist. Without it this request copies the links whose ends it made.
+   * those exist. This request copies the links whose ends it made either way.
    */
   const linksInBackground = !!(
     contentSelections.pages ||
@@ -479,24 +479,28 @@ export async function run({
     }
 
     // The links both of whose ends this request copied: calendar events'
-    // links to assignments, above all. With pages, decks or modules the
-    // background run copies them all instead (`linksInBackground`).
-    if (!linksInBackground) {
-      try {
-        linkSummary = await importLinksService.copyImportLinks({
-          sourceClassroomId,
-          targetClassroomId: classroom.id,
-          idMaps: {
-            repositories: importResult?.idMaps.repositories ?? {},
-            quizzes: { ...importResult?.idMaps.quizzes, ...noModuleQuizzes.idMap },
-            forms: formResult?.idMaps.forms ?? {},
-            calendar_events: configSummary?.calendar_event_ids ?? {},
-          },
-        });
-      } catch (error: unknown) {
-        console.error('Error importing links:', error);
-        importWarnings.push('link copy failed');
-      }
+    // links to assignments, above all. Always, even when the background run
+    // has a links phase (`linksInBackground`): a run stays on the worker
+    // version current when it starts, and a worker older than that phase
+    // never runs it. The copy is idempotent (each row's id comes from its
+    // source row), so that phase adds the links whose page or deck end it
+    // made, and its counts, the links in place by then, replace these.
+    try {
+      linkSummary = await importLinksService.copyImportLinks({
+        sourceClassroomId,
+        targetClassroomId: classroom.id,
+        idMaps: {
+          repositories: importResult?.idMaps.repositories ?? {},
+          quizzes: { ...importResult?.idMaps.quizzes, ...noModuleQuizzes.idMap },
+          forms: formResult?.idMaps.forms ?? {},
+          calendar_events: configSummary?.calendar_event_ids ?? {},
+        },
+      });
+    } catch (error: unknown) {
+      console.error('Error importing links:', error);
+      // The links phase copies them again, from the same maps: warned only
+      // when no such phase follows.
+      if (!linksInBackground) importWarnings.push('link copy failed');
     }
   }
 
