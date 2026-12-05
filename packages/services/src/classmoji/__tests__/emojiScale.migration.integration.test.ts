@@ -8,9 +8,9 @@
  *
  * Other test files create and delete classrooms while this one runs. A
  * classroom another file deletes after the statement read it fails the
- * statement's foreign key: the whole transaction is then tried again (a few
- * times; it holds no lock, so it never waits on another file or makes one
- * wait). The second run is judged on this file's classrooms only, row for
+ * statement's foreign key: the whole transaction is then tried again (up to
+ * 20 times, pausing a little longer each time; it holds no lock, so it never
+ * waits on another file or makes one wait). The second run is judged on this file's classrooms only, row for
  * row (another file may remove a classroom's scale meanwhile).
  *
  *   - a classroom with no rows gets exactly the rows `ensureDefaultScale`
@@ -53,8 +53,13 @@ const isForeignKeyFailure = (error: unknown) => {
   );
 };
 
-/** Tries of the transaction, for that failure only. */
-const TRIES = 5;
+/**
+ * Tries of the transaction, for that failure only, with a pause that grows
+ * (50 ms more each time): the full suite deletes classrooms in bursts, and an
+ * immediate retry lands in the same burst.
+ */
+const TRIES = 20;
+const pause = (tries: number) => new Promise(resolve => setTimeout(resolve, 50 * tries));
 
 describe.skipIf(!RUN)('seed_empty_emoji_scales migration (integration)', () => {
   const suite = randomUUID().slice(0, 8);
@@ -139,10 +144,11 @@ describe.skipIf(!RUN)('seed_empty_emoji_scales migration (integration)', () => {
       } catch (error) {
         if (error instanceof Rollback) break;
         if (!isForeignKeyFailure(error) || tries >= TRIES) throw error;
+        await pause(tries);
       }
     }
     expect(checked).toBe(true);
     // Rolled back: the fixture is as it was made.
     expect(await prisma.emojiMapping.count({ where: { classroom_id: empty } })).toBe(0);
-  });
+  }, 30_000);
 });
