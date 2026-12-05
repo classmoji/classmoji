@@ -65,7 +65,8 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
 
   /** A request as the create hands it to `prepare`. */
   type Request = {
-    repositories: Array<{ id: string; includeQuizzes: boolean }>;
+    /** As a request sends them: `includeQuizzes` of any value. */
+    repositories: Array<{ id: string; includeQuizzes?: unknown }>;
     config?: Record<string, boolean>;
     content?: Record<string, boolean>;
   };
@@ -272,11 +273,28 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
         ],
       }),
     ],
+    [
+      // Read once; the later entry asking for quizzes turns them on.
+      'a repository named twice, the second time with its quizzes',
+      () => ({
+        repositories: [
+          { id: repo.R1, includeQuizzes: false },
+          { id: repo.R1, includeQuizzes: true },
+        ],
+      }),
+    ],
+    [
+      // Not `true`: no quizzes, in the plan and the copy alike.
+      'includeQuizzes that is truthy but not true',
+      () => ({ repositories: [{ id: repo.R1, includeQuizzes: 'yes' }] }),
+    ],
   ])('quizzes: %s', async (_case, request) => {
     const plan = await planned(request());
     const copied = await imported(request());
     expect(plan.counts.quizzes).toBe(copied.quizzes);
     expect(plan.counts.modules).toBe(copied.modules);
+    expect(plan.counts.repositories).toBe(copied.repositories);
+    expect(plan.counts.repositoryAssignments).toBe(copied.repositoryAssignments);
   });
 
   const EVERYTHING = (): Request => ({

@@ -653,7 +653,7 @@ export async function run({
     // skipped above and asks for nothing), or the modules, which bring the
     // quizzes placed in them along (with or without a repository). The same
     // rule the create's dry run counts by (`planImport`).
-    if (repoConfigs.some(r => r.includeQuizzes) || contentSelections.modules) {
+    if (repoConfigs.some(r => r.includeQuizzes === true) || contentSelections.modules) {
       copyQuizzes = await quizzesCopyable(classroom.id).catch((error: unknown) => {
         console.error('Quiz copy lookup failed; copying no quizzes:', error);
         return false;
@@ -664,7 +664,7 @@ export async function run({
       // No quizzes where none are copied (decided above). Cleared
       // on `repoConfigs` itself, which the job row also keeps, so nothing later
       // can bring the flag back.
-      if (!copyQuizzes && repoConfigs.some(r => r.includeQuizzes)) {
+      if (!copyQuizzes && repoConfigs.some(r => r.includeQuizzes === true)) {
         repoConfigs = repoConfigs.map(r => ({ ...r, includeQuizzes: false }));
       }
       try {
