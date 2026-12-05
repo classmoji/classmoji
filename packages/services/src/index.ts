@@ -90,13 +90,17 @@ export type { ActiveClassroomSummary } from './classmoji/planOwner.service.ts';
 export type {
   ImportJobStatusValue,
   ImportJobView,
+  ImportPlan,
   ImportRequestState,
   ImportRetryResult,
   ImportRunResult,
 } from './classmoji/classroomImport.service.ts';
 // Creating a classroom on Github or Gitlab (`ClassmojiService.classroomCreate`).
 export type {
+  CreateDryRunOutcome,
   CreateOutcome,
+  CreatePlan,
+  CreateRefusal,
   CreateRefusalReason,
   CreateTools,
 } from './classmoji/classroomCreate.service.ts';

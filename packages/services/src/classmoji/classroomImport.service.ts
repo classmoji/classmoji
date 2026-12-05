@@ -13,6 +13,7 @@
  */
 import { tasks } from '@trigger.dev/sdk';
 import getPrisma from '@classmoji/database';
+import { importCopiesQuizzes, quizzesToImport } from '@classmoji/utils';
 import { describeTokenMintError, getGitProvider } from '../git/index.ts';
 // Background work needs Trigger.dev; without it the async phases can't run.
 import { isTriggerConfigured } from '../helper/triggerConfig.ts';
@@ -48,6 +49,7 @@ import {
 import { resolveSourceAccess, SOURCE_ROLES } from './classroomImportSource.ts';
 import { parseImportRequest, type ImportRepositoryRequest } from './classroomImportRequest.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
+import { loadImportSource } from './classroomCreateOptions.service.ts';
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as entitlementService from './entitlement.service.ts';
 import * as formImportService from './formImport.service.ts';
@@ -297,6 +299,129 @@ export async function prepare(
       importWarnings,
       unreachableSourceOrg,
       githubUnavailableNote,
+    },
+  };
+}
+
+/**
+ * The phases an import hands to the background task, from what it copies:
+ * template copies only when repositories were actually cloned (there is
+ * nothing to duplicate or relink otherwise), pages, decks and modules
+ * whenever they were asked for.
+ */
+export const backgroundPhases = (
+  contentSelections: Record<string, boolean>,
+  repositoriesCopied: number
+) => ({
+  templates: !!contentSelections.duplicateTemplates && repositoriesCopied > 0,
+  pages: !!contentSelections.pages,
+  slides: !!contentSelections.slides,
+  modules: !!contentSelections.modules,
+});
+
+/** What an import would copy, as a dry run of the create reports it. */
+export interface ImportPlan {
+  source: { id: string; slug: string; name: string; organization: string | null };
+  /** The picked repositories in the source, and whether each one's quizzes come. */
+  repositories: Array<{ id: string; title: string; quizzes: boolean }>;
+  /** Repositories asked for that are not in the source: the import skips them. */
+  repositoriesOutsideSource: number;
+  /** The settings groups that would be copied (the API keys only for an owner). */
+  settings: Record<string, boolean>;
+  /** The content switches, after the check that the source can be read. */
+  content: Record<string, boolean>;
+  /** How many of each the import would copy, read from the source now. */
+  counts: {
+    repositories: number;
+    assignments: number;
+    quizzes: number;
+    forms: number;
+    pages: number;
+    slides: number;
+    modules: number;
+    calendarEvents: number;
+    gradeMappings: number;
+  };
+  /** The notes `prepare` made (the API keys left out, a source it cannot read). */
+  warnings: string[];
+  /** Whether part of the import would run in the background after the create. */
+  runsInBackground: boolean;
+  /** Whether the background service is configured here: without it that part never starts. */
+  backgroundAvailable: boolean;
+}
+
+/**
+ * What the import `prepare` checked would copy, without copying anything:
+ * the source read for the user `prepare` checked (`loadImportSource`, by
+ * their accepted OWNER or TEACHER membership), the repositories `run` would
+ * keep, and the counts by the rules the copiers and the wizard share
+ * (`importCopiesQuizzes`, `quizzesToImport`, `backgroundPhases`). Null when
+ * nothing is imported; the refusal `prepare` gives when the source can no
+ * longer be read.
+ */
+export async function planImport(
+  state: ImportRequestState
+): Promise<{ error: string } | { plan: ImportPlan | null }> {
+  if (!state.importRequested || !state.sourceClassroomId) return { plan: null };
+  const source = await loadImportSource(state.preparedFor, state.sourceClassroomId);
+  if (!source) return { error: SOURCE_REFUSAL };
+
+  const { configSelections: settings, contentSelections: content } = state;
+  const sourceRepositories = new Map(source.repositories.map(r => [r.id, r]));
+  // The repositories `run` keeps: those of the source, in the order asked.
+  const picked = state.requestedRepos.flatMap(requested => {
+    const repository = sourceRepositories.get(requested.id);
+    return repository ? [{ repository, includeQuizzes: requested.includeQuizzes === true }] : [];
+  });
+  const quizzesOffered = entitlementService.isQuizRuntimeConfigured();
+  const copiesQuizzes = importCopiesQuizzes({
+    quizzesOffered,
+    featuresSelected: !!settings.features,
+    sourceQuizzesEnabled: source.quizzes_enabled,
+  });
+  const counted = (selected: boolean | undefined, n: number) => (selected ? n : 0);
+
+  return {
+    plan: {
+      source: {
+        id: source.id,
+        slug: source.slug,
+        name: source.name,
+        organization: source.git_organization?.login ?? null,
+      },
+      repositories: picked.map(({ repository, includeQuizzes }) => ({
+        id: repository.id,
+        title: repository.title,
+        quizzes: includeQuizzes && copiesQuizzes,
+      })),
+      repositoriesOutsideSource: state.requestedRepos.length - picked.length,
+      settings: { ...settings },
+      content: { ...content },
+      counts: {
+        repositories: picked.length,
+        assignments: picked.reduce((sum, p) => sum + p.repository._count.assignments, 0),
+        quizzes: quizzesToImport({
+          source,
+          selectedModules: new Map(
+            picked.map(p => [p.repository.id, { includeQuizzes: p.includeQuizzes }])
+          ),
+          quizzesOffered,
+          modulesSelected: !!content.modules,
+          featuresSelected: !!settings.features,
+        }),
+        forms: counted(content.forms, source._count.forms),
+        pages: counted(content.pages, source._count.pages),
+        slides: counted(content.slides, source._count.slides),
+        modules: counted(content.modules, source._count.modules),
+        calendarEvents: counted(settings.calendar, source._count.calendar_events),
+        gradeMappings: counted(
+          settings.gradeScales,
+          source._count.emoji_mappings + source._count.letter_grade_mappings
+        ),
+      },
+      warnings: [...state.importWarnings],
+      runsInBackground: Object.values(backgroundPhases(content, picked.length)).some(Boolean),
+      backgroundAvailable: isTriggerConfigured(),
     },
   };
 }
@@ -607,13 +732,12 @@ export async function run({
   await beforeBackground?.();
 
   // ── Hand the GitHub-bound phases to the background task ────────────────────
-  // Templates only matter if repositories were actually cloned — there is
-  // nothing to duplicate or relink otherwise.
-  const wantsTemplates =
-    !!contentSelections.duplicateTemplates && (importResult?.repositories.length ?? 0) > 0;
-  const wantsPages = !!contentSelections.pages;
-  const wantsSlides = !!contentSelections.slides;
-  const wantsModules = !!contentSelections.modules;
+  const {
+    templates: wantsTemplates,
+    pages: wantsPages,
+    slides: wantsSlides,
+    modules: wantsModules,
+  } = backgroundPhases(contentSelections, importResult?.repositories.length ?? 0);
   const hasBackgroundWork =
     importRequested &&
     !!sourceClassroomId &&

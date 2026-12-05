@@ -52,7 +52,11 @@ import {
 import * as classroomImportService from './classroomImport.service.ts';
 import * as classroomLifecycleService from './classroomLifecycle.service.ts';
 import * as classroomService from './classroom.service.ts';
-import { ClassroomSlugUnavailableError, createWithUniqueClassroomSlug } from './classroomSlug.ts';
+import {
+  ClassroomSlugUnavailableError,
+  classroomSlugCandidates,
+  createWithUniqueClassroomSlug,
+} from './classroomSlug.ts';
 import * as gitlabConnectionService from './gitlabConnection.service.ts';
 import * as gitlabInstanceService from './gitlabInstance.service.ts';
 import * as gitOrganizationService from './gitOrganization.service.ts';
@@ -116,6 +120,62 @@ export type CreateOutcome =
       activeClassrooms?: ActiveClassroomSummary[];
     };
 
+/** A refusal of the create, real or dry run. */
+export type CreateRefusal = Extract<CreateOutcome, { ok: false }>;
+
+/**
+ * What a dry run of the create reports: what the create would make, every
+ * value derived on the server from the same checks the create runs.
+ */
+export interface CreatePlan {
+  provider: 'GITHUB' | 'GITLAB';
+  /** The Github organization's login, or the Gitlab group's full path. */
+  organization: string;
+  name: string;
+  slug: {
+    /** The slug asked for (or made from the name), as the create normalizes it. */
+    requested: string;
+    /**
+     * The first free candidate now, by the rule the create retries down
+     * (`classroomSlugCandidates`). Settled only when the classroom is made:
+     * another create can take it first.
+     */
+    likely: string;
+  };
+  /** ACTIVE, or LOCKED until "Archive X and continue" swaps it in. */
+  status: 'ACTIVE' | 'LOCKED';
+  /** Github: the content repository's name. Null on Gitlab. */
+  contentRepo: string | null;
+  /** Gitlab: the class subgroup's path, from the likely slug. Null on Github. */
+  subgroupPath: string | null;
+  /** The course's time zone, or null when none was given or it is not one. */
+  timeZone: string | null;
+  /** The class "Archive X and continue" would archive, or null. */
+  archiveClassroomId: string | null;
+  checks: {
+    /** The user administers the organization or group (asked with their own credentials). */
+    organizationAdmin: true;
+    /**
+     * Github: the app's installation is on the organization row, or the
+     * create would reconnect it first (`will_reconnect`: that check can still
+     * refuse). Null on Gitlab, where the user's connection stands in for it.
+     */
+    app: 'installed' | 'will_reconnect' | null;
+    /**
+     * Github: no repository of that name exists (`available`), or Github could
+     * not say (`unverified`, as the create then goes on). Null on Gitlab.
+     */
+    contentRepo: 'available' | 'unverified' | null;
+    /** The organization's row exists, or the create would record it. */
+    organizationRow: 'exists' | 'made_at_create';
+  };
+  /** What the import would copy, or null without one. */
+  import: classroomImportService.ImportPlan | null;
+}
+
+/** A dry run's answer: the plan, or the refusal the create would give. */
+export type CreateDryRunOutcome = { ok: true; dryRun: true; plan: CreatePlan } | CreateRefusal;
+
 /** The tools of the rows the create hands on (the CREATE row's is the actor's). */
 export interface CreateTools {
   /** The import's rows (`web:classroom.import`). */
@@ -139,10 +199,33 @@ const slugifyName = (str: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
-const refuse = (
-  reason: CreateRefusalReason,
-  message: string
-): Extract<CreateOutcome, { ok: false }> => ({ ok: false, reason, message });
+const refuse = (reason: CreateRefusalReason, message: string): CreateRefusal => ({
+  ok: false,
+  reason,
+  message,
+});
+
+/** The refusal when every slug candidate is taken; `hint` says what to change. */
+const slugTakenMessage = (slug: string, hint: string) =>
+  `'${slug}' and every variation of it are already taken — ${hint}`;
+
+/**
+ * The first free slug candidate now, by the rule the create retries down and
+ * the availability check reads (`classroomSlugCandidates`), or null when every
+ * candidate is taken. One read.
+ */
+const firstFreeClassroomSlug = async (slug: string, orgLogin: string) => {
+  const candidates = classroomSlugCandidates(slug, orgLogin);
+  const taken = new Set(
+    (
+      await getPrisma().classroom.findMany({
+        where: { slug: { in: candidates } },
+        select: { slug: true },
+      })
+    ).map(c => c.slug)
+  );
+  return candidates.find(c => !taken.has(c)) ?? null;
+};
 
 const limitRefusal = (
   message: string,
@@ -181,6 +264,49 @@ interface CreateCommon {
   archiveClassroomId?: unknown;
   actor: AuditActor;
   tools: CreateTools;
+  /**
+   * Run every check, in the create's order and with its refusals, and write
+   * nothing: answer what the create would make (`CreateDryRunOutcome`).
+   */
+  dryRun?: boolean;
+}
+
+/**
+ * A dry run's last steps, at the point where the create would commit: the
+ * likely slug (refused as the create would when every candidate is taken)
+ * and the import's plan.
+ */
+async function dryRunPlan({
+  slug,
+  slugOrgLogin,
+  slugTakenHint,
+  state,
+  plan,
+}: {
+  slug: string;
+  slugOrgLogin: string;
+  slugTakenHint: string;
+  state: classroomImportService.ImportRequestState;
+  plan: Omit<CreatePlan, 'slug' | 'import' | 'subgroupPath'> & {
+    /** Gitlab: the group the class subgroup would be made in. */
+    subgroupParent: string | null;
+  };
+}): Promise<CreateDryRunOutcome> {
+  const likely = await firstFreeClassroomSlug(slug, slugOrgLogin);
+  if (!likely) return refuse('slug_taken', slugTakenMessage(slug, slugTakenHint));
+  const planned = await classroomImportService.planImport(state);
+  if ('error' in planned) return refuse('import_refused', planned.error);
+  const { subgroupParent, ...rest } = plan;
+  return {
+    ok: true,
+    dryRun: true,
+    plan: {
+      ...rest,
+      slug: { requested: slug, likely },
+      subgroupPath: subgroupParent ? `${subgroupParent}/${likely}` : null,
+      import: planned.plan,
+    },
+  };
 }
 
 /** The new classroom's first row: CLASSROOM / CREATE in it, for its creator. */
@@ -227,11 +353,30 @@ const finishSwap = (
       })
     : Promise.resolve(null);
 
+interface CreateGithubArgs extends CreateCommon {
+  githubToken: string | null;
+  gitOrgId: unknown;
+  contentRepo?: unknown;
+}
+
 /**
  * Create a classroom in a Github organization the user administers.
  * `githubToken` is the user's own Github token (the org-admin check is asked
  * of Github with it); `gitOrgId` is the organization's row.
+ *
+ * `dryRun` runs every check and writes nothing; the one write before the
+ * create, the app's installation repair, is skipped and reported as
+ * `checks.app: 'will_reconnect'`.
  */
+export async function createGithub(
+  args: CreateGithubArgs & { dryRun?: false }
+): Promise<CreateOutcome>;
+export async function createGithub(
+  args: CreateGithubArgs & { dryRun: true }
+): Promise<CreateDryRunOutcome>;
+export async function createGithub(
+  args: CreateGithubArgs
+): Promise<CreateOutcome | CreateDryRunOutcome>;
 export async function createGithub({
   userId,
   githubToken,
@@ -244,11 +389,8 @@ export async function createGithub({
   archiveClassroomId,
   actor,
   tools,
-}: CreateCommon & {
-  githubToken: string | null;
-  gitOrgId: unknown;
-  contentRepo?: unknown;
-}): Promise<CreateOutcome> {
+  dryRun = false,
+}: CreateGithubArgs): Promise<CreateOutcome | CreateDryRunOutcome> {
   assertCreator(userId, actor);
 
   if (!githubToken) {
@@ -314,7 +456,11 @@ export async function createGithub({
   // by the Classroom ZIP import never had one, and a stale `installation.deleted`
   // could clear one that a reinstall had replaced. So ask GitHub before
   // refusing — most of these are one lookup away from working.
-  if (gitOrg.provider === 'GITHUB' && !gitOrg.github_installation_id) {
+  //
+  // The repair may write the row, so a dry run skips it and says the create
+  // would reconnect the app first.
+  const appCheck = gitOrg.github_installation_id ? 'installed' : 'will_reconnect';
+  if (!dryRun && gitOrg.provider === 'GITHUB' && !gitOrg.github_installation_id) {
     // `bypassCooldown` because this is a deliberate create, not a poll.
     // The service's 15 s per-org cooldown exists to stop a button being mashed;
     // honouring it here would have refused the create with "GitHub is rate
@@ -419,6 +565,7 @@ export async function createGithub({
   // (and a later classroom delete would offer to delete it). Refuse up front.
   // Availability is best-effort: a failed check (network, rate limit) must not
   // block creation — the DB constraint and ensure behavior are unchanged.
+  let contentRepoCheck: 'available' | 'unverified' = 'available';
   try {
     await octokit.rest.repos.get({ owner: org.login, repo: contentRepo });
     return refuse(
@@ -427,6 +574,7 @@ export async function createGithub({
     );
   } catch (error: unknown) {
     if ((error as { status?: number })?.status !== 404) {
+      contentRepoCheck = 'unverified';
       console.warn(
         `Could not verify content repo availability for ${org.login}/${contentRepo}:`,
         error instanceof Error ? error.message : error
@@ -443,6 +591,32 @@ export async function createGithub({
   // The Free plan's one-active-class rule (classroomCreateGate.ts).
   const gate = await gateClassroomCreate(user.id, archiveClassroomId);
   if (!gate.ok) return gateRefusal(gate);
+
+  // A dry run stops where the create would commit.
+  if (dryRun) {
+    return dryRunPlan({
+      slug,
+      slugOrgLogin: org.login,
+      slugTakenHint: 'pick a different slug',
+      state: prepared.state,
+      plan: {
+        provider: 'GITHUB',
+        organization: org.login,
+        name: name as string,
+        status: gate.status,
+        contentRepo,
+        subgroupParent: null,
+        timeZone: initialTimeZone,
+        archiveClassroomId: gate.archiveClassroomId,
+        checks: {
+          organizationAdmin: true,
+          app: appCheck,
+          contentRepo: contentRepoCheck,
+          organizationRow: 'exists',
+        },
+      },
+    });
+  }
 
   // Create Classroom, Settings, and Membership in transaction.
   //
@@ -493,10 +667,7 @@ export async function createGithub({
     classroom = created.result;
   } catch (error: unknown) {
     if (error instanceof ClassroomSlugUnavailableError) {
-      return refuse(
-        'slug_taken',
-        `'${slug}' and every variation of it are already taken — pick a different slug`
-      );
+      return refuse('slug_taken', slugTakenMessage(slug, 'pick a different slug'));
     }
     if (classroomLifecycleService.isActiveClassroomLimitError(error)) {
       return limitRefusal(error.message, error.activeClassrooms ?? []);
@@ -575,13 +746,29 @@ export async function createGithub({
   };
 }
 
+interface CreateGitlabArgs extends CreateCommon {
+  groupId: unknown;
+}
+
 /**
  * Create a classroom on GitLab: the group is the organization (connected
  * through the user's GitLab connection, the counterpart of the Github App
  * installation) and the classroom gets its own subgroup, which holds its
  * student projects and whose members are its staff. `groupId` must be one of
  * the groups the user's own connection administers.
+ *
+ * `dryRun` runs every check and writes nothing: the group's row is not
+ * recorded, and nothing is made on Gitlab.
  */
+export async function createGitlab(
+  args: CreateGitlabArgs & { dryRun?: false }
+): Promise<CreateOutcome>;
+export async function createGitlab(
+  args: CreateGitlabArgs & { dryRun: true }
+): Promise<CreateDryRunOutcome>;
+export async function createGitlab(
+  args: CreateGitlabArgs
+): Promise<CreateOutcome | CreateDryRunOutcome>;
 export async function createGitlab({
   userId,
   groupId: groupIdInput,
@@ -592,7 +779,8 @@ export async function createGitlab({
   archiveClassroomId,
   actor,
   tools,
-}: CreateCommon & { groupId: unknown }): Promise<CreateOutcome> {
+  dryRun = false,
+}: CreateGitlabArgs): Promise<CreateOutcome | CreateDryRunOutcome> {
   assertCreator(userId, actor);
 
   const name = typeof nameInput === 'string' ? nameInput.trim() : '';
@@ -646,25 +834,28 @@ export async function createGitlab({
   const existing = await getPrisma().gitOrganization.findUnique({
     where: { provider_provider_id: { provider: 'GITLAB', provider_id: providerId } },
   });
-  const gitOrg = existing
-    ? await getPrisma().gitOrganization.update({
-        where: { id: existing.id },
-        data: {
-          login: group.full_path,
-          base_url: host,
-          ...(existing.gitlab_connection_id ? {} : { gitlab_connection_id: connection.id }),
-        },
-      })
-    : await getPrisma().gitOrganization.create({
-        data: {
-          provider: 'GITLAB',
-          provider_id: providerId,
-          login: group.full_path,
-          base_url: host,
-          gitlab_instance_id: instanceId,
-          gitlab_connection_id: connection.id,
-        },
-      });
+  // A dry run records nothing: no row (null below), and the checks go on.
+  const gitOrg = dryRun
+    ? null
+    : existing
+      ? await getPrisma().gitOrganization.update({
+          where: { id: existing.id },
+          data: {
+            login: group.full_path,
+            base_url: host,
+            ...(existing.gitlab_connection_id ? {} : { gitlab_connection_id: connection.id }),
+          },
+        })
+      : await getPrisma().gitOrganization.create({
+          data: {
+            provider: 'GITLAB',
+            provider_id: providerId,
+            login: group.full_path,
+            base_url: host,
+            gitlab_instance_id: instanceId,
+            gitlab_connection_id: connection.id,
+          },
+        });
 
   const slug = slugifyName(typeof slugInput === 'string' && slugInput ? slugInput : name);
   if (!slug) {
@@ -673,8 +864,35 @@ export async function createGitlab({
       'That name has no letters or numbers to build a URL from — add some'
     );
   }
-  const contentNamespace = await pickContentNamespace(gitOrg.id, gitOrg.login, slug);
   const groupShortName = group.full_path.split('/').pop() ?? group.full_path;
+
+  // A dry run stops where the create would commit (the group's row is null
+  // only in one: nothing was recorded).
+  if (!gitOrg) {
+    return dryRunPlan({
+      slug,
+      slugOrgLogin: groupShortName,
+      slugTakenHint: 'pick another name',
+      state: prepared.state,
+      plan: {
+        provider: 'GITLAB',
+        organization: group.full_path,
+        name,
+        status: gate.status,
+        contentRepo: null,
+        subgroupParent: group.full_path,
+        timeZone: canonicalTimeZone(timezone),
+        archiveClassroomId: gate.archiveClassroomId,
+        checks: {
+          organizationAdmin: true,
+          app: null,
+          contentRepo: null,
+          organizationRow: existing ? 'exists' : 'made_at_create',
+        },
+      },
+    });
+  }
+  const contentNamespace = await pickContentNamespace(gitOrg.id, gitOrg.login, slug);
 
   let classroom;
   try {
@@ -715,10 +933,7 @@ export async function createGitlab({
     classroom = created.result;
   } catch (error: unknown) {
     if (error instanceof ClassroomSlugUnavailableError) {
-      return refuse(
-        'slug_taken',
-        `'${slug}' and every variation of it are already taken — pick another name`
-      );
+      return refuse('slug_taken', slugTakenMessage(slug, 'pick another name'));
     }
     if (classroomLifecycleService.isActiveClassroomLimitError(error)) {
       return limitRefusal(error.message, error.activeClassrooms ?? []);
