@@ -37,6 +37,9 @@ export async function loadImportableClassrooms(userId: string) {
           login: true,
         },
       },
+      // Copied with the "features" settings group: when it says no, the new
+      // class gets no quizzes (`quizzesToImport`).
+      settings: { select: { quizzes_enabled: true } },
       // Counts drive the "Also copy" checkboxes on the import step.
       _count: {
         select: {
@@ -47,6 +50,10 @@ export async function loadImportableClassrooms(userId: string) {
           calendar_events: true,
           emoji_mappings: true,
           letter_grade_mappings: true,
+          // The quizzes in no module with no repository: the import copies
+          // them whenever it copies quizzes (`quizzes_in_no_module` below).
+          // Each repository's `quizzes` counts all of its quizzes.
+          quizzes: { where: { repository_id: null, assignment: { is: null } } },
         },
       },
       repositories: {
@@ -67,8 +74,56 @@ export async function loadImportableClassrooms(userId: string) {
     },
     orderBy: { created_at: 'desc' },
   });
-  return classrooms.map(({ memberships, ...classroom }) => ({
-    ...classroom,
-    is_owner: memberships.some(m => m.role === 'OWNER'),
-  }));
+  // What the quiz count needs beyond those counts (`quizzesToImport`): each
+  // repository's quizzes in no module, and each classroom's placed quizzes
+  // with no repository. Grouped over these classrooms only.
+  const classroomIds = classrooms.map(c => c.id);
+  const [inNoModuleByRepository, placedWithoutRepository] =
+    classroomIds.length > 0
+      ? await Promise.all([
+          getPrisma().quiz.groupBy({
+            by: ['repository_id'],
+            where: {
+              classroom_id: { in: classroomIds },
+              repository_id: { not: null },
+              assignment: { is: null },
+            },
+            _count: { _all: true },
+          }),
+          getPrisma().quiz.groupBy({
+            by: ['classroom_id'],
+            where: {
+              classroom_id: { in: classroomIds },
+              repository_id: null,
+              assignment: { isNot: null },
+            },
+            _count: { _all: true },
+          }),
+        ])
+      : [[], []];
+  const inNoModule = new Map(
+    inNoModuleByRepository.map(row => [row.repository_id, row._count._all])
+  );
+  const placed = new Map(placedWithoutRepository.map(row => [row.classroom_id, row._count._all]));
+  return classrooms.map(
+    ({
+      memberships,
+      _count: { quizzes: quizzesInNoModule, ...counts },
+      repositories,
+      settings,
+      ...classroom
+    }) => ({
+      ...classroom,
+      // No settings row: nothing is copied, and the new class keeps quizzes on.
+      quizzes_enabled: settings?.quizzes_enabled !== false,
+      repositories: repositories.map(repository => ({
+        ...repository,
+        quizzes_in_no_module: inNoModule.get(repository.id) ?? 0,
+      })),
+      _count: counts,
+      quizzes_in_no_module: quizzesInNoModule,
+      placed_quizzes_without_repository: placed.get(classroom.id) ?? 0,
+      is_owner: memberships.some(m => m.role === 'OWNER'),
+    })
+  );
 }

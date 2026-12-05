@@ -11,13 +11,14 @@
  * minutes in it, with the browser watching a spinner and no way to tell a slow
  * import from a dead one.
  *
- * Topology — one orchestrator, four children, each awaited in order:
+ * Topology — one orchestrator, five children, each awaited in order:
  *
  *   classroom-import (orchestrator, maxAttempts 1, maxDuration 3600)
  *     ├─ import-content-repo   provision the target content repo   (before templates)
  *     ├─ import-templates      duplicate + relink template repos
  *     ├─ import-content        clone/push the content repo, then Page/Slide rows
- *     └─ import-modules        module containers, remapped onto every earlier id
+ *     ├─ import-modules        module containers, remapped onto every earlier id
+ *     └─ import-links          coursework ↔ content and calendar links (last)
  *
  * Children rather than inline steps because each is a separately retryable unit
  * of work with its own failure surface, and because a child's output is visible
@@ -54,11 +55,13 @@ import {
   applyPhaseUpdates,
   buildSummaryParts,
   FREE_PLAN_COPY_NOTE,
+  MODULE_ORDER_WARNING,
   importFinishedAuditData,
   overallPercent,
   withImportNote,
   withCounts,
   withIdMaps,
+  withModulesOrdered,
   withSummaryParts,
   CONTENT_PHASE_KEYS,
   type ImportIdMaps,
@@ -176,6 +179,12 @@ class ProgressWriter {
   /** Record ids this phase minted, for the modules hand-off and for resume. */
   mergeIdMaps(maps: ImportIdMaps): void {
     this.#progress = withIdMaps(this.#progress, maps);
+    this.#schedule();
+  }
+
+  /** Record that the links phase has ordered the copied modules (once per import). */
+  markModulesOrdered(): void {
+    this.#progress = withModulesOrdered(this.#progress);
     this.#schedule();
   }
 
@@ -1250,6 +1259,163 @@ export const importModulesTask = task({
   },
 });
 
+/**
+ * Copy the links LAST: a link is written only once both of its ends exist in
+ * the target, and its ends come from every earlier phase — pages and decks
+ * from content, quizzes and their assignments from the create request and
+ * from modules, repositories, forms and calendar events from the create
+ * request. All of those reach this run as the job's id maps.
+ *
+ * What it copies: each page's and deck's links to a repository, an
+ * assignment or a quiz (a quiz's source material, in its order), and each
+ * calendar event's links to pages, decks and assignments (with the month
+ * view's star), whenever both ends were copied (`importLinks.copyImportLinks`).
+ * A link with an end that was not copied is left out and logged, never warned:
+ * the importer did not choose that end. Database only and idempotent (each
+ * copy's id is derived from its source row), so a retry adds what a failed
+ * run missed and nothing twice; the counts are the links in place. The link
+ * copy, the ordering and the start page each run whatever became of the
+ * others; a failed link copy then fails the phase (retried as above, and a
+ * failed job can be retried), a failed ordering or start page warns. When it
+ * placed a page or deck on a repository or assignment, the content manifest
+ * is rebuilt (best effort), since the content phase wrote it without them.
+ *
+ * It also puts each copied module's assignments back in the source's order
+ * (`importLinks.orderImportedModuleAssignments`): the request placed its REPO
+ * and FORM copies before the modules phase added the QUIZ ones. Once per
+ * import (`modules_ordered`): a retry leaves the modules as they are. And it
+ * points the student start page at the copy of the source page it named
+ * (`importLinks.placeStartPage`), when the settings copy brought one.
+ *
+ * Runs only for a job that carries the phase: a job made before links were
+ * copied has none, and the orchestrator never plans it.
+ */
+export const importLinksTask = task({
+  id: 'import-links',
+  // Database only and idempotent (see above), so a connection blip retries.
+  ...retryOnDatabaseBlip,
+  maxDuration: 900,
+  run: async ({ importJobId }: { importJobId: string }) => {
+    const prisma = getPrisma();
+    const job = await loadJob(prisma, importJobId);
+    const writer = new ProgressWriter(prisma, job);
+
+    writer.patch({ phase: 'links', status: 'running' });
+    await writer.flush();
+
+    const idMaps = job.progress.id_maps ?? {};
+    // Three steps, each on its own: a failure of one never skips another
+    // (the start page does not wait on the links, nor they on it). A failed
+    // link copy then fails the phase, once every step has run, so a database
+    // blip retries it and a failed job can be retried (a COMPLETED one
+    // cannot); each step is idempotent. A failed ordering or start page is a
+    // warning and the phase goes on: everything was copied. Neither warns when
+    // the phase fails anyway, since its retry runs them again.
+    let summary: Awaited<ReturnType<typeof ClassmojiService.importLinks.copyImportLinks>> | null =
+      null;
+    let linkFailure: unknown = null;
+    try {
+      summary = await ClassmojiService.importLinks.copyImportLinks({
+        sourceClassroomId: job.source_classroom_id,
+        targetClassroomId: job.classroom_id,
+        idMaps: {
+          repositories: idMaps.repositories ?? {},
+          quizzes: idMaps.quizzes ?? {},
+          pages: idMaps.pages ?? {},
+          slides: idMaps.slides ?? {},
+          forms: idMaps.forms ?? {},
+          calendar_events: idMaps.calendar_events ?? {},
+        },
+      });
+    } catch (error: unknown) {
+      logger.error('import: link copy failed', { importJobId, error: errText(error) });
+      linkFailure = error;
+    }
+    // Each copied module's assignments in the source's order, now that the
+    // modules phase has added the quiz assignments after the request's. Once
+    // per import: when an earlier run of this phase ordered them (a retry),
+    // they are left as they are, so an order someone made since is kept.
+    if (!job.progress.modules_ordered) {
+      try {
+        await ClassmojiService.importLinks.orderImportedModuleAssignments({
+          sourceClassroomId: job.source_classroom_id,
+          targetClassroomId: job.classroom_id,
+          idMaps: {
+            modules: idMaps.modules ?? {},
+            repositories: idMaps.repositories ?? {},
+            quizzes: idMaps.quizzes ?? {},
+            forms: idMaps.forms ?? {},
+          },
+        });
+        writer.markModulesOrdered();
+        // Saved now, not at the next scheduled write: a process that dies
+        // before then would lose it, and a Retry would order them again.
+        // flush() never throws (a failed write is logged and stays dirty for
+        // the phase's last flush), so it cannot become the warning below.
+        await writer.flush();
+      } catch (error: unknown) {
+        logger.error('import: ordering module assignments failed', {
+          importJobId,
+          error: errText(error),
+        });
+        if (!linkFailure) writer.addWarnings([MODULE_ORDER_WARNING]);
+      }
+    }
+    // The student start page: the create request wrote the dashboard in
+    // place of a source page; now that pages exist, point it at that page's
+    // copy (unless the owner has picked another since).
+    if (job.progress.start_page_source_id) {
+      try {
+        await ClassmojiService.importLinks.placeStartPage({
+          targetClassroomId: job.classroom_id,
+          sourcePageId: job.progress.start_page_source_id,
+          pages: idMaps.pages,
+        });
+      } catch (error: unknown) {
+        logger.error('import: start page failed', { importJobId, error: errText(error) });
+        if (!linkFailure) {
+          writer.addWarnings([`start page: failed to set the start page: ${errText(error)}`]);
+        }
+      }
+    }
+    if (!summary) {
+      await writer.flush();
+      throw linkFailure;
+    }
+    if (summary.left_out > 0) {
+      logger.info('import: links left out (an end was not copied)', {
+        importJobId,
+        leftOut: summary.left_out,
+      });
+    }
+    // The content manifest lists what sits on each repository and assignment,
+    // and the content phase saved it before any link existed. Rebuilt from
+    // the target's rows, best effort, as the content phase does. A push that
+    // failed answers false rather than throwing, and warns the same.
+    if (summary.placed_links > 0) {
+      try {
+        const saved = await ClassmojiService.contentManifest.saveManifest(job.classroom_id);
+        if (!saved) writer.addWarnings(['manifest: failed to refresh target manifest']);
+      } catch (error: unknown) {
+        writer.addWarnings([`manifest: failed to refresh target manifest: ${errText(error)}`]);
+      }
+    }
+
+    writer.mergeCounts({
+      content_links: summary.content_links,
+      calendar_links: summary.calendar_links,
+    });
+    writer.patch({
+      phase: 'links',
+      status: 'done',
+      summary: `${summary.content_links} content link${summary.content_links === 1 ? '' : 's'}, ${summary.calendar_links} calendar link${summary.calendar_links === 1 ? '' : 's'}`,
+    });
+    await writer.flush();
+
+    return summary;
+  },
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Orchestrator
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1392,6 +1558,12 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
     }
     if (selections.modules) {
       plan.push({ name: 'modules', child: importModulesTask, keys: ['modules'] });
+    }
+    // Last, and only for a job that carries the phase: one made before links
+    // were copied has none (absent = skipped), and is finished without it.
+    const links = job.progress.phases.links;
+    if (links && links.status !== 'skipped') {
+      plan.push({ name: 'links', child: importLinksTask, keys: ['links'] });
     }
 
     for (const step of plan) {

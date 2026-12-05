@@ -37,7 +37,16 @@ const mocks = vi.hoisted(() => ({
   proState: vi.fn(),
   importClassroomConfig: vi.fn(),
   cloneModulesWithRelations: vi.fn(),
+  copyQuizzesInNoModule: vi.fn(),
+  copyImportLinks: vi.fn(),
+  orderImportedModuleAssignments: vi.fn(),
   importJobCreate: vi.fn(),
+  trigger: vi.fn(),
+}));
+
+// The background hand-off, where a test configures Trigger.
+vi.mock('@trigger.dev/sdk', () => ({
+  tasks: { trigger: (...a: unknown[]) => mocks.trigger(...a) },
 }));
 
 vi.mock('../entitlement.service.ts', () => ({
@@ -55,6 +64,11 @@ vi.mock('../classroomConfigImport.service.ts', () => ({
 }));
 vi.mock('../repositoryImport.service.ts', () => ({
   cloneModulesWithRelations: (...a: unknown[]) => mocks.cloneModulesWithRelations(...a),
+  copyQuizzesInNoModule: (...a: unknown[]) => mocks.copyQuizzesInNoModule(...a),
+}));
+vi.mock('../importLinks.service.ts', () => ({
+  copyImportLinks: (...a: unknown[]) => mocks.copyImportLinks(...a),
+  orderImportedModuleAssignments: (...a: unknown[]) => mocks.orderImportedModuleAssignments(...a),
 }));
 vi.mock('../emojiMapping.service.ts', () => ({
   ensureDefaultScale: vi.fn().mockResolvedValue(undefined),
@@ -66,18 +80,20 @@ vi.mock('../../git/index.ts', () => ({
 }));
 
 const withIdMaps = vi.hoisted(() => vi.fn(() => ({})));
+const withCounts = vi.hoisted(() => vi.fn(() => ({})));
 vi.mock('../importProgress.ts', async importOriginal => {
   const real = await importOriginal<typeof import('../importProgress.ts')>();
   return {
     // The notes and their rule, as they are.
     API_KEYS_STRIPPED_NOTE: real.API_KEYS_STRIPPED_NOTE,
     FREE_PLAN_COPY_NOTE: real.FREE_PLAN_COPY_NOTE,
+    MODULE_ORDER_WARNING: real.MODULE_ORDER_WARNING,
     isImportNote: real.isImportNote,
     applyPhaseUpdates: vi.fn(() => ({})),
     buildInitialProgress: vi.fn(() => ({})),
     buildSummaryParts: vi.fn(() => []),
     importFinishedAuditData: vi.fn(() => null),
-    withCounts: vi.fn(() => ({})),
+    withCounts,
     withIdMaps,
   };
 });
@@ -156,6 +172,8 @@ const configSummary = (settingsNeedingPro: string[] = []) => ({
   emoji_mappings: 0,
   letter_grade_mappings: 0,
   calendar_events: 0,
+  calendar_event_ids: {},
+  start_page_source_id: null,
 });
 
 beforeEach(() => {
@@ -169,6 +187,14 @@ beforeEach(() => {
   mocks.proState.mockResolvedValue({ isPro: false });
   mocks.importClassroomConfig.mockResolvedValue(configSummary());
   cloneWith(0);
+  mocks.copyQuizzesInNoModule.mockResolvedValue({ quizzes: 0, idMap: {} });
+  mocks.copyImportLinks.mockResolvedValue({
+    content_links: 0,
+    placed_links: 0,
+    calendar_links: 0,
+    left_out: 0,
+  });
+  mocks.orderImportedModuleAssignments.mockResolvedValue({ modules: 0, assignments: 0 });
   mocks.importJobCreate.mockResolvedValue({ id: 'job-1' });
 });
 
@@ -309,7 +335,262 @@ describe('classroom import: quizzes', () => {
       modules: { 'src-mod-1': 'new-mod-1' },
       // No forms selected: none copied, none to place.
       forms: {},
+      // No calendar selected: no events whose links the links phase copies.
+      calendar_events: {},
     });
+  });
+});
+
+describe('classroom import: quizzes in no module', () => {
+  it('copies them wherever quizzes are copied, past the repository copy and its declined repositories', async () => {
+    mocks.cloneModulesWithRelations.mockResolvedValue({
+      repositories: [{ id: 'new-repo-1' }, { id: 'new-repo-2' }],
+      assignments: [],
+      quizzes: [{ id: 'q-new-1' }],
+      idMaps: {
+        repositories: { 'repo-1': 'new-repo-1', 'repo-2': 'new-repo-2' },
+        quizzes: { 'q-src-1': 'q-new-1' },
+        modules: {},
+      },
+    });
+    mocks.copyQuizzesInNoModule.mockResolvedValue({ quizzes: 2, idMap: { loose: 'loose-new' } });
+
+    await call();
+
+    expect(mocks.copyQuizzesInNoModule).toHaveBeenCalledWith({
+      sourceClassroomId: 'source-1',
+      targetClassroomId: 'new-classroom',
+      // repo-2 was picked without its quizzes: its quizzes stay behind, the
+      // modules phase's rule (the job's repositories give it the same list).
+      declinedRepositoryIds: ['repo-2'],
+      repositoryCopies: { 'repo-1': 'new-repo-1', 'repo-2': 'new-repo-2' },
+      alreadyCopied: { 'q-src-1': 'q-new-1' },
+      stripDeadlines: true,
+    });
+    // In the quiz count, and in the map the links phase reads.
+    const counts = (
+      withCounts as unknown as { mock: { calls: Array<[unknown, { quizzes: number }]> } }
+    ).mock.calls[0][1];
+    expect(counts.quizzes).toBe(3);
+    expect(withIdMaps).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ quizzes: { 'q-src-1': 'q-new-1', loose: 'loose-new' } })
+    );
+  });
+
+  it('when the repository copy failed, still leaves out only the declined repositories, with no copies', async () => {
+    mocks.cloneModulesWithRelations.mockRejectedValue(new Error('transaction failed'));
+
+    await call();
+
+    expect(mocks.copyQuizzesInNoModule).toHaveBeenCalledWith(
+      expect.objectContaining({
+        declinedRepositoryIds: ['repo-2'],
+        repositoryCopies: {},
+        alreadyCopied: {},
+      })
+    );
+  });
+
+  it('declines the same repositories the modules phase reads from the job', async () => {
+    await call();
+    const declined = (
+      mocks.copyQuizzesInNoModule.mock.calls[0][0] as { declinedRepositoryIds: string[] }
+    ).declinedRepositoryIds;
+    const jobRepositories = storedConfigs() as Array<{ id: string; includeQuizzes?: boolean }>;
+    // The task's own expression (`importModulesTask`).
+    expect(declined).toEqual(jobRepositories.filter(r => r.includeQuizzes !== true).map(r => r.id));
+  });
+
+  it('copies none where quizzes are not copied', async () => {
+    mocks.settingsFindUnique.mockResolvedValue({ quizzes_enabled: false });
+    await call();
+    expect(mocks.copyQuizzesInNoModule).not.toHaveBeenCalled();
+  });
+
+  it('copies none when neither a repository with quizzes nor the modules are asked for', async () => {
+    await call([{ id: 'repo-1', includeQuizzes: false }], {}, {});
+    expect(mocks.copyQuizzesInNoModule).not.toHaveBeenCalled();
+  });
+
+  it('notes them on a class on the Free plan, as any copied quiz', async () => {
+    mocks.copyQuizzesInNoModule.mockResolvedValue({ quizzes: 1, idMap: { loose: 'loose-new' } });
+    const result = (await call()) as { importWarnings: string[] };
+    expect(result.importWarnings.filter(w => w === FREE_PLAN_COPY_NOTE)).toHaveLength(1);
+  });
+});
+
+describe('classroom import: links', () => {
+  it('copies the links of what it made even when the background run has a links phase', async () => {
+    // A run on a worker older than that phase never copies them.
+    mocks.importClassroomConfig.mockResolvedValue({
+      ...configSummary(),
+      calendar_events: 1,
+      calendar_event_ids: { 'ev-src': 'ev-new' },
+    });
+    mocks.copyImportLinks.mockResolvedValue({
+      content_links: 0,
+      placed_links: 0,
+      calendar_links: 2,
+      left_out: 1,
+    });
+
+    await call(REPOS, { calendar: true });
+
+    expect(mocks.copyImportLinks).toHaveBeenCalledTimes(1);
+    expect(mocks.copyImportLinks.mock.calls[0][0]).toMatchObject({
+      idMaps: { calendar_events: { 'ev-src': 'ev-new' } },
+    });
+    // Seeded on the job; the links phase's own counts replace them.
+    expect(withCounts).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ content_links: 0, calendar_links: 2 })
+    );
+  });
+
+  describe('a failed link copy is warned only when nothing will copy the links again', () => {
+    const warnings = async (...args: Parameters<typeof call>) =>
+      ((await call(...args)) as { importWarnings: string[] }).importWarnings;
+
+    beforeEach(() => {
+      mocks.copyImportLinks.mockRejectedValue(new Error('db down'));
+    });
+
+    it('not warned when the job with its links phase was started', async () => {
+      vi.stubEnv('TRIGGER_SECRET_KEY', 'tr_dev_test');
+      mocks.trigger.mockResolvedValue({ id: 'run-1' });
+      expect(await warnings()).not.toContain('link copy failed');
+      expect(mocks.trigger).toHaveBeenCalledTimes(1);
+    });
+
+    it('not warned when the request ends that job FAILED (no worker): a Retry redoes the copy', async () => {
+      // beforeEach leaves TRIGGER_SECRET_KEY empty.
+      expect(await warnings()).not.toContain('link copy failed');
+      expect(mocks.importJobCreate).toHaveBeenCalledTimes(1);
+      expect(storedJob().warnings).not.toContain('link copy failed');
+    });
+
+    it('not warned when the hand-off throws: the job ends FAILED, and a Retry redoes it', async () => {
+      vi.stubEnv('TRIGGER_SECRET_KEY', 'tr_dev_test');
+      mocks.trigger.mockRejectedValue(new Error('trigger down'));
+      const result = await warnings();
+      expect(result).not.toContain('link copy failed');
+      expect(result).toContain('could not start the background import');
+    });
+
+    it('warned when a links phase was planned but no job could be made', async () => {
+      mocks.importJobCreate.mockRejectedValue(new Error('db down'));
+      const result = await warnings();
+      expect(result.filter(w => w === 'link copy failed')).toHaveLength(1);
+    });
+
+    it('a failed ordering too: warned when no job could be made, not when one was', async () => {
+      const ORDER_WARNING =
+        "Some modules' assignments could not be put in the source class's order.";
+      mocks.copyImportLinks.mockResolvedValue({
+        content_links: 0,
+        placed_links: 0,
+        calendar_links: 0,
+        left_out: 0,
+      });
+      mocks.orderImportedModuleAssignments.mockRejectedValue(new Error('db down'));
+
+      // A links phase planned, a job made (ended FAILED here: no worker):
+      // a Retry runs that phase, which orders them.
+      const withJob = await warnings();
+      expect(withJob).not.toContain(ORDER_WARNING);
+
+      // A links phase planned, no job made: nothing will order them.
+      mocks.importJobCreate.mockRejectedValue(new Error('db down'));
+      const noJob = await warnings();
+      expect(noJob.filter(w => w === ORDER_WARNING)).toHaveLength(1);
+    });
+
+    it('warned, once, when no links phase is planned (no job for the background)', async () => {
+      const result = await warnings([{ id: 'repo-1' }], { calendar: true }, {});
+      expect(result.filter(w => w === 'link copy failed')).toHaveLength(1);
+      expect(mocks.importJobCreate).not.toHaveBeenCalled();
+    });
+  });
+
+  it('copies the links of what this request made when no background run copies content', async () => {
+    mocks.importClassroomConfig.mockResolvedValue({
+      ...configSummary(),
+      calendar_events: 1,
+      calendar_event_ids: { 'ev-src': 'ev-new' },
+    });
+    mocks.copyImportLinks.mockResolvedValue({
+      content_links: 0,
+      placed_links: 0,
+      calendar_links: 2,
+      left_out: 1,
+    });
+
+    await call([{ id: 'repo-1', includeQuizzes: false }], { calendar: true }, {});
+
+    expect(mocks.copyImportLinks).toHaveBeenCalledWith({
+      sourceClassroomId: 'source-1',
+      targetClassroomId: 'new-classroom',
+      idMaps: {
+        repositories: {},
+        quizzes: {},
+        forms: {},
+        calendar_events: { 'ev-src': 'ev-new' },
+      },
+    });
+  });
+});
+
+describe("classroom import: each module's assignment order", () => {
+  it('orders the modules this request filled, with or without a links phase after it', async () => {
+    // Without one (no content), and with one (modules): the request is the
+    // backstop for a job whose links phase never runs.
+    const contents: Array<Record<string, boolean>> = [{}, { modules: true }];
+    for (const content of contents) {
+      mocks.orderImportedModuleAssignments.mockClear();
+      await call(REPOS, {}, content);
+      expect(mocks.orderImportedModuleAssignments).toHaveBeenCalledExactlyOnceWith({
+        sourceClassroomId: 'source-1',
+        targetClassroomId: 'new-classroom',
+        idMaps: {
+          modules: { 'src-mod-1': 'new-mod-1' },
+          repositories: {},
+          quizzes: {},
+          forms: {},
+        },
+      });
+    }
+  });
+
+  it('after the links; a failure warns when no links phase is planned', async () => {
+    const calls: string[] = [];
+    mocks.copyImportLinks.mockImplementationOnce(async () => {
+      calls.push('links');
+      return { content_links: 0, placed_links: 0, calendar_links: 0, left_out: 0 };
+    });
+    mocks.orderImportedModuleAssignments.mockImplementationOnce(async () => {
+      calls.push('order');
+      throw new Error('db down');
+    });
+
+    const result = (await call([{ id: 'repo-1' }], { calendar: true }, {})) as {
+      importWarnings: string[];
+      successMessage: string;
+    };
+
+    expect(calls).toEqual(['links', 'order']);
+    expect(result.importWarnings).toEqual([
+      "Some modules' assignments could not be put in the source class's order.",
+    ]);
+    expect(result.successMessage).toMatch(/^Classroom created/);
+  });
+
+  it('a failure does not warn when a links phase is planned: that phase orders them', async () => {
+    mocks.orderImportedModuleAssignments.mockRejectedValueOnce(new Error('db down'));
+    const result = (await call(REPOS, {}, { modules: true })) as { importWarnings: string[] };
+    expect(result.importWarnings).not.toContain(
+      "Some modules' assignments could not be put in the source class's order."
+    );
   });
 });
 

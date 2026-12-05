@@ -223,6 +223,41 @@ describe('importClassroomConfig — the Ask Moji switch is copied as stored (#11
   });
 });
 
+describe('importClassroomConfig — the student start page', () => {
+  const run = async (defaultStudentPage: string) => {
+    const update = vi.fn().mockResolvedValue({});
+    const tx = {
+      classroomSettings: {
+        findUnique: vi.fn().mockResolvedValue({ default_student_page: defaultStudentPage }),
+        update,
+      },
+    };
+    const summary = await importClassroomConfig(
+      'source-classroom',
+      'target',
+      'user-1',
+      { features: true },
+      tx as never
+    );
+    return { summary, data: update.mock.calls[0]?.[0]?.data };
+  };
+
+  it("writes the dashboard in place of a source page, and hands back that page's id", async () => {
+    const { summary, data } = await run('page:source-page-1');
+
+    expect(data).toEqual({ default_student_page: 'dashboard' });
+    expect(summary.settings_fields).toEqual(['default_student_page']);
+    expect(summary.start_page_source_id).toBe('source-page-1');
+  });
+
+  it('copies any other value as stored, naming no page', async () => {
+    const { summary, data } = await run('dashboard');
+
+    expect(data).toEqual({ default_student_page: 'dashboard' });
+    expect(summary.start_page_source_id).toBeNull();
+  });
+});
+
 describe('importClassroomConfig — quiz models', () => {
   // A hand-rolled `tx`: the source's settings row, and the update the import
   // writes to the target.
@@ -462,6 +497,15 @@ describe('importModules — items, modules and quizzes', () => {
           ...data,
         })),
       },
+      // The target classroom's repositories: 'r-dst' only.
+      repository: {
+        findMany: vi.fn(
+          async ({ where }: { where: { id: { in: string[] }; classroom_id: string } }) =>
+            where.classroom_id === 'target-classroom'
+              ? where.id.in.filter(id => id === 'r-dst').map(id => ({ id }))
+              : []
+        ),
+      },
     };
     const run = (maps: Partial<ModuleImportIdMaps> = {}, options = {}) =>
       importModules(
@@ -573,6 +617,34 @@ describe('importModules — items, modules and quizzes', () => {
 
     await run();
     expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBe('r-dst');
+  });
+
+  it("drops a repository map entry that is not the target's: the quiz lands on no repository", async () => {
+    const { tx, run } = setup({
+      assignments: [
+        { ...QUIZ_ASSIGNMENT, quiz: { ...QUIZ_ASSIGNMENT.quiz, repository_id: 'r-src' } },
+      ],
+    });
+
+    // The "copy" is the source repository itself (or any row outside the target).
+    await run({ repositories: { 'r-src': 'r-src' } });
+    expect(tx.repository.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['r-src'] }, classroom_id: 'target-classroom' },
+      select: { id: true },
+    });
+    expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBeNull();
+  });
+
+  it('brings a quiz of a repository not picked, on no repository', async () => {
+    const { tx, run } = setup({
+      assignments: [
+        { ...QUIZ_ASSIGNMENT, quiz: { ...QUIZ_ASSIGNMENT.quiz, repository_id: 'r-unpicked' } },
+      ],
+    });
+
+    const summary = await run({}, { declinedQuizRepositoryIds: ['r-src'] });
+    expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBeNull();
+    expect(summary.quizzes).toBe(1);
   });
 
   it('leaves out the quizzes of a repository brought without its quizzes', async () => {

@@ -261,6 +261,132 @@ describe('repository picker and review — quizzes without the runtime, the Free
   });
 });
 
+describe('the quiz count on both steps: what the server copies, a repository picked or not', () => {
+  // repo-1: 3 quizzes, 1 in no module. With no repository: 2 in no module,
+  // 4 placed in a module.
+  const SOURCE = {
+    id: 'source-1',
+    name: 'CS 52',
+    is_owner: true,
+    repositories: [{ ...REPOSITORIES[0], quizzes_in_no_module: 1 }],
+    quizzes_in_no_module: 2,
+    placed_quizzes_without_repository: 4,
+  };
+  const SELECTIONS = {
+    grading: false,
+    gradeScales: false,
+    tokens: false,
+    features: false,
+    aiConfig: false,
+    apiKeys: false,
+    calendar: false,
+    pages: false,
+    slides: false,
+    modules: false,
+    forms: false,
+    duplicateTemplates: false,
+  };
+  type Picked = Array<[string, boolean]>;
+  const render = (
+    picked: Picked,
+    modules: boolean,
+    quizzesOffered = true,
+    { features = false, sourceQuizzes = true } = {}
+  ) => {
+    const selectedModules = new Map(picked.map(([id, includeQuizzes]) => [id, { includeQuizzes }]));
+    const importSelections = { ...SELECTIONS, modules, features };
+    const SOURCE_NOW = { ...SOURCE, quizzes_enabled: sourceQuizzes };
+    return {
+      step: renderToStaticMarkup(
+        createElement(StepImportModules, {
+          importableClassrooms: [SOURCE_NOW],
+          importEnabled: true,
+          setImportEnabled: () => {},
+          sourceClassroomId: 'source-1',
+          setSourceClassroomId: () => {},
+          selectedModules,
+          setSelectedModules: () => {},
+          importSelections,
+          setImportSelections: () => {},
+          quizzesOffered,
+          onPro: true,
+        })
+      ),
+      review: renderToStaticMarkup(
+        createElement(StepReview, {
+          formValues: { git_org_id: 'org-1', name: 'Web Dev', slug: 'web-dev', content_repo: '' },
+          gitOrgs: [{ id: 'org-1', login: 'cs52-org', avatar_url: null, classrooms: [] }],
+          slugPreview: 'web-dev',
+          importEnabled: true,
+          sourceClassroom: SOURCE_NOW,
+          selectedModules,
+          importSelections,
+          quizzesOffered,
+          onPro: true,
+        })
+      ),
+    };
+  };
+  /** The number in the step's quiz tag ("N quizzes"), or null when none shows. */
+  const stepCount = (html: string) => {
+    const match = html.match(/(\d+)<!-- --> quiz(zes)?</) ?? html.match(/>(\d+) quiz(zes)?</);
+    return match ? Number(match[1]) : null;
+  };
+  /** The number in the review's Quizzes row, or null when none shows. */
+  const reviewCount = (html: string) => {
+    const match = html.match(/>Quizzes<\/span>.*?<span[^>]*>(?:<span[^>]*>.*?<\/span>)*(\d+)</s);
+    return match ? Number(match[1]) : null;
+  };
+
+  it('counts the quizzes the modules alone bring, with no repository picked', () => {
+    const { step, review } = render([], true);
+    // repo-1 not picked: its 1 in no module and 2 placed; no repository: 2 + 4.
+    expect(stepCount(step)).toBe(1 + 2 + 2 + 4);
+    expect(reviewCount(review)).toBe(1 + 2 + 2 + 4);
+  });
+
+  it('counts a repository picked with its quizzes, with and without the modules', () => {
+    expect(stepCount(render([['repo-1', true]], false).step)).toBe(3 + 2);
+    expect(reviewCount(render([['repo-1', true]], false).review)).toBe(3 + 2);
+    expect(stepCount(render([['repo-1', true]], true).step)).toBe(3 + 2 + 4);
+    expect(reviewCount(render([['repo-1', true]], true).review)).toBe(3 + 2 + 4);
+  });
+
+  it("leaves a repository picked without its quizzes out, the modules' other quizzes in", () => {
+    expect(stepCount(render([['repo-1', false]], true).step)).toBe(2 + 4);
+    expect(reviewCount(render([['repo-1', false]], true).review)).toBe(2 + 4);
+  });
+
+  it('shows no quizzes when nothing copies them', () => {
+    for (const picked of [[], [['repo-1', false]]] as Picked[]) {
+      const { step, review } = render(picked, false);
+      expect(stepCount(step)).toBeNull();
+      expect(reviewCount(review) ?? 0).toBe(0);
+    }
+  });
+
+  it('shows no quizzes when the copied settings switch them off in the new class', () => {
+    const off = render([['repo-1', true]], true, true, { features: true, sourceQuizzes: false });
+    expect(stepCount(off.step)).toBeNull();
+    expect(reviewCount(off.review) ?? 0).toBe(0);
+    // Not copied: the new class keeps quizzes on.
+    const kept = render([['repo-1', true]], true, true, { features: false, sourceQuizzes: false });
+    expect(stepCount(kept.step)).toBe(3 + 2 + 4);
+  });
+
+  it('shows no quizzes when quiz import is not offered, in any combination', () => {
+    for (const [picked, modules] of [
+      [[['repo-1', true]], true],
+      [[['repo-1', true]], false],
+      [[], true],
+    ] as Array<[Picked, boolean]>) {
+      const { step, review } = render(picked, modules, false);
+      expect(step).not.toMatch(/quiz/i);
+      expect(review).not.toMatch(/quiz/i);
+    }
+  });
+});
+
 describe('the Forms option (#1127: form definitions are copied, never responses)', () => {
   const SELECTIONS = {
     grading: true,
