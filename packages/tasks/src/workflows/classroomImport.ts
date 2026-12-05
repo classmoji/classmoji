@@ -4,19 +4,21 @@
  *
  * The create-classroom action keeps only what finishes in seconds (the
  * classroom/settings/membership transaction, the settings+scales+calendar copy,
- * and the repository/assignment/quiz clone — all pure DB), then hands every
+ * the repository/assignment/quiz clone and the form copy — all pure DB), then
+ * hands every
  * GitHub-bound phase to this orchestrator and returns immediately. Before this
  * existed the whole copy ran inside the request: a real course spent 40+
  * minutes in it, with the browser watching a spinner and no way to tell a slow
  * import from a dead one.
  *
- * Topology — one orchestrator, four children, each awaited in order:
+ * Topology — one orchestrator, five children, each awaited in order:
  *
  *   classroom-import (orchestrator, maxAttempts 1, maxDuration 3600)
  *     ├─ import-content-repo   provision the target content repo   (before templates)
  *     ├─ import-templates      duplicate + relink template repos
  *     ├─ import-content        clone/push the content repo, then Page/Slide rows
- *     └─ import-modules        module containers, remapped onto every earlier id
+ *     ├─ import-modules        module containers, remapped onto every earlier id
+ *     └─ import-links          coursework ↔ content and calendar links (last)
  *
  * Children rather than inline steps because each is a separately retryable unit
  * of work with its own failure surface, and because a child's output is visible
@@ -41,6 +43,10 @@ import { retryOnDatabaseBlip } from '../helpers/databaseRetry.ts';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, describeTokenMintError, getGitProvider } from '@classmoji/services';
 import { parseAuditActor, type AuditActor } from '@classmoji/services/audit';
+import {
+  CLASSROOM_IMPORT_TASK_ID,
+  type ClassroomImportPayload,
+} from '@classmoji/services/classroom-import-contract';
 /*
  * The zero-import progress module, via its package subpath export; tsc and the
  * bundler both resolve it.
@@ -48,11 +54,14 @@ import { parseAuditActor, type AuditActor } from '@classmoji/services/audit';
 import {
   applyPhaseUpdates,
   buildSummaryParts,
+  FREE_PLAN_COPY_NOTE,
+  MODULE_ORDER_WARNING,
   importFinishedAuditData,
-  importedSourceIds,
   overallPercent,
+  withImportNote,
   withCounts,
   withIdMaps,
+  withModulesOrdered,
   withSummaryParts,
   CONTENT_PHASE_KEYS,
   type ImportIdMaps,
@@ -67,6 +76,12 @@ import {
   type ContentRepoCoordinates,
   type RolloverMediaCopy,
 } from '../helpers/cloneContentRepo.ts';
+import {
+  importedContentId,
+  isUniqueViolation,
+  planContentRows,
+  type ContentRowPlan,
+} from '../helpers/importContentPlan.ts';
 
 /**
  * Minimum spacing between `progress` writes.
@@ -164,6 +179,12 @@ class ProgressWriter {
   /** Record ids this phase minted, for the modules hand-off and for resume. */
   mergeIdMaps(maps: ImportIdMaps): void {
     this.#progress = withIdMaps(this.#progress, maps);
+    this.#schedule();
+  }
+
+  /** Record that the links phase has ordered the copied modules (once per import). */
+  markModulesOrdered(): void {
+    this.#progress = withModulesOrdered(this.#progress);
     this.#schedule();
   }
 
@@ -499,6 +520,20 @@ export const importContentTask = task({
         copyIdSeed: job.id,
       });
 
+      // The rows' ids are decided BEFORE the push (see importContentPlan.ts),
+      // so the one pushed commit already links the target's own pages and
+      // decks. The row loops below create exactly these rows, with these ids.
+      const [pagePlan, slidePlan, slugs] = await Promise.all([
+        wantPages ? planPageRows(prisma, job, writer.progress) : null,
+        wantSlides ? planSlideRows(prisma, job, writer.progress) : null,
+        prisma.classroom.findMany({
+          where: { id: { in: [job.source_classroom_id, job.classroom_id] } },
+          select: { id: true, slug: true },
+        }),
+      ]);
+      const slugOf = (id: string) => slugs.find(row => row.id === id)?.slug ?? '';
+      const targetSlug = slugOf(job.classroom_id);
+
       const clone = await cloneContentRepo({
         source,
         target,
@@ -508,6 +543,25 @@ export const importContentTask = task({
         onStep: note => writer.patch(...activePhases.map(phase => ({ phase, note }))),
         warn: detail => writer.addWarnings([`content: ${detail}`]),
         media,
+        // No target slug, no rewrite at all: a link must never be built
+        // without the class it points into. (An empty SOURCE slug only turns
+        // the slugged shapes off; deck links need no slug.)
+        ...(targetSlug
+          ? {
+              links: {
+                sourceSlug: slugOf(job.source_classroom_id),
+                targetSlug,
+                pages: pagePlan?.ids ?? new Map(),
+                slides: slidePlan?.ids ?? new Map(),
+                // Absolute URLs are rewritten only on the product's own hosts.
+                ownHosts: ClassmojiService.contentImport.ownHostsOf([
+                  process.env.WEBAPP_URL,
+                  process.env.PAGES_URL,
+                  process.env.SLIDES_URL,
+                ]),
+              },
+            }
+          : {}),
       });
       writer.patch(...activePhases.map(phase => ({ phase, note: null })));
       await writer.flush();
@@ -563,6 +617,7 @@ export const importContentTask = task({
           target,
           copied: clone.copied,
           media,
+          ...(pagePlan ? { plan: pagePlan } : {}),
         });
       }
       if (wantSlides) {
@@ -572,6 +627,7 @@ export const importContentTask = task({
           writer,
           copied: clone.copied,
           media,
+          ...(slidePlan ? { plan: slidePlan } : {}),
         });
       }
 
@@ -622,6 +678,138 @@ function describeEmptyCopy(
   return `content: nothing was copied — ${reason}. No pages or decks were created.`;
 }
 
+type SourcePageRow = Awaited<ReturnType<PrismaClient['page']['findMany']>>[number];
+type SourceSlideRow = Awaited<ReturnType<PrismaClient['slide']['findMany']>>[number];
+
+/**
+ * Rows an earlier attempt of this job created but never recorded: it died
+ * before its id pairs reached `id_maps`. Found by their derived ids, in the
+ * TARGET classroom (the query is scoped to it), and taken only when the row is
+ * at the content path the copy gives that source row. Source id → row id.
+ *
+ * Without this a retry would plan new rows for them under the same derived
+ * ids, and each insert would have to be adopted one by one after a unique
+ * violation (`adoptsEarlierRow`); the clone's link rewrite needs the ids before
+ * any insert runs.
+ */
+async function unrecordedRows<Row extends { id: string; content_path: string }>(
+  sourceRows: readonly Row[],
+  existing: Readonly<Record<string, string>>,
+  deriveId: (sourceId: string) => string,
+  findInTarget: (ids: string[]) => Promise<{ id: string; content_path: string }[]>
+): Promise<Record<string, string>> {
+  const bySourceRow = new Map<string, Row>();
+  for (const row of sourceRows) {
+    if (!Object.hasOwn(existing, row.id)) bySourceRow.set(deriveId(row.id), row);
+  }
+  if (bySourceRow.size === 0) return {};
+  const found: Record<string, string> = {};
+  for (const row of await findInTarget([...bySourceRow.keys()])) {
+    const source = bySourceRow.get(row.id);
+    if (source && row.content_path === source.content_path) found[source.id] = row.id;
+  }
+  return found;
+}
+
+/**
+ * Which source pages get a row and with which id: the job's recorded ids, then
+ * every other page, oldest first, with the id derived from the job
+ * (`importedContentId`). Computed once, before the clone, and handed to both
+ * the clone (its link rewrite) and `importPageRows`.
+ *
+ * No plan limit: an import copies every page whatever the target's plan
+ * (decided for #1127). The Free plan's limit refuses only what is created
+ * afterwards (`planLimits.assertCanCreateContent`), and the finished import
+ * says so (`FREE_PLAN_COPY_NOTE`, `freePlanNoteDue`).
+ */
+export async function planPageRows(
+  prisma: PrismaClient,
+  job: Pick<LoadedImportJob, 'id' | 'classroom_id' | 'source_classroom_id'>,
+  progress: ImportProgress
+): Promise<ContentRowPlan<SourcePageRow>> {
+  const sourceRows = await prisma.page.findMany({
+    where: { classroom_id: job.source_classroom_id },
+    orderBy: { created_at: 'asc' },
+  });
+  const existing = progress.id_maps?.pages ?? {};
+  const deriveId = (id: string) => importedContentId(job.id, 'page', id);
+  const recovered = await unrecordedRows(sourceRows, existing, deriveId, ids =>
+    prisma.page.findMany({
+      where: { classroom_id: job.classroom_id, id: { in: ids } },
+      select: { id: true, content_path: true },
+    })
+  );
+  return planContentRows({
+    sourceRows,
+    existing,
+    recovered,
+    remaining: null,
+    limit: null,
+    deriveId,
+  });
+}
+
+/**
+ * Slide equivalent of `planPageRows`: every deck, file and link gets a row (and
+ * an id), whatever the target's plan.
+ */
+export async function planSlideRows(
+  prisma: PrismaClient,
+  job: Pick<LoadedImportJob, 'id' | 'classroom_id' | 'source_classroom_id'>,
+  progress: ImportProgress
+): Promise<ContentRowPlan<SourceSlideRow>> {
+  const sourceRows = await prisma.slide.findMany({
+    where: { classroom_id: job.source_classroom_id },
+    orderBy: { created_at: 'asc' },
+  });
+  const existing = progress.id_maps?.slides ?? {};
+  const deriveId = (id: string) => importedContentId(job.id, 'slide', id);
+  const recovered = await unrecordedRows(sourceRows, existing, deriveId, ids =>
+    prisma.slide.findMany({
+      where: { classroom_id: job.classroom_id, id: { in: ids } },
+      select: { id: true, content_path: true },
+    })
+  );
+  return planContentRows({
+    sourceRows,
+    existing,
+    recovered,
+    remaining: null,
+    limit: null,
+    deriveId,
+  });
+}
+
+/**
+ * May this failed insert adopt the row already holding its planned id?
+ *
+ * The ids are derived, so a retry whose earlier attempt created the row but
+ * died before its id pair reached `id_maps` inserts the same id again. That
+ * row is this import's own work, and it is adopted instead of failing — but
+ * only when it is provably that row: in the TARGET classroom, at the SAME
+ * content path. Decided by the row, never by which constraint the error
+ * names: an orphan collides on id, title and slug at once, and Postgres
+ * reports one of them. A unique violation with no row at the planned id (a
+ * title or slug clash with some other row) is never adopted.
+ */
+async function adoptsEarlierRow(
+  error: unknown,
+  findById: () => Promise<{ classroom_id: string; content_path: string } | null>,
+  expected: { classroom_id: string; content_path: string }
+): Promise<boolean> {
+  if (!isUniqueViolation(error)) return false;
+  try {
+    const row = await findById();
+    return (
+      row !== null &&
+      row.classroom_id === expected.classroom_id &&
+      row.content_path === expected.content_path
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Create the target Page rows for every source page not already imported.
  *
@@ -644,6 +832,7 @@ export async function importPageRows({
   target,
   copied,
   media,
+  plan,
 }: {
   prisma: PrismaClient;
   job: LoadedImportJob;
@@ -665,26 +854,22 @@ export async function importPageRows({
    * rewriting on this column.
    */
   copied?: ReadonlySet<string>;
+  /**
+   * The plan the clone's link rewrite used (`planPageRows`): which pages get a
+   * row, with which id. Absent: planned here, by the same function.
+   */
+  plan?: ContentRowPlan<SourcePageRow>;
 }): Promise<number> {
   const { rewriteContentUrls } = ClassmojiService.contentImport;
   const { createWithUniquePageSlug, isPageSlugConflict } = ClassmojiService.page;
-  const sourcePages = await prisma.page.findMany({
-    where: { classroom_id: job.source_classroom_id },
-    orderBy: { created_at: 'asc' },
-  });
-  const already = importedSourceIds(writer.progress, 'pages');
+  const {
+    sourceRows: sourcePages,
+    already,
+    recovered,
+    planned,
+  } = plan ?? (await planPageRows(prisma, job, writer.progress));
   const total = sourcePages.length;
   writer.patch({ phase: 'pages', status: 'running', done: already.size, total });
-
-  // A free target takes pages up to its plan limit, oldest first; the rest are
-  // skipped with one warning. Their folders still arrive with the pushed tree,
-  // they just have no row. `null` = unlimited.
-  const { limit, remaining } = await ClassmojiService.planLimits.contentAllowance(
-    job.classroom_id,
-    'pages'
-  );
-  let room = remaining;
-  let overLimit = 0;
 
   let done = already.size;
   let created = 0;
@@ -700,14 +885,27 @@ export async function importPageRows({
   // imported are left out: their rows exist, and copying their covers again
   // would only make copies nothing names.
   await media?.prepare(
-    sourcePages.filter(page => !already.has(page.id)).map(page => page.header_image_url)
+    sourcePages
+      .filter(page => !already.has(page.id) && !recovered.has(page.id))
+      .map(page => page.header_image_url)
   );
   for (const page of sourcePages) {
     // Resume: this page's row already exists from an earlier attempt. It still
     // counts as done — it IS imported — and it is not warned about.
     if (already.has(page.id)) continue;
-    if (room !== null && room <= 0) {
-      overLimit++;
+    // An earlier attempt's row that never reached `id_maps`: record it.
+    const found = recovered.get(page.id);
+    if (found) {
+      writer.mergeIdMaps({ pages: { [page.id]: found } });
+      created++;
+      done++;
+      writer.patch({ phase: 'pages', status: 'running', done, total });
+      continue;
+    }
+    // Every row not already imported is planned (`planPageRows` sets no
+    // limit); a source row without an id is one the plan did not see.
+    const id = planned.get(page.id);
+    if (!id) {
       done++;
       writer.patch({ phase: 'pages', status: 'running', done, total });
       continue;
@@ -721,6 +919,8 @@ export async function importPageRows({
       const row = await createWithUniquePageSlug(page.title, slug =>
         prisma.page.create({
           data: {
+            // The planned id: the pushed content already links to it.
+            id,
             classroom_id: job.classroom_id,
             title: page.title,
             slug,
@@ -755,7 +955,6 @@ export async function importPageRows({
       );
       writer.mergeIdMaps({ pages: { [page.id]: row.id } });
       created++;
-      if (room !== null) room--;
     } catch (error: unknown) {
       // A slug collision is NOT a warning. The walker above absorbs every 23505
       // it can act on and exhausts into PAGE_SLUG_UNAVAILABLE, so a raw P2002 on
@@ -767,17 +966,26 @@ export async function importPageRows({
       // silently incomplete classroom. Throwing fails the phase and keeps the
       // job retryable, the same trade the 'missing' clone branch makes above.
       if (isPageSlugConflict(error)) throw error;
+      if (
+        await adoptsEarlierRow(
+          error,
+          () =>
+            prisma.page.findUnique({
+              where: { id },
+              select: { classroom_id: true, content_path: true },
+            }),
+          { classroom_id: job.classroom_id, content_path: page.content_path }
+        )
+      ) {
+        writer.mergeIdMaps({ pages: { [page.id]: id } });
+        created++;
+        continue;
+      }
       warnings.push(`pages: DB row failed for "${page.title}": ${errText(error)}`);
     } finally {
       done++;
       writer.patch({ phase: 'pages', status: 'running', done, total });
     }
-  }
-
-  if (overLimit > 0 && limit !== null) {
-    warnings.push(
-      `pages: ${ClassmojiService.planLimits.skippedOverLimitText('pages', overLimit, limit)}`
-    );
   }
 
   if (uncopiedRefs > 0) {
@@ -828,6 +1036,7 @@ export async function importSlideRows({
   writer,
   copied,
   media,
+  plan,
 }: {
   prisma: PrismaClient;
   job: LoadedImportJob;
@@ -846,24 +1055,17 @@ export async function importSlideRows({
    * nothing here). Absent: such a slide is skipped.
    */
   media?: RolloverMediaCopy & { copyObject(sourceMediaId: string): Promise<string | null> };
+  /** The plan the clone's link rewrite used (`planSlideRows`). Absent: planned here. */
+  plan?: ContentRowPlan<SourceSlideRow>;
 }): Promise<number> {
-  const sourceSlides = await prisma.slide.findMany({
-    where: { classroom_id: job.source_classroom_id },
-    orderBy: { created_at: 'asc' },
-  });
-  const already = importedSourceIds(writer.progress, 'slides');
+  const {
+    sourceRows: sourceSlides,
+    already,
+    recovered,
+    planned,
+  } = plan ?? (await planSlideRows(prisma, job, writer.progress));
   const total = sourceSlides.length;
   writer.patch({ phase: 'slides', status: 'running', done: already.size, total });
-
-  // Same plan limit as importPageRows, on decks only: the oldest decks up to the
-  // room, the rest skipped; every file and link comes across.
-  const { countsTowardSlideLimit } = ClassmojiService.planLimits;
-  const { limit, remaining } = await ClassmojiService.planLimits.contentAllowance(
-    job.classroom_id,
-    'slides'
-  );
-  let room = remaining;
-  let overLimit = 0;
 
   let done = already.size;
   let created = 0;
@@ -872,14 +1074,30 @@ export async function importSlideRows({
   // query) — the per-slide `copyObject` below then only looks the copy up.
   await media?.prepare(
     sourceSlides
-      .filter(slide => !already.has(slide.id) && slide.kind === 'FILE' && slide.media_id)
+      .filter(
+        slide =>
+          !already.has(slide.id) &&
+          !recovered.has(slide.id) &&
+          slide.kind === 'FILE' &&
+          slide.media_id
+      )
       .map(slide => `media://${slide.media_id}`)
   );
   for (const slide of sourceSlides) {
     if (already.has(slide.id)) continue;
-    const counted = countsTowardSlideLimit(slide.kind);
-    if (counted && room !== null && room <= 0) {
-      overLimit++;
+    // An earlier attempt's row that never reached `id_maps`: record it.
+    const found = recovered.get(slide.id);
+    if (found) {
+      writer.mergeIdMaps({ slides: { [slide.id]: found } });
+      created++;
+      done++;
+      writer.patch({ phase: 'slides', status: 'running', done, total });
+      continue;
+    }
+    // Every row not already imported is planned (`planSlideRows` sets no
+    // limit); a source row without an id is one the plan did not see.
+    const id = planned.get(slide.id);
+    if (!id) {
       done++;
       writer.patch({ phase: 'slides', status: 'running', done, total });
       continue;
@@ -912,6 +1130,8 @@ export async function importSlideRows({
 
       const row = await prisma.slide.create({
         data: {
+          // The planned id: the pushed content already links to it.
+          id,
           classroom_id: job.classroom_id,
           title: slide.title,
           slug: slide.slug,
@@ -935,19 +1155,27 @@ export async function importSlideRows({
       });
       writer.mergeIdMaps({ slides: { [slide.id]: row.id } });
       created++;
-      if (counted && room !== null) room--;
     } catch (error: unknown) {
+      if (
+        await adoptsEarlierRow(
+          error,
+          () =>
+            prisma.slide.findUnique({
+              where: { id },
+              select: { classroom_id: true, content_path: true },
+            }),
+          { classroom_id: job.classroom_id, content_path: slide.content_path }
+        )
+      ) {
+        writer.mergeIdMaps({ slides: { [slide.id]: id } });
+        created++;
+        continue;
+      }
       warnings.push(`slides: DB row failed for "${slide.title}": ${errText(error)}`);
     } finally {
       done++;
       writer.patch({ phase: 'slides', status: 'running', done, total });
     }
-  }
-
-  if (overLimit > 0 && limit !== null) {
-    warnings.push(
-      `slides: ${ClassmojiService.planLimits.skippedOverLimitText('slides', overLimit, limit)}`
-    );
   }
 
   writer.addWarnings(warnings);
@@ -956,12 +1184,14 @@ export async function importSlideRows({
 
 /**
  * Copy the module containers LAST: their items reference repositories, quizzes,
- * pages and slides by id, and every one of those maps was minted by an earlier
- * phase and carried here on the job row — including the modules the
- * repository copy already made, which are reused rather than created twice.
+ * pages, slides and forms by id, and every one of those maps was minted by an
+ * earlier phase and carried here on the job row — including the modules the
+ * repository and form copies already made, which are reused rather than
+ * created twice.
  *
- * Quizzes come along with the modules where the new classroom shows them
- * (`selections.quizzes`, decided by the create action): every quiz placed in a
+ * Quizzes come along with the modules where the create action decided they are
+ * copied (`selections.quizzes`, `classroomImport.quizzesCopyable`: on any plan;
+ * a class on the Free plan keeps them hidden until it is on Pro): every quiz placed in a
  * source module, with or without a repository, except the quizzes of a
  * repository the user chose to bring without them. A quiz the repository copy
  * already brought (with its assignment) is not copied twice. The ids this
@@ -997,6 +1227,7 @@ export const importModulesTask = task({
         quizzes: idMaps.quizzes ?? {},
         pages: idMaps.pages ?? {},
         slides: idMaps.slides ?? {},
+        forms: idMaps.forms ?? {},
         modules: idMaps.modules ?? {},
       },
       {
@@ -1028,6 +1259,163 @@ export const importModulesTask = task({
   },
 });
 
+/**
+ * Copy the links LAST: a link is written only once both of its ends exist in
+ * the target, and its ends come from every earlier phase — pages and decks
+ * from content, quizzes and their assignments from the create request and
+ * from modules, repositories, forms and calendar events from the create
+ * request. All of those reach this run as the job's id maps.
+ *
+ * What it copies: each page's and deck's links to a repository, an
+ * assignment or a quiz (a quiz's source material, in its order), and each
+ * calendar event's links to pages, decks and assignments (with the month
+ * view's star), whenever both ends were copied (`importLinks.copyImportLinks`).
+ * A link with an end that was not copied is left out and logged, never warned:
+ * the importer did not choose that end. Database only and idempotent (each
+ * copy's id is derived from its source row), so a retry adds what a failed
+ * run missed and nothing twice; the counts are the links in place. The link
+ * copy, the ordering and the start page each run whatever became of the
+ * others; a failed link copy then fails the phase (retried as above, and a
+ * failed job can be retried), a failed ordering or start page warns. When it
+ * placed a page or deck on a repository or assignment, the content manifest
+ * is rebuilt (best effort), since the content phase wrote it without them.
+ *
+ * It also puts each copied module's assignments back in the source's order
+ * (`importLinks.orderImportedModuleAssignments`): the request placed its REPO
+ * and FORM copies before the modules phase added the QUIZ ones. Once per
+ * import (`modules_ordered`): a retry leaves the modules as they are. And it
+ * points the student start page at the copy of the source page it named
+ * (`importLinks.placeStartPage`), when the settings copy brought one.
+ *
+ * Runs only for a job that carries the phase: a job made before links were
+ * copied has none, and the orchestrator never plans it.
+ */
+export const importLinksTask = task({
+  id: 'import-links',
+  // Database only and idempotent (see above), so a connection blip retries.
+  ...retryOnDatabaseBlip,
+  maxDuration: 900,
+  run: async ({ importJobId }: { importJobId: string }) => {
+    const prisma = getPrisma();
+    const job = await loadJob(prisma, importJobId);
+    const writer = new ProgressWriter(prisma, job);
+
+    writer.patch({ phase: 'links', status: 'running' });
+    await writer.flush();
+
+    const idMaps = job.progress.id_maps ?? {};
+    // Three steps, each on its own: a failure of one never skips another
+    // (the start page does not wait on the links, nor they on it). A failed
+    // link copy then fails the phase, once every step has run, so a database
+    // blip retries it and a failed job can be retried (a COMPLETED one
+    // cannot); each step is idempotent. A failed ordering or start page is a
+    // warning and the phase goes on: everything was copied. Neither warns when
+    // the phase fails anyway, since its retry runs them again.
+    let summary: Awaited<ReturnType<typeof ClassmojiService.importLinks.copyImportLinks>> | null =
+      null;
+    let linkFailure: unknown = null;
+    try {
+      summary = await ClassmojiService.importLinks.copyImportLinks({
+        sourceClassroomId: job.source_classroom_id,
+        targetClassroomId: job.classroom_id,
+        idMaps: {
+          repositories: idMaps.repositories ?? {},
+          quizzes: idMaps.quizzes ?? {},
+          pages: idMaps.pages ?? {},
+          slides: idMaps.slides ?? {},
+          forms: idMaps.forms ?? {},
+          calendar_events: idMaps.calendar_events ?? {},
+        },
+      });
+    } catch (error: unknown) {
+      logger.error('import: link copy failed', { importJobId, error: errText(error) });
+      linkFailure = error;
+    }
+    // Each copied module's assignments in the source's order, now that the
+    // modules phase has added the quiz assignments after the request's. Once
+    // per import: when an earlier run of this phase ordered them (a retry),
+    // they are left as they are, so an order someone made since is kept.
+    if (!job.progress.modules_ordered) {
+      try {
+        await ClassmojiService.importLinks.orderImportedModuleAssignments({
+          sourceClassroomId: job.source_classroom_id,
+          targetClassroomId: job.classroom_id,
+          idMaps: {
+            modules: idMaps.modules ?? {},
+            repositories: idMaps.repositories ?? {},
+            quizzes: idMaps.quizzes ?? {},
+            forms: idMaps.forms ?? {},
+          },
+        });
+        writer.markModulesOrdered();
+        // Saved now, not at the next scheduled write: a process that dies
+        // before then would lose it, and a Retry would order them again.
+        // flush() never throws (a failed write is logged and stays dirty for
+        // the phase's last flush), so it cannot become the warning below.
+        await writer.flush();
+      } catch (error: unknown) {
+        logger.error('import: ordering module assignments failed', {
+          importJobId,
+          error: errText(error),
+        });
+        if (!linkFailure) writer.addWarnings([MODULE_ORDER_WARNING]);
+      }
+    }
+    // The student start page: the create request wrote the dashboard in
+    // place of a source page; now that pages exist, point it at that page's
+    // copy (unless the owner has picked another since).
+    if (job.progress.start_page_source_id) {
+      try {
+        await ClassmojiService.importLinks.placeStartPage({
+          targetClassroomId: job.classroom_id,
+          sourcePageId: job.progress.start_page_source_id,
+          pages: idMaps.pages,
+        });
+      } catch (error: unknown) {
+        logger.error('import: start page failed', { importJobId, error: errText(error) });
+        if (!linkFailure) {
+          writer.addWarnings([`start page: failed to set the start page: ${errText(error)}`]);
+        }
+      }
+    }
+    if (!summary) {
+      await writer.flush();
+      throw linkFailure;
+    }
+    if (summary.left_out > 0) {
+      logger.info('import: links left out (an end was not copied)', {
+        importJobId,
+        leftOut: summary.left_out,
+      });
+    }
+    // The content manifest lists what sits on each repository and assignment,
+    // and the content phase saved it before any link existed. Rebuilt from
+    // the target's rows, best effort, as the content phase does. A push that
+    // failed answers false rather than throwing, and warns the same.
+    if (summary.placed_links > 0) {
+      try {
+        const saved = await ClassmojiService.contentManifest.saveManifest(job.classroom_id);
+        if (!saved) writer.addWarnings(['manifest: failed to refresh target manifest']);
+      } catch (error: unknown) {
+        writer.addWarnings([`manifest: failed to refresh target manifest: ${errText(error)}`]);
+      }
+    }
+
+    writer.mergeCounts({
+      content_links: summary.content_links,
+      calendar_links: summary.calendar_links,
+    });
+    writer.patch({
+      phase: 'links',
+      status: 'done',
+      summary: `${summary.content_links} content link${summary.content_links === 1 ? '' : 's'}, ${summary.calendar_links} calendar link${summary.calendar_links === 1 ? '' : 's'}`,
+    });
+    await writer.flush();
+
+    return summary;
+  },
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Orchestrator
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1050,19 +1438,6 @@ interface PhasePlan {
   child: ImportChildTask;
   /** Progress phase keys marked failed if the child fails. */
   keys: ImportPhaseUpdate['phase'][];
-}
-
-/** The orchestrator's id, and the source of its system rows. */
-const CLASSROOM_IMPORT_SOURCE = 'classroom-import';
-
-/**
- * The orchestrator's payload: the job, and who started this attempt (the
- * create-classroom action's or the retry's `auditActor`), whose row records
- * how it ended. Absent on a payload queued before it was added.
- */
-interface ClassroomImportPayload {
-  importJobId: string;
-  auditActor?: unknown;
 }
 
 /**
@@ -1105,7 +1480,8 @@ async function recordImportFinished(
     } else {
       await ClassmojiService.audit.recordSystem({
         ...row,
-        source: CLASSROOM_IMPORT_SOURCE,
+        // The orchestrator's id is the source of its system rows.
+        source: CLASSROOM_IMPORT_TASK_ID,
         data: { ...data, requested_by: job.requested_by },
       });
     }
@@ -1115,7 +1491,8 @@ async function recordImportFinished(
 }
 
 export const classroomImportTask = task({
-  id: CLASSROOM_IMPORT_SOURCE,
+  // Shared with the service that starts it by id (`classroomImport.service.ts`).
+  id: CLASSROOM_IMPORT_TASK_ID,
   // A partial import must never be replayed from the top: the per-item creates
   // are not idempotent. Recovery is the user-driven retry, which resumes.
   retry: { maxAttempts: 1 },
@@ -1182,6 +1559,12 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
     if (selections.modules) {
       plan.push({ name: 'modules', child: importModulesTask, keys: ['modules'] });
     }
+    // Last, and only for a job that carries the phase: one made before links
+    // were copied has none (absent = skipped), and is finished without it.
+    const links = job.progress.phases.links;
+    if (links && links.status !== 'skipped') {
+      plan.push({ name: 'links', child: importLinksTask, keys: ['links'] });
+    }
 
     for (const step of plan) {
       // Re-read every time: the previous child wrote id maps and counts this
@@ -1208,6 +1591,11 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
     // ── Finalize ──────────────────────────────────────────────────────────
     job = await loadJob(prisma, importJobId);
     const finished = withSummaryParts(job.progress, buildSummaryParts(job.progress.counts ?? {}));
+    // The Free-plan note, once, when this class got something that needs Pro
+    // (the create request may already have added it for what it copied).
+    const warnings = (await freePlanNoteDue(job))
+      ? withImportNote(job.warnings, FREE_PLAN_COPY_NOTE, MAX_WARNINGS)
+      : job.warnings;
     await prisma.importJob.update({
       where: { id: job.id },
       data: {
@@ -1215,6 +1603,7 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
         phase: null,
         error: null,
         progress: finished as unknown as object,
+        ...(warnings === job.warnings ? {} : { warnings: warnings as unknown as object }),
       },
     });
 
@@ -1224,6 +1613,55 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
       parts: finished.parts,
     });
     return { status: 'COMPLETED', parts: finished.parts };
+  }
+}
+
+/**
+ * Whether a finished import into a class on the Free plan copied something
+ * that needs Pro to work, so the job carries `FREE_PLAN_COPY_NOTE`: quizzes,
+ * forms, media files, or more pages or slide decks than the Free plan's
+ * limits. The Ask Moji switch copied on is the create request's to note: it
+ * copied it.
+ *
+ * The job's own records answer first (`counts.quizzes`, `counts.forms`,
+ * `id_maps.media`), then the class itself: a retry adopts the quizzes and media
+ * copies an earlier attempt made without counting or recording them again, and
+ * a class on the Free plan holds a quiz, a form or a ready media file only
+ * through an import (making a form needs Pro). Pages and decks are counted in
+ * the class, as the limit counts them.
+ *
+ * A failed lookup answers false: the note only explains, and must never fail
+ * an import that copied everything.
+ */
+export async function freePlanNoteDue(
+  job: Pick<LoadedImportJob, 'classroom_id' | 'progress'>
+): Promise<boolean> {
+  try {
+    const { isPro } = await ClassmojiService.subscription.getProStateForClassroomId(
+      job.classroom_id
+    );
+    if (isPro) return false;
+    if ((job.progress.counts?.quizzes ?? 0) > 0) return true;
+    if ((job.progress.counts?.forms ?? 0) > 0) return true;
+    if (Object.keys(job.progress.id_maps?.media ?? {}).length > 0) return true;
+    const prisma = getPrisma();
+    const inClass = { classroom_id: job.classroom_id };
+    if ((await prisma.quiz.count({ where: inClass })) > 0) return true;
+    if ((await prisma.form.count({ where: inClass })) > 0) return true;
+    if ((await prisma.mediaObject.count({ where: { ...inClass, status: 'READY' } })) > 0) {
+      return true;
+    }
+    for (const kind of ['pages', 'slides'] as const) {
+      const { limit, used } = await ClassmojiService.planLimits.contentAllowance(
+        job.classroom_id,
+        kind
+      );
+      if (limit !== null && used > limit) return true;
+    }
+    return false;
+  } catch (error: unknown) {
+    logger.warn('import: plan lookup for the Free-plan note failed', { error: errText(error) });
+    return false;
   }
 }
 

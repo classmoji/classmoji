@@ -192,11 +192,20 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     },
 
     async saveDefaultPage() {
-      await ClassmojiService.classroom.updateSettings(
-        classroom.id,
-        { default_student_page: data.default_student_page },
-        await auditActor(request, gate, 'web:settings.general.default_page')
-      );
+      // The service accepts the dashboard or a page of THIS classroom (the
+      // gate's), and refuses anything else before writing.
+      try {
+        await ClassmojiService.classroom.updateSettings(
+          classroom.id,
+          { default_student_page: data.default_student_page },
+          await auditActor(request, gate, 'web:settings.general.default_page')
+        );
+      } catch (error: unknown) {
+        if (error instanceof ClassroomSettingsValidationError) {
+          return { error: error.message };
+        }
+        throw error;
+      }
       return {
         success: 'Default page updated',
         action: ActionTypes.SAVE_DEFAULT_PAGE,

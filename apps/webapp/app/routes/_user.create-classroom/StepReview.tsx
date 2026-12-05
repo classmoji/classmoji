@@ -12,6 +12,8 @@ import type {
   ModuleConfig,
   ImportableClassroom,
 } from './types';
+import FreePlanCopyNotice from './FreePlanCopyNotice';
+import { quizzesToImport } from './utils';
 
 interface StepReviewProps {
   formValues: CreateClassroomFormValues;
@@ -22,8 +24,10 @@ interface StepReviewProps {
   sourceClassroom?: ImportableClassroom;
   selectedModules: Map<string, ModuleConfig>;
   importSelections?: ImportSelections;
-  /** Quiz import is offered to Pro creators only; otherwise quizzes go unmentioned. */
-  quizzesVisible: boolean;
+  /** Quiz import is offered wherever the quiz runtime is configured; otherwise quizzes go unmentioned. */
+  quizzesOffered: boolean;
+  /** The creator is on Pro (so is the new class). Off: the Free-plan notice shows. */
+  onPro: boolean;
 }
 
 /** Distinct non-empty template refs across a classroom's repositories. */
@@ -54,6 +58,7 @@ const copySummaryParts = (
   if (selections.pages && (counts?.pages ?? 0) > 0) parts.push(`pages (${counts?.pages})`);
   if (selections.slides && (counts?.slides ?? 0) > 0) parts.push(`slide decks (${counts?.slides})`);
   if (selections.modules && (counts?.modules ?? 0) > 0) parts.push(`modules (${counts?.modules})`);
+  if (selections.forms && (counts?.forms ?? 0) > 0) parts.push(`forms (${counts?.forms})`);
   if (selections.duplicateTemplates && templateCount > 0)
     parts.push(`private template copies (${templateCount})`);
   if (selections.calendar && (counts?.calendar_events ?? 0) > 0)
@@ -70,26 +75,31 @@ const StepReview = ({
   sourceClassroom,
   selectedModules,
   importSelections,
-  quizzesVisible,
+  quizzesOffered,
+  onPro,
 }: StepReviewProps) => {
   const { git_org_id, name } = formValues;
   const selectedOrg = gitOrgs.find(o => o.id === git_org_id);
 
   // Calculate totals
   let totalAssignments = 0;
-  let totalQuizzes = 0;
 
   if (importEnabled && sourceClassroom && selectedModules.size > 0) {
     sourceClassroom.repositories?.forEach(m => {
       if (selectedModules.has(m.id)) {
         totalAssignments += m._count?.assignments || 0;
-        const config = selectedModules.get(m.id);
-        if (config?.includeQuizzes) {
-          totalQuizzes += m._count?.quizzes || 0;
-        }
       }
     });
   }
+  // Every combination, a repository picked or not: the modules alone bring
+  // quizzes too.
+  const totalQuizzes = quizzesToImport({
+    source: importEnabled ? sourceClassroom : null,
+    selectedModules,
+    quizzesOffered,
+    modulesSelected: !!importSelections?.modules,
+    featuresSelected: !!importSelections?.features,
+  });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -131,6 +141,10 @@ const StepReview = ({
         </div>
       </Card>
 
+      {importEnabled && sourceClassroom && !onPro && (
+        <FreePlanCopyNotice quizzesOffered={quizzesOffered} />
+      )}
+
       {importEnabled && sourceClassroom && importSelections && (
         <Card
           title={
@@ -152,7 +166,10 @@ const StepReview = ({
               <div className="text-sm text-gray-700 dark:text-gray-300">
                 Copying from {sourceClassroom.name}: {parts.join(', ')}.
                 <div className="mt-1 text-xs text-gray-500">
-                  Pages, slide decks, and modules arrive as drafts.
+                  Pages, slide decks, forms and modules arrive as drafts.
+                  {importSelections.forms &&
+                    (sourceClassroom._count?.forms ?? 0) > 0 &&
+                    ' Forms come without their responses.'}
                 </div>
               </div>
             ) : (
@@ -194,7 +211,7 @@ const StepReview = ({
                 {totalAssignments}
               </Tag>
             </div>
-            {quizzesVisible && (
+            {quizzesOffered && (
               <div className="flex justify-between items-center">
                 <span className="text-gray-500">Quizzes</span>
                 <Tag color="purple" icon={<QuestionCircleOutlined />}>
@@ -204,7 +221,7 @@ const StepReview = ({
             )}
             <div className="pt-2 border-t border-gray-200 dark:border-neutral-700 text-sm text-gray-500">
               All deadlines will be cleared.{' '}
-              {quizzesVisible ? 'Repositories and quizzes' : 'Repositories'} will start unpublished.
+              {quizzesOffered ? 'Repositories and quizzes' : 'Repositories'} will start unpublished.
             </div>
           </div>
         </Card>
@@ -221,6 +238,16 @@ const StepReview = ({
           <div className="text-gray-500">
             No repositories will be imported. You can add repositories later.
           </div>
+          {/* The modules bring quizzes without any repository (none when quiz
+              import is not offered: quizzesToImport counts 0 then). */}
+          {totalQuizzes > 0 && (
+            <div className="flex justify-between items-center mt-3">
+              <span className="text-gray-500">Quizzes</span>
+              <Tag color="purple" icon={<QuestionCircleOutlined />}>
+                {totalQuizzes}
+              </Tag>
+            </div>
+          )}
         </Card>
       )}
     </div>

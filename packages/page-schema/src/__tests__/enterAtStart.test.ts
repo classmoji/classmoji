@@ -18,6 +18,7 @@ import * as Y from 'yjs';
 import { FRAGMENT } from '../constants.ts';
 import { lockedSectionGuard } from '../lockedSectionGuard.ts';
 import { createPageSchema } from '../schema.ts';
+import { stepLayout } from '../sections.ts';
 import { pageContentToYDoc } from '../server.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -298,6 +299,65 @@ describe('Enter at the start of a checkable heading', () => {
     expect([first.type, textOf(first)]).toEqual(['paragraph', '']);
     expect(first.id).not.toBe('h');
     expect([second.id, second.type, textOf(second)]).toEqual(['h', 'heading', 'Setup']);
+  });
+});
+
+describe('Enter at the start of a step heading', () => {
+  /** Two steps of one run; `props` go on the second. */
+  function steps(props: Record<string, unknown>) {
+    return mount([
+      heading('a', 'Install', { step: true }),
+      para('p', 'Get the tools.'),
+      heading('b', 'Configure', { step: true, ...props }),
+    ]);
+  }
+
+  it('a step: BlockNote’s empty paragraph above; the step keeps its id, prop and number', () => {
+    const editor = steps({});
+    expect(stepLayout(blocks(editor)).get('b')?.number).toBe(2);
+    cursorIn(editor, 'b', 0);
+    pressEnter(editor);
+    const [, , added, original] = blocks(editor);
+    expect([added.type, textOf(added)]).toEqual(['paragraph', '']);
+    expect(added.id).not.toBe('b');
+    expect([original.id, original.type, textOf(original)]).toEqual(['b', 'heading', 'Configure']);
+    expect(original.props).toMatchObject({ level: 2, step: true });
+    // Still the second step of the run, joined to the first.
+    expect(stepLayout(blocks(editor)).get('b')).toMatchObject({ number: 2, hasPrev: true });
+    expect(stepLayout(blocks(editor)).get('a')).toMatchObject({ number: 1, hasNext: true });
+    expect(caret(editor)).toEqual({ id: 'b', offset: 0, empty: true });
+  });
+
+  it('a checkable step: an empty paragraph above, no tick box or step; it keeps its id, props and number', () => {
+    const editor = steps({ checkable: true, textColor: 'red' });
+    cursorIn(editor, 'b', 0);
+    pressEnter(editor);
+    const [, , added, original] = blocks(editor);
+    expect([added.type, textOf(added)]).toEqual(['paragraph', '']);
+    expect('checkable' in added.props).toBe(false);
+    expect('step' in added.props).toBe(false);
+    expect(original.id).toBe('b');
+    expect(textOf(original)).toBe('Configure');
+    expect(original.props).toMatchObject({
+      level: 2,
+      step: true,
+      checkable: true,
+      textColor: 'red',
+    });
+    expect(stepLayout(blocks(editor)).get('b')).toMatchObject({ number: 2, hasPrev: true });
+    expect(caret(editor)).toEqual({ id: 'b', offset: 0, empty: true });
+    editor.undo();
+    expect(blocks(editor).map(block => block.id)).toEqual(['a', 'p', 'b']);
+  });
+
+  it('a checkable heading that is not a step still gets a heading above', () => {
+    const editor = steps({ step: undefined, checkable: true });
+    cursorIn(editor, 'b', 0);
+    pressEnter(editor);
+    const [, , added, original] = blocks(editor);
+    expect([added.type, textOf(added), added.props.level]).toEqual(['heading', '', 2]);
+    expect('checkable' in added.props).toBe(false);
+    expect([original.id, original.props.checkable]).toEqual(['b', true]);
   });
 });
 

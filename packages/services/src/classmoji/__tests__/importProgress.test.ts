@@ -15,7 +15,11 @@ import {
   withIdMaps,
   importFinishedAuditData,
   API_KEYS_STRIPPED_NOTE,
+  FREE_PLAN_COPY_NOTE,
+  FREE_PLAN_COPY_NOTE_BEFORE_FORMS,
+  FORM_SCOPE_WIDENED_NOTE,
   isImportNote,
+  withImportNote,
   importedSourceIds,
   buildSummaryParts,
   overallPercent,
@@ -51,7 +55,7 @@ describe('buildInitialProgress', () => {
   it('skips everything when no selections are passed at all', () => {
     const progress = buildInitialProgress();
     for (const key of IMPORT_PHASE_ORDER) {
-      expect(progress.phases[key].status).toBe('skipped');
+      expect(progress.phases[key]?.status).toBe('skipped');
     }
   });
 
@@ -83,6 +87,142 @@ describe('buildInitialProgress', () => {
     const progress = buildInitialProgress(allSelected, { pages: -4, slides: 2.7 });
     expect(progress.phases.pages.total).toBe(0);
     expect(progress.phases.slides.total).toBe(2);
+  });
+});
+
+describe('a job created before forms were copied (no `forms` phase)', () => {
+  // Rows written before this phase existed have no `phases.forms`; every
+  // reader must take it as skipped rather than throw on it.
+  const legacy = (): ImportProgress => {
+    const progress = buildInitialProgress({ config: true, pages: true });
+    const { forms: _forms, ...phases } = progress.phases;
+    return { ...progress, phases } as ImportProgress;
+  };
+
+  it('overallPercent reads the missing phase as skipped', () => {
+    const done = applyPhaseUpdates(legacy(), [
+      { phase: 'config', status: 'done' },
+      { phase: 'pages', status: 'done', done: 2, total: 2 },
+    ]);
+    expect(done.phases.forms).toBeUndefined();
+    expect(overallPercent(done)).toBe(100);
+    expect(overallPercent(legacy())).toBe(0);
+  });
+
+  it('a patch to the missing phase starts from a skipped one', () => {
+    const patched = applyPhaseUpdate(legacy(), {
+      phase: 'forms',
+      status: 'done',
+      done: 1,
+      total: 1,
+    });
+    expect(patched.phases.forms).toEqual({ status: 'done', done: 1, total: 1 });
+  });
+});
+
+describe('the forms phase', () => {
+  it('is a counted phase, after the repositories, labelled Forms', () => {
+    expect(COUNTED_PHASE_KEYS).toContain('forms');
+    expect(IMPORT_PHASE_ORDER.indexOf('forms')).toBe(
+      IMPORT_PHASE_ORDER.indexOf('repositories') + 1
+    );
+    expect(IMPORT_PHASE_LABELS.forms).toBe('Forms');
+  });
+
+  it('starts skipped unless selected, and carries its total when it is', () => {
+    expect(buildInitialProgress({ config: true }).phases.forms).toEqual({
+      status: 'skipped',
+      done: 0,
+      total: 0,
+    });
+    expect(buildInitialProgress({ forms: true }, { forms: 3 }).phases.forms).toEqual({
+      status: 'pending',
+      done: 0,
+      total: 3,
+    });
+  });
+
+  it('carries the forms id map through a merge', () => {
+    const progress = withIdMaps(buildInitialProgress(), { forms: { a: 'b' } });
+    expect(withIdMaps(progress, { pages: { p: 'q' } }).id_maps?.forms).toEqual({ a: 'b' });
+    expect(importedSourceIds(progress, 'forms')).toEqual(new Set(['a']));
+  });
+});
+
+describe('the links phase', () => {
+  it('is a summary phase, the last one, labelled Linked materials', () => {
+    expect(SUMMARY_PHASE_KEYS).toContain('links');
+    expect(IMPORT_PHASE_ORDER[IMPORT_PHASE_ORDER.length - 1]).toBe('links');
+    expect(IMPORT_PHASE_LABELS.links).toBe('Linked materials');
+  });
+
+  it('starts skipped unless selected', () => {
+    expect(buildInitialProgress({ pages: true }).phases.links).toEqual({ status: 'skipped' });
+    expect(buildInitialProgress({ pages: true, links: true }).phases.links).toEqual({
+      status: 'pending',
+    });
+  });
+
+  it('carries the calendar events id map through a merge', () => {
+    const progress = withIdMaps(buildInitialProgress(), { calendar_events: { e: 'f' } });
+    expect(withIdMaps(progress, { pages: { p: 'q' } }).id_maps?.calendar_events).toEqual({
+      e: 'f',
+    });
+  });
+
+  it('counts its links in the finished row, and names itself as the phase a failure stopped in', () => {
+    const row = importFinishedAuditData({
+      status: 'FAILED',
+      phase: 'links',
+      source_classroom_id: 'src',
+      progress: { counts: { content_links: 4, calendar_links: 2 } },
+      warnings: [],
+    });
+    expect(row).toMatchObject({
+      failed_phase: 'links',
+      counts: { content_links: 4, calendar_links: 2 },
+    });
+  });
+
+  it('leaves the links out of the success line', () => {
+    expect(buildSummaryParts({ pages: 1, content_links: 3, calendar_links: 2 })).toEqual([
+      '1 page',
+    ]);
+  });
+});
+
+describe('a job created before links were copied (no `links` phase)', () => {
+  const legacy = (): ImportProgress => {
+    const progress = buildInitialProgress({ config: true, pages: true });
+    const { links: _links, ...phases } = progress.phases;
+    return { ...progress, phases } as ImportProgress;
+  };
+
+  it('overallPercent reads the missing phase as skipped', () => {
+    const done = applyPhaseUpdates(legacy(), [
+      { phase: 'config', status: 'done' },
+      { phase: 'pages', status: 'done', done: 2, total: 2 },
+    ]);
+    expect(done.phases.links).toBeUndefined();
+    expect(overallPercent(done)).toBe(100);
+  });
+
+  it('a patch to the missing phase starts from a skipped one', () => {
+    expect(applyPhaseUpdate(legacy(), { phase: 'links', note: 'x' }).phases.links).toEqual({
+      status: 'skipped',
+      note: 'x',
+    });
+  });
+
+  it('its finished row counts no links', () => {
+    const row = importFinishedAuditData({
+      status: 'COMPLETED',
+      phase: null,
+      source_classroom_id: 'src',
+      progress: { counts: { pages: 2 } },
+      warnings: [],
+    });
+    expect(row).toMatchObject({ counts: { content_links: 0, calendar_links: 0, pages: 2 } });
   });
 });
 
@@ -423,6 +563,7 @@ describe('buildSummaryParts', () => {
         repositories: 2,
         assignments: 3,
         quizzes: 1,
+        forms: 2,
         settings: true,
         grade_mappings: 4,
         calendar_events: 5,
@@ -435,6 +576,7 @@ describe('buildSummaryParts', () => {
       '2 repositories',
       '3 assignments',
       '1 quiz',
+      '2 forms',
       'settings',
       '4 grade mappings',
       '5 calendar events',
@@ -451,6 +593,7 @@ describe('buildSummaryParts', () => {
         repositories: 1,
         assignments: 1,
         quizzes: 1,
+        forms: 1,
         grade_mappings: 1,
         calendar_events: 1,
         pages: 1,
@@ -462,6 +605,7 @@ describe('buildSummaryParts', () => {
       '1 repository',
       '1 assignment',
       '1 quiz',
+      '1 form',
       '1 grade mapping',
       '1 calendar event',
       '1 page',
@@ -541,6 +685,53 @@ describe('importFinishedAuditData', () => {
     expect(isImportNote({ text: API_KEYS_STRIPPED_NOTE })).toBe(false);
   });
 
+  it('counts the Free-plan note as a note: a complete import with it stays completed', () => {
+    expect(isImportNote(FREE_PLAN_COPY_NOTE)).toBe(true);
+    expect(importFinishedAuditData(job({ warnings: [FREE_PLAN_COPY_NOTE] }))).toMatchObject({
+      status: 'completed',
+      warnings: 1,
+      notes: 1,
+    });
+    expect(
+      importFinishedAuditData(
+        job({ warnings: [FREE_PLAN_COPY_NOTE, API_KEYS_STRIPPED_NOTE, 'media: one skipped'] })
+      )
+    ).toMatchObject({ status: 'partial', warnings: 3, notes: 2 });
+    // Counts only: never the note's text.
+    expect(
+      JSON.stringify(importFinishedAuditData(job({ warnings: [FREE_PLAN_COPY_NOTE] })))
+    ).not.toContain('Free plan');
+  });
+
+  it('the Free-plan note is fixed text: no counts, product-general wording', () => {
+    expect(FREE_PLAN_COPY_NOTE).not.toMatch(/\d/);
+    expect(FREE_PLAN_COPY_NOTE).not.toMatch(/GitHub|GitLab|background|job|seconds|minutes/);
+    expect(FREE_PLAN_COPY_NOTE).toContain('Free plan');
+  });
+
+  it('the widened peer review note is a fixed note: a complete import with it stays completed', () => {
+    expect(isImportNote(FORM_SCOPE_WIDENED_NOTE)).toBe(true);
+    expect(FORM_SCOPE_WIDENED_NOTE).not.toMatch(/\d|"/);
+    expect(FORM_SCOPE_WIDENED_NOTE).not.toMatch(/GitHub|GitLab|background|job|seconds|minutes/);
+    expect(importFinishedAuditData(job({ warnings: [FORM_SCOPE_WIDENED_NOTE] }))).toMatchObject({
+      status: 'completed',
+      warnings: 1,
+      notes: 1,
+    });
+  });
+
+  it('the Free-plan note names every kind that needs Pro, forms included', () => {
+    expect(FREE_PLAN_COPY_NOTE).toContain('quizzes, forms, Ask Moji and media files');
+  });
+
+  it('counts the forms a job copied, as a number', () => {
+    expect(
+      importFinishedAuditData(job({ progress: { counts: { forms: 4, quizzes: 1 } } }))
+    ).toMatchObject({ counts: { forms: 4, quizzes: 1, pages: 0 } });
+    // A job from before forms were copied records 0.
+    expect(importFinishedAuditData(job())).toMatchObject({ counts: { forms: 0 } });
+  });
+
   it('keeps counts and codes only: unknown keys, bad numbers and a free-text phase are dropped', () => {
     const data = importFinishedAuditData(
       job({
@@ -557,5 +748,45 @@ describe('importFinishedAuditData', () => {
       counts: { pages: 0, slides: 0, settings: false },
     });
     expect(JSON.stringify(data)).not.toMatch(/Secret|ghp_x/);
+  });
+});
+
+describe('withImportNote', () => {
+  it('puts the note first, once', () => {
+    expect(withImportNote(['pages: one skipped'], FREE_PLAN_COPY_NOTE)).toEqual([
+      FREE_PLAN_COPY_NOTE,
+      'pages: one skipped',
+    ]);
+  });
+
+  it('leaves a list that already has it as it is (a retry, or both halves deciding it)', () => {
+    const warnings = [API_KEYS_STRIPPED_NOTE, FREE_PLAN_COPY_NOTE, 'pages: one skipped'];
+    expect(withImportNote(warnings, FREE_PLAN_COPY_NOTE)).toEqual(warnings);
+  });
+
+  it('keeps the note in a list at its cap, dropping the last item warning', () => {
+    const full = ['a', 'b', 'c'];
+    expect(withImportNote(full, FREE_PLAN_COPY_NOTE, 3)).toEqual([FREE_PLAN_COPY_NOTE, 'a', 'b']);
+  });
+});
+
+describe('the Free-plan note as jobs stored it before forms were copied', () => {
+  it('is still a note: a complete import that holds it stays completed', () => {
+    expect(FREE_PLAN_COPY_NOTE_BEFORE_FORMS).not.toBe(FREE_PLAN_COPY_NOTE);
+    expect(isImportNote(FREE_PLAN_COPY_NOTE_BEFORE_FORMS)).toBe(true);
+    expect(
+      importFinishedAuditData({
+        status: 'COMPLETED',
+        phase: null,
+        source_classroom_id: 'src',
+        progress: {},
+        warnings: [FREE_PLAN_COPY_NOTE_BEFORE_FORMS],
+      })
+    ).toMatchObject({ status: 'completed', warnings: 1, notes: 1 });
+  });
+
+  it('counts as the note already being there: a retry adds no second wording', () => {
+    const stored = [FREE_PLAN_COPY_NOTE_BEFORE_FORMS, 'pages: one skipped'];
+    expect(withImportNote(stored, FREE_PLAN_COPY_NOTE)).toEqual(stored);
   });
 });

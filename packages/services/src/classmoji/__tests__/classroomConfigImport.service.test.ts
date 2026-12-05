@@ -26,6 +26,7 @@ const item = (over: Partial<SourceModuleItemShape> = {}): SourceModuleItemShape 
   repository_id: null,
   quiz_id: null,
   slide_id: null,
+  form_id: null,
   ...over,
 });
 
@@ -185,6 +186,78 @@ describe('Ask Moji instructions are never imported', () => {
   });
 });
 
+describe('importClassroomConfig — the Ask Moji switch is copied as stored (#1127)', () => {
+  // The writer reads no plan at all: it imports nothing that could ask one
+  // (no subscription or entitlement module is mocked here, and none is used).
+  const run = async (syllabusBotEnabled: boolean) => {
+    const update = vi.fn().mockResolvedValue({});
+    const tx = {
+      classroomSettings: {
+        findUnique: vi.fn().mockResolvedValue({ syllabus_bot_enabled: syllabusBotEnabled }),
+        update,
+      },
+    };
+    const summary = await importClassroomConfig(
+      'source-classroom',
+      'free-target',
+      'user-1',
+      { features: true },
+      tx as never
+    );
+    return { summary, data: update.mock.calls[0]?.[0]?.data };
+  };
+
+  it('copies it ON onto any target, and reports it as needing Pro', async () => {
+    const { summary, data } = await run(true);
+
+    expect(data).toEqual({ syllabus_bot_enabled: true });
+    expect(summary.settings_fields).toEqual(['syllabus_bot_enabled']);
+    expect(summary.settings_needing_pro).toEqual(['syllabus_bot_enabled']);
+  });
+
+  it('copies it OFF verbatim, needing nothing', async () => {
+    const { summary, data } = await run(false);
+
+    expect(data).toEqual({ syllabus_bot_enabled: false });
+    expect(summary.settings_needing_pro).toEqual([]);
+  });
+});
+
+describe('importClassroomConfig — the student start page', () => {
+  const run = async (defaultStudentPage: string) => {
+    const update = vi.fn().mockResolvedValue({});
+    const tx = {
+      classroomSettings: {
+        findUnique: vi.fn().mockResolvedValue({ default_student_page: defaultStudentPage }),
+        update,
+      },
+    };
+    const summary = await importClassroomConfig(
+      'source-classroom',
+      'target',
+      'user-1',
+      { features: true },
+      tx as never
+    );
+    return { summary, data: update.mock.calls[0]?.[0]?.data };
+  };
+
+  it("writes the dashboard in place of a source page, and hands back that page's id", async () => {
+    const { summary, data } = await run('page:source-page-1');
+
+    expect(data).toEqual({ default_student_page: 'dashboard' });
+    expect(summary.settings_fields).toEqual(['default_student_page']);
+    expect(summary.start_page_source_id).toBe('source-page-1');
+  });
+
+  it('copies any other value as stored, naming no page', async () => {
+    const { summary, data } = await run('dashboard');
+
+    expect(data).toEqual({ default_student_page: 'dashboard' });
+    expect(summary.start_page_source_id).toBeNull();
+  });
+});
+
 describe('importClassroomConfig — quiz models', () => {
   // A hand-rolled `tx`: the source's settings row, and the update the import
   // writes to the target.
@@ -260,6 +333,7 @@ describe('remapModuleItem', () => {
       repository_id: null,
       quiz_id: null,
       slide_id: null,
+      form_id: null,
     });
   });
 
@@ -313,11 +387,38 @@ describe('remapModuleItem', () => {
     expect(remapModuleItem(item({ item_type: 'SLIDE', slide_id: null }), emptyMaps())).toBeNull();
   });
 
-  it('drops a FORM item, because forms are not in the config bundle yet', () => {
-    // An explicit case, not the default. Forms have no `idMaps.forms` to remap
-    // through and nothing exports them, so a FORM item is skipped exactly as an
-    // unmapped page is — and a source classroom holding one still imports.
-    expect(remapModuleItem(item({ item_type: 'FORM', position: 2 }), emptyMaps())).toBeNull();
+  it('remaps a FORM item onto the form the import copied', () => {
+    const result = remapModuleItem(
+      item({ item_type: 'FORM', position: 2, form_id: 'f-src' }),
+      emptyMaps({ forms: { 'f-src': 'f-dst' } })
+    );
+    expect(result).toEqual({
+      item_type: 'FORM',
+      position: 2,
+      page_id: null,
+      repository_id: null,
+      quiz_id: null,
+      slide_id: null,
+      form_id: 'f-dst',
+    });
+  });
+
+  it('drops a FORM item when its form was not copied', () => {
+    // No `idMaps.forms` (the forms were not selected) or no entry for this
+    // form: skipped exactly as an unmapped page is, and the classroom still
+    // imports.
+    expect(
+      remapModuleItem(item({ item_type: 'FORM', position: 2, form_id: 'f-src' }), emptyMaps())
+    ).toBeNull();
+    expect(
+      remapModuleItem(
+        item({ item_type: 'FORM', form_id: 'f-src' }),
+        emptyMaps({ forms: { other: 'x' } })
+      )
+    ).toBeNull();
+    expect(
+      remapModuleItem(item({ item_type: 'FORM', form_id: null }), emptyMaps({ forms: {} }))
+    ).toBeNull();
   });
 
   it('THROWS on an item type nobody taught it about, rather than skipping it', () => {
@@ -395,6 +496,15 @@ describe('importModules — items, modules and quizzes', () => {
           id: 'a-dst',
           ...data,
         })),
+      },
+      // The target classroom's repositories: 'r-dst' only.
+      repository: {
+        findMany: vi.fn(
+          async ({ where }: { where: { id: { in: string[] }; classroom_id: string } }) =>
+            where.classroom_id === 'target-classroom'
+              ? where.id.in.filter(id => id === 'r-dst').map(id => ({ id }))
+              : []
+        ),
       },
     };
     const run = (maps: Partial<ModuleImportIdMaps> = {}, options = {}) =>
@@ -507,6 +617,34 @@ describe('importModules — items, modules and quizzes', () => {
 
     await run();
     expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBe('r-dst');
+  });
+
+  it("drops a repository map entry that is not the target's: the quiz lands on no repository", async () => {
+    const { tx, run } = setup({
+      assignments: [
+        { ...QUIZ_ASSIGNMENT, quiz: { ...QUIZ_ASSIGNMENT.quiz, repository_id: 'r-src' } },
+      ],
+    });
+
+    // The "copy" is the source repository itself (or any row outside the target).
+    await run({ repositories: { 'r-src': 'r-src' } });
+    expect(tx.repository.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['r-src'] }, classroom_id: 'target-classroom' },
+      select: { id: true },
+    });
+    expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBeNull();
+  });
+
+  it('brings a quiz of a repository not picked, on no repository', async () => {
+    const { tx, run } = setup({
+      assignments: [
+        { ...QUIZ_ASSIGNMENT, quiz: { ...QUIZ_ASSIGNMENT.quiz, repository_id: 'r-unpicked' } },
+      ],
+    });
+
+    const summary = await run({}, { declinedQuizRepositoryIds: ['r-src'] });
+    expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBeNull();
+    expect(summary.quizzes).toBe(1);
   });
 
   it('leaves out the quizzes of a repository brought without its quizzes', async () => {
@@ -624,5 +762,90 @@ describe('importModules — a target that already holds the module title', () =>
     await importModules('source-classroom', 'target-classroom', maps, {}, tx as never);
 
     expect(tx.moduleItem.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('importModules — form items', () => {
+  // A module holding a page and a form as content: the form arrives through
+  // `idMaps.forms`, which only an import that copied the forms fills.
+  const sourceModule = {
+    id: 'm-src',
+    title: 'Week 2',
+    slug: 'week-2',
+    description: null,
+    position: 1,
+    items: [
+      item({ item_type: 'PAGE', position: 0, page_id: 'p-src' }),
+      item({ item_type: 'FORM', position: 1, form_id: 'f-src' }),
+    ],
+    assignments: [],
+  };
+  const makeTx = (existingItems: Array<Record<string, string | null>> = []) => ({
+    module: {
+      findMany: vi.fn().mockResolvedValue([sourceModule]),
+      upsert: vi.fn().mockResolvedValue({ id: 'm-dst' }),
+    },
+    moduleItem: {
+      findMany: vi.fn().mockResolvedValue(existingItems),
+      create: vi.fn().mockResolvedValue({}),
+    },
+  });
+
+  it('places a copied form in its module, at its position', async () => {
+    const tx = makeTx();
+    const summary = await importModules(
+      'source-classroom',
+      'target-classroom',
+      emptyMaps({ pages: { 'p-src': 'p-dst' }, forms: { 'f-src': 'f-dst' } }),
+      {},
+      tx as never
+    );
+    expect(tx.moduleItem.create).toHaveBeenCalledWith({
+      data: {
+        module_id: 'm-dst',
+        item_type: 'FORM',
+        position: 1,
+        page_id: null,
+        repository_id: null,
+        quiz_id: null,
+        slide_id: null,
+        form_id: 'f-dst',
+      },
+    });
+    expect(summary).toMatchObject({ items: 2, skipped_items: 0 });
+  });
+
+  it('skips the form item, as before, when the forms were not copied', async () => {
+    const tx = makeTx();
+    const summary = await importModules(
+      'source-classroom',
+      'target-classroom',
+      emptyMaps({ pages: { 'p-src': 'p-dst' } }),
+      {},
+      tx as never
+    );
+    expect(tx.moduleItem.create).toHaveBeenCalledTimes(1);
+    expect(tx.moduleItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ page_id: 'p-dst', form_id: null }),
+    });
+    expect(summary).toMatchObject({ items: 1, skipped_items: 1 });
+  });
+
+  it('keeps a form item an earlier run already placed (retry), counting it once', async () => {
+    const tx = makeTx([
+      { page_id: null, repository_id: null, quiz_id: null, slide_id: null, form_id: 'f-dst' },
+    ]);
+    const summary = await importModules(
+      'source-classroom',
+      'target-classroom',
+      emptyMaps({ pages: { 'p-src': 'p-dst' }, forms: { 'f-src': 'f-dst' } }),
+      {},
+      tx as never
+    );
+    expect(tx.moduleItem.create).toHaveBeenCalledTimes(1);
+    expect(tx.moduleItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ page_id: 'p-dst' }),
+    });
+    expect(summary).toMatchObject({ items: 2, skipped_items: 0 });
   });
 });

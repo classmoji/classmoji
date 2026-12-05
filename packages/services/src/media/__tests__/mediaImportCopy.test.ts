@@ -178,6 +178,7 @@ beforeEach(() => {
   configure();
   uploadCapabilityFor.mockResolvedValue({
     isPro: true,
+    repoFileTypes: 'any',
     media: { perFileMaxBytes: 1, remainingBytes: 1 },
   });
   sendImpl.mockImplementation(async (name: string) => {
@@ -487,8 +488,10 @@ describe('createMediaImportCopier: what is not copied', () => {
     expect(list.join('\n')).not.toContain('sig=');
   });
 
-  it('a Free destination copies nothing and leaves the file unchanged, named', async () => {
-    uploadCapabilityFor.mockResolvedValue({ isPro: false, media: null });
+  it('a Free destination gets its media copied as a Pro one does (#1127)', async () => {
+    // Uploading stays Pro-only (`media: null`); an import copies onto any
+    // plan whose class can serve media, against the same quota as Pro.
+    uploadCapabilityFor.mockResolvedValue({ isPro: false, repoFileTypes: 'any', media: null });
     const { list, warn } = warnings();
     const copier = createMediaImportCopier({
       sourceClassroomId: SOURCE,
@@ -499,16 +502,19 @@ describe('createMediaImportCopier: what is not copied', () => {
 
     await copier.prepare([text]);
 
-    expect(sent).toEqual([]);
-    expect(prisma.$transaction).not.toHaveBeenCalled();
-    expect(copier.rewrite(text)).toBe(text);
-    expect(list).toEqual([
-      'Skipped video "lecture.mp4": the destination class has no media storage (Pro)',
-    ]);
+    expect(list).toEqual([]);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(prisma.mediaObject.create).toHaveBeenCalledTimes(1);
+    expect(prisma.mediaObject.create.mock.calls[0][0].data).toMatchObject({
+      classroom_id: TARGET,
+    });
+    const rewritten = copier.rewrite(text);
+    expect(rewritten).not.toBe(text);
+    expect(rewritten).toMatch(/^\{"src":"media:\/\/[0-9a-f-]{36}"\}$/);
   });
 
   it('collapses many skipped objects into ONE warning with a count', async () => {
-    uploadCapabilityFor.mockResolvedValue({ isPro: false, media: null });
+    uploadCapabilityFor.mockResolvedValue({ isPro: true, repoFileTypes: 'allowlist', media: null });
     const ids = Array.from({ length: 7 }, (_, i) => `7777777${i}-8888-4999-8aaa-bbbbbbbbbbbb`);
     database({
       sourceRows: ids.map((id, i) => row({ id, filename: `lecture-${i}.mp4` })),
@@ -527,7 +533,7 @@ describe('createMediaImportCopier: what is not copied', () => {
     expect(list[0]).toMatch(/^Skipped 7 media files \(video "lecture-0\.mp4", /);
     expect(list[0]).toContain('video "lecture-4.mp4", and 2 more');
     expect(list[0]).not.toContain('lecture-5.mp4');
-    expect(list[0]).toMatch(/: the destination class has no media storage \(Pro\)$/);
+    expect(list[0]).toMatch(/: the destination class cannot serve media/);
   });
 
   it('skippedSummary: one object reads as before', () => {
@@ -551,8 +557,12 @@ describe('createMediaImportCopier: what is not copied', () => {
     ]);
   });
 
-  it('names a destination that cannot serve media', async () => {
-    uploadCapabilityFor.mockResolvedValue({ isPro: true, media: null });
+  it('names a destination that cannot serve media, on any plan', async () => {
+    uploadCapabilityFor.mockResolvedValue({
+      isPro: false,
+      repoFileTypes: 'allowlist',
+      media: null,
+    });
     const { list, warn } = warnings();
     const copier = createMediaImportCopier({
       sourceClassroomId: SOURCE,
