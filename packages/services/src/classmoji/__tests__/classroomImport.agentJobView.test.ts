@@ -325,3 +325,27 @@ describe('toAgentJobView: cut by code point, invisible characters removed', () =
     expect(view.parts[0]).toBe('0 pages');
   });
 });
+
+describe('toAgentJobView: every invisible character group is removed', () => {
+  const errorOf = (text: string) => toAgentJobView(row({ status: 'FAILED', error: text })).error;
+
+  it.each([
+    ['directional marks', '\u200e\u200f'],
+    ['the Arabic letter mark', '\u061c'],
+    ['the word joiner and invisible operators', '\u2060\u2061\u2062\u2063\u2064'],
+    ['the soft hyphen', '\u00ad'],
+    ['the Mongolian vowel separator', '\u180e'],
+    ['variation selectors', '\ufe00\ufe0f'],
+    ['tag characters (astral)', '\u{e0000}\u{e0041}\u{e007f}'],
+  ])('%s', (_group, hidden) => {
+    expect(errorOf(`ab${hidden}cd`)).toBe('abcd');
+  });
+
+  it('removes tag characters whole, then cuts by code point', () => {
+    const tags = '\u{e0041}'.repeat(10);
+    const view = toAgentJobView(
+      row({ status: 'FAILED', error: `${tags}${'😀'.repeat(600)}${tags}` })
+    );
+    expect(view.error).toBe('😀'.repeat(AGENT_JOB_TEXT_MAX_CHARS));
+  });
+});

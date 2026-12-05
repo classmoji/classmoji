@@ -1208,6 +1208,19 @@ export const AGENT_JOB_LABEL_MAX_CHARS = 200;
 /** How many parts of the final line are kept. */
 export const AGENT_JOB_PARTS_MAX = 20;
 
+/**
+ * Characters that reorder or hide text, removed from what an agent reads: the
+ * soft hyphen (U+00AD), the Arabic letter mark (U+061C), the Mongolian vowel
+ * separator (U+180E), zero-width characters and the directional marks
+ * (U+200B-200F), bidi embeddings and overrides (U+202A-202E), the word joiner
+ * and invisible operators (U+2060-2064), bidi isolates (U+2066-2069),
+ * variation selectors (U+FE00-FE0F), the byte order mark (U+FEFF) and the tag
+ * characters (U+E0000-E007F, astral: the `u` flag matches each whole).
+ */
+const INVISIBLE =
+  // oxlint-disable-next-line no-misleading-character-class -- each is removed alone, on purpose
+  /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufe00-\ufe0f\ufeff\u{e0000}-\u{e007f}]/gu;
+
 /** The first `max` code points of `value`: a cut never splits a surrogate pair. */
 const cutCodePoints = (value: string, max: number) => Array.from(value).slice(0, max).join('');
 
@@ -1217,15 +1230,14 @@ const codePoints = (value: string) => Array.from(value).length;
 /**
  * A string from the row as an agent is handed it: control characters
  * (line breaks included) become a space, the invisible ones that reorder or
- * hide text (bidi embeddings, overrides and isolates, zero-width characters,
- * the byte order mark) are removed, and it is cut to `max` code points.
+ * hide text are removed (`INVISIBLE`), and it is cut to `max` code points.
  */
 const agentText = (value: string, max: number) =>
   cutCodePoints(
     value
       // oxlint-disable-next-line no-control-regex -- matching them is the point
       .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
-      .replace(/[\u200b-\u200d\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+      .replace(INVISIBLE, '')
       .trim(),
     max
   );
