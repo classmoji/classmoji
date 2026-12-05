@@ -119,11 +119,25 @@ describe('import-modules — quizzes, modules and skips', () => {
         quizzes: { 'q-src': 'q-dst' },
         pages: {},
         slides: {},
+        forms: {},
         modules: { 'm-src': 'm-dst' },
       },
       { quizzesImported: true, declinedQuizRepositoryIds: [] }
     );
     expect(storedWarnings()).toEqual([]);
+  });
+
+  it('hands it the forms the create request copied, so their module items are placed', async () => {
+    const row = jobRow([], true);
+    mocks.findUnique.mockResolvedValue({
+      ...row,
+      progress: withIdMaps(row.progress, { forms: { 'f-src': 'f-dst' } }),
+    });
+    mocks.importModules.mockResolvedValue(summary());
+
+    await run({ importJobId: 'job-1' });
+
+    expect(mocks.importModules.mock.calls[0][2]).toMatchObject({ forms: { 'f-src': 'f-dst' } });
   });
 
   it('follows the job’s quiz answer, and names the repositories brought without quizzes', async () => {

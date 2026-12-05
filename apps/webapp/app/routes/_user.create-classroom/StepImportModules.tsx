@@ -249,7 +249,7 @@ const StepImportModules = ({
                   <div className="font-medium mb-1">Also copy</div>
                   <div className="text-sm text-gray-500 mb-3">
                     Settings and content to bring over from{' '}
-                    {sourceClassroom?.name ?? 'the source classroom'}. Pages, slide decks, and
+                    {sourceClassroom?.name ?? 'the source classroom'}. Pages, slide decks, forms and
                     modules arrive as drafts.
                   </div>
                   <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2">
@@ -316,6 +316,12 @@ const StepImportModules = ({
                           sublabel: quizzesOffered
                             ? 'with their quizzes; other items link only to content you import'
                             : 'items link only to content you import',
+                        },
+                        {
+                          key: 'forms',
+                          label: 'Forms',
+                          count: sourceClassroom?._count?.forms ?? 0,
+                          sublabel: 'questions and assignments, without responses',
                         },
                         {
                           key: 'duplicateTemplates',

@@ -298,6 +298,12 @@ describe('page render helpers', () => {
   it.each([pageRenderTool, pageContentApplyTool])('$name description < 1,500 bytes', tool => {
     expect(new TextEncoder().encode(tool.description).length).toBeLessThan(1500);
   });
+
+  it('page_content_apply says step numbers are not heading text', () => {
+    expect(pageContentApplyTool.description).toContain(
+      'Step numbers in page text ("3. Run it") are generated'
+    );
+  });
 });
 
 describe('deadlines and meta', () => {

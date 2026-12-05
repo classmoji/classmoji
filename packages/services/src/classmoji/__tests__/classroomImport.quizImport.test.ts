@@ -307,6 +307,8 @@ describe('classroom import: quizzes', () => {
       repositories: {},
       quizzes: {},
       modules: { 'src-mod-1': 'new-mod-1' },
+      // No forms selected: none copied, none to place.
+      forms: {},
     });
   });
 });

@@ -4,7 +4,8 @@
  *
  * The create-classroom action keeps only what finishes in seconds (the
  * classroom/settings/membership transaction, the settings+scales+calendar copy,
- * and the repository/assignment/quiz clone — all pure DB), then hands every
+ * the repository/assignment/quiz clone and the form copy — all pure DB), then
+ * hands every
  * GitHub-bound phase to this orchestrator and returns immediately. Before this
  * existed the whole copy ran inside the request: a real course spent 40+
  * minutes in it, with the browser watching a spinner and no way to tell a slow
@@ -1174,9 +1175,10 @@ export async function importSlideRows({
 
 /**
  * Copy the module containers LAST: their items reference repositories, quizzes,
- * pages and slides by id, and every one of those maps was minted by an earlier
- * phase and carried here on the job row — including the modules the
- * repository copy already made, which are reused rather than created twice.
+ * pages, slides and forms by id, and every one of those maps was minted by an
+ * earlier phase and carried here on the job row — including the modules the
+ * repository and form copies already made, which are reused rather than
+ * created twice.
  *
  * Quizzes come along with the modules where the create action decided they are
  * copied (`selections.quizzes`, `classroomImport.quizzesCopyable`: on any plan;
@@ -1216,6 +1218,7 @@ export const importModulesTask = task({
         quizzes: idMaps.quizzes ?? {},
         pages: idMaps.pages ?? {},
         slides: idMaps.slides ?? {},
+        forms: idMaps.forms ?? {},
         modules: idMaps.modules ?? {},
       },
       {
@@ -1444,14 +1447,16 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
 /**
  * Whether a finished import into a class on the Free plan copied something
  * that needs Pro to work, so the job carries `FREE_PLAN_COPY_NOTE`: quizzes,
- * media files, or more pages or slide decks than the Free plan's limits. The
- * Ask Moji switch copied on is the create request's to note: it copied it.
+ * forms, media files, or more pages or slide decks than the Free plan's
+ * limits. The Ask Moji switch copied on is the create request's to note: it
+ * copied it.
  *
- * The job's own records answer first (`counts.quizzes`, `id_maps.media`), then
- * the class itself: a retry adopts the quizzes and media copies an earlier
- * attempt made without counting or recording them again, and a class on the
- * Free plan holds a quiz or a ready media file only through an import. Pages
- * and decks are counted in the class, as the limit counts them.
+ * The job's own records answer first (`counts.quizzes`, `counts.forms`,
+ * `id_maps.media`), then the class itself: a retry adopts the quizzes and media
+ * copies an earlier attempt made without counting or recording them again, and
+ * a class on the Free plan holds a quiz, a form or a ready media file only
+ * through an import (making a form needs Pro). Pages and decks are counted in
+ * the class, as the limit counts them.
  *
  * A failed lookup answers false: the note only explains, and must never fail
  * an import that copied everything.
@@ -1465,10 +1470,12 @@ export async function freePlanNoteDue(
     );
     if (isPro) return false;
     if ((job.progress.counts?.quizzes ?? 0) > 0) return true;
+    if ((job.progress.counts?.forms ?? 0) > 0) return true;
     if (Object.keys(job.progress.id_maps?.media ?? {}).length > 0) return true;
     const prisma = getPrisma();
     const inClass = { classroom_id: job.classroom_id };
     if ((await prisma.quiz.count({ where: inClass })) > 0) return true;
+    if ((await prisma.form.count({ where: inClass })) > 0) return true;
     if ((await prisma.mediaObject.count({ where: { ...inClass, status: 'READY' } })) > 0) {
       return true;
     }

@@ -207,6 +207,7 @@ describe('repository picker and review — quizzes without the runtime, the Free
           pages: true,
           slides: true,
           modules: true,
+          forms: true,
           duplicateTemplates: true,
         },
         setImportSelections: () => {},
@@ -244,11 +245,12 @@ describe('repository picker and review — quizzes without the runtime, the Free
     for (const html of [step(true, false), review(true, false)]) {
       expect(html).toContain(FREE_NOTICE);
       expect(html).toContain('Everything you select is copied');
-      expect(html).toContain('quizzes, Ask Moji and media files may not work without Pro');
+      expect(html).toContain('quizzes, forms, Ask Moji and media files may not work without Pro');
     }
     // Without the runtime the notice names no quizzes either.
     for (const html of [step(false, false), review(false, false)]) {
       expect(html).toContain(FREE_NOTICE);
+      expect(html).toContain('forms, Ask Moji and media files may not work without Pro');
       expect(html).not.toMatch(/quiz/i);
     }
   });
@@ -256,5 +258,98 @@ describe('repository picker and review — quizzes without the runtime, the Free
   it('says nothing of the plan to a creator on Pro', () => {
     expect(step(true, true)).not.toContain(FREE_NOTICE);
     expect(review(true, true)).not.toContain(FREE_NOTICE);
+  });
+});
+
+describe('the Forms option (#1127: form definitions are copied, never responses)', () => {
+  const SELECTIONS = {
+    grading: true,
+    gradeScales: true,
+    tokens: true,
+    features: true,
+    aiConfig: true,
+    apiKeys: false,
+    calendar: false,
+    pages: true,
+    slides: true,
+    modules: true,
+    forms: true,
+    duplicateTemplates: true,
+  };
+  const counts = (forms: number) => ({
+    pages: 0,
+    slides: 0,
+    modules: 0,
+    forms,
+    calendar_events: 0,
+    emoji_mappings: 0,
+    letter_grade_mappings: 0,
+  });
+  const source = (forms: number) => ({
+    id: 'source-1',
+    name: 'CS 52',
+    is_owner: true,
+    repositories: REPOSITORIES,
+    _count: counts(forms),
+  });
+  const step = (forms: number) =>
+    renderToStaticMarkup(
+      createElement(StepImportModules, {
+        importableClassrooms: [source(forms)],
+        importEnabled: true,
+        setImportEnabled: () => {},
+        sourceClassroomId: 'source-1',
+        setSourceClassroomId: () => {},
+        selectedModules: new Map(),
+        setSelectedModules: () => {},
+        importSelections: SELECTIONS,
+        setImportSelections: () => {},
+        quizzesOffered: true,
+        onPro: true,
+      })
+    );
+  const disabledBoxes = (html: string) => html.split('ant-checkbox-wrapper-disabled').length - 1;
+
+  it('offers the source’s forms, with their count, saying responses stay behind', () => {
+    const html = step(4);
+    expect(html).toContain('Forms<span class="text-gray-400"> (4)</span>');
+    expect(html).toContain('questions and assignments, without responses');
+    expect(html).toContain('Pages, slide decks, forms');
+  });
+
+  it('turns the option off for a source with no forms', () => {
+    expect(disabledBoxes(step(0))).toBe(disabledBoxes(step(4)) + 1);
+  });
+
+  it('names the forms on the review step', () => {
+    const html = renderToStaticMarkup(
+      createElement(StepReview, {
+        formValues: { git_org_id: 'org-1', name: 'Web Dev', slug: 'web-dev', content_repo: '' },
+        gitOrgs: [{ id: 'org-1', login: 'cs52-org', avatar_url: null, classrooms: [] }],
+        slugPreview: 'web-dev',
+        importEnabled: true,
+        sourceClassroom: source(4),
+        selectedModules: new Map(),
+        importSelections: SELECTIONS,
+        quizzesOffered: true,
+        onPro: true,
+      })
+    );
+    expect(html).toContain('forms (4)');
+    expect(html).toContain('Forms come without their responses.');
+    const none = renderToStaticMarkup(
+      createElement(StepReview, {
+        formValues: { git_org_id: 'org-1', name: 'Web Dev', slug: 'web-dev', content_repo: '' },
+        gitOrgs: [{ id: 'org-1', login: 'cs52-org', avatar_url: null, classrooms: [] }],
+        slugPreview: 'web-dev',
+        importEnabled: true,
+        sourceClassroom: source(4),
+        selectedModules: new Map(),
+        importSelections: { ...SELECTIONS, forms: false },
+        quizzesOffered: true,
+        onPro: true,
+      })
+    );
+    expect(none).not.toContain('forms (4)');
   });
 });

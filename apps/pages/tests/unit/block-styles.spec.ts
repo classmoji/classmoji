@@ -114,6 +114,11 @@ test.describe('editor parity', () => {
     return style![1];
   };
 
+  /** The wrapper each surface puts around a page: the editor's, the reader's
+   *  (in the app, the MCP render and the class site) and the class site's
+   *  article. A block rule scoped to one of them reaches one surface only. */
+  const SURFACE_WRAPPER = /\.page-editor|\.page-reader|\.site-article/;
+
   const overridesCss = (): string =>
     fs.readFileSync(new URL('../../app/styles/blocknote-overrides.css', import.meta.url), 'utf-8');
 
@@ -129,9 +134,7 @@ test.describe('editor parity', () => {
 
     for (const [selector, body] of rules(overridesCss())) {
       if (!/--level:/.test(body)) continue;
-      expect(selector, '--level must not be scoped to one surface').not.toMatch(
-        /\.page-editor|\.site-article|\.page-viewer/
-      );
+      expect(selector, '--level must not be scoped to one surface').not.toMatch(SURFACE_WRAPPER);
     }
   });
 
@@ -186,9 +189,7 @@ test.describe('editor parity', () => {
     const shared = blockRules(overridesCss()).map(([selector]) => selector.trim());
     expect(shared).toEqual(expect.arrayContaining(['.callout-block', '.divider-block hr']));
     for (const selector of shared) {
-      expect(selector, 'block styling scoped to one surface').not.toMatch(
-        /\.page-editor|\.site-article|\.page-viewer/
-      );
+      expect(selector, 'block styling scoped to one surface').not.toMatch(SURFACE_WRAPPER);
     }
 
     // A site-only `hr` rule outranked the shared dark divider colour.
@@ -358,18 +359,19 @@ test.describe('heading spacing', () => {
       paragraph('d'),
     ]);
 
-    // 28 / 20 / 16 / 32px above (1.75 / 1.25 / 1 / 2em of the 16px body), and
-    // 6px between every heading and the text under it.
+    // Padding above each heading is its gap less the 8px a paragraph pads
+    // under itself: H2 and H3 22 - 8 = 14px, H4 16 - 8 = 8px, H1 56 - 8 = 48px.
+    // Under the heading: 8px (H2, H3), 4px (H4), 10px (H1).
     expect(await gaps(page)).toEqual([
       ['intro', 0],
-      ['H2', 28],
-      ['a', 6],
-      ['H3', 20],
-      ['b', 6],
-      ['H4', 16],
-      ['c', 6],
-      ['H1', 32],
-      ['d', 6],
+      ['H2', 14],
+      ['a', 8],
+      ['H3', 14],
+      ['b', 8],
+      ['H4', 8],
+      ['c', 4],
+      ['H1', 48],
+      ['d', 10],
     ]);
   });
 
@@ -378,10 +380,11 @@ test.describe('heading spacing', () => {
   }) => {
     await load(page, [heading(2, 'first', 'blue'), heading(3, 'under it', 'gray'), paragraph('x')]);
 
+    // The H2's 8px under it plus the H3's 8px step: 16px, then 8px under the H3.
     expect(await gaps(page)).toEqual([
       ['first', 0],
-      ['under it', 6],
-      ['x', 6],
+      ['under it', 16],
+      ['x', 8],
     ]);
   });
 
@@ -395,8 +398,8 @@ test.describe('heading spacing', () => {
 
     expect(await gaps(page)).toEqual([
       ['Week 1', 0],
-      ['notes', 6],
-      ['Week 2', 28],
+      ['notes', 8],
+      ['Week 2', 14],
     ]);
   });
 
@@ -482,14 +485,15 @@ test.describe('heading spacing', () => {
     await load(page, [code('one'), terminal('two'), heading(2, 'next', 'blue'), paragraph('x')]);
 
     // No gap on the first block, one 16px gap between the cards (padding does
-    // not collapse, so this is not 32), and the H2's 28px after a card.
-    expect(await spacing(page)).toEqual([0, 16, 28, 6]);
+    // not collapse, so this is not 32), and the H2's full 22px after a card
+    // (a card pads nothing under itself).
+    expect(await spacing(page)).toEqual([0, 16, 22, 8]);
   });
 
   test('a card under a heading stays with it', async ({ page }) => {
     await load(page, [paragraph('p'), heading(3, 'Example', 'gray'), code('const a = 1;')]);
 
-    expect(await spacing(page)).toEqual([0, 20, 6]);
+    expect(await spacing(page)).toEqual([0, 14, 8]);
   });
 
   test("a card in a list item's children gets the gap on both sides", async ({ page }) => {
@@ -506,7 +510,7 @@ test.describe('heading spacing', () => {
   test("a card opening a toggle heading's body stays with the heading", async ({ page }) => {
     await load(page, [{ ...heading(2, 'Week 1', 'blue'), children: [code('const a = 1;')] }]);
 
-    expect(await spacing(page)).toEqual([0, 6]);
+    expect(await spacing(page)).toEqual([0, 8]);
   });
 
   test('a terminal, inside its .react-renderer, gets the gap too', async ({ page }) => {
@@ -526,7 +530,7 @@ test.describe('heading spacing', () => {
       'the reader wraps the terminal in a .react-renderer'
     ).toBe(true);
 
-    expect(await spacing(page)).toEqual([0, 16, 16, 20, 6]);
+    expect(await spacing(page)).toEqual([0, 16, 16, 14, 8]);
   });
 
   test('the space around a card belongs to the card', async ({ page }) => {
@@ -548,4 +552,83 @@ test.describe('heading spacing', () => {
     // Above the card is its own padding; below it is the next paragraph's.
     expect(owners).toEqual(['codeBlock', 'paragraph']);
   });
+});
+
+test.describe('list markers', () => {
+  const item = (id: string, type: string, label: string, props = {}, children: unknown[] = []) => ({
+    id,
+    type,
+    props,
+    content: text(label),
+    children,
+  });
+  const plainLists = [
+    item('b1', 'bulletListItem', 'Bullet', {}, [item('b1a', 'bulletListItem', 'Nested bullet')]),
+    item('n1', 'numberedListItem', 'Number', {}, [item('n1a', 'numberedListItem', 'Nested')]),
+    item('c1', 'checkListItem', 'Unticked'),
+    item('c2', 'checkListItem', 'Ticked', { checked: true }),
+  ];
+
+  /* The restyle's marker colours, as the owner approved them: bullet dot,
+     number pill and digit, check box fill, edge and tick. They are not the
+     app's ink tokens, which the steps (ring, number, line) and the nested-list
+     guide line use. */
+  const RESTYLE = {
+    light: {
+      dot: 'rgb(193, 201, 210)',
+      pill: 'rgb(227, 232, 238)',
+      digit: 'rgb(105, 115, 134)',
+      box: 'rgb(227, 232, 238)',
+      edge: 'rgb(135, 146, 162)',
+      tick: "stroke='%23697386'",
+    },
+    dark: {
+      dot: 'rgba(255, 255, 255, 0.3)',
+      pill: 'rgba(255, 255, 255, 0.14)',
+      digit: 'rgba(255, 255, 255, 0.7)',
+      box: 'rgba(255, 255, 255, 0.14)',
+      edge: 'rgb(106, 112, 124)',
+      tick: "stroke='%23ffffffb3'",
+    },
+  };
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`a page without steps draws the restyle's markers (${theme})`, async ({ page }) => {
+      await mountReader(page, plainLists);
+      if (theme === 'dark')
+        await page.evaluate(() => document.documentElement.classList.add('dark'));
+      const read = () =>
+        page.evaluate(() => {
+          const content = (id: string) =>
+            document.querySelector(`[data-id="${id}"] > .bn-block > .bn-block-content`)!;
+          const dot = getComputedStyle(content('b1'), '::before').backgroundImage;
+          const pill = getComputedStyle(content('n1'), '::before');
+          const box = getComputedStyle(document.querySelector('[data-id="c1"] input')!);
+          const ticked = getComputedStyle(document.querySelector('[data-id="c2"] input')!);
+          const nestedDot = getComputedStyle(content('b1a'), '::before').backgroundImage;
+          return {
+            dot: /radial-gradient\([^,]+, (rgba?\([^)]*\))/.exec(dot)?.[1],
+            nestedDotSame: nestedDot === dot,
+            pill: pill.backgroundColor,
+            digit: pill.color,
+            box: box.backgroundColor,
+            edge: box.borderTopColor,
+            tickedBox: ticked.backgroundColor,
+            tick: /stroke='[^']*'/.exec(ticked.backgroundImage)?.[0],
+          };
+        });
+      const want = RESTYLE[theme];
+      // Polled: BlockNote's `.bn-block-content::before` transitions every property (0.2s).
+      await expect.poll(read, { timeout: 5_000 }).toEqual({
+        dot: want.dot,
+        nestedDotSame: true,
+        pill: want.pill,
+        digit: want.digit,
+        box: want.box,
+        edge: want.edge,
+        tickedBox: want.box,
+        tick: want.tick,
+      });
+    });
+  }
 });
