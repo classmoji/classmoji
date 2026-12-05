@@ -542,22 +542,6 @@ export async function run({
       }
     }
 
-    // Quizzes are copied where the quiz runtime is configured and the new
-    // classroom does not switch them off (`quizzesCopyable`), on any plan: a
-    // class on the Free plan gets them too, hidden by the usual gates until it
-    // is on Pro (the Free-plan note below says so). Decided on the classroom
-    // just created, after the settings copy above, so a copied
-    // `quizzes_enabled: false` counts. A failed lookup copies none and the
-    // classroom is still created. Asked only when something would copy a quiz:
-    // a repository with its quizzes, or the modules, which bring the quizzes
-    // placed in them along (with or without a repository).
-    if (requestedRepos.some(r => r.includeQuizzes) || contentSelections.modules) {
-      copyQuizzes = await quizzesCopyable(classroom.id).catch((error: unknown) => {
-        console.error('Quiz copy lookup failed; copying no quizzes:', error);
-        return false;
-      });
-    }
-
     if (requestedRepos.length > 0) {
       // Repositories must belong to the (ownership-verified) source classroom.
       const sourceRepoIds = new Set(
@@ -572,23 +556,42 @@ export async function run({
       if (repoConfigs.length !== requestedRepos.length) {
         importWarnings.push('repositories outside the source classroom were skipped');
       }
+    }
+
+    // Quizzes are copied where the quiz runtime is configured and the new
+    // classroom does not switch them off (`quizzesCopyable`), on any plan: a
+    // class on the Free plan gets them too, hidden by the usual gates until it
+    // is on Pro (the Free-plan note below says so). Decided on the classroom
+    // just created, after the settings copy above, so a copied
+    // `quizzes_enabled: false` counts. A failed lookup copies none and the
+    // classroom is still created. Asked only when something would copy a quiz:
+    // a repository OF THE SOURCE picked with its quizzes (one outside it is
+    // skipped above and asks for nothing), or the modules, which bring the
+    // quizzes placed in them along (with or without a repository). The same
+    // rule the create's dry run counts by (`planImport`).
+    if (repoConfigs.some(r => r.includeQuizzes) || contentSelections.modules) {
+      copyQuizzes = await quizzesCopyable(classroom.id).catch((error: unknown) => {
+        console.error('Quiz copy lookup failed; copying no quizzes:', error);
+        return false;
+      });
+    }
+
+    if (repoConfigs.length > 0) {
       // No quizzes where none are copied (decided above). Cleared
       // on `repoConfigs` itself, which the job row also keeps, so nothing later
       // can bring the flag back.
       if (!copyQuizzes && repoConfigs.some(r => r.includeQuizzes)) {
         repoConfigs = repoConfigs.map(r => ({ ...r, includeQuizzes: false }));
       }
-      if (repoConfigs.length > 0) {
-        try {
-          importResult = await repositoryImportService.cloneModulesWithRelations(
-            classroom.id,
-            repoConfigs,
-            { stripDeadlines: true }
-          );
-        } catch (error: unknown) {
-          console.error('Error importing repositories:', error);
-          importWarnings.push('repository copy failed');
-        }
+      try {
+        importResult = await repositoryImportService.cloneModulesWithRelations(
+          classroom.id,
+          repoConfigs,
+          { stripDeadlines: true }
+        );
+      } catch (error: unknown) {
+        console.error('Error importing repositories:', error);
+        importWarnings.push('repository copy failed');
       }
     }
 
