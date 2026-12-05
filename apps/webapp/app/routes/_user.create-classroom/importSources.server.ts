@@ -2,10 +2,11 @@ import getPrisma from '@classmoji/database';
 import { SOURCE_ROLES } from './sourceAccess';
 
 /**
- * The classrooms this user may import FROM: ones they own or teach (a teacher
- * may copy a class they teach, minus the API keys; see `ClassmojiService.classroomImport`),
- * on either provider, with the counts the import step shows. `is_owner`
- * replaces the viewer's membership rows, which are dropped.
+ * The classrooms this user may import FROM: ones they own or teach, as an
+ * accepted member (a teacher may copy a class they teach, minus the API keys;
+ * see `ClassmojiService.classroomImport`), on either provider, with the counts
+ * the import step shows. `is_owner` replaces the viewer's membership rows,
+ * which are dropped.
  */
 export async function loadImportableClassrooms(userId: string) {
   const user = { id: userId };
@@ -18,6 +19,7 @@ export async function loadImportableClassrooms(userId: string) {
           // the picker offers a source the action refuses — a dead end reached
           // only after the whole wizard has been filled in.
           role: { in: [...SOURCE_ROLES] },
+          has_accepted_invite: true,
         },
       },
     },
@@ -28,8 +30,9 @@ export async function loadImportableClassrooms(userId: string) {
       // THIS viewer's roles only, and only the role column — enough to derive
       // `is_owner` below. A wider select would serialize every member's
       // membership rows into the picker payload.
+      // Accepted rows only, so a pending OWNER invite is not read as owning.
       memberships: {
-        where: { user_id: user.id },
+        where: { user_id: user.id, has_accepted_invite: true },
         select: { role: true },
       },
       git_organization: {

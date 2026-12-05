@@ -44,6 +44,7 @@ import { retryOnDatabaseBlip } from '../helpers/databaseRetry.ts';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, describeTokenMintError, getGitProvider } from '@classmoji/services';
 import { parseAuditActor, type AuditActor } from '@classmoji/services/audit';
+import { SOURCE_ROLES } from '@classmoji/services/import-source-access';
 import {
   CLASSROOM_IMPORT_TASK_ID,
   type ClassroomImportPayload,
@@ -306,11 +307,14 @@ export async function assertSourceAccess(
   prisma: PrismaClient,
   job: LoadedImportJob
 ): Promise<void> {
+  // The same rule as the picker and the check before the create: an accepted
+  // OWNER or TEACHER membership.
   const membership = await prisma.classroomMembership.findFirst({
     where: {
       classroom_id: job.source_classroom_id,
       user_id: job.requested_by,
-      role: { in: ['OWNER', 'TEACHER'] },
+      role: { in: [...SOURCE_ROLES] },
+      has_accepted_invite: true,
     },
     select: { id: true },
   });

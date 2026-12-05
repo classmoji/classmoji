@@ -11,7 +11,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * And `run` refuses a state `prepare` checked for another user.
  */
 
-type Membership = { classroom_id: string; user_id: string; role: string };
+type Membership = {
+  classroom_id: string;
+  user_id: string;
+  role: string;
+  /** Absent: accepted. */
+  has_accepted_invite?: boolean;
+};
 
 const db = vi.hoisted(() => ({
   memberships: [] as Membership[],
@@ -25,18 +31,25 @@ vi.mock('@classmoji/database', () => ({
   default: () => ({
     classroomMembership: {
       findMany: (args: {
-        where: { classroom_id?: string; user_id?: string; role?: { in: string[] } };
+        where: {
+          classroom_id?: string;
+          user_id?: string;
+          role?: { in: string[] };
+          has_accepted_invite?: boolean;
+        };
         select?: unknown;
       }) => {
         db.findMany(args);
-        const { classroom_id, user_id, role } = args.where;
+        const { classroom_id, user_id, role, has_accepted_invite } = args.where;
         return Promise.resolve(
           db.memberships
             .filter(
               m =>
                 m.classroom_id === classroom_id &&
                 m.user_id === user_id &&
-                (!role || role.in.includes(m.role))
+                (!role || role.in.includes(m.role)) &&
+                (has_accepted_invite === undefined ||
+                  (m.has_accepted_invite ?? true) === has_accepted_invite)
             )
             .concat(db.extraRows)
             .map(m => ({ role: m.role, classroom_id: m.classroom_id }))
@@ -87,7 +100,12 @@ describe('classroomImport.prepare: who may import from a classroom', () => {
 
     await expect(prepare('user-a', importFrom('class-b'))).resolves.toEqual(REFUSED);
     expect(queried()).toEqual({
-      where: { classroom_id: 'class-b', user_id: 'user-a', role: { in: ['OWNER', 'TEACHER'] } },
+      where: {
+        classroom_id: 'class-b',
+        user_id: 'user-a',
+        role: { in: ['OWNER', 'TEACHER'] },
+        has_accepted_invite: true,
+      },
       select: { role: true, classroom_id: true },
     });
   });
@@ -124,8 +142,20 @@ describe('classroomImport.prepare: who may import from a classroom', () => {
       classroom_id: 'class-src',
       user_id: 'user-a',
       role: { in: ['OWNER', 'TEACHER'] },
+      has_accepted_invite: true,
     });
   });
+
+  it.each(['OWNER', 'TEACHER'])(
+    'refuses a %s of the source whose invite is not accepted',
+    async role => {
+      db.memberships = [
+        { classroom_id: 'class-src', user_id: 'user-a', role, has_accepted_invite: false },
+      ];
+
+      await expect(prepare('user-a', importFrom('class-src'))).resolves.toEqual(REFUSED);
+    }
+  );
 
   it('lets a TEACHER of the source import from it', async () => {
     db.memberships = [{ classroom_id: 'class-src', user_id: 'user-a', role: 'TEACHER' }];
