@@ -10,7 +10,7 @@
  * pre-flight's catch, the class subgroup reads' catches, the audit funnel's
  * retry), so a write added inside one would fail quietly here. Hence, besides
  * the plan: no import warning, the kinds the source has counted, the subgroup
- * check `available`, and the audit writers never called.
+ * check `path_available`, and the audit writers never called.
  *
  * Not row counts: other test files write to the same database while this one
  * runs, so a count before and after cannot tell their writes from a dry run's.
@@ -41,7 +41,7 @@ vi.mock('../../git/index.ts', async importOriginal => ({
     listGroups = async () => [{ id: 5151, full_path: 'school-ro/cs' }];
     getGroup = async () => Promise.reject(Object.assign(new Error('404'), { status: 404 }));
     repositoryExists = async () => false;
-    searchSubgroups = async () => [];
+    listSubgroups = async () => ({ subgroups: [], complete: true });
     createSubgroup = async () => {
       throw new Error('a dry run makes nothing on Gitlab');
     };
@@ -357,7 +357,7 @@ describe.skipIf(!RUN)('a dry run on a read-only database session', () => {
     if (!dry.ok) throw new Error(dry.message);
     expect(dry.plan.checks).toMatchObject({
       organizationRow: 'made_at_create',
-      subgroup: 'available',
+      subgroup: 'path_available',
     });
   });
 
@@ -369,7 +369,7 @@ describe.skipIf(!RUN)('a dry run on a read-only database session', () => {
       importConfig: EVERYTHING(),
     });
     if (!dry.ok) throw new Error(dry.message);
-    expect(dry.plan.checks.subgroup).toBe('available');
+    expect(dry.plan.checks.subgroup).toBe('path_available');
     expectWholeImport(dry.plan);
   });
 

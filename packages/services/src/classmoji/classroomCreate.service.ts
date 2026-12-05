@@ -171,14 +171,16 @@ export interface CreatePlan {
      */
     contentRepo: 'available' | 'unverified' | null;
     /**
-     * Gitlab: `available` when nothing under the group is at the class
-     * subgroup's path and no subgroup has its name; `unverified` when a read
-     * failed, or a subgroup has the same name (Gitlab's documentation states
-     * a name clash only for a project transfer, so whether it refuses a new
-     * subgroup for it is not settled). A group or project at the path is
-     * refused as the create refuses it. Null on Github.
+     * Gitlab: `path_available` when neither a group nor a project is at the
+     * class subgroup's path (two exact reads) and no subgroup in Gitlab's
+     * listing of the group has its name: the path is established free, the
+     * name is not, as Gitlab does not document that listing as complete.
+     * `unverified` when a read failed, the listing was cut off, or a subgroup
+     * has the same name, exactly or but for case (Gitlab's documentation
+     * states a name clash only for a project transfer). A group or project at
+     * the path is refused as the create refuses it. Null on Github.
      */
-    subgroup: 'available' | 'unverified' | null;
+    subgroup: 'path_available' | 'unverified' | null;
     /** The organization's row exists, or the create would record it. */
     organizationRow: 'exists' | 'made_at_create';
   };
@@ -378,20 +380,21 @@ const slugTakenMessage = (slug: string, hint: string) =>
   `'${slug}' and every variation of it are already taken — ${hint}`;
 
 /** The reads of a Gitlab group's contents a dry run makes (`GitLabProvider`). */
-type SubgroupReads = Pick<GitLabProvider, 'getGroup' | 'repositoryExists' | 'searchSubgroups'>;
+type SubgroupReads = Pick<GitLabProvider, 'getGroup' | 'repositoryExists' | 'listSubgroups'>;
 
 /**
  * Whether Gitlab will take a class subgroup at `<parent>/<path>` named `name`,
  * by reads only: `taken` when a group or a project is at that path (a full
  * path names one of them); `unverified` when a subgroup of the parent has the
- * same name, exactly or but for case, or a read failed; else `available`.
+ * same name, exactly or but for case, the listing was cut off, or a read
+ * failed; else `path_available` (see `CreatePlan.checks.subgroup`).
  */
 async function classSubgroupCheck(
   reads: SubgroupReads,
   parent: string,
   path: string,
   name: string
-): Promise<'taken' | 'unverified' | 'available'> {
+): Promise<'taken' | 'unverified' | 'path_available'> {
   type Read = 'taken' | 'unknown' | 'free';
   const outcomes: Read[] = await Promise.all([
     reads.getGroup(`${parent}/${path}`).then(
@@ -403,14 +406,16 @@ async function classSubgroupCheck(
       (exists): Read => (exists ? 'taken' : 'free'),
       (): Read => 'unknown'
     ),
-    reads.searchSubgroups(parent, name).then(
-      (subgroups): Read =>
-        subgroups.some(g => g.name.toLowerCase() === name.toLowerCase()) ? 'unknown' : 'free',
+    reads.listSubgroups(parent).then(
+      ({ subgroups, complete }): Read =>
+        !complete || subgroups.some(g => g.name.toLowerCase() === name.toLowerCase())
+          ? 'unknown'
+          : 'free',
       (): Read => 'unknown'
     ),
   ]);
   if (outcomes.includes('taken')) return 'taken';
-  return outcomes.includes('unknown') ? 'unverified' : 'available';
+  return outcomes.includes('unknown') ? 'unverified' : 'path_available';
 }
 
 /** The refusal when the class subgroup's path is already a group on Gitlab. */

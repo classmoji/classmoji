@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => ({
   createSubgroup: vi.fn(),
   getGroup: vi.fn(),
   repositoryExists: vi.fn(),
-  searchSubgroups: vi.fn(),
+  listSubgroups: vi.fn(),
   /** Every Gitlab provider method called, by name. */
   gitlabCalls: [] as string[],
   findForUser: vi.fn(),
@@ -95,7 +95,7 @@ vi.mock('../../git/index.ts', () => ({
         createSubgroup: (...a) => mocks.createSubgroup(...a),
         getGroup: (...a) => mocks.getGroup(...a),
         repositoryExists: (...a) => mocks.repositoryExists(...a),
-        searchSubgroups: (...a) => mocks.searchSubgroups(...a),
+        listSubgroups: (...a) => mocks.listSubgroups(...a),
       };
       return new Proxy(this, {
         get: (_target, name) =>
@@ -291,7 +291,7 @@ const defaults = () => {
   mocks.getGroup.mockRejectedValue(Object.assign(new Error('404'), { status: 404 }));
   // Nor a project there, nor a subgroup of that name.
   mocks.repositoryExists.mockResolvedValue(false);
-  mocks.searchSubgroups.mockResolvedValue([]);
+  mocks.listSubgroups.mockResolvedValue({ subgroups: [], complete: true });
   mocks.gitOrgCreate.mockResolvedValue({ id: 'gl-org-1', login: 'school/cs' });
   mocks.gitOrgUpdate.mockResolvedValue({ id: 'gl-org-1', login: 'school/cs' });
   mocks.ensureContentRepo.mockResolvedValue({ repoName: 'content-web-dev' });
@@ -546,17 +546,22 @@ describe('the plan is what the create would make', () => {
       slug: { requested: 'web-dev', likely: 'web-dev-cs' },
       subgroupPath: 'school/cs/web-dev-cs',
       contentRepo: null,
-      checks: { organizationAdmin: true, app: null, contentRepo: null, subgroup: 'available' },
+      checks: {
+        organizationAdmin: true,
+        app: null,
+        contentRepo: null,
+        subgroup: 'path_available',
+      },
     });
     // Reads of the path, a project there and the name, and nothing made.
     expect(mocks.getGroup).toHaveBeenCalledExactlyOnceWith('school/cs/web-dev-cs');
     expect(mocks.repositoryExists).toHaveBeenCalledExactlyOnceWith('school/cs', 'web-dev-cs');
-    expect(mocks.searchSubgroups).toHaveBeenCalledExactlyOnceWith('school/cs', 'Web Dev');
+    expect(mocks.listSubgroups).toHaveBeenCalledExactlyOnceWith('school/cs');
     expect([...new Set(mocks.gitlabCalls)].sort()).toEqual([
       'getGroup',
       'listGroups',
+      'listSubgroups',
       'repositoryExists',
-      'searchSubgroups',
     ]);
     expectNothingWritten();
   });
@@ -577,25 +582,39 @@ describe('the plan is what the create would make', () => {
     ['the same name', 'Web Dev'],
     ['the same name but for case', 'web dev'],
   ])(
-    'Gitlab: a subgroup with %s at another path is unverified, never available',
+    'Gitlab: a subgroup with %s at another path is unverified, never path_available',
     async (_case, existing) => {
-      mocks.searchSubgroups.mockResolvedValue([
-        { id: 3, path: 'cs52-fall', name: existing },
-        { id: 4, path: 'other', name: 'Web Development' },
-      ]);
+      mocks.listSubgroups.mockResolvedValue({
+        subgroups: [
+          { id: 3, path: 'cs52-fall', name: existing },
+          { id: 4, path: 'other', name: 'Web Development' },
+        ],
+        complete: true,
+      });
       expect(planOf(await gitlabDry()).checks.subgroup).toBe('unverified');
       expectNothingWritten();
     }
   );
 
   it('Gitlab: a name that only contains the classroom name is no clash', async () => {
-    mocks.searchSubgroups.mockResolvedValue([{ id: 4, path: 'other', name: 'Web Development' }]);
-    expect(planOf(await gitlabDry()).checks.subgroup).toBe('available');
+    mocks.listSubgroups.mockResolvedValue({
+      subgroups: [{ id: 4, path: 'other', name: 'Web Development' }],
+      complete: true,
+    });
+    expect(planOf(await gitlabDry()).checks.subgroup).toBe('path_available');
+  });
+
+  it('Gitlab: a listing cut off at its page cap is unverified, a same-name sibling may be past it', async () => {
+    mocks.listSubgroups.mockResolvedValue({
+      subgroups: [{ id: 4, path: 'other', name: 'Other' }],
+      complete: false,
+    });
+    expect(planOf(await gitlabDry()).checks.subgroup).toBe('unverified');
   });
 
   it.each([
     ['the project read', () => mocks.repositoryExists.mockRejectedValue(new Error('502'))],
-    ['the subgroup search', () => mocks.searchSubgroups.mockRejectedValue(new Error('502'))],
+    ['the subgroup listing', () => mocks.listSubgroups.mockRejectedValue(new Error('502'))],
   ])('Gitlab: %s failing leaves the check unverified', async (_read, fail) => {
     fail();
     expect(planOf(await gitlabDry()).checks.subgroup).toBe('unverified');
