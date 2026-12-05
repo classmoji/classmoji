@@ -4,17 +4,13 @@ const mainRowClass = 'flex items-center gap-1.5';
 const extraRowClass = 'mt-0.5';
 
 /**
- * Renders `extra` twice — once as an invisible mirror above `main`, once for
- * real below it — so `main` stays centered on the row's true vertical
- * midpoint whether or not `extra` is present, and however tall it is.
- * Requires `vertical-align: middle` on the enclosing cell (or its row).
+ * Stacks `main` above `extra` as one block; requires `vertical-align: middle`
+ * on the enclosing cell (or its row) to center that block as a whole, so a
+ * row with a caption sits a little lower than one without.
  */
 export const CenteredCell = ({ main, extra }: { main: ReactNode; extra?: ReactNode }) => (
   <div className="min-w-0">
-    <div aria-hidden="true" className={`invisible ${extraRowClass}`}>
-      {extra}
-    </div>
     <div className={mainRowClass}>{main}</div>
-    <div className={extraRowClass}>{extra}</div>
+    {extra && <div className={extraRowClass}>{extra}</div>}
   </div>
 );

@@ -863,11 +863,10 @@ const RepositoryAssignmentsTable = ({
         const deadline = record.assignment.grader_deadline;
         const isOverdue = Boolean(deadline) && dayjs().isAfter(dayjs(deadline));
         const isGraded = (record.grades?.length ?? 0) > 0;
-        const overdueNotice = isOverdue && !isGraded && (
-          <p className="flex items-center gap-1 text-xs font-semibold text-red-600 whitespace-nowrap">
-            <IconAlertTriangle size={13} className="shrink-0" />
-            Grading overdue
-          </p>
+        const overdueIcon = isOverdue && !isGraded && (
+          <Tooltip title="Grading overdue">
+            <IconAlertTriangle size={14} className="text-red-600 shrink-0" />
+          </Tooltip>
         );
         const assigned = record.graders ?? [];
         const names =
@@ -897,7 +896,16 @@ const RepositoryAssignmentsTable = ({
           );
 
         if (!canAssignGrader) {
-          return <CenteredCell main={names} extra={overdueNotice} />;
+          return (
+            <CenteredCell
+              main={
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {names}
+                  {overdueIcon}
+                </div>
+              }
+            />
+          );
         }
 
         // Keeps a grader listed and checked even once they've left the grader pool, so they can still be unassigned.
@@ -940,19 +948,22 @@ const RepositoryAssignmentsTable = ({
         );
 
         const main = (
-          <Popover trigger="click" placement="bottomLeft" content={picker}>
-            {assigned.length === 0 ? (
-              <button type="button" className={textActionClass}>
-                Assign
-              </button>
-            ) : (
-              <button type="button" className="cursor-pointer text-left">
-                {names}
-              </button>
-            )}
-          </Popover>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Popover trigger="click" placement="bottomLeft" content={picker}>
+              {assigned.length === 0 ? (
+                <button type="button" className={textActionClass}>
+                  Assign
+                </button>
+              ) : (
+                <button type="button" className="cursor-pointer text-left">
+                  {names}
+                </button>
+              )}
+            </Popover>
+            {overdueIcon}
+          </div>
         );
-        return <CenteredCell main={main} extra={overdueNotice} />;
+        return <CenteredCell main={main} />;
       },
     },
   ];
@@ -1153,8 +1164,8 @@ const RepositoryAssignmentsTable = ({
                   </div>
                   {!isCollapsed && (
                     <div
-                      // align-middle lets CenteredCell's mirror trick center each column; the measure-row rule keeps antd's hidden sizing row at zero height (py-1.5 would otherwise leave a gap there too).
-                      className="pl-9 sm:pl-10 pr-4 sm:pr-5 pt-3 pb-3 overflow-x-auto [&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-1.5 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0"
+                      // align-middle lets CenteredCell center each column's main+caption block; the measure-row rule keeps antd's hidden sizing row at zero height (py-3 would otherwise leave a gap there too).
+                      className="pl-9 sm:pl-10 pr-4 sm:pr-5 pt-3 pb-3 overflow-x-auto [&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-3 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0"
                     >
                       <Table
                         columns={groupColumns}

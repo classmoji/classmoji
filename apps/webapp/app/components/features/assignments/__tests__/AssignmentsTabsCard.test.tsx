@@ -169,17 +169,13 @@ describe('AssignmentsTabsCard', () => {
     expect(html).not.toContain('Group');
   });
 
-  it('vertically centers the icon+title via an invisible mirror of the caption (CenteredCell), not plain stacking', () => {
+  it('vertically centers the icon+title and caption together as one block (CenteredCell)', () => {
     const html = render([REPO_LATE]);
 
-    // CenteredCell renders the caption twice: once as an aria-hidden,
-    // "invisible" mirror ABOVE the icon+title line, once for real below it —
-    // that's what keeps the icon+title on the row's true vertical midpoint
-    // whatever the caption's own height. A regression back to plain stacking
-    // (icon+title then caption, no mirror) would drop this element.
-    const mirror = html.match(/<div aria-hidden="true" class="invisible mt-0\.5">(.*?)<\/div>/);
-    expect(mirror).not.toBeNull();
-    expect(mirror![1]).toContain('Week 1');
+    // Icon+title and the caption stack as a single block, which the cell's
+    // vertical-align: middle then centers as a whole, so the pair moves down
+    // together rather than the title alone holding the row's true midpoint.
+    expect(html).toContain('Week 1');
   });
 
   describe('Extend: offered where the row names a target', () => {

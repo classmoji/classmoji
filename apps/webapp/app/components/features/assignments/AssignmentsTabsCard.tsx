@@ -392,7 +392,7 @@ const AssignmentsTabsCard = ({
                         isFocused ? 'bg-indigo-50/70 dark:bg-indigo-500/10' : ''
                       }`}
                     >
-                      <td className="px-4 py-1.5 align-middle">
+                      <td className="px-4 py-3 align-middle">
                         <CenteredCell
                           main={
                             <div className="flex items-center gap-3 min-w-0">
@@ -415,7 +415,7 @@ const AssignmentsTabsCard = ({
                           }
                         />
                       </td>
-                      <td className="px-4 py-1.5">
+                      <td className="px-4 py-3">
                         {row.status === null ? (
                           <Dash />
                         ) : (
@@ -452,7 +452,7 @@ const AssignmentsTabsCard = ({
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-1.5 hidden lg:table-cell">
+                      <td className="px-4 py-3 hidden lg:table-cell">
                         {row.gradesReleasedState !== undefined ? (
                           // Classroom-wide viewer: whether this assignment's
                           // grades are released, not any one student's.
@@ -518,7 +518,7 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showGraders && (
-                        <td className="px-4 py-1.5 hidden lg:table-cell text-gray-600 dark:text-gray-300">
+                        <td className="px-4 py-3 hidden lg:table-cell text-gray-600 dark:text-gray-300">
                           {repo?.gradersSummary ? (
                             <span className="block truncate max-w-[10rem]">
                               {repo.gradersSummary}
@@ -528,7 +528,7 @@ const AssignmentsTabsCard = ({
                           )}
                         </td>
                       )}
-                      <td className="px-4 py-1.5 hidden sm:table-cell text-gray-600 dark:text-gray-300">
+                      <td className="px-4 py-3 hidden sm:table-cell text-gray-600 dark:text-gray-300">
                         {row.deadline ? (
                           <div className="flex flex-col items-start gap-1">
                             <span>
@@ -549,7 +549,7 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showActions && (
-                        <td className="pl-4 pr-6 py-1.5 text-right">
+                        <td className="pl-4 pr-6 py-3 text-right">
                           {renderRowAction ? (
                             renderRowAction(row)
                           ) : row.teamHref ? (
