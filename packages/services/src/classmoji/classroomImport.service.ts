@@ -1188,17 +1188,30 @@ export const AGENT_JOB_WARNING_MAX_CHARS = 300;
 export const AGENT_JOB_TEXT_MAX_CHARS = 500;
 /** Labels: the phase column, each phase's label and each part of the final line. */
 export const AGENT_JOB_LABEL_MAX_CHARS = 200;
+/** How many parts of the final line are kept. */
+export const AGENT_JOB_PARTS_MAX = 20;
+
+/** The first `max` code points of `value`: a cut never splits a surrogate pair. */
+const cutCodePoints = (value: string, max: number) => Array.from(value).slice(0, max).join('');
+
+/** How many code points `value` has. */
+const codePoints = (value: string) => Array.from(value).length;
 
 /**
  * A string from the row as an agent is handed it: control characters
- * (line breaks included) become a space, then it is cut to `max`.
+ * (line breaks included) become a space, the invisible ones that reorder or
+ * hide text (bidi embeddings, overrides and isolates, zero-width characters,
+ * the byte order mark) are removed, and it is cut to `max` code points.
  */
 const agentText = (value: string, max: number) =>
-  value
-    // oxlint-disable-next-line no-control-regex -- matching them is the point
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
-    .trim()
-    .slice(0, max);
+  cutCodePoints(
+    value
+      // oxlint-disable-next-line no-control-regex -- matching them is the point
+      .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+      .replace(/[\u200b-\u200d\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+      .trim(),
+    max
+  );
 
 /** The counts an agent is shown (`ImportSummaryCounts`), by name. */
 const AGENT_JOB_COUNT_KEYS = [
@@ -1292,6 +1305,7 @@ export function toAgentJobView(job: Omit<ImportJobRow, 'classroom_id'>): AgentJo
   const parts = Array.isArray(progress.parts)
     ? progress.parts
         .filter((part): part is string => typeof part === 'string')
+        .slice(0, AGENT_JOB_PARTS_MAX)
         .map(part => agentText(part, AGENT_JOB_LABEL_MAX_CHARS))
     : [];
   const rawCounts = isRecord(progress.counts) ? progress.counts : {};
@@ -1308,20 +1322,24 @@ export function toAgentJobView(job: Omit<ImportJobRow, 'classroom_id'>): AgentJo
   const cleaned = allWarnings.map(warning => agentText(warning, Infinity));
   const warnings = cleaned
     .slice(0, AGENT_JOB_WARNINGS_MAX)
-    .map(warning => warning.slice(0, AGENT_JOB_WARNING_MAX_CHARS));
+    .map(warning => cutCodePoints(warning, AGENT_JOB_WARNING_MAX_CHARS));
   const cut =
     cleaned.length > AGENT_JOB_WARNINGS_MAX ||
-    cleaned.some(warning => warning.length > AGENT_JOB_WARNING_MAX_CHARS);
+    cleaned.some(warning => codePoints(warning) > AGENT_JOB_WARNING_MAX_CHARS);
   const error = view.error === null ? null : agentText(view.error, AGENT_JOB_TEXT_MAX_CHARS);
 
   // The banner's line in each state: what was imported, why it stopped, or
   // how far along it is, from the phases this view kept (a dropped or
   // malformed one counts as skipped, so the percent is always a number).
-  const percent = overallPercent({
-    phases: Object.fromEntries(
-      phases.map(p => [p.key, { status: p.state, done: p.done ?? 0, total: p.total ?? 0 }])
-    ),
-  } as unknown as ImportProgress);
+  // Floored at 0: a negative count stored on a phase never reads below it.
+  const percent = Math.max(
+    0,
+    overallPercent({
+      phases: Object.fromEntries(
+        phases.map(p => [p.key, { status: p.state, done: p.done ?? 0, total: p.total ?? 0 }])
+      ),
+    } as unknown as ImportProgress)
+  );
   const summary = agentText(
     view.status === 'COMPLETED'
       ? parts.length > 0

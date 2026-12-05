@@ -15,6 +15,7 @@ vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
 
 const {
   AGENT_JOB_LABEL_MAX_CHARS,
+  AGENT_JOB_PARTS_MAX,
   AGENT_JOB_TEXT_MAX_CHARS,
   AGENT_JOB_WARNING_MAX_CHARS,
   AGENT_JOB_WARNINGS_MAX,
@@ -270,5 +271,57 @@ describe('toAgentJobView: every string bounded and clean', () => {
       row({ progress: { phases: {}, counts: { pages: Number.POSITIVE_INFINITY, forms: 2 } } })
     );
     expect(view.counts).toEqual({ forms: 2 });
+  });
+});
+
+describe('toAgentJobView: cut by code point, invisible characters removed', () => {
+  const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+  it('never splits a surrogate pair where it cuts', () => {
+    const view = toAgentJobView(
+      row({
+        status: 'FAILED',
+        error: `a${'😀'.repeat(600)}`,
+        warnings: [`b${'😀'.repeat(400)}`],
+        progress: { phases: {}, parts: [`c${'😀'.repeat(300)}`] },
+      })
+    );
+    expect(Array.from(view.error ?? '')).toHaveLength(AGENT_JOB_TEXT_MAX_CHARS);
+    expect(Array.from(view.warnings[0])).toHaveLength(AGENT_JOB_WARNING_MAX_CHARS);
+    expect(Array.from(view.parts[0])).toHaveLength(AGENT_JOB_LABEL_MAX_CHARS);
+    for (const text of [view.error ?? '', view.warnings[0], view.parts[0], view.summary]) {
+      expect(text).not.toMatch(LONE_SURROGATE);
+    }
+    expect(view.warnings_total).toBe(1);
+  });
+
+  it('removes bidi controls, zero-width characters and the byte order mark', () => {
+    const view = toAgentJobView(
+      row({
+        status: 'FAILED',
+        error: '\ufeffabc\u202edef\u2066g\u2069\u200bh\u200ci\u200dj',
+        warnings: ['x\u202ay\u202cz'],
+      })
+    );
+    expect(view.error).toBe('abcdefghij');
+    expect(view.warnings).toEqual(['xyz']);
+  });
+
+  it('never reads a percent below 0', () => {
+    const view = toAgentJobView(
+      row({ progress: { phases: { pages: { status: 'running', done: -5, total: 4 } } } })
+    );
+    expect(view.summary).toBe('0% done.');
+  });
+
+  it(`keeps at most ${AGENT_JOB_PARTS_MAX} parts`, () => {
+    const view = toAgentJobView(
+      row({
+        status: 'COMPLETED',
+        progress: { phases: {}, parts: Array.from({ length: 30 }, (_, i) => `${i} pages`) },
+      })
+    );
+    expect(view.parts).toHaveLength(AGENT_JOB_PARTS_MAX);
+    expect(view.parts[0]).toBe('0 pages');
   });
 });
