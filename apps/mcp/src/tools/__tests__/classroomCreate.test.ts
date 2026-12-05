@@ -872,7 +872,8 @@ describe('classroom_create refusals', () => {
     }).catch(e => e);
     expect(error.code).toBe('GITLAB_UNREACHABLE');
     expect(Array.from(error.message as string).length).toBeLessThanOrEqual(500);
-    expect(error.message).not.toMatch(/[\u0000\u202e]/);
+    expect(error.message).not.toContain('\u0000');
+    expect(error.message).not.toContain('\u202e');
   });
 });
 
