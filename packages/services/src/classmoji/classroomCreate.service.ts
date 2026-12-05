@@ -166,6 +166,12 @@ export interface CreatePlan {
      * not say (`unverified`, as the create then goes on). Null on Gitlab.
      */
     contentRepo: 'available' | 'unverified' | null;
+    /**
+     * Gitlab: no group at the class subgroup's path (`available`), or Gitlab
+     * could not say (`unverified`); one there is refused as the create would.
+     * Null on Github.
+     */
+    subgroup: 'available' | 'unverified' | null;
     /** The organization's row exists, or the create would record it. */
     organizationRow: 'exists' | 'made_at_create';
   };
@@ -208,6 +214,10 @@ const refuse = (reason: CreateRefusalReason, message: string): CreateRefusal => 
 /** The refusal when every slug candidate is taken; `hint` says what to change. */
 const slugTakenMessage = (slug: string, hint: string) =>
   `'${slug}' and every variation of it are already taken — ${hint}`;
+
+/** The refusal when the class subgroup's path is already a group on Gitlab. */
+const subgroupExistsMessage = (slug: string, parent: string) =>
+  `A subgroup named '${slug}' already exists in ${parent} on Gitlab. Pick a different classroom name, or rename or remove that subgroup.`;
 
 /**
  * The first free slug candidate now, by the rule the create retries down and
@@ -283,6 +293,7 @@ async function dryRunPlan({
   slugTakenHint,
   state,
   plan,
+  subgroup,
 }: {
   /** The creator, the user `prepare` checked the import for. */
   userId: string;
@@ -290,23 +301,41 @@ async function dryRunPlan({
   slugOrgLogin: string;
   slugTakenHint: string;
   state: classroomImportService.ImportRequestState;
-  plan: Omit<CreatePlan, 'slug' | 'import' | 'subgroupPath'> & {
-    /** Gitlab: the group the class subgroup would be made in. */
-    subgroupParent: string | null;
+  plan: Omit<CreatePlan, 'slug' | 'import' | 'subgroupPath' | 'checks'> & {
+    checks: Omit<CreatePlan['checks'], 'subgroup'>;
   };
+  /**
+   * Gitlab: the group the class subgroup would be made in, and a READ of a
+   * group by its full path (throws with `status` 404 when there is none).
+   */
+  subgroup?: { parent: string; lookup: (fullPath: string) => Promise<unknown> };
 }): Promise<CreateDryRunOutcome> {
   const likely = await firstFreeClassroomSlug(slug, slugOrgLogin);
   if (!likely) return refuse('slug_taken', slugTakenMessage(slug, slugTakenHint));
   const planned = await classroomImportService.planImport(state, userId);
   if ('error' in planned) return refuse('import_refused', planned.error);
-  const { subgroupParent, ...rest } = plan;
+
+  // The create makes the class subgroup at `<group>/<slug>` and refuses a path
+  // already taken (a subgroup left from a deleted class, say) only after
+  // making the classroom and undoing it; looked up here instead.
+  let subgroupCheck: CreatePlan['checks']['subgroup'] = null;
+  const subgroupPath = subgroup ? `${subgroup.parent}/${likely}` : null;
+  if (subgroup && subgroupPath) {
+    try {
+      await subgroup.lookup(subgroupPath);
+      return refuse('gitlab_subgroup_exists', subgroupExistsMessage(likely, subgroup.parent));
+    } catch (error: unknown) {
+      subgroupCheck = (error as { status?: number })?.status === 404 ? 'available' : 'unverified';
+    }
+  }
   return {
     ok: true,
     dryRun: true,
     plan: {
-      ...rest,
+      ...plan,
+      checks: { ...plan.checks, subgroup: subgroupCheck },
       slug: { requested: slug, likely },
-      subgroupPath: subgroupParent ? `${subgroupParent}/${likely}` : null,
+      subgroupPath,
       import: planned.plan,
     },
   };
@@ -611,7 +640,6 @@ export async function createGithub({
         name,
         status: gate.status,
         contentRepo,
-        subgroupParent: null,
         timeZone: initialTimeZone,
         archiveClassroomId: gate.archiveClassroomId,
         checks: {
@@ -886,7 +914,6 @@ export async function createGitlab({
         name,
         status: gate.status,
         contentRepo: null,
-        subgroupParent: group.full_path,
         timeZone: canonicalTimeZone(timezone),
         archiveClassroomId: gate.archiveClassroomId,
         checks: {
@@ -896,6 +923,7 @@ export async function createGitlab({
           organizationRow: existing ? 'exists' : 'made_at_create',
         },
       },
+      subgroup: { parent: group.full_path, lookup: fullPath => provider.getGroup(fullPath) },
     });
   }
   // Recorded above whenever this is not a dry run.
@@ -980,7 +1008,7 @@ export async function createGitlab({
     if ((error as { status?: number }).status === 422) {
       return refuse(
         'gitlab_subgroup_exists',
-        `A subgroup named '${classroom.slug}' already exists in ${group.full_path} on Gitlab. Pick a different classroom name, or rename or remove that subgroup.`
+        subgroupExistsMessage(classroom.slug, group.full_path)
       );
     }
     return refuse(

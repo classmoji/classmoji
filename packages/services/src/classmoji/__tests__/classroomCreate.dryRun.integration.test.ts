@@ -37,6 +37,8 @@ vi.mock('../../git/index.ts', async importOriginal => ({
   },
   GitLabProvider: class {
     listGroups = async () => git.groups;
+    // No group at any class subgroup path.
+    getGroup = async () => Promise.reject(Object.assign(new Error('404'), { status: 404 }));
     createSubgroup = async (parent: string, _name: string, path: string) => ({
       full_path: `${parent}/${path}`,
     });
@@ -237,6 +239,7 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
     expect(dry.plan.slug).toEqual({ requested: `lab-${suite}`, likely: `lab-${suite}-cs` });
     expect(dry.plan.subgroupPath).toBe(`school-${suite}/cs/lab-${suite}-cs`);
     expect(dry.plan.checks.organizationRow).toBe('made_at_create');
+    expect(dry.plan.checks.subgroup).toBe('available');
     expect(
       await prisma.gitOrganization.count({
         where: { provider: 'GITLAB', login: `school-${suite}/cs` },

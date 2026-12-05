@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   ensureClassroomTeam: vi.fn(),
   listGroups: vi.fn(),
   createSubgroup: vi.fn(),
+  getGroup: vi.fn(),
   findForUser: vi.fn(),
   getConnectionToken: vi.fn(),
   hostFor: vi.fn(),
@@ -84,6 +85,7 @@ vi.mock('../../git/index.ts', () => ({
   GitLabProvider: class {
     listGroups = (...a: unknown[]) => mocks.listGroups(...a);
     createSubgroup = (...a: unknown[]) => mocks.createSubgroup(...a);
+    getGroup = (...a: unknown[]) => mocks.getGroup(...a);
   },
   getGitProvider: (...a: unknown[]) => mocks.getGitProvider(...a),
   ensureClassroomTeam: (...a: unknown[]) => mocks.ensureClassroomTeam(...a),
@@ -261,6 +263,8 @@ const defaults = () => {
   mocks.hostFor.mockResolvedValue('https://gitlab.com');
   mocks.listGroups.mockResolvedValue([{ id: 7, full_path: 'school/cs' }]);
   mocks.createSubgroup.mockResolvedValue({ full_path: 'school/cs/web-dev' });
+  // No group at the class subgroup's path.
+  mocks.getGroup.mockRejectedValue(Object.assign(new Error('404'), { status: 404 }));
   mocks.gitOrgCreate.mockResolvedValue({ id: 'gl-org-1', login: 'school/cs' });
   mocks.gitOrgUpdate.mockResolvedValue({ id: 'gl-org-1', login: 'school/cs' });
   mocks.ensureContentRepo.mockResolvedValue({ repoName: 'content-web-dev' });
@@ -457,6 +461,7 @@ describe('the plan is what the create would make', () => {
         organizationAdmin: true,
         app: 'installed',
         contentRepo: 'available',
+        subgroup: null,
         organizationRow: 'exists',
       },
       import: null,
@@ -480,8 +485,33 @@ describe('the plan is what the create would make', () => {
       slug: { requested: 'web-dev', likely: 'web-dev-cs' },
       subgroupPath: 'school/cs/web-dev-cs',
       contentRepo: null,
-      checks: { organizationAdmin: true, app: null, contentRepo: null },
+      checks: { organizationAdmin: true, app: null, contentRepo: null, subgroup: 'available' },
     });
+    // A read of the path, and nothing made.
+    expect(mocks.getGroup).toHaveBeenCalledExactlyOnceWith('school/cs/web-dev-cs');
+    expectNothingWritten();
+  });
+
+  it('Gitlab: a group already at the class subgroup path is refused as the create refuses it', async () => {
+    mocks.getGroup.mockResolvedValue({ id: 9, full_path: 'school/cs/web-dev' });
+    const dry = await gitlabDry();
+    expectNothingWritten();
+
+    defaults();
+    mocks.createSubgroup.mockRejectedValue(Object.assign(new Error('taken'), { status: 422 }));
+    mocks.deleteById.mockResolvedValue(undefined);
+    const real = await gitlab();
+
+    expect(real).toMatchObject({ ok: false, reason: 'gitlab_subgroup_exists' });
+    expect(dry).toEqual(real);
+  });
+
+  it('Gitlab: a lookup Gitlab does not answer leaves the subgroup check unverified', async () => {
+    mocks.getGroup.mockRejectedValue(Object.assign(new Error('boom'), { status: 502 }));
+    expect(planOf(await gitlabDry()).checks.subgroup).toBe('unverified');
+    mocks.getGroup.mockRejectedValue(new Error('network'));
+    expect(planOf(await gitlabDry()).checks.subgroup).toBe('unverified');
+    expectNothingWritten();
   });
 
   it.each([
