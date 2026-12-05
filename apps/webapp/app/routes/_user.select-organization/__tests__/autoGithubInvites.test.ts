@@ -43,9 +43,15 @@ describe('autoSendGithubInvites', () => {
     expect(mocks.findMany).not.toHaveBeenCalled();
   });
 
-  it('does nothing for a HEAD request', async () => {
-    expect(await autoSendGithubInvites('user-a', { ...LOAD, headRequest: true })).toEqual({});
+  it('does nothing for a HEAD request, and looks for a page load', async () => {
+    expect(
+      await autoSendGithubInvites('user-a', { impersonating: false, headRequest: true })
+    ).toEqual({});
     expect(mocks.findMany).not.toHaveBeenCalled();
+
+    mocks.findMany.mockResolvedValue([]);
+    await autoSendGithubInvites('user-a', { impersonating: false, headRequest: false });
+    expect(mocks.findMany).toHaveBeenCalledTimes(1);
   });
 
   it("asks only for the user's own pending memberships in active Github classes, owners included", async () => {
