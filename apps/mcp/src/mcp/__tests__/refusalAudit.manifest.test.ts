@@ -62,6 +62,20 @@ const EXEMPT: Record<string, Array<{ text: string; reason: string }>> = {
       reason: 'upstream: Github says the caller does not own the org',
     },
   ],
+  'tools/classroomCreate.ts': [
+    {
+      text: 'GITHUB_SIGN_IN_REQUIRED_MESSAGE',
+      reason: 'the create has no classroom yet: the caller has no Github token',
+    },
+    {
+      text: 'GITHUB_SIGN_IN_AGAIN_MESSAGE',
+      reason: 'the create has no classroom yet: Github no longer accepts the token',
+    },
+    {
+      text: 'NOT_ACTIVE_CLASS',
+      reason: 'the create has no classroom yet: the class to archive is not one of theirs',
+    },
+  ],
   'tools/pageComments.ts': [
     {
       text: 'error.message, error.code',
@@ -93,6 +107,13 @@ const DYNAMIC_KIND: Record<string, Array<{ kind: string; reason: string }>> = {
       kind: 'kind',
       reason:
         'mediaToolError: its only forbidden is PRO_REQUIRED, passed as the code (recorded: plan)',
+    },
+  ],
+  'tools/classroomCreate.ts': [
+    {
+      kind: 'mapped.kind',
+      reason:
+        'a create refusal (CREATE_REFUSAL_ANSWERS): no classroom yet, so nothing is recorded, as on the web',
     },
   ],
   'tools/formTeams.ts': [

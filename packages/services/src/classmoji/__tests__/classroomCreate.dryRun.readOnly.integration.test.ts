@@ -86,6 +86,7 @@ const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
 const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
 const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+const { FREE_PLAN_COPY_NOTE } = await import('../importProgress.ts');
 
 describe.skipIf(!RUN)('a dry run on a read-only database session', () => {
   const suite = randomUUID().slice(0, 8);
@@ -271,10 +272,14 @@ describe.skipIf(!RUN)('a dry run on a read-only database session', () => {
     content: { pages: true, slides: true, modules: true, forms: true },
   });
 
-  /** An import's plan here: no warning (no swallowed failure), each kind counted. */
+  /**
+   * An import's plan here: no warning but the Free-plan note (the creator is on
+   * the Free plan and quizzes are copied; no swallowed failure), each kind
+   * counted.
+   */
   const expectWholeImport = (plan: { import: unknown }) =>
     expect(plan.import).toMatchObject({
-      warnings: [],
+      warnings: [FREE_PLAN_COPY_NOTE],
       repositories: [{ id: repoId, title: `hw-${suite}`, quizzes: true }],
       counts: {
         repositories: 1,
@@ -341,7 +346,7 @@ describe.skipIf(!RUN)('a dry run on a read-only database session', () => {
       archiveClassroomId: archiverClass,
     });
     if (!dry.ok) throw new Error(dry.message);
-    expect(dry.plan).toMatchObject({ status: 'LOCKED', archiveClassroomId: archiverClass });
+    expect(dry.plan).toMatchObject({ status: 'ACTIVE', archiveClassroomId: archiverClass });
   });
 
   it('Github, a refusal (a content repository another class uses)', async () => {
@@ -389,7 +394,7 @@ describe.skipIf(!RUN)('a dry run on a read-only database session', () => {
       archiveClassroomId: archiverClass,
     });
     if (!dry.ok) throw new Error(dry.message);
-    expect(dry.plan).toMatchObject({ status: 'LOCKED', archiveClassroomId: archiverClass });
+    expect(dry.plan).toMatchObject({ status: 'ACTIVE', archiveClassroomId: archiverClass });
   });
 
   it('Gitlab, a refusal (a group the connection does not administer)', async () => {

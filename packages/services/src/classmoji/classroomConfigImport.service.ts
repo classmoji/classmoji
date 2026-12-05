@@ -84,6 +84,13 @@ export interface ConfigImportSummary {
    * the copy exists (importLinks.placeStartPage).
    */
   start_page_source_id: string | null;
+  /**
+   * A settings group was asked for and the source has no settings row (a
+   * classroom can lack one): no settings field was copied, and the grade
+   * scales and calendar events, which live in their own tables, were copied
+   * as asked. The caller says so (`SOURCE_SETTINGS_MISSING_NOTE`).
+   */
+  source_settings_missing: boolean;
 }
 
 /**
@@ -218,18 +225,19 @@ export const importClassroomConfig = async (
     calendar_events: 0,
     calendar_event_ids: {},
     start_page_source_id: null,
+    source_settings_missing: false,
   };
 
   // --- ClassroomSettings patch -------------------------------------------
+  // A source with no settings row has no settings to copy: only the fields
+  // are skipped, and the grade scales and calendar below still copy.
   const fields = selectedSettingsFields(selections);
-  if (fields.length > 0) {
-    const source = await tx.classroomSettings.findUnique({
-      where: { classroom_id: sourceClassroomId },
-    });
-    if (!source) {
-      throw new Error(`Source classroom settings not found: ${sourceClassroomId}`);
-    }
-
+  const source =
+    fields.length > 0
+      ? await tx.classroomSettings.findUnique({ where: { classroom_id: sourceClassroomId } })
+      : null;
+  if (fields.length > 0 && !source) summary.source_settings_missing = true;
+  if (source) {
     const sourceRecord = source as unknown as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
     const written: string[] = [];

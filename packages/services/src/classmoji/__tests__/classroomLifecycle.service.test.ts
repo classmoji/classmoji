@@ -33,10 +33,12 @@ vi.mock('../subscription.service.ts', () => ({
   getProStateForClassroomId: (...a: unknown[]) => mocks.getProState(...a),
 }));
 vi.mock('../audit.service.ts', async importOriginal => {
-  const { recordWith, withImpersonator } =
+  const { recordWith, withImpersonator, NO_SERVICE_AUDIT, addServiceAudit } =
     await importOriginal<typeof import('../audit.service.ts')>();
   return {
     withImpersonator,
+    NO_SERVICE_AUDIT,
+    addServiceAudit,
     create: (...a: unknown[]) => mocks.auditCreate(...a),
     record: (row: unknown) => recordWith(r => mocks.auditCreate(r), row),
   };
@@ -79,6 +81,8 @@ beforeEach(() => {
     is_archived: data.is_archived,
   }));
   mocks.membershipFindFirst.mockResolvedValue({ id: 'm-owner' });
+  mocks.auditPlanOwnerChange.mockResolvedValue({ written: 1, missed: 0 });
+  mocks.auditCreate.mockResolvedValue({ id: 'row' });
 });
 
 const activate = (actorUserId = 'alice') =>
@@ -330,6 +334,38 @@ describe('swapActive', () => {
       { classroomId: 'new', from: 'deleted-user', to: 'alice' },
       expect.objectContaining({ actorUserId: 'alice', impersonatedBy: 'admin-1' })
     );
+  });
+
+  it("puts a caller's surface marks on both rows and answers the rows it owed", async () => {
+    rows(row('new', 'LOCKED', 'deleted-user'), row('old', 'ACTIVE'));
+
+    const audit = await lifecycle.swapActive({
+      activateClassroomId: 'new',
+      archiveClassroomId: 'old',
+      actorUserId: 'alice',
+      tool: 'classroom_create',
+      via: 'mcp',
+      clientId: 'client-1',
+    });
+
+    for (const [written] of mocks.auditCreate.mock.calls) {
+      expect((written as { data: object }).data).toMatchObject({
+        tool: 'classroom_create',
+        via: 'mcp',
+        client_id: 'client-1',
+      });
+    }
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(2);
+    // The repair's row and the two lifecycle rows.
+    expect(audit).toEqual({ written: 3, missed: 0 });
+  });
+
+  it('counts a lifecycle row it could not write as missed', async () => {
+    rows(row('new', 'LOCKED'), row('old', 'ACTIVE'));
+    mocks.auditCreate.mockRejectedValue(new Error('database down'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(await swap()).toEqual({ written: 0, missed: 2 });
   });
 
   it('locks both rows in one statement, in id order', async () => {

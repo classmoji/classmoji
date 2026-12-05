@@ -44,14 +44,17 @@ export type GateOutcome =
 const noop: Release = () => {};
 
 /**
- * Status polls clients are told to repeat every few seconds until an upload
- * is placed, with the most elements such a poll's arguments carry (`classroom`
- * and `upload_id`). A poll that small takes no token from the shared
- * tools/call bucket; its tool's own per-tool limit (registry.ts) still
- * applies. A call to the same tool with larger arguments is counted like any
- * other.
+ * Status polls clients are told to repeat every few seconds until something
+ * finishes, with the most elements such a poll's arguments carry: an upload
+ * being placed (`classroom` and `upload_id`), a classroom's import running
+ * (`classroom`). A poll that small takes no token from the shared tools/call
+ * bucket; its tool's own per-tool limit (registry.ts) still applies. A call to
+ * the same tool with larger arguments is counted like any other.
  */
-export const POLL_TOOLS: ReadonlyMap<string, number> = new Map([['file_upload_status', 2]]);
+export const POLL_TOOLS: ReadonlyMap<string, number> = new Map([
+  ['file_upload_status', 2],
+  ['import_job_get', 1],
+]);
 
 const isPoll = (call: ToolCall): boolean => {
   const most = POLL_TOOLS.get(call.tool);

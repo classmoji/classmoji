@@ -27,6 +27,7 @@ import {
   buildSummaryParts,
   FORM_SCOPE_WIDENED_NOTE,
   FREE_PLAN_COPY_NOTE,
+  SOURCE_SETTINGS_MISSING_NOTE,
   importFinishedAuditData,
   isImportNote,
   MODULE_ORDER_WARNING,
@@ -65,6 +66,8 @@ import * as entitlementService from './entitlement.service.ts';
 import * as formImportService from './formImport.service.ts';
 import * as importLinksService from './importLinks.service.ts';
 import * as repositoryImportService from './repositoryImport.service.ts';
+import { PLAN_CONTENT_LIMITS } from './planLimits.ts';
+import { userIsPro } from './planOwner.service.ts';
 import { getProStateForClassroomId } from './subscription.service.ts';
 import * as templateImportService from './templateImport.service.ts';
 
@@ -499,6 +502,63 @@ export async function planImport(
         forms: !!content.forms,
       });
 
+  const counts: ImportPlan['counts'] = {
+    repositories: picked.length,
+    repositoryAssignments: picked.reduce((sum, p) => sum + p.repository._count.assignments, 0),
+    quizzes: quizzesToImport({
+      source,
+      selectedModules: new Map(
+        picked.map(p => [p.repository.id, { includeQuizzes: p.includeQuizzes }])
+      ),
+      quizzesOffered,
+      modulesSelected: inBackground(content.modules),
+      featuresSelected: !!settings.features,
+    }),
+    forms: counted(content.forms, source._count.forms),
+    pages: counted(inBackground(content.pages), source._count.pages),
+    slides: counted(inBackground(content.slides), source._count.slides),
+    mediaFiles,
+    modules,
+    calendarEvents: counted(settings.calendar, source._count.calendar_events),
+    gradeMappings: counted(
+      settings.gradeScales,
+      source._count.emoji_mappings + source._count.letter_grade_mappings
+    ),
+  };
+
+  // The Free-plan note the commit's warnings carry, in the cases it adds it:
+  // the request (`run`) for the quizzes and forms it copies and the Ask Moji
+  // switch copied on, the background run (`freePlanNoteDue` in the import
+  // task) for quizzes, forms, media files, and more pages or slide decks than
+  // the Free plan's limits. The new class is Pro exactly when its creator is
+  // (its only owner).
+  // The source's settings row, read when a settings group is asked for: a
+  // source without one has no settings to copy (`importClassroomConfig`).
+  const settingsAsked = classroomConfigImportService.selectedSettingsFields(settings).length > 0;
+  const sourceSettings = settingsAsked
+    ? await getPrisma().classroomSettings.findUnique({
+        where: { classroom_id: source.id },
+        select: { syllabus_bot_enabled: true },
+      })
+    : null;
+  const sourceSettingsMissing = settingsAsked && !sourceSettings;
+  const askMojiCopiedOn = !!settings.features && sourceSettings?.syllabus_bot_enabled === true;
+  const freeLimits = PLAN_CONTENT_LIMITS.FREE;
+  const needsPro =
+    counts.quizzes > 0 ||
+    counts.forms > 0 ||
+    counts.mediaFiles > 0 ||
+    askMojiCopiedOn ||
+    (freeLimits.pages !== null && counts.pages > freeLimits.pages) ||
+    (freeLimits.slides !== null && counts.slides > freeLimits.slides);
+  // A failed plan lookup adds no note, as in `run`.
+  const freePlanNote =
+    needsPro &&
+    !(await userIsPro(getPrisma(), userId).catch((error: unknown) => {
+      console.error('Plan lookup for the import note failed:', error);
+      return true;
+    }));
+
   return {
     plan: {
       source: {
@@ -515,31 +575,11 @@ export async function planImport(
       repositoriesOutsideSource: state.requestedRepos.length - picked.length,
       settings: knownSwitches(settings, CONFIG_SWITCHES),
       content: knownSwitches(content, CONTENT_SWITCHES),
-      counts: {
-        repositories: picked.length,
-        repositoryAssignments: picked.reduce((sum, p) => sum + p.repository._count.assignments, 0),
-        quizzes: quizzesToImport({
-          source,
-          selectedModules: new Map(
-            picked.map(p => [p.repository.id, { includeQuizzes: p.includeQuizzes }])
-          ),
-          quizzesOffered,
-          modulesSelected: inBackground(content.modules),
-          featuresSelected: !!settings.features,
-        }),
-        forms: counted(content.forms, source._count.forms),
-        pages: counted(inBackground(content.pages), source._count.pages),
-        slides: counted(inBackground(content.slides), source._count.slides),
-        mediaFiles,
-        modules,
-        calendarEvents: counted(settings.calendar, source._count.calendar_events),
-        gradeMappings: counted(
-          settings.gradeScales,
-          source._count.emoji_mappings + source._count.letter_grade_mappings
-        ),
-      },
+      counts,
       warnings: [
+        ...(freePlanNote ? [FREE_PLAN_COPY_NOTE] : []),
         ...state.importWarnings,
+        ...(sourceSettingsMissing ? [SOURCE_SETTINGS_MISSING_NOTE] : []),
         ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
       ],
       runsInBackground,
@@ -653,6 +693,9 @@ export async function run({
           user.id,
           configSelections
         );
+        if (configSummary.source_settings_missing) {
+          importWarnings.push(SOURCE_SETTINGS_MISSING_NOTE);
+        }
       } catch (error: unknown) {
         console.error('Error importing classroom settings:', error);
         importWarnings.push('settings copy failed');
@@ -1244,11 +1287,12 @@ const cutCodePoints = (value: string, max: number) => Array.from(value).slice(0,
 const codePoints = (value: string) => Array.from(value).length;
 
 /**
- * A string from the row as an agent is handed it: control characters
- * (line breaks included) become a space, the invisible ones that reorder or
- * hide text are removed (`INVISIBLE`), and it is cut to `max` code points.
+ * A string from the row (or from a provider) as an agent is handed it:
+ * control characters (line breaks included) become a space, the invisible ones
+ * that reorder or hide text are removed (`INVISIBLE`), and it is cut to `max`
+ * code points.
  */
-const agentText = (value: string, max: number) =>
+export const agentText = (value: string, max: number) =>
   cutCodePoints(
     value
       // oxlint-disable-next-line no-control-regex -- matching them is the point

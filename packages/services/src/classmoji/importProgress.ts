@@ -632,6 +632,15 @@ export const FORM_SCOPE_WIDENED_NOTE =
   'class those peer reviews cover the whole class. Check them before you publish the forms.';
 
 /**
+ * The note an import adds when a settings group was asked for and the source
+ * classroom has no settings saved: no settings were copied (its grade scales
+ * and calendar events were, as asked). Nothing failed, so it is a note. Fixed
+ * text.
+ */
+export const SOURCE_SETTINGS_MISSING_NOTE =
+  'The source classroom has no settings saved, so no settings were copied.';
+
+/**
  * `FREE_PLAN_COPY_NOTE` as jobs stored it before forms were copied. Notes are
  * told apart by their exact text, so a job that holds this wording keeps it as
  * a note, and it counts as the Free-plan note already being there
@@ -653,6 +662,7 @@ export const IMPORT_NOTES: readonly string[] = [
   FREE_PLAN_COPY_NOTE,
   FREE_PLAN_COPY_NOTE_BEFORE_FORMS,
   FORM_SCOPE_WIDENED_NOTE,
+  SOURCE_SETTINGS_MISSING_NOTE,
 ];
 
 /** Whether a stored job warning is a note rather than an item that failed or was skipped. */
