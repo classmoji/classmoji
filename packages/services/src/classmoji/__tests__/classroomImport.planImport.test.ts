@@ -13,12 +13,16 @@ const mocks = vi.hoisted(() => ({
   triggerConfigured: vi.fn(),
   assignmentFindMany: vi.fn(),
   mediaCount: vi.fn(),
+  sourceSettings: vi.fn(),
+  latestSubscription: vi.fn(),
 }));
 
 vi.mock('@classmoji/database', () => ({
   default: () => ({
     assignment: { findMany: (...a: unknown[]) => mocks.assignmentFindMany(...a) },
     mediaObject: { count: (...a: unknown[]) => mocks.mediaCount(...a) },
+    classroomSettings: { findUnique: (...a: unknown[]) => mocks.sourceSettings(...a) },
+    subscription: { findFirst: (...a: unknown[]) => mocks.latestSubscription(...a) },
   }),
 }));
 vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
@@ -34,6 +38,7 @@ vi.mock('../../helper/triggerConfig.ts', () => ({
 }));
 
 const { planImport } = await import('../classroomImport.service.ts');
+const { FREE_PLAN_COPY_NOTE, SOURCE_SETTINGS_MISSING_NOTE } = await import('../importProgress.ts');
 
 type State = Parameters<typeof planImport>[0];
 
@@ -103,6 +108,9 @@ beforeEach(() => {
   mocks.assignmentFindMany.mockResolvedValue([{ module_id: 'm1' }, { module_id: 'm2' }]);
   // The source's media library.
   mocks.mediaCount.mockResolvedValue(12);
+  // The creator is on Pro unless a test says otherwise: no Free-plan note.
+  mocks.latestSubscription.mockResolvedValue({ tier: 'PRO', ends_at: null });
+  mocks.sourceSettings.mockResolvedValue({ syllabus_bot_enabled: false });
 });
 
 const planOf = async (s: State) => {
@@ -287,5 +295,70 @@ describe('planImport', () => {
     expect(plan.counts.mediaFiles).toBe(0);
     expect(plan.warnings).toContain('background import service unavailable — import not started');
     expect(mocks.mediaCount).not.toHaveBeenCalled();
+  });
+});
+
+describe('planImport: the Free-plan note', () => {
+  const NOTE = FREE_PLAN_COPY_NOTE;
+  /** A request that copies nothing needing Pro: settings and calendar, no quizzes or forms. */
+  const plain = (over: Partial<State> = {}) =>
+    state({
+      configSelections: { grading: true, calendar: true, features: false },
+      contentSelections: { pages: false, slides: false, modules: false, forms: false },
+      requestedRepos: [{ id: 'repo-2', includeQuizzes: false }],
+      ...over,
+    });
+
+  it('comes first in the warnings for a Free creator when quizzes or forms are copied', async () => {
+    mocks.latestSubscription.mockResolvedValue({ tier: 'FREE', ends_at: null });
+    expect((await planOf(state())).warnings[0]).toBe(NOTE);
+    expect((await planOf(plain({ contentSelections: { forms: true } }))).warnings[0]).toBe(NOTE);
+  });
+
+  it('comes for the Ask Moji switch copied on, and for the media library', async () => {
+    mocks.latestSubscription.mockResolvedValue(null);
+    mocks.sourceSettings.mockResolvedValue({ syllabus_bot_enabled: true });
+    expect((await planOf(plain({ configSelections: { features: true } }))).warnings).toContain(
+      NOTE
+    );
+    mocks.sourceSettings.mockResolvedValue({ syllabus_bot_enabled: false });
+    expect((await planOf(plain({ contentSelections: { pages: true } }))).warnings).toContain(NOTE);
+  });
+
+  it('is left out when nothing copied needs Pro, or the creator is on Pro', async () => {
+    mocks.latestSubscription.mockResolvedValue({ tier: 'FREE', ends_at: null });
+    expect((await planOf(plain())).warnings).not.toContain(NOTE);
+    mocks.latestSubscription.mockResolvedValue({ tier: 'PRO', ends_at: null });
+    expect((await planOf(state())).warnings).not.toContain(NOTE);
+    // A Pro row that has ended is the Free plan.
+    mocks.latestSubscription.mockResolvedValue({ tier: 'PRO', ends_at: new Date(1) });
+    expect((await planOf(state())).warnings[0]).toBe(NOTE);
+  });
+});
+
+describe('planImport: a source with no settings row', () => {
+  it('says no settings are copied when a settings group is asked for, and still counts the rest', async () => {
+    mocks.sourceSettings.mockResolvedValue(null);
+    const plan = await planOf(
+      state({ configSelections: { grading: true, gradeScales: true, calendar: true } })
+    );
+    expect(plan.warnings).toEqual(['a note', SOURCE_SETTINGS_MISSING_NOTE]);
+    expect(plan.counts).toMatchObject({ gradeMappings: 19, calendarEvents: 8 });
+  });
+
+  it('reads no settings row when no settings group is asked for', async () => {
+    mocks.sourceSettings.mockResolvedValue(null);
+    const plan = await planOf(state({ configSelections: { gradeScales: true, calendar: true } }));
+    expect(mocks.sourceSettings).not.toHaveBeenCalled();
+    expect(plan.warnings).not.toContain(SOURCE_SETTINGS_MISSING_NOTE);
+  });
+});
+
+describe('planImport: a failed plan lookup', () => {
+  it('adds no Free-plan note and still answers the plan, as the commit does', async () => {
+    mocks.latestSubscription.mockRejectedValue(new Error('database down'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const plan = await planOf(state());
+    expect(plan.warnings).not.toContain(FREE_PLAN_COPY_NOTE);
   });
 });

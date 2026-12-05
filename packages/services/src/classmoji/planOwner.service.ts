@@ -239,12 +239,12 @@ export const auditPlanOwnerChange = async (
     reason: 'owner_left' | 'owner_accepted';
     tool?: string | null;
   }
-): Promise<void> => {
+): Promise<auditService.ServiceAudit> => {
   if (!actorUserId) {
     console.info('[plan_owner] changed without an actor', { ...change, reason });
-    return;
+    return { written: 0, missed: 0 };
   }
-  await auditService.record({
+  const { written } = await auditService.record({
     user_id: actorUserId,
     classroom_id: change.classroomId,
     role: 'OWNER',
@@ -256,6 +256,7 @@ export const auditPlanOwnerChange = async (
       impersonatedBy
     ),
   });
+  return written ? { written: 1, missed: 0 } : { written: 0, missed: 1 };
 };
 
 /**
