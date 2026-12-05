@@ -19,7 +19,10 @@ import { describeTokenMintError, getGitProvider } from '../git/index.ts';
 import { isTriggerConfigured } from '../helper/triggerConfig.ts';
 import {
   applyPhaseUpdates,
+  COUNTED_PHASE_KEYS,
+  IMPORT_PHASE_LABELS,
   IMPORT_PHASE_ORDER,
+  overallPercent,
   buildInitialProgress,
   buildSummaryParts,
   FORM_SCOPE_WIDENED_NOTE,
@@ -30,7 +33,9 @@ import {
   withCounts,
   withIdMaps,
   type ImportPhaseCounts,
+  type ImportPhaseKey,
   type ImportPhaseSelections,
+  type ImportPhaseStatus,
   type ImportProgress,
   type ImportSummaryCounts,
 } from './importProgress.ts';
@@ -1075,6 +1080,152 @@ export const isStalled = (job: { status: string; updated_at: Date }, now = Date.
 /** A stalled job reads as FAILED, so the banner offers Retry instead of polling forever. */
 export const viewOfJob = (job: Omit<ImportJobRow, 'classroom_id'>): ImportJobView =>
   isStalled(job) ? { ...toJobView(job), status: 'FAILED', error: STALLED_ERROR } : toJobView(job);
+
+/** One phase of a job as an agent reads it: the web's chip, named. */
+export interface AgentJobPhase {
+  key: ImportPhaseKey;
+  label: string;
+  state: ImportPhaseStatus;
+  /** Counted phases: items copied so far, and of how many. */
+  done?: number;
+  total?: number;
+  /** Summary phases: what the phase copied. */
+  summary?: string;
+  /** A passing note (a Github rate-limit wait, repository pacing). */
+  note?: string;
+}
+
+export const AGENT_JOB_WARNINGS_MAX = 50;
+export const AGENT_JOB_WARNING_MAX_CHARS = 300;
+
+/** The counts an agent is shown (`ImportSummaryCounts`), by name. */
+const AGENT_JOB_COUNT_KEYS = [
+  'repositories',
+  'assignments',
+  'quizzes',
+  'forms',
+  'settings',
+  'grade_mappings',
+  'calendar_events',
+  'pages',
+  'slides',
+  'modules',
+  'duplicated_templates',
+  'content_links',
+  'calendar_links',
+] as const satisfies ReadonlyArray<keyof ImportSummaryCounts>;
+
+/**
+ * A job as an agent polling it reads it, built field by field from the row
+ * (an allow-list, nested objects included): never `progress.id_maps`,
+ * `progress.start_page_source_id`, `progress.modules_ordered`, `selections`,
+ * `requested_by` or `source_classroom_id`, nor anything added to `progress`
+ * later. Warnings as the web shows them, bounded.
+ */
+export interface AgentJobView {
+  id: string;
+  /** A stalled job reads FAILED, as on the web (`viewOfJob`). */
+  status: ImportJobStatusValue;
+  phase: string | null;
+  /** Whether `retry` would take it: a failed (or stalled) job. */
+  retryable: boolean;
+  /** The banner's line: what was imported, why it stopped, or how far along it is. */
+  summary: string;
+  /** The phases this import runs, in order (skipped ones left out, as on the web). */
+  phases: AgentJobPhase[];
+  /** The final line's parts, once COMPLETED. */
+  parts: string[];
+  /** What each finished phase copied, by kind. */
+  counts: Partial<Record<(typeof AGENT_JOB_COUNT_KEYS)[number], number | boolean>>;
+  /** At most `AGENT_JOB_WARNINGS_MAX`, each cut to `AGENT_JOB_WARNING_MAX_CHARS`. */
+  warnings: string[];
+  /** How many warnings the job holds, present only when the list above was cut. */
+  warnings_total?: number;
+  error: string | null;
+  updated_at: string;
+}
+
+const PHASE_STATES: ReadonlySet<string> = new Set<ImportPhaseStatus>([
+  'pending',
+  'running',
+  'done',
+  'skipped',
+  'failed',
+]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const agentPhase = (key: ImportPhaseKey, raw: unknown): AgentJobPhase | null => {
+  if (!isRecord(raw) || typeof raw.status !== 'string' || !PHASE_STATES.has(raw.status)) {
+    return null;
+  }
+  const state = raw.status as ImportPhaseStatus;
+  if (state === 'skipped') return null;
+  const phase: AgentJobPhase = { key, label: IMPORT_PHASE_LABELS[key], state };
+  if ((COUNTED_PHASE_KEYS as readonly string[]).includes(key)) {
+    if (typeof raw.done === 'number') phase.done = raw.done;
+    if (typeof raw.total === 'number') phase.total = raw.total;
+  }
+  if (typeof raw.summary === 'string') phase.summary = raw.summary;
+  if (typeof raw.note === 'string') phase.note = raw.note;
+  return phase;
+};
+
+/** The job's view for an agent (`AgentJobView`), from the row. */
+export function toAgentJobView(job: Omit<ImportJobRow, 'classroom_id'>): AgentJobView {
+  const view = viewOfJob(job);
+  const progress: Record<string, unknown> = isRecord(view.progress) ? view.progress : {};
+  const rawPhases = isRecord(progress.phases) ? progress.phases : {};
+  const phases = IMPORT_PHASE_ORDER.flatMap(key => {
+    const phase = agentPhase(key, rawPhases[key]);
+    return phase ? [phase] : [];
+  });
+  const parts = Array.isArray(progress.parts)
+    ? progress.parts.filter((part): part is string => typeof part === 'string')
+    : [];
+  const rawCounts = isRecord(progress.counts) ? progress.counts : {};
+  const counts: AgentJobView['counts'] = {};
+  for (const key of AGENT_JOB_COUNT_KEYS) {
+    const value = rawCounts[key];
+    if (typeof value === 'number' || typeof value === 'boolean') counts[key] = value;
+  }
+  const allWarnings = (Array.isArray(view.warnings) ? view.warnings : []).filter(
+    (warning): warning is string => typeof warning === 'string'
+  );
+  const warnings = allWarnings
+    .slice(0, AGENT_JOB_WARNINGS_MAX)
+    .map(warning => warning.slice(0, AGENT_JOB_WARNING_MAX_CHARS));
+  const cut =
+    allWarnings.length > AGENT_JOB_WARNINGS_MAX ||
+    allWarnings.some(warning => warning.length > AGENT_JOB_WARNING_MAX_CHARS);
+
+  // The banner's line in each state: what was imported, why it stopped, or
+  // how far along it is (from the phases read above, nothing else).
+  const summary =
+    view.status === 'COMPLETED'
+      ? parts.length > 0
+        ? `Imported ${parts.join(', ')}.`
+        : 'Everything selected has been imported.'
+      : view.status === 'FAILED'
+        ? view.error || 'The import could not finish.'
+        : `${overallPercent({ phases: rawPhases } as unknown as ImportProgress)}% done.`;
+
+  return {
+    id: view.id,
+    status: view.status,
+    phase: view.phase,
+    retryable: view.status === 'FAILED',
+    summary,
+    phases,
+    parts,
+    counts,
+    warnings,
+    ...(cut ? { warnings_total: allWarnings.length } : {}),
+    error: view.error,
+    updated_at: view.updated_at,
+  };
+}
 
 /**
  * A retry's answer: the HTTP status the caller answers with, its body, and

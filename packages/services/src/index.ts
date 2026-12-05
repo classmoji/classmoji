@@ -88,6 +88,8 @@ export type { ActiveClassroomSummary } from './classmoji/planOwner.service.ts';
 // Class-to-class import into a new classroom, and its job's poll and retry
 // (`ClassmojiService.classroomImport`).
 export type {
+  AgentJobPhase,
+  AgentJobView,
   ImportJobStatusValue,
   ImportJobView,
   ImportPlan,
