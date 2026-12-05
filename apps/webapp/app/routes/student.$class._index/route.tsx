@@ -54,8 +54,14 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
         includeClassroom: false,
       });
 
-      // Only redirect to page if it exists, is published, and is in the student menu
-      if (page && page.show_in_student_menu && !page.is_draft) {
+      // Only redirect to a page of this classroom that is published and in
+      // the student menu.
+      if (
+        page &&
+        page.classroom_id === classroom.id &&
+        page.show_in_student_menu &&
+        !page.is_draft
+      ) {
         return redirect(`pages/${page.id}`);
       }
     } catch {
