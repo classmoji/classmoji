@@ -323,6 +323,37 @@ export const backgroundPhases = (
   modules: !!contentSelections.modules,
 });
 
+/**
+ * How many target modules the request's own copies make: the distinct source
+ * modules holding an assignment they copy (the repository copy places a
+ * picked repository's assignments, and with its quizzes their placed ones;
+ * the form copy places each form's assignment; each in the target module of
+ * that title, `ensureTargetModule`). One read, in the source only.
+ */
+async function modulesMadeInRequest(
+  sourceClassroomId: string,
+  {
+    repositoryIds,
+    quizRepositoryIds,
+    forms,
+  }: { repositoryIds: string[]; quizRepositoryIds: string[]; forms: boolean }
+): Promise<number> {
+  const placed = [
+    ...(repositoryIds.length > 0 ? [{ repository_id: { in: repositoryIds } }] : []),
+    ...(quizRepositoryIds.length > 0
+      ? [{ quiz: { repository_id: { in: quizRepositoryIds } } }]
+      : []),
+    ...(forms ? [{ form: { classroom_id: sourceClassroomId } }] : []),
+  ];
+  if (placed.length === 0) return 0;
+  const rows = await getPrisma().assignment.findMany({
+    where: { module: { classroom_id: sourceClassroomId }, OR: placed },
+    distinct: ['module_id'],
+    select: { module_id: true },
+  });
+  return rows.length;
+}
+
 /** What an import would copy, as a dry run of the create reports it. */
 export interface ImportPlan {
   source: { id: string; slug: string; name: string; organization: string | null };
@@ -359,7 +390,14 @@ export interface ImportPlan {
     pages: number;
     /** The source's slide decks, copied in the background. */
     slides: number;
-    /** The source's modules, copied in the background. */
+    /**
+     * The modules the import makes. With the Modules switch on (and the
+     * background available) the source's modules, all copied in the
+     * background. Otherwise the request still makes one for each distinct
+     * source module that holds an assignment it copies (a picked
+     * repository's assignments, the placed quizzes of a repository picked
+     * with its quizzes, the copied forms' assignments): `ensureTargetModule`.
+     */
     modules: number;
     /** The source's calendar events (the calendar settings group). */
     calendarEvents: number;
@@ -419,6 +457,15 @@ export async function planImport(
   const backgroundAvailable = isTriggerConfigured();
   const inBackground = (selected: boolean | undefined) => backgroundAvailable && !!selected;
   const runsInBackground = Object.values(backgroundPhases(content, picked.length)).some(Boolean);
+  const modules = inBackground(content.modules)
+    ? source._count.modules
+    : await modulesMadeInRequest(source.id, {
+        repositoryIds: picked.map(p => p.repository.id),
+        quizRepositoryIds: picked
+          .filter(p => p.includeQuizzes && copiesQuizzes)
+          .map(p => p.repository.id),
+        forms: !!content.forms,
+      });
 
   return {
     plan: {
@@ -451,7 +498,7 @@ export async function planImport(
         forms: counted(content.forms, source._count.forms),
         pages: counted(inBackground(content.pages), source._count.pages),
         slides: counted(inBackground(content.slides), source._count.slides),
-        modules: counted(inBackground(content.modules), source._count.modules),
+        modules,
         calendarEvents: counted(settings.calendar, source._count.calendar_events),
         gradeMappings: counted(
           settings.gradeScales,

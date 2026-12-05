@@ -11,9 +11,12 @@ const mocks = vi.hoisted(() => ({
   loadImportSource: vi.fn(),
   quizRuntime: vi.fn(),
   triggerConfigured: vi.fn(),
+  assignmentFindMany: vi.fn(),
 }));
 
-vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
+vi.mock('@classmoji/database', () => ({
+  default: () => ({ assignment: { findMany: (...a: unknown[]) => mocks.assignmentFindMany(...a) } }),
+}));
 vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
 vi.mock('../classroomCreateOptions.service.ts', () => ({
   loadImportSource: (...a: unknown[]) => mocks.loadImportSource(...a),
@@ -92,6 +95,8 @@ beforeEach(() => {
   mocks.loadImportSource.mockResolvedValue(SOURCE);
   mocks.quizRuntime.mockReturnValue(true);
   mocks.triggerConfigured.mockReturnValue(true);
+  // The source modules holding an assignment the request copies.
+  mocks.assignmentFindMany.mockResolvedValue([{ module_id: 'm1' }, { module_id: 'm2' }]);
 });
 
 const planOf = async (s: State) => {
@@ -186,7 +191,8 @@ describe('planImport', () => {
     expect(plan.counts).toMatchObject({
       pages: 0,
       slides: 0,
-      modules: 0,
+      // Not the source's 6: only those the request's copies place into.
+      modules: 2,
       // repo-1 with its quizzes, and the one in no module on no repository;
       // the placed one on no repository came only with the modules.
       quizzes: 3 + 1,
@@ -206,5 +212,35 @@ describe('planImport', () => {
     mocks.triggerConfigured.mockReturnValue(false);
     const plan = await planOf(state({ contentSelections: { forms: true } }));
     expect(plan).toMatchObject({ runsInBackground: false, warnings: ['a note'] });
+  });
+
+  it('without the Modules switch, counts the modules the request places assignments in', async () => {
+    const plan = await planOf(state({ contentSelections: { forms: true } }));
+    expect(plan.counts.modules).toBe(2);
+    // One read, in the source: the picked repositories' assignments, the placed
+    // quizzes of the one picked with its quizzes, and the forms' assignments.
+    expect(mocks.assignmentFindMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        module: { classroom_id: 'class-x' },
+        OR: [
+          { repository_id: { in: ['repo-2', 'repo-1'] } },
+          { quiz: { repository_id: { in: ['repo-1'] } } },
+          { form: { classroom_id: 'class-x' } },
+        ],
+      },
+      distinct: ['module_id'],
+      select: { module_id: true },
+    });
+  });
+
+  it('with the Modules switch, the source modules, and reads nothing more', async () => {
+    expect((await planOf(state())).counts.modules).toBe(6);
+    expect(mocks.assignmentFindMany).not.toHaveBeenCalled();
+  });
+
+  it('places nothing, and reads nothing, with no repository and no forms', async () => {
+    const plan = await planOf(state({ requestedRepos: [], contentSelections: { pages: true } }));
+    expect(plan.counts.modules).toBe(0);
+    expect(mocks.assignmentFindMany).not.toHaveBeenCalled();
   });
 });

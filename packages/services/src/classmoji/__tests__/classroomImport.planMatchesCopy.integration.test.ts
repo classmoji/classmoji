@@ -122,6 +122,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       ?.phases;
     return {
       quizzes: await prisma.quiz.count({ where: { classroom_id: target } }),
+      modules: await prisma.module.count({ where: { classroom_id: target } }),
       repositories: await prisma.repository.count({ where: { classroom_id: target } }),
       repositoryAssignments: await prisma.assignment.count({
         where: { repository: { classroom_id: target } },
@@ -304,6 +305,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
     const plan = await planned(request());
     const copied = await imported(request());
     expect(plan.counts.quizzes).toBe(copied.quizzes);
+    expect(plan.counts.modules).toBe(copied.modules);
   });
 
   const EVERYTHING = (): Request => ({
@@ -327,6 +329,8 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       gradeMappings: copied.gradeMappings,
       pages: copied.pages,
       slides: copied.slides,
+      // Modules off: the one the repository copy places its assignment in.
+      modules: copied.modules,
     });
     // Not vacuous: each kind is there to copy.
     expect(copied).toMatchObject({
@@ -337,6 +341,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       gradeMappings: 3,
       pages: 3,
       slides: 1,
+      modules: 1,
     });
   });
 
@@ -347,7 +352,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       const copied = await imported(EVERYTHING());
 
       expect(plan.backgroundAvailable).toBe(false);
-      expect(plan.counts).toMatchObject({ pages: 0, slides: 0, modules: 0 });
+      expect(plan.counts).toMatchObject({ pages: 0, slides: 0 });
       // The import made its job and failed it at once: nothing is copied.
       const note = 'background import service unavailable — import not started';
       expect(plan.warnings).toContain(note);
@@ -357,6 +362,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
         forms: copied.forms,
         calendarEvents: copied.calendarEvents,
         gradeMappings: copied.gradeMappings,
+        modules: copied.modules,
       });
     } finally {
       vi.stubEnv('TRIGGER_SECRET_KEY', 'tr_dev_integration');
