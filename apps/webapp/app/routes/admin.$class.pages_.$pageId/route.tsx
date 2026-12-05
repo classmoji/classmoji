@@ -1,18 +1,10 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import {
-  IconBrandGithub,
-  IconChevronLeft,
-  IconEyeOff,
-  IconLock,
-  IconWorld,
-} from '@tabler/icons-react';
+import { IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { Select, Switch, Tag } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/helpers';
-import { gitContextFor, gitWeb } from '~/utils/gitWeb';
-import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useDarkMode } from '~/hooks';
 import { RecentViewers } from '~/components';
 import { RecentViewersContext } from '~/components/layout/navigation/CommonLayout';
@@ -82,16 +74,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       ? 'public'
       : 'private';
 
-  // The page's source file on its provider — the same link the standalone
-  // pages app's own header shows, lost when that header is hidden for the
-  // embed (`?embed=true`). Owners and teachers only, as there.
-  const web = gitWeb(gitContextFor(classroom));
-  const repoName =
-    classroom.content_repo && classroom.git_organization?.login ? classroom.content_repo : null;
-  const sourceUrl = repoName
-    ? web.contentFile(repoName, 'main', `${page.content_path}/content.json`)
-    : null;
-
   // Arriving from the Modules tree (ModuleCard) names the module it was
   // opened from, so the breadcrumb can show the real trail ("Modules /
   // {module} / {page}") instead of the generic "Pages" header — see the same
@@ -114,10 +96,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       updatedAt: new Date(page.updated_at).toISOString(),
       createdBy: page.creator?.name ?? null,
       linkedTo,
-      sourceUrl,
     },
-    isGitLab: web.isGitLab,
-    platform: web.label,
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
     module,
   };
@@ -130,7 +109,7 @@ const STATUS_TAG = {
 } as const;
 
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
-  const { page, pagesUrl, isGitLab, platform, module } = loaderData;
+  const { page, pagesUrl, module } = loaderData;
   const classSlug = params.class!;
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -487,23 +466,6 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               <span>
                 Linked to <span className="text-ink-1 font-medium">{page.linkedTo.join(', ')}</span>
               </span>
-            )}
-            {page.sourceUrl && (
-              <a
-                href={page.sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-1 transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
-              >
-                {isGitLab ? (
-                  <GitlabLogo size={16} />
-                ) : (
-                  <IconBrandGithub size={16} className="text-ink-3" />
-                )}
-                {/* antd's unlayered `a` color reset beats a Tailwind color class on the anchor
-                    itself (see the icon above): pin the text's color on a child span instead. */}
-                <span className="text-green-600 dark:text-green-400">View on {platform}</span>
-              </a>
             )}
           </div>
         </div>
