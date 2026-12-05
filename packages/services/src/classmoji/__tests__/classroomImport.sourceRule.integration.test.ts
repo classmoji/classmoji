@@ -39,6 +39,8 @@ describe.skipIf(!RUN)('import sources are accepted owners and teachers (prepare)
   let userB: string;
   let pendingOwner: string;
   let pendingTeacher: string;
+  let studentPendingOwner: string;
+  let assistantPendingTeacher: string;
   let teacherWithPendingOwner: string;
   let X: string;
   let Y: string;
@@ -103,6 +105,14 @@ describe.skipIf(!RUN)('import sources are accepted owners and teachers (prepare)
     await join(Y, userB, 'OWNER', true);
     await join(X, pendingOwner, 'OWNER', false);
     await join(X, pendingTeacher, 'TEACHER', false);
+    studentPendingOwner = await makeUser('student-pending-owner');
+    assistantPendingTeacher = await makeUser('assistant-pending-teacher');
+    // One user, two memberships of X: an accepted role that is not a source
+    // role, and a source role whose invite is pending.
+    await join(X, studentPendingOwner, 'STUDENT', true);
+    await join(X, studentPendingOwner, 'OWNER', false);
+    await join(X, assistantPendingTeacher, 'ASSISTANT', true);
+    await join(X, assistantPendingTeacher, 'TEACHER', false);
     await join(X, teacherWithPendingOwner, 'TEACHER', true);
     await join(X, teacherWithPendingOwner, 'OWNER', false);
   });
@@ -135,5 +145,14 @@ describe.skipIf(!RUN)('import sources are accepted owners and teachers (prepare)
     const prepared = await classroomImport.prepare(teacherWithPendingOwner, importFrom(X));
     if ('error' in prepared) throw new Error(prepared.error);
     expect(prepared.state.configSelections).toEqual({ grading: true, apiKeys: false });
+  });
+
+  it('refuses one user who holds an accepted STUDENT or ASSISTANT role and a pending OWNER or TEACHER invite', async () => {
+    await expect(classroomImport.prepare(studentPendingOwner, importFrom(X))).resolves.toEqual(
+      REFUSED
+    );
+    await expect(classroomImport.prepare(assistantPendingTeacher, importFrom(X))).resolves.toEqual(
+      REFUSED
+    );
   });
 });

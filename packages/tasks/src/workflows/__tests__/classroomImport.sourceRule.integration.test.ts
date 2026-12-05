@@ -43,6 +43,8 @@ describe.skipIf(!RUN)('import sources are accepted owners and teachers (backgrou
   let teacher: string;
   let pendingOwner: string;
   let pendingTeacher: string;
+  let studentPendingOwner: string;
+  let assistantPendingTeacher: string;
   let X: string;
   let Y: string;
 
@@ -73,7 +75,7 @@ describe.skipIf(!RUN)('import sources are accepted owners and teachers (backgrou
   const join = (
     classroomId: string,
     userId: string,
-    role: 'OWNER' | 'TEACHER',
+    role: 'OWNER' | 'TEACHER' | 'ASSISTANT' | 'STUDENT',
     accepted: boolean
   ) =>
     prisma.classroomMembership.create({
@@ -108,6 +110,14 @@ describe.skipIf(!RUN)('import sources are accepted owners and teachers (backgrou
     await join(X, teacher, 'TEACHER', true);
     await join(X, pendingOwner, 'OWNER', false);
     await join(X, pendingTeacher, 'TEACHER', false);
+    studentPendingOwner = await makeUser('student-pending-owner');
+    assistantPendingTeacher = await makeUser('assistant-pending-teacher');
+    // One user, two memberships of X: an accepted role that is not a source
+    // role, and a source role whose invite is pending.
+    await join(X, studentPendingOwner, 'STUDENT', true);
+    await join(X, studentPendingOwner, 'OWNER', false);
+    await join(X, assistantPendingTeacher, 'ASSISTANT', true);
+    await join(X, assistantPendingTeacher, 'TEACHER', false);
   });
 
   afterAll(async () => {
@@ -132,5 +142,14 @@ describe.skipIf(!RUN)('import sources are accepted owners and teachers (backgrou
     await expect(assertSourceAccess(prisma as never, jobOf(X, pendingTeacher))).rejects.toThrow(
       REFUSED
     );
+  });
+
+  it('refuses one user who holds an accepted STUDENT or ASSISTANT role and a pending OWNER or TEACHER invite', async () => {
+    await expect(
+      assertSourceAccess(prisma as never, jobOf(X, studentPendingOwner))
+    ).rejects.toThrow(REFUSED);
+    await expect(
+      assertSourceAccess(prisma as never, jobOf(X, assistantPendingTeacher))
+    ).rejects.toThrow(REFUSED);
   });
 });
