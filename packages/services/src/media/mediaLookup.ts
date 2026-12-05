@@ -264,6 +264,25 @@ export function liveRowsWhere(classroomId: string) {
 }
 
 /**
+ * A classroom's media library: the files its media page lists and its content
+ * can reference — what an import copies from it (`copyLibrary` in
+ * `mediaImportCopy.ts`). Scoped to the classroom and to READY in the query,
+ * like every other media read.
+ *
+ * READY is the whole rule. A browser upload is READY once complete; an agent
+ * upload whose destination was the media store is READY once placed (a library
+ * file like any other, its `placed_ref` its own `media://` ref); one committed
+ * to the content repo is tombstoned (DELETED) as it is committed, so its bytes
+ * travel with the repository, not here. UPLOADING and STAGING rows are files
+ * still arriving, DELETED rows are gone. `deleted_at: null` says the same thing
+ * twice (a tombstone sets both), so a row with one and not the other is never
+ * taken for a live file.
+ */
+export function libraryRowsWhere(classroomId: string) {
+  return { classroom_id: classroomId, status: 'READY' as const, deleted_at: null };
+}
+
+/**
  * One row, scoped to the classroom asking for it.
  *
  * `classroom_id` is in the WHERE clause rather than checked afterwards, so a

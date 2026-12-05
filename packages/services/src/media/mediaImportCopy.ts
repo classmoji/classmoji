@@ -7,6 +7,7 @@ import type { MediaKind } from './mediaKinds.ts';
 import {
   billedBytes,
   findMediaRow,
+  libraryRowsWhere,
   liveRowsWhere,
   mediaRef,
   toMediaRecord,
@@ -60,6 +61,15 @@ export { uuidV5 };
  * The old→new id map lives for the whole import run, so one video embedded in
  * twelve pages is copied once, and a later pass (the slides after the pages,
  * the page covers after the tree) finds it already done.
+ *
+ * ## The rest of the library
+ *
+ * An import that copies pages or decks also brings the files of the source's
+ * media library that nothing copied references (`copyLibrary`), so the new
+ * class's library holds every file the source's does. Same steps, same
+ * proofs, same row shape and quota: the library is READ scoped to the source
+ * and READY (`libraryRowsWhere`), every file a content pass or an earlier run
+ * already copied is reused, and everything else goes through `copyOne`.
  *
  * ## Across runs: a retried import reuses its copies
  *
@@ -204,7 +214,38 @@ export interface MediaImportCopier {
    * `discard` (a LATER commit that failed) leaves it alone.
    */
   keep(): void;
+  /**
+   * Copy the rest of the source's media library: every file of it (see
+   * `libraryRowsWhere`) this run has not already dealt with, referenced or
+   * not, through the same reuse → refusal → reserve → copy path as `prepare`.
+   * A file already copied (by `prepare`, or by an earlier run of the import:
+   * `knownCopies`, or its derived id) is reused, never copied twice. Never
+   * throws for a per-file failure; a failed read of the library throws.
+   */
+  copyLibrary(options?: LibraryCopyOptions): Promise<LibraryCopyResult>;
 }
+
+export interface LibraryCopyOptions {
+  /**
+   * Asked before each file is copied. True stops the pass there: the files not
+   * reached stay uncopied, and a later run of the same import copies them.
+   */
+  shouldStop?: () => boolean;
+  /** After each file is settled (copied, reused or skipped): how many of `total`. */
+  onProgress?: (progress: { done: number; total: number }) => void;
+}
+
+export interface LibraryCopyResult {
+  /** The files in the source's media library. */
+  total: number;
+  /** Of those, the ones with a READY copy in the destination now. */
+  inPlace: number;
+  /** `shouldStop` ended the pass before every file was reached. */
+  stopped: boolean;
+}
+
+/** How many library rows one read takes. Metadata only; the bytes stay in R2. */
+const LIBRARY_PAGE_SIZE = 200;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Finding and rewriting references (pure)
@@ -929,6 +970,26 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
     }
     if (rows.length === 0) return;
 
+    const storage = await destination();
+    if ('reason' in storage) {
+      for (const row of rows) settled.add(row.id);
+      // ONE warning for the lot: every object is skipped for the same reason,
+      // and a course with forty videos would otherwise fill the import's
+      // bounded warning list with forty copies of one sentence.
+      warn(skippedSummary(rows, storage.reason));
+      return;
+    }
+
+    const noRoom: MediaRow[] = [];
+    for (const row of rows) await copyRow(storage, row, noRoom);
+    if (noRoom.length > 0) warn(skippedSummary(noRoom, DESTINATION_FULL_REASON));
+  }
+
+  /**
+   * Whether the destination can take media, and where it goes. Asked once per
+   * run, and only when there is an object to copy.
+   */
+  async function destination(): Promise<{ client: S3Client; bucket: string } | { reason: string }> {
     // Cached for the run, but not a FAILURE: a lookup that threw once must not
     // answer every later pass with the same rejection.
     refusal ??= destinationRefusal(targetClassroomId).catch(error => {
@@ -939,39 +1000,127 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
     const client = r2Client();
     const bucket = mediaBucket();
     if (reason || !client || !bucket) {
-      for (const row of rows) settled.add(row.id);
-      // ONE warning for the lot: every object is skipped for the same reason,
-      // and a course with forty videos would otherwise fill the import's
-      // bounded warning list with forty copies of one sentence.
-      warn(skippedSummary(rows, reason ?? 'media storage is not configured on this deployment'));
-      return;
+      return { reason: reason ?? 'media storage is not configured on this deployment' };
+    }
+    return { client, bucket };
+  }
+
+  /**
+   * One source object this run has proven is the source's and READY: copy it
+   * and record the copy, or push it on `noRoom` when the destination is full.
+   *
+   * One object at a time, whoever calls. Each holds the destination's lock
+   * only for its own SUM and INSERT, and the copies are server-side, so running
+   * them in parallel would buy little and would race this run's own
+   * reservations against each other for no reason.
+   */
+  async function copyRow(
+    { client, bucket }: { client: S3Client; bucket: string },
+    row: MediaRow,
+    noRoom: MediaRow[]
+  ): Promise<void> {
+    settled.add(row.id);
+    const outcome = await copyOne({
+      client,
+      bucket,
+      row,
+      opts,
+      onQuotaFull: full => noRoom.push(full),
+    });
+    if (!outcome) return;
+    copied.set(row.id, outcome.id);
+    await queueCopyProcessing(row, outcome.id);
+    // A copy another attempt made is reused like a known one: not this run's
+    // to discard, and findable by its derived id, so there is no pair to add.
+    if (outcome.made) {
+      created.set(row.id, outcome.id);
+      opts.onCopied?.(row.id, outcome.id);
+    }
+  }
+
+  /**
+   * The library pass. Reads the source's library a page at a time (ids and
+   * metadata; never bytes), in a fixed order, so a later run reaches the same
+   * files in the same order; each page goes through the same steps as
+   * `prepare`, minus the parse: what an earlier pass or run already copied is
+   * reused, the destination is asked once, and everything else is copied one
+   * at a time by `copyRow`.
+   *
+   * A whole library can be far larger than one content pass, so the skips are
+   * gathered across pages and warned about ONCE per reason at the end — the
+   * import's warning list is bounded, and one sentence per page would fill it.
+   */
+  async function copyLibrary(options: LibraryCopyOptions = {}): Promise<LibraryCopyResult> {
+    const libraryIds: string[] = [];
+    const refused: MediaRow[] = [];
+    let refusedReason: string | null = null;
+    const noRoom: MediaRow[] = [];
+    let done = 0;
+    let stopped = false;
+    let cursor: string | null = null;
+
+    // Counted before anything is copied, so the progress total is the
+    // library's size from the first tick.
+    const total = await getPrisma().mediaObject.count({
+      where: libraryRowsWhere(sourceClassroomId),
+    });
+    const tick = () => options.onProgress?.({ done, total: Math.max(total, done) });
+
+    for (;;) {
+      // Ordered by id, the cursor's own column: stable across runs and pages,
+      // and a file added mid-pass lands in a page still to come or a page
+      // already read, never in two.
+      const page = (await getPrisma().mediaObject.findMany({
+        where: libraryRowsWhere(sourceClassroomId),
+        orderBy: { id: 'asc' },
+        take: LIBRARY_PAGE_SIZE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      })) as MediaRow[];
+      if (page.length === 0) break;
+      cursor = page[page.length - 1].id;
+      for (const row of page) libraryIds.push(row.id);
+
+      // What this run already settled (a content pass's copy, or its skip) and
+      // what an earlier run copied are done; the rest is copied here.
+      const fresh = page.filter(row => !settled.has(row.id));
+      const wanted = new Set(fresh.map(row => row.id));
+      if (wanted.size > 0) await reuseKnownCopies(wanted);
+      const rows = fresh.filter(row => wanted.has(row.id));
+      done += page.length - rows.length;
+      tick();
+
+      if (rows.length > 0) {
+        if (options.shouldStop?.()) {
+          stopped = true;
+          break;
+        }
+        const storage = await destination();
+        if ('reason' in storage) {
+          for (const row of rows) settled.add(row.id);
+          refused.push(...rows);
+          refusedReason = storage.reason;
+          done += rows.length;
+          tick();
+        } else {
+          for (const row of rows) {
+            if (options.shouldStop?.()) {
+              stopped = true;
+              break;
+            }
+            await copyRow(storage, row, noRoom);
+            done += 1;
+            tick();
+          }
+          if (stopped) break;
+        }
+      }
+      if (page.length < LIBRARY_PAGE_SIZE) break;
     }
 
-    // One object at a time. Each holds the destination's lock only for its own
-    // SUM and INSERT, and the copies are server-side, so running them in
-    // parallel would buy little and would race this run's own reservations
-    // against each other for no reason.
-    const noRoom: MediaRow[] = [];
-    for (const row of rows) {
-      settled.add(row.id);
-      const outcome = await copyOne({
-        client,
-        bucket,
-        row,
-        opts,
-        onQuotaFull: full => noRoom.push(full),
-      });
-      if (!outcome) continue;
-      copied.set(row.id, outcome.id);
-      await queueCopyProcessing(row, outcome.id);
-      // A copy another attempt made is reused like a known one: not this run's
-      // to discard, and findable by its derived id, so there is no pair to add.
-      if (outcome.made) {
-        created.set(row.id, outcome.id);
-        opts.onCopied?.(row.id, outcome.id);
-      }
-    }
+    if (refused.length > 0 && refusedReason) warn(skippedSummary(refused, refusedReason));
     if (noRoom.length > 0) warn(skippedSummary(noRoom, DESTINATION_FULL_REASON));
+    const inPlace = libraryIds.filter(id => copied.has(id)).length;
+    return { total: Math.max(total, libraryIds.length), inPlace, stopped };
   }
 
   /**
@@ -1032,5 +1181,6 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
     copiedIdFor: sourceMediaId => copied.get(sourceMediaId) ?? null,
     discard,
     keep: () => created.clear(),
+    copyLibrary,
   };
 }
