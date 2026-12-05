@@ -1,0 +1,188 @@
+/**
+ * The links phase: `import-links` runs last, after modules, and only for a job
+ * that carries the phase. A job made before links were copied has none: the
+ * orchestrator never plans it and finishes the job as before (whichever of the
+ * web app and the worker was deployed first). The child hands the service
+ * every id map on the job (`calendar_events` included) and saves the counts it
+ * answers, the links in place; a failure fails the job in `links`, and the
+ * finished row says so.
+ *
+ * The job row is a small in-memory store; the other children are stubbed with
+ * `triggerAndWait`. `@classmoji/services/import-progress` is real.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@trigger.dev/sdk', () => ({
+  task: (config: unknown) => config,
+  logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
+}));
+
+type Row = Record<string, unknown>;
+let jobRow: Row | null = null;
+const db = {
+  importJob: {
+    findUnique: vi.fn(async () => (jobRow ? { ...jobRow } : null)),
+    update: vi.fn(async ({ data }: { data: Row }) => {
+      jobRow = { ...(jobRow ?? {}), ...data };
+      return { ...jobRow };
+    }),
+  },
+  classroomMembership: { findFirst: vi.fn(async () => ({ id: 'membership-1' })) },
+  quiz: { count: vi.fn(async () => 0) },
+  form: { count: vi.fn(async () => 0) },
+  mediaObject: { count: vi.fn(async () => 0) },
+};
+vi.mock('@classmoji/database', () => ({ default: () => db }));
+
+const copyImportLinks = vi.fn();
+const recordForActor = vi.fn(async () => ({ written: 1, missed: 0 }));
+vi.mock('@classmoji/services', () => ({
+  ClassmojiService: {
+    importLinks: { copyImportLinks: (...a: unknown[]) => copyImportLinks(...a) },
+    audit: { recordForActor, recordSystem: vi.fn() },
+    subscription: { getProStateForClassroomId: async () => ({ isPro: true }) },
+    planLimits: { contentAllowance: async () => ({ limit: null, used: 0 }) },
+  },
+  describeTokenMintError: vi.fn(),
+  getGitProvider: vi.fn(),
+}));
+vi.mock('@classmoji/services/import-progress', async importOriginal => importOriginal());
+vi.mock('../../helpers/cloneContentRepo.ts', () => ({ cloneContentRepo: vi.fn() }));
+
+const { buildInitialProgress, withIdMaps } = await import('@classmoji/services/import-progress');
+const { classroomImportTask, importModulesTask, importLinksTask } =
+  await import('../classroomImport.ts');
+
+const runOrchestrator = (payload: unknown) =>
+  (classroomImportTask as unknown as { run: (p: unknown) => Promise<unknown> }).run(payload);
+const runLinks = (payload: { importJobId: string }) =>
+  (importLinksTask as unknown as { run: (p: unknown) => Promise<unknown> }).run(payload);
+
+const order: string[] = [];
+const modulesStep = vi.fn(async () => {
+  order.push('modules');
+  return { ok: true };
+});
+const linksStep = vi.fn(async () => {
+  order.push('links');
+  return { ok: true };
+});
+(importModulesTask as unknown as { triggerAndWait: unknown }).triggerAndWait = modulesStep;
+(importLinksTask as unknown as { triggerAndWait: unknown }).triggerAndWait = linksStep;
+
+const ACTOR = { userId: 'owner-1', role: 'OWNER', tool: 'web:classroom.import' };
+
+const jobWith = (progress: unknown): Row => ({
+  id: 'job-1',
+  classroom_id: 'target',
+  source_classroom_id: 'source',
+  requested_by: 'owner-1',
+  status: 'PENDING',
+  phase: null,
+  selections: { content: { modules: true } },
+  progress,
+  warnings: [],
+  error: null,
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  order.length = 0;
+});
+
+describe('classroom-import: the links phase in the plan', () => {
+  it('runs last, after modules, for a job that carries the phase', async () => {
+    jobRow = jobWith(buildInitialProgress({ modules: true, links: true }));
+    await runOrchestrator({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(order).toEqual(['modules', 'links']);
+    expect(jobRow?.status).toBe('COMPLETED');
+  });
+
+  it('is never planned for a job made before links were copied, which completes as before', async () => {
+    const progress = buildInitialProgress({ modules: true });
+    const { links: _links, ...phases } = progress.phases;
+    jobRow = jobWith({ ...progress, phases });
+    await runOrchestrator({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(order).toEqual(['modules']);
+    expect(linksStep).not.toHaveBeenCalled();
+    expect(jobRow?.status).toBe('COMPLETED');
+  });
+
+  it('is not planned when the phase is skipped', async () => {
+    jobRow = jobWith(buildInitialProgress({ modules: true }));
+    await runOrchestrator({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(linksStep).not.toHaveBeenCalled();
+  });
+
+  it('is skipped on resume once done', async () => {
+    jobRow = jobWith(
+      buildInitialProgress({ modules: true, links: true }) as unknown as Record<string, unknown>
+    );
+    const progress = jobRow.progress as { phases: Record<string, unknown> };
+    progress.phases.modules = { status: 'done' };
+    progress.phases.links = { status: 'done' };
+    await runOrchestrator({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(order).toEqual([]);
+  });
+
+  it('a failure fails the job in `links`, and the finished row says so', async () => {
+    jobRow = jobWith(buildInitialProgress({ modules: true, links: true }));
+    linksStep.mockImplementationOnce(async () => ({ ok: false, error: new Error('db away') }));
+    await runOrchestrator({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(jobRow).toMatchObject({ status: 'FAILED', phase: 'links' });
+    const progress = jobRow?.progress as { phases: { links: { status: string } } } | undefined;
+    expect(progress?.phases.links.status).toBe('failed');
+    const [, row] = recordForActor.mock.calls[0] as unknown as [unknown, Row];
+    expect(row.data).toMatchObject({ status: 'failed', failed_phase: 'links' });
+  });
+});
+
+describe('import-links: the child', () => {
+  it('hands the service every id map on the job and saves the links in place', async () => {
+    jobRow = jobWith(
+      withIdMaps(buildInitialProgress({ modules: true, links: true }), {
+        repositories: { r: 'r2' },
+        quizzes: { q: 'q2' },
+        pages: { p: 'p2' },
+        slides: { s: 's2' },
+        forms: { f: 'f2' },
+        calendar_events: { e: 'e2' },
+        modules: { m: 'm2' },
+      })
+    );
+    copyImportLinks.mockResolvedValue({ content_links: 5, calendar_links: 2, left_out: 1 });
+
+    await runLinks({ importJobId: 'job-1' });
+
+    expect(copyImportLinks).toHaveBeenCalledWith({
+      sourceClassroomId: 'source',
+      targetClassroomId: 'target',
+      idMaps: {
+        repositories: { r: 'r2' },
+        quizzes: { q: 'q2' },
+        pages: { p: 'p2' },
+        slides: { s: 's2' },
+        forms: { f: 'f2' },
+        calendar_events: { e: 'e2' },
+      },
+    });
+    const progress = jobRow?.progress as {
+      phases: { links: { status: string } };
+      counts: Record<string, number>;
+    };
+    expect(progress.phases.links.status).toBe('done');
+    expect(progress.counts).toMatchObject({ content_links: 5, calendar_links: 2 });
+    // Left out by design is not a warning.
+    expect(jobRow?.warnings).toEqual([]);
+  });
+
+  it('reads a job with no maps as empty ones', async () => {
+    jobRow = jobWith(buildInitialProgress({ links: true }));
+    copyImportLinks.mockResolvedValue({ content_links: 0, calendar_links: 0, left_out: 0 });
+    await runLinks({ importJobId: 'job-1' });
+    expect(copyImportLinks.mock.calls[0][0]).toMatchObject({
+      idMaps: { pages: {}, slides: {}, calendar_events: {} },
+    });
+  });
+});

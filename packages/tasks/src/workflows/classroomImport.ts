@@ -11,13 +11,14 @@
  * minutes in it, with the browser watching a spinner and no way to tell a slow
  * import from a dead one.
  *
- * Topology — one orchestrator, four children, each awaited in order:
+ * Topology — one orchestrator, five children, each awaited in order:
  *
  *   classroom-import (orchestrator, maxAttempts 1, maxDuration 3600)
  *     ├─ import-content-repo   provision the target content repo   (before templates)
  *     ├─ import-templates      duplicate + relink template repos
  *     ├─ import-content        clone/push the content repo, then Page/Slide rows
- *     └─ import-modules        module containers, remapped onto every earlier id
+ *     ├─ import-modules        module containers, remapped onto every earlier id
+ *     └─ import-links          coursework ↔ content and calendar links (last)
  *
  * Children rather than inline steps because each is a separately retryable unit
  * of work with its own failure surface, and because a child's output is visible
@@ -1250,6 +1251,73 @@ export const importModulesTask = task({
   },
 });
 
+/**
+ * Copy the links LAST: a link is written only once both of its ends exist in
+ * the target, and its ends come from every earlier phase — pages and decks
+ * from content, quizzes and their assignments from the create request and
+ * from modules, repositories, forms and calendar events from the create
+ * request. All of those reach this run as the job's id maps.
+ *
+ * What it copies: each page's and deck's links to a repository, an
+ * assignment or a quiz (a quiz's source material, in its order), and each
+ * calendar event's links to pages, decks and assignments (with the month
+ * view's star), whenever both ends were copied (`importLinks.copyImportLinks`).
+ * A link with an end that was not copied is left out and logged, never warned:
+ * the importer did not choose that end. Database only and idempotent (each
+ * copy's id is derived from its source row), so a retry adds what a failed
+ * run missed and nothing twice; the counts are the links in place.
+ *
+ * Runs only for a job that carries the phase: a job made before links were
+ * copied has none, and the orchestrator never plans it.
+ */
+export const importLinksTask = task({
+  id: 'import-links',
+  // Database only and idempotent (see above), so a connection blip retries.
+  ...retryOnDatabaseBlip,
+  maxDuration: 900,
+  run: async ({ importJobId }: { importJobId: string }) => {
+    const prisma = getPrisma();
+    const job = await loadJob(prisma, importJobId);
+    const writer = new ProgressWriter(prisma, job);
+
+    writer.patch({ phase: 'links', status: 'running' });
+    await writer.flush();
+
+    const idMaps = job.progress.id_maps ?? {};
+    const summary = await ClassmojiService.importLinks.copyImportLinks({
+      sourceClassroomId: job.source_classroom_id,
+      targetClassroomId: job.classroom_id,
+      idMaps: {
+        repositories: idMaps.repositories ?? {},
+        quizzes: idMaps.quizzes ?? {},
+        pages: idMaps.pages ?? {},
+        slides: idMaps.slides ?? {},
+        forms: idMaps.forms ?? {},
+        calendar_events: idMaps.calendar_events ?? {},
+      },
+    });
+    if (summary.left_out > 0) {
+      logger.info('import: links left out (an end was not copied)', {
+        importJobId,
+        leftOut: summary.left_out,
+      });
+    }
+
+    writer.mergeCounts({
+      content_links: summary.content_links,
+      calendar_links: summary.calendar_links,
+    });
+    writer.patch({
+      phase: 'links',
+      status: 'done',
+      summary: `${summary.content_links} content link${summary.content_links === 1 ? '' : 's'}, ${summary.calendar_links} calendar link${summary.calendar_links === 1 ? '' : 's'}`,
+    });
+    await writer.flush();
+
+    return summary;
+  },
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Orchestrator
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1392,6 +1460,12 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
     }
     if (selections.modules) {
       plan.push({ name: 'modules', child: importModulesTask, keys: ['modules'] });
+    }
+    // Last, and only for a job that carries the phase: one made before links
+    // were copied has none (absent = skipped), and is finished without it.
+    const links = job.progress.phases.links;
+    if (links && links.status !== 'skipped') {
+      plan.push({ name: 'links', child: importLinksTask, keys: ['links'] });
     }
 
     for (const step of plan) {
