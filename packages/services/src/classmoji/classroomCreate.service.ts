@@ -121,8 +121,8 @@ export const GITHUB_REQUIRED_MESSAGE = 'Creating a classroom currently requires 
 /**
  * The create wizard's slug rule, the same as the web's `slugify`
  * (apps/webapp `_user.create-classroom/utils.ts`). Not the services'
- * `classroomSlug.slugify`, which coerces a non-string with `String()`: a
- * request body's non-string name throws here, as it did in the web action.
+ * `classroomSlug.slugify`, which coerces a non-string with `String()`; both
+ * creates refuse a name that is not text before it gets here.
  */
 const slugifyName = (str: string) =>
   str
@@ -259,14 +259,21 @@ export async function createGithub({
   // rather than failing the creation over a rendering preference.
   const initialTimeZone = canonicalTimeZone(browserTimeZone);
 
-  if (!name) {
+  // A name is text (not trimmed here, as before); anything else is no name.
+  if (!name || typeof name !== 'string') {
     return refuse('name_required', 'Classroom name is required');
+  }
+
+  // A Github organization row is named by its text id; anything else is
+  // answered as a missing one.
+  if (typeof gitOrgId !== 'string' || !gitOrgId) {
+    return refuse('git_org_not_found', 'GitHub organization not found');
   }
 
   // Get GitOrganization. Reassigned by the installation guard below, which may
   // hand back a repaired row carrying the installation id (and current login).
   let gitOrg = await getPrisma().gitOrganization.findUnique({
-    where: { id: gitOrgId as string },
+    where: { id: gitOrgId },
   });
 
   // A row that is not a Github organization is answered as a missing one.
@@ -353,9 +360,7 @@ export async function createGithub({
   // create below retries down `slug`, `slug-{org}`, `slug-N` and the row's own
   // slug is what gets returned.
   const slug =
-    slugInput && typeof slugInput === 'string'
-      ? slugifyName(slugInput)
-      : slugifyName(name as string);
+    slugInput && typeof slugInput === 'string' ? slugifyName(slugInput) : slugifyName(name);
 
   // An empty slug is not a URL. Refuse here rather than store one and let the
   // global unique index reject the next classroom that also slugifies to ''.
@@ -451,7 +456,7 @@ export async function createGithub({
             data: {
               git_org_id: orgId,
               slug: classroomSlug,
-              name: name as string,
+              name,
               content_namespace: contentNamespace,
               content_repo: contentRepo,
               created_by: user.id,

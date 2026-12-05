@@ -15,6 +15,8 @@ type Membership = { classroom_id: string; user_id: string; role: string };
 
 const db = vi.hoisted(() => ({
   memberships: [] as Membership[],
+  /** More rows the mock returns, of another classroom (none unless a test adds them). */
+  extraRows: [] as Membership[],
   findMany: vi.fn(),
   importJobCreate: vi.fn(),
 }));
@@ -36,7 +38,8 @@ vi.mock('@classmoji/database', () => ({
                 m.user_id === user_id &&
                 (!role || role.in.includes(m.role))
             )
-            .map(m => ({ role: m.role }))
+            .concat(db.extraRows)
+            .map(m => ({ role: m.role, classroom_id: m.classroom_id }))
         );
       },
     },
@@ -72,6 +75,7 @@ const queried = () => {
 beforeEach(() => {
   vi.clearAllMocks();
   db.memberships = [];
+  db.extraRows = [];
 });
 
 describe('classroomImport.prepare: who may import from a classroom', () => {
@@ -84,7 +88,7 @@ describe('classroomImport.prepare: who may import from a classroom', () => {
     await expect(prepare('user-a', importFrom('class-b'))).resolves.toEqual(REFUSED);
     expect(queried()).toEqual({
       where: { classroom_id: 'class-b', user_id: 'user-a', role: { in: ['OWNER', 'TEACHER'] } },
-      select: { role: true },
+      select: { role: true, classroom_id: true },
     });
   });
 
@@ -129,6 +133,28 @@ describe('classroomImport.prepare: who may import from a classroom', () => {
     await expect(prepare('user-a', importFrom('class-src'))).resolves.toMatchObject({
       state: { preparedFor: 'user-a', importRequested: true },
     });
+  });
+
+  it('checks the membership rows read against the source id', async () => {
+    // The mock returns rows for two classrooms.
+    db.memberships = [{ classroom_id: 'class-src', user_id: 'user-a', role: 'OWNER' }];
+    db.extraRows = [{ classroom_id: 'class-other', user_id: 'user-a', role: 'OWNER' }];
+
+    await expect(prepare('user-a', importFrom('class-src'))).resolves.toEqual(REFUSED);
+  });
+
+  it.each([
+    ['an object', { id: 'class-a' }],
+    ['a list', ['class-a']],
+    ['a number', 42],
+    ['empty', ''],
+  ])('refuses a source id that is %s, without asking the database', async (_label, source) => {
+    db.memberships = [{ classroom_id: 'class-a', user_id: 'user-a', role: 'OWNER' }];
+
+    await expect(
+      prepare('user-a', { ...importFrom('class-a'), sourceClassroomId: source })
+    ).resolves.toEqual(REFUSED);
+    expect(db.findMany).not.toHaveBeenCalled();
   });
 
   it('asks nothing when no import is requested, and binds the state to the user', async () => {

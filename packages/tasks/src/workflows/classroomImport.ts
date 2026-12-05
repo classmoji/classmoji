@@ -48,6 +48,7 @@ import {
   CLASSROOM_IMPORT_TASK_ID,
   type ClassroomImportPayload,
 } from '@classmoji/services/classroom-import-contract';
+import { parseStoredSelections } from '@classmoji/services/classroom-import-request';
 /*
  * The zero-import progress module, via its package subpath export; tsc and the
  * bundler both resolve it.
@@ -116,12 +117,19 @@ interface LoadedImportJob {
 /**
  * Load the job row and give its Json columns their real shapes. Throws when the
  * row is gone — a run whose job was deleted (the classroom was removed
- * mid-import) has nothing to do and nowhere to report.
+ * mid-import) has nothing to do and nowhere to report — and when its
+ * `selections` are not of the shape a create stores (`parseStoredSelections`:
+ * the switches are read as booleans, the repositories as `{ id, includeQuizzes }`),
+ * which ends the run FAILED.
  */
 async function loadJob(prisma: PrismaClient, importJobId: string): Promise<LoadedImportJob> {
   const job = await prisma.importJob.findUnique({ where: { id: importJobId } });
   if (!job) {
     throw new Error(`ImportJob ${importJobId} no longer exists`);
+  }
+  const selections = parseStoredSelections(job.selections);
+  if (!selections) {
+    throw new Error(`ImportJob ${importJobId} has selections of an unexpected shape`);
   }
   return {
     id: job.id,
@@ -130,7 +138,7 @@ async function loadJob(prisma: PrismaClient, importJobId: string): Promise<Loade
     requested_by: job.requested_by,
     status: job.status,
     phase: job.phase,
-    selections: (job.selections ?? {}) as unknown as ImportJobSelections,
+    selections,
     progress: (job.progress ?? {}) as unknown as ImportProgress,
     warnings: (job.warnings ?? []) as unknown as string[],
   };

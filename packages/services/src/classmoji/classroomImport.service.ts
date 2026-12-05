@@ -41,6 +41,7 @@ import {
   type ClassroomImportPayload,
 } from './classroomImport.contract.ts';
 import { resolveSourceAccess, SOURCE_ROLES } from './classroomImportSource.ts';
+import { parseImportRequest, type ImportRepositoryRequest } from './classroomImportRequest.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as entitlementService from './entitlement.service.ts';
@@ -49,6 +50,9 @@ import * as importLinksService from './importLinks.service.ts';
 import * as repositoryImportService from './repositoryImport.service.ts';
 import { getProStateForClassroomId } from './subscription.service.ts';
 import * as templateImportService from './templateImport.service.ts';
+
+/** The refusal for a source the creator may not use, or a request of the wrong shape. */
+const SOURCE_REFUSAL = 'You must own or teach the source classroom to import from it';
 
 /** The warning for links this request could not copy and no run will. */
 const LINK_COPY_FAILED = 'link copy failed';
@@ -129,7 +133,7 @@ export interface ImportRequestState {
   configSelections: Record<string, boolean>;
   contentSelections: Record<string, boolean>;
   anyConfigSelected: boolean;
-  requestedRepos: Array<{ id: string; includeQuizzes?: boolean }>;
+  requestedRepos: ImportRepositoryRequest[];
   importRequested: boolean;
   importWarnings: string[];
   unreachableSourceOrg: string | null;
@@ -138,26 +142,29 @@ export interface ImportRequestState {
 
 /**
  * Every import check that can refuse the create; runs BEFORE the classroom is
- * created.
+ * created. `importConfig` is the request's, read by its types first
+ * (`parseImportRequest`): nothing below sees the request itself.
  */
 export async function prepare(
   userId: string,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  importConfig: any
+  importConfig: unknown
 ): Promise<{ error: string } | { state: ImportRequestState }> {
   const user = { id: userId };
   // ALL validation that can refuse creation must run BEFORE the transaction —
   // returning an error after it leaves an orphaned classroom that also blocks
   // a same-slug retry. Source-ownership for imports is part of that gate.
-  const sourceClassroomId: string | undefined = importConfig?.sourceClassroomId;
+  const parsed = parseImportRequest(importConfig);
+  if (!parsed.ok) return { error: SOURCE_REFUSAL };
+  const request = parsed.request;
+  const sourceClassroomId: string | undefined = request.sourceClassroomId ?? undefined;
   // Reassigned below when a non-owner requests the source's API keys — the
   // sanitized object is what reaches both the inline apply and the job row.
-  let configSelections: Record<string, boolean> = importConfig?.config ?? {};
+  let configSelections: Record<string, boolean> = request.config;
   // A COPY of the request's content toggles: the GitHub pre-flight below drops
   // the ones this environment cannot honor, and everything downstream (the
   // `wants*` flags, the phase totals, whether a job is created at all, and the
   // selections persisted on the job for a later retry) reads them from here.
-  const contentSelections: Record<string, boolean> = { ...(importConfig?.content ?? {}) };
+  const contentSelections: Record<string, boolean> = { ...request.content };
   // Two DIFFERENT questions, deliberately not one variable:
   //   `anyConfigRequested` — what the request asked for, used only to decide
   //     whether an import was attempted at all. Must stay pre-strip, so that a
@@ -168,8 +175,7 @@ export async function prepare(
   const anyConfigRequested = Object.values(configSelections).some(Boolean);
   let anyConfigSelected = anyConfigRequested;
   const anyContentSelected = Object.values(contentSelections).some(Boolean);
-  const requestedRepos: Array<{ id: string; includeQuizzes?: boolean }> =
-    importConfig?.repositories ?? [];
+  const requestedRepos = request.repositories;
   const importRequested =
     !!sourceClassroomId && (requestedRepos.length > 0 || anyConfigRequested || anyContentSelected);
 
@@ -180,7 +186,7 @@ export async function prepare(
   /** The one sentence that explains the skipped content to the user. */
   let githubUnavailableNote: string | null = null;
 
-  if (importRequested) {
+  if (importRequested && sourceClassroomId) {
     // The picker only OFFERS classrooms the user owns or teaches, but every id
     // here arrives from the request body — re-verify server-side before copying
     // anything, so content cannot be lifted out of a classroom the requester has
@@ -195,15 +201,19 @@ export async function prepare(
         user_id: user.id,
         role: { in: [...SOURCE_ROLES] },
       },
-      select: { role: true },
+      select: { role: true, classroom_id: true },
     });
+    // The source is one classroom.
+    if (sourceMemberships.some(m => m.classroom_id !== sourceClassroomId)) {
+      return { error: SOURCE_REFUSAL };
+    }
 
     const access = resolveSourceAccess(
       sourceMemberships.map(m => m.role),
       configSelections
     );
     if (!access.allowed) {
-      return { error: 'You must own or teach the source classroom to import from it' };
+      return { error: SOURCE_REFUSAL };
     }
 
     // The sanitized selections replace the request's: this is what reaches both
@@ -346,7 +356,7 @@ export async function run({
   let importResult = null;
   let configSummary: classroomConfigImportService.ConfigImportSummary | null = null;
   /** Source repositories that survived the ownership filter (drives templates). */
-  let repoConfigs: Array<{ id: string; includeQuizzes?: boolean }> = [];
+  let repoConfigs: ImportRepositoryRequest[] = [];
   /** Whether quizzes may be copied into the new classroom at all (see below). */
   let copyQuizzes = false;
   /** Whether the forms were asked for, and what their copy made. */

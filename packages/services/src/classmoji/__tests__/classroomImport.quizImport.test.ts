@@ -101,7 +101,9 @@ vi.mock('../importProgress.ts', async importOriginal => {
 vi.mock('@classmoji/database', () => ({
   default: () => ({
     // The requester owns the source classroom.
-    classroomMembership: { findMany: vi.fn().mockResolvedValue([{ role: 'OWNER' }]) },
+    classroomMembership: {
+      findMany: vi.fn().mockResolvedValue([{ role: 'OWNER', classroom_id: 'source-1' }]),
+    },
     classroomSettings: { findUnique: (...a: unknown[]) => mocks.settingsFindUnique(...a) },
     repository: {
       findMany: vi.fn().mockResolvedValue([{ id: 'repo-1', template: null }, { id: 'repo-2' }]),
@@ -277,7 +279,8 @@ describe('classroom import: quizzes', () => {
   it('decides after the settings copy, so a copied quizzes switch counts', async () => {
     // The copy may carry `quizzes_enabled: false` from the source classroom;
     // asking before it had landed would read the new classroom's default.
-    await call(REPOS, { settings: true });
+    // `features` is the settings group that carries `quizzes_enabled`.
+    await call(REPOS, { features: true });
 
     expect(mocks.importClassroomConfig).toHaveBeenCalledOnce();
     expect(mocks.importClassroomConfig.mock.calls[0][1]).toBe('new-classroom');
