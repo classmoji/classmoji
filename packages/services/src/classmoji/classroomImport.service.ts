@@ -1137,6 +1137,21 @@ export interface AgentJobPhase {
 
 export const AGENT_JOB_WARNINGS_MAX = 50;
 export const AGENT_JOB_WARNING_MAX_CHARS = 300;
+/** The error, the job's line and each phase's summary and note. */
+export const AGENT_JOB_TEXT_MAX_CHARS = 500;
+/** Labels: the phase column, each phase's label and each part of the final line. */
+export const AGENT_JOB_LABEL_MAX_CHARS = 200;
+
+/**
+ * A string from the row as an agent is handed it: control characters
+ * (line breaks included) become a space, then it is cut to `max`.
+ */
+const agentText = (value: string, max: number) =>
+  value
+    // oxlint-disable-next-line no-control-regex -- matching them is the point
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .trim()
+    .slice(0, max);
 
 /** The counts an agent is shown (`ImportSummaryCounts`), by name. */
 const AGENT_JOB_COUNT_KEYS = [
@@ -1202,13 +1217,19 @@ const agentPhase = (key: ImportPhaseKey, raw: unknown): AgentJobPhase | null => 
   }
   const state = raw.status as ImportPhaseStatus;
   if (state === 'skipped') return null;
-  const phase: AgentJobPhase = { key, label: IMPORT_PHASE_LABELS[key], state };
+  const phase: AgentJobPhase = {
+    key,
+    label: agentText(IMPORT_PHASE_LABELS[key], AGENT_JOB_LABEL_MAX_CHARS),
+    state,
+  };
   if ((COUNTED_PHASE_KEYS as readonly string[]).includes(key)) {
-    if (typeof raw.done === 'number') phase.done = raw.done;
-    if (typeof raw.total === 'number') phase.total = raw.total;
+    if (typeof raw.done === 'number' && Number.isFinite(raw.done)) phase.done = raw.done;
+    if (typeof raw.total === 'number' && Number.isFinite(raw.total)) phase.total = raw.total;
   }
-  if (typeof raw.summary === 'string') phase.summary = raw.summary;
-  if (typeof raw.note === 'string') phase.note = raw.note;
+  if (typeof raw.summary === 'string') {
+    phase.summary = agentText(raw.summary, AGENT_JOB_TEXT_MAX_CHARS);
+  }
+  if (typeof raw.note === 'string') phase.note = agentText(raw.note, AGENT_JOB_TEXT_MAX_CHARS);
   return phase;
 };
 
@@ -1222,39 +1243,53 @@ export function toAgentJobView(job: Omit<ImportJobRow, 'classroom_id'>): AgentJo
     return phase ? [phase] : [];
   });
   const parts = Array.isArray(progress.parts)
-    ? progress.parts.filter((part): part is string => typeof part === 'string')
+    ? progress.parts
+        .filter((part): part is string => typeof part === 'string')
+        .map(part => agentText(part, AGENT_JOB_LABEL_MAX_CHARS))
     : [];
   const rawCounts = isRecord(progress.counts) ? progress.counts : {};
   const counts: AgentJobView['counts'] = {};
   for (const key of AGENT_JOB_COUNT_KEYS) {
     const value = rawCounts[key];
-    if (typeof value === 'number' || typeof value === 'boolean') counts[key] = value;
+    if ((typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean') {
+      counts[key] = value;
+    }
   }
   const allWarnings = (Array.isArray(view.warnings) ? view.warnings : []).filter(
     (warning): warning is string => typeof warning === 'string'
   );
-  const warnings = allWarnings
+  const cleaned = allWarnings.map(warning => agentText(warning, Infinity));
+  const warnings = cleaned
     .slice(0, AGENT_JOB_WARNINGS_MAX)
     .map(warning => warning.slice(0, AGENT_JOB_WARNING_MAX_CHARS));
   const cut =
-    allWarnings.length > AGENT_JOB_WARNINGS_MAX ||
-    allWarnings.some(warning => warning.length > AGENT_JOB_WARNING_MAX_CHARS);
+    cleaned.length > AGENT_JOB_WARNINGS_MAX ||
+    cleaned.some(warning => warning.length > AGENT_JOB_WARNING_MAX_CHARS);
+  const error = view.error === null ? null : agentText(view.error, AGENT_JOB_TEXT_MAX_CHARS);
 
   // The banner's line in each state: what was imported, why it stopped, or
-  // how far along it is (from the phases read above, nothing else).
-  const summary =
+  // how far along it is, from the phases this view kept (a dropped or
+  // malformed one counts as skipped, so the percent is always a number).
+  const percent = overallPercent({
+    phases: Object.fromEntries(
+      phases.map(p => [p.key, { status: p.state, done: p.done ?? 0, total: p.total ?? 0 }])
+    ),
+  } as unknown as ImportProgress);
+  const summary = agentText(
     view.status === 'COMPLETED'
       ? parts.length > 0
         ? `Imported ${parts.join(', ')}.`
         : 'Everything selected has been imported.'
       : view.status === 'FAILED'
-        ? view.error || 'The import could not finish.'
-        : `${overallPercent({ phases: rawPhases } as unknown as ImportProgress)}% done.`;
+        ? error || 'The import could not finish.'
+        : `${percent}% done.`,
+    AGENT_JOB_TEXT_MAX_CHARS
+  );
 
   return {
     id: view.id,
     status: view.status,
-    phase: view.phase,
+    phase: view.phase === null ? null : agentText(view.phase, AGENT_JOB_LABEL_MAX_CHARS),
     retryable: view.status === 'FAILED',
     summary,
     phases,
@@ -1262,7 +1297,7 @@ export function toAgentJobView(job: Omit<ImportJobRow, 'classroom_id'>): AgentJo
     counts,
     warnings,
     ...(cut ? { warnings_total: allWarnings.length } : {}),
-    error: view.error,
+    error,
     updated_at: view.updated_at,
   };
 }

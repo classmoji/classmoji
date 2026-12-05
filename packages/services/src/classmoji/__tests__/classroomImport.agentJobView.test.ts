@@ -14,6 +14,8 @@ vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
 vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
 
 const {
+  AGENT_JOB_LABEL_MAX_CHARS,
+  AGENT_JOB_TEXT_MAX_CHARS,
   AGENT_JOB_WARNING_MAX_CHARS,
   AGENT_JOB_WARNINGS_MAX,
   STALLED_AFTER_MS,
@@ -190,5 +192,83 @@ describe('toAgentJobView: status, retry and the line', () => {
       summary: 'boom',
       error: 'boom',
     });
+  });
+});
+
+describe('toAgentJobView: every string bounded and clean', () => {
+  const LONG = 'x'.repeat(5000);
+
+  it(`cuts the error and the line to ${AGENT_JOB_TEXT_MAX_CHARS} characters, without control characters`, () => {
+    const view = toAgentJobView(
+      row({ status: 'FAILED', error: `Prisma failed:\n\tquery\u0000${LONG}` })
+    );
+    expect(view.error).toHaveLength(AGENT_JOB_TEXT_MAX_CHARS);
+    expect(view.error?.startsWith('Prisma failed: query x')).toBe(true);
+    expect(view.summary).toBe(view.error);
+    expect(JSON.stringify(view)).not.toMatch(/\\[ntu]/);
+  });
+
+  it(`cuts each phase's summary and note to ${AGENT_JOB_TEXT_MAX_CHARS}, and each part to ${AGENT_JOB_LABEL_MAX_CHARS}`, () => {
+    const view = toAgentJobView(
+      row({
+        status: 'COMPLETED',
+        progress: {
+          phases: {
+            config: { status: 'done', summary: `a\r\n${LONG}` },
+            pages: { status: 'done', done: 1, total: 1, note: `b\u2028${LONG}` },
+          },
+          parts: [`c\n${LONG}`],
+        },
+      })
+    );
+    const [config, pages] = view.phases;
+    expect(config.summary).toHaveLength(AGENT_JOB_TEXT_MAX_CHARS);
+    expect(config.summary?.startsWith('a x')).toBe(true);
+    expect(pages.note).toHaveLength(AGENT_JOB_TEXT_MAX_CHARS);
+    expect(pages.note?.startsWith('b x')).toBe(true);
+    expect(view.parts).toEqual([`c ${'x'.repeat(AGENT_JOB_LABEL_MAX_CHARS - 2)}`]);
+    // Built from the cut parts, and itself never past the text bound.
+    expect(view.summary).toBe(`Imported ${view.parts[0]}.`);
+    expect(view.summary.length).toBeLessThanOrEqual(AGENT_JOB_TEXT_MAX_CHARS);
+    for (const phase of view.phases) {
+      expect(phase.label.length).toBeLessThanOrEqual(AGENT_JOB_LABEL_MAX_CHARS);
+    }
+  });
+
+  it(`cuts the line itself to ${AGENT_JOB_TEXT_MAX_CHARS} when its parts add up past it`, () => {
+    const view = toAgentJobView(
+      row({ status: 'COMPLETED', progress: { phases: {}, parts: Array(5).fill(LONG) } })
+    );
+    expect(view.summary).toHaveLength(AGENT_JOB_TEXT_MAX_CHARS);
+  });
+
+  it('cuts the phase column, and strips control characters from warnings', () => {
+    const view = toAgentJobView(row({ phase: `content\n${LONG}`, warnings: ['one\ntwo'] }));
+    expect(view.phase).toHaveLength(AGENT_JOB_LABEL_MAX_CHARS);
+    expect(view.warnings).toEqual(['one two']);
+  });
+
+  it('reads the percent from the phases it kept: never NaN, and a dropped phase is not counted', () => {
+    const percentOf = (phases: Record<string, unknown>) =>
+      toAgentJobView(row({ progress: { phases } })).summary;
+
+    // A phase whose numbers are not numbers keeps its state, and no NaN.
+    expect(percentOf({ pages: { status: 'running', done: 'one', total: Number.NaN } })).toBe(
+      '0% done.'
+    );
+    // A phase in no state the view knows is dropped, not counted as unfinished.
+    expect(percentOf({ config: { status: 'done' }, repositories: { status: 'bogus' } })).toBe(
+      '100% done.'
+    );
+    expect(
+      toAgentJobView(row({ progress: { phases: { repositories: { status: 'bogus' } } } })).phases
+    ).toEqual([]);
+  });
+
+  it('keeps only finite counts', () => {
+    const view = toAgentJobView(
+      row({ progress: { phases: {}, counts: { pages: Number.POSITIVE_INFINITY, forms: 2 } } })
+    );
+    expect(view.counts).toEqual({ forms: 2 });
   });
 });
