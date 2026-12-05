@@ -25,6 +25,7 @@ export async function autoSendGithubInvites(
     const pending = await getPrisma().classroomMembership.findMany({
       where: {
         user_id: userId,
+        // Every role, on purpose: owners added through Staff are pending too.
         role: { in: ['STUDENT', 'TEACHER', 'ASSISTANT', 'OWNER'] },
         has_accepted_invite: false,
         classroom: {
