@@ -90,7 +90,7 @@ export const quizzesToImport = ({
     return 0;
   }
   const repositories = source.repositories ?? [];
-  const anyWithQuizzes = repositories.some(r => selectedModules.get(r.id)?.includeQuizzes);
+  const anyWithQuizzes = repositories.some(r => selectedModules.get(r.id)?.includeQuizzes === true);
   if (!anyWithQuizzes && !modulesSelected) return 0;
   // Picked without its quizzes: the server's `includeQuizzes !== true`.
   const declined = new Set(
@@ -102,7 +102,7 @@ export const quizzesToImport = ({
   for (const repository of repositories) {
     if (!importBringsQuiz(repository.id, declined)) continue;
     const all = repository._count?.quizzes ?? 0;
-    if (selectedModules.get(repository.id)?.includeQuizzes) {
+    if (selectedModules.get(repository.id)?.includeQuizzes === true) {
       total += all;
       continue;
     }
