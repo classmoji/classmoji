@@ -105,6 +105,7 @@ export type {
   CreateRefusal,
   CreateRefusalReason,
   CreateTools,
+  RefusalAfterDryRun,
 } from './classmoji/classroomCreate.service.ts';
 // What a person can create a classroom from (`ClassmojiService.classroomCreateOptions`).
 export type {

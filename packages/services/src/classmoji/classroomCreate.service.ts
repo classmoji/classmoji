@@ -64,34 +64,38 @@ import * as pageService from './page.service.ts';
 import type { ActiveClassroomSummary } from './planOwner.service.ts';
 import * as userService from './user.service.ts';
 
-/** Why a create was refused: one code per distinct refusal. */
-export type CreateRefusalReason =
+/** Why a create was refused: one code per distinct refusal, in the order they are listed. */
+export const CREATE_REFUSAL_REASONS = [
   // Both providers
-  | 'name_required'
-  | 'import_refused'
-  | 'active_class_limit'
-  | 'not_active_class'
-  | 'empty_slug'
-  | 'slug_taken'
+  'name_required',
+  'import_refused',
+  'active_class_limit',
+  'not_active_class',
+  'empty_slug',
+  'slug_taken',
   // Github
-  | 'no_github_token'
-  | 'user_not_found'
-  | 'git_org_not_found'
-  | 'not_org_admin'
-  | 'org_admin_check_failed'
-  | 'github_app_not_connected'
-  | 'github_org_renamed'
-  | 'github_rate_limited'
-  | 'content_repo_taken'
-  | 'content_repo_exists'
-  | 'content_repo_race'
+  'no_github_token',
+  'user_not_found',
+  'git_org_not_found',
+  'not_org_admin',
+  'org_admin_check_failed',
+  'github_app_not_connected',
+  'github_org_renamed',
+  'github_rate_limited',
+  'content_repo_taken',
+  'content_repo_exists',
+  'content_repo_race',
   // Gitlab
-  | 'gitlab_group_required'
-  | 'gitlab_not_connected'
-  | 'gitlab_unreachable'
-  | 'not_group_admin'
-  | 'gitlab_subgroup_exists'
-  | 'gitlab_subgroup_failed';
+  'gitlab_group_required',
+  'gitlab_not_connected',
+  'gitlab_unreachable',
+  'not_group_admin',
+  'gitlab_subgroup_exists',
+  'gitlab_subgroup_failed',
+] as const;
+
+/** Why a create was refused (`CREATE_REFUSAL_REASONS`). */
+export type CreateRefusalReason = (typeof CREATE_REFUSAL_REASONS)[number];
 
 export type CreateOutcome =
   | {
@@ -181,35 +185,158 @@ export interface CreatePlan {
   /** What the import would copy, or null without one. */
   import: classroomImportService.ImportPlan | null;
   /**
-   * The refusals the create can still give after this dry run passed, for
-   * this provider and these checks (`refusalsStillPossible`), in order.
+   * Every refusal the create can still give after this dry run passed, for
+   * this provider and this request (`refusalsStillPossible`, from
+   * `REFUSALS_AFTER_DRY_RUN`), in `CREATE_REFUSAL_REASONS` order.
    */
   refusalsStillPossible: CreateRefusalReason[];
 }
 
 /**
- * What a create can still refuse once its dry run passed: what can change in
- * between (the slug, or on Github the content repository, taken meanwhile;
- * the plan limit, re-checked as the class is made), the app's reconnection
- * when the dry run could not check it (`will_reconnect`), and the class
- * subgroup's outcomes when Gitlab could not say whether its path is free.
+ * What a passed dry run says of one refusal: `settled` (decided from what the
+ * request sends, so the create decides it the same way), or still possible
+ * in the create, `always` or only when the request has an import or names a
+ * class to archive.
+ */
+export type RefusalAfterDryRun =
+  | { settled: string }
+  | { stillPossible: 'always' | 'with_import' | 'with_archive'; why: string };
+
+const NOT_GITHUB = { settled: 'not a Github refusal' } as const;
+const NOT_GITLAB = { settled: 'not a Gitlab refusal' } as const;
+
+/**
+ * Every create refusal, per provider, after a dry run passed. The create
+ * reads again everything it checks against the database or the provider, so
+ * each of those is still possible: the reads can answer differently a moment
+ * later. Only what follows from the request alone is settled.
+ */
+export const REFUSALS_AFTER_DRY_RUN: Record<
+  CreateRefusalReason,
+  Record<CreatePlan['provider'], RefusalAfterDryRun>
+> = {
+  name_required: {
+    GITHUB: { settled: 'the name the request sends' },
+    GITLAB: { settled: 'the name the request sends' },
+  },
+  import_refused: {
+    GITHUB: { stillPossible: 'with_import', why: 'the source membership or the source can go' },
+    GITLAB: { stillPossible: 'with_import', why: 'the source membership or the source can go' },
+  },
+  active_class_limit: {
+    GITHUB: { stillPossible: 'always', why: 'the plan limit is read again as the class is made' },
+    GITLAB: { stillPossible: 'always', why: 'the plan limit is read again as the class is made' },
+  },
+  not_active_class: {
+    GITHUB: { stillPossible: 'with_archive', why: 'the class to archive can stop being active' },
+    GITLAB: { stillPossible: 'with_archive', why: 'the class to archive can stop being active' },
+  },
+  empty_slug: {
+    GITHUB: { settled: 'made from the name or slug the request sends' },
+    GITLAB: { settled: 'made from the name or slug the request sends' },
+  },
+  slug_taken: {
+    GITHUB: { stillPossible: 'always', why: 'other classes can take every candidate' },
+    GITLAB: { stillPossible: 'always', why: 'other classes can take every candidate' },
+  },
+  no_github_token: {
+    GITHUB: { stillPossible: 'always', why: 'the caller reads the token again; it can be cleared' },
+    GITLAB: NOT_GITLAB,
+  },
+  user_not_found: {
+    GITHUB: { stillPossible: 'always', why: 'the user is read again' },
+    GITLAB: NOT_GITLAB,
+  },
+  git_org_not_found: {
+    GITHUB: { stillPossible: 'always', why: 'the organization row is read again' },
+    GITLAB: NOT_GITLAB,
+  },
+  not_org_admin: {
+    GITHUB: { stillPossible: 'always', why: 'Github is asked again' },
+    GITLAB: NOT_GITLAB,
+  },
+  org_admin_check_failed: {
+    GITHUB: { stillPossible: 'always', why: 'Github is asked again' },
+    GITLAB: NOT_GITLAB,
+  },
+  github_app_not_connected: {
+    GITHUB: {
+      stillPossible: 'always',
+      why: 'the installation is read again; a dry run never repairs it (will_reconnect)',
+    },
+    GITLAB: NOT_GITLAB,
+  },
+  github_org_renamed: {
+    GITHUB: { stillPossible: 'always', why: 'the installation repair can find a new name' },
+    GITLAB: NOT_GITLAB,
+  },
+  github_rate_limited: {
+    GITHUB: { stillPossible: 'always', why: 'the installation repair asks Github' },
+    GITLAB: NOT_GITLAB,
+  },
+  content_repo_taken: {
+    GITHUB: { stillPossible: 'always', why: 'another class can take the name' },
+    GITLAB: NOT_GITLAB,
+  },
+  content_repo_exists: {
+    GITHUB: { stillPossible: 'always', why: 'a repository of that name can be made on Github' },
+    GITLAB: NOT_GITLAB,
+  },
+  content_repo_race: {
+    GITHUB: { stillPossible: 'always', why: 'taken between the check and the insert' },
+    GITLAB: NOT_GITLAB,
+  },
+  gitlab_group_required: {
+    GITHUB: NOT_GITHUB,
+    GITLAB: { settled: 'the group the request names' },
+  },
+  gitlab_not_connected: {
+    GITHUB: NOT_GITHUB,
+    GITLAB: { stillPossible: 'always', why: 'the connection is read again' },
+  },
+  gitlab_unreachable: {
+    GITHUB: NOT_GITHUB,
+    GITLAB: { stillPossible: 'always', why: 'Gitlab is asked again' },
+  },
+  not_group_admin: {
+    GITHUB: NOT_GITHUB,
+    GITLAB: { stillPossible: 'always', why: 'Gitlab is asked again' },
+  },
+  gitlab_subgroup_exists: {
+    GITHUB: NOT_GITHUB,
+    GITLAB: {
+      stillPossible: 'always',
+      why: 'a subgroup can be made, another class can take the looked-up slug so the create uses a path never read, and a same-name subgroup was not settled',
+    },
+  },
+  gitlab_subgroup_failed: {
+    GITHUB: NOT_GITHUB,
+    GITLAB: {
+      stillPossible: 'always',
+      why: 'a write that can fail, or a group that lets only owners make subgroups',
+    },
+  },
+};
+
+/**
+ * Every refusal a create can still give once its dry run passed, from
+ * `REFUSALS_AFTER_DRY_RUN`: for this provider, whatever is still possible
+ * always, and what is still possible only with an import or a class to
+ * archive when the request has one. Settled reasons are left out.
  */
 export const refusalsStillPossible = (
   provider: CreatePlan['provider'],
-  checks: CreatePlan['checks']
-): CreateRefusalReason[] => [
-  'slug_taken',
-  'active_class_limit',
-  ...(provider === 'GITHUB'
-    ? (['content_repo_taken', 'content_repo_exists', 'content_repo_race'] as const)
-    : []),
-  ...(checks.app === 'will_reconnect'
-    ? (['github_app_not_connected', 'github_org_renamed', 'github_rate_limited'] as const)
-    : []),
-  ...(checks.subgroup === 'unverified'
-    ? (['gitlab_subgroup_exists', 'gitlab_subgroup_failed'] as const)
-    : []),
-];
+  request: { import: boolean; archive: boolean }
+): CreateRefusalReason[] =>
+  CREATE_REFUSAL_REASONS.filter(reason => {
+    const row = REFUSALS_AFTER_DRY_RUN[reason][provider];
+    if ('settled' in row) return false;
+    return (
+      row.stillPossible === 'always' ||
+      (row.stillPossible === 'with_import' && request.import) ||
+      (row.stillPossible === 'with_archive' && request.archive)
+    );
+  });
 
 /** A dry run's answer: the plan, or the refusal the create would give. */
 export type CreateDryRunOutcome = { ok: true; dryRun: true; plan: CreatePlan } | CreateRefusal;
@@ -409,7 +536,10 @@ async function dryRunPlan({
       slug: { requested: slug, likely },
       subgroupPath,
       import: planned.plan,
-      refusalsStillPossible: refusalsStillPossible(plan.provider, checks),
+      refusalsStillPossible: refusalsStillPossible(plan.provider, {
+        import: planned.plan !== null,
+        archive: plan.archiveClassroomId !== null,
+      }),
     },
   };
 }

@@ -303,6 +303,32 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
+/** What a passed dry run leaves possible with no import and no class to archive. */
+const GITHUB_STILL_POSSIBLE = [
+  'active_class_limit',
+  'slug_taken',
+  'no_github_token',
+  'user_not_found',
+  'git_org_not_found',
+  'not_org_admin',
+  'org_admin_check_failed',
+  'github_app_not_connected',
+  'github_org_renamed',
+  'github_rate_limited',
+  'content_repo_taken',
+  'content_repo_exists',
+  'content_repo_race',
+];
+const GITLAB_STILL_POSSIBLE = [
+  'active_class_limit',
+  'slug_taken',
+  'gitlab_not_connected',
+  'gitlab_unreachable',
+  'not_group_admin',
+  'gitlab_subgroup_exists',
+  'gitlab_subgroup_failed',
+];
+
 const ALL_TAKEN = () => {
   // The real create learns it from the inserts; the dry run from the read.
   takenSlugs = realSlug.classroomSlugCandidates('web-dev', 'cs52-org');
@@ -492,13 +518,7 @@ describe('the plan is what the create would make', () => {
         organizationRow: 'exists',
       },
       import: null,
-      refusalsStillPossible: [
-        'slug_taken',
-        'active_class_limit',
-        'content_repo_taken',
-        'content_repo_exists',
-        'content_repo_race',
-      ],
+      refusalsStillPossible: GITHUB_STILL_POSSIBLE,
     });
     expect(stored.slug).toBe(plan.slug.likely);
   });
@@ -619,33 +639,32 @@ describe('the plan is what the create would make', () => {
     }
   );
 
-  it('Github: an app the dry run could not check adds its reconnect outcomes', async () => {
+  it('Github: the same list whatever the installation check says', async () => {
     mocks.gitOrgFindUnique.mockResolvedValue({ ...GIT_ORG, github_installation_id: null });
-    expect(planOf(await githubDry()).refusalsStillPossible).toEqual([
-      'slug_taken',
-      'active_class_limit',
-      'content_repo_taken',
-      'content_repo_exists',
-      'content_repo_race',
-      'github_app_not_connected',
-      'github_org_renamed',
-      'github_rate_limited',
-    ]);
+    expect(planOf(await githubDry()).refusalsStillPossible).toEqual(GITHUB_STILL_POSSIBLE);
   });
 
-  it('Gitlab: the subgroup outcomes only when its path could not be checked', async () => {
-    expect(planOf(await gitlabDry()).refusalsStillPossible).toEqual([
-      'slug_taken',
-      'active_class_limit',
-    ]);
+  it('Gitlab: the subgroup outcomes whatever the subgroup check says', async () => {
+    expect(planOf(await gitlabDry()).refusalsStillPossible).toEqual(GITLAB_STILL_POSSIBLE);
     mocks.getGroup.mockRejectedValue(new Error('network'));
-    expect(planOf(await gitlabDry()).refusalsStillPossible).toEqual([
-      'slug_taken',
-      'active_class_limit',
-      'gitlab_subgroup_exists',
-      'gitlab_subgroup_failed',
-    ]);
+    expect(planOf(await gitlabDry()).refusalsStillPossible).toEqual(GITLAB_STILL_POSSIBLE);
   });
+
+  it.each([
+    ['Github', githubDry, GITHUB_STILL_POSSIBLE],
+    ['Gitlab', gitlabDry, GITLAB_STILL_POSSIBLE],
+  ] as const)(
+    '%s: an import adds import_refused, a class to archive not_active_class',
+    async (_p, dry, plain) => {
+      mocks.planImport.mockResolvedValue({ plan: { source: { id: 'class-src' } } });
+      NO_SLOT();
+      const list = planOf(await dry({ archiveClassroomId: 'class-old' })).refusalsStillPossible;
+      expect(list).toEqual(
+        expect.arrayContaining([...plain, 'import_refused', 'not_active_class'])
+      );
+      expect(list).toHaveLength(plain.length + 2);
+    }
+  );
 
   it("carries the import's plan as `planImport` answers it", async () => {
     const importPlan = { source: { id: 'class-src' }, counts: { quizzes: 3 } };
