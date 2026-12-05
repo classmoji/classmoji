@@ -38,11 +38,12 @@ const row = (over: Record<string, unknown> = {}) => ({
       templates: { status: 'skipped', done: 0, total: 0 },
       pages: { status: 'running', done: 1, total: 4, note: 'Waiting on Github (rate limit)' },
       slides: { status: 'pending', done: 0, total: 3 },
+      media: { status: 'pending', done: 0, total: 5, source_ids: [SOURCE_ID] },
       modules: { status: 'pending' },
       links: { status: 'pending' },
     },
     parts: ['2 repositories'],
-    counts: { repositories: 2, settings: true, secret_ids: SOURCE_ID },
+    counts: { repositories: 2, settings: true, media_files: 4, secret_ids: SOURCE_ID },
     id_maps: { pages: { [SOURCE_ID]: 'target-page' }, repositories: { r1: 'r2' } },
     start_page_source_id: SOURCE_ID,
     modules_ordered: true,
@@ -117,6 +118,7 @@ describe('toAgentJobView: the allow-list', () => {
         note: 'Waiting on Github (rate limit)',
       },
       { key: 'slides', label: 'Slide decks', state: 'pending', done: 0, total: 3 },
+      { key: 'media', label: 'Media files', state: 'pending', done: 0, total: 5 },
       { key: 'modules', label: 'Modules', state: 'pending' },
       { key: 'links', label: 'Linked materials', state: 'pending' },
     ]);
@@ -124,7 +126,7 @@ describe('toAgentJobView: the allow-list', () => {
 
   it('keeps only the named counts, and the parts as strings', () => {
     const view = toAgentJobView(row());
-    expect(view.counts).toEqual({ repositories: 2, settings: true });
+    expect(view.counts).toEqual({ repositories: 2, settings: true, media_files: 4 });
     expect(view.parts).toEqual(['2 repositories']);
   });
 
@@ -347,5 +349,21 @@ describe('toAgentJobView: every invisible character group is removed', () => {
       row({ status: 'FAILED', error: `${tags}${'😀'.repeat(600)}${tags}` })
     );
     expect(view.error).toBe('😀'.repeat(AGENT_JOB_TEXT_MAX_CHARS));
+  });
+});
+
+describe("toAgentJobView: the media library's warnings", () => {
+  it('are kept within the same bounds as every warning', () => {
+    const library = Array.from(
+      { length: 60 },
+      (_, i) => `media library: ${i} files could not be copied: ${'x'.repeat(400)}`
+    );
+    const view = toAgentJobView(row({ warnings: ['pages: one page skipped', ...library] }));
+    expect(view.warnings).toHaveLength(AGENT_JOB_WARNINGS_MAX);
+    expect(view.warnings[1].startsWith('media library: 0 files')).toBe(true);
+    expect(view.warnings.every(w => Array.from(w).length <= AGENT_JOB_WARNING_MAX_CHARS)).toBe(
+      true
+    );
+    expect(view.warnings_total).toBe(61);
   });
 });

@@ -1268,6 +1268,7 @@ const AGENT_JOB_COUNT_KEYS = [
   'pages',
   'slides',
   'modules',
+  'media_files',
   'duplicated_templates',
   'content_links',
   'calendar_links',
