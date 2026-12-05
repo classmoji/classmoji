@@ -1319,10 +1319,12 @@ export const importLinksTask = task({
     }
     // The content manifest lists what sits on each repository and assignment,
     // and the content phase saved it before any link existed. Rebuilt from
-    // the target's rows, best effort, as the content phase does.
+    // the target's rows, best effort, as the content phase does. A push that
+    // failed answers false rather than throwing, and warns the same.
     if (summary.placed_links > 0) {
       try {
-        await ClassmojiService.contentManifest.saveManifest(job.classroom_id);
+        const saved = await ClassmojiService.contentManifest.saveManifest(job.classroom_id);
+        if (!saved) writer.addWarnings(['manifest: failed to refresh target manifest']);
       } catch (error: unknown) {
         writer.addWarnings([`manifest: failed to refresh target manifest: ${errText(error)}`]);
       }

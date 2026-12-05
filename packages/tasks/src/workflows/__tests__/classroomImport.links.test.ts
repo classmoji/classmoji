@@ -203,19 +203,38 @@ describe('import-links: the child', () => {
     expect(saveManifest).not.toHaveBeenCalled();
   });
 
-  it('a manifest that cannot be rebuilt is a warning, never a failed phase', async () => {
-    jobRow = jobWith(buildInitialProgress({ links: true }));
-    copyImportLinks.mockResolvedValue({
-      content_links: 1,
-      placed_links: 1,
-      calendar_links: 0,
-      left_out: 0,
+  describe('a manifest that cannot be rebuilt is a warning, never a failed phase', () => {
+    const rebuild = async () => {
+      jobRow = jobWith(buildInitialProgress({ links: true }));
+      copyImportLinks.mockResolvedValue({
+        content_links: 1,
+        placed_links: 1,
+        calendar_links: 0,
+        left_out: 0,
+      });
+      await runLinks({ importJobId: 'job-1' });
+      const progress = jobRow?.progress as { phases: { links: { status: string } } } | undefined;
+      expect(progress?.phases.links.status).toBe('done');
+    };
+
+    it('when the push fails, which saveManifest answers with false', async () => {
+      saveManifest.mockResolvedValueOnce(false);
+      await rebuild();
+      expect(jobRow?.warnings).toEqual(['manifest: failed to refresh target manifest']);
     });
-    saveManifest.mockRejectedValueOnce(new Error('github away'));
-    await runLinks({ importJobId: 'job-1' });
-    const progress = jobRow?.progress as { phases: { links: { status: string } } } | undefined;
-    expect(progress?.phases.links.status).toBe('done');
-    expect(jobRow?.warnings).toEqual(['manifest: failed to refresh target manifest: github away']);
+
+    it('when it throws', async () => {
+      saveManifest.mockRejectedValueOnce(new Error('github away'));
+      await rebuild();
+      expect(jobRow?.warnings).toEqual([
+        'manifest: failed to refresh target manifest: github away',
+      ]);
+    });
+
+    it('and no warning when it lands', async () => {
+      await rebuild();
+      expect(jobRow?.warnings).toEqual([]);
+    });
   });
 
   it("replaces the request's seeded link counts with the links in place, never adds to them", async () => {
