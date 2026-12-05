@@ -338,12 +338,30 @@ describe('web loader audit manifest', () => {
  * Loaders outside the staff and API namespaces that change data on a page
  * load, each named here: it writes one change row per change through the
  * funnel (`addClassroomAuditLog` / `addAuditLog`) under `tool`, and makes no
- * change for a HEAD request.
+ * change for a HEAD request. A change the loader hands to a helper is named
+ * in `via`: the loader calls it with `headRequest: request.method === 'HEAD'`,
+ * and the helper (a function of a file under the routes) returns before
+ * anything on that flag and names its rows' tool.
  */
-const CHANGING_LOADERS: Record<string, { tool: string; what: string }> = {
+const CHANGING_LOADERS: Record<
+  string,
+  {
+    tool: string;
+    what: string;
+    via?: { file: string; name: string; tool: string; what: string }[];
+  }
+> = {
   '_user.select-organization#loader': {
     tool: 'web:roster.gitlab_accept',
     what: "accepts a person's pending Gitlab-course memberships once Gitlab is connected",
+    via: [
+      {
+        file: '_user.select-organization/autoGithubInvites.server.ts',
+        name: 'autoSendGithubInvites',
+        tool: 'select-organization:auto',
+        what: "sends or finds the Github organization invite of each of a person's pending Github-class memberships, or accepts it when they are already in the organization",
+      },
+    ],
   },
 };
 
@@ -367,5 +385,20 @@ describe('loaders that change data', () => {
       expect(text).toMatch(/request\.method\s*===\s*'HEAD'/);
       expect(entry.what.length).toBeGreaterThan(0);
     });
+
+    for (const via of entry.via ?? []) {
+      it(`${key}: ${via.name} records its changes under ${via.tool}, and none for HEAD`, () => {
+        const text = byKey.get(key) ?? '';
+        expect(text).toMatch(new RegExp(`(?<![\\w$.])${via.name}\\s*\\(`));
+        expect(text).toMatch(/headRequest:\s*request\.method\s*===\s*'HEAD'/);
+        const helper = declarationText(
+          stripComments(readFileSync(join(ROUTES_DIR, via.file), 'utf8')),
+          via.name
+        );
+        expect(helper).toContain(`'${via.tool}'`);
+        expect(helper).toMatch(/if\s*\([^)]*\bheadRequest\b[^)]*\)\s*return\b/);
+        expect(via.what.length).toBeGreaterThan(0);
+      });
+    }
   }
 });
