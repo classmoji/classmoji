@@ -85,6 +85,21 @@ export type {
 // The Free plan's one-active-class rule: the shape of a plan owner's counted
 // classes, for the pages that offer "Archive X and continue".
 export type { ActiveClassroomSummary } from './classmoji/planOwner.service.ts';
+// Class-to-class import into a new classroom, and its job's poll and retry
+// (`ClassmojiService.classroomImport`).
+export type {
+  ImportJobStatusValue,
+  ImportJobView,
+  ImportRequestState,
+  ImportRetryResult,
+  ImportRunResult,
+} from './classmoji/classroomImport.service.ts';
+// Creating a classroom on Github or Gitlab (`ClassmojiService.classroomCreate`).
+export type {
+  CreateOutcome,
+  CreateRefusalReason,
+  CreateTools,
+} from './classmoji/classroomCreate.service.ts';
 
 // Git provider abstraction layer
 export {
@@ -217,6 +232,17 @@ export {
   QUIZ_ASSIGNMENT_DELETE_REFUSAL,
 } from './classmoji/quizAssignment.service.ts';
 export type { QuizAssignmentErrorCode } from './classmoji/quizAssignment.service.ts';
+// An assignment write naming a feedback place the assignment cannot have;
+// `reason` is @classmoji/utils' `FeedbackPlaceRefusal`.
+export { FeedbackPlaceError } from './classmoji/assignment.service.ts';
+// Submission feedback (ClassmojiService.submissionFeedback): the shapes its
+// write and reads answer.
+export type {
+  SetSubmissionFeedbackOutcome,
+  StaffFeedbackRead,
+  StaffSubmissionFeedback,
+  SubmissionFeedbackRefusal,
+} from './classmoji/submissionFeedback.service.ts';
 // Quiz source material: the linked pages and decks a quiz is about. The
 // Trigger.dev quiz task reads them through
 // `ClassmojiService.quizSourceMaterial.load`; the flat names are for callers

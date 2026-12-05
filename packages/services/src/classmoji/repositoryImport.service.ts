@@ -98,6 +98,10 @@ export const cloneAssignment = async (
   const assignmentCreateData: unknown = {
     module_id: targetModuleId,
     type: 'REPO',
+    // How it is submitted and where its feedback goes, as in the source (a
+    // pair the source already holds valid together).
+    submission_mode: sourceAssignment.submission_mode,
+    feedback_place: sourceAssignment.feedback_place,
     repository_id: targetRepositoryId,
     title: sourceAssignment.title,
     weight: sourceAssignment.weight,

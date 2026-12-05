@@ -377,7 +377,12 @@ export function viewerPageBlocks(
               : `[Locked section "${title}"${label}, unlocked]`
           )
         );
-        if (Array.isArray(block.children)) out.push(...mapList(block.children));
+        // The body stays a list of its own, as the reader draws it, so its
+        // steps are numbered within it (the extractor reads the children of
+        // any block; this one has no text of its own).
+        if (Array.isArray(block.children)) {
+          out.push({ type: 'lockedSectionBody', children: mapList(block.children) });
+        }
         out.push(markerBlock(`[End of locked section "${title}"]`));
         continue;
       }

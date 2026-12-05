@@ -46,7 +46,9 @@ for (const dark of [false, true]) {
     );
 
     for (const [headingId, step] of layout) {
-      expect(read.numbers[headingId], `circle of step ${headingId}`).toBe(`"${step.number}"`);
+      expect(read.numbers[headingId], `circle of step ${headingId}`).toBe(
+        `"${step.number}" / "Step ${step.number}"`
+      );
       for (const id of step.ids) {
         const pad = parseFloat(read.indents[id] ?? '0');
         expect(pad, `block ${id} in step ${headingId} is indented`).toBeGreaterThanOrEqual(46);
@@ -56,3 +58,35 @@ for (const dark of [false, true]) {
     expect(layout.size).toBe(16);
   });
 }
+
+test('at phone width (390px): no sideways scroll, and every block in a step stays in the article', async ({
+  page,
+}) => {
+  await page.route('https://cdn.example.com/**', r =>
+    r.fulfill({ contentType: 'image/svg+xml', body: SVG })
+  );
+  const blocks = stepsMatrix(true);
+  const ids = [...new Set([...stepLayout(blocks).values()].flatMap(step => step.ids))];
+  await page.setViewportSize({ width: 390, height: 844 });
+  // The site's 16px gutters on each side.
+  await mountReader(page, blocks, { width: 358 });
+  const read = await page.evaluate(ids => {
+    const article = document.querySelector('.site-article')!.getBoundingClientRect();
+    const outside: string[] = [];
+    for (const id of ids) {
+      const el =
+        document.querySelector(`.bn-block-outer[data-id="${id}"]`) ??
+        document.querySelector(`.bn-block-column-list[data-id="${id}"]`);
+      if (!el) continue;
+      const box = el.getBoundingClientRect();
+      if (box.right > article.right + 0.5) outside.push(`${id}: ${box.right} > ${article.right}`);
+    }
+    return {
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      outside,
+    };
+  }, ids);
+  expect(read.scrollWidth).toBeLessThanOrEqual(read.innerWidth);
+  expect(read.outside).toEqual([]);
+});

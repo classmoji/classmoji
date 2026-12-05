@@ -36,6 +36,7 @@ import * as gradebookExportService from './gradebookExport.service.ts';
 import * as letterGradeMappingService from './letterGradeMapping.service.ts';
 import * as organizationTagService from './organizationTag.service.ts';
 import * as regradeRequestService from './regradeRequest.service.ts';
+import * as submissionFeedbackService from './submissionFeedback.service.ts';
 import * as gitRepoService from './gitRepo.service.ts';
 import * as subscriptionService from './subscription.service.ts';
 import * as billingService from './billing.service.ts';
@@ -109,6 +110,8 @@ import * as repositoryImportService from './repositoryImport.service.ts';
 import * as contentImportService from './contentImport.service.ts';
 import * as templateImportService from './templateImport.service.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
+import * as classroomImportService from './classroomImport.service.ts';
+import * as classroomCreateService from './classroomCreate.service.ts';
 import * as githubClassroomImportService from './githubClassroomImport.service.ts';
 import * as githubUserTokenService from './githubUserToken.service.ts';
 import * as gitlabConnectionService from './gitlabConnection.service.ts';
@@ -183,6 +186,8 @@ const ClassmojiService = {
   letterGradeMapping: letterGradeMappingService,
   organizationTag: organizationTagService,
   regradeRequest: regradeRequestService,
+  // The teaching team's one feedback text per submission (not the feedback board).
+  submissionFeedback: submissionFeedbackService,
   gitRepo: gitRepoService,
   subscription: subscriptionService,
   billing: billingService,
@@ -246,6 +251,8 @@ const ClassmojiService = {
   contentImport: contentImportService,
   templateImport: templateImportService,
   classroomConfigImport: classroomConfigImportService,
+  classroomImport: classroomImportService,
+  classroomCreate: classroomCreateService,
   githubClassroomImport: githubClassroomImportService,
   githubUserToken: githubUserTokenService,
   gitlabConnection: gitlabConnectionService,
@@ -320,6 +327,7 @@ export {
   letterGradeMappingService,
   organizationTagService,
   regradeRequestService,
+  submissionFeedbackService,
   gitRepoService,
   subscriptionService,
   entitlementService,
@@ -343,6 +351,8 @@ export {
   contentImportService,
   templateImportService,
   classroomConfigImportService,
+  classroomImportService,
+  classroomCreateService,
   githubClassroomImportService,
   githubUserTokenService,
   gitlabConnectionService,

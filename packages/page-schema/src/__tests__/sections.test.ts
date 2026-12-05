@@ -301,6 +301,41 @@ describe('checkableSectionRanges', () => {
     expect(ranges.get('a')).toEqual(['a', 'x', 'y']);
   });
 
+  it('ends a section whose heading has no real level at the next heading of any kind', () => {
+    const odd = (id: string) => ({ ...h(id, 1, true), props: { level: 0, checkable: true } });
+    const ranges = checkableSectionRanges([
+      odd('o1'),
+      odd('o2'),
+      p('x'),
+      odd('o3'),
+      h('c', 6),
+      p('y'),
+    ]);
+    expect(ranges.get('o1')).toEqual(['o1']);
+    expect(ranges.get('o2')).toEqual(['o2', 'x']);
+    expect(ranges.get('o3')).toEqual(['o3']);
+    // A long run of them stays linear: one id each.
+    const run = checkableSectionRanges(Array.from({ length: 5000 }, (_, i) => odd(`r${i}`)));
+    let total = 0;
+    for (const range of run.values()) total += range.length;
+    expect(total).toBe(5000);
+  });
+
+  it('reads a heading whose level is not a real one as no section boundary', () => {
+    const odd = (id: string, level: unknown, checkable?: boolean) => ({
+      ...h(id, 1, checkable),
+      props: { level, ...(checkable ? { checkable } : {}) },
+    });
+    for (const level of [0, -1e9, 1.5, 'x', null]) {
+      // Inside the section above; it ends nothing.
+      const ranges = checkableSectionRanges([h('a', 2, true), odd('o', level), p('x'), h('b', 2)]);
+      expect(ranges.get('a'), String(level)).toEqual(['a', 'o', 'x']);
+      // Checkable itself: its section ends at the next real heading of any level.
+      const own = checkableSectionRanges([odd('o', level, true), p('x'), h('c', 6), p('y')]);
+      expect(own.get('o'), String(level)).toEqual(['o', 'x']);
+    }
+  });
+
   it('stays within its own sibling list (columns, toggles, locked bodies)', () => {
     const doc = [
       {

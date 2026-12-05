@@ -9,6 +9,11 @@
  *   - The payload is projected: no contact fields, no other User columns.
  *   - Each open is one VIEW audit row naming the surface.
  *   - The instructions link is shown only for a page of this classroom.
+ *   - Feedback: the in-app text is read (for the session's user, in the gated
+ *     classroom) only when the assignment's feedback goes In Classmoji; a
+ *     text left from an earlier place never reaches the page, nor one on the
+ *     viewer's own submission while its grades are unreleased (once released
+ *     they read it, as the student does).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   findFirstLinkedByAssignmentIds: vi.fn(),
   findForSubmission: vi.fn(),
   findOpenByAssignmentId: vi.fn(),
+  findFeedbackForStaff: vi.fn(),
 }));
 
 vi.mock('~/utils/routeAuth.server', () => ({
@@ -49,6 +55,9 @@ vi.mock('@classmoji/services', () => ({
     },
     regradeRequest: {
       findOpenByAssignmentId: (...a: unknown[]) => mocks.findOpenByAssignmentId(...a),
+    },
+    submissionFeedback: {
+      findForStaff: (...a: unknown[]) => mocks.findFeedbackForStaff(...a),
     },
   },
 }));
@@ -88,6 +97,7 @@ const ROWS = [
       weight: 10,
       is_extra_credit: false,
       submission_mode: 'REPO',
+      feedback_place: 'IN_APP' as string,
       student_deadline: DEADLINE,
       module: { title: 'Week 1' },
     },
@@ -385,5 +395,92 @@ describe('submission panel loader — push-mode submissions read at their submis
     // sub-x: closed (and graded) an hour before the deadline; bbb2222 came after.
     const data = await route.loader(loaderArgs('sub-x'));
     expect(data.submitted_commit).toMatchObject({ sha: 'aaa1111' });
+  });
+});
+
+describe('submission panel loader — feedback', () => {
+  const asg = ROWS[0].assignment!;
+  const read = (overrides: Record<string, unknown> = {}) => ({
+    gitRepoAssignmentId: 'sub-x',
+    isOwnSubmission: false,
+    withheld: false,
+    feedback: {
+      gitRepoAssignmentId: 'sub-x',
+      body: 'Tests are thorough.',
+      author: { id: 'ta-1', name: 'TA' },
+      createdAt: new Date('2026-12-01T10:00:00Z'),
+      updatedAt: new Date('2026-12-02T15:30:00Z'),
+    },
+    ...overrides,
+  });
+
+  it('In Classmoji: reads the text for the session user, in the gated classroom', async () => {
+    mocks.findFeedbackForStaff.mockResolvedValue(read());
+
+    const data = await route.loader(loaderArgs('sub-x'));
+
+    expect(mocks.findFeedbackForStaff).toHaveBeenCalledExactlyOnceWith({
+      classroomId: 'class-x',
+      gitRepoAssignmentId: 'sub-x',
+      viewerId: 'teacher-1',
+    });
+    expect(data.assignment.feedback_place).toBe('IN_APP');
+    expect(data.feedback).toEqual({
+      text: 'Tests are thorough.',
+      authorName: 'TA',
+      updatedAt: '2026-12-02T15:30:00.000Z',
+      isOwnSubmission: false,
+      withheld: false,
+    });
+  });
+
+  it('on the Issue: reads no text, so a text left from In Classmoji stays hidden', async () => {
+    asg.feedback_place = 'ISSUE';
+    mocks.findFeedbackForStaff.mockResolvedValue(read({}));
+    try {
+      const data = await route.loader(loaderArgs('sub-x'));
+      expect(mocks.findFeedbackForStaff).not.toHaveBeenCalled();
+      expect(data.assignment.feedback_place).toBe('ISSUE');
+      expect(data.feedback).toBeNull();
+      expect(JSON.stringify(data)).not.toContain('Tests are thorough.');
+    } finally {
+      asg.feedback_place = 'IN_APP';
+    }
+  });
+
+  it("withholds the viewer's own unreleased submission", async () => {
+    mocks.findFeedbackForStaff.mockResolvedValue(
+      read({ isOwnSubmission: true, withheld: true, feedback: null })
+    );
+    const data = await route.loader(loaderArgs('sub-x'));
+    expect(data.feedback).toEqual({
+      text: null,
+      authorName: null,
+      updatedAt: null,
+      isOwnSubmission: true,
+      withheld: true,
+    });
+  });
+
+  it("shows the viewer's own submission's text once released, marked as theirs", async () => {
+    mocks.findFeedbackForStaff.mockResolvedValue(read({ isOwnSubmission: true }));
+    const data = await route.loader(loaderArgs('sub-x'));
+    expect(data.feedback).toMatchObject({
+      text: 'Tests are thorough.',
+      isOwnSubmission: true,
+      withheld: false,
+    });
+  });
+
+  it('marks a load while viewing as someone, so the editor is read-only', async () => {
+    mocks.requireClassroomStaff.mockResolvedValue({
+      userId: 'teacher-1',
+      classroom: { id: 'class-x', status: 'ACTIVE', git_organization: null },
+      membership: { id: 'm-1', role: 'TEACHER' },
+      impersonatedBy: 'admin-7',
+    });
+    expect((await route.loader(loaderArgs('sub-x'))).viewingAs).toBe(true);
+    grant('class-x');
+    expect((await route.loader(loaderArgs('sub-x'))).viewingAs).toBe(false);
   });
 });

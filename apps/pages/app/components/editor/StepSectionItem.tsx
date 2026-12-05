@@ -2,7 +2,7 @@ import { SideMenuExtension } from '@blocknote/core/extensions';
 import { useBlockNoteEditor, useComponentsContext, useExtensionState } from '@blocknote/react';
 import { IconListNumbers } from '@tabler/icons-react';
 
-import { STEP_MAX_LEVEL } from '@classmoji/page-schema/sections';
+import { headingLevelValue, STEP_MAX_LEVEL } from '@classmoji/page-schema/sections';
 
 /**
  * Drag-handle menu item for H1 and H2: "Step", with a switch. On, the heading
@@ -22,8 +22,8 @@ export function StepSectionItem() {
   });
 
   if (!block || block.type !== 'heading' || !Components) return null;
-  const level = Number((block.props as { level?: unknown }).level ?? 1);
-  if (!(level <= STEP_MAX_LEVEL)) return null;
+  const level = headingLevelValue((block.props as { level?: unknown }).level);
+  if (level === null || level > STEP_MAX_LEVEL) return null;
   const on = (block.props as { step?: unknown }).step === true;
 
   return (

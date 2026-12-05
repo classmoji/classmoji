@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Table, Tag } from 'antd';
-import { IconChevronDown, IconChevronRight, IconHash } from '@tabler/icons-react';
+import { IconHash } from '@tabler/icons-react';
+import { compareNatural } from '@classmoji/utils';
 
 import AvatarGroup from './AvatarGroup';
 import TeamThumbnailView from './TeamThumbnailView';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import TreeExpandIcon from '~/components/ui/tables/TreeExpandIcon';
 
 export interface TeamsTagTableMember {
   name?: string | null;
@@ -24,6 +26,12 @@ export interface TeamsTagTableTeam {
 
 interface TeamsTagTableProps {
   teams: TeamsTagTableTeam[];
+  /**
+   * The search text `teams` was filtered with (pass the same value, so the cap
+   * is never lifted for an unfiltered list). While it has any, every tag is
+   * uncapped and starts open.
+   */
+  query?: string;
   emptyText: React.ReactNode;
   onView: (team: TeamsTagTableTeam) => void;
   onDelete: (team: TeamsTagTableTeam) => void;
@@ -31,18 +39,31 @@ interface TeamsTagTableProps {
 
 interface TreeNode {
   key: string;
-  kind: 'tag' | 'team';
+  kind: 'tag' | 'team' | 'more';
   name: string;
   /** Tag rows: the teams under it. */
   teamCount?: number;
   team?: TeamsTagTableTeam;
+  /** "Show all" / "Show fewer" rows: the tag row they belong to. */
+  tagKey?: string;
+  /** "Show all" / "Show fewer" rows: the button's accessible name, with the tag. */
+  label?: string;
+  /** "Show all" / "Show fewer" rows: whether every team of the tag is listed. */
+  showingAll?: boolean;
   children?: TreeNode[];
 }
 
 const NO_TAG = '__no_tag__';
 
-const TeamsTagTable = ({ teams, emptyText, onView, onDelete }: TeamsTagTableProps) => {
-  const treeData: TreeNode[] = useMemo(() => {
+/** A tag lists this many of its teams until its "Show all" row is clicked. */
+export const TEAMS_PER_TAG = 10;
+
+const plural = (n: number) => `${n} ${n === 1 ? 'team' : 'teams'}`;
+
+const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: TeamsTagTableProps) => {
+  const searching = query.length > 0;
+
+  const groups = useMemo(() => {
     const byTag = new Map<string, TeamsTagTableTeam[]>();
     for (const team of teams) {
       // A team with several tags sits under each of them; one with none goes
@@ -53,34 +74,86 @@ const TeamsTagTable = ({ teams, emptyText, onView, onDelete }: TeamsTagTableProp
       }
     }
 
+    // Human order (project-2 before project-10), untagged teams last.
     const names = [...byTag.keys()].sort((a, b) => {
       if (a === NO_TAG) return 1;
       if (b === NO_TAG) return -1;
-      return a.localeCompare(b);
+      return compareNatural(a, b);
     });
 
-    return names.map(tagName => {
-      const tagTeams = byTag.get(tagName)!;
-      return {
-        key: `tag-${tagName}`,
-        kind: 'tag' as const,
-        name: tagName === NO_TAG ? 'No tags' : tagName,
-        teamCount: tagTeams.length,
-        children: tagTeams.map(team => ({
+    return names.map(tagName => ({
+      tagName,
+      key: `tag-${tagName}`,
+      name: tagName === NO_TAG ? 'No tags' : tagName,
+      teams: byTag.get(tagName)!,
+    }));
+  }, [teams]);
+
+  // Tags whose "Show all" row was clicked.
+  const [showAll, setShowAll] = useState<Set<string>>(new Set());
+  const toggleShowAll = (key: string) =>
+    setShowAll(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  const treeData: TreeNode[] = useMemo(
+    () =>
+      groups.map(group => {
+        // A search shows every match: the cap applies only without one.
+        const capped = !searching && group.teams.length > TEAMS_PER_TAG;
+        const all = showAll.has(group.key);
+        const shown = capped && !all ? group.teams.slice(0, TEAMS_PER_TAG) : group.teams;
+        const children: TreeNode[] = shown.map(team => ({
           // The same team can appear under several tags, so the tag is in its key.
-          key: `team-${tagName}-${team.id}`,
+          key: `team-${group.tagName}-${team.id}`,
           kind: 'team' as const,
           name: team.name,
           team,
-        })),
-      };
-    });
-  }, [teams]);
+        }));
+        if (capped) {
+          children.push({
+            key: `more-${group.tagName}`,
+            kind: 'more',
+            name: all ? 'Show fewer' : `Show all ${plural(group.teams.length)}`,
+            tagKey: group.key,
+            label: all
+              ? `Show fewer teams in ${group.name}`
+              : `Show all ${plural(group.teams.length)} in ${group.name}`,
+            showingAll: all,
+          });
+        }
+        return {
+          key: group.key,
+          kind: 'tag' as const,
+          name: group.name,
+          teamCount: group.teams.length,
+          children,
+        };
+      }),
+    [groups, searching, showAll]
+  );
 
   // Tag rows open by default, the way the Repositories page reads best; what
   // the user collapses stays collapsed, and a tag added later arrives open.
+  // A search starts with every tag open, so no match hides under a collapsed
+  // one. What is collapsed during it is kept apart and dropped when the search
+  // ends, so the collapsed set from before the search comes back as it was.
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const expandedRowKeys = treeData.filter(node => !collapsed.has(node.key)).map(node => node.key);
+  const [searchCollapsed, setSearchCollapsed] = useState<Set<string>>(new Set());
+  const [wasSearching, setWasSearching] = useState(searching);
+  if (wasSearching !== searching) {
+    // A search starting or ending: either way the search-time set starts empty.
+    setWasSearching(searching);
+    setSearchCollapsed(new Set());
+  }
+  const activeCollapsed = searching ? searchCollapsed : collapsed;
+  const setActiveCollapsed = searching ? setSearchCollapsed : setCollapsed;
+  const expandedRowKeys = treeData
+    .filter(node => !activeCollapsed.has(node.key))
+    .map(node => node.key);
 
   // A team row is the same row the flat list had: thumbnail with its members'
   // names, its tags, the avatar preview and the actions.
@@ -90,6 +163,19 @@ const TeamsTagTable = ({ teams, emptyText, onView, onDelete }: TeamsTagTableProp
       key: 'name',
       render: (_: unknown, record: TreeNode) => {
         if (record.kind === 'team') return <TeamThumbnailView team={record.team!} />;
+        if (record.kind === 'more') {
+          return (
+            <button
+              type="button"
+              aria-label={record.label}
+              aria-expanded={record.showingAll}
+              onClick={() => toggleShowAll(record.tagKey!)}
+              className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
+            >
+              {record.name}
+            </button>
+          );
+        }
         return (
           <span className="inline-flex items-center gap-2 align-middle">
             <IconHash size={18} className="text-gray-400 shrink-0" />
@@ -122,13 +208,9 @@ const TeamsTagTable = ({ teams, emptyText, onView, onDelete }: TeamsTagTableProp
       key: 'members',
       width: 140,
       render: (_: unknown, record: TreeNode) => {
+        if (record.kind === 'more') return null;
         if (record.kind === 'tag') {
-          const n = record.teamCount ?? 0;
-          return (
-            <span className="text-sm text-ink-3">
-              {n} {n === 1 ? 'team' : 'teams'}
-            </span>
-          );
+          return <span className="text-sm text-ink-3">{plural(record.teamCount ?? 0)}</span>;
         }
         const users = record.team!.memberships.map(m => m.user);
         if (users.length == 0) return <span className="text-gray-500 italic">No members</span>;
@@ -156,49 +238,38 @@ const TeamsTagTable = ({ teams, emptyText, onView, onDelete }: TeamsTagTableProp
   ];
 
   return (
-    <Table
-      columns={columns}
-      dataSource={treeData}
-      rowKey="key"
-      rowHoverable={false}
-      size="middle"
-      expandable={{
-        expandedRowKeys,
+    <>
+      <Table
+        columns={columns}
+        dataSource={treeData}
+        rowKey="key"
+        rowHoverable={false}
+        size="middle"
         // The same chevron disclosure as the Repositories table. Team rows keep
         // the spacer so their thumbnails stay aligned.
-        expandIcon: ({ expanded, onExpand, record, expandable }) =>
-          expandable ? (
-            <button
-              type="button"
-              aria-expanded={expanded}
-              aria-label={`${expanded ? 'Collapse' : 'Expand'} ${record.name}`}
-              onClick={e => {
-                e.stopPropagation();
-                onExpand(record, e);
-              }}
-              className="float-left mr-2 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded align-middle text-ink-3 transition-colors hover:bg-stone-100 hover:text-ink-1 dark:hover:bg-neutral-800"
-            >
-              {expanded ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
-            </button>
-          ) : (
-            <span className="float-left mr-2 inline-block h-5 w-5 shrink-0" />
-          ),
-        onExpand: (expanded, record) =>
-          setCollapsed(prev => {
-            const next = new Set(prev);
-            if (expanded) next.delete(record.key);
-            else next.add(record.key);
-            return next;
-          }),
-      }}
-      scroll={{ x: 760 }}
-      pagination={{
-        pageSize: 25,
-        showSizeChanger: true,
-        showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} tags`,
-      }}
-      locale={{ emptyText }}
-    />
+        components={{ ExpandIcon: TreeExpandIcon }}
+        expandable={{
+          expandedRowKeys,
+          onExpand: (expanded, record) => {
+            setActiveCollapsed(prev => {
+              const next = new Set(prev);
+              if (expanded) next.delete(record.key);
+              else next.add(record.key);
+              return next;
+            });
+          },
+        }}
+        scroll={{ x: 760 }}
+        pagination={false}
+        locale={{ emptyText }}
+      />
+      {teams.length > 0 && (
+        // Each team once, however many tags it is under.
+        <div data-testid="teams-total" className="mt-3 text-right text-sm text-ink-3">
+          {plural(teams.length)}
+        </div>
+      )}
+    </>
   );
 };
 

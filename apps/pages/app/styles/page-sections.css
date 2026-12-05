@@ -181,11 +181,21 @@
   .bn-block-content[data-content-type='heading'][data-checkable='true']:has(
     > .pg-section-check:not([hidden])
   ) {
-  padding-left: calc(var(--heading-pad-left, 0px) + 32px) !important;
+  padding-left: calc(
+    var(--heading-pad-left, 0px) + 32px + var(--pg-mark-check-shift, var(--pg-mark-shift, 0px))
+  ) !important;
 }
 
+/* `--pg-mark-shift`: the agent-edit preview's mark moved the heading's box
+   left (previewHighlight.ts); this padding beats the mark's own, so the room,
+   the box and the text move back by it. `--pg-mark-check-shift`, when the
+   mark sets it, overrides it for the inline box and its room alone: a marked
+   coloured toggle heading keeps its chevron and text 12px left, and sets it
+   to 0 so the box stays with them (a step's circle still moves back). */
 .pg-reader-sections[data-section-checks='inline'] .pg-section-check {
-  left: calc(var(--heading-pad-left, 0px) - 2px);
+  left: calc(
+    var(--heading-pad-left, 0px) - 2px + var(--pg-mark-check-shift, var(--pg-mark-shift, 0px))
+  );
 }
 
 /* A toggle heading's chevron (in its frame, blocknote-overrides.css) goes
@@ -246,6 +256,8 @@
   > div
   > input.pg-personal-check.pg-personal-check:checked {
   background-color: var(--pg-primary);
+  /* The box's gray edge would ring the green; the edge takes the fill. */
+  border-color: var(--pg-primary);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 7.4l2.7 2.7L11 4.6' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
@@ -1138,7 +1150,8 @@
 }
 
 /* The circle is the heading's `::before`, drawn 46px to the left of its text
-   (the step's indent). It is empty, so invisible, until a generated rule gives
+   (the step's indent; plus `--pg-mark-shift`, set by the agent-edit preview's
+   mark, which moves the heading's box left while the step line stays put). It is empty, so invisible, until a generated rule gives
    it the step's number: a heading with the prop at another level, or a step
    the generated rules do not know, shows nothing. Only H1 and H2 are steps. */
 .page-editor
@@ -1158,7 +1171,7 @@
   )::before {
   content: '';
   position: absolute;
-  left: -46px;
+  left: calc(-46px + var(--pg-mark-shift, 0px));
   top: 0;
   box-sizing: border-box;
   width: 30px;
@@ -1188,13 +1201,15 @@
     [data-level='2']
   )[data-checkable='true']
   .pg-section-check {
-  left: -78px;
+  left: calc(-78px + var(--pg-mark-shift, 0px));
 }
 
 .pg-reader-sections[data-section-checks='inline']
   .bn-block-content[data-content-type='heading'][data-step='true'][data-checkable='true']
   .pg-section-check {
-  left: calc(var(--heading-pad-left, 0px) - 2px);
+  left: calc(
+    var(--heading-pad-left, 0px) - 2px + var(--pg-mark-check-shift, var(--pg-mark-shift, 0px))
+  );
 }
 
 .bn-editor
@@ -1204,5 +1219,5 @@
     [data-level='2']
   )[data-checkable='true']
   .pg-checkable-badge {
-  left: -70px;
+  left: calc(-70px + var(--pg-mark-shift, 0px));
 }

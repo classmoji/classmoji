@@ -115,7 +115,8 @@ export function coverDiffers(
 export function cssAttrValue(id: string): string {
   return `"${id
     .replace(/["\\]/g, ch => `\\${ch}`)
-    .replace(/[\n\r\f]/g, ' ')
+    // Line breaks as CSS escapes: the selector still matches the attribute.
+    .replace(/[\n\r\f]/g, ch => `\\${ch.charCodeAt(0).toString(16)} `)
     // Never `</style>` inside a stylesheet, whatever the id says.
     .replace(/</g, '\\3c ')}"`;
 }
@@ -124,9 +125,12 @@ export function cssAttrValue(id: string): string {
  * The mark sits in the gutter, not on the text: the block is padded past the
  * 3px bar and pulled left by the same amount, so the first letter stays where
  * it is and is never covered. Same in light and dark (the dark rules only
- * change colours).
+ * change colours). `--pg-mark-shift` says how far the box moved left: a step
+ * heading's circle and check, placed from that box (page-sections.css), move
+ * back by it, onto the step line drawn outside it.
  */
-export const MARK_OFFSET = 'padding-left: 0.75rem; margin-left: -0.75rem;';
+export const MARK_OFFSET =
+  'padding-left: 0.75rem; margin-left: -0.75rem; --pg-mark-shift: 0.75rem;';
 
 /**
  * The stylesheet that marks the changed and added blocks inside `scope` (a
@@ -154,9 +158,24 @@ export function previewHighlightCss(changes: PreviewChanges, scope: string): str
       id => `${frame(id)}:has(> .bn-toggle-slot > ${HEADING}) > .bn-toggle-slot > ${HEADING}`
     );
   const chevrons = (ids: string[]) => ids.map(id => `${frame(id)} > .bn-toggle-button`);
+  // A bullet or numbered row reserves a 32px gutter with its own left padding
+  // and draws its marker absolutely in it (blocknote-overrides.css). The
+  // mark's padding would replace that gutter and put the text under the
+  // marker, so a marked row keeps the gutter and moves the marker over by the
+  // mark's offset: the marker and the text stay where they were. A centred or
+  // right-aligned row is `max-width: 100%`; its width grows by the mark's
+  // offset too, or a row whose text wraps (as wide as the column) would be
+  // placed by its narrower margin box and slide right.
+  const LIST_ROW =
+    '.bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"])';
+  const listRows = (ids: string[]) =>
+    ids.map(id => `.${scope} .bn-block[data-id=${cssAttrValue(id)}] > ${LIST_ROW}`);
   // A colored heading's bar padding is `!important` and always beat the
   // mark's own padding, so a marked colored heading (chevron and text)
-  // sat 0.75rem further left; a toggle heading keeps that.
+  // sat 0.75rem further left; a toggle heading keeps that. Its inline check
+  // box (a narrow page) goes with them: `--pg-mark-check-shift: 0px` stops
+  // the box moving back by the mark's offset (page-sections.css), while a
+  // step's circle still does.
   const COLORED = `${HEADING}:is(${[
     'blue',
     'red',
@@ -181,9 +200,13 @@ export function previewHighlightCss(changes: PreviewChanges, scope: string): str
     const all = [...plain(ids), ...framedList(ids), ...framedHeading(ids)];
     return [
       `${plain(ids).join(',\n')} { ${look} ${MARK_OFFSET} }`,
+      `${listRows(ids).join(',\n')} { padding-left: calc(32px + 0.75rem); max-width: calc(100% + 0.75rem); }`,
+      `${listRows(ids)
+        .map(s => `${s}::before`)
+        .join(',\n')} { left: 0.75rem; }`,
       `${framedList(ids).join(',\n')} { ${look} padding-left: calc(32px + 0.75rem); margin-left: calc(-32px - 0.75rem); width: calc(100% + 32px); box-sizing: border-box; }`,
-      `${framedHeading(ids).join(',\n')} { ${look} padding-left: calc(var(--heading-pad-left, 0px) + var(--toggle-check-room, 0px) + 24px + 0.75rem) !important; margin-left: -0.75rem; }`,
-      `${coloredHeading(ids).join(',\n')} { padding-left: calc(var(--heading-pad-left, 0px) + var(--toggle-check-room, 0px) + 24px) !important; }`,
+      `${framedHeading(ids).join(',\n')} { ${look} padding-left: calc(var(--heading-pad-left, 0px) + var(--toggle-check-room, 0px) + 24px + 0.75rem) !important; margin-left: -0.75rem; --pg-mark-shift: 0.75rem; }`,
+      `${coloredHeading(ids).join(',\n')} { padding-left: calc(var(--heading-pad-left, 0px) + var(--toggle-check-room, 0px) + 24px) !important; --pg-mark-check-shift: 0px; }`,
       `${chevrons(ids).join(',\n')} { position: relative; z-index: 1; }`,
       `${coloredChevrons(ids).join(',\n')} { margin-left: calc(var(--toggle-pad-left, 0px) + var(--toggle-check-room, 0px) - 0.75rem); }`,
       `${all.map(s => `.dark ${s}`).join(',\n')} { ${dark} }`,

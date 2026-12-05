@@ -13,7 +13,8 @@ import {
 } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
-import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
+import { SUBMISSION_FEEDBACK_MAX_LABEL } from '~/utils/submissionFeedback';
 
 /**
  * Load a GitRepoAssignment by id and confirm it belongs to `classroomId`.
@@ -280,6 +281,138 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       return {
         action: ActionTypes.REMOVE_GRADE_FROM_GIT_REPO_ASSIGNMENT,
         success: 'Removed grade successfully!',
+      };
+    },
+
+    /**
+     * Write, replace or clear (an empty text) the teaching team's one feedback
+     * text on a submission, for an assignment whose feedback goes In
+     * Classmoji. The teaching team grades, so it writes feedback, on any
+     * submission of the classroom but its own. The service scopes the
+     * submission to the gated classroom, refuses the caller's own submission
+     * and a place other than In Classmoji, and records the change for the
+     * actor; the route writes no audit row of its own.
+     */
+    async saveFeedback() {
+      const gate = await assertClassroomAccess({
+        request,
+        classroomSlug: classSlug,
+        allowedRoles: ['OWNER', 'TEACHER', 'ASSISTANT'],
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        attemptedAction: 'save_feedback',
+        metadata: { git_repo_assignment_id: data.gitRepoAssignmentId },
+      });
+      const { userId, classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
+      assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
+
+      const caller = {
+        userId,
+        classroom,
+        role: membership?.role,
+        impersonatedBy: gate.impersonatedBy ?? null,
+      };
+      // Students read the text under its author's name: a platform admin
+      // viewing as a staff member would write it as them.
+      if (gate.impersonatedBy) {
+        await recordRefusal(request, caller, {
+          tool: 'web:api.gitRepoAssignment',
+          reason: 'impersonating',
+        });
+        return errorResponse(
+          {
+            action: ActionTypes.SAVE_SUBMISSION_FEEDBACK,
+            error: "Writing feedback isn't available while viewing as another user.",
+          },
+          { status: 403 }
+        );
+      }
+
+      // An empty text clears it; anything that is not text is refused rather
+      // than read as empty.
+      if (typeof data.feedback !== 'string') {
+        return errorResponse(
+          { action: ActionTypes.SAVE_SUBMISSION_FEEDBACK, error: 'Feedback must be text.' },
+          { status: 400 }
+        );
+      }
+
+      const notFound = () =>
+        errorResponse(
+          {
+            action: ActionTypes.SAVE_SUBMISSION_FEEDBACK,
+            error: 'Submission not found for this classroom.',
+          },
+          { status: 404 }
+        );
+      // Trust only the id from the body; the service matches it against the
+      // gated classroom.
+      const gitRepoAssignmentId = data.gitRepoAssignmentId;
+      if (typeof gitRepoAssignmentId !== 'string' || !gitRepoAssignmentId) return notFound();
+
+      const result = await ClassmojiService.submissionFeedback.setForSubmission({
+        classroomId: classroom.id,
+        gitRepoAssignmentId,
+        body: data.feedback,
+        actor: await auditActor(request, gate, 'web:submission_feedback.save'),
+      });
+
+      if (!result.ok) {
+        switch (result.reason) {
+          case 'not_found':
+            return notFound();
+          case 'self':
+            await recordRefusal(request, caller, {
+              tool: 'web:api.gitRepoAssignment',
+              reason: 'self',
+            });
+            return errorResponse(
+              {
+                action: ActionTypes.SAVE_SUBMISSION_FEEDBACK,
+                error: "You can't write feedback on your own submission.",
+              },
+              { status: 403 }
+            );
+          case 'too_long':
+            return errorResponse(
+              {
+                action: ActionTypes.SAVE_SUBMISSION_FEEDBACK,
+                error: `Feedback can be at most ${SUBMISSION_FEEDBACK_MAX_LABEL} characters.`,
+              },
+              { status: 400 }
+            );
+          default:
+            return errorResponse(
+              {
+                action: ActionTypes.SAVE_SUBMISSION_FEEDBACK,
+                error: "This assignment's feedback isn't written in Classmoji.",
+              },
+              { status: 400 }
+            );
+        }
+      }
+
+      const stored = result.feedback;
+      return {
+        action: ActionTypes.SAVE_SUBMISSION_FEEDBACK,
+        success: !result.changed
+          ? 'Feedback unchanged'
+          : result.cleared
+            ? 'Feedback removed'
+            : 'Feedback saved',
+        changed: result.changed,
+        cleared: result.cleared,
+        feedback: stored
+          ? {
+              text: stored.body,
+              authorName: stored.author?.name ?? null,
+              updatedAt: new Date(stored.updatedAt).toISOString(),
+            }
+          : null,
       };
     },
 

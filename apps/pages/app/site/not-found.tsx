@@ -1,6 +1,7 @@
 import type { HeadersFunction, LoaderFunctionArgs } from 'react-router';
 
-import { routeSiteHeaders, siteHeaders } from './headers.server.ts';
+import { routeSiteHeaders } from './headers.server.ts';
+import { siteNoPage } from './noPage.server.ts';
 
 /**
  * The catch-all inside the class-site shell: any URL on a course site that
@@ -28,18 +29,10 @@ import { routeSiteHeaders, siteHeaders } from './headers.server.ts';
  * real route config rather than trusting the arithmetic.
  */
 export const loader = ({ request }: LoaderFunctionArgs) => {
-  // Byte-identical to page.tsx's "no such page" refusal: same status, same
-  // `error.data`, so the layout's ErrorBoundary renders ONE not-found for both
-  // and there is no second copy to keep in sync.
-  //
-  // `no-page` rather than `missing`: the layout resolved this site before this
-  // loader ran, so the visitor is looking at a course website that exists — the
-  // address is what is wrong. `missing` stays reserved for a hostname that
-  // points at no site at all.
-  throw new Response('no-page', {
-    status: 404,
-    headers: siteHeaders({ request, cacheable: false, noindex: true }),
-  });
+  // The same Response page.tsx throws for a slug that names no page (one
+  // builder, `siteNoPage`), so the layout's ErrorBoundary renders ONE not-found
+  // for both and there is no second copy to keep in sync.
+  throw siteNoPage(request);
 };
 
 export const headers: HeadersFunction = args => routeSiteHeaders(args);

@@ -114,6 +114,11 @@ test.describe('editor parity', () => {
     return style![1];
   };
 
+  /** The wrapper each surface puts around a page: the editor's, the reader's
+   *  (in the app, the MCP render and the class site) and the class site's
+   *  article. A block rule scoped to one of them reaches one surface only. */
+  const SURFACE_WRAPPER = /\.page-editor|\.page-reader|\.site-article/;
+
   const overridesCss = (): string =>
     fs.readFileSync(new URL('../../app/styles/blocknote-overrides.css', import.meta.url), 'utf-8');
 
@@ -129,9 +134,7 @@ test.describe('editor parity', () => {
 
     for (const [selector, body] of rules(overridesCss())) {
       if (!/--level:/.test(body)) continue;
-      expect(selector, '--level must not be scoped to one surface').not.toMatch(
-        /\.page-editor|\.site-article|\.page-viewer/
-      );
+      expect(selector, '--level must not be scoped to one surface').not.toMatch(SURFACE_WRAPPER);
     }
   });
 
@@ -186,9 +189,7 @@ test.describe('editor parity', () => {
     const shared = blockRules(overridesCss()).map(([selector]) => selector.trim());
     expect(shared).toEqual(expect.arrayContaining(['.callout-block', '.divider-block hr']));
     for (const selector of shared) {
-      expect(selector, 'block styling scoped to one surface').not.toMatch(
-        /\.page-editor|\.site-article|\.page-viewer/
-      );
+      expect(selector, 'block styling scoped to one surface').not.toMatch(SURFACE_WRAPPER);
     }
 
     // A site-only `hr` rule outranked the shared dark divider colour.
@@ -551,4 +552,83 @@ test.describe('heading spacing', () => {
     // Above the card is its own padding; below it is the next paragraph's.
     expect(owners).toEqual(['codeBlock', 'paragraph']);
   });
+});
+
+test.describe('list markers', () => {
+  const item = (id: string, type: string, label: string, props = {}, children: unknown[] = []) => ({
+    id,
+    type,
+    props,
+    content: text(label),
+    children,
+  });
+  const plainLists = [
+    item('b1', 'bulletListItem', 'Bullet', {}, [item('b1a', 'bulletListItem', 'Nested bullet')]),
+    item('n1', 'numberedListItem', 'Number', {}, [item('n1a', 'numberedListItem', 'Nested')]),
+    item('c1', 'checkListItem', 'Unticked'),
+    item('c2', 'checkListItem', 'Ticked', { checked: true }),
+  ];
+
+  /* The restyle's marker colours, as the owner approved them: bullet dot,
+     number pill and digit, check box fill, edge and tick. They are not the
+     app's ink tokens, which the steps (ring, number, line) and the nested-list
+     guide line use. */
+  const RESTYLE = {
+    light: {
+      dot: 'rgb(193, 201, 210)',
+      pill: 'rgb(227, 232, 238)',
+      digit: 'rgb(105, 115, 134)',
+      box: 'rgb(227, 232, 238)',
+      edge: 'rgb(135, 146, 162)',
+      tick: "stroke='%23697386'",
+    },
+    dark: {
+      dot: 'rgba(255, 255, 255, 0.3)',
+      pill: 'rgba(255, 255, 255, 0.14)',
+      digit: 'rgba(255, 255, 255, 0.7)',
+      box: 'rgba(255, 255, 255, 0.14)',
+      edge: 'rgb(106, 112, 124)',
+      tick: "stroke='%23ffffffb3'",
+    },
+  };
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`a page without steps draws the restyle's markers (${theme})`, async ({ page }) => {
+      await mountReader(page, plainLists);
+      if (theme === 'dark')
+        await page.evaluate(() => document.documentElement.classList.add('dark'));
+      const read = () =>
+        page.evaluate(() => {
+          const content = (id: string) =>
+            document.querySelector(`[data-id="${id}"] > .bn-block > .bn-block-content`)!;
+          const dot = getComputedStyle(content('b1'), '::before').backgroundImage;
+          const pill = getComputedStyle(content('n1'), '::before');
+          const box = getComputedStyle(document.querySelector('[data-id="c1"] input')!);
+          const ticked = getComputedStyle(document.querySelector('[data-id="c2"] input')!);
+          const nestedDot = getComputedStyle(content('b1a'), '::before').backgroundImage;
+          return {
+            dot: /radial-gradient\([^,]+, (rgba?\([^)]*\))/.exec(dot)?.[1],
+            nestedDotSame: nestedDot === dot,
+            pill: pill.backgroundColor,
+            digit: pill.color,
+            box: box.backgroundColor,
+            edge: box.borderTopColor,
+            tickedBox: ticked.backgroundColor,
+            tick: /stroke='[^']*'/.exec(ticked.backgroundImage)?.[0],
+          };
+        });
+      const want = RESTYLE[theme];
+      // Polled: BlockNote's `.bn-block-content::before` transitions every property (0.2s).
+      await expect.poll(read, { timeout: 5_000 }).toEqual({
+        dot: want.dot,
+        nestedDotSame: true,
+        pill: want.pill,
+        digit: want.digit,
+        box: want.box,
+        edge: want.edge,
+        tickedBox: want.box,
+        tick: want.tick,
+      });
+    });
+  }
 });

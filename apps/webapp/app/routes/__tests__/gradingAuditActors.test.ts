@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   setLateOverrideForSubmission: vi.fn(),
   setGradesReleased: vi.fn(),
   assignGraders: vi.fn(),
+  setFeedback: vi.fn(),
   addGraderInClassroom: vi.fn(),
   removeGraderInClassroom: vi.fn(),
   tasksTrigger: vi.fn(),
@@ -64,6 +65,9 @@ vi.mock('@classmoji/services', () => ({
     repository: { findById: async () => ({ id: 'repo-1', classroom_id: 'class-1' }) },
     gitRepoAssignmentGrader: {
       assignGradersToAssignment: (...a: unknown[]) => mocks.assignGraders(...a),
+    },
+    submissionFeedback: {
+      setForSubmission: (...a: unknown[]) => mocks.setFeedback(...a),
     },
   },
   HelperService: {
@@ -126,6 +130,13 @@ beforeEach(() => {
   mocks.setLateOverrideForSubmission.mockResolvedValue({ changed: true, audit: {} });
   mocks.setGradesReleased.mockResolvedValue({ changed: true, audit: {} });
   mocks.assignGraders.mockResolvedValue({ numAssignmentsToAddGradersTo: 2, audit: {} });
+  mocks.setFeedback.mockResolvedValue({
+    ok: true,
+    changed: true,
+    cleared: false,
+    feedback: null,
+    audit: {},
+  });
   mocks.addGraderInClassroom.mockResolvedValue({ status: 'added' });
   mocks.removeGraderInClassroom.mockResolvedValue({ status: 'removed' });
 });
@@ -287,6 +298,21 @@ describe('api.gitRepoAssignment.$class: each grading intent passes its actor', (
     expect(mocks.classroomFindById).toHaveBeenCalledExactlyOnceWith('class-1');
   });
 
+  it('saveFeedback: an assistant writes as themself, recorded as ASSISTANT', async () => {
+    await post('saveFeedback', { gitRepoAssignmentId: 'gra-1', feedback: 'Good start.' });
+    expect(mocks.setFeedback).toHaveBeenCalledExactlyOnceWith({
+      classroomId: 'class-1',
+      gitRepoAssignmentId: 'gra-1',
+      body: 'Good start.',
+      actor: {
+        userId: 'ta-1',
+        role: 'ASSISTANT',
+        tool: 'web:submission_feedback.save',
+        impersonatedBy: null,
+      },
+    });
+  });
+
   it('names the admin viewing as the caller, read from this request', async () => {
     mocks.requestImpersonator.mockResolvedValue('admin-7');
     await post('addGrade', { gitRepoAssignment: { id: 'gra-1' }, grade: '🟢' });
@@ -300,6 +326,8 @@ describe('api.gitRepoAssignment.$class: each grading intent passes its actor', (
     await post('updateLateOverride', { git_repo_assignment_id: 'gra-1', is_late_override: false });
     await post('updateGradeRelease', { assignment_id: 'asg-1', grades_released: false });
     await post('deleteSubmission', { git_repo_assignment_id: 'gra-1' });
+    await post('saveFeedback', { gitRepoAssignmentId: 'gra-1', feedback: 'x' });
+    expect(mocks.setFeedback).toHaveBeenCalledTimes(1);
     expect(mocks.auditRecord).not.toHaveBeenCalled();
   });
 

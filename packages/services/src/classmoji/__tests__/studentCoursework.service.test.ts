@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   pageLinkFindMany: vi.fn(),
   slideLinkFindMany: vi.fn(),
   findSelfFormedForStudent: vi.fn(),
+  feedbackFindMany: vi.fn(),
 }));
 
 vi.mock('@classmoji/database', () => ({
@@ -34,6 +35,8 @@ vi.mock('@classmoji/database', () => ({
     slideLink: { findMany: (...a: unknown[]) => mocks.slideLinkFindMany(...a) },
     // The classroom's grading scale (no adjusted attempts here).
     emojiMapping: { findMany: async () => [] },
+    // Released in-app feedback (submissionFeedback.releasedTextsForStudent, run for real).
+    submissionFeedback: { findMany: (...a: unknown[]) => mocks.feedbackFindMany(...a) },
   }),
 }));
 vi.mock('../helper.service.ts', () => ({
@@ -169,6 +172,7 @@ beforeEach(() => {
   mocks.formFindMany.mockResolvedValue([]);
   mocks.netQuizExtensionHours.mockResolvedValue(new Map());
   mocks.waivedAssignmentIdsForStudent.mockResolvedValue(new Set());
+  mocks.feedbackFindMany.mockResolvedValue([]);
 });
 
 describe('listForStudent — which assignments appear', () => {
@@ -533,6 +537,7 @@ describe('listForStudent — REPO rows keep every field the page showed', () => 
       gradersSummary: 'Grace',
       submissionMode: 'ISSUE',
       closedAt: null,
+      feedback: null,
     });
     // Late and extension fields sit on the row, as on a quiz row.
     expect(row).toMatchObject({
@@ -698,6 +703,121 @@ describe('listForStudent — REPO rows keep every field the page showed', () => 
 
     expect(rows).toHaveLength(1);
     expect(rows[0].repo!.gitRepoAssignmentId).toBe('ra-own');
+  });
+});
+
+describe('listForStudent — REPO feedback, released with the grades', () => {
+  const withAssignment = (over: Record<string, unknown>) => ({
+    assignment: {
+      student_deadline: at(24),
+      submission_mode: 'ISSUE',
+      tokens_per_hour: 3,
+      grades_released: false,
+      feedback_place: 'IN_APP',
+      ...over,
+    },
+  });
+  const STORED = {
+    git_repo_assignment_id: 'ra-1',
+    body: 'Clear commits, good tests.',
+    updated_at: new Date('2026-09-30T10:00:00Z'),
+    author: { name: 'Grace' },
+  };
+
+  it('reads nothing and shows nothing before the grades are released', async () => {
+    mocks.listForClassroom.mockResolvedValue([assignment('r-1', 'REPO')]);
+    mocks.findAllAssignmentsForStudent.mockResolvedValue([
+      submission('ra-1', 'r-1', {
+        ...withAssignment({ grades_released: false }),
+        grades: [{ id: 'g-1', emoji: 'score-90' }],
+      }),
+    ]);
+    mocks.feedbackFindMany.mockResolvedValue([STORED]);
+
+    const [row] = await list();
+
+    expect(mocks.feedbackFindMany).not.toHaveBeenCalled();
+    expect(row.repo?.feedback).toBeNull();
+  });
+
+  it('once released, shows the in-app text with no grade needed', async () => {
+    mocks.listForClassroom.mockResolvedValue([assignment('r-1', 'REPO')]);
+    mocks.findAllAssignmentsForStudent.mockResolvedValue([
+      submission('ra-1', 'r-1', { ...withAssignment({ grades_released: true }), grades: [] }),
+    ]);
+    mocks.feedbackFindMany.mockResolvedValue([STORED]);
+
+    const [row] = await list();
+
+    // The read asks again for release, the place and the student's own repo.
+    const [query] = mocks.feedbackFindMany.mock.calls[0];
+    expect(query.where).toEqual({
+      git_repo_assignment_id: { in: ['ra-1'] },
+      git_repo_assignment: {
+        assignment: { grades_released: true, feedback_place: 'IN_APP' },
+        git_repo: {
+          OR: [{ student_id: 'stu-1' }, { team: { memberships: { some: { user_id: 'stu-1' } } } }],
+        },
+      },
+    });
+    expect(row.repo?.gradesReleased).toBe(false);
+    expect(row.repo?.feedback).toEqual({
+      place: 'IN_APP',
+      text: 'Clear commits, good tests.',
+      authorName: 'Grace',
+      updatedAt: '2026-09-30T10:00:00.000Z',
+    });
+  });
+
+  it('once released with no text stored, shows none', async () => {
+    mocks.listForClassroom.mockResolvedValue([assignment('r-1', 'REPO')]);
+    mocks.findAllAssignmentsForStudent.mockResolvedValue([
+      submission('ra-1', 'r-1', withAssignment({ grades_released: true })),
+    ]);
+
+    const [row] = await list();
+
+    expect(row.repo?.feedback).toBeNull();
+  });
+
+  it('an Issue place links the issue once released, and reads no text', async () => {
+    mocks.listForClassroom.mockResolvedValue([
+      assignment('r-1', 'REPO'),
+      assignment('r-2', 'REPO'),
+    ]);
+    mocks.findAllAssignmentsForStudent.mockResolvedValue([
+      submission('ra-1', 'r-1', withAssignment({ grades_released: true, feedback_place: 'ISSUE' })),
+      submission(
+        'ra-2',
+        'r-2',
+        withAssignment({ grades_released: false, feedback_place: 'ISSUE' })
+      ),
+    ]);
+
+    const rows = await list();
+    const byId = new Map(rows.map(r => [r.assignmentId, r]));
+
+    expect(mocks.feedbackFindMany).not.toHaveBeenCalled();
+    expect(byId.get('r-1')?.repo?.feedback).toEqual({
+      place: 'ISSUE',
+      url: 'https://github.com/intro-101-org/lab-ra-1-ada/issues/7',
+    });
+    expect(byId.get('r-2')?.repo?.feedback).toBeNull();
+  });
+
+  it('a failed feedback read still shows the rows, without feedback', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.listForClassroom.mockResolvedValue([assignment('r-1', 'REPO')]);
+    mocks.findAllAssignmentsForStudent.mockResolvedValue([
+      submission('ra-1', 'r-1', withAssignment({ grades_released: true })),
+    ]);
+    mocks.feedbackFindMany.mockRejectedValue(new Error('db down'));
+
+    const rows = await list();
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].repo?.feedback).toBeNull();
+    quiet.mockRestore();
   });
 });
 

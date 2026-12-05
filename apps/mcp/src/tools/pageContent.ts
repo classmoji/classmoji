@@ -760,7 +760,8 @@ export const pageContentApplyTool: ToolDefinition<PageContentApplyArgs> = {
     "and expected_sha must come from a read at: 'preview' (main's sha will conflict). " +
     'render: true also returns images of the page around the changed blocks (see page_render). ' +
     'Inline code takes no other formatting and cannot sit inside a link; content the page ' +
-    'editor cannot open is refused (INVALID_CONTENT, nothing written).',
+    'editor cannot open is refused (INVALID_CONTENT, nothing written). Step numbers in page ' +
+    'text ("3. Run it") are generated, not part of the heading: never write them into it.',
   scope: 'write',
   roles: OWNER_TEACHER,
   inputSchema: {

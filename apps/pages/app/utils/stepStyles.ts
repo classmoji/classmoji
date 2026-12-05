@@ -1,5 +1,7 @@
 import type { StepInfo } from '@classmoji/page-schema/sections';
 
+import { cssAttrValue } from '~/components/preview/previewHighlight.ts';
+
 /**
  * The CSS that draws a page's steps: a numbered circle on each step heading
  * and a line joining one step to the next.
@@ -57,7 +59,6 @@ interface Layer {
 }
 
 const px = (value: number) => `${Math.round(value * 100) / 100}px`;
-const attr = (id: string) => id.replace(/["\\]/g, '\\$&');
 
 export function stepStylesheet(layout: ReadonlyMap<string, StepInfo>): string {
   if (layout.size === 0) return '';
@@ -78,11 +79,12 @@ export function stepStylesheet(layout: ReadonlyMap<string, StepInfo>): string {
   // An ordinary block is a `.bn-block-outer`; a column list is not (it sits in
   // the block group beside them, and is a flex row), so the indent and the line
   // go on whatever carries the id, and `display: flow-root` only on the former.
-  const outer = (id: string) => `.page-editor .bn-block-outer[data-id="${attr(id)}"]`;
+  // Block ids are document data: `cssAttrValue` quotes and escapes them.
+  const outer = (id: string) => `.page-editor .bn-block-outer[data-id=${cssAttrValue(id)}]`;
   // `data-id` is also on the inner `.bn-block`, so name the two that carry a
   // block's place in its list.
   const block = (id: string) =>
-    `.page-editor :is(.bn-block-outer, .bn-block-column-list)[data-id="${attr(id)}"]`;
+    `.page-editor :is(.bn-block-outer, .bn-block-column-list)[data-id=${cssAttrValue(id)}]`;
   const content = '.bn-block-content[data-content-type="heading"]::before';
 
   for (const [headingId, step] of layout) {
@@ -106,11 +108,13 @@ export function stepStylesheet(layout: ReadonlyMap<string, StepInfo>): string {
       rules.push(`${outer(headingId)} > .bn-block { padding-top: ${px(pad)} !important; }`);
     }
     // A toggle heading keeps its content in BlockNote's frame (0.56+), one
-    // level further in than a plain heading.
+    // level further in than a plain heading. The number's alternative text
+    // ("Step 3") is what a screen reader reads before the heading; a browser
+    // without alternative text keeps the plain number before it.
     rules.push(
       `${outer(headingId)} > .bn-block > ${content}, ` +
         `${outer(headingId)} > .bn-block > .bn-toggle-frame > .bn-toggle-slot > ${content} ` +
-        `{ content: "${step.number}"; top: ${px(offset)}; }`
+        `{ content: "${step.number}"; content: "${step.number}" / "Step ${step.number}"; top: ${px(offset)}; }`
     );
   }
 
@@ -122,7 +126,11 @@ export function stepStylesheet(layout: ReadonlyMap<string, StepInfo>): string {
         `background-image: ${own.map(() => 'linear-gradient(var(--st-line), var(--st-line))').join(', ')}`,
         'background-repeat: no-repeat',
         `background-size: ${own.map(l => `${STEP_STROKE}px ${l.height}`).join(', ')}`,
-        `background-position: ${own.map(l => `${px(l.x)} ${px(l.y)}`).join(', ')}`
+        `background-position: ${own.map(l => `${px(l.x)} ${px(l.y)}`).join(', ')}`,
+        // The line prints with "background graphics" off, like a list marker; what is
+        // inside the block goes back to the default (blocknote-overrides.css, @media print).
+        'print-color-adjust: exact',
+        '-webkit-print-color-adjust: exact'
       );
     }
     rules.push(`${block(id)} { ${declarations.join('; ')}; }`);

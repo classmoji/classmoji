@@ -18,6 +18,8 @@ export interface AssignmentRowData {
   type: string;
   /** REPO assignments: ISSUE (close an issue) or REPO (a push submits). */
   submission_mode?: 'ISSUE' | 'REPO' | string;
+  /** REPO assignments: where feedback goes (`FeedbackPlace`). */
+  feedback_place?: string;
   weight: number;
   is_extra_credit: boolean;
   is_published: boolean;

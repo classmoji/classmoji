@@ -302,19 +302,33 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
 const gradebookBase = (pathname: string) =>
   /^(\/[^/]+\/[^/]+\/grades)(?:\/submissions\/[^/]+)?\/?$/.exec(pathname)?.[1] ?? null;
 
+/** A save of a submission's feedback (api.gitRepoAssignment `saveFeedback`). */
+const isFeedbackSave = (formAction: string | undefined) => {
+  if (!formAction) return false;
+  const url = new URL(formAction, 'http://localhost');
+  return (
+    url.pathname.startsWith('/api/gitRepoAssignment/') &&
+    url.searchParams.get('action') === 'saveFeedback'
+  );
+};
+
 /**
  * Opening, walking and closing the submission panel is a path change under
  * the gradebook with the same search params: the gradebook's data has not
- * changed, so its (heavy) loader is skipped. Anything else keeps the default:
- * a submission (a grade, a regrade resolution) or a revalidation still
- * reloads it.
+ * changed, so its (heavy) loader is skipped. So is a feedback save from the
+ * panel: the gradebook shows no feedback, and each reload would record
+ * another view of it (the panel's own loader still runs). Anything else
+ * keeps the default: a submission (a grade, a regrade resolution) or a
+ * revalidation still reloads it.
  */
 export const shouldRevalidate = ({
   currentUrl,
   nextUrl,
   formMethod,
+  formAction,
   defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs) => {
+  if (formMethod && isFeedbackSave(formAction)) return false;
   const from = gradebookBase(currentUrl.pathname);
   if (
     !formMethod &&

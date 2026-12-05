@@ -9,7 +9,7 @@ interface ModuleSelectionDrawerProps {
   selectedModules: Map<string, ModuleConfig>;
   onModuleToggle: (moduleId: string, checked: boolean) => void;
   onQuizToggle: (moduleId: string, checked: boolean) => void;
-  quizzesVisible: boolean;
+  quizzesOffered: boolean;
   onSelectAll: () => void;
   onDeselectAll: () => void;
 }
@@ -21,7 +21,7 @@ const ModuleSelectionDrawer = ({
   selectedModules,
   onModuleToggle,
   onQuizToggle,
-  quizzesVisible,
+  quizzesOffered,
   onSelectAll,
   onDeselectAll,
 }: ModuleSelectionDrawerProps) => {
@@ -48,7 +48,7 @@ const ModuleSelectionDrawer = ({
         selectedModules={selectedModules}
         onModuleToggle={onModuleToggle}
         onQuizToggle={onQuizToggle}
-        quizzesVisible={quizzesVisible}
+        quizzesOffered={quizzesOffered}
       />
       <div className="mt-4 text-sm text-gray-500">
         {selectedModules.size > 0 ? (

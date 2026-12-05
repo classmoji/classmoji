@@ -85,6 +85,7 @@ const FOREIGN = '33333333-3333-4333-8333-333333333333'; // published, classroom 
 const PLAIN = '44444444-4444-4444-8444-444444444444'; // no locked sections, classroom A
 const CHECKLIST = '55555555-5555-4555-8555-555555555555'; // a checkable heading only, classroom A
 const STUDENT_LIST = '66666666-6666-4666-8666-666666666666'; // student check lists, classroom A
+const STEPS = '77777777-7777-4777-8777-777777777777'; // steps around a locked section, classroom A
 
 const STUDENT_A = 'user-student-a';
 const STUDENT_B = 'user-student-b';
@@ -195,6 +196,35 @@ const STUDENT_LIST_DOC = JSON.stringify({
   ],
 });
 
+/**
+ * Steps around a locked section whose body holds a step of the same level:
+ * the reader numbers that one within the body (1), and the step after the
+ * section continues the outer run (2).
+ */
+const stepHeading = (id: string, value: string, level = 1) => ({
+  id,
+  type: 'heading',
+  props: { level, step: true },
+  content: text(value),
+  children: [],
+});
+const STEPS_DOC = JSON.stringify({
+  blocks: [
+    stepHeading('st1', 'Install'),
+    {
+      id: 'lockS',
+      type: 'lockedSection',
+      props: { title: 'Hint' },
+      children: [
+        stepHeading('stH', 'Hidden step'),
+        { id: 'bS', type: 'paragraph', props: {}, content: text('SECRET-STEP'), children: [] },
+      ],
+    },
+    stepHeading('st2', 'Run it'),
+    stepHeading('st2a', 'Watch the log', 2),
+  ],
+});
+
 const classroomOf = (id: string) => ({
   id,
   status: 'ACTIVE',
@@ -250,6 +280,15 @@ const PAGES = [
     is_public: false,
   },
   {
+    id: STEPS,
+    classroom_id: CLASS_A,
+    title: 'Steps',
+    slug: 'steps',
+    content_path: 'pages/steps',
+    is_draft: false,
+    is_public: false,
+  },
+  {
     id: CHECKLIST,
     classroom_id: CLASS_A,
     title: 'Checklist',
@@ -267,6 +306,7 @@ const CONTENT_BY_PATH: Record<string, string> = {
   'pages/plain/content.json': PLAIN_DOC,
   'pages/checklist/content.json': CHECKLIST_DOC,
   'pages/setup/content.json': STUDENT_LIST_DOC,
+  'pages/steps/content.json': STEPS_DOC,
 };
 
 type Row = Record<string, unknown>;
@@ -763,6 +803,40 @@ describe("content_get shows the caller's own checked state", () => {
 
     const pending = await getPage(ctxFor(PENDING, 'STUDENT'), CHECKLIST);
     expect(pending.text).toBe('Checklist\nStep one');
+  });
+});
+
+describe('content_get on a page with steps', () => {
+  const read = async (ctx: ToolContext) => {
+    rawRows = [indexRow(STEPS, 'Steps', 'pages/steps/content.json')];
+    return (await getPage(ctx, STEPS)).text as string;
+  };
+
+  it('numbers each step as the reader draws it, for every viewer', async () => {
+    // Staff: the body is a list of its own, so its step is 1 and "Run it" is 2.
+    expect(await read(ctxFor(TEACHER, 'TEACHER'))).toBe(
+      [
+        'Steps',
+        '1. Install',
+        '[Locked section "Hint" (id lockS): students see this only after unlocking it]',
+        '1. Hidden step',
+        'SECRET-STEP',
+        '[End of locked section "Hint"]',
+        '2. Run it',
+        '1. Watch the log',
+      ].join('\n')
+    );
+    // A student who unlocked it: the same numbers.
+    unlocks = [unlockRow(STUDENT_B, 'lockS', CLASS_A, STEPS)];
+    const unlocked = await read(ctxFor(STUDENT_B, 'STUDENT'));
+    expect(unlocked).toContain('\n1. Hidden step\nSECRET-STEP\n');
+    expect(unlocked).toContain('\n2. Run it\n1. Watch the log');
+    // A student who did not: no body, and the outer numbers unchanged.
+    const locked = await read(ctxFor(STUDENT_A, 'STUDENT'));
+    expect(locked).not.toContain('Hidden step');
+    expect(locked).not.toContain('SECRET-STEP');
+    expect(locked).toContain('Steps\n1. Install\n[Locked section "Hint" (id lockS)');
+    expect(locked).toContain('\n2. Run it\n1. Watch the log');
   });
 });
 
