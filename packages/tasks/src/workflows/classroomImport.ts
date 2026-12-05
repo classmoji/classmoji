@@ -11,12 +11,13 @@
  * minutes in it, with the browser watching a spinner and no way to tell a slow
  * import from a dead one.
  *
- * Topology — one orchestrator, five children, each awaited in order:
+ * Topology — one orchestrator, six children, each awaited in order:
  *
  *   classroom-import (orchestrator, maxAttempts 1, maxDuration 3600)
  *     ├─ import-content-repo   provision the target content repo   (before templates)
  *     ├─ import-templates      duplicate + relink template repos
  *     ├─ import-content        clone/push the content repo, then Page/Slide rows
+ *     ├─ import-media          the rest of the source's media library
  *     ├─ import-modules        module containers, remapped onto every earlier id
  *     └─ import-links          coursework ↔ content and calendar links (last)
  *
@@ -59,6 +60,7 @@ import {
   importFinishedAuditData,
   overallPercent,
   withImportNote,
+  withMediaLibraryWarnings,
   withCounts,
   withIdMaps,
   withModulesOrdered,
@@ -198,6 +200,12 @@ class ProgressWriter {
   addWarnings(warnings: readonly string[]): void {
     if (warnings.length === 0) return;
     this.#warnings = [...this.#warnings, ...warnings].slice(0, MAX_WARNINGS);
+    this.#schedule();
+  }
+
+  /** The media phase's summaries, in place of any an earlier attempt of it stored. */
+  setMediaLibraryWarnings(details: readonly string[]): void {
+    this.#warnings = withMediaLibraryWarnings(this.#warnings, details, MAX_WARNINGS);
     this.#schedule();
   }
 
@@ -647,6 +655,121 @@ export const importContentTask = task({
 
       return { ...counts, pushed: clone.pushed, files: clone.files };
     } catch (error: unknown) {
+      await writer.flush();
+      throw error;
+    }
+  },
+});
+
+/**
+ * How long the media step copies before it stops starting new files: well
+ * inside its `maxDuration`, so a library too large for one run stops cleanly
+ * (every copy so far recorded, the job FAILED on this phase) rather than being
+ * cut off in the middle of a copy. Retry continues where it stopped.
+ */
+export const MEDIA_LIBRARY_BUDGET_MS = 50 * 60 * 1000;
+
+/**
+ * Copy the source's media library into the new class: every file of it, so
+ * the new class's library holds what the source's does — the ones the copied
+ * pages and decks reference (the content phase copied those, and they are
+ * reused here, never copied twice) and the ones nothing references.
+ *
+ * The same copy as the content phase's (`openImportMediaCopy`), reopened from
+ * the job row exactly as a retried content phase reopens it: the pairs the
+ * content phase recorded (`id_maps.media`) and the job's id as the seed every
+ * copy's id is derived from. That is what lets this run, and every retry of
+ * it, find each copy already made, by its recorded pair or its derived id.
+ * Reads only the job's source classroom (which `assertSourceAccess` proved the
+ * requester owns or teaches) and writes only into the job's own classroom.
+ *
+ * Writes no audit row: the import's one finished row counts the files
+ * (`media_files`).
+ */
+export async function copyMediaLibrary({
+  job,
+  writer,
+  deadline,
+  now = Date.now,
+}: {
+  job: LoadedImportJob;
+  writer: Pick<
+    ProgressWriter,
+    'patch' | 'mergeCounts' | 'mergeIdMaps' | 'addWarnings' | 'setMediaLibraryWarnings' | 'flush'
+  >;
+  /** When to stop starting copies (a `now()` value). */
+  deadline: number;
+  now?: () => number;
+}): Promise<{ total: number; inPlace: number }> {
+  writer.patch({ phase: 'media', status: 'running', note: null });
+  await writer.flush();
+
+  const media = ClassmojiService.contentImport.openImportMediaCopy({
+    sourceClassroomId: job.source_classroom_id,
+    targetClassroomId: job.classroom_id,
+    importedBy: job.requested_by,
+    warn: detail => writer.addWarnings([`media: ${detail}`]),
+    knownCopies: job.progress.id_maps?.media ?? {},
+    onCopied: (sourceMediaId, copyMediaId) =>
+      writer.mergeIdMaps({ media: { [sourceMediaId]: copyMediaId } }),
+    copyIdSeed: job.id,
+  });
+
+  const result = await media.copyLibrary({
+    shouldStop: () => now() >= deadline,
+    // `done` is the files in place, the same number `media_files` records.
+    onProgress: ({ done, total }) =>
+      writer.patch({ phase: 'media', status: 'running', done, total }),
+  });
+  writer.mergeCounts({ media_files: result.inPlace });
+  // A few summaries for this run, replacing an earlier attempt's: a retried
+  // phase never adds to them, and a large library cannot fill the job's
+  // bounded list before the later phases write theirs.
+  writer.setMediaLibraryWarnings(result.warnings);
+
+  if (result.stopped) {
+    await writer.flush();
+    throw new Error(
+      `Copied ${result.inPlace} of ${result.total} media files. Retry the import to copy the rest.`
+    );
+  }
+
+  writer.patch({
+    phase: 'media',
+    status: 'done',
+    done: result.inPlace,
+    total: result.total,
+    note: null,
+  });
+  await writer.flush();
+  return { total: result.total, inPlace: result.inPlace };
+}
+
+/**
+ * Copy the source's media library (`copyMediaLibrary`), after the content.
+ *
+ * A step of its own rather than the content phase's tail: the content phase
+ * is skipped once its chips are done and returns early when it pushed nothing,
+ * and a library can be far larger than any content pass — on its own, a
+ * library that does not fit one run fails just this phase, and the retry
+ * continues it without cloning and pushing the content again.
+ */
+export const importMediaTask = task({
+  id: 'import-media',
+  retry: { maxAttempts: 1 },
+  maxDuration: 3600,
+  run: async ({ importJobId }: { importJobId: string }) => {
+    const prisma = getPrisma();
+    const job = await loadJob(prisma, importJobId);
+    const writer = new ProgressWriter(prisma, job);
+    try {
+      return await copyMediaLibrary({
+        job,
+        writer,
+        deadline: Date.now() + MEDIA_LIBRARY_BUDGET_MS,
+      });
+    } catch (error: unknown) {
+      // The pairs recorded so far reach the row before the failure does.
       await writer.flush();
       throw error;
     }
@@ -1555,6 +1678,14 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
     }
     if (wantsContent) {
       plan.push({ name: 'content', child: importContentTask, keys: [...CONTENT_PHASE_KEYS] });
+    }
+    // The rest of the media library, once the content has copied what it
+    // references. Only for a job that carries the phase: one made before the
+    // library was copied, or from a source with none, has none (absent or
+    // skipped).
+    const mediaPhase = job.progress.phases.media;
+    if (mediaPhase && mediaPhase.status !== 'skipped') {
+      plan.push({ name: 'media', child: importMediaTask, keys: ['media'] });
     }
     if (selections.modules) {
       plan.push({ name: 'modules', child: importModulesTask, keys: ['modules'] });
