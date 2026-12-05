@@ -34,6 +34,8 @@ import {
   type ImportSummaryCounts,
 } from './importProgress.ts';
 import { recordForActor, type AuditActor } from './audit.service.ts';
+// The read half of the media store only: no AWS SDK in this module.
+import { libraryRowsWhere } from '../media/mediaLookup.ts';
 import {
   CLASSROOM_IMPORT_TASK_ID,
   type ClassroomImportPayload,
@@ -616,12 +618,18 @@ export async function run({
     // Cheap totals so the bars are sized before the task even starts — an
     // unsized bar is the thing that makes a slow import look broken. The task
     // re-reports the real total when each phase begins.
-    const [sourcePages, sourceSlides, templateRows] = await Promise.all([
+    const [sourcePages, sourceSlides, sourceMedia, templateRows] = await Promise.all([
       wantsPages
         ? getPrisma().page.count({ where: { classroom_id: sourceClassroomId } })
         : Promise.resolve(0),
       wantsSlides
         ? getPrisma().slide.count({ where: { classroom_id: sourceClassroomId } })
+        : Promise.resolve(0),
+      // The source's media library comes with its pages or decks: every file
+      // of it, referenced by them or not, so the new class's library holds
+      // what the source's does. No selection of its own.
+      wantsPages || wantsSlides
+        ? getPrisma().mediaObject.count({ where: libraryRowsWhere(sourceClassroomId) })
         : Promise.resolve(0),
       wantsTemplates
         ? getPrisma().repository.findMany({
@@ -641,6 +649,9 @@ export async function run({
       templates: wantsTemplates,
       pages: wantsPages,
       slides: wantsSlides,
+      // After the content, which copies the files it references; a source with
+      // no library has no chip.
+      media: sourceMedia > 0,
       modules: wantsModules,
       // Last: both ends of a link exist only once pages, decks and modules do.
       links: linksInBackground,
@@ -652,6 +663,7 @@ export async function run({
       templates: templateImportService.groupTemplateRefs(templateRows, gitOrg.login).length,
       pages: sourcePages,
       slides: sourceSlides,
+      media: sourceMedia,
     };
 
     let progress: ImportProgress = buildInitialProgress(phaseSelections, phaseCounts);
