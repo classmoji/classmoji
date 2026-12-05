@@ -51,7 +51,7 @@ import {
   CLASSROOM_IMPORT_TASK_ID,
   type ClassroomImportPayload,
 } from './classroomImport.contract.ts';
-import { resolveSourceAccess, SOURCE_ROLES } from './classroomImportSource.ts';
+import { resolveSourceAccess, sourceMembershipWhere } from './classroomImportSource.ts';
 import { parseImportRequest, type ImportRepositoryRequest } from './classroomImportRequest.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
 import { loadImportSource } from './classroomCreateOptions.service.ts';
@@ -208,15 +208,10 @@ export async function prepare(
     // and someone may hold OWNER *and* TEACHER here. An unordered findFirst could
     // hand back the TEACHER row and strip API keys from a genuine owner.
     //
-    // Accepted memberships only: the same rule as the picker and the
-    // background run, so all three answer alike.
+    // `sourceMembershipWhere`: the rule the picker and the background run
+    // read too (accepted OWNER or TEACHER).
     const sourceMemberships = await getPrisma().classroomMembership.findMany({
-      where: {
-        classroom_id: sourceClassroomId,
-        user_id: user.id,
-        role: { in: [...SOURCE_ROLES] },
-        has_accepted_invite: true,
-      },
+      where: { classroom_id: sourceClassroomId, ...sourceMembershipWhere(user.id) },
       select: { role: true, classroom_id: true },
     });
     // The source is one classroom.

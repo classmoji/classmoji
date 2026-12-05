@@ -3,6 +3,7 @@ import {
   resolveSourceAccess,
   API_KEYS_STRIPPED_WARNING,
   SOURCE_ROLES,
+  sourceMembershipWhere,
 } from '../classroomImportSource.ts';
 
 /**
@@ -153,5 +154,21 @@ describe('resolveSourceAccess', () => {
 
   it('exposes exactly the two source roles', () => {
     expect([...SOURCE_ROLES]).toEqual(['OWNER', 'TEACHER']);
+  });
+});
+
+describe('sourceMembershipWhere: the one filter every reader of the rule uses', () => {
+  it('asks for the user, an OWNER or TEACHER role, and an accepted invite', () => {
+    expect(sourceMembershipWhere('user-a')).toEqual({
+      user_id: 'user-a',
+      role: { in: ['OWNER', 'TEACHER'] },
+      has_accepted_invite: true,
+    });
+  });
+
+  it('hands each caller its own list, so one cannot change another', () => {
+    const first = sourceMembershipWhere('user-a');
+    first.role.in.push('STUDENT' as never);
+    expect(sourceMembershipWhere('user-a').role.in).toEqual(['OWNER', 'TEACHER']);
   });
 });

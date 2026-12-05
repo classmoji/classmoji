@@ -11,7 +11,7 @@
  */
 import getPrisma from '@classmoji/database';
 import { GitLabProvider } from '../git/index.ts';
-import { SOURCE_ROLES } from './classroomImportSource.ts';
+import { sourceMembershipWhere } from './classroomImportSource.ts';
 import * as gitlabConnectionService from './gitlabConnection.service.ts';
 import * as gitlabInstanceService from './gitlabInstance.service.ts';
 
@@ -33,16 +33,11 @@ export async function loadImportableClassrooms(
   const classrooms = await getPrisma().classroom.findMany({
     where: {
       ...(classroomId !== undefined ? { id: classroomId } : {}),
-      memberships: {
-        some: {
-          user_id: user.id,
-          // Shared with the action's re-verification. If these two ever drift,
-          // the picker offers a source the action refuses — a dead end reached
-          // only after the whole wizard has been filled in.
-          role: { in: [...SOURCE_ROLES] },
-          has_accepted_invite: true,
-        },
-      },
+      // The rule `classroomImport.prepare` checks again before the create
+      // (`sourceMembershipWhere`). If the two ever drifted, the picker would
+      // offer a source the create refuses: a dead end reached only after the
+      // whole wizard has been filled in.
+      memberships: { some: sourceMembershipWhere(user.id) },
     },
     select: {
       id: true,
@@ -50,10 +45,10 @@ export async function loadImportableClassrooms(
       name: true,
       // THIS viewer's roles only, and only the role column — enough to derive
       // `is_owner` below. A wider select would serialize every member's
-      // membership rows into the picker payload. Accepted rows only, so a
-      // pending OWNER invite is not read as owning.
+      // membership rows into the picker payload. The source rule's rows only,
+      // so a pending OWNER invite is not read as owning.
       memberships: {
-        where: { user_id: user.id, has_accepted_invite: true },
+        where: sourceMembershipWhere(user.id),
         select: { role: true },
       },
       git_organization: {
