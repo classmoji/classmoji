@@ -10,6 +10,7 @@
  * Gitlab groups come from their own connection.
  */
 import getPrisma from '@classmoji/database';
+import type { RepositoryType } from '@classmoji/database/client';
 import { GitLabProvider } from '../git/index.ts';
 import { sourceMembershipWhere } from './classroomImportSource.ts';
 import * as gitlabConnectionService from './gitlabConnection.service.ts';
@@ -171,10 +172,17 @@ export async function loadImportSource(
 export interface ImportSourceRepository {
   id: string;
   title: string;
-  type: string;
+  type: RepositoryType;
   /** The template repository the student repositories are made from. */
   template: string;
+  /** Its assignments (REPO assignments submitting through it). */
   assignments: number;
+  /**
+   * Every quiz of the repository, placed in a module or not. They come with
+   * an import only when it is picked with its quizzes (or, placed ones, with
+   * the modules), so this alone cannot give the import's quiz total: that is
+   * `quizzesToImport` over the whole source (`planImport`'s count).
+   */
   quizzes: number;
 }
 

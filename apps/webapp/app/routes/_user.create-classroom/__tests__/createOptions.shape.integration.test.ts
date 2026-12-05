@@ -3,8 +3,9 @@
  * pinned exactly, against a REAL Postgres: `loadImportableClassrooms` (one
  * source with a repository, quizzes in and out of modules, and the content
  * counts) and `loadGitLabOptions` (Gitlab off, on with no connection, and a
- * connection Gitlab refuses). Written to read the same before and after the
- * two moved into packages/services, which these files re-export.
+ * connection Gitlab refuses), through the route folder's re-exports of the
+ * two reads that live in packages/services
+ * (`ClassmojiService.classroomCreateOptions`).
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * (deleting the git organization cascades classrooms and everything in them;
