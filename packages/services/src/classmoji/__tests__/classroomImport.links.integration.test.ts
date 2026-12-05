@@ -1,0 +1,797 @@
+/**
+ * The class-to-class import copies the links between coursework and content,
+ * the calendar events' links, and the quizzes in no module (#1127), against a
+ * REAL Postgres:
+ *
+ *   - a page's or deck's link to a repository, an assignment (REPO, QUIZ and
+ *     FORM: each found from its repository and title, its quiz, its form) or a
+ *     quiz (its source material, in order; decks only) is copied once both of
+ *     its ends are in the target, and left out otherwise;
+ *   - a calendar event's links to pages, decks and assignments come across
+ *     with their occurrence date, order and the month view's star; a date that
+ *     already has a star in the target keeps it;
+ *   - nothing in the target names a source id or another classroom's id: a
+ *     source link whose other end is in a third classroom is never read, and a
+ *     poisoned id map entry (a "copy" in another classroom) is dropped;
+ *   - the links phase run again writes nothing twice, and restores what a
+ *     failed first run missed;
+ *   - with no background run (calendar and repositories only) the create
+ *     request copies the links whose ends it made, and makes no job;
+ *   - the quizzes in no module are copied wherever quizzes are (not those of a
+ *     repository picked without its quizzes, and once only for those the
+ *     repository copy brought), as drafts, with no assignment;
+ *   - someone who neither owns nor teaches the source (B) is refused before
+ *     anything is copied; B's own import into Y gets only Y's links.
+ *
+ * The background phases are stood in for here as the task runs them, from the
+ * job row: the content phase by writing the target's page and deck rows and
+ * their id maps (the git push is not what this tests), then the modules phase
+ * and the links phase through their services.
+ *
+ * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
+ * (deleting the git organization cascades classrooms and everything in them).
+ * Skipped unless DATABASE_URL names a LOCAL, non-shared database, like the
+ * other integration tests here.
+ */
+
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+
+import getPrisma from '@classmoji/database';
+import { withIdMaps, type ImportProgress, type ImportIdMaps } from '../importProgress.ts';
+
+// The background hand-off: accepted, never run (the test runs the phases
+// itself, as the task does).
+vi.mock('@trigger.dev/sdk', () => ({
+  tasks: { trigger: vi.fn(async () => ({ id: 'run_integration' })) },
+}));
+// The create request's Github pre-flight: the fixture org's token mints, so
+// pages and decks stay selected (the copy itself is stood in for below).
+vi.mock('../../git/index.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../git/index.ts')>()),
+  getGitProvider: () => ({ getAccessToken: async () => 'token' }),
+}));
+
+const DATABASE_URL = process.env.DATABASE_URL ?? '';
+const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
+const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
+const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+
+describe.skipIf(!RUN)('an import copies the links between coursework and content', () => {
+  const suite = randomUUID().slice(0, 8);
+  const prisma = getPrisma();
+  const userIds: string[] = [];
+  let orgId: string;
+  let serial = 0;
+
+  let classroomImport: typeof import('../classroomImport.service.ts');
+  let configImport: typeof import('../classroomConfigImport.service.ts');
+  let importLinks: typeof import('../importLinks.service.ts');
+
+  let ownerA: string;
+  let ownerB: string;
+  /** The source (A's), another classroom of A's, and B's own classroom. */
+  let S: string;
+  let O: string;
+  let W: string;
+  /** Targets: X (A, from S), Y (B, from W), Z (A, from S, no background run). */
+  let X: string;
+  let Y: string;
+  let Z: string;
+
+  /** Source rows, by name. */
+  const src: Record<string, string> = {};
+  /** Every id of S, O and W: none may appear on a link of X, Y or Z. */
+  const foreignIds = new Set<string>();
+
+  const makeUser = async (label: string) => {
+    const user = await prisma.user.create({
+      data: {
+        email: `linkimport-${label}-${++serial}-${suite}@example.test`,
+        name: `Person ${label} ${suite}`,
+      },
+      select: { id: true },
+    });
+    userIds.push(user.id);
+    return user.id;
+  };
+
+  const makeClassroom = async (label: string, owner: string) => {
+    const row = await prisma.classroom.create({
+      data: {
+        slug: `linkimport-${label}-${suite}`,
+        git_org_id: orgId,
+        name: `Link import ${label} ${suite}`,
+        content_namespace: `linkimport-${label}-${suite}`,
+        content_repo: `content-linkimport-${label}-${suite}`,
+      },
+      select: { id: true },
+    });
+    await prisma.classroomMembership.create({
+      data: { classroom_id: row.id, user_id: owner, role: 'OWNER', has_accepted_invite: true },
+    });
+    await prisma.classroomSettings.create({ data: { classroom_id: row.id } });
+    return row.id;
+  };
+
+  const page = async (classroomId: string, title: string) => {
+    const { id } = await prisma.page.create({
+      data: {
+        classroom_id: classroomId,
+        title: `${title} ${suite}`,
+        slug: `${title.toLowerCase().replace(/\W+/g, '-')}-${suite}`,
+        content_path: `pages/${title}-${suite}`,
+        created_by: ownerA,
+      },
+      select: { id: true },
+    });
+    return id;
+  };
+  const slide = async (classroomId: string, title: string, kind: 'DECK' | 'FILE' = 'DECK') => {
+    const { id } = await prisma.slide.create({
+      data: {
+        classroom_id: classroomId,
+        title: `${title} ${suite}`,
+        slug: `${title.toLowerCase().replace(/\W+/g, '-')}-${suite}`,
+        content_path: `slides/${title}-${suite}`,
+        created_by: ownerA,
+        kind,
+      },
+      select: { id: true },
+    });
+    return id;
+  };
+  const repository = async (classroomId: string, title: string) =>
+    (
+      await prisma.repository.create({
+        data: {
+          classroom_id: classroomId,
+          title,
+          slug: title,
+          template: 'org/t',
+          type: 'INDIVIDUAL',
+        },
+        select: { id: true },
+      })
+    ).id;
+  const quiz = async (classroomId: string, name: string, repositoryId: string | null = null) =>
+    (
+      await prisma.quiz.create({
+        data: {
+          classroom_id: classroomId,
+          repository_id: repositoryId,
+          name: `${name} ${suite}`,
+          rubric_prompt: 'Grade it.',
+          status: 'PUBLISHED',
+          due_date: new Date('2026-12-01T00:00:00Z'),
+        },
+        select: { id: true },
+      })
+    ).id;
+
+  const importInto = async (
+    classroomId: string,
+    owner: string,
+    sourceClassroomId: string,
+    {
+      repositories = [] as Array<{ id: string; includeQuizzes?: boolean }>,
+      config = { calendar: true } as Record<string, boolean>,
+      content = { pages: true, slides: true, modules: true, forms: true } as Record<
+        string,
+        boolean
+      >,
+    } = {}
+  ): Promise<{ error: string } | Awaited<ReturnType<typeof classroomImport.run>>> => {
+    const prepared = await classroomImport.prepare(owner, {
+      sourceClassroomId,
+      repositories,
+      config,
+      content,
+    });
+    if ('error' in prepared) return prepared;
+    return classroomImport.run({
+      state: prepared.state,
+      classroom: { id: classroomId, slug: `c-${classroomId.slice(0, 6)}` },
+      gitOrgLogin: `li-${suite}`,
+      actor: { userId: owner, role: 'OWNER', tool: 'web:classroom.import' },
+    });
+  };
+
+  /** The job the create request left, with its progress typed. */
+  const jobOf = async (classroomId: string) => {
+    const job = await prisma.importJob.findUniqueOrThrow({ where: { classroom_id: classroomId } });
+    return { ...job, progress: job.progress as unknown as ImportProgress };
+  };
+  const mergeMaps = async (classroomId: string, maps: ImportIdMaps) => {
+    const job = await jobOf(classroomId);
+    await prisma.importJob.update({
+      where: { id: job.id },
+      data: { progress: withIdMaps(job.progress, maps) as unknown as object },
+    });
+  };
+
+  /**
+   * The content phase, as far as links care: a copy of each named source page
+   * and deck in the target, recorded in the job's id maps.
+   */
+  const runContentPhase = async (
+    classroomId: string,
+    pageIds: string[],
+    slideIds: string[]
+  ): Promise<{ pages: Record<string, string>; slides: Record<string, string> }> => {
+    const pages: Record<string, string> = {};
+    const slides: Record<string, string> = {};
+    for (const id of pageIds) {
+      const row = await prisma.page.findUniqueOrThrow({ where: { id } });
+      pages[id] = (
+        await prisma.page.create({
+          data: {
+            classroom_id: classroomId,
+            title: row.title,
+            slug: row.slug,
+            content_path: row.content_path,
+            created_by: ownerA,
+          },
+          select: { id: true },
+        })
+      ).id;
+    }
+    for (const id of slideIds) {
+      const row = await prisma.slide.findUniqueOrThrow({ where: { id } });
+      slides[id] = (
+        await prisma.slide.create({
+          data: {
+            classroom_id: classroomId,
+            title: row.title,
+            slug: row.slug,
+            content_path: row.content_path,
+            created_by: ownerA,
+            kind: row.kind,
+          },
+          select: { id: true },
+        })
+      ).id;
+    }
+    await mergeMaps(classroomId, { pages, slides });
+    return { pages, slides };
+  };
+
+  /** What the `import-modules` child does, from the job row. */
+  const runModulesPhase = async (classroomId: string) => {
+    const job = await jobOf(classroomId);
+    const maps = job.progress.id_maps ?? {};
+    const repositories =
+      (job.selections as { repositories?: Array<{ id: string; includeQuizzes?: boolean }> })
+        .repositories ?? [];
+    const summary = await configImport.importModules(
+      job.source_classroom_id,
+      classroomId,
+      {
+        repositories: maps.repositories ?? {},
+        quizzes: maps.quizzes ?? {},
+        pages: maps.pages ?? {},
+        slides: maps.slides ?? {},
+        forms: maps.forms ?? {},
+        modules: maps.modules ?? {},
+      },
+      {
+        quizzesImported: (job.selections as { quizzes?: boolean }).quizzes === true,
+        declinedQuizRepositoryIds: repositories.filter(r => !r.includeQuizzes).map(r => r.id),
+      }
+    );
+    await mergeMaps(classroomId, summary.id_maps);
+  };
+
+  /** What the `import-links` child does, from the job row. */
+  const runLinksPhase = async (classroomId: string) => {
+    const job = await jobOf(classroomId);
+    const maps = job.progress.id_maps ?? {};
+    return importLinks.copyImportLinks({
+      sourceClassroomId: job.source_classroom_id,
+      targetClassroomId: classroomId,
+      idMaps: {
+        repositories: maps.repositories ?? {},
+        quizzes: maps.quizzes ?? {},
+        pages: maps.pages ?? {},
+        slides: maps.slides ?? {},
+        forms: maps.forms ?? {},
+        calendar_events: maps.calendar_events ?? {},
+      },
+    });
+  };
+
+  /** Every link row whose page, deck or event is in `classroomId`, both ends read. */
+  const linksOf = async (classroomId: string) => {
+    const inClass = { classroom_id: classroomId };
+    const ends = {
+      repository: { select: { classroom_id: true } },
+      assignment: { select: { module: { select: { classroom_id: true } } } },
+      quiz: { select: { classroom_id: true } },
+    };
+    return {
+      pageLinks: await prisma.pageLink.findMany({
+        where: { page: inClass },
+        include: { ...ends, page: { select: { classroom_id: true } } },
+      }),
+      slideLinks: await prisma.slideLink.findMany({
+        where: { slide: inClass },
+        include: { ...ends, slide: { select: { classroom_id: true } } },
+      }),
+      eventPageLinks: await prisma.calendarEventPageLink.findMany({
+        where: { event: inClass },
+        include: { page: { select: { classroom_id: true } } },
+      }),
+      eventSlideLinks: await prisma.calendarEventSlideLink.findMany({
+        where: { event: inClass },
+        include: { slide: { select: { classroom_id: true } } },
+      }),
+      eventAssignmentLinks: await prisma.calendarEventAssignmentLink.findMany({
+        where: { event: inClass },
+        include: { assignment: { select: { module: { select: { classroom_id: true } } } } },
+      }),
+    };
+  };
+
+  /**
+   * The sweep: every link of `classroomId` has BOTH ends in it, and none names
+   * an id of another classroom. Returns the links for further checks.
+   */
+  const assertContained = async (classroomId: string) => {
+    const links = await linksOf(classroomId);
+    for (const link of [...links.pageLinks, ...links.slideLinks]) {
+      const ends = [
+        link.repository?.classroom_id,
+        link.assignment?.module.classroom_id,
+        link.quiz?.classroom_id,
+      ].filter(Boolean);
+      expect(ends).toEqual([classroomId]);
+      for (const id of [link.repository_id, link.assignment_id, link.quiz_id]) {
+        if (id) expect(foreignIds.has(id)).toBe(false);
+      }
+    }
+    for (const link of links.eventPageLinks) {
+      expect(link.page.classroom_id).toBe(classroomId);
+      expect(foreignIds.has(link.page_id)).toBe(false);
+    }
+    for (const link of links.eventSlideLinks) {
+      expect(link.slide.classroom_id).toBe(classroomId);
+      expect(foreignIds.has(link.slide_id)).toBe(false);
+    }
+    for (const link of links.eventAssignmentLinks) {
+      expect(link.assignment.module.classroom_id).toBe(classroomId);
+      expect(foreignIds.has(link.assignment_id)).toBe(false);
+    }
+    return links;
+  };
+
+  /** Target counterparts, by the source row's name. */
+  const inTarget: Record<string, Record<string, string>> = {};
+  let firstRun: Awaited<ReturnType<typeof runLinksPhase>>;
+  let refused: Awaited<ReturnType<typeof importInto>>;
+
+  const D1 = new Date('2026-09-08T00:00:00Z');
+  const D2 = new Date('2026-09-15T00:00:00Z');
+
+  beforeAll(async () => {
+    vi.stubEnv('TRIGGER_SECRET_KEY', 'tr_dev_integration');
+    vi.stubEnv('TRIGGER_ACCESS_TOKEN', '');
+    classroomImport = await import('../classroomImport.service.ts');
+    configImport = await import('../classroomConfigImport.service.ts');
+    importLinks = await import('../importLinks.service.ts');
+
+    const org = await prisma.gitOrganization.create({
+      data: {
+        provider: 'GITHUB',
+        provider_id: `linkimport-${suite}`,
+        login: `li-${suite}`,
+        github_installation_id: `inst-${suite}`,
+      },
+    });
+    orgId = org.id;
+    ownerA = await makeUser('a');
+    ownerB = await makeUser('b');
+    S = await makeClassroom('source', ownerA);
+    O = await makeClassroom('other', ownerA);
+    W = await makeClassroom('bs-own', ownerB);
+
+    // ── The source ─────────────────────────────────────────────────────────
+    src.P1 = await page(S, 'Syllabus');
+    src.P2 = await page(S, 'Lab guide');
+    src.P3 = await page(S, 'Not copied');
+    src.D1 = await slide(S, 'Lecture one');
+    src.F1 = await slide(S, 'Handout', 'FILE');
+    src.R1 = await repository(S, `lab-${suite}`);
+    src.R2 = await repository(S, `declined-${suite}`);
+    src.R3 = await repository(S, `unpicked-${suite}`);
+    const M1 = await prisma.module.create({
+      data: { classroom_id: S, title: `Week 1 ${suite}`, slug: `week-1-${suite}` },
+      select: { id: true },
+    });
+    src.M1 = M1.id;
+    src.A1 = (
+      await prisma.assignment.create({
+        data: {
+          module_id: M1.id,
+          type: 'REPO',
+          repository_id: src.R1,
+          title: 'Lab 1',
+          weight: 10,
+        },
+        select: { id: true },
+      })
+    ).id;
+    // Q1: repo-less, placed (the modules phase brings it). Q2: on R1, placed
+    // (the repository copy brings it).
+    src.Q1 = await quiz(S, 'Quiz one');
+    src.Q1A = (
+      await prisma.assignment.create({
+        data: { module_id: M1.id, type: 'QUIZ', quiz_id: src.Q1, title: `Quiz one ${suite}` },
+        select: { id: true },
+      })
+    ).id;
+    src.Q2 = await quiz(S, 'Quiz two', src.R1);
+    src.Q2A = (
+      await prisma.assignment.create({
+        data: { module_id: M1.id, type: 'QUIZ', quiz_id: src.Q2, title: `Quiz two ${suite}` },
+        select: { id: true },
+      })
+    ).id;
+    // In no module: repo-less, on a repository picked without its quizzes,
+    // on one not picked, on one picked with them.
+    src.QL1 = await quiz(S, 'Loose');
+    src.QL2 = await quiz(S, 'Loose declined', src.R2);
+    src.QL3 = await quiz(S, 'Loose unpicked', src.R3);
+    src.QL4 = await quiz(S, 'Loose picked', src.R1);
+    src.FORM = (
+      await prisma.form.create({
+        data: {
+          classroom_id: S,
+          title: `Survey ${suite}`,
+          slug: `survey-${suite}`,
+          created_by: ownerA,
+          draft_fields: { definition_version: 1, fields: [] },
+        },
+        select: { id: true },
+      })
+    ).id;
+    src.FA = (
+      await prisma.assignment.create({
+        data: { module_id: M1.id, type: 'FORM', form_id: src.FORM, title: `Survey ${suite}` },
+        select: { id: true },
+      })
+    ).id;
+
+    // Content links: repository, assignment (REPO, QUIZ, FORM), quiz material.
+    const pl = (data: Record<string, unknown>) =>
+      prisma.pageLink.create({ data: data as never, select: { id: true } });
+    const sl = (data: Record<string, unknown>) =>
+      prisma.slideLink.create({ data: data as never, select: { id: true } });
+    await pl({ page_id: src.P1, repository_id: src.R1 });
+    await pl({ page_id: src.P2, assignment_id: src.A1 });
+    await pl({ page_id: src.P1, assignment_id: src.Q1A });
+    await pl({ page_id: src.P2, assignment_id: src.FA });
+    await pl({ page_id: src.P1, quiz_id: src.Q1, order: 0 });
+    await sl({ slide_id: src.D1, quiz_id: src.Q1, order: 1 });
+    await pl({ page_id: src.P2, quiz_id: src.QL1, order: 0 });
+    await sl({ slide_id: src.D1, assignment_id: src.A1 });
+    // Left out: a page not copied, a repository not picked, a quiz not
+    // copied, a FILE deck as quiz material.
+    await pl({ page_id: src.P3, repository_id: src.R1 });
+    await pl({ page_id: src.P1, repository_id: src.R3 });
+    await pl({ page_id: src.P1, quiz_id: src.QL2, order: 0 });
+    await sl({ slide_id: src.F1, quiz_id: src.Q1, order: 2 });
+
+    // Poison: a page of ANOTHER classroom linked to the source's repository,
+    // and a source page linked to another classroom's repository. Neither is
+    // the source's link; neither may be read.
+    src.OP = await page(O, 'Other page');
+    src.OR = await repository(O, `other-${suite}`);
+    await pl({ page_id: src.OP, repository_id: src.R1 });
+    await pl({ page_id: src.P1, repository_id: src.OR });
+
+    // Calendar: a one-off event and a weekly one, starred per date.
+    const event = (title: string, recurring = false) =>
+      prisma.calendarEvent.create({
+        data: {
+          classroom_id: S,
+          title: `${title} ${suite}`,
+          start_time: new Date('2026-09-08T14:00:00Z'),
+          end_time: new Date('2026-09-08T15:00:00Z'),
+          is_recurring: recurring,
+          ...(recurring ? { recurrence_rule: { freq: 'WEEKLY', count: 10 } } : {}),
+          created_by: ownerA,
+        },
+        select: { id: true },
+      });
+    src.E1 = (await event('Kickoff')).id;
+    src.E2 = (await event('Lecture', true)).id;
+    await prisma.calendarEventPageLink.create({
+      data: { event_id: src.E1, page_id: src.P1, order: 0, featured: true },
+    });
+    await prisma.calendarEventSlideLink.create({
+      data: { event_id: src.E1, slide_id: src.D1, order: 0 },
+    });
+    await prisma.calendarEventAssignmentLink.create({
+      data: { event_id: src.E1, assignment_id: src.A1, order: 0 },
+    });
+    await prisma.calendarEventAssignmentLink.create({
+      data: { event_id: src.E1, assignment_id: src.Q1A, order: 1 },
+    });
+    await prisma.calendarEventPageLink.create({
+      data: { event_id: src.E2, page_id: src.P2, occurrence_date: D1, order: 0, featured: true },
+    });
+    await prisma.calendarEventAssignmentLink.create({
+      data: { event_id: src.E2, assignment_id: src.A1, occurrence_date: D2, featured: true },
+    });
+    // Left out: a page not copied.
+    await prisma.calendarEventPageLink.create({
+      data: { event_id: src.E2, page_id: src.P3, occurrence_date: D2, order: 1 },
+    });
+
+    // B's own classroom W, with a link of its own.
+    src.WP = await page(W, 'B page');
+    src.WR = await repository(W, `b-lab-${suite}`);
+    await pl({ page_id: src.WP, repository_id: src.WR });
+
+    for (const id of Object.values(src)) foreignIds.add(id);
+    for (const cls of [S, O, W]) foreignIds.add(cls);
+    const sourceEvents = await prisma.calendarEvent.findMany({
+      where: { classroom_id: { in: [S, O, W] } },
+      select: { id: true },
+    });
+    for (const { id } of sourceEvents) foreignIds.add(id);
+
+    // ── X: A imports S, everything, with R1 with its quizzes, R2 without ──
+    X = await makeClassroom('x', ownerA);
+    const result = await importInto(X, ownerA, S, {
+      repositories: [
+        { id: src.R1, includeQuizzes: true },
+        { id: src.R2, includeQuizzes: false },
+      ],
+    });
+    if ('error' in result) throw new Error(result.error);
+    const content = await runContentPhase(X, [src.P1, src.P2], [src.D1, src.F1]);
+    // A poisoned entry: P3's "copy" is a page of another classroom.
+    await mergeMaps(X, { pages: { [src.P3]: src.OP } });
+    await runModulesPhase(X);
+    firstRun = await runLinksPhase(X);
+
+    const job = await jobOf(X);
+    const maps = job.progress.id_maps ?? {};
+    inTarget.X = {
+      ...Object.fromEntries(Object.entries(content.pages).map(([s, t]) => [s, t])),
+      ...content.slides,
+      ...(maps.repositories ?? {}),
+      ...(maps.quizzes ?? {}),
+      ...(maps.forms ?? {}),
+      ...(maps.calendar_events ?? {}),
+    };
+    const targetAssignment = async (where: Record<string, unknown>) =>
+      (
+        await prisma.assignment.findFirstOrThrow({
+          where: { ...where, module: { classroom_id: X } },
+          select: { id: true },
+        })
+      ).id;
+    inTarget.X[src.A1] = await targetAssignment({
+      repository_id: inTarget.X[src.R1],
+      title: 'Lab 1',
+    });
+    inTarget.X[src.Q1A] = await targetAssignment({ quiz_id: inTarget.X[src.Q1] });
+    inTarget.X[src.FA] = await targetAssignment({ form_id: inTarget.X[src.FORM] });
+
+    // ── B may not import from S; B imports W into Y ────────────────────────
+    refused = await importInto(randomUUID(), ownerB, S);
+    Y = await makeClassroom('y', ownerB);
+    const resultY = await importInto(Y, ownerB, W, {
+      repositories: [{ id: src.WR }],
+      config: {},
+      content: { pages: true },
+    });
+    if ('error' in resultY) throw new Error(resultY.error);
+    await runContentPhase(Y, [src.WP], []);
+    await runLinksPhase(Y);
+
+    // ── Z: A imports S's calendar and repositories only: no background run ─
+    Z = await makeClassroom('z', ownerA);
+    const resultZ = await importInto(Z, ownerA, S, {
+      repositories: [{ id: src.R1, includeQuizzes: true }],
+      content: {},
+    });
+    if ('error' in resultZ) throw new Error(resultZ.error);
+  }, 60_000);
+
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    if (orgId) await prisma.gitOrganization.delete({ where: { id: orgId } }).catch(() => {});
+    await prisma.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => {});
+  });
+
+  it('copies each content link whose two ends were copied, onto the copies', async () => {
+    const { pageLinks, slideLinks } = await assertContained(X);
+    const t = inTarget.X;
+    const shape = (link: {
+      page_id?: string;
+      slide_id?: string;
+      repository_id: string | null;
+      assignment_id: string | null;
+      quiz_id: string | null;
+      order: number;
+    }) => ({
+      doc: link.page_id ?? link.slide_id,
+      to: link.repository_id ?? link.assignment_id ?? link.quiz_id,
+      order: link.order,
+    });
+    expect(pageLinks.map(shape)).toEqual(
+      expect.arrayContaining([
+        { doc: t[src.P1], to: t[src.R1], order: 0 },
+        { doc: t[src.P2], to: t[src.A1], order: 0 },
+        { doc: t[src.P1], to: t[src.Q1A], order: 0 },
+        { doc: t[src.P2], to: t[src.FA], order: 0 },
+        { doc: t[src.P1], to: t[src.Q1], order: 0 },
+        { doc: t[src.P2], to: t[src.QL1], order: 0 },
+      ])
+    );
+    expect(pageLinks).toHaveLength(6);
+    expect(slideLinks.map(shape)).toEqual(
+      expect.arrayContaining([
+        { doc: t[src.D1], to: t[src.Q1], order: 1 },
+        { doc: t[src.D1], to: t[src.A1], order: 0 },
+      ])
+    );
+    // The FILE deck is never quiz material.
+    expect(slideLinks).toHaveLength(2);
+    expect(firstRun.content_links).toBe(8);
+  });
+
+  it('copies the calendar links with their dates, order and stars', async () => {
+    const links = await assertContained(X);
+    const t = inTarget.X;
+    const dated = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+    expect(
+      links.eventPageLinks.map(l => [l.event_id, l.page_id, dated(l.occurrence_date), l.featured])
+    ).toEqual(
+      expect.arrayContaining([
+        [t[src.E1], t[src.P1], null, true],
+        [t[src.E2], t[src.P2], '2026-09-08', true],
+      ])
+    );
+    expect(links.eventPageLinks).toHaveLength(2);
+    expect(links.eventSlideLinks.map(l => [l.event_id, l.slide_id, l.featured])).toEqual([
+      [t[src.E1], t[src.D1], false],
+    ]);
+    expect(
+      links.eventAssignmentLinks.map(l => [
+        l.event_id,
+        l.assignment_id,
+        dated(l.occurrence_date),
+        l.order,
+        l.featured,
+      ])
+    ).toEqual(
+      expect.arrayContaining([
+        [t[src.E1], t[src.A1], null, 0, false],
+        [t[src.E1], t[src.Q1A], null, 1, false],
+        [t[src.E2], t[src.A1], '2026-09-15', 0, true],
+      ])
+    );
+    expect(links.eventAssignmentLinks).toHaveLength(3);
+    expect(firstRun.calendar_links).toBe(6);
+    // Left out, never warned: the three links to what was not copied.
+    expect(firstRun.left_out).toBeGreaterThanOrEqual(3);
+  });
+
+  it('never reads a link of another classroom, nor writes through a poisoned map entry', async () => {
+    const all = await linksOf(X);
+    expect(all.pageLinks.some(l => l.page_id === src.OP)).toBe(false);
+    // The poisoned "copy" of P3 got nothing.
+    expect(await prisma.pageLink.count({ where: { page_id: src.OP } })).toBe(1);
+    // The source and the other classroom are untouched.
+    expect(await prisma.pageLink.count({ where: { page: { classroom_id: S } } })).toBe(10);
+    expect(await prisma.pageLink.count({ where: { page: { classroom_id: O } } })).toBe(1);
+  });
+
+  it('the links phase run again writes nothing twice', async () => {
+    const before = await linksOf(X);
+    const again = await runLinksPhase(X);
+    const after = await linksOf(X);
+    expect(again).toEqual(firstRun);
+    for (const key of Object.keys(before) as Array<keyof typeof before>) {
+      expect(after[key].map(l => l.id).sort()).toEqual(before[key].map(l => l.id).sort());
+    }
+  });
+
+  it('a retry restores what a failed first run missed, under the same ids, keeping a star set since', async () => {
+    const before = await linksOf(X);
+    const t = inTarget.X;
+    const lost = before.pageLinks.find(l => l.quiz_id === t[src.Q1]);
+    const starred = before.eventPageLinks.find(l => l.event_id === t[src.E1]);
+    if (!lost || !starred) throw new Error('fixture: the copied links are missing');
+    await prisma.pageLink.delete({ where: { id: lost.id } });
+    await prisma.calendarEventPageLink.delete({ where: { id: starred.id } });
+    // Someone stars the deck on that date in the meantime.
+    await prisma.calendarEventSlideLink.updateMany({
+      where: { event_id: t[src.E1] },
+      data: { featured: true },
+    });
+
+    await runLinksPhase(X);
+
+    const after = await assertContained(X);
+    expect(after.pageLinks.find(l => l.id === lost.id)).toMatchObject({
+      page_id: lost.page_id,
+      quiz_id: lost.quiz_id,
+      order: lost.order,
+    });
+    // Back, under its id, without the star the date has since given the deck.
+    expect(after.eventPageLinks.find(l => l.id === starred.id)).toMatchObject({
+      featured: false,
+    });
+    expect(after.eventSlideLinks.find(l => l.event_id === t[src.E1])?.featured).toBe(true);
+    expect(after.pageLinks).toHaveLength(before.pageLinks.length);
+    expect(after.eventPageLinks).toHaveLength(before.eventPageLinks.length);
+  });
+
+  it('copies the quizzes in no module where quizzes are copied, as drafts with no assignment', async () => {
+    const copies = await prisma.quiz.findMany({
+      where: { classroom_id: X },
+      include: { assignment: true },
+    });
+    const named = (name: string) => copies.filter(q => q.name === `${name} ${suite}`);
+    expect(named('Loose')).toHaveLength(1);
+    expect(named('Loose unpicked')).toHaveLength(1);
+    // Picked without its quizzes: left out. Brought by its repository: once.
+    expect(named('Loose declined')).toHaveLength(0);
+    expect(named('Loose picked')).toHaveLength(1);
+    for (const copy of [...named('Loose'), ...named('Loose unpicked')]) {
+      expect(copy).toMatchObject({ status: 'DRAFT', due_date: null, assignment: null });
+    }
+    // Its repository was not copied: it names none (never the source's).
+    expect(named('Loose unpicked')[0].repository_id).toBeNull();
+    expect(named('Loose picked')[0].repository_id).toBe(inTarget.X[src.R1]);
+    // The placed quizzes came as before, once each.
+    expect(named('Quiz one')).toHaveLength(1);
+    expect(named('Quiz two')).toHaveLength(1);
+    // Every quiz of X is X's own row, none a source id.
+    for (const copy of copies) expect(foreignIds.has(copy.id)).toBe(false);
+  });
+
+  it('hands the links phase its maps on the job, and seeds the phase', async () => {
+    const job = await jobOf(X);
+    expect(job.progress.phases.links?.status).toBe('pending');
+    expect(Object.keys(job.progress.id_maps?.calendar_events ?? {}).sort()).toEqual(
+      [src.E1, src.E2].sort()
+    );
+    // The request's quiz count holds the quizzes in no module it copied.
+    expect(job.progress.counts?.quizzes).toBe(4);
+  });
+
+  it('refuses B on a source B neither owns nor teaches, before anything is copied', async () => {
+    expect(refused).toEqual({ error: expect.stringMatching(/own or teach/) });
+  });
+
+  it("gives B's import only its own classroom's links", async () => {
+    const links = await assertContained(Y);
+    expect(links.pageLinks).toHaveLength(1);
+    expect(links.eventPageLinks).toHaveLength(0);
+    // Nothing of A's source reached Y.
+    expect(await prisma.quiz.count({ where: { classroom_id: Y } })).toBe(0);
+    expect(await prisma.calendarEvent.count({ where: { classroom_id: Y } })).toBe(0);
+  });
+
+  it('copies the links of what the request made when no background run follows, and makes no job', async () => {
+    expect(await prisma.importJob.count({ where: { classroom_id: Z } })).toBe(0);
+    const links = await assertContained(Z);
+    // Pages, decks and modules were not copied: only the events' links to the
+    // repository's assignment (Quiz one, placed in a module, did not come).
+    expect(links.pageLinks).toHaveLength(0);
+    expect(links.eventPageLinks).toHaveLength(0);
+    const repoAssignment = await prisma.assignment.findFirstOrThrow({
+      where: { module: { classroom_id: Z }, type: 'REPO', title: 'Lab 1' },
+      select: { id: true },
+    });
+    expect(links.eventAssignmentLinks.map(l => l.assignment_id).sort()).toEqual(
+      [repoAssignment.id, repoAssignment.id].sort()
+    );
+  });
+});

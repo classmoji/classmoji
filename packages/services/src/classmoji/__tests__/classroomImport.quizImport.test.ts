@@ -37,6 +37,8 @@ const mocks = vi.hoisted(() => ({
   proState: vi.fn(),
   importClassroomConfig: vi.fn(),
   cloneModulesWithRelations: vi.fn(),
+  copyQuizzesInNoModule: vi.fn(),
+  copyImportLinks: vi.fn(),
   importJobCreate: vi.fn(),
 }));
 
@@ -55,6 +57,10 @@ vi.mock('../classroomConfigImport.service.ts', () => ({
 }));
 vi.mock('../repositoryImport.service.ts', () => ({
   cloneModulesWithRelations: (...a: unknown[]) => mocks.cloneModulesWithRelations(...a),
+  copyQuizzesInNoModule: (...a: unknown[]) => mocks.copyQuizzesInNoModule(...a),
+}));
+vi.mock('../importLinks.service.ts', () => ({
+  copyImportLinks: (...a: unknown[]) => mocks.copyImportLinks(...a),
 }));
 vi.mock('../emojiMapping.service.ts', () => ({
   ensureDefaultScale: vi.fn().mockResolvedValue(undefined),
@@ -66,6 +72,7 @@ vi.mock('../../git/index.ts', () => ({
 }));
 
 const withIdMaps = vi.hoisted(() => vi.fn(() => ({})));
+const withCounts = vi.hoisted(() => vi.fn(() => ({})));
 vi.mock('../importProgress.ts', async importOriginal => {
   const real = await importOriginal<typeof import('../importProgress.ts')>();
   return {
@@ -77,7 +84,7 @@ vi.mock('../importProgress.ts', async importOriginal => {
     buildInitialProgress: vi.fn(() => ({})),
     buildSummaryParts: vi.fn(() => []),
     importFinishedAuditData: vi.fn(() => null),
-    withCounts: vi.fn(() => ({})),
+    withCounts,
     withIdMaps,
   };
 });
@@ -156,6 +163,7 @@ const configSummary = (settingsNeedingPro: string[] = []) => ({
   emoji_mappings: 0,
   letter_grade_mappings: 0,
   calendar_events: 0,
+  calendar_event_ids: {},
 });
 
 beforeEach(() => {
@@ -169,6 +177,8 @@ beforeEach(() => {
   mocks.proState.mockResolvedValue({ isPro: false });
   mocks.importClassroomConfig.mockResolvedValue(configSummary());
   cloneWith(0);
+  mocks.copyQuizzesInNoModule.mockResolvedValue({ quizzes: 0, idMap: {} });
+  mocks.copyImportLinks.mockResolvedValue({ content_links: 0, calendar_links: 0, left_out: 0 });
   mocks.importJobCreate.mockResolvedValue({ id: 'job-1' });
 });
 
@@ -309,6 +319,91 @@ describe('classroom import: quizzes', () => {
       modules: { 'src-mod-1': 'new-mod-1' },
       // No forms selected: none copied, none to place.
       forms: {},
+      // No calendar selected: no events whose links the links phase copies.
+      calendar_events: {},
+    });
+  });
+});
+
+describe('classroom import: quizzes in no module', () => {
+  it('copies them wherever quizzes are copied, past the repository copy and its declined repositories', async () => {
+    mocks.cloneModulesWithRelations.mockResolvedValue({
+      repositories: [{ id: 'new-repo-1' }, { id: 'new-repo-2' }],
+      assignments: [],
+      quizzes: [{ id: 'q-new-1' }],
+      idMaps: {
+        repositories: { 'repo-1': 'new-repo-1', 'repo-2': 'new-repo-2' },
+        quizzes: { 'q-src-1': 'q-new-1' },
+        modules: {},
+      },
+    });
+    mocks.copyQuizzesInNoModule.mockResolvedValue({ quizzes: 2, idMap: { loose: 'loose-new' } });
+
+    await call();
+
+    expect(mocks.copyQuizzesInNoModule).toHaveBeenCalledWith({
+      sourceClassroomId: 'source-1',
+      targetClassroomId: 'new-classroom',
+      repositories: { 'repo-1': 'new-repo-1', 'repo-2': 'new-repo-2' },
+      alreadyCopied: { 'q-src-1': 'q-new-1' },
+      // repo-2 was picked without its quizzes.
+      declinedRepositoryIds: ['repo-2'],
+      stripDeadlines: true,
+    });
+    // In the quiz count, and in the map the links phase reads.
+    const counts = (
+      withCounts as unknown as { mock: { calls: Array<[unknown, { quizzes: number }]> } }
+    ).mock.calls[0][1];
+    expect(counts.quizzes).toBe(3);
+    expect(withIdMaps).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ quizzes: { 'q-src-1': 'q-new-1', loose: 'loose-new' } })
+    );
+  });
+
+  it('copies none where quizzes are not copied', async () => {
+    mocks.settingsFindUnique.mockResolvedValue({ quizzes_enabled: false });
+    await call();
+    expect(mocks.copyQuizzesInNoModule).not.toHaveBeenCalled();
+  });
+
+  it('copies none when neither a repository with quizzes nor the modules are asked for', async () => {
+    await call([{ id: 'repo-1', includeQuizzes: false }], {}, {});
+    expect(mocks.copyQuizzesInNoModule).not.toHaveBeenCalled();
+  });
+
+  it('notes them on a class on the Free plan, as any copied quiz', async () => {
+    mocks.copyQuizzesInNoModule.mockResolvedValue({ quizzes: 1, idMap: { loose: 'loose-new' } });
+    const result = (await call()) as { importWarnings: string[] };
+    expect(result.importWarnings.filter(w => w === FREE_PLAN_COPY_NOTE)).toHaveLength(1);
+  });
+});
+
+describe('classroom import: links', () => {
+  it('leaves the links to the background run when it copies modules, pages or decks', async () => {
+    await call();
+    expect(mocks.copyImportLinks).not.toHaveBeenCalled();
+  });
+
+  it('copies the links of what this request made when no background run copies content', async () => {
+    mocks.importClassroomConfig.mockResolvedValue({
+      ...configSummary(),
+      calendar_events: 1,
+      calendar_event_ids: { 'ev-src': 'ev-new' },
+    });
+    mocks.copyImportLinks.mockResolvedValue({ content_links: 0, calendar_links: 2, left_out: 1 });
+
+    await call([{ id: 'repo-1', includeQuizzes: false }], { calendar: true }, {});
+
+    expect(mocks.copyImportLinks).toHaveBeenCalledWith({
+      sourceClassroomId: 'source-1',
+      targetClassroomId: 'new-classroom',
+      idMaps: {
+        repositories: {},
+        quizzes: {},
+        forms: {},
+        calendar_events: { 'ev-src': 'ev-new' },
+      },
     });
   });
 });

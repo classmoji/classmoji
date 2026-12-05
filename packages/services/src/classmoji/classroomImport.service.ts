@@ -1,9 +1,11 @@
 /**
  * Class-to-class import into a new classroom, shared by both create paths
- * (Github and GitLab): copy settings, repositories (+ assignments, quizzes)
- * and forms (their definitions and assignments, never their responses), and
- * hand content, template copies and modules to the `classroom-import`
- * background task.
+ * (Github and GitLab): copy settings, repositories (+ assignments, quizzes),
+ * the quizzes in no module and forms (their definitions and assignments, never
+ * their responses), and hand content, template copies, modules and the links
+ * between coursework and content to the `classroom-import` background task
+ * (the links both of whose ends this request copied are copied here when no
+ * background run copies pages, decks or modules).
  *
  * Two halves around the classroom's creation: `prepare` runs every check that
  * can refuse the create BEFORE the classroom exists, and `run` does the work
@@ -40,6 +42,7 @@ import * as classroomConfigImportService from './classroomConfigImport.service.t
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as entitlementService from './entitlement.service.ts';
 import * as formImportService from './formImport.service.ts';
+import * as importLinksService from './importLinks.service.ts';
 import * as repositoryImportService from './repositoryImport.service.ts';
 import { getProStateForClassroomId } from './subscription.service.ts';
 import * as templateImportService from './templateImport.service.ts';
@@ -335,13 +338,7 @@ export async function run({
   // Trigger.dev task, and this action returns as soon as the job row exists.
   // Before that split a real course pinned this request for 40+ minutes.
   let importResult = null;
-  let configSummary: {
-    settings_fields: string[];
-    settings_needing_pro: string[];
-    emoji_mappings: number;
-    letter_grade_mappings: number;
-    calendar_events: number;
-  } | null = null;
+  let configSummary: classroomConfigImportService.ConfigImportSummary | null = null;
   /** Source repositories that survived the ownership filter (drives templates). */
   let repoConfigs: Array<{ id: string; includeQuizzes?: boolean }> = [];
   /** Whether quizzes may be copied into the new classroom at all (see below). */
@@ -349,6 +346,22 @@ export async function run({
   /** Whether the forms were asked for, and what their copy made. */
   const formsSelected = !!contentSelections.forms;
   let formResult: formImportService.FormImportResult | null = null;
+  /** The quizzes in no module this request copied, beside the repositories' quizzes. */
+  let noModuleQuizzes: { quizzes: number; idMap: Record<string, string> } = {
+    quizzes: 0,
+    idMap: {},
+  };
+  /**
+   * The background run copies pages, decks or modules: its last phase copies
+   * every link between coursework and content, and every calendar link, once
+   * those exist. Without it this request copies the links whose ends it made.
+   */
+  const linksInBackground = !!(
+    contentSelections.pages ||
+    contentSelections.slides ||
+    contentSelections.modules
+  );
+  let linkSummary: importLinksService.ImportLinksSummary | null = null;
 
   if (importRequested && sourceClassroomId) {
     if (anyConfigSelected) {
@@ -415,6 +428,25 @@ export async function run({
       }
     }
 
+    // The quizzes in no module (no assignment), wherever quizzes are copied:
+    // not those the repository copy just brought, nor those of a repository
+    // picked without its quizzes. Each lands in no module, as a draft.
+    if (copyQuizzes) {
+      try {
+        noModuleQuizzes = await repositoryImportService.copyQuizzesInNoModule({
+          sourceClassroomId,
+          targetClassroomId: classroom.id,
+          repositories: importResult?.idMaps.repositories ?? {},
+          alreadyCopied: importResult?.idMaps.quizzes ?? {},
+          declinedRepositoryIds: repoConfigs.filter(r => !r.includeQuizzes).map(r => r.id),
+          stripDeadlines: true,
+        });
+      } catch (error: unknown) {
+        console.error('Error importing quizzes in no module:', error);
+        importWarnings.push('quiz copy failed');
+      }
+    }
+
     // Forms after the repositories: a peer review scoped to a repository maps
     // onto its copy, and a form assignment lands in the module the repository
     // copy already made for its source module. On any plan, like quizzes: a
@@ -445,6 +477,27 @@ export async function run({
         importWarnings.push('form copy failed');
       }
     }
+
+    // The links both of whose ends this request copied: calendar events'
+    // links to assignments, above all. With pages, decks or modules the
+    // background run copies them all instead (`linksInBackground`).
+    if (!linksInBackground) {
+      try {
+        linkSummary = await importLinksService.copyImportLinks({
+          sourceClassroomId,
+          targetClassroomId: classroom.id,
+          idMaps: {
+            repositories: importResult?.idMaps.repositories ?? {},
+            quizzes: { ...importResult?.idMaps.quizzes, ...noModuleQuizzes.idMap },
+            forms: formResult?.idMaps.forms ?? {},
+            calendar_events: configSummary?.calendar_event_ids ?? {},
+          },
+        });
+      } catch (error: unknown) {
+        console.error('Error importing links:', error);
+        importWarnings.push('link copy failed');
+      }
+    }
   }
 
   // On the Free plan, say once what was copied that needs Pro: here the
@@ -455,6 +508,7 @@ export async function run({
   // explains, and the classroom is fine either way.
   if (
     (importResult?.quizzes.length ?? 0) > 0 ||
+    noModuleQuizzes.quizzes > 0 ||
     (formResult?.forms ?? 0) > 0 ||
     (configSummary?.settings_needing_pro.length ?? 0) > 0
   ) {
@@ -496,12 +550,18 @@ export async function run({
   const syncCounts: ImportSummaryCounts = {
     repositories: importResult?.repositories.length ?? 0,
     assignments: importResult?.assignments.length ?? 0,
-    quizzes: importResult?.quizzes.length ?? 0,
+    quizzes: (importResult?.quizzes.length ?? 0) + noModuleQuizzes.quizzes,
     forms: formResult?.forms ?? 0,
     settings: (configSummary?.settings_fields.length ?? 0) > 0,
     grade_mappings:
       (configSummary?.emoji_mappings ?? 0) + (configSummary?.letter_grade_mappings ?? 0),
     calendar_events: configSummary?.calendar_events ?? 0,
+    ...(linkSummary
+      ? {
+          content_links: linkSummary.content_links,
+          calendar_links: linkSummary.calendar_links,
+        }
+      : {}),
   };
 
   let importJobId: string | null = null;
@@ -535,6 +595,8 @@ export async function run({
       pages: wantsPages,
       slides: wantsSlides,
       modules: wantsModules,
+      // Last: both ends of a link exist only once pages, decks and modules do.
+      links: linksInBackground,
     };
     const phaseCounts: ImportPhaseCounts = {
       repositories: importResult?.repositories.length ?? 0,
@@ -590,13 +652,15 @@ export async function run({
     // request's memory, so the row is the only way they reach the task.
     progress = withIdMaps(progress, {
       repositories: importResult?.idMaps.repositories ?? {},
-      quizzes: importResult?.idMaps.quizzes ?? {},
+      quizzes: { ...importResult?.idMaps.quizzes, ...noModuleQuizzes.idMap },
       // The modules the repository and form copies made for their
       // assignments: the modules phase reuses them rather than creating a
       // second of the same title.
       modules: { ...importResult?.idMaps.modules, ...formResult?.idMaps.modules },
       // The forms copied here, which the modules phase places in their modules.
       forms: formResult?.idMaps.forms ?? {},
+      // The calendar events copied here, whose links the links phase copies.
+      calendar_events: configSummary?.calendar_event_ids ?? {},
     });
     progress = withCounts(progress, syncCounts);
 
