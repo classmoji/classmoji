@@ -3,6 +3,7 @@ import { blockToNode } from '@blocknote/core';
 import { CODE_EXCLUDED_STYLES, runSnippet } from './cleanContent.ts';
 import { normalizeCodeBlockContent } from './codeContent.ts';
 import { getPageEditor } from './editor.ts';
+import { headingLevelValue } from './sections.ts';
 
 /** ProseMirror's node and mark, as BlockNote builds them. */
 type PMNode = ReturnType<typeof blockToNode>;
@@ -14,7 +15,8 @@ type Mark = PMNode['marks'][number];
  * block built with
  * `blockToNode`, the document assembled and `check()`ed. A document that
  * passes here opens in the editor and the reader; one that does not would
- * throw there and show nothing.
+ * throw there and show nothing. A heading must also have a real level (1 to
+ * 6): BlockNote builds any value but draws it as a tag name.
  *
  * The blocks are first normalized as every reader does
  * (`normalizeCodeBlockContent`), so a code block's stored runs and links are
@@ -194,6 +196,33 @@ function stripBlocks(
     }
   });
   return out ?? blocks;
+}
+
+/**
+ * Every heading whose `props.level` is not a real level (`headingLevelValue`:
+ * 1 to 6, or none), at any depth. BlockNote builds such a heading without
+ * complaint and then draws the level as a tag name: `"2 "` throws and the page
+ * shows nothing, 7 or `"x"` draws an element that is no heading.
+ */
+function reportHeadingLevels(blocks: unknown[], report: Report): void {
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object' || Array.isArray(block)) continue;
+    const b = block as { type?: unknown; props?: unknown; content?: unknown; children?: unknown };
+    if (b.type === 'heading' && b.props && typeof b.props === 'object' && 'level' in b.props) {
+      const level = (b.props as { level?: unknown }).level;
+      if (headingLevelValue(level) === null) {
+        const text = Array.isArray(b.content)
+          ? b.content.map(run => (run as { text?: unknown } | null)?.text ?? '').join('')
+          : '';
+        report(
+          block,
+          `heading level must be 1, 2, 3, 4, 5 or 6 (it is ${JSON.stringify(level) ?? String(level)})`,
+          text
+        );
+      }
+    }
+    if (Array.isArray(b.children)) reportHeadingLevels(b.children, report);
+  }
 }
 
 function idOf(block: unknown): string | null {
@@ -388,21 +417,20 @@ export function validatePageBlocks(blocks: unknown): PageContentProblem[] {
     styles: new Set(Object.keys(schema.styleSchema)),
     inline: new Set(Object.keys(schema.inlineContentSchema)),
   };
+  const report: Report = (block, problem, text) => {
+    const snippet = runSnippet(text);
+    problems.push({
+      blockId: idOf(block),
+      blockType: typeOf(block),
+      problem,
+      ...(snippet ? { text: snippet } : {}),
+    });
+  };
   // What cannot be built at all is reported here, run by run, and taken out,
   // so building the rest still finds everything else.
-  const normalized = stripBlocks(
-    normalizeCodeBlockContent(blocks) as unknown[],
-    known,
-    (block, problem, text) => {
-      const snippet = runSnippet(text);
-      problems.push({
-        blockId: idOf(block),
-        blockType: typeOf(block),
-        problem,
-        ...(snippet ? { text: snippet } : {}),
-      });
-    }
-  );
+  const normalized = stripBlocks(normalizeCodeBlockContent(blocks) as unknown[], known, report);
+  // What builds but cannot be drawn.
+  reportHeadingLevels(normalized, report);
 
   const sourceIds = new Set<string>();
   const types = new Map<string, string>();

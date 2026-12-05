@@ -5,7 +5,8 @@
  * way any state change in the page route does; with live editing, so does
  * every awareness change, as in the real route. `window.__remoteCaret(n)`
  * puts a collaborator's caret at character `n` of the first paragraph, the
- * awareness update a peer's caret move delivers.
+ * awareness update a peer's caret move delivers; `window.__remoteSetAttribute`
+ * changes a block's attribute in the live document as a peer's update would.
  *
  * The document is the default below, or the blocks a spec passes in the
  * `blocks` query parameter (JSON).
@@ -68,6 +69,21 @@ if (collab) {
       encodeAwarenessUpdate(peer, [peer.clientID]),
       'peer'
     );
+  };
+  // A remote change that sets `attribute` on the first `nodeName` element of
+  // the live document, raw: whatever value a peer's update carries.
+  (
+    window as unknown as {
+      __remoteSetAttribute: (nodeName: string, attribute: string, value: unknown) => void;
+    }
+  ).__remoteSetAttribute = (nodeName, attribute, value) => {
+    const fragment = collab.doc.getXmlFragment(FRAGMENT);
+    const [element] = fragment.createTreeWalker(
+      node => node instanceof Y.XmlElement && node.nodeName === nodeName
+    );
+    collab.doc.transact(() => {
+      (element as Y.XmlElement).setAttribute(attribute, value as string);
+    }, 'peer');
   };
 }
 

@@ -131,7 +131,7 @@ export function createPageHeadingBlockSpec({ toggledState }: PageHeadingOptions 
     {
       ...implementation,
       render: block => {
-        const dom = document.createElement(`h${block.props.level}`);
+        const dom = document.createElement(headingTag(block.props.level));
         return { dom, contentDOM: dom };
       },
       // A toggle heading's chevron (and "Add block" while it is open and
@@ -146,7 +146,7 @@ export function createPageHeadingBlockSpec({ toggledState }: PageHeadingOptions 
         };
       },
       toExternalHTML: block => {
-        const dom = document.createElement(`h${block.props.level}`);
+        const dom = document.createElement(headingTag(block.props.level));
         addDefaultPropsExternalHTML(block.props, dom);
         if (block.props.isToggleable) {
           const details = document.createElement('details');
@@ -161,6 +161,17 @@ export function createPageHeadingBlockSpec({ toggledState }: PageHeadingOptions 
     },
     [...(base.extensions ?? []), checkableHeadingEnterExtension, stepLevelExtension]
   )();
+}
+
+/**
+ * The element a heading is drawn as: `h1` to `h6` for a real level
+ * (`headingLevelValue`), else `h1`, the default level. Stored content is
+ * cleaned to real levels before it is drawn (`cleanPageBlocks`,
+ * `blocksToYDoc`); this keeps a live document that already holds another
+ * value (`"2 "` is no tag name at all) drawable.
+ */
+function headingTag(level: unknown): string {
+  return `h${headingLevelValue(level) ?? 1}`;
 }
 
 /** The check list item's extension key in BlockNote 0.55 (replaced, never doubled). */
