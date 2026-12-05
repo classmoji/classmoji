@@ -384,6 +384,8 @@ describe('staff.addStaff: a co-owner on Github', () => {
     findByClassroomAndUser.mockResolvedValue(null);
     membershipCreate.mockResolvedValue({ id: 'm-owner' });
     inviteToOrganization.mockResolvedValue(undefined);
+    addTeamMember.mockResolvedValue(undefined);
+    triggerTask.mockResolvedValue({ id: 'run-1' });
   });
 
   /** Ada already holds the OWNER row the first add created. */
@@ -456,9 +458,11 @@ describe('staff.addStaff: a co-owner on Github', () => {
       alreadyExists: false,
       role: 'OWNER',
       alreadyOrgMember: true,
+      activationQueued: false,
       audit: { written: 1, missed: 0 },
     });
-    // Its STAFF / CREATE row, as for any other add.
+    // Its STAFF / CREATE row, as for any other add, saying the activation
+    // was not queued.
     expect(auditCreate).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         user_id: 'owner-1',
@@ -466,7 +470,12 @@ describe('staff.addStaff: a co-owner on Github', () => {
         action: 'CREATE',
         resource_type: 'STAFF',
         resource_id: 'u-1',
-        data: expect.objectContaining({ tool: 'web:staff.create', role: 'OWNER' }),
+        data: expect.objectContaining({
+          tool: 'web:staff.create',
+          role: 'OWNER',
+          already_org_member: true,
+          activation_queued: false,
+        }),
       })
     );
     // Reported with ids only.
@@ -474,6 +483,48 @@ describe('staff.addStaff: a co-owner on Github', () => {
       surface: 'staff.activate',
       tags: { classroom_id: 'class-1', user_id: 'u-1' },
     });
+  });
+
+  it('says nothing of the activation when it was queued', async () => {
+    isUserMemberOfOrganization.mockResolvedValue(true);
+    auditCreate.mockResolvedValue({ id: 'row-1' });
+
+    const result = await staff.addStaff({
+      actor: { userId: 'owner-1', role: 'OWNER', tool: 'web:staff.create' },
+      classroomId: 'class-1',
+      login: 'ada',
+      role: 'OWNER',
+    });
+
+    expect(triggerTask).toHaveBeenCalledTimes(1);
+    expect(result).not.toHaveProperty('activationQueued');
+    expect(auditCreate.mock.calls[0][0].data).not.toHaveProperty('activation_queued');
+    expect(reportErrorMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'the team add',
+      () => addTeamMember.mockRejectedValue(Object.assign(new Error('nope'), { status: 500 })),
+    ],
+    ['the membership write', () => membershipCreate.mockRejectedValue(new Error('db down'))],
+  ])('a failure at %s still fails the add and records nothing', async (_step, fail) => {
+    isUserMemberOfOrganization.mockResolvedValue(true);
+    auditCreate.mockResolvedValue({ id: 'row-1' });
+    fail();
+
+    await expect(
+      staff.addStaff({
+        actor: { userId: 'owner-1', role: 'OWNER', tool: 'web:staff.create' },
+        classroomId: 'class-1',
+        login: 'ada',
+        role: 'OWNER',
+      })
+    ).rejects.toThrow();
+
+    expect(triggerTask).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+    expect(reportErrorMock).not.toHaveBeenCalled();
   });
 });
 
