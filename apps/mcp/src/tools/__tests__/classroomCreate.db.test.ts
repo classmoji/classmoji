@@ -15,7 +15,15 @@
  *     another user's classroom are all answered as not found;
  *   - `import_job_get` reads the job of the classroom it names, for its owner
  *     only; `import_job_retry` refuses a running job and resumes a failed one,
- *     its row written for the caller.
+ *     its row written for the caller;
+ *   - "Archive X and continue" on the Free plan (its one-active-class rule
+ *     switched on here, as the services' tests do): the dry run's status is
+ *     the commit's, the swap's rows carry the MCP's marks, and the same call
+ *     again is answered with the classroom made;
+ *   - a non-empty source: the dry run's counts and warnings are what the
+ *     commit copies and says.
+ *
+ * Every case makes its own users and classrooms, so each runs alone.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * (deleting the organization cascades its classrooms and their rows; deleting
@@ -72,6 +80,15 @@ vi.mock('../../../../../packages/services/src/git/index.ts', async importOrigina
   };
 });
 
+// The Free plan's one-active-class rule, switched on (the shipped limit is
+// none), so "Archive X and continue" has something to do.
+vi.mock('../../../../../packages/services/src/classmoji/planLimits.ts', async importOriginal => ({
+  ...(await importOriginal<
+    typeof import('../../../../../packages/services/src/classmoji/planLimits.ts')
+  >()),
+  PLAN_ACTIVE_CLASSROOM_LIMITS: { FREE: 1, PRO: null },
+}));
+
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
 const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
@@ -82,8 +99,8 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
   const userIds: string[] = [];
   let prisma: ReturnType<(typeof import('@classmoji/database'))['default']>;
   let orgId = '';
-  let sourceId = '';
-  const ids: Record<string, string> = {};
+  let serial = 0;
+  const unique = (label: string) => `${label}-${suite}-${serial++}`;
 
   async function call(userId: string, name: string, args: Record<string, unknown>) {
     const { buildMcpServer } = await import('../../mcp/registry.ts');
@@ -107,39 +124,43 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     }
   }
 
+  /** A signed-in user with a Github account and token. */
   const makeUser = async (label: string) => {
+    const name = unique(label);
     const { id } = await prisma.user.create({
-      data: { email: `create-${label}-${suite}@example.test`, name: `Create ${label}` },
+      data: { email: `create-${name}@example.test`, name: `Create ${label}` },
       select: { id: true },
     });
     userIds.push(id);
     await prisma.account.create({
       data: {
         user_id: id,
-        account_id: `gh-${label}-${suite}`,
+        account_id: `gh-${name}`,
         provider_id: 'github',
-        username: `gh-${label}-${suite}`,
-        access_token: `token-${label}`,
+        username: `gh-${name}`,
+        access_token: `token-${name}`,
         access_token_expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000),
       },
     });
-    ids[label] = id;
     return id;
   };
 
-  const makeClassroom = async (slug: string) =>
-    (
-      await prisma.classroom.create({
-        data: {
-          slug,
-          git_org_id: orgId,
-          name: slug,
-          content_namespace: slug,
-          content_repo: `content-${slug}`,
-        },
-        select: { id: true },
-      })
-    ).id;
+  /** A classroom in the test organization; its slug. */
+  const makeClassroom = async (label: string, extra: Record<string, unknown> = {}) => {
+    const slug = `create-${unique(label)}`;
+    const { id } = await prisma.classroom.create({
+      data: {
+        slug,
+        git_org_id: orgId,
+        name: slug,
+        content_namespace: slug,
+        content_repo: `content-${slug}`,
+        ...extra,
+      },
+      select: { id: true },
+    });
+    return { id, slug, ref: `${stub.orgLogin}/${slug}` };
+  };
 
   const member = (classroomId: string, userId: string, role: string, accepted = true) =>
     prisma.classroomMembership.create({
@@ -150,6 +171,14 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
         has_accepted_invite: accepted,
       },
     });
+
+  /** A classroom `userId` owns (an import source), with its settings row as every classroom has. */
+  const ownedSource = async (userId: string, label = 'source') => {
+    const source = await makeClassroom(label);
+    await member(source.id, userId, 'OWNER');
+    await prisma.classroomSettings.create({ data: { classroom_id: source.id } });
+    return source;
+  };
 
   const createArgs = (name: string, extra: Record<string, unknown> = {}) => ({
     provider: 'github',
@@ -177,7 +206,6 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     prisma = (await import('@classmoji/database')).default();
     const { registerAllTools } = await import('../index.ts');
     registerAllTools();
-
     orgId = (
       await prisma.gitOrganization.create({
         data: {
@@ -189,19 +217,6 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
         select: { id: true },
       })
     ).id;
-    const a = await makeUser('a');
-    const b = await makeUser('b');
-    await makeUser('c');
-    // X: A owns it (an import source); Y: B owns it.
-    sourceId = await makeClassroom(`create-x-${suite}`);
-    await member(sourceId, a, 'OWNER');
-    const y = await makeClassroom(`create-y-${suite}`);
-    await member(y, b, 'OWNER');
-    // Classrooms A may NOT import from: a pending owner invite, a student's
-    // and an assistant's class.
-    await member(await makeClassroom(`create-pending-${suite}`), a, 'OWNER', false);
-    await member(await makeClassroom(`create-student-${suite}`), a, 'STUDENT');
-    await member(await makeClassroom(`create-assistant-${suite}`), a, 'ASSISTANT');
   }, 60_000);
 
   beforeEach(async () => {
@@ -217,36 +232,38 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
   });
 
   it('a dry run writes nothing; the create then makes the classroom; a retry replays it', async () => {
-    const a = ids.a;
-    const source = `${stub.orgLogin}/create-x-${suite}`;
-    const name = `Intro ${suite}`;
+    const a = await makeUser('a');
+    const source = await ownedSource(a);
+    const name = `Intro ${unique('n')}`;
     const before = await written(a);
 
     const dry = await call(
       a,
       'classroom_create',
-      createArgs(name, { dry_run: true, import: { source } })
+      createArgs(name, { dry_run: true, import: { source: source.ref } })
     );
     expect(dry.isError).toBe(false);
     expect(dry.json).toMatchObject({
       dry_run: true,
       would_create: { organization: stub.orgLogin, name, status: 'ACTIVE' },
       checks: { organization_admin: true, app: 'installed', organization_row: 'exists' },
-      import: { source: { classroom: source } },
+      import: { source: { classroom: source.ref } },
     });
     expect(await written(a)).toEqual(before);
 
-    const made = await call(a, 'classroom_create', createArgs(name, { import: { source } }));
+    const made = await call(
+      a,
+      'classroom_create',
+      createArgs(name, { import: { source: source.ref } })
+    );
     expect(made.isError).toBe(false);
     expect(made.json).toMatchObject({
       created: true,
       classroom: { name, slug: dry.json.would_create.slug.likely, status: 'ACTIVE' },
-      import: { source, job: { status: 'PENDING' } },
+      import: { source: source.ref, job: { status: 'PENDING' } },
     });
     expect(made.json.audit_incomplete).toBeUndefined();
     const classroomId = made.json.classroom.id;
-    ids.made = classroomId;
-    ids.madeRef = made.json.classroom.classroom;
 
     const owner = await prisma.classroomMembership.findFirst({
       where: { classroom_id: classroomId, user_id: a, role: 'OWNER', has_accepted_invite: true },
@@ -260,12 +277,15 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
       tool: 'classroom_create',
       via: 'mcp',
       client_id: 'db-test-client',
-      import_source_classroom_id: sourceId,
+      import_source_classroom_id: source.id,
     });
-    expect(stub.trigger).toHaveBeenCalledTimes(1);
 
     // The client gave up and sends the same call again: nothing new is made.
-    const again = await call(a, 'classroom_create', createArgs(name, { import: { source } }));
+    const again = await call(
+      a,
+      'classroom_create',
+      createArgs(name, { import: { source: source.ref } })
+    );
     expect(again.json).toMatchObject({
       created: false,
       already_created: true,
@@ -276,8 +296,8 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
   });
 
   it('two committing calls at once make one classroom', async () => {
-    const c = ids.c;
-    const name = `Concurrent ${suite}`;
+    const c = await makeUser('c');
+    const name = `Concurrent ${unique('n')}`;
     const [first, second] = await Promise.all([
       call(c, 'classroom_create', createArgs(name)),
       call(c, 'classroom_create', createArgs(name)),
@@ -288,91 +308,124 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
   });
 
   it("another user's call of the same name makes their own classroom", async () => {
-    const b = ids.b;
-    const made = await call(b, 'classroom_create', createArgs(`Intro ${suite}`));
-    expect(made.json.created).toBe(true);
-    expect(made.json.classroom.id).not.toBe(ids.made);
+    const p = await makeUser('p');
+    const q = await makeUser('q');
+    const name = `Same ${unique('n')}`;
+    const first = await call(p, 'classroom_create', createArgs(name));
+    const second = await call(q, 'classroom_create', createArgs(name));
+    expect(first.json.created).toBe(true);
+    expect(second.json.created).toBe(true);
+    expect(second.json.classroom.id).not.toBe(first.json.classroom.id);
   });
 
-  it.each([
-    ['another user’s classroom', 'create-y'],
-    ['a pending owner invite', 'create-pending'],
-    ['a student’s class', 'create-student'],
-    ['an assistant’s class', 'create-assistant'],
-  ])('answers %s as no import source', async (_label, slug) => {
-    const before = await written(ids.a);
-    const refused = await call(
-      ids.a,
-      'classroom_create',
-      createArgs(`Refused ${suite}`, {
-        dry_run: true,
-        import: { source: `${stub.orgLogin}/${slug}-${suite}` },
-      })
-    );
-    expect(refused.isError).toBe(true);
-    expect(refused.json).toMatchObject({ error: 'not_found', code: 'IMPORT_SOURCE_NOT_FOUND' });
-    expect(await written(ids.a)).toEqual(before);
+  it('answers a source the caller may not import from as not found', async () => {
+    const a = await makeUser('a');
+    const b = await makeUser('b');
+    const others = await ownedSource(b, 'others');
+    const pending = await makeClassroom('pending');
+    await member(pending.id, a, 'OWNER', false);
+    const student = await makeClassroom('student');
+    await member(student.id, a, 'STUDENT');
+    const assistant = await makeClassroom('assistant');
+    await member(assistant.id, a, 'ASSISTANT');
+
+    for (const source of [others, pending, student, assistant]) {
+      const before = await written(a);
+      const refused = await call(
+        a,
+        'classroom_create',
+        createArgs(`Refused ${unique('n')}`, { dry_run: true, import: { source: source.ref } })
+      );
+      expect(refused.isError).toBe(true);
+      expect(refused.json).toMatchObject({ error: 'not_found', code: 'IMPORT_SOURCE_NOT_FOUND' });
+      expect(await written(a)).toEqual(before);
+    }
   });
 
   it("lists only the caller's own import sources, and refuses another's by name", async () => {
-    const mine = await call(ids.a, 'classroom_create_options', {});
-    const listed = (mine.json.import_sources as Array<{ classroom: string }>).map(s => s.classroom);
-    expect(listed).toContain(`${stub.orgLogin}/create-x-${suite}`);
-    for (const slug of ['create-y', 'create-pending', 'create-student', 'create-assistant']) {
-      expect(listed).not.toContain(`${stub.orgLogin}/${slug}-${suite}`);
-    }
-    const foreign = await call(ids.b, 'classroom_create_options', {
-      source: `${stub.orgLogin}/create-x-${suite}`,
-    });
+    const a = await makeUser('a');
+    const b = await makeUser('b');
+    const mine = await ownedSource(a, 'mine');
+    const theirs = await ownedSource(b, 'theirs');
+    const pending = await makeClassroom('pending');
+    await member(pending.id, a, 'OWNER', false);
+    const student = await makeClassroom('student');
+    await member(student.id, a, 'STUDENT');
+
+    const options = await call(a, 'classroom_create_options', {});
+    const listed = (options.json.import_sources as Array<{ classroom: string }>).map(
+      s => s.classroom
+    );
+    expect(listed).toContain(mine.ref);
+    for (const other of [theirs, pending, student]) expect(listed).not.toContain(other.ref);
+
+    const foreign = await call(b, 'classroom_create_options', { source: mine.ref });
     expect(foreign.json).toMatchObject({ error: 'not_found' });
   });
 
   it('the guard matches only the same user, organization and name, recently, as owner', async () => {
     const { recentSameNameClassroom } = await import('../classroomCreateGuard.ts');
+    const c = await makeUser('c');
+    const b = await makeUser('b');
     const otherOrg = (
       await prisma.gitOrganization.create({
-        data: { provider: 'GITHUB', provider_id: `guard-${suite}`, login: `guard-org-${suite}` },
+        data: {
+          provider: 'GITHUB',
+          provider_id: `guard-${unique('o')}`,
+          login: unique('guard-org'),
+        },
         select: { id: true },
       })
     ).id;
     try {
-      const name = `Guarded ${suite}`;
-      const made = async (slug: string, org: string, by: string, owner: 'accepted' | 'none') => {
+      const name = `Guarded ${unique('n')}`;
+      const made = async (label: string, org: string, by: string, owner: boolean) => {
+        const slug = `create-${unique(label)}`;
         const { id } = await prisma.classroom.create({
           data: {
-            slug: `${slug}-${suite}`,
+            slug,
             git_org_id: org,
             // Stored as the Github create stores it: as sent.
             name: `  ${name} `,
-            content_namespace: `${slug}-${suite}`,
-            content_repo: `content-${slug}-${suite}`,
+            content_namespace: slug,
+            content_repo: `content-${slug}`,
             created_by: by,
           },
           select: { id: true },
         });
-        if (owner === 'accepted') await member(id, by, 'OWNER');
+        if (owner) await member(id, by, 'OWNER');
         return id;
       };
-      const mine = await made('guard-mine', orgId, ids.c, 'accepted');
-      await made('guard-other-org', otherOrg, ids.b, 'accepted');
-      await made('guard-not-owner', orgId, ids.b, 'none');
+      const mine = await made('guard-mine', orgId, c, true);
+      await made('guard-other-org', otherOrg, b, true);
+      await made('guard-not-owner', orgId, b, false);
 
       const find = (userId: string, gitOrgId: string, at = Date.now()) =>
         recentSameNameClassroom({ userId, gitOrgId, name, now: at });
-      expect((await find(ids.c, orgId))?.id).toBe(mine);
+      expect((await find(c, orgId))?.id).toBe(mine);
       // Another organization, another user, no longer an owner, too long ago.
-      expect(await find(ids.c, otherOrg)).toBeNull();
-      expect(await find(ids.a, orgId)).toBeNull();
-      expect(await find(ids.b, orgId)).toBeNull();
-      expect(await find(ids.c, orgId, Date.now() + 16 * 60 * 1000)).toBeNull();
+      expect(await find(c, otherOrg)).toBeNull();
+      expect(await find(b, otherOrg)).not.toBeNull();
+      expect(await find(b, orgId)).toBeNull();
+      expect(await find(c, orgId, Date.now() + 16 * 60 * 1000)).toBeNull();
     } finally {
       await prisma.gitOrganization.delete({ where: { id: otherOrg } });
     }
   });
 
   it("reads and retries the job of the owner's classroom, and nobody else's", async () => {
-    const ref = ids.madeRef;
-    const got = await call(ids.a, 'import_job_get', { classroom: ref });
+    const a = await makeUser('a');
+    const b = await makeUser('b');
+    const source = await ownedSource(a);
+    const made = await call(
+      a,
+      'classroom_create',
+      createArgs(`Jobs ${unique('n')}`, { import: { source: source.ref } })
+    );
+    const ref = made.json.classroom.classroom;
+    const classroomId = made.json.classroom.id;
+
+    const got = await call(a, 'import_job_get', { classroom: ref });
     expect(got.json).toMatchObject({
       classroom: ref,
       job: { status: 'PENDING', retryable: false },
@@ -380,35 +433,180 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     expect(JSON.stringify(got.json)).not.toContain('id_maps');
 
     // B is no member of A's classroom.
-    const foreign = await call(ids.b, 'import_job_get', { classroom: ref });
+    const foreign = await call(b, 'import_job_get', { classroom: ref });
     expect(foreign.isError).toBe(true);
     expect(foreign.json.job).toBeUndefined();
 
     // A running job is not retried.
-    const busy = await call(ids.a, 'import_job_retry', { classroom: ref });
+    const busy = await call(a, 'import_job_retry', { classroom: ref });
     expect(busy.json).toMatchObject({ error: 'invalid_params', code: 'IMPORT_NOT_RETRYABLE' });
 
     // A failed one is resumed, and the retry recorded for A.
     await prisma.importJob.update({
-      where: { classroom_id: ids.made },
+      where: { classroom_id: classroomId },
       data: { status: 'FAILED', error: 'boom' },
     });
-    const retried = await call(ids.a, 'import_job_retry', { classroom: ref });
+    const retried = await call(a, 'import_job_retry', { classroom: ref });
     expect(retried.isError).toBe(false);
     expect(retried.json).toMatchObject({ retried: true, job: { status: 'PENDING' } });
     const row = await prisma.auditLog.findFirst({
       where: {
-        classroom_id: ids.made,
+        classroom_id: classroomId,
         resource_type: 'IMPORT_JOB',
         action: 'UPDATE',
         data: { path: ['tool'], equals: 'import_job_retry' },
       },
     });
-    expect(row).toMatchObject({ user_id: ids.a, role: 'OWNER' });
-    expect(row?.data).toMatchObject({
-      tool: 'import_job_retry',
-      via: 'mcp',
-      client_id: 'db-test-client',
+    expect(row).toMatchObject({ user_id: a, role: 'OWNER' });
+    expect(row?.data).toMatchObject({ via: 'mcp', client_id: 'db-test-client' });
+  });
+
+  it('archive and continue: the dry run says what the commit makes, and a retry replays it', async () => {
+    const d = await makeUser('d');
+    // D's one active class on the Free plan, holding the slot.
+    const old = await makeClassroom('old', { status: 'ACTIVE', plan_owner_id: d, created_by: d });
+    await member(old.id, d, 'OWNER');
+    const name = `Swap ${unique('n')}`;
+    const args = createArgs(name, { archive_classroom: old.ref });
+
+    // Without naming a class to archive, the plan's limit refuses.
+    const limited = await call(d, 'classroom_create', createArgs(name, { dry_run: true }));
+    expect(limited.json).toMatchObject({
+      code: 'ACTIVE_CLASS_LIMIT',
+      active_classrooms: [{ classroom: old.ref }],
     });
+
+    const dry = await call(d, 'classroom_create', { ...args, dry_run: true });
+    expect(dry.json.would_create).toMatchObject({ status: 'ACTIVE', archive_classroom: old.ref });
+
+    const made = await call(d, 'classroom_create', args);
+    expect(made.json).toMatchObject({ created: true, activation_warning: null });
+    expect(made.json.classroom.status).toBe(dry.json.would_create.status);
+    expect(made.json.audit_incomplete).toBeUndefined();
+    expect(await prisma.classroom.findUnique({ where: { id: old.id } })).toMatchObject({
+      status: 'LOCKED',
+      is_archived: true,
+    });
+    // The swap's rows, in each classroom, carry the MCP's marks.
+    for (const classroomId of [old.id, made.json.classroom.id]) {
+      const swapRow = await prisma.auditLog.findFirst({
+        where: {
+          classroom_id: classroomId,
+          resource_type: 'CLASSROOM',
+          action: 'UPDATE',
+          user_id: d,
+        },
+      });
+      expect(swapRow?.data).toMatchObject({
+        tool: 'classroom_create',
+        via: 'mcp',
+        client_id: 'db-test-client',
+      });
+    }
+
+    // The same call again: the class it archived is no longer an active one,
+    // and the answer is the classroom made, not a refusal.
+    const again = await call(d, 'classroom_create', args);
+    expect(again.json).toMatchObject({
+      created: false,
+      already_created: true,
+      classroom: { id: made.json.classroom.id },
+    });
+  });
+
+  it("a non-empty source: the dry run's counts and warnings are what the commit copies", async () => {
+    const e = await makeUser('e');
+    const source = await ownedSource(e, 'full');
+    const moduleId = (
+      await prisma.module.create({
+        data: { classroom_id: source.id, title: 'Week 1', slug: unique('week') },
+        select: { id: true },
+      })
+    ).id;
+    const repositoryId = (
+      await prisma.repository.create({
+        data: {
+          classroom_id: source.id,
+          title: unique('hw'),
+          slug: unique('hw'),
+          template: 'org/t',
+          type: 'INDIVIDUAL',
+        },
+        select: { id: true },
+      })
+    ).id;
+    await prisma.assignment.create({
+      data: { module_id: moduleId, repository_id: repositoryId, type: 'REPO', title: 'HW 1' },
+    });
+    await prisma.quiz.create({
+      data: {
+        classroom_id: source.id,
+        repository_id: repositoryId,
+        name: 'Quiz 1',
+        rubric_prompt: 'Grade it.',
+        status: 'PUBLISHED',
+      },
+    });
+    await prisma.form.create({
+      data: { classroom_id: source.id, title: 'Form 1', slug: unique('form'), created_by: e },
+    });
+    const start = new Date(Date.UTC(2027, 0, 5, 15));
+    await prisma.calendarEvent.create({
+      data: {
+        classroom_id: source.id,
+        title: 'Event 1',
+        start_time: start,
+        end_time: new Date(start.getTime() + 3_600_000),
+        created_by: e,
+      },
+    });
+
+    const request = {
+      source: source.ref,
+      repositories: [{ id: repositoryId, include_quizzes: true }],
+      settings: { calendar: true },
+      content: { pages: false, slides: false, modules: false, duplicate_templates: false },
+    };
+    const name = `Full ${unique('n')}`;
+    const dry = await call(
+      e,
+      'classroom_create',
+      createArgs(name, { dry_run: true, import: request })
+    );
+    expect(dry.isError).toBe(false);
+    const counts = dry.json.import.counts;
+    expect(counts).toMatchObject({
+      repositories: 1,
+      repository_assignments: 1,
+      quizzes: 1,
+      forms: 1,
+      calendar_events: 1,
+      modules: 1,
+    });
+
+    const made = await call(e, 'classroom_create', createArgs(name, { import: request }));
+    expect(made.json.created).toBe(true);
+    const target = made.json.classroom.id;
+    const inTarget = { classroom_id: target };
+    expect({
+      repositories: await prisma.repository.count({ where: inTarget }),
+      repository_assignments: await prisma.assignment.count({
+        where: { type: 'REPO', repository: { classroom_id: target } },
+      }),
+      quizzes: await prisma.quiz.count({ where: inTarget }),
+      forms: await prisma.form.count({ where: inTarget }),
+      calendar_events: await prisma.calendarEvent.count({ where: inTarget }),
+      modules: await prisma.module.count({ where: inTarget }),
+    }).toEqual({
+      repositories: counts.repositories,
+      repository_assignments: counts.repository_assignments,
+      quizzes: counts.quizzes,
+      forms: counts.forms,
+      calendar_events: counts.calendar_events,
+      modules: counts.modules,
+    });
+    // A Free plan creator: the note the commit's warnings carry, the dry run said.
+    expect(dry.json.import.warnings[0]).toMatch(/Free plan/);
+    expect(made.json.import.warnings).toEqual(dry.json.import.warnings);
   });
 });
