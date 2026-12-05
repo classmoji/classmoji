@@ -1,0 +1,291 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * `classroomImport.planImport` without a database: what an import `prepare`
+ * checked would copy, from the source read for the caller (stubbed here; the
+ * read and its scoping are `classroomCreateOptions`' own tests, and the counts
+ * against a real import are `classroomImport.planMatchesCopy.integration`).
+ */
+
+const mocks = vi.hoisted(() => ({
+  loadImportSource: vi.fn(),
+  quizRuntime: vi.fn(),
+  triggerConfigured: vi.fn(),
+  assignmentFindMany: vi.fn(),
+  mediaCount: vi.fn(),
+}));
+
+vi.mock('@classmoji/database', () => ({
+  default: () => ({
+    assignment: { findMany: (...a: unknown[]) => mocks.assignmentFindMany(...a) },
+    mediaObject: { count: (...a: unknown[]) => mocks.mediaCount(...a) },
+  }),
+}));
+vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
+vi.mock('../classroomCreateOptions.service.ts', () => ({
+  loadImportSource: (...a: unknown[]) => mocks.loadImportSource(...a),
+}));
+vi.mock('../entitlement.service.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../entitlement.service.ts')>()),
+  isQuizRuntimeConfigured: () => mocks.quizRuntime(),
+}));
+vi.mock('../../helper/triggerConfig.ts', () => ({
+  isTriggerConfigured: () => mocks.triggerConfigured(),
+}));
+
+const { planImport } = await import('../classroomImport.service.ts');
+
+type State = Parameters<typeof planImport>[0];
+
+const state = (over: Partial<State> = {}): State => ({
+  preparedFor: 'user-a',
+  sourceClassroomId: 'class-x',
+  configSelections: { grading: true, gradeScales: true, calendar: true, features: false },
+  contentSelections: { pages: true, slides: true, modules: true, forms: true },
+  anyConfigSelected: true,
+  requestedRepos: [
+    { id: 'repo-2', includeQuizzes: false },
+    { id: 'outside', includeQuizzes: true },
+    { id: 'repo-1', includeQuizzes: true },
+  ],
+  importRequested: true,
+  importWarnings: ['a note'],
+  unreachableSourceOrg: null,
+  githubUnavailableNote: null,
+  ...over,
+});
+
+/** A source as `loadImportSource` reads it. */
+const SOURCE = {
+  id: 'class-x',
+  slug: 'cs1',
+  name: 'CS 1',
+  git_organization: { login: 'school' },
+  quizzes_enabled: true,
+  repositories: [
+    {
+      id: 'repo-1',
+      title: 'hw1',
+      template: 'school/hw1',
+      type: 'INDIVIDUAL',
+      _count: { assignments: 2, quizzes: 3 },
+      quizzes_in_no_module: 1,
+    },
+    {
+      id: 'repo-2',
+      title: 'hw2',
+      template: 'school/hw2',
+      type: 'GROUP',
+      _count: { assignments: 1, quizzes: 2 },
+      quizzes_in_no_module: 2,
+    },
+  ],
+  _count: {
+    pages: 4,
+    slides: 5,
+    modules: 6,
+    forms: 7,
+    calendar_events: 8,
+    emoji_mappings: 9,
+    letter_grade_mappings: 10,
+  },
+  quizzes_in_no_module: 1,
+  placed_quizzes_without_repository: 1,
+  is_owner: true,
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.loadImportSource.mockResolvedValue(SOURCE);
+  mocks.quizRuntime.mockReturnValue(true);
+  mocks.triggerConfigured.mockReturnValue(true);
+  // The source modules holding an assignment the request copies.
+  mocks.assignmentFindMany.mockResolvedValue([{ module_id: 'm1' }, { module_id: 'm2' }]);
+  // The source's media library.
+  mocks.mediaCount.mockResolvedValue(12);
+});
+
+const planOf = async (s: State) => {
+  const planned = await planImport(s, s.preparedFor);
+  if ('error' in planned || !planned.plan) throw new Error('expected a plan');
+  return planned.plan;
+};
+
+describe('planImport', () => {
+  it('plans nothing, reading nothing, when no import was asked for', async () => {
+    expect(await planImport(state({ importRequested: false }), 'user-a')).toEqual({ plan: null });
+    expect(mocks.loadImportSource).not.toHaveBeenCalled();
+  });
+
+  it('throws for a state checked for another user, before reading anything', async () => {
+    await expect(planImport(state(), 'user-b')).rejects.toThrow(
+      'classroomImport.planImport: the state was prepared for another user'
+    );
+    expect(mocks.loadImportSource).not.toHaveBeenCalled();
+  });
+
+  it("reads the state's source for the caller, and refuses one they may not import from", async () => {
+    mocks.loadImportSource.mockResolvedValue(null);
+    expect(await planImport(state(), 'user-a')).toEqual({
+      error: 'You must own or teach the source classroom to import from it',
+    });
+    expect(mocks.loadImportSource).toHaveBeenCalledExactlyOnceWith('user-a', 'class-x');
+  });
+
+  it('keeps the requested repositories of the source, in order, and counts the others', async () => {
+    const plan = await planOf(state());
+    expect(plan.repositories).toEqual([
+      { id: 'repo-2', title: 'hw2', quizzes: false },
+      { id: 'repo-1', title: 'hw1', quizzes: true },
+    ]);
+    expect(plan.repositoriesOutsideSource).toBe(1);
+    expect(plan.source).toEqual({
+      id: 'class-x',
+      slug: 'cs1',
+      name: 'CS 1',
+      organization: 'school',
+    });
+    expect(plan.warnings).toEqual(['a note']);
+  });
+
+  it('counts each kind from the source under its switch', async () => {
+    const plan = await planOf(state());
+    expect(plan.counts).toMatchObject({
+      repositories: 2,
+      repositoryAssignments: 3,
+      forms: 7,
+      pages: 4,
+      slides: 5,
+      mediaFiles: 12,
+      modules: 6,
+      calendarEvents: 8,
+      gradeMappings: 19,
+      // repo-1 with its quizzes (3); repo-2 picked without them, none of its
+      // own; on no repository, 1 in no module and 1 placed (the modules).
+      quizzes: 3 + 1 + 1,
+    });
+    const off = await planOf(
+      state({ configSelections: {}, contentSelections: {}, requestedRepos: [] })
+    );
+    expect(off.counts).toMatchObject({
+      repositories: 0,
+      forms: 0,
+      pages: 0,
+      slides: 0,
+      mediaFiles: 0,
+      modules: 0,
+      calendarEvents: 0,
+      gradeMappings: 0,
+      quizzes: 0,
+    });
+  });
+
+  it('brings no quizzes where quizzes are not offered, or the copied switch turns them off', async () => {
+    mocks.quizRuntime.mockReturnValue(false);
+    let plan = await planOf(state());
+    expect(plan.repositories.map(r => r.quizzes)).toEqual([false, false]);
+    expect(plan.counts.quizzes).toBe(0);
+
+    mocks.quizRuntime.mockReturnValue(true);
+    mocks.loadImportSource.mockResolvedValue({ ...SOURCE, quizzes_enabled: false });
+    plan = await planOf(state({ configSelections: { features: true } }));
+    expect(plan.counts.quizzes).toBe(0);
+  });
+
+  it('promises nothing the background copies where it cannot run, and says why', async () => {
+    mocks.triggerConfigured.mockReturnValue(false);
+    const plan = await planOf(state());
+    expect(plan).toMatchObject({ runsInBackground: true, backgroundAvailable: false });
+    expect(plan.counts).toMatchObject({
+      pages: 0,
+      slides: 0,
+      mediaFiles: 0,
+      // Not the source's 6: only those the request's copies place into.
+      modules: 2,
+      // repo-1 with its quizzes, and the one in no module on no repository;
+      // the placed one on no repository came only with the modules.
+      quizzes: 3 + 1,
+      // In the request: unchanged.
+      repositories: 2,
+      forms: 7,
+      calendarEvents: 8,
+      gradeMappings: 19,
+    });
+    expect(plan.warnings).toEqual([
+      'a note',
+      'background import service unavailable — import not started',
+    ]);
+  });
+
+  it('adds no background note when nothing runs in the background', async () => {
+    mocks.triggerConfigured.mockReturnValue(false);
+    const plan = await planOf(state({ contentSelections: { forms: true } }));
+    expect(plan).toMatchObject({ runsInBackground: false, warnings: ['a note'] });
+  });
+
+  it('without the Modules switch, counts the modules the request places assignments in', async () => {
+    const plan = await planOf(state({ contentSelections: { forms: true } }));
+    expect(plan.counts.modules).toBe(2);
+    // One read, in the source: the picked repositories' assignments, the placed
+    // quizzes of the one picked with its quizzes, and the forms' assignments.
+    expect(mocks.assignmentFindMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        module: { classroom_id: 'class-x' },
+        OR: [
+          { repository_id: { in: ['repo-2', 'repo-1'] } },
+          { quiz: { repository_id: { in: ['repo-1'] } } },
+          { form: { classroom_id: 'class-x' } },
+        ],
+      },
+      distinct: ['module_id'],
+      select: { module_id: true },
+    });
+  });
+
+  it('with the Modules switch, the source modules, and reads nothing more', async () => {
+    expect((await planOf(state())).counts.modules).toBe(6);
+    expect(mocks.assignmentFindMany).not.toHaveBeenCalled();
+  });
+
+  it('places nothing, and reads nothing, with no repository and no forms', async () => {
+    const plan = await planOf(state({ requestedRepos: [], contentSelections: { pages: true } }));
+    expect(plan.counts.modules).toBe(0);
+    expect(mocks.assignmentFindMany).not.toHaveBeenCalled();
+  });
+
+  it("reports only the parser's switch names, each as a boolean", async () => {
+    const plan = await planOf(
+      state({
+        configSelections: { grading: true, settings: true, apiKeys: 1 as never },
+        contentSelections: { pages: true, bogus: true, forms: false },
+      })
+    );
+    expect(plan.settings).toEqual({ grading: true, apiKeys: false });
+    expect(plan.content).toEqual({ pages: true, forms: false });
+  });
+
+  it("counts the source's media library with its pages or decks, by the copy's own rule", async () => {
+    expect((await planOf(state())).counts.mediaFiles).toBe(12);
+    expect(mocks.mediaCount).toHaveBeenCalledExactlyOnceWith({
+      where: { classroom_id: 'class-x', status: 'READY', deleted_at: null },
+    });
+    mocks.mediaCount.mockClear();
+    expect((await planOf(state({ contentSelections: { slides: true } }))).counts.mediaFiles).toBe(
+      12
+    );
+  });
+
+  it('counts no media library without pages or decks, and reads nothing for it', async () => {
+    const plan = await planOf(state({ contentSelections: { modules: true, forms: true } }));
+    expect(plan.counts.mediaFiles).toBe(0);
+    expect(mocks.mediaCount).not.toHaveBeenCalled();
+  });
+
+  it('counts no media library where the background cannot run, and says why', async () => {
+    mocks.triggerConfigured.mockReturnValue(false);
+    const plan = await planOf(state());
+    expect(plan.counts.mediaFiles).toBe(0);
+    expect(plan.warnings).toContain('background import service unavailable — import not started');
+    expect(mocks.mediaCount).not.toHaveBeenCalled();
+  });
+});

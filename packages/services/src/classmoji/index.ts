@@ -113,6 +113,7 @@ import * as classroomConfigImportService from './classroomConfigImport.service.t
 import * as importLinksService from './importLinks.service.ts';
 import * as classroomImportService from './classroomImport.service.ts';
 import * as classroomCreateService from './classroomCreate.service.ts';
+import * as classroomCreateOptionsService from './classroomCreateOptions.service.ts';
 import * as githubClassroomImportService from './githubClassroomImport.service.ts';
 import * as githubUserTokenService from './githubUserToken.service.ts';
 import * as gitlabConnectionService from './gitlabConnection.service.ts';
@@ -255,6 +256,8 @@ const ClassmojiService = {
   importLinks: importLinksService,
   classroomImport: classroomImportService,
   classroomCreate: classroomCreateService,
+  // What a person can create a classroom from: import sources, Gitlab groups.
+  classroomCreateOptions: classroomCreateOptionsService,
   githubClassroomImport: githubClassroomImportService,
   githubUserToken: githubUserTokenService,
   gitlabConnection: gitlabConnectionService,
@@ -356,6 +359,7 @@ export {
   importLinksService,
   classroomImportService,
   classroomCreateService,
+  classroomCreateOptionsService,
   githubClassroomImportService,
   githubUserTokenService,
   gitlabConnectionService,

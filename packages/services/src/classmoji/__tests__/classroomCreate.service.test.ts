@@ -133,6 +133,9 @@ const realSlug = await vi.importActual<typeof import('../classroomSlug.ts')>('..
 
 type Outcome = Awaited<ReturnType<typeof createGithub>>;
 
+/** What `run` answers when it wrote no row (the background run writes its own). */
+const NO_ROWS = { written: 0, missed: 0 };
+
 const TOOLS = {
   import: 'web:classroom.import',
   archiveAndContinue: 'web:classroom.create_archive_and_continue',
@@ -225,6 +228,7 @@ beforeEach(() => {
     importJobId: null,
     importWarnings: [],
     unreachableSourceOrg: null,
+    audit: NO_ROWS,
   });
   mocks.recordForActor.mockResolvedValue({ written: 1, missed: 0 });
   mocks.ensureClassroomTeam.mockResolvedValue(undefined);
@@ -386,7 +390,7 @@ describe('the CREATE row', () => {
     });
     mocks.run.mockImplementation(async () => {
       order.push('import');
-      return { successMessage: 'ok', importJobId: null, importWarnings: [] };
+      return { successMessage: 'ok', importJobId: null, importWarnings: [], audit: NO_ROWS };
     });
 
     const outcome = await github();
@@ -440,6 +444,33 @@ describe('the CREATE row', () => {
     }
   );
 
+  it.each([
+    ['Github', github],
+    ['Gitlab', gitlab],
+  ] as const)(
+    "%s: the outcome adds the import's rows to the CREATE row, written and missed",
+    async (_provider, create) => {
+      mocks.run.mockResolvedValue({
+        successMessage: 'ok',
+        importJobId: 'job-1',
+        importWarnings: [],
+        unreachableSourceOrg: null,
+        audit: { written: 1, missed: 0 },
+      });
+      expect(await create()).toMatchObject({ ok: true, audit: { written: 2, missed: 0 } });
+
+      mocks.recordForActor.mockResolvedValue({ written: 0, missed: 1 });
+      mocks.run.mockResolvedValue({
+        successMessage: 'ok',
+        importJobId: 'job-1',
+        importWarnings: [],
+        unreachableSourceOrg: null,
+        audit: { written: 0, missed: 1 },
+      });
+      expect(await create()).toMatchObject({ ok: true, audit: { written: 0, missed: 2 } });
+    }
+  );
+
   it('a refused create writes no row', async () => {
     mocks.allowanceFor.mockResolvedValue({ limit: 1, active: [], canCreate: false });
     expect(refusal(await github()).reason).toBe('active_class_limit');
@@ -459,7 +490,7 @@ describe('the CREATE row', () => {
     });
     mocks.run.mockImplementation(async () => {
       order.push('import');
-      return { successMessage: 'ok', importJobId: null, importWarnings: [] };
+      return { successMessage: 'ok', importJobId: null, importWarnings: [], audit: NO_ROWS };
     });
 
     expect(await gitlab()).toMatchObject({ ok: true, classroom: { slug: 'web-dev' } });
@@ -586,6 +617,7 @@ describe('the import', () => {
       importJobId: 'job-1',
       importWarnings: ['w'],
       unreachableSourceOrg: 'old-org',
+      audit: NO_ROWS,
     });
 
     expect(await github({ importConfig: IMPORT_CONFIG })).toEqual({
@@ -622,7 +654,7 @@ describe('the import', () => {
     mocks.getGitProvider.mockReturnValue('provider');
     mocks.run.mockImplementation(async ({ beforeBackground }) => {
       await beforeBackground();
-      return { successMessage: 'ok', importJobId: null, importWarnings: [] };
+      return { successMessage: 'ok', importJobId: null, importWarnings: [], audit: NO_ROWS };
     });
     await github();
     expect(mocks.ensureClassroomTeam.mock.calls.map(c => [c[0], c[1], c[3]])).toEqual([
@@ -922,7 +954,7 @@ describe('createGitlab: the subgroups', () => {
     });
     mocks.run.mockImplementation(async () => {
       order.push('import');
-      return { successMessage: 'ok', importJobId: null, importWarnings: [] };
+      return { successMessage: 'ok', importJobId: null, importWarnings: [], audit: NO_ROWS };
     });
 
     expect(await gitlab()).toMatchObject({ ok: true });
@@ -1148,4 +1180,114 @@ describe('isolation between users', () => {
     expect(mocks.assertCanCreateActive.mock.calls[0][1]).toBe('user-a');
     expect(mocks.recordForActor.mock.calls[0][0]).toBe(A);
   });
+});
+
+// ─── The request's other fields, by their types ──────────────────────────────
+
+describe('createGithub reads each field by its type', () => {
+  it.each<unknown>([42, true, {}, ['Web Dev'], { toString: 'Web Dev' }])(
+    'refuses a name that is not text (%j) as no name, before reading the organization',
+    async name => {
+      expect(refusal(await github({ name }))).toEqual({
+        ok: false,
+        reason: 'name_required',
+        message: 'Classroom name is required',
+      });
+      expect(mocks.gitOrgFindUnique).not.toHaveBeenCalled();
+      expect(mocks.transaction).not.toHaveBeenCalled();
+    }
+  );
+
+  it('keeps a text name as sent (not trimmed)', async () => {
+    await github({ name: '  Web Dev  ' });
+    expect(mocks.classroomCreate.mock.calls[0][0].data.name).toBe('  Web Dev  ');
+  });
+
+  it.each<unknown>([undefined, null, '', 42, { id: 'org-1' }, ['org-1']])(
+    'refuses an organization id that is not text (%j) as not found, before reading it',
+    async gitOrgId => {
+      expect(refusal(await github({ gitOrgId }))).toEqual({
+        ok: false,
+        reason: 'git_org_not_found',
+        message: 'GitHub organization not found',
+      });
+      expect(mocks.gitOrgFindUnique).not.toHaveBeenCalled();
+      expect(mocks.graphql).not.toHaveBeenCalled();
+      expect(mocks.transaction).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each<unknown>([42, {}, ['x']])('reads a slug that is not text (%j) as none', async slug => {
+    await github({ slug });
+    expect(mocks.classroomCreate.mock.calls[0][0].data.slug).toBe('web-dev');
+  });
+
+  it.each<unknown>([42, {}, ['x']])(
+    'reads a content repo that is not text (%j) as none',
+    async contentRepo => {
+      await github({ contentRepo });
+      expect(mocks.classroomCreate.mock.calls[0][0].data.content_repo).toBe('content-web-dev');
+    }
+  );
+
+  it.each<unknown>([42, {}, ['America/New_York']])(
+    'reads a time zone that is not text (%j) as none',
+    async timezone => {
+      await github({ timezone });
+      expect(mocks.settingsCreate.mock.calls[0][0].data.timezone).toBeNull();
+    }
+  );
+
+  it.each<unknown>([42, {}, ['class-old']])(
+    'reads a class to archive that is not text (%j) as none',
+    async archiveClassroomId => {
+      mocks.allowanceFor.mockResolvedValue({
+        limit: 1,
+        active: [{ id: 'class-old', name: 'Old', slug: 'old' }],
+        canCreate: false,
+      });
+      expect(refusal(await github({ archiveClassroomId })).reason).toBe('active_class_limit');
+      expect(mocks.transaction).not.toHaveBeenCalled();
+    }
+  );
+});
+
+describe('createGitlab reads each field by its type', () => {
+  it.each<unknown>([42, true, {}, ['Web Dev']])(
+    'refuses a name that is not text (%j) as no name',
+    async name => {
+      expect(refusal(await gitlab({ name })).reason).toBe('name_required');
+      expect(mocks.findForUser).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each<unknown>([undefined, null, '', true, {}, ['7'], { id: '7' }])(
+    'refuses a group id that is neither text nor a number (%j)',
+    async groupId => {
+      expect(refusal(await gitlab({ groupId }))).toEqual({
+        ok: false,
+        reason: 'gitlab_group_required',
+        message: 'Pick a Gitlab group',
+      });
+      expect(mocks.findForUser).not.toHaveBeenCalled();
+      expect(mocks.listGroups).not.toHaveBeenCalled();
+    }
+  );
+
+  it('takes a numeric group id as its text', async () => {
+    expect(await gitlab({ groupId: 7 })).toMatchObject({ ok: true });
+  });
+
+  it.each<unknown>([42, {}, ['x']])('reads a slug that is not text (%j) as none', async slug => {
+    await gitlab({ slug });
+    expect(mocks.classroomCreate.mock.calls[0][0].data.slug).toBe('web-dev');
+  });
+
+  it.each<unknown>([42, {}, ['America/New_York']])(
+    'reads a time zone that is not text (%j) as none',
+    async timezone => {
+      await gitlab({ timezone });
+      expect(mocks.settingsCreate.mock.calls[0][0].data.timezone).toBeNull();
+    }
+  );
 });
