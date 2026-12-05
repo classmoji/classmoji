@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
 import { ModuleItemType } from '@classmoji/database/client';
@@ -62,6 +63,12 @@ export interface ConfigImportSummary {
   letter_grade_mappings: number;
   /** Number of CalendarEvent rows inserted. */
   calendar_events: number;
+  /**
+   * Source event id → the id of its copy, for every event inserted. A classroom
+   * import copies the events' links through it once both ends exist
+   * (importLinks.service).
+   */
+  calendar_event_ids: Record<string, string>;
 }
 
 /**
@@ -169,8 +176,10 @@ export function selectedSettingsFields(selections: ConfigImportSelections): stri
  * createMany({ skipDuplicates: true }).
  *
  * calendar: copies CalendarEvent rows verbatim (dates included), re-pointing
- * classroom_id to the target and created_by to `createdByUserId`. Does not copy
- * ids/timestamps or related override/link rows.
+ * classroom_id to the target and created_by to `createdByUserId`. Each copy
+ * gets a new id, chosen here and returned as `calendar_event_ids`. Does not
+ * copy timestamps, overrides or links (a classroom import copies the links
+ * later, through that map).
  *
  * @param {string} sourceClassroomId - Classroom to copy configuration from
  * @param {string} targetClassroomId - Classroom to copy configuration into
@@ -192,6 +201,7 @@ export const importClassroomConfig = async (
     emoji_mappings: 0,
     letter_grade_mappings: 0,
     calendar_events: 0,
+    calendar_event_ids: {},
   };
 
   // --- ClassroomSettings patch -------------------------------------------
@@ -279,7 +289,9 @@ export const importClassroomConfig = async (
       where: { classroom_id: sourceClassroomId },
     });
     if (events.length > 0) {
+      const ids: Record<string, string> = {};
       const data: Prisma.CalendarEventCreateManyInput[] = events.map(event => ({
+        id: (ids[event.id] = randomUUID()),
         classroom_id: targetClassroomId,
         created_by: createdByUserId,
         title: event.title,
@@ -297,6 +309,7 @@ export const importClassroomConfig = async (
       }));
       const result = await tx.calendarEvent.createMany({ data });
       summary.calendar_events = result.count;
+      summary.calendar_event_ids = ids;
     }
   }
 

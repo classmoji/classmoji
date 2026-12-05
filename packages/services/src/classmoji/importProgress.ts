@@ -22,14 +22,21 @@
  * happening), while progress carries `pages` and `slides` as SEPARATE counted
  * phases. One column value, `content`, covers both — see CONTENT_PHASE_KEYS.
  * `forms` has no column value at all: the create request copies forms itself,
- * with the repositories, so no run is ever in that phase.
+ * with the repositories, so no run is ever in that phase. `links` is its own
+ * column value: the run's last phase, after modules.
  */
 
 /** Per-phase lifecycle. `skipped` means the user never selected that phase. */
 export type ImportPhaseStatus = 'pending' | 'running' | 'done' | 'skipped' | 'failed';
 
 /** The coarse phase names stored on `ImportJob.phase`. */
-export type ImportPhaseName = 'config' | 'repositories' | 'templates' | 'content' | 'modules';
+export type ImportPhaseName =
+  | 'config'
+  | 'repositories'
+  | 'templates'
+  | 'content'
+  | 'modules'
+  | 'links';
 
 /** Every phase tracked inside `progress.phases`. */
 export type ImportPhaseKey =
@@ -39,13 +46,14 @@ export type ImportPhaseKey =
   | 'templates'
   | 'pages'
   | 'slides'
-  | 'modules';
+  | 'modules'
+  | 'links';
 
 /** The progress phases the coarse `content` phase expands into. */
 export const CONTENT_PHASE_KEYS = ['pages', 'slides'] as const;
 
 /** Phases reported as one line — no per-item count is meaningful for them. */
-export const SUMMARY_PHASE_KEYS = ['config', 'modules'] as const;
+export const SUMMARY_PHASE_KEYS = ['config', 'modules', 'links'] as const;
 
 /** Phases long enough to deserve a done/total bar. */
 export const COUNTED_PHASE_KEYS = [
@@ -65,6 +73,7 @@ export const IMPORT_PHASE_ORDER: readonly ImportPhaseKey[] = [
   'pages',
   'slides',
   'modules',
+  'links',
 ];
 
 /** Human labels for the progress UI (kept beside the order so they can't diverge). */
@@ -76,6 +85,7 @@ export const IMPORT_PHASE_LABELS: Record<ImportPhaseKey, string> = {
   pages: 'Pages',
   slides: 'Slide decks',
   modules: 'Modules',
+  links: 'Links',
 };
 
 /**
@@ -138,6 +148,12 @@ export interface ImportIdMaps {
    * instead of copying the object (and billing the destination) a second time.
    */
   media?: Record<string, string>;
+  /**
+   * Source calendar event → its copy, made by the create request's settings
+   * copy. The links phase copies the events' links to pages, decks and
+   * assignments through it. Absent on jobs created before links were copied.
+   */
+  calendar_events?: Record<string, string>;
 }
 
 export interface ImportProgress {
@@ -153,6 +169,14 @@ export interface ImportProgress {
     pages: CountedPhaseProgress;
     slides: CountedPhaseProgress;
     modules: SummaryPhaseProgress;
+    /**
+     * The links between coursework and content (a quiz's source material, an
+     * assignment's or repository's pages and decks) and the calendar events'
+     * links, copied once both ends exist. Absent on jobs created before links
+     * were copied: every reader treats a missing phase as `skipped`, and the
+     * run never starts it.
+     */
+    links?: SummaryPhaseProgress;
   };
   /**
    * Final success-message parts, filled once at COMPLETED. Stored (rather than
@@ -219,6 +243,7 @@ export interface ImportPhaseSelections {
   pages?: boolean;
   slides?: boolean;
   modules?: boolean;
+  links?: boolean;
 }
 
 /**
@@ -261,6 +286,7 @@ export function buildInitialProgress(
       pages: countedPhase(!!selections.pages, counts.pages ?? 0),
       slides: countedPhase(!!selections.slides, counts.slides ?? 0),
       modules: summaryPhase(!!selections.modules),
+      links: summaryPhase(!!selections.links),
     },
   };
 }
@@ -333,7 +359,8 @@ export function applyPhaseUpdate(
     if (next.total > 0) next.done = Math.min(next.done, next.total);
     phases[phase] = applyNote(next, update.note, update.note_level);
   } else {
-    const current = progress.phases[phase];
+    // A phase a job created before it existed lacks (see `links`) starts skipped.
+    const current = progress.phases[phase] ?? summaryPhase(false);
     const next: SummaryPhaseProgress = { ...current };
     if (update.status !== undefined) next.status = update.status;
     if (update.summary !== undefined) next.summary = update.summary;
@@ -366,6 +393,7 @@ const ID_MAP_KINDS: readonly (keyof ImportIdMaps)[] = [
   'forms',
   'templates',
   'media',
+  'calendar_events',
 ];
 
 /**
@@ -423,6 +451,14 @@ export interface ImportSummaryCounts {
   slides?: number;
   modules?: number;
   duplicated_templates?: number;
+  /**
+   * Page and deck links copied onto coursework: a quiz's source material, an
+   * assignment's or repository's materials. Those in place after the run,
+   * whichever attempt wrote them. Not part of the success line.
+   */
+  content_links?: number;
+  /** Calendar event links copied (to pages, decks, assignments), counted the same way. */
+  calendar_links?: number;
 }
 
 /** `1 page` / `3 pages` — irregular plurals passed explicitly. */
@@ -501,6 +537,8 @@ const FINISHED_COUNT_KEYS = [
   'slides',
   'modules',
   'duplicated_templates',
+  'content_links',
+  'calendar_links',
 ] as const;
 
 /** A count as stored, or 0: a non-negative whole number only. */
@@ -592,6 +630,7 @@ const FAILED_PHASES: readonly string[] = [
   'templates',
   'content',
   'modules',
+  'links',
 ];
 
 /**

@@ -149,6 +149,83 @@ describe('the forms phase', () => {
   });
 });
 
+describe('the links phase', () => {
+  it('is a summary phase, the last one, labelled Links', () => {
+    expect(SUMMARY_PHASE_KEYS).toContain('links');
+    expect(IMPORT_PHASE_ORDER[IMPORT_PHASE_ORDER.length - 1]).toBe('links');
+    expect(IMPORT_PHASE_LABELS.links).toBe('Links');
+  });
+
+  it('starts skipped unless selected', () => {
+    expect(buildInitialProgress({ pages: true }).phases.links).toEqual({ status: 'skipped' });
+    expect(buildInitialProgress({ pages: true, links: true }).phases.links).toEqual({
+      status: 'pending',
+    });
+  });
+
+  it('carries the calendar events id map through a merge', () => {
+    const progress = withIdMaps(buildInitialProgress(), { calendar_events: { e: 'f' } });
+    expect(withIdMaps(progress, { pages: { p: 'q' } }).id_maps?.calendar_events).toEqual({
+      e: 'f',
+    });
+  });
+
+  it('counts its links in the finished row, and names itself as the phase a failure stopped in', () => {
+    const row = importFinishedAuditData({
+      status: 'FAILED',
+      phase: 'links',
+      source_classroom_id: 'src',
+      progress: { counts: { content_links: 4, calendar_links: 2 } },
+      warnings: [],
+    });
+    expect(row).toMatchObject({
+      failed_phase: 'links',
+      counts: { content_links: 4, calendar_links: 2 },
+    });
+  });
+
+  it('leaves the links out of the success line', () => {
+    expect(buildSummaryParts({ pages: 1, content_links: 3, calendar_links: 2 })).toEqual([
+      '1 page',
+    ]);
+  });
+});
+
+describe('a job created before links were copied (no `links` phase)', () => {
+  const legacy = (): ImportProgress => {
+    const progress = buildInitialProgress({ config: true, pages: true });
+    const { links: _links, ...phases } = progress.phases;
+    return { ...progress, phases } as ImportProgress;
+  };
+
+  it('overallPercent reads the missing phase as skipped', () => {
+    const done = applyPhaseUpdates(legacy(), [
+      { phase: 'config', status: 'done' },
+      { phase: 'pages', status: 'done', done: 2, total: 2 },
+    ]);
+    expect(done.phases.links).toBeUndefined();
+    expect(overallPercent(done)).toBe(100);
+  });
+
+  it('a patch to the missing phase starts from a skipped one', () => {
+    expect(applyPhaseUpdate(legacy(), { phase: 'links', note: 'x' }).phases.links).toEqual({
+      status: 'skipped',
+      note: 'x',
+    });
+  });
+
+  it('its finished row counts no links', () => {
+    const row = importFinishedAuditData({
+      status: 'COMPLETED',
+      phase: null,
+      source_classroom_id: 'src',
+      progress: { counts: { pages: 2 } },
+      warnings: [],
+    });
+    expect(row).toMatchObject({ counts: { content_links: 0, calendar_links: 0, pages: 2 } });
+  });
+});
+
 describe('phase key constants', () => {
   it('labels every phase in the render order', () => {
     for (const key of IMPORT_PHASE_ORDER) {

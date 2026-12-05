@@ -110,6 +110,7 @@ import * as repositoryImportService from './repositoryImport.service.ts';
 import * as contentImportService from './contentImport.service.ts';
 import * as templateImportService from './templateImport.service.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
+import * as importLinksService from './importLinks.service.ts';
 import * as classroomImportService from './classroomImport.service.ts';
 import * as classroomCreateService from './classroomCreate.service.ts';
 import * as githubClassroomImportService from './githubClassroomImport.service.ts';
@@ -251,6 +252,7 @@ const ClassmojiService = {
   contentImport: contentImportService,
   templateImport: templateImportService,
   classroomConfigImport: classroomConfigImportService,
+  importLinks: importLinksService,
   classroomImport: classroomImportService,
   classroomCreate: classroomCreateService,
   githubClassroomImport: githubClassroomImportService,
@@ -351,6 +353,7 @@ export {
   contentImportService,
   templateImportService,
   classroomConfigImportService,
+  importLinksService,
   classroomImportService,
   classroomCreateService,
   githubClassroomImportService,
