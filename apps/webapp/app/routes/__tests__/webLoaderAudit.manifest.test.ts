@@ -31,6 +31,7 @@ import {
   declarationText,
   exportsLoader,
   loaderSource,
+  matchingClose,
   reachableText,
   routeModules,
   stripComments,
@@ -339,9 +340,11 @@ describe('web loader audit manifest', () => {
  * load, each named here: it writes one change row per change through the
  * funnel (`addClassroomAuditLog` / `addAuditLog`) under `tool`, and makes no
  * change for a HEAD request. A change the loader hands to a helper is named
- * in `via`: the loader calls it with `headRequest: request.method === 'HEAD'`,
- * and the helper (a function of a file under the routes) returns before
- * anything on that flag and names its rows' tool.
+ * in `via`: the loader's call of it passes `headRequest: request.method ===
+ * 'HEAD'` among its arguments; the helper (a `function` of a file under the
+ * routes) starts with `if (… || headRequest || …) return …`, its first
+ * statement, so nothing runs before it on a HEAD request; and it names its
+ * rows' tool.
  */
 const CHANGING_LOADERS: Record<
   string,
@@ -363,6 +366,33 @@ const CHANGING_LOADERS: Record<
       },
     ],
   },
+};
+
+/** The text between the parentheses of the first call of `name` in `text`, or null. */
+const callArguments = (text: string, name: string): string | null => {
+  const call = new RegExp(`(?<![\\w$.])${name}\\s*\\(`).exec(text);
+  if (!call) return null;
+  const open = call.index + call[0].length - 1;
+  return text.slice(open + 1, matchingClose(text, open) - 1);
+};
+
+/**
+ * Whether a function declaration's first statement is `if (cond) return`,
+ * with `flag` one of `cond`'s `||` operands as it is (not negated).
+ */
+const startsWithReturnOn = (declaration: string, flag: string): boolean => {
+  const params = declaration.indexOf('(');
+  const brace = declaration.indexOf('{', matchingClose(declaration, params));
+  const body = declaration.slice(brace + 1, matchingClose(declaration, brace) - 1).trimStart();
+  const guard = /^if\s*\(/.exec(body);
+  if (!guard) return false;
+  const open = guard[0].length - 1;
+  const close = matchingClose(body, open);
+  const operands = body
+    .slice(open + 1, close - 1)
+    .split('||')
+    .map(part => part.trim());
+  return operands.includes(flag) && /^\s*return\b/.test(body.slice(close));
 };
 
 describe('loaders that change data', () => {
@@ -388,15 +418,20 @@ describe('loaders that change data', () => {
 
     for (const via of entry.via ?? []) {
       it(`${key}: ${via.name} records its changes under ${via.tool}, and none for HEAD`, () => {
-        const text = byKey.get(key) ?? '';
-        expect(text).toMatch(new RegExp(`(?<![\\w$.])${via.name}\\s*\\(`));
-        expect(text).toMatch(/headRequest:\s*request\.method\s*===\s*'HEAD'/);
+        const args = callArguments(byKey.get(key) ?? '', via.name);
+        expect(args, `the loader calls ${via.name}`).not.toBeNull();
+        expect(args, 'the call passes the HEAD flag').toMatch(
+          /\bheadRequest:\s*request\.method\s*===\s*'HEAD'/
+        );
         const helper = declarationText(
           stripComments(readFileSync(join(ROUTES_DIR, via.file), 'utf8')),
           via.name
         );
+        expect(
+          startsWithReturnOn(helper, 'headRequest'),
+          `${via.name} returns on headRequest first`
+        ).toBe(true);
         expect(helper).toContain(`'${via.tool}'`);
-        expect(helper).toMatch(/if\s*\([^)]*\bheadRequest\b[^)]*\)\s*return\b/);
         expect(via.what.length).toBeGreaterThan(0);
       });
     }
