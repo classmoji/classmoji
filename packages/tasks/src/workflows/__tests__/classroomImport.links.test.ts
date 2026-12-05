@@ -456,6 +456,22 @@ describe('import-links: the child', () => {
       expect(ordered()).toBe(true);
     });
 
+    it('saves it on the row before the start-page step runs', async () => {
+      jobRow = jobWith({
+        ...buildInitialProgress({ pages: true, links: true }),
+        start_page_source_id: 'p-src',
+      });
+      copyImportLinks.mockResolvedValue(LINKS);
+      let storedWhenStartPage: unknown;
+      placeStartPage.mockImplementationOnce(async () => {
+        // What the row holds now, not what the writer holds in memory.
+        storedWhenStartPage = (jobRow?.progress as { modules_ordered?: boolean }).modules_ordered;
+        throw new Error('settings away');
+      });
+      await runLinks({ importJobId: 'job-1' });
+      expect(storedWhenStartPage).toBe(true);
+    });
+
     it('records nothing when the ordering throws', async () => {
       jobRow = jobWith(buildInitialProgress({ modules: true, links: true }));
       copyImportLinks.mockResolvedValue(LINKS);

@@ -1348,6 +1348,11 @@ export const importLinksTask = task({
           },
         });
         writer.markModulesOrdered();
+        // Saved now, not at the next scheduled write: a process that dies
+        // before then would lose it, and a Retry would order them again.
+        // flush() never throws (a failed write is logged and stays dirty for
+        // the phase's last flush), so it cannot become the warning below.
+        await writer.flush();
       } catch (error: unknown) {
         logger.error('import: ordering module assignments failed', {
           importJobId,
