@@ -106,6 +106,23 @@ describe('classroom-import: the links phase in the plan', () => {
     expect(jobRow?.status).toBe('COMPLETED');
   });
 
+  it("keeps the start page's source page on the row through the run's own writes", async () => {
+    jobRow = jobWith({
+      ...buildInitialProgress({ modules: true, links: true }),
+      start_page_source_id: 'p-src',
+    });
+    let seenByLinks: unknown;
+    linksStep.mockImplementationOnce(async () => {
+      seenByLinks = (jobRow?.progress as { start_page_source_id?: string }).start_page_source_id;
+      return { ok: true };
+    });
+    await runOrchestrator({ importJobId: 'job-1', auditActor: ACTOR });
+    expect(seenByLinks).toBe('p-src');
+    expect((jobRow?.progress as { start_page_source_id?: string }).start_page_source_id).toBe(
+      'p-src'
+    );
+  });
+
   it('is never planned for a job made before links were copied, which completes as before', async () => {
     const progress = buildInitialProgress({ modules: true });
     const { links: _links, ...phases } = progress.phases;
