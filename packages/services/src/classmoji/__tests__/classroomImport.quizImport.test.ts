@@ -484,6 +484,28 @@ describe('classroom import: links', () => {
       expect(result.filter(w => w === 'link copy failed')).toHaveLength(1);
     });
 
+    it('a failed ordering too: warned when no job could be made, not when one was', async () => {
+      const ORDER_WARNING =
+        "Some modules' assignments could not be put in the source class's order.";
+      mocks.copyImportLinks.mockResolvedValue({
+        content_links: 0,
+        placed_links: 0,
+        calendar_links: 0,
+        left_out: 0,
+      });
+      mocks.orderImportedModuleAssignments.mockRejectedValue(new Error('db down'));
+
+      // A links phase planned, a job made (ended FAILED here: no worker):
+      // a Retry runs that phase, which orders them.
+      const withJob = await warnings();
+      expect(withJob).not.toContain(ORDER_WARNING);
+
+      // A links phase planned, no job made: nothing will order them.
+      mocks.importJobCreate.mockRejectedValue(new Error('db down'));
+      const noJob = await warnings();
+      expect(noJob.filter(w => w === ORDER_WARNING)).toHaveLength(1);
+    });
+
     it('warned, once, when no links phase is planned (no job for the background)', async () => {
       const result = await warnings([{ id: 'repo-1' }], { calendar: true }, {});
       expect(result.filter(w => w === 'link copy failed')).toHaveLength(1);

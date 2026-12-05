@@ -368,6 +368,8 @@ export async function run({
   let linkSummary: importLinksService.ImportLinksSummary | null = null;
   /** Whether this request's own link copy failed (the links phase may redo it). */
   let linkCopyFailed = false;
+  /** Whether this request's own ordering failed (the links phase may redo it). */
+  let moduleOrderFailed = false;
 
   if (importRequested && sourceClassroomId) {
     if (anyConfigSelected) {
@@ -519,13 +521,14 @@ export async function run({
 
     // Each copied module's assignments in the source's order: the repository
     // and form copies placed theirs by kind (a REPO copy at the column's
-    // default position, the others after the module's last). Always: this is the order an import
-    // with no job keeps, and the backstop for a job whose links phase never
-    // runs (no job could be made, a worker older than that phase, a failure
-    // before it that is never retried). With a links phase that phase orders
-    // the modules again once the quiz assignments exist, and records it; this
-    // request records nothing. A failure warns only when no links phase is
-    // planned: with one, that phase orders them anyway.
+    // default position, the others after the module's last). Always: this is
+    // the order an import with no job keeps, and the backstop for a job whose
+    // links phase never runs (no job could be made, a worker older than that
+    // phase, a failure before it that is never retried). With a links phase
+    // that phase orders the modules again once the quiz assignments exist,
+    // and records it; this request records nothing. A failure warns here when
+    // no links phase is planned, and after the hand-off when one was planned
+    // but no job could be made (below); otherwise that phase orders them.
     try {
       await importLinksService.orderImportedModuleAssignments({
         sourceClassroomId,
@@ -539,6 +542,7 @@ export async function run({
       });
     } catch (error: unknown) {
       console.error('Error ordering imported module assignments:', error);
+      moduleOrderFailed = true;
       if (!linksInBackground) importWarnings.push(MODULE_ORDER_WARNING);
     }
   }
@@ -780,6 +784,10 @@ export async function run({
   // links this request could not.
   if (linkCopyFailed && linksInBackground && !importJobId) {
     importWarnings.push(LINK_COPY_FAILED);
+  }
+  // The same for the ordering: no job, so no links phase will order them.
+  if (moduleOrderFailed && linksInBackground && !importJobId) {
+    importWarnings.push(MODULE_ORDER_WARNING);
   }
 
   // Build success message — only what this request actually imported. The
