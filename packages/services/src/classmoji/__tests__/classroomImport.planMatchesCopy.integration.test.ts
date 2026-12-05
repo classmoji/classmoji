@@ -1,12 +1,13 @@
 /**
  * The create's dry run counts what the import then copies, against a REAL
  * Postgres: for the same request, `classroomImport.planImport`'s counts equal
- * the rows the import (`run`, then the background modules phase as the task
- * runs it) puts in a new classroom.
+ * the rows the import's request (`run`) puts in a new classroom. With the
+ * Modules switch on, the real modules task runs too: that is the tasks
+ * package's `classroomImport.planMatchesModules.integration.test.ts`.
  *
  * Quizzes, the rule both read: a repository outside the source asks for no
- * quizzes, alone or beside one of the source picked without them; and the
- * mixed case (one repository with its quizzes, one without, the modules on).
+ * quizzes, alone or beside one of the source picked without them; and one
+ * repository with its quizzes beside one without.
  * Then every other count: repositories and their assignments, forms,
  * calendar events and grade mappings against the rows copied; pages and
  * decks, which the background run copies, against the totals the import
@@ -37,7 +38,6 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
   const suite = randomUUID().slice(0, 8);
   let prisma: ReturnType<(typeof import('@classmoji/database'))['default']>;
   let classroomImport: typeof import('../classroomImport.service.ts');
-  let classroomConfigImport: typeof import('../classroomConfigImport.service.ts');
   let orgId: string;
   let owner: string;
   let S: string;
@@ -90,33 +90,6 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       gitOrgLogin: `pm-${suite}`,
       actor: { userId: owner, role: 'OWNER', tool: 'test:classroom.import' },
     });
-    if (request.content?.modules) {
-      const job = await prisma.importJob.findUniqueOrThrow({ where: { classroom_id: target } });
-      const maps =
-        (job.progress as { id_maps?: Record<string, Record<string, string>> }).id_maps ?? {};
-      const selections = job.selections as {
-        quizzes?: boolean;
-        repositories?: Array<{ id: string; includeQuizzes?: boolean }>;
-      };
-      await classroomConfigImport.importModules(
-        S,
-        target,
-        {
-          repositories: maps.repositories ?? {},
-          quizzes: maps.quizzes ?? {},
-          pages: {},
-          slides: {},
-          forms: maps.forms ?? {},
-          modules: maps.modules ?? {},
-        },
-        {
-          quizzesImported: selections.quizzes === true,
-          declinedQuizRepositoryIds: (selections.repositories ?? [])
-            .filter(r => r.includeQuizzes !== true)
-            .map(r => r.id),
-        }
-      );
-    }
     const job = await prisma.importJob.findUnique({ where: { classroom_id: target } });
     const phases = (job?.progress as { phases?: Record<string, { total?: number }> } | undefined)
       ?.phases;
@@ -145,7 +118,6 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
     vi.stubEnv('TRIGGER_ACCESS_TOKEN', '');
     prisma = (await import('@classmoji/database')).default();
     classroomImport = await import('../classroomImport.service.ts');
-    classroomConfigImport = await import('../classroomConfigImport.service.ts');
 
     orgId = (
       await prisma.gitOrganization.create({
@@ -292,13 +264,12 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       }),
     ],
     [
-      'one with its quizzes, one without, and the modules',
+      'one with its quizzes, one without',
       () => ({
         repositories: [
           { id: repo.R1, includeQuizzes: true },
           { id: repo.R2, includeQuizzes: false },
         ],
-        content: { modules: true },
       }),
     ],
   ])('quizzes: %s', async (_case, request) => {
