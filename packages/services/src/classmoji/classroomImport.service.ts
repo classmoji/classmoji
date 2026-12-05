@@ -1,7 +1,8 @@
 /**
  * Class-to-class import into a new classroom, shared by both create paths
- * (Github and GitLab): copy settings, repositories (+ assignments, quizzes),
- * and hand content, template copies and modules to the `classroom-import`
+ * (Github and GitLab): copy settings, repositories (+ assignments, quizzes)
+ * and forms (their definitions and assignments, never their responses), and
+ * hand content, template copies and modules to the `classroom-import`
  * background task.
  *
  * Two halves around the classroom's creation: `prepare` runs every check that
@@ -18,6 +19,7 @@ import {
   IMPORT_PHASE_ORDER,
   buildInitialProgress,
   buildSummaryParts,
+  FORM_SCOPE_WIDENED_NOTE,
   FREE_PLAN_COPY_NOTE,
   importFinishedAuditData,
   isImportNote,
@@ -37,6 +39,7 @@ import { resolveSourceAccess, SOURCE_ROLES } from './classroomImportSource.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as entitlementService from './entitlement.service.ts';
+import * as formImportService from './formImport.service.ts';
 import * as repositoryImportService from './repositoryImport.service.ts';
 import { getProStateForClassroomId } from './subscription.service.ts';
 import * as templateImportService from './templateImport.service.ts';
@@ -325,7 +328,8 @@ export async function run({
   //
   // SPLIT BY COST, not by phase order. Everything that is pure DB and finishes
   // in seconds runs here, inside the request: the settings/scales/calendar copy
-  // and the repository(+assignment/quiz) clone. Everything that talks to GitHub
+  // the repository(+assignment/quiz) clone and the form copy. Everything that
+  // talks to GitHub
   // — template duplication, the content-repo copy, and the modules phase that
   // depends on the ids those mint — is handed to the `classroom-import`
   // Trigger.dev task, and this action returns as soon as the job row exists.
@@ -342,6 +346,9 @@ export async function run({
   let repoConfigs: Array<{ id: string; includeQuizzes?: boolean }> = [];
   /** Whether quizzes may be copied into the new classroom at all (see below). */
   let copyQuizzes = false;
+  /** Whether the forms were asked for, and what their copy made. */
+  const formsSelected = !!contentSelections.forms;
+  let formResult: formImportService.FormImportResult | null = null;
 
   if (importRequested && sourceClassroomId) {
     if (anyConfigSelected) {
@@ -407,15 +414,48 @@ export async function run({
         }
       }
     }
+
+    // Forms after the repositories: a peer review scoped to a repository maps
+    // onto its copy, and a form assignment lands in the module the repository
+    // copy already made for its source module. On any plan, like quizzes: a
+    // class on the Free plan keeps them behind the usual gates until it is on
+    // Pro (the note below). Definitions only, never responses.
+    if (formsSelected) {
+      try {
+        formResult = await formImportService.copyFormsForImport({
+          sourceClassroomId,
+          targetClassroomId: classroom.id,
+          importedBy: user.id,
+          idMaps: {
+            repositories: importResult?.idMaps.repositories ?? {},
+            modules: importResult?.idMaps.modules ?? {},
+          },
+        });
+        // Said outright as a note (every form was copied), and logged with
+        // the forms' ids so the server log says which.
+        if (formResult.widenedScopeForms.length > 0) {
+          console.warn('Import: peer review scopes widened to the class', {
+            classroomId: classroom.id,
+            sourceFormIds: formResult.widenedScopeForms,
+          });
+          importWarnings.push(FORM_SCOPE_WIDENED_NOTE);
+        }
+      } catch (error: unknown) {
+        console.error('Error importing forms:', error);
+        importWarnings.push('form copy failed');
+      }
+    }
   }
 
   // On the Free plan, say once what was copied that needs Pro: here the
-  // quizzes the repository copy brought and the Ask Moji switch copied on. The
+  // quizzes the repository copy brought, the forms and the Ask Moji switch
+  // copied on. The
   // background run adds the same note for what it copies (`withImportNote`
   // keeps it to one). A failed plan lookup adds nothing: the note only
   // explains, and the classroom is fine either way.
   if (
     (importResult?.quizzes.length ?? 0) > 0 ||
+    (formResult?.forms ?? 0) > 0 ||
     (configSummary?.settings_needing_pro.length ?? 0) > 0
   ) {
     const onPro = await getProStateForClassroomId(classroom.id)
@@ -457,6 +497,7 @@ export async function run({
     repositories: importResult?.repositories.length ?? 0,
     assignments: importResult?.assignments.length ?? 0,
     quizzes: importResult?.quizzes.length ?? 0,
+    forms: formResult?.forms ?? 0,
     settings: (configSummary?.settings_fields.length ?? 0) > 0,
     grade_mappings:
       (configSummary?.emoji_mappings ?? 0) + (configSummary?.letter_grade_mappings ?? 0),
@@ -483,9 +524,13 @@ export async function run({
         : Promise.resolve([] as Array<{ template: string | null }>),
     ]);
 
+    // The Forms chip shows only for forms that were copied: a source with no
+    // forms, or a copy that failed (its warning says so), has nothing done.
+    const formsCopied = (formResult?.forms ?? 0) > 0;
     const phaseSelections: ImportPhaseSelections = {
       config: anyConfigSelected,
       repositories: repoConfigs.length > 0,
+      forms: formsCopied,
       templates: wantsTemplates,
       pages: wantsPages,
       slides: wantsSlides,
@@ -493,6 +538,7 @@ export async function run({
     };
     const phaseCounts: ImportPhaseCounts = {
       repositories: importResult?.repositories.length ?? 0,
+      forms: formResult?.forms ?? 0,
       // Distinct templates, not rows: several assignments commonly share one.
       templates: templateImportService.groupTemplateRefs(templateRows, gitOrg.login).length,
       pages: sourcePages,
@@ -500,9 +546,10 @@ export async function run({
     };
 
     let progress: ImportProgress = buildInitialProgress(phaseSelections, phaseCounts);
-    // The two phases this request already finished are recorded as done up
+    // The phases this request already finished are recorded as done up
     // front, so the banner opens showing real completed work rather than an
-    // empty bar that has to catch up.
+    // empty bar that has to catch up. A copy that failed is done too, with
+    // its warning: no run ever redoes these phases.
     progress = applyPhaseUpdates(progress, [
       ...(anyConfigSelected
         ? [
@@ -528,15 +575,28 @@ export async function run({
             },
           ]
         : []),
+      ...(formsCopied
+        ? [
+            {
+              phase: 'forms' as const,
+              status: 'done' as const,
+              done: formResult?.forms ?? 0,
+              total: formResult?.forms ?? 0,
+            },
+          ]
+        : []),
     ]);
     // The ids the modules phase will remap onto. They exist only in this
     // request's memory, so the row is the only way they reach the task.
     progress = withIdMaps(progress, {
       repositories: importResult?.idMaps.repositories ?? {},
       quizzes: importResult?.idMaps.quizzes ?? {},
-      // The modules the repository copy made for its assignments: the modules
-      // phase reuses them rather than creating a second of the same title.
-      modules: importResult?.idMaps.modules ?? {},
+      // The modules the repository and form copies made for their
+      // assignments: the modules phase reuses them rather than creating a
+      // second of the same title.
+      modules: { ...importResult?.idMaps.modules, ...formResult?.idMaps.modules },
+      // The forms copied here, which the modules phase places in their modules.
+      forms: formResult?.idMaps.forms ?? {},
     });
     progress = withCounts(progress, syncCounts);
 

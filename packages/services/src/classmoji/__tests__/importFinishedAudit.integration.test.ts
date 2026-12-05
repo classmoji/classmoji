@@ -134,6 +134,7 @@ describe.skipIf(!RUN)('import_finished rows through the real writers (integratio
         repositories: 2,
         assignments: 0,
         quizzes: 0,
+        forms: 0,
         grade_mappings: 0,
         calendar_events: 0,
         pages: 7,
