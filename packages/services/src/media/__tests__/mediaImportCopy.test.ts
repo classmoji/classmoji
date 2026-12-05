@@ -2051,6 +2051,33 @@ describe('copyLibrary: the media library pass (no database)', () => {
     ]);
   });
 
+  it('file names in a warning: no control characters, bounded', async () => {
+    const long = 'a'.repeat(1000) + '.pdf';
+    const failures = new LibraryFailures();
+    failures.add(row({ kind: 'DOCUMENT', filename: long }) as never, 'full');
+    failures.add(row({ kind: 'DOCUMENT', filename: 'two\nlines\r\u0007.pdf' }) as never, 'full');
+    const [line] = failures.summaries();
+    expect(line).toBe(
+      `2 files (document "${'a'.repeat(200)}", document "twolines.pdf") not copied: full`
+    );
+    expect(line).not.toMatch(/\p{Cc}/u);
+
+    // The content's own warnings name files the same way.
+    expect(skippedSummary([row({ filename: 'x\ny.mp4' }) as never], 'full')).toBe(
+      'Skipped video "xy.mp4": full'
+    );
+    expect(skippedSummary([row({ filename: long }) as never], 'full')).toBe(
+      `Skipped video "${'a'.repeat(200)}": full`
+    );
+    database({ sourceRows: [row({ filename: 'bad\nname.mp4' })] });
+    uploadCapabilityFor.mockResolvedValue({ isPro: false, repoFileTypes: 'allowlist', media: null });
+    const { list, warn } = warnings();
+    await createMediaImportCopier({ sourceClassroomId: SOURCE, targetClassroomId: TARGET, warn }).prepare([
+      `media://${VIDEO}`,
+    ]);
+    expect(list[0]).toMatch(/^Skipped video "badname\.mp4": /);
+  });
+
   it('LibraryFailures: at most a few reasons one by one, the rest together, long reasons cut', () => {
     const failures = new LibraryFailures();
     for (let i = 0; i < LIBRARY_REASONS_MAX + 3; i += 1) {

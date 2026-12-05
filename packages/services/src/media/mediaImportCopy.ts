@@ -1,6 +1,7 @@
 import { CopyObjectCommand, DeleteObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
+import { auditFilename } from '../classmoji/auditLabel.ts';
 import { isMediaConfigured, mediaBucket } from './mediaConfig.ts';
 import { mediaKey, storedPosterVariant, storedRenditionVariant } from './mediaKeys.ts';
 import type { MediaKind } from './mediaKinds.ts';
@@ -401,8 +402,13 @@ const KIND_LABEL: Record<MediaKind, string> = {
   OTHER: 'file',
 };
 
+/**
+ * A file as a warning names it. The name is the uploader's free text, and a
+ * warning is stored on the job and shown in the banner: no control characters
+ * (a newline would split the line), at most `AUDIT_FILENAME_MAX` characters.
+ */
 function describe(row: Pick<MediaRow, 'kind' | 'filename'>): string {
-  return `${KIND_LABEL[row.kind] ?? 'file'} "${row.filename}"`;
+  return `${KIND_LABEL[row.kind] ?? 'file'} "${auditFilename(row.filename)}"`;
 }
 
 /** Why an object was skipped when the destination's media storage had no room for it. */
