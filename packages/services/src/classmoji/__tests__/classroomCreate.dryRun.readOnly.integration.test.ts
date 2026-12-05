@@ -283,6 +283,8 @@ describe.skipIf(!RUN)('a dry run on a read-only database session', () => {
         forms: 1,
         pages: 1,
         slides: 1,
+        // The source has no media library.
+        mediaFiles: 0,
         modules: 1,
       },
     });

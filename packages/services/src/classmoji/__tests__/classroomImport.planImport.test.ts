@@ -12,11 +12,13 @@ const mocks = vi.hoisted(() => ({
   quizRuntime: vi.fn(),
   triggerConfigured: vi.fn(),
   assignmentFindMany: vi.fn(),
+  mediaCount: vi.fn(),
 }));
 
 vi.mock('@classmoji/database', () => ({
   default: () => ({
     assignment: { findMany: (...a: unknown[]) => mocks.assignmentFindMany(...a) },
+    mediaObject: { count: (...a: unknown[]) => mocks.mediaCount(...a) },
   }),
 }));
 vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
@@ -99,6 +101,8 @@ beforeEach(() => {
   mocks.triggerConfigured.mockReturnValue(true);
   // The source modules holding an assignment the request copies.
   mocks.assignmentFindMany.mockResolvedValue([{ module_id: 'm1' }, { module_id: 'm2' }]);
+  // The source's media library.
+  mocks.mediaCount.mockResolvedValue(12);
 });
 
 const planOf = async (s: State) => {
@@ -152,6 +156,7 @@ describe('planImport', () => {
       forms: 7,
       pages: 4,
       slides: 5,
+      mediaFiles: 12,
       modules: 6,
       calendarEvents: 8,
       gradeMappings: 19,
@@ -167,6 +172,7 @@ describe('planImport', () => {
       forms: 0,
       pages: 0,
       slides: 0,
+      mediaFiles: 0,
       modules: 0,
       calendarEvents: 0,
       gradeMappings: 0,
@@ -193,6 +199,7 @@ describe('planImport', () => {
     expect(plan.counts).toMatchObject({
       pages: 0,
       slides: 0,
+      mediaFiles: 0,
       // Not the source's 6: only those the request's copies place into.
       modules: 2,
       // repo-1 with its quizzes, and the one in no module on no repository;
@@ -255,5 +262,30 @@ describe('planImport', () => {
     );
     expect(plan.settings).toEqual({ grading: true, apiKeys: false });
     expect(plan.content).toEqual({ pages: true, forms: false });
+  });
+
+  it("counts the source's media library with its pages or decks, by the copy's own rule", async () => {
+    expect((await planOf(state())).counts.mediaFiles).toBe(12);
+    expect(mocks.mediaCount).toHaveBeenCalledExactlyOnceWith({
+      where: { classroom_id: 'class-x', status: 'READY', deleted_at: null },
+    });
+    mocks.mediaCount.mockClear();
+    expect((await planOf(state({ contentSelections: { slides: true } }))).counts.mediaFiles).toBe(
+      12
+    );
+  });
+
+  it('counts no media library without pages or decks, and reads nothing for it', async () => {
+    const plan = await planOf(state({ contentSelections: { modules: true, forms: true } }));
+    expect(plan.counts.mediaFiles).toBe(0);
+    expect(mocks.mediaCount).not.toHaveBeenCalled();
+  });
+
+  it('counts no media library where the background cannot run, and says why', async () => {
+    mocks.triggerConfigured.mockReturnValue(false);
+    const plan = await planOf(state());
+    expect(plan.counts.mediaFiles).toBe(0);
+    expect(plan.warnings).toContain('background import service unavailable — import not started');
+    expect(mocks.mediaCount).not.toHaveBeenCalled();
   });
 });

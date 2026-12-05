@@ -9,9 +9,10 @@
  * quizzes, alone or beside one of the source picked without them; and one
  * repository with its quizzes beside one without.
  * Then every other count: repositories and their assignments, forms,
- * calendar events and grade mappings against the rows copied; pages and
- * decks, which the background run copies, against the totals the import
- * writes onto its job; and, with no background service, none of those.
+ * calendar events and grade mappings against the rows copied; pages, decks
+ * and the media library's files, which the background run copies, against
+ * the totals the import writes onto its job; and, with no background service,
+ * none of those.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * (deleting the git organization cascades classrooms and everything in them).
@@ -109,6 +110,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       // Copied by the background run; what the import sized it to copy.
       pages: phases?.pages?.total ?? 0,
       slides: phases?.slides?.total ?? 0,
+      mediaFiles: phases?.media?.total ?? 0,
       // What the import answered the create with.
       warnings: result.importWarnings,
     };
@@ -240,6 +242,29 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
     await prisma.letterGradeMapping.create({
       data: { classroom_id: S, letter_grade: 'A', min_grade: 90 },
     });
+    // The media library: two READY files the copy takes, one deleted and one
+    // still uploading that it leaves (`libraryRowsWhere`).
+    for (const [n, status] of [
+      [1, 'READY'],
+      [2, 'READY'],
+      [3, 'DELETED'],
+      [4, 'UPLOADING'],
+    ] as const) {
+      await prisma.mediaObject.create({
+        data: {
+          classroom_id: S,
+          kind: 'IMAGE',
+          filename: `file-${n}-${suite}.png`,
+          ext: 'png',
+          content_type: 'image/png',
+          size_bytes: BigInt(100),
+          status,
+          uploaded_by: owner,
+          ...(status === 'READY' ? { ready_at: new Date() } : {}),
+          ...(status === 'DELETED' ? { deleted_at: new Date() } : {}),
+        },
+      });
+    }
   });
 
   afterAll(async () => {
@@ -318,6 +343,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       gradeMappings: copied.gradeMappings,
       pages: copied.pages,
       slides: copied.slides,
+      mediaFiles: copied.mediaFiles,
       // Modules off: the one the repository copy places its assignment in.
       modules: copied.modules,
     });
@@ -330,6 +356,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       gradeMappings: 3,
       pages: 3,
       slides: 1,
+      mediaFiles: 2,
       modules: 1,
     });
   });
@@ -341,7 +368,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       const copied = await imported(EVERYTHING());
 
       expect(plan.backgroundAvailable).toBe(false);
-      expect(plan.counts).toMatchObject({ pages: 0, slides: 0 });
+      expect(plan.counts).toMatchObject({ pages: 0, slides: 0, mediaFiles: 0 });
       // The import made its job and failed it at once: nothing is copied.
       const note = 'background import service unavailable — import not started';
       expect(plan.warnings).toContain(note);

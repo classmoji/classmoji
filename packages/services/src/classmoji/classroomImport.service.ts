@@ -316,7 +316,9 @@ export async function prepare(
  * The phases an import hands to the background task, from what it copies:
  * template copies only when repositories were actually cloned (there is
  * nothing to duplicate or relink otherwise), pages, decks and modules
- * whenever they were asked for.
+ * whenever they were asked for. The media library's phase has no switch of
+ * its own: it comes with the pages or decks (`run` sizes it from the source's
+ * library), so it never starts a run alone.
  */
 export const backgroundPhases = (
   contentSelections: Record<string, boolean>,
@@ -408,6 +410,12 @@ export interface ImportPlan {
     /** The source's slide decks, copied in the background. */
     slides: number;
     /**
+     * The files of the source's media library (`libraryRowsWhere`: READY, not
+     * deleted), which the background's media phase copies after the pages or
+     * decks: none when neither is copied.
+     */
+    mediaFiles: number;
+    /**
      * The modules the import makes. With the Modules switch on (and the
      * background available) the source's modules, all copied in the
      * background. Otherwise the request still makes one for each distinct
@@ -474,6 +482,11 @@ export async function planImport(
   const backgroundAvailable = isTriggerConfigured();
   const inBackground = (selected: boolean | undefined) => backgroundAvailable && !!selected;
   const runsInBackground = Object.values(backgroundPhases(content, picked.length)).some(Boolean);
+  // The media phase comes with the pages or decks (`run` sizes it so).
+  const mediaFiles =
+    inBackground(content.pages) || inBackground(content.slides)
+      ? await getPrisma().mediaObject.count({ where: libraryRowsWhere(source.id) })
+      : 0;
   const modules = inBackground(content.modules)
     ? source._count.modules
     : await modulesMadeInRequest(source.id, {
@@ -515,6 +528,7 @@ export async function planImport(
         forms: counted(content.forms, source._count.forms),
         pages: counted(inBackground(content.pages), source._count.pages),
         slides: counted(inBackground(content.slides), source._count.slides),
+        mediaFiles,
         modules,
         calendarEvents: counted(settings.calendar, source._count.calendar_events),
         gradeMappings: counted(

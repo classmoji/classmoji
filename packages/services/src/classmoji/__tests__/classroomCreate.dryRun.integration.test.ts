@@ -325,6 +325,8 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
             forms: 0,
             pages: 0,
             slides: 0,
+            // Neither pages nor decks: no media library.
+            mediaFiles: 0,
             modules: 1,
             calendarEvents: 0,
             gradeMappings: 0,
