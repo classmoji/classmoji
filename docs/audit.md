@@ -1,0 +1,290 @@
+# Audit rows: the reference
+
+What every surface writes to `audit_logs` (and, for apps/admin and the auth server, `platform_audit_logs`), and what each manifest test checks.
+The short rules every change must follow live in `AGENTS.md`, "Writing audit rows"; this file is the detail behind them.
+
+## Funnels and the viewing admin
+
+- Write a row AFTER the change it describes, awaited, through the funnel of your surface.
+- Webapp: `addClassroomAuditLog` / `addAuditLog` (`apps/webapp/app/utils/helpers.ts`).
+- MCP: `writeAudit` (`apps/mcp/src/mcp/audit.ts`); also `writeAuditOrFail` and `auditRead`.
+- Pages app: `recordAudit` / `createAudit` (`apps/pages/app/utils/audit.server.ts`).
+- Slides app: `recordAudit` (`apps/slides/app/utils/audit.server.ts`), `slides:` tools.
+- Elsewhere (services, tasks): `ClassmojiService.audit.record`. `packages/auth` and `apps/admin` import the same service by subpath (`@classmoji/services/audit`, its `record`).
+- Collab: its own funnel, `recordAudit(sink, entry)` (`apps/collab/src/audit.ts`), whose real sink calls `ClassmojiService.audit.record` (`apps/collab/src/index.ts`). It is fire and forget, the one exception to "awaited": no join or edit waits for its row, a rejection is logged and dropped, and shutdown waits for the writes still in flight (`flushPendingAudit`).
+- Every row names its surface in `data.tool`: the service's `AuditLogData` and the funnels' types require it, and `create` refuses a row without one as invalid input.
+- A row written while a platform admin is viewing as the user carries `impersonated_by` (the admin's user id).
+- Where each funnel takes the admin from:
+  - the webapp, collab and gate funnels: the server-side session. The webapp's goes through `requestImpersonator` (`@classmoji/auth/request-impersonator`), which reuses the gate's read of the same `Request`; collab reads it from the session at join.
+  - the pages funnel: what its caller passes (the gate result's `impersonatedBy`, or the session its handler read).
+  - the slides funnel: `requestImpersonator`.
+  - the MCP: the Ask Moji token minted under View as.
+  - a service that writes its own row: `impersonatedBy` from its caller.
+- Rows the MCP writes through `writeAudit`, `writeAuditOrFail` and `auditRead` also carry `via: 'mcp'` and `client_id`.
+- Rows a shared service writes for an MCP call (classroom status, quiz grade adjustment, quiz regrade requests and every regrade resolution, deck html-block files, the plan-owner hand-off a staff removal causes) carry the viewing admin but neither `via` nor `client_id`.
+- The plan-owner hand-off's `data.tool` is the surface of the change that caused it (the staff removal's `web:staff.remove` / `staff_remove` from the run's `auditActor`, the classroom status change's tool), and `plan_owner.change` where the caller names none (an owner accepting an invitation).
+- View as start is written before the session is handed over, and fails the request when it cannot be.
+
+## Row shape and vocabulary
+
+- `resource_type` is a name of the audit vocabulary: `AUDIT_RESOURCE_TYPES` in `@classmoji/services/audit-resource-types` (re-exported by `/audit`). The service and every funnel take `AuditResourceType`, so a new name is added there on purpose.
+- The names rows carried before the web and the MCP converged are `RETIRED_AUDIT_RESOURCE_TYPES`; old rows keep them. A reader matches `auditResourceTypeNames(type)`, and a list prints `auditResourceLabel`.
+- `auditResourceTypeNames` matches names only: tags were once written as TEAMS and are told apart by `data.tool`, so a reader of TAGS or TEAMS also looks at `data.tool`.
+- A row about a person has their user id as `resource_id`; a membership id goes in `data.membership_id`.
+- A row states what happened: no DELETE when nothing was deleted, no UPDATE for an outcome that changed nothing (a merge conflict, a check that found nothing to repair).
+- Tests: `apps/mcp/src/mcp/__tests__/auditVocabulary.test.ts`, `packages/auth/src/__tests__/auditVocabulary.test.ts`.
+
+## Failure policy
+
+- A failed write never fails the request or changes what the person is told: `record` tries once more, then logs one `audit_miss` line with the row and answers `{ written: false }`.
+- Invalid input (no `data.tool`, for one) still throws outside production; in production it logs `audit_miss` and answers `{ written: false }`.
+- `recordPlatformAudit` (a `platform_audit_logs` row for a change already made: the auth server's `oauth_grants.revoke`, `sign_up.unverified_reset` and `oauth.consent.grant`) has the same policy.
+- `recordNonMemberRefusal` tries again only when the failure shows its upsert wrote nothing (no connection made, or the database refused the statement for a reason a retry can get past), so a refusal is never counted twice.
+- MCP: when a row the TOOL writes through `writeAudit` is not written, the MCP adds `audit_incomplete: true` to that write's result (never a read's), so a client does not retry a change that already took effect.
+- A row written inside a shared service (classroom status, quiz grade adjustment, quiz regrade requests and regrade resolutions, deck html-block files) leaves only the `audit_miss` line.
+- A service that owed a row answers `audit: { written, missed }`; the MCP turns `missed` into `audit_incomplete` with `noteServiceAudit`.
+- Use `audit.create` directly only for a read recorded BEFORE its data is handed over, which fails when its row cannot be written: the pages app's forms responses list, reveal and export and its team-set reads (`createAudit`); the MCP's response, team-set run and quiz attempt reads, through `writeAuditOrFail`.
+- Only `formResponse.service` and `quizGrading.service` write their row inside the change's transaction (`tx.auditLog.create`).
+
+## Actors and rows a service writes
+
+- Services that make a change take a required `actor` (`AuditActor` in `@classmoji/services/audit`: user, role from the caller's gate, `tool`, and `impersonatedBy`, `clientId`, `via` where the caller has them).
+- The web routes build it with `auditActor(request, gate, tool)`, the MCP tools with `serviceActor(ctx, tool)`.
+- `auditActor` lives in `@classmoji/auth/audit-actor`; the webapp's `~/utils/auditActor.server` re-exports it.
+- Each service writes its rows through `recordForActor` after the change is saved: one row per change, and a call that changed nothing writes none. Exceptions: a bulk grader assignment writes one row per call, on the assignment, when it queued at least one run; deleting a submission together with its repository writes one row, on the submission (`repository_deleted: true`).
+- `actor: null` writes no row.
+- A run that records for a person reads the actor its payload carries (`auditActor` in the payload). What a payload without one does depends on the run: the `remove_user_from_organization` and `move_grader_slot` runs record nothing for it, while `classroom-import` and `activate_membership` write a system row where no person's actor applies (see System rows and the import rows below).
+
+## System rows
+
+### Shape
+
+- A row written by a scheduled job or a webhook, with no person acting, is a system row: `user_id` and `role` null, `data.actor: 'system'`, and `data.tool` the task id or webhook name.
+- Only `audit.recordSystem({ classroomId, action, resourceType, resourceId, source, data })` writes one. It records a change, never a read, so it is never merged; it has the same failure policy as `record`.
+- The service's `create` and `record` refuse a row without a user, and a row with a user that carries the marker.
+- The database checks every insert, including one that bypasses the service (a raw insert, a `tx.auditLog.create`):
+  - `audit_logs_system_actor_check`: refuses a row with a user that carries the marker, and a row without a user that lacks it.
+  - `audit_logs_system_role_check`: refuses a row without a user that has a role.
+  - `audit_logs_system_action_check`: refuses a row without a user whose action is not CREATE, UPDATE, DELETE or COLLAB_CHECKPOINT (the service's `SYSTEM_ACTIONS`).
+  - In `packages/database/migrations/20261128120000_audit_logs_system_rows` and `20261128120100_audit_logs_system_rows_shape`.
+- A reader shows a system row as "System" with its source, never as a person.
+
+### When a run writes one
+
+- Webhook and scheduled runs write theirs after the change has committed, and only when that run made the change, judged by the change's own write:
+  - a conditional write that answers the rows it changed, or
+  - the row's state read under its lock in the change's transaction and compared with what the change stored: `SELECT … FOR UPDATE`, or `FOR NO KEY UPDATE` for the submission rows of a push and of an issue closed or reopened (the strength their UPDATE takes, so they never wait for an insert that references the row).
+- So a redelivery or a retry records nothing.
+- They go in the classroom the change belongs to.
+- A Github webhook's row may carry the sender's login (`data.sender`, through `auditSender`), nothing else from the payload.
+
+### What the runs record
+
+- A REPO-mode submission whose time a push, the Gitlab poll or the repo-creation runs FIRST set: one row per submission, with `late` (`gitRepoAssignment.recordPush` with a source, and `recordExistingPush` when a new submission row takes the repo's latest push). A push that only moves an existing, ungraded submission's time writes none: the submission keeps one time, and the provider keeps the pushes.
+- An issue webhook's submit or un-submit: `recordIssueSubmissionState`, from `update_git_repo_assignment`; the transition, `previous_status` → `status`, with both times.
+- A deleted issue's submission (`deleteForDeletedIssue`): its state, the grades it took (as codes and grader ids, bounded), and counts of the grader assignments, regrade requests, token transactions, analytics snapshot and feedback text deleted with it (`submission_feedback_count`).
+- An invite accepted (`classroomMembership.acceptPendingInvite`): by `member_added`, or by `activate_membership` for every membership the person holds in the git organization, one row per membership it flips, each in its own classroom. It records for the payload's `auditActor` when it carries one, but only in the payload's `classroomId` (the classroom of that person's gate) unless they are the member themselves; a system row in every other classroom.
+- An installation change, one a task's installation check repaired (`ensureGitInstallation`, under the calling task's id), or the repair sweep's: one row per classroom of the organization, the non-archived first, then the newest, at most 100 (`recordInstallationChange`, `recordInstallationRepair`, never without an id).
+- The hourly release (ASSIGNMENT / UPDATE, ids and counts): each classroom's work taken together, one row once its drafts and repositories are done and one once its published assignments are queued to open in existing repos, so a classroom with both gets two rows in a run. A draft counts as released only when the job's own write published it, read under the row's lock; a repository's first release lists its due drafts that were published by the time its creation runs finished; an interrupted run's `finally` writes the classroom in progress.
+- An outside edit collab merged into a live doc.
+- A checkpoint commit no editor with a role made (`content-checkpoint`): an editor's row when one holds a role, else a system row with the editors' ids, never both. A live document's commits are the `content-checkpoint` run's COLLAB_CHECKPOINT rows, never a row per keystroke.
+- A video whose optimising finished.
+- The html-block conversion, and each deck the Cloudinary migration committed (`cloudinary-migrate`: the commit and counts).
+
+### Classification
+
+- Every task of `packages/tasks/src/workflows` and every hook-station event is classified, read from disk: `system`, `either` (a person's row or a system row), `actor`, `service`, `task`, or `exempt` with a reason.
+- The test checks that each task's code reaches the writer its class names (`recordSystem`, `parseAuditActor`, the named service or task) and that a system run names its own source. It does not check the rows: the tasks' and services' own tests pin those.
+- Test: `packages/tasks/src/__tests__/systemAudit.manifest.test.ts`.
+
+## What each change records
+
+### Grading
+
+- Recorded by the shared service that makes the change, each taking a required `actor`: `HelperService.addGradeToGitRepoAssignment`, `removeGradeFromGitRepoAssignment`, `addGraderInClassroom`, `removeGraderInClassroom` and `deleteSubmission`; `gitRepoAssignmentGrader.assignGradersToAssignment`; `gitRepoAssignment.setLateOverrideInClassroom` / `setLateOverrideForSubmission`; `submissionFeedback.setForSubmission`; `assignment.setGradesReleased`.
+- MCP `assignment_update` sets `grades_released` in its one write with the other fields and records it through `assignment.recordGradesReleased`, the row `setGradesReleased` writes, built from that write's previous and updated values.
+- A release without the students' email (MCP `email_students: false`, the web switch's "Release without emailing") still writes the bell items, and its row adds `email_students: false`.
+- A delete row of a submission (`HelperService.deleteSubmission`) or a student repository (`deleteRepository`) records what the delete took, read under the row locks in the delete's own transaction as `deleteForDeletedIssue` reads it: the grades (codes and grader ids, at most 20) and counts of grades, grader assignments, regrade requests, token transactions, analytics snapshots and feedback texts (`submission_feedback_count`, `deletedSubmissionRowsAuditData`); for a repository, the totals over its submissions and `submissions_count`.
+- A grade's token reward and its reversal are not recorded separately: the grade's GIT_REPO_ASSIGNMENT row records the change.
+
+### People
+
+- `staff.addStaff` / `updateStaff` (STAFF), `roster.addStudents` (STUDENT_ROSTER, counts) and `classroomInvite.deleteInviteInClassroom` (STUDENT_ROSTER, on the invite) take the actor.
+- `claimPendingInvites` takes the claim's tool name (`web:roster.invite_email`) and the viewing admin, and records one CLASSROOM_MEMBERSHIP row per membership it creates, with the person as their own actor (a STUDENT). The join link passes its own classroom as `exceptClassroomId`, whose membership its join row records.
+- A removal's completion row (STUDENT_ROSTER or STAFF / DELETE on the person, `removal: 'completed'`, no follow-up marker) is written by `classroomMembership.remove` in the `remove_user_from_organization` run once it has deleted the membership, for the `auditActor` its payload carries. Every web and MCP removal passes one, staff ones through `staff.removeStaff`; a payload without one records nothing. Only that row says `completed`.
+- A staff removal's caller then writes its own STAFF / DELETE row through `staff.recordStaffRemoval` once it knows the outcome, on the web and the MCP alike:
+  - for a removal it saw complete: none when nothing was at stake (no choice, no ungraded counts, no follow-up marker), else one with `removal: 'settled'`, the ungraded counts and the markers;
+  - otherwise one stating where the run stood (`queued`, `in_progress`, `pending`, `failed`), with the role and, when slots were at stake, the same ungraded counts.
+- An MCP removal's rows carry the follow-up markers `staff.previewLeftoverSlots` reads (`removal: 'pending'`, `needs_decision`, `settle_deferred`), which only rows under `staff_remove` keep.
+- So a staff removal the caller saw complete has exactly one `completed` row (the run's) and at most one `settled` row, and one the caller stopped waiting for is completed by the run's.
+- The MCP `roster_remove_student` also records the request, once its run was accepted. Its trigger gets one attempt and 5 s, keyed to the membership (idempotency key), and a trigger that fails or runs out of time writes no row: a rejection answers that the removal was not started, a timeout that it may or may not have started (the request may still land), and a retry within the key's two minutes gets the run the timed-out trigger started, if it did, rather than a second.
+- The grader moves a staff removal makes are grader rows for the removing owner, made inline or by `move_grader_slot` runs whose payload carries the actor; a run payload without one records nothing.
+- The classroom picker's Gitlab step, which accepts a person's pending Gitlab-course memberships on a page load (never on a HEAD request), writes one row per membership it accepted, for the person (`web:roster.gitlab_accept`; the loader manifest's `CHANGING_LOADERS`, in `apps/webapp/app/routes/__tests__/webLoaderAudit.manifest.test.ts`).
+
+### Tokens and regrade requests
+
+- Recorded by the token service, after the ledger transaction commits, each taking the actor and answering `audit`:
+  - `token.grantTokens`: TOKEN_GRANT / CREATE on the new transaction (`student_id`, `amount`); MCP `token_grant`, and the web grant form's `assign_tokens_to_student` runs, one row per student, for the `auditActor` each payload carries.
+  - `purchaseExtensionHours` / `purchaseQuizExtensionHours`: TOKEN_PURCHASE / CREATE (the submission or quiz assignment, `hours`, `amount`, and `student_id` when the actor is not the payer); the student Assignments page and MCP `extension_purchase`.
+  - `cancelPurchase`: TOKEN_TRANSACTION / UPDATE on the cancelled purchase, `event: 'purchase_cancelled'` (the student, `refund_transaction_id`, the refund's `amount` (positive) and `hours` (negative, as on the refund's ledger row)); `api.$operation` `cancelTokenTransaction`.
+- A repo regrade request is recorded by `regradeRequest.create` (REGRADE_REQUEST / CREATE, `git_repo_assignment_id`) in the `request_regrade` run, for the `auditActor` its payload carries. The web form and MCP `regrade_create` both pass one; the run's output carries `audit` beside the request's fields, which the MCP reads for `audit_incomplete`; a returned request without `audit` counts as a missed row.
+
+### Settings
+
+- Recorded by the settings services, after the save and only when a column changed, each taking the actor and answering `audit`:
+  - `classroom.updateClassroomSettings` / `updateSettings`: SETTINGS on the classroom, settings and the classroom's name in one row. The gradebook's final-grade release keeps its GRADES row and tool names.
+  - the grading scale: `emojiMapping.saveEmojiMapping` / `deleteEmojiMapping` / `replaceScale`, `letterGradeMapping.save` / `delete` / `replaceAll`.
+  - `contentDelivery.bumpContentKeyVersion` (CONTENT_SETTINGS).
+  - `orgRepoSettings.updateOrgRepoSettings` (REPO_SETTINGS, once GitHub applied it).
+  - the class site: `site.validateAndClaimSubdomain`, `upsertSiteSettings`, `setCustomDomain`, `clearCustomDomain`, `deleteSiteForClassroom` (SITE_SETTINGS).
+  - tags: `organizationTag.findOrCreate` / `deleteInClassroom` (TAGS).
+- A settings row names the changed columns in `fields`, and carries their new and old values (`values`, `previous`) only for the columns that `SETTINGS_AUDIT_FIELDS` (`packages/services/src/classmoji/settingsAudit.ts`) lists as safe scalars, and only when the value has the column's shape.
+- A scale's emoji and letter grade are always recorded, without control characters and cut to the length the web accepts.
+- Every other column, a column added later included, is recorded by name only: a key or code with `<field>_set` / `<field>_cleared`, the Ask Moji instructions with `instructions_length`.
+- Test: `packages/services/src/classmoji/__tests__/settingsAudit.test.ts` fails until each column of the settings models is classified, and checks that credential-like columns are secret.
+
+### Coursework structure
+
+- Recorded by its services, one row after each change and only when something changed:
+  - modules: `module.create`, `updateForClassroom`, `deleteById`, `setPublished`, `setPublic`, `addItem`, `removeItem`, the moves and reorders, and `assignment.reorderInModule` / `moveToModule`. A reorder names the rows that moved and their new places, bounded (`orderAudit.ts`).
+  - teams: `teamAdmin.*`, and a student's own team through `team.createWithMembershipAndTag` and `teamMembership.addMemberToTeam` / `removeMemberFromTeam`. Member rows carry the affected user ids; a member removal the provider ran is recorded even when no team row went (`removed: false`); a rename is decided from the stored name and slug its write replaced, read under the team row's lock.
+  - repositories: `repository.create`, `update`, `updateFromForm`, `deleteById`, `deleteIfUnprovisioned`, `autogradingTest.replaceForRepository`, `HelperService.deleteRepository`, `repoAnalytics.linkContributor`. An edit records the changed columns old and new, a description by name and length.
+- The web's repository delete (`repository.deleteById`) removes the repository with everything under it in Classmoji and records counts of what it removed (feedback texts as `submission_feedback`); the MCP's `repo_delete` (`deleteIfUnprovisioned`) deletes only a repository with no student repositories.
+- The two calendars write the same CALENDAR rows from one builder (`utils/calendarAudit.ts`).
+
+### Page and deck content
+
+- Recorded by its services where the MCP and the pages or slides app share one, each taking the actor: `pageContent.acceptPreview` / `resolvePreviewConflicts` / `discardPreview` / `uploadPageAsset`, `acceptDeckPreview` / `resolveDeckPreviewConflicts` / `discardDeckPreview`, and `slideService.createSlide` / `deleteSlide`.
+- What they record (PAGES or SLIDES):
+  - a merge into main: `outcome: 'merged'`, or `'no_changes'` when the provider answered that main already held the preview (Github's 204, Gitlab's empty compare). A merge without a merge commit sha, as a Gitlab fast forward, is `merged`.
+  - a deleted preview branch, a committed page file, a created or deleted deck with its title.
+  - none for a conflict or a branch already gone; an accept's own branch cleanup and a failed apply's pass `null`.
+- A deck merge whose commit stands when a later step throws (reading the merged deck, regenerating `index.html`, recording the save) is still recorded, with `step_failed` naming that step (a code), and the step's error is then thrown as it came. The page merges have no such step.
+- Every merge row lists its conflict picks through `auditResolutions` (`@classmoji/services/audit-label`: at most 100, each id bounded, and `resolutions_count`), on the services, the editors' live accepts and the MCP alike.
+- A preview accepted into a LIVE document goes through collab, and its caller writes that row (MCP `page_preview_accept` / `deck_preview_accept`, the editors' `preview-accept`).
+- The pages and slides apps write their other changes through their funnels (`pages:` / `slides:` tools): a saved version's request, title, width, cover, visibility, renames, copies, file and link slides, themes, snippets, deck images, and a live accept, which is recorded once the live document has it even when deleting its branch then fails, with `preview_kept`.
+- A git editor's save that made a commit is one UPDATE row (`pages:page.save`, `slides:deck.save`): `fields: ['content']`, `new_sha`, `commit_sha`, `committed_to: 'main'`, `expected_sha` only when the token sent is a git sha, and the picks and the folded-in count of a merged save, as MCP `page_content_apply` / `deck_apply` record a git apply. A deck save whose recording of its commit then throws still writes it, with `step_failed: 'record_commit'`, through `saveDeck`'s `onCommitted`. None for a save refused or reported as a conflict.
+- A live document's commits are the `content-checkpoint` run's COLLAB_CHECKPOINT rows, never a row per keystroke.
+- A title CHANGE is recorded by its field name only; a create row carries the title, bounded.
+- A cover is named only by a `media://<uuid>` reference or a relative repository path whose segments are only letters, digits, space, `.`, `_`, `-`, `(`, `)` joined by single `/` (an allow-list: not rooted, no `..`, at most 300 characters). Anything else, protocol-relative and `data:` values included, is recorded as `external` (and `prior_external`); another outside address by its host or as outside.
+
+### Media
+
+- Recorded by the media service, each taking the actor:
+  - `media.completeUpload`: MEDIA / CREATE (`filename`, `size`, `ref`), only for the call that makes the file READY.
+  - `media.deleteMedia`: MEDIA / DELETE, only for the call whose tombstone lands, written as soon as it lands, before the storage cleanup.
+  - `media.abortUpload`: MEDIA / DELETE with `aborted: true`, only when it tombstones an agent upload still STAGING, whose start the MCP recorded.
+- A file name is recorded without control characters and bounded (`auditFilename`, `@classmoji/services/audit-label`), which the MCP's own file rows use too.
+- The shared handlers (`@classmoji/auth/media-http`) pass the caller from `auditActor` (`@classmoji/auth/audit-actor`, which the webapp's `~/utils/auditActor.server` re-exports) under the surface of the app that mounts them (each app's route file re-exports its own copy: `web:`, `pages:`, `slides:`). MCP `media_delete` passes its own.
+- In those shared web, pages and slides handlers, starting and signing an upload write none, and neither does aborting a browser upload (UPLOADING).
+
+### Classrooms, quiz attempts, dispatches
+
+- A new classroom's first row is CLASSROOM / CREATE in it, for its creator as OWNER (`web:classroom.create`); the example sandbox's is written by `provisionExampleClassroom`, only when it builds one.
+- A new quiz attempt's is QUIZ_ATTEMPT / CREATE (`web:quiz.start` / `web:quiz.restart`); the attempt timing actions write none.
+- Dispatches that queue a run (autograde, the Github project backfill, the Gitlab webhook repair, an import retry) write one row with counts once the run is queued, except an autograde or project backfill whose count is 0 (the run has nothing to do; an unknown count is still recorded).
+- A batch import's setup writes one only when it made the content repository (REPOSITORIES / CREATE on the classroom, `content_repo_created: true`).
+- An analytics refresh (a snapshot recomputed from the provider) writes none.
+
+### Class-to-class import
+
+- Once the `ImportJob` reaches COMPLETED or FAILED, `classroom-import` writes ONE IMPORT_JOB / UPDATE row on the job, in the classroom imported into (never the source, where the importer may be a TEACHER), with `event: 'import_finished'`.
+- Its data comes from `importFinishedAuditData` (`@classmoji/services/import-progress`): `status` (`completed`, `partial` or `failed`), `source_classroom_id`, `counts` per kind, the warning count and how many are notes, and for a failure the `failed_phase` (a coarse phase name, or `start`). Never titles, warning or error text.
+- `partial` means completed with an item that failed or was skipped; a note such as the API keys not being copied (`isImportNote`) is not one.
+- It records for the `auditActor` its payload carries (the create flow's `web:classroom.import`, the retry's `web:import_job.retry`), and as a system row (with `requested_by`) when it carries none.
+- One row per attempt, none for the phases.
+- A job the create request itself ends FAILED (no worker configured, or the hand-off threw), or a retry whose run could not start, gets the same row from that request. A retry clears the job's `phase`, so an attempt that stops before any phase reads `start`.
+- An import with nothing for the background (no template copies, pages, decks or modules) makes no job and writes no such row.
+
+## Classroom deletion
+
+- A classroom deletion (`classroom.deleteById`, the Gitlab create rollback through it, the sandbox sweep) saves its platform row in one transaction with the delete, all or nothing: a row that cannot be written leaves the classroom in place.
+- Those transactions run up to 10 minutes (`CLASSROOM_DELETE_TX`); a large classroom's cascade takes far longer than Prisma's 5 s default.
+- The sweep deletes in chunks of a few sandboxes, one transaction and one row per chunk. A chunk that fails is retried one sandbox at a time once every chunk has had its turn (its own transaction and row, a 2-minute limit), so only a sandbox that fails alone is logged and left for the next run.
+- The sweep starts nothing once its 14-minute budget is nearly spent (the task stops at 15).
+- Each limit is also the transaction's `statement_timeout`, since Prisma checks its own only between statements.
+
+## Staff reads
+
+- Web: a loader that shows staff other people's data writes one VIEW row through `recordView` (`apps/webapp/app/utils/viewAudit.server.ts`), after its gate and awaited, with the MCP row's resource type for the same data, `tool: 'web:<area>.<view>'`, and ids and counts only.
+- The screens that write one: students, a student report, a staff member, teams and a team, the token ledger, the gradebook (its view, CSV export and submission panel), the grading queue, an assignment's and a repository's submissions, a submission and its analytics, regrade requests, the contributions CSV, a quiz and a quiz attempt, Ask Moji insights and exchanges, and the owner's (`web:dashboard.view`, GRADES) and teaching team's (`web:dashboard.grading`) dashboards, which write theirs once their deferred data is read.
+- A prefetch is recorded like a load (the browser may hand it to the navigation); a HEAD request is not.
+- A person's own data is not recorded.
+- MCP: a read tool or resource that returns other people's data declares `auditRead` (every call, or with a `when` for its staff branch only); the row carries `via: 'mcp'` and `client_id`.
+- Tests: `apps/webapp/app/routes/__tests__/webLoaderAudit.manifest.test.ts` (below), `apps/mcp/src/mcp/__tests__/readAudit.manifest.test.ts`.
+
+## Manifests
+
+Each manifest reads code from disk, comments left out, and fails for an unclassified entry, for an entry that no longer exists, and for code that does not reach the writer its entry names. A manifest does not check what a row contains: that is each service's own test (`settingsAudit.test.ts` for settings columns, for example), and a new row has none until its author writes one.
+
+- **Web actions**, `apps/webapp/app/routes/__tests__/webActionAudit.manifest.test.ts`:
+  - each (route, intent) is read from disk (a folder's `route.*` or `index.*`; re-exports, `export *` and `export { x as action }` followed to their source; every module that exports an action must yield one with at least one intent) and is `service:`, `route:`, `task:` or `exempt:` (with a reason).
+  - the test reads each intent's own code: its part of the body that dispatches it, with the local functions that part calls (a file its entry's `WRITER_IN` names, for a writer kept elsewhere).
+  - a `service:` intent must call its service, pass an actor built by `auditActor(…)` that it can see (its own, or one built before the dispatch that it does not redeclare) and write no row itself.
+  - a `route:` one must reach the funnel and name its tool (in its own code, or in the `WRITER_IN` file's function it calls).
+  - a `task:` one must start that run (by id or by the task's export) and hand it an actor.
+  - an `exempt:` one must write no row and build no actor.
+  - a local audit wrapper or actor counts only where the intent calls or uses it.
+- **Pages and slides actions**, `apps/pages/tests/unit/actionAudit.manifest.spec.ts` (with the route files `app/routes.ts` names) and `apps/slides/tests/unit/actionAudit.manifest.spec.ts`:
+  - the same reader and checks (`@classmoji/utils/testing/route-actions` and `/action-audit`, test support only).
+  - a `both:` entry is a service row and a route row, on separate paths or for separate facts (a live and a git accept; the cover upload's file and cover on one request).
+  - an action that hands its request to a handler module is checked in that module.
+  - the Express handlers and socket events outside the routes are a hand-kept list checked against the server files.
+  - the slides manifest also requires every route row to name a `slides:` tool.
+- **Web loaders**, `apps/webapp/app/routes/__tests__/webLoaderAudit.manifest.test.ts`:
+  - covers only the webapp's loaders whose route id is in the `admin`, `teacher` or `assistant` namespace or is an API route (`api.*`); a /teacher or /assistant re-export shares its source's entry.
+  - classifies each as `view:` (with its tool), `own:` or `none:` with a reason, and checks each loader's code against its entry.
+  - it does not cover loaders elsewhere in the webapp (except the hand-kept `CHANGING_LOADERS`, which must write a change row under their tool and skip a HEAD request), nor any loader of the pages or slides app: a staff read added there has no manifest.
+- **MCP writes**, `apps/mcp/src/mcp/__tests__/writeAudit.manifest.test.ts`:
+  - every write tool writes its own row (`tool`), a service writes it for the actor the tool passes (`service`), both (one mode each, e.g. `submission_late_override`), or it is exempt with a reason.
+  - the test reads each handler's source and fails for an unclassified tool, for a handler that does not call the writer its entry names (a service by its `<object>.<function>` call), and for a service-written entry whose handler also writes the row itself.
+- **MCP reads**, `apps/mcp/src/mcp/__tests__/readAudit.manifest.test.ts`: every read tool and resource is `audited`, `staff`, `handler` or `none`, and its `auditRead` declaration must match.
+- **Tasks and webhook events**, `packages/tasks/src/__tests__/systemAudit.manifest.test.ts` (see System rows).
+- **Settings columns**, `packages/services/src/classmoji/__tests__/settingsAudit.test.ts` (see Settings).
+
+## apps/admin
+
+- apps/admin is the other way round: its platform row is written first, or in one `prisma.$transaction([...])` with the change it records, and the action happens only if it was.
+- The content-delivery switches write their row in one transaction with the change.
+- The Gitlab instance switches hand `gitlabInstance.approve` / `reject` / `setDisabled` / `updateCredentials` the row, which they save in one transaction with the change; a credentials row names that a secret was set, never the secret; `approve` leaves the row out when the instance was already approved.
+
+## From the feature sections
+
+Rows that belong to one feature. The rules a gate or feature author must follow stay in `AGENTS.md` beside the feature; this is the record of what each one writes.
+
+### apps/admin: reads of people's data
+- Every read writes a `platform_audit_logs` row before the data goes out, awaited, so a load whose row cannot be written fails (`apps/admin/app/utils/audit.server.ts`). None for a HEAD request.
+- A person or classroom page: `user.view` / `classroom.view`, once per admin, target and 10 minutes.
+- The people and classrooms lists and Home: `people.list.view`, `classrooms.list.view`, `home.view`. One per load, with counts and the filter's shape; a search is recorded by its length only. A load with a search shares one row per admin, UTC minute and view (every filter but the search), which holds the last load's data and counts `loads`.
+- The ⌘K search: `search.view`, at most one per admin and UTC minute, counting `queries`; no text, no results.
+- The search-sharing rows and `search.view` both upsert on an id from `deterministicAuditId` in `@classmoji/services/audit` (`ON CONFLICT DO UPDATE`).
+- CSV exports: `export`, instead of the list's row.
+- The activity log's default list hides these views (`VIEW_ACTIONS`; its Page views tab shows them), and Home's feed leaves out the list and search ones.
+
+### Access refusals at the gate
+- A denied attempt by a signed-in user is logged as ACCESS_DENIED in the classroom: a member's with their role and the call's details.
+- Someone who holds no role there gets one row per person, classroom and UTC day (`audit.recordNonMemberRefusal`: null role, resource `CLASSROOM`, `data: { reason: 'not_classroom_member', tool: 'gate' }`, nothing from the request); later refusals that day raise `count`.
+- A check the person did not ask for records nothing at all, a member's refusal as well as a non-member's (`recordRefusal: false`: the content route's deck rows of classrooms the request was not authorized against).
+- The content route also passes `recordNonMemberRefusal: false` for the deck rows of the classrooms it was authorized against, whose members' refusals it records.
+
+### Submission feedback
+- The service writes one GIT_REPO_ASSIGNMENT / UPDATE row per change, none when the text is unchanged: `field: 'feedback'`, `cleared`, `length`, `previous_length`; never the text. Tool `web:submission_feedback.save` or `submission_feedback_update`.
+- Delete rows of a submission or repository count the feedback texts they took (`submission_feedback_count`; see the grading and repository rows above).
+- A submission-mode change off ISSUE that names no feedback place moves ISSUE to IN_APP in the same write, and the assignment's own update row lists both fields.
+- The web refuses a feedback write under View as (recorded `impersonating`), and so does the MCP tool for a token minted under View as.
+
+### Page comments
+- Writes record `page_comment` / `page_comment_reaction` / `page_comment_thread` rows: ids and body length, never the text.
+- An owner's or teacher's delete of someone else's comment is recorded as `moderated`.
+- Reads are not audited.
+
+### The MCP's OAuth
+- A consent approval that issues a code writes a PlatformAuditLog row (`oauth.consent.grant`).
+- The admin on audit rows written during a View as turn comes from the Ask Moji token minted under View as.
+- Each `--write` run of `packages/database/scripts/catchUpOauth2Grants.ts` records a PlatformAuditLog `oauth.catch_up.run`, whose start is the next run's default.
+
+### Ask Moji
+- `askMojiSession` starts and reuses conversations, mints session tokens and writes the audit rows.
+- The MCP gates every tool for the asking user and writes one VIEW row for every read of other people's data (a tool or resource's `auditRead`, for every client, with `data.client_id`); the agent writes no tool audit rows of its own.
+- Each insights read is a VIEW row: `web:ask_moji.insights`, `web:ask_moji.feedback_review`, `web:ask_moji.exchange` (`resource_id` = the feedback id).
+- Every AI settings save that changes something is audited by the settings service, one row per save (`web:settings.ai`): the changed field names, the old and new values of the models, efforts and switches, `anthropic_api_key_set` / `_cleared` for the key, and for the instructions their length, never the text.
