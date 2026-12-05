@@ -78,7 +78,7 @@ const REFUSED = { error: 'You must own or teach the source classroom to import f
 const importFrom = (sourceClassroomId: string) => ({
   sourceClassroomId,
   repositories: [{ id: 'repo-1' }],
-  config: { settings: true },
+  config: { grading: true },
   content: {},
 });
 
