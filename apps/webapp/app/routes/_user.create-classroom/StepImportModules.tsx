@@ -114,21 +114,32 @@ const StepImportModules = ({
 
   // Calculate totals for summary
   let totalAssignments = 0;
-  let totalQuizzes = 0;
   if (sourceClassroom && selectedModules.size > 0) {
     sourceClassroom.repositories?.forEach((m: ClassroomModule) => {
       if (selectedModules.has(m.id)) {
         totalAssignments += m._count?.assignments || 0;
       }
     });
-    totalQuizzes = quizzesToImport({
-      repositories: sourceClassroom.repositories ?? [],
-      selectedModules,
-      quizzesInNoModule: sourceClassroom.quizzes_in_no_module ?? 0,
-      quizzesOffered,
-      modulesSelected: importSelections.modules,
-    });
   }
+  // Every combination, a repository picked or not: the modules alone bring
+  // quizzes too.
+  const totalQuizzes = quizzesToImport({
+    source: sourceClassroom,
+    selectedModules,
+    quizzesOffered,
+    modulesSelected: importSelections.modules,
+  });
+
+  const quizTag =
+    totalQuizzes > 0 ? (
+      <Tag
+        icon={<QuestionCircleOutlined />}
+        color="purple"
+        style={{ minWidth: 100, textAlign: 'center' }}
+      >
+        {totalQuizzes} quiz{totalQuizzes !== 1 ? 'zes' : ''}
+      </Tag>
+    ) : null;
 
   return (
     <div className="space-y-6">
@@ -215,27 +226,23 @@ const StepImportModules = ({
                       >
                         {totalAssignments} assignment{totalAssignments !== 1 ? 's' : ''}
                       </Tag>
-                      {totalQuizzes > 0 && (
-                        <Tag
-                          icon={<QuestionCircleOutlined />}
-                          color="purple"
-                          style={{ minWidth: 100, textAlign: 'center' }}
-                        >
-                          {totalQuizzes} quiz{totalQuizzes !== 1 ? 'zes' : ''}
-                        </Tag>
-                      )}
+                      {quizTag}
                     </div>
                   ) : (
-                    <div className="text-gray-500 text-sm">
-                      No repositories selected.{' '}
-                      <button
-                        type="button"
-                        onClick={() => setDrawerOpen(true)}
-                        className="text-blue-500 hover:underline"
-                      >
-                        Select repositories
-                      </button>
-                    </div>
+                    <>
+                      <div className="text-gray-500 text-sm">
+                        No repositories selected.{' '}
+                        <button
+                          type="button"
+                          onClick={() => setDrawerOpen(true)}
+                          className="text-blue-500 hover:underline"
+                        >
+                          Select repositories
+                        </button>
+                      </div>
+                      {/* The modules bring quizzes without any repository. */}
+                      {quizTag && <div className="mt-2 flex flex-wrap gap-2">{quizTag}</div>}
+                    </>
                   )}
 
                   {selectedModules.size > 0 && (

@@ -83,7 +83,6 @@ const StepReview = ({
 
   // Calculate totals
   let totalAssignments = 0;
-  let totalQuizzes = 0;
 
   if (importEnabled && sourceClassroom && selectedModules.size > 0) {
     sourceClassroom.repositories?.forEach(m => {
@@ -91,14 +90,15 @@ const StepReview = ({
         totalAssignments += m._count?.assignments || 0;
       }
     });
-    totalQuizzes = quizzesToImport({
-      repositories: sourceClassroom.repositories ?? [],
-      selectedModules,
-      quizzesInNoModule: sourceClassroom.quizzes_in_no_module ?? 0,
-      quizzesOffered,
-      modulesSelected: !!importSelections?.modules,
-    });
   }
+  // Every combination, a repository picked or not: the modules alone bring
+  // quizzes too.
+  const totalQuizzes = quizzesToImport({
+    source: importEnabled ? sourceClassroom : null,
+    selectedModules,
+    quizzesOffered,
+    modulesSelected: !!importSelections?.modules,
+  });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -237,6 +237,15 @@ const StepReview = ({
           <div className="text-gray-500">
             No repositories will be imported. You can add repositories later.
           </div>
+          {/* The modules bring quizzes without any repository. */}
+          {quizzesOffered && totalQuizzes > 0 && (
+            <div className="flex justify-between items-center mt-3">
+              <span className="text-gray-500">Quizzes</span>
+              <Tag color="purple" icon={<QuestionCircleOutlined />}>
+                {totalQuizzes}
+              </Tag>
+            </div>
+          )}
         </Card>
       )}
     </div>

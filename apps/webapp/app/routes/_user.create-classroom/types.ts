@@ -19,6 +19,8 @@ export interface ClassroomModule {
     assignments?: number;
     quizzes?: number;
   };
+  /** Of its quizzes, those with no assignment (in no module). */
+  quizzes_in_no_module?: number;
 }
 
 /**
@@ -44,6 +46,8 @@ export interface ImportableClassroom {
    * whenever it copies quizzes, beside the picked repositories' quizzes.
    */
   quizzes_in_no_module?: number;
+  /** Quizzes placed in a module (with an assignment) and no repository. */
+  placed_quizzes_without_repository?: number;
   _count?: {
     pages: number;
     slides: number;

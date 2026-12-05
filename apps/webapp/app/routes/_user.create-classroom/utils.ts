@@ -1,4 +1,5 @@
-import type { ClassroomModule, ModuleConfig } from './types';
+import { importBringsQuiz } from '@classmoji/utils';
+import type { ImportableClassroom, ModuleConfig } from './types';
 
 export const slugify = (str: string) => {
   return str
@@ -17,33 +18,52 @@ export const slugifyInput = (str: string) => str.toLowerCase().replace(/[^a-z0-9
 export const STEPS = [{ title: 'Basic Info' }, { title: 'Import' }, { title: 'Review' }];
 
 /**
- * The quiz count the import and review steps show: the picked repositories'
- * quizzes (those picked with their quizzes), plus the source's quizzes with
- * no assignment and no repository whenever quizzes will be copied, as the
- * server decides it: quiz import offered, and a repository picked with its
- * quizzes or the modules selected.
+ * The quiz count the import and review steps show: what the server copies.
+ *
+ * None unless quiz import is offered (the server clears every repository's
+ * quizzes otherwise) and something copies quizzes: a repository picked with
+ * its quizzes, or the modules. Then every source quiz comes except those of a
+ * repository picked without its quizzes (`importBringsQuiz`, the rule both
+ * server copiers share):
+ *   - a repository picked with its quizzes: all of them (its copy brings them);
+ *   - a repository not picked: its quizzes in no module, and with the modules
+ *     its placed ones too (each without a repository);
+ *   - no repository: the quizzes in no module, and with the modules the
+ *     placed ones.
  */
 export const quizzesToImport = ({
-  repositories,
+  source,
   selectedModules,
-  quizzesInNoModule,
   quizzesOffered,
   modulesSelected,
 }: {
-  repositories: readonly ClassroomModule[];
+  source: ImportableClassroom | null | undefined;
   selectedModules: ReadonlyMap<string, ModuleConfig>;
-  quizzesInNoModule: number;
   quizzesOffered: boolean;
   modulesSelected: boolean;
 }): number => {
+  if (!source || !quizzesOffered) return 0;
+  const repositories = source.repositories ?? [];
+  const anyWithQuizzes = repositories.some(r => selectedModules.get(r.id)?.includeQuizzes);
+  if (!anyWithQuizzes && !modulesSelected) return 0;
+  // Picked without its quizzes: the server's `includeQuizzes !== true`.
+  const declined = new Set(
+    repositories
+      .filter(r => selectedModules.has(r.id) && selectedModules.get(r.id)?.includeQuizzes !== true)
+      .map(r => r.id)
+  );
   let total = 0;
-  let anyWithQuizzes = false;
   for (const repository of repositories) {
+    if (!importBringsQuiz(repository.id, declined)) continue;
+    const all = repository._count?.quizzes ?? 0;
     if (selectedModules.get(repository.id)?.includeQuizzes) {
-      anyWithQuizzes = true;
-      total += repository._count?.quizzes || 0;
+      total += all;
+      continue;
     }
+    const inNoModule = repository.quizzes_in_no_module ?? 0;
+    total += inNoModule + (modulesSelected ? Math.max(all - inNoModule, 0) : 0);
   }
-  if (quizzesOffered && (anyWithQuizzes || modulesSelected)) total += quizzesInNoModule;
+  total += source.quizzes_in_no_module ?? 0;
+  if (modulesSelected) total += source.placed_quizzes_without_repository ?? 0;
   return total;
 };

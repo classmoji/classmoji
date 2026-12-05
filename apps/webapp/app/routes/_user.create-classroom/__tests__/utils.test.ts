@@ -62,41 +62,95 @@ describe('slugifyInput', () => {
   });
 });
 
-describe('quizzesToImport', () => {
-  const repositories = [
-    { id: 'r1', title: 'lab-1', type: 'INDIVIDUAL', _count: { assignments: 2, quizzes: 3 } },
-    { id: 'r2', title: 'lab-2', type: 'INDIVIDUAL', _count: { assignments: 1, quizzes: 4 } },
-    { id: 'r3', title: 'lab-3', type: 'INDIVIDUAL', _count: { assignments: 1, quizzes: 5 } },
-  ];
-  const count = (
-    picked: Array<[string, boolean]>,
-    { offered = true, modules = false, inNoModule = 2 } = {}
-  ) =>
+describe('quizzesToImport: the number the server copies', () => {
+  // r1: 3 quizzes, 1 in no module; r2: 4, 2 in no module; r3: 5, 1 in no
+  // module. With no repository: 2 in no module, 6 placed.
+  const source = {
+    id: 'source-1',
+    name: 'CS 52',
+    is_owner: true,
+    repositories: [
+      {
+        id: 'r1',
+        title: 'lab-1',
+        type: 'INDIVIDUAL',
+        _count: { assignments: 2, quizzes: 3 },
+        quizzes_in_no_module: 1,
+      },
+      {
+        id: 'r2',
+        title: 'lab-2',
+        type: 'INDIVIDUAL',
+        _count: { assignments: 1, quizzes: 4 },
+        quizzes_in_no_module: 2,
+      },
+      {
+        id: 'r3',
+        title: 'lab-3',
+        type: 'INDIVIDUAL',
+        _count: { assignments: 1, quizzes: 5 },
+        quizzes_in_no_module: 1,
+      },
+    ],
+    quizzes_in_no_module: 2,
+    placed_quizzes_without_repository: 6,
+  };
+  const count = (picked: Array<[string, boolean]>, { offered = true, modules = false } = {}) =>
     quizzesToImport({
-      repositories,
+      source,
       selectedModules: new Map(picked.map(([id, includeQuizzes]) => [id, { includeQuizzes }])),
-      quizzesInNoModule: inNoModule,
       quizzesOffered: offered,
       modulesSelected: modules,
     });
 
-  it("adds the quizzes in no module to the picked repositories' quizzes when quizzes are copied", () => {
-    // r1 with its quizzes, r2 without, r3 not picked.
+  it('a repository picked with its quizzes brings them all; one not picked its quizzes in no module', () => {
+    // r1 with (3), r2 without (none), r3 not picked (1), no repository (2).
     expect(
       count([
         ['r1', true],
         ['r2', false],
       ])
-    ).toBe(3 + 2);
+    ).toBe(3 + 1 + 2);
   });
 
-  it('adds them when only the modules bring quizzes', () => {
-    expect(count([['r1', false]], { modules: true })).toBe(2);
+  it('with the modules, also the placed quizzes of a repository not picked and of none', () => {
+    expect(
+      count(
+        [
+          ['r1', true],
+          ['r2', false],
+        ],
+        { modules: true }
+      )
+    ).toBe(3 + 5 + 2 + 6);
   });
 
-  it('adds none when no quizzes are copied: none picked with quizzes and no modules, or not offered', () => {
+  it('counts the quizzes the modules bring when no repository is picked', () => {
+    expect(count([], { modules: true })).toBe(3 + 4 + 5 + 2 + 6);
+    // Picked without its quizzes: that repository's stay behind.
+    expect(count([['r1', false]], { modules: true })).toBe(4 + 5 + 2 + 6);
+  });
+
+  it('counts none when nothing copies quizzes: no repository with them and no modules', () => {
+    expect(count([])).toBe(0);
     expect(count([['r1', false]])).toBe(0);
-    expect(count([['r1', true]], { offered: false })).toBe(3);
+  });
+
+  it('counts none when quiz import is not offered, whatever is picked', () => {
+    expect(count([['r1', true]], { offered: false })).toBe(0);
+    expect(count([['r1', true]], { offered: false, modules: true })).toBe(0);
     expect(count([['r1', false]], { offered: false, modules: true })).toBe(0);
+    expect(count([], { offered: false, modules: true })).toBe(0);
+  });
+
+  it('counts none without a source', () => {
+    expect(
+      quizzesToImport({
+        source: null,
+        selectedModules: new Map(),
+        quizzesOffered: true,
+        modulesSelected: true,
+      })
+    ).toBe(0);
   });
 });
