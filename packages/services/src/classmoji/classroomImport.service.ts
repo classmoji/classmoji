@@ -52,7 +52,12 @@ import {
   type ClassroomImportPayload,
 } from './classroomImport.contract.ts';
 import { resolveSourceAccess, sourceMembershipWhere } from './classroomImportSource.ts';
-import { parseImportRequest, type ImportRepositoryRequest } from './classroomImportRequest.ts';
+import {
+  CONFIG_SWITCHES,
+  CONTENT_SWITCHES,
+  parseImportRequest,
+  type ImportRepositoryRequest,
+} from './classroomImportRequest.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
 import { loadImportSource } from './classroomCreateOptions.service.ts';
 import * as emojiMappingService from './emojiMapping.service.ts';
@@ -354,6 +359,12 @@ async function modulesMadeInRequest(
   return rows.length;
 }
 
+/** The switches of `names` that `switches` holds, each as a boolean (`=== true`). */
+const knownSwitches = (switches: Record<string, boolean>, names: readonly string[]) =>
+  Object.fromEntries(
+    names.filter(name => Object.hasOwn(switches, name)).map(name => [name, switches[name] === true])
+  );
+
 /** What an import would copy, as a dry run of the create reports it. */
 export interface ImportPlan {
   source: { id: string; slug: string; name: string; organization: string | null };
@@ -361,9 +372,15 @@ export interface ImportPlan {
   repositories: Array<{ id: string; title: string; quizzes: boolean }>;
   /** Repositories asked for that are not in the source: the import skips them. */
   repositoriesOutsideSource: number;
-  /** The settings groups that would be copied (the API keys only for an owner). */
+  /**
+   * The settings switches (`CONFIG_SWITCHES` names only, as booleans) that
+   * would be applied: the API keys only for an owner.
+   */
   settings: Record<string, boolean>;
-  /** The content switches, after the check that the source can be read. */
+  /**
+   * The content switches (`CONTENT_SWITCHES` names only, as booleans), after
+   * the check that the source can be read.
+   */
   content: Record<string, boolean>;
   /**
    * How many of each the import would copy, read from the source now. A kind
@@ -481,8 +498,8 @@ export async function planImport(
         quizzes: includeQuizzes && copiesQuizzes,
       })),
       repositoriesOutsideSource: state.requestedRepos.length - picked.length,
-      settings: { ...settings },
-      content: { ...content },
+      settings: knownSwitches(settings, CONFIG_SWITCHES),
+      content: knownSwitches(content, CONTENT_SWITCHES),
       counts: {
         repositories: picked.length,
         repositoryAssignments: picked.reduce((sum, p) => sum + p.repository._count.assignments, 0),

@@ -15,7 +15,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@classmoji/database', () => ({
-  default: () => ({ assignment: { findMany: (...a: unknown[]) => mocks.assignmentFindMany(...a) } }),
+  default: () => ({
+    assignment: { findMany: (...a: unknown[]) => mocks.assignmentFindMany(...a) },
+  }),
 }));
 vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
 vi.mock('../classroomCreateOptions.service.ts', () => ({
@@ -242,5 +244,16 @@ describe('planImport', () => {
     const plan = await planOf(state({ requestedRepos: [], contentSelections: { pages: true } }));
     expect(plan.counts.modules).toBe(0);
     expect(mocks.assignmentFindMany).not.toHaveBeenCalled();
+  });
+
+  it("reports only the parser's switch names, each as a boolean", async () => {
+    const plan = await planOf(
+      state({
+        configSelections: { grading: true, settings: true, apiKeys: 1 as never },
+        contentSelections: { pages: true, bogus: true, forms: false },
+      })
+    );
+    expect(plan.settings).toEqual({ grading: true, apiKeys: false });
+    expect(plan.content).toEqual({ pages: true, forms: false });
   });
 });
