@@ -417,27 +417,21 @@ describe('a dry run gives every refusal the create gives, with the same reason a
     expectNothingWritten();
   });
 
-  it('Github: refuses a name that is not a string, as name_required, where the create would fail on it', async () => {
-    expect(await githubDry({ name: 42, slug: 'web-dev' })).toEqual({
-      ok: false,
-      reason: 'name_required',
-      message: 'Classroom name is required',
-    });
-    expectNothingWritten();
-  });
-
-  // AFTER THE REBASE onto the create request check (t3/create-request-types):
-  // the create then refuses a name that is not a string beside `if (!name)`,
-  // before the slug is made from it, and this test passes, so `it.fails`
-  // fails until it is turned into a plain `it`. Today the slug is made first
-  // and throws, in the create and its dry run alike.
-  it.fails('Github: a name that is not a string, with no slug, is refused as name_required', async () => {
-    expect(await githubDry({ name: 42 })).toEqual({
-      ok: false,
-      reason: 'name_required',
-      message: 'Classroom name is required',
-    });
-  });
+  it.each([{ name: 42 }, { name: 42, slug: 'web-dev' }])(
+    'Github: a name that is not a string is refused as name_required, as the create refuses it (%o)',
+    async input => {
+      const real = await github(input);
+      defaults();
+      const dry = await githubDry(input);
+      expect(real).toEqual({
+        ok: false,
+        reason: 'name_required',
+        message: 'Classroom name is required',
+      });
+      expect(dry).toEqual(real);
+      expectNothingWritten();
+    }
+  );
 
   it('answers the refusal of an import whose source can no longer be read', async () => {
     mocks.planImport.mockResolvedValue({

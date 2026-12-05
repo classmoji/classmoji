@@ -829,8 +829,6 @@ export async function createGithub({
 
   // A dry run stops where the create would commit.
   if (dryRun) {
-    // The create stores the name as given; anything but a string fails it.
-    if (typeof name !== 'string') return refuse('name_required', 'Classroom name is required');
     return dryRunPlan({
       userId: user.id,
       slug,
