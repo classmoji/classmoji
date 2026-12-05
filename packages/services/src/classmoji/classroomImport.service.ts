@@ -27,6 +27,7 @@ import {
   buildSummaryParts,
   FORM_SCOPE_WIDENED_NOTE,
   FREE_PLAN_COPY_NOTE,
+  SOURCE_SETTINGS_MISSING_NOTE,
   importFinishedAuditData,
   isImportNote,
   MODULE_ORDER_WARNING,
@@ -531,14 +532,17 @@ export async function planImport(
   // task) for quizzes, forms, media files, and more pages or slide decks than
   // the Free plan's limits. The new class is Pro exactly when its creator is
   // (its only owner).
-  const askMojiCopiedOn =
-    !!settings.features &&
-    (
-      await getPrisma().classroomSettings.findUnique({
+  // The source's settings row, read when a settings group is asked for: a
+  // source without one has no settings to copy (`importClassroomConfig`).
+  const settingsAsked = classroomConfigImportService.selectedSettingsFields(settings).length > 0;
+  const sourceSettings = settingsAsked
+    ? await getPrisma().classroomSettings.findUnique({
         where: { classroom_id: source.id },
         select: { syllabus_bot_enabled: true },
       })
-    )?.syllabus_bot_enabled === true;
+    : null;
+  const sourceSettingsMissing = settingsAsked && !sourceSettings;
+  const askMojiCopiedOn = !!settings.features && sourceSettings?.syllabus_bot_enabled === true;
   const freeLimits = PLAN_CONTENT_LIMITS.FREE;
   const needsPro =
     counts.quizzes > 0 ||
@@ -547,7 +551,13 @@ export async function planImport(
     askMojiCopiedOn ||
     (freeLimits.pages !== null && counts.pages > freeLimits.pages) ||
     (freeLimits.slides !== null && counts.slides > freeLimits.slides);
-  const freePlanNote = needsPro && !(await userIsPro(getPrisma(), userId));
+  // A failed plan lookup adds no note, as in `run`.
+  const freePlanNote =
+    needsPro &&
+    !(await userIsPro(getPrisma(), userId).catch((error: unknown) => {
+      console.error('Plan lookup for the import note failed:', error);
+      return true;
+    }));
 
   return {
     plan: {
@@ -569,6 +579,7 @@ export async function planImport(
       warnings: [
         ...(freePlanNote ? [FREE_PLAN_COPY_NOTE] : []),
         ...state.importWarnings,
+        ...(sourceSettingsMissing ? [SOURCE_SETTINGS_MISSING_NOTE] : []),
         ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
       ],
       runsInBackground,
@@ -682,6 +693,9 @@ export async function run({
           user.id,
           configSelections
         );
+        if (configSummary.source_settings_missing) {
+          importWarnings.push(SOURCE_SETTINGS_MISSING_NOTE);
+        }
       } catch (error: unknown) {
         console.error('Error importing classroom settings:', error);
         importWarnings.push('settings copy failed');

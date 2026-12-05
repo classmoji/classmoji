@@ -849,3 +849,81 @@ describe('importModules — form items', () => {
     expect(summary).toMatchObject({ items: 2, skipped_items: 0 });
   });
 });
+
+describe('importClassroomConfig — a source with no settings row', () => {
+  const sourceWithoutSettings = () => {
+    const update = vi.fn().mockResolvedValue({});
+    const emojiCreate = vi.fn().mockResolvedValue({ count: 2 });
+    const letterCreate = vi.fn().mockResolvedValue({ count: 1 });
+    const eventCreate = vi.fn().mockResolvedValue({ count: 1 });
+    const settingsRead = vi.fn().mockResolvedValue(null);
+    const tx = {
+      classroomSettings: { findUnique: settingsRead, update },
+      emojiMapping: {
+        findMany: vi.fn().mockResolvedValue([
+          { emoji: 'a', grade: 90, extra_tokens: 0, description: null },
+          { emoji: 'b', grade: 80, extra_tokens: 0, description: null },
+        ]),
+        createMany: emojiCreate,
+      },
+      letterGradeMapping: {
+        findMany: vi.fn().mockResolvedValue([{ letter_grade: 'A', min_grade: 90 }]),
+        createMany: letterCreate,
+      },
+      calendarEvent: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'ev-1',
+            title: 'Lecture',
+            event_type: 'LECTURE',
+            start_time: new Date('2027-01-05T15:00:00Z'),
+            end_time: new Date('2027-01-05T16:00:00Z'),
+            location: null,
+            meeting_link: null,
+            description: null,
+            is_recurring: false,
+            recurrence_rule: null,
+          },
+        ]),
+        createMany: eventCreate,
+      },
+    };
+    return { tx, update, emojiCreate, letterCreate, eventCreate, settingsRead };
+  };
+
+  it('copies the grade scales and calendar events, skips only the settings, and says so', async () => {
+    const { tx, update, emojiCreate, letterCreate, eventCreate } = sourceWithoutSettings();
+    const summary = await importClassroomConfig(
+      'src',
+      'dst',
+      'user',
+      { grading: true, features: true, gradeScales: true, calendar: true },
+      tx as never
+    );
+    expect(update).not.toHaveBeenCalled();
+    expect(summary).toMatchObject({
+      settings_fields: [],
+      settings_needing_pro: [],
+      source_settings_missing: true,
+      emoji_mappings: 2,
+      letter_grade_mappings: 1,
+      calendar_events: 1,
+    });
+    expect(emojiCreate).toHaveBeenCalledTimes(1);
+    expect(letterCreate).toHaveBeenCalledTimes(1);
+    expect(eventCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads no settings row, and reports none missing, when no settings group is asked for', async () => {
+    const { tx, settingsRead } = sourceWithoutSettings();
+    const summary = await importClassroomConfig(
+      'src',
+      'dst',
+      'user',
+      { gradeScales: true },
+      tx as never
+    );
+    expect(settingsRead).not.toHaveBeenCalled();
+    expect(summary).toMatchObject({ source_settings_missing: false, emoji_mappings: 2 });
+  });
+});

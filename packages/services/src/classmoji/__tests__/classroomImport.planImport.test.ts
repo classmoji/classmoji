@@ -38,7 +38,7 @@ vi.mock('../../helper/triggerConfig.ts', () => ({
 }));
 
 const { planImport } = await import('../classroomImport.service.ts');
-const { FREE_PLAN_COPY_NOTE } = await import('../importProgress.ts');
+const { FREE_PLAN_COPY_NOTE, SOURCE_SETTINGS_MISSING_NOTE } = await import('../importProgress.ts');
 
 type State = Parameters<typeof planImport>[0];
 
@@ -333,5 +333,32 @@ describe('planImport: the Free-plan note', () => {
     // A Pro row that has ended is the Free plan.
     mocks.latestSubscription.mockResolvedValue({ tier: 'PRO', ends_at: new Date(1) });
     expect((await planOf(state())).warnings[0]).toBe(NOTE);
+  });
+});
+
+describe('planImport: a source with no settings row', () => {
+  it('says no settings are copied when a settings group is asked for, and still counts the rest', async () => {
+    mocks.sourceSettings.mockResolvedValue(null);
+    const plan = await planOf(
+      state({ configSelections: { grading: true, gradeScales: true, calendar: true } })
+    );
+    expect(plan.warnings).toEqual(['a note', SOURCE_SETTINGS_MISSING_NOTE]);
+    expect(plan.counts).toMatchObject({ gradeMappings: 19, calendarEvents: 8 });
+  });
+
+  it('reads no settings row when no settings group is asked for', async () => {
+    mocks.sourceSettings.mockResolvedValue(null);
+    const plan = await planOf(state({ configSelections: { gradeScales: true, calendar: true } }));
+    expect(mocks.sourceSettings).not.toHaveBeenCalled();
+    expect(plan.warnings).not.toContain(SOURCE_SETTINGS_MISSING_NOTE);
+  });
+});
+
+describe('planImport: a failed plan lookup', () => {
+  it('adds no Free-plan note and still answers the plan, as the commit does', async () => {
+    mocks.latestSubscription.mockRejectedValue(new Error('database down'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const plan = await planOf(state());
+    expect(plan.warnings).not.toContain(FREE_PLAN_COPY_NOTE);
   });
 });
