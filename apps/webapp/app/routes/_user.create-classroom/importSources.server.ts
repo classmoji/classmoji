@@ -37,6 +37,9 @@ export async function loadImportableClassrooms(userId: string) {
           login: true,
         },
       },
+      // Copied with the "features" settings group: when it says no, the new
+      // class gets no quizzes (`quizzesToImport`).
+      settings: { select: { quizzes_enabled: true } },
       // Counts drive the "Also copy" checkboxes on the import step.
       _count: {
         select: {
@@ -107,9 +110,12 @@ export async function loadImportableClassrooms(userId: string) {
       memberships,
       _count: { quizzes: quizzesInNoModule, ...counts },
       repositories,
+      settings,
       ...classroom
     }) => ({
       ...classroom,
+      // No settings row: nothing is copied, and the new class keeps quizzes on.
+      quizzes_enabled: settings?.quizzes_enabled !== false,
       repositories: repositories.map(repository => ({
         ...repository,
         quizzes_in_no_module: inNoModule.get(repository.id) ?? 0,

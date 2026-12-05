@@ -140,7 +140,7 @@ describe.skipIf(!RUN)("the wizard's quiz count is what the import copies", () =>
   });
 
   /** What the server copies: the create request, then the modules phase. */
-  const imported = async (picked: Array<[string, boolean]>, modules: boolean) => {
+  const imported = async (picked: Array<[string, boolean]>, modules: boolean, features = false) => {
     const target = await makeClassroom(`t${++serial}`);
     const repositories = picked.map(([label, includeQuizzes]) => ({
       id: repo[label],
@@ -149,7 +149,7 @@ describe.skipIf(!RUN)("the wizard's quiz count is what the import copies", () =>
     const prepared = await services.classroomImport.prepare(owner, {
       sourceClassroomId: S,
       repositories,
-      config: {},
+      config: features ? { features: true } : {},
       content: modules ? { modules: true } : {},
     });
     if ('error' in prepared) throw new Error(prepared.error);
@@ -198,7 +198,7 @@ describe.skipIf(!RUN)("the wizard's quiz count is what the import copies", () =>
   };
 
   /** What the wizard shows for the same picks. */
-  const shown = async (picked: Array<[string, boolean]>, modules: boolean) => {
+  const shown = async (picked: Array<[string, boolean]>, modules: boolean, features = false) => {
     const source = (await loadImportableClassrooms(owner)).find(c => c.id === S);
     return quizzesToImport({
       source,
@@ -207,6 +207,7 @@ describe.skipIf(!RUN)("the wizard's quiz count is what the import copies", () =>
       ),
       quizzesOffered: true,
       modulesSelected: modules,
+      featuresSelected: features,
     });
   };
 
@@ -242,6 +243,31 @@ describe.skipIf(!RUN)("the wizard's quiz count is what the import copies", () =>
   it.each(COMBINATIONS)('%s', async (_name, picked, modules, count) => {
     expect(await shown(picked, modules)).toBe(count);
     expect(await imported(picked, modules)).toBe(count);
+  });
+
+  describe('a source with quizzes switched off', () => {
+    beforeAll(async () => {
+      await prisma.classroomSettings.update({
+        where: { classroom_id: S },
+        data: { quizzes_enabled: false },
+      });
+    });
+    afterAll(async () => {
+      await prisma.classroomSettings.update({
+        where: { classroom_id: S },
+        data: { quizzes_enabled: true },
+      });
+    });
+
+    it('its settings copied (features): the switch comes too, and no quiz', async () => {
+      expect(await shown([['R1', true]], true, true)).toBe(0);
+      expect(await imported([['R1', true]], true, true)).toBe(0);
+    });
+
+    it('its settings not copied: the new class keeps quizzes on, and they come', async () => {
+      expect(await shown([], true, false)).toBe(8);
+      expect(await imported([], true, false)).toBe(8);
+    });
   });
 
   it('counts what the loader reads per repository and for none', async () => {

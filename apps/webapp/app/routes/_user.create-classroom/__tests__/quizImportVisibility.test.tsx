@@ -287,13 +287,19 @@ describe('the quiz count on both steps: what the server copies, a repository pic
     duplicateTemplates: false,
   };
   type Picked = Array<[string, boolean]>;
-  const render = (picked: Picked, modules: boolean, quizzesOffered = true) => {
+  const render = (
+    picked: Picked,
+    modules: boolean,
+    quizzesOffered = true,
+    { features = false, sourceQuizzes = true } = {}
+  ) => {
     const selectedModules = new Map(picked.map(([id, includeQuizzes]) => [id, { includeQuizzes }]));
-    const importSelections = { ...SELECTIONS, modules };
+    const importSelections = { ...SELECTIONS, modules, features };
+    const SOURCE_NOW = { ...SOURCE, quizzes_enabled: sourceQuizzes };
     return {
       step: renderToStaticMarkup(
         createElement(StepImportModules, {
-          importableClassrooms: [SOURCE],
+          importableClassrooms: [SOURCE_NOW],
           importEnabled: true,
           setImportEnabled: () => {},
           sourceClassroomId: 'source-1',
@@ -312,7 +318,7 @@ describe('the quiz count on both steps: what the server copies, a repository pic
           gitOrgs: [{ id: 'org-1', login: 'cs52-org', avatar_url: null, classrooms: [] }],
           slugPreview: 'web-dev',
           importEnabled: true,
-          sourceClassroom: SOURCE,
+          sourceClassroom: SOURCE_NOW,
           selectedModules,
           importSelections,
           quizzesOffered,
@@ -357,6 +363,15 @@ describe('the quiz count on both steps: what the server copies, a repository pic
       expect(stepCount(step)).toBeNull();
       expect(reviewCount(review) ?? 0).toBe(0);
     }
+  });
+
+  it('shows no quizzes when the copied settings switch them off in the new class', () => {
+    const off = render([['repo-1', true]], true, true, { features: true, sourceQuizzes: false });
+    expect(stepCount(off.step)).toBeNull();
+    expect(reviewCount(off.review) ?? 0).toBe(0);
+    // Not copied: the new class keeps quizzes on.
+    const kept = render([['repo-1', true]], true, true, { features: false, sourceQuizzes: false });
+    expect(stepCount(kept.step)).toBe(3 + 2 + 4);
   });
 
   it('shows no quizzes when quiz import is not offered, in any combination', () => {

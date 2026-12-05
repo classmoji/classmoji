@@ -98,6 +98,7 @@ const StepReview = ({
     selectedModules,
     quizzesOffered,
     modulesSelected: !!importSelections?.modules,
+    featuresSelected: !!importSelections?.features,
   });
 
   return (

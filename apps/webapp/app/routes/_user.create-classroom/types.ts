@@ -48,6 +48,8 @@ export interface ImportableClassroom {
   quizzes_in_no_module?: number;
   /** Quizzes placed in a module (with an assignment) and no repository. */
   placed_quizzes_without_repository?: number;
+  /** The source's quizzes switch, which the "features" settings group copies. */
+  quizzes_enabled?: boolean;
   _count?: {
     pages: number;
     slides: number;

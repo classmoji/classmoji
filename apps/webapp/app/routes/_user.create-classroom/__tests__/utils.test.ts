@@ -95,12 +95,16 @@ describe('quizzesToImport: the number the server copies', () => {
     quizzes_in_no_module: 2,
     placed_quizzes_without_repository: 6,
   };
-  const count = (picked: Array<[string, boolean]>, { offered = true, modules = false } = {}) =>
+  const count = (
+    picked: Array<[string, boolean]>,
+    { offered = true, modules = false, features = false, sourceQuizzes = true } = {}
+  ) =>
     quizzesToImport({
-      source,
+      source: { ...source, quizzes_enabled: sourceQuizzes },
       selectedModules: new Map(picked.map(([id, includeQuizzes]) => [id, { includeQuizzes }])),
       quizzesOffered: offered,
       modulesSelected: modules,
+      featuresSelected: features,
     });
 
   it('a repository picked with its quizzes brings them all; one not picked its quizzes in no module', () => {
@@ -143,6 +147,24 @@ describe('quizzesToImport: the number the server copies', () => {
     expect(count([], { offered: false, modules: true })).toBe(0);
   });
 
+  it('counts none when the copied settings switch quizzes off in the new class', () => {
+    // The "features" group copies the source's switch, and the server decides
+    // after that copy.
+    expect(count([['r1', true]], { modules: true, features: true, sourceQuizzes: false })).toBe(0);
+    expect(count([], { modules: true, features: true, sourceQuizzes: false })).toBe(0);
+  });
+
+  it('counts them when the source has quizzes off but its settings are not copied', () => {
+    // The new class keeps the default, quizzes on.
+    expect(count([], { modules: true, features: false, sourceQuizzes: false })).toBe(
+      3 + 4 + 5 + 2 + 6
+    );
+    // And with the switch copied while on.
+    expect(count([], { modules: true, features: true, sourceQuizzes: true })).toBe(
+      3 + 4 + 5 + 2 + 6
+    );
+  });
+
   it('counts none without a source', () => {
     expect(
       quizzesToImport({
@@ -150,6 +172,7 @@ describe('quizzesToImport: the number the server copies', () => {
         selectedModules: new Map(),
         quizzesOffered: true,
         modulesSelected: true,
+        featuresSelected: false,
       })
     ).toBe(0);
   });

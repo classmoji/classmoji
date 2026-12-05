@@ -21,8 +21,10 @@ export const STEPS = [{ title: 'Basic Info' }, { title: 'Import' }, { title: 'Re
  * The quiz count the import and review steps show: what the server copies.
  *
  * None unless quiz import is offered (the server clears every repository's
- * quizzes otherwise) and something copies quizzes: a repository picked with
- * its quizzes, or the modules. Then every source quiz comes except those of a
+ * quizzes otherwise), the new class will have quizzes on (the server decides
+ * after the settings copy: the "features" group copies the source's switch,
+ * and without it the new class keeps the default, on), and something copies
+ * quizzes: a repository picked with its quizzes, or the modules. Then every source quiz comes except those of a
  * repository picked without its quizzes (`importBringsQuiz`, the rule both
  * server copiers share):
  *   - a repository picked with its quizzes: all of them (its copy brings them);
@@ -36,13 +38,17 @@ export const quizzesToImport = ({
   selectedModules,
   quizzesOffered,
   modulesSelected,
+  featuresSelected,
 }: {
   source: ImportableClassroom | null | undefined;
   selectedModules: ReadonlyMap<string, ModuleConfig>;
   quizzesOffered: boolean;
   modulesSelected: boolean;
+  /** The "features" settings group, which copies the source's quizzes switch. */
+  featuresSelected: boolean;
 }): number => {
   if (!source || !quizzesOffered) return 0;
+  if (featuresSelected && source.quizzes_enabled === false) return 0;
   const repositories = source.repositories ?? [];
   const anyWithQuizzes = repositories.some(r => selectedModules.get(r.id)?.includeQuizzes);
   if (!anyWithQuizzes && !modulesSelected) return 0;

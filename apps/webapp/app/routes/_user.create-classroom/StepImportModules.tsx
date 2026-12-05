@@ -128,6 +128,7 @@ const StepImportModules = ({
     selectedModules,
     quizzesOffered,
     modulesSelected: importSelections.modules,
+    featuresSelected: importSelections.features,
   });
 
   const quizTag =
