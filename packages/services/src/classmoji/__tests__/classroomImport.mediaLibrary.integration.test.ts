@@ -1,0 +1,524 @@
+/**
+ * An import that copies pages or decks brings the source's whole media
+ * library, the files nothing references included, against a REAL Postgres
+ * with only the S3 (R2) client replaced by a recorder:
+ *
+ *   - the create request seeds a `media` phase sized to the source's library
+ *     (READY files only), and none when no pages or decks are selected;
+ *   - after the content phase copied the file its content references, the
+ *     media phase copies every other READY file ONCE and reuses that one;
+ *     UPLOADING, STAGING and deleted rows (an agent upload committed to the
+ *     repository among them) never arrive; an agent upload placed in media
+ *     does, like any library file;
+ *   - classroom X vs classroom Y: a file of another classroom (owner B's) never
+ *     arrives, nothing is read from it, and nothing is written outside the
+ *     target, in the database or in storage;
+ *   - owner A vs owner B at the import's own gate: B cannot import from A's
+ *     class, whatever it asks for;
+ *   - a retry copies only what is missing: a run that stopped part way, and a
+ *     run with no recorded pairs at all, find every copy already made;
+ *   - a file the target's quota refuses is skipped with one warning, and the
+ *     rest arrive;
+ *   - no audit row is written for the copies.
+ *
+ * The phases run here as the task runs them, from the job row
+ * (`copyMediaLibrary` in packages/tasks, unit-tested there).
+ *
+ * Every file is a DOCUMENT or an IMAGE, so `onMediaReady` (which queues the
+ * video job only for an optimisable VIDEO) does nothing.
+ *
+ * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
+ * (deleting the git organization cascades the classrooms, their media rows
+ * and jobs). Skipped unless DATABASE_URL names a LOCAL, non-shared database,
+ * like the other integration tests here.
+ */
+
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+
+/** Every storage call, in order. */
+const sent: { name: string; input: Record<string, unknown> }[] = [];
+
+function command(name: string) {
+  return class {
+    readonly __name = name;
+    constructor(public input: Record<string, unknown>) {}
+  };
+}
+
+vi.mock('@aws-sdk/client-s3', () => ({
+  S3Client: class {
+    async send(cmd: { __name: string; input: Record<string, unknown> }) {
+      sent.push({ name: cmd.__name, input: cmd.input });
+      return {};
+    }
+  },
+  CopyObjectCommand: command('CopyObject'),
+  DeleteObjectCommand: command('DeleteObject'),
+  DeleteObjectsCommand: command('DeleteObjects'),
+  HeadObjectCommand: command('HeadObject'),
+  ListObjectsV2Command: command('ListObjectsV2'),
+}));
+
+// The background hand-off: accepted, never run (the test runs the phases).
+vi.mock('@trigger.dev/sdk', () => ({
+  tasks: { trigger: vi.fn(async () => ({ id: 'run_integration' })) },
+}));
+// The create request's Github pre-flight: the fixture org's token mints.
+vi.mock('../../git/index.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../git/index.ts')>()),
+  getGitProvider: () => ({ getAccessToken: async () => 'token' }),
+}));
+
+import getPrisma from '@classmoji/database';
+import {
+  withCounts,
+  withIdMaps,
+  type ImportIdMaps,
+  type ImportProgress,
+} from '../importProgress.ts';
+
+const DATABASE_URL = process.env.DATABASE_URL ?? '';
+const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
+const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
+const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+
+describe.skipIf(!RUN)('an import copies the media library, unused files included', () => {
+  const suite = randomUUID().slice(0, 8);
+  const prisma = getPrisma();
+  const userIds: string[] = [];
+  let orgId: string;
+  let serial = 0;
+
+  let classroomImport: typeof import('../classroomImport.service.ts');
+  let contentImport: typeof import('../contentImport.service.ts');
+  let quota: typeof import('../../media/mediaQuota.ts');
+
+  let ownerA: string;
+  let ownerB: string;
+  /** A's source class S; A's targets X (with a content phase) and Z (quota). */
+  let S: string;
+  let X: string;
+  let Z: string;
+  /** B's own class Y (a file of its own), and B's target W. */
+  let Y: string;
+  let W: string;
+
+  /** Source files, by name. */
+  const file: Record<string, string> = {};
+
+  const makeUser = async (label: string) => {
+    const user = await prisma.user.create({
+      data: { email: `medialib-${label}-${++serial}-${suite}@example.test` },
+      select: { id: true },
+    });
+    userIds.push(user.id);
+    return user.id;
+  };
+
+  const makeClassroom = async (label: string, owner: string) => {
+    const row = await prisma.classroom.create({
+      data: {
+        slug: `medialib-${label}-${suite}`,
+        git_org_id: orgId,
+        name: `Media library ${label} ${suite}`,
+        content_namespace: `medialib-${label}-${suite}`,
+        content_repo: `content-medialib-${label}-${suite}`,
+        content_delivery_enabled: true,
+      },
+      select: { id: true },
+    });
+    await prisma.classroomMembership.create({
+      data: { classroom_id: row.id, user_id: owner, role: 'OWNER', has_accepted_invite: true },
+    });
+    await prisma.classroomSettings.create({ data: { classroom_id: row.id } });
+    return row.id;
+  };
+
+  const makeFile = async (
+    classroomId: string,
+    name: string,
+    {
+      status = 'READY',
+      size = 100,
+      kind = 'DOCUMENT',
+      extra = {},
+    }: {
+      status?: 'READY' | 'UPLOADING' | 'STAGING' | 'DELETED';
+      size?: number;
+      kind?: 'DOCUMENT' | 'IMAGE';
+      extra?: Record<string, unknown>;
+    } = {}
+  ) => {
+    const ext = kind === 'IMAGE' ? 'png' : 'pdf';
+    const { id } = await prisma.mediaObject.create({
+      data: {
+        classroom_id: classroomId,
+        kind,
+        filename: `${name}-${suite}.${ext}`,
+        ext,
+        content_type: kind === 'IMAGE' ? 'image/png' : 'application/pdf',
+        size_bytes: BigInt(size),
+        status,
+        uploaded_by: ownerA,
+        allow_download: true,
+        ...(status === 'READY' ? { ready_at: new Date() } : {}),
+        ...(status === 'DELETED' ? { deleted_at: new Date() } : {}),
+        ...extra,
+      },
+      select: { id: true },
+    });
+    return id;
+  };
+
+  const importInto = async (
+    classroomId: string,
+    owner: string,
+    sourceClassroomId: string,
+    content: Record<string, boolean> = { pages: true, slides: true }
+  ) => {
+    const prepared = await classroomImport.prepare(owner, {
+      sourceClassroomId,
+      repositories: [],
+      config: {},
+      content,
+    });
+    if ('error' in prepared) return prepared;
+    return classroomImport.run({
+      state: prepared.state,
+      classroom: { id: classroomId, slug: `c-${classroomId.slice(0, 6)}` },
+      gitOrgLogin: `ml-${suite}`,
+      actor: { userId: owner, role: 'OWNER', tool: 'web:classroom.import' },
+    });
+  };
+
+  const jobOf = async (classroomId: string) => {
+    const job = await prisma.importJob.findUniqueOrThrow({ where: { classroom_id: classroomId } });
+    return {
+      ...job,
+      progress: job.progress as unknown as ImportProgress,
+      warnings: job.warnings as unknown as string[],
+    };
+  };
+  const saveProgress = async (
+    classroomId: string,
+    { maps, counts, warnings = [] }: { maps?: ImportIdMaps; counts?: object; warnings?: string[] }
+  ) => {
+    const job = await jobOf(classroomId);
+    let progress = job.progress;
+    if (maps) progress = withIdMaps(progress, maps);
+    if (counts) progress = withCounts(progress, counts);
+    await prisma.importJob.update({
+      where: { id: job.id },
+      data: {
+        progress: progress as unknown as object,
+        warnings: [...job.warnings, ...warnings] as unknown as object,
+      },
+    });
+  };
+
+  /** The session a phase opens, from the job row, exactly as the task opens it. */
+  const sessionFor = async (
+    classroomId: string,
+    { knownCopies }: { knownCopies?: Record<string, string> } = {}
+  ) => {
+    const job = await jobOf(classroomId);
+    const pairs: Record<string, string> = {};
+    const warnings: string[] = [];
+    const media = contentImport.openImportMediaCopy({
+      sourceClassroomId: job.source_classroom_id,
+      targetClassroomId: job.classroom_id,
+      importedBy: job.requested_by,
+      warn: detail => warnings.push(`media: ${detail}`),
+      knownCopies: knownCopies ?? job.progress.id_maps?.media ?? {},
+      onCopied: (sourceId, copyId) => (pairs[sourceId] = copyId),
+      copyIdSeed: job.id,
+    });
+    return { media, pairs, warnings };
+  };
+
+  /** The content phase, as far as media cares: the text it copies references `REF`. */
+  const runContentPhase = async (classroomId: string) => {
+    const { media, pairs, warnings } = await sessionFor(classroomId);
+    await media.prepare([`![diagram](media://${file.REF})`]);
+    await saveProgress(classroomId, { maps: { media: pairs }, warnings });
+    return { pairs, warnings };
+  };
+
+  /** What the `import-media` child does (`copyMediaLibrary`), from the job row. */
+  const runMediaPhase = async (
+    classroomId: string,
+    options: { knownCopies?: Record<string, string>; stopAfter?: number } = {}
+  ) => {
+    const { media, pairs, warnings } = await sessionFor(classroomId, options);
+    const copiesBefore = sent.filter(call => call.name === 'CopyObject').length;
+    const result = await media.copyLibrary({
+      shouldStop: () =>
+        options.stopAfter !== undefined &&
+        sent.filter(call => call.name === 'CopyObject').length - copiesBefore >= options.stopAfter,
+    });
+    await saveProgress(classroomId, {
+      maps: { media: pairs },
+      counts: { media_files: result.inPlace },
+      warnings,
+    });
+    return { result, pairs, warnings };
+  };
+
+  const copiesFrom = (sourceMediaId: string) =>
+    sent.filter(
+      call => call.name === 'CopyObject' && String(call.input.CopySource).includes(sourceMediaId)
+    );
+  const readyIn = (classroomId: string) =>
+    prisma.mediaObject.findMany({
+      where: { classroom_id: classroomId, status: 'READY' },
+      select: { id: true, filename: true, uploaded_by: true, size_bytes: true },
+    });
+  const rowsIn = (classroomId: string) =>
+    prisma.mediaObject.findMany({
+      where: { classroom_id: classroomId },
+      select: { id: true, status: true, filename: true },
+      orderBy: { id: 'asc' },
+    });
+
+  let refusedForB: Awaited<ReturnType<typeof importInto>>;
+  let sourceRowsBefore: Awaited<ReturnType<typeof rowsIn>>;
+  let yRowsBefore: Awaited<ReturnType<typeof rowsIn>>;
+
+  beforeAll(async () => {
+    vi.stubEnv('TRIGGER_SECRET_KEY', 'tr_dev_integration');
+    vi.stubEnv('TRIGGER_ACCESS_TOKEN', '');
+    vi.stubEnv('MEDIA_R2_ACCOUNT_ID', 'acct');
+    vi.stubEnv('MEDIA_R2_ACCESS_KEY_ID', 'key');
+    vi.stubEnv('MEDIA_R2_SECRET_ACCESS_KEY', 'secret');
+    vi.stubEnv('MEDIA_R2_BUCKET', 'classmoji-media-test');
+    vi.stubEnv('CONTENT_SIGNING_SECRET', 'integration-signing-secret');
+    vi.stubEnv('CONTENT_DELIVERY_ORIGIN', 'https://cdn.example-product.test');
+    classroomImport = await import('../classroomImport.service.ts');
+    contentImport = await import('../contentImport.service.ts');
+    quota = await import('../../media/mediaQuota.ts');
+    (await import('../../media/r2Client.ts')).resetR2Client();
+
+    const org = await prisma.gitOrganization.create({
+      data: {
+        provider: 'GITHUB',
+        provider_id: `medialib-${suite}`,
+        login: `ml-${suite}`,
+        github_installation_id: `inst-${suite}`,
+      },
+    });
+    orgId = org.id;
+    ownerA = await makeUser('a');
+    ownerB = await makeUser('b');
+    S = await makeClassroom('s', ownerA);
+    X = await makeClassroom('x', ownerA);
+    Z = await makeClassroom('z', ownerA);
+    Y = await makeClassroom('y', ownerB);
+    W = await makeClassroom('w', ownerB);
+
+    // The source's library: one file its content references, two nothing
+    // references, and an agent upload placed in media. Then the rows that are
+    // not library files: an upload still arriving, an agent upload still
+    // staged, a deleted file, and an agent upload committed to the repository
+    // (tombstoned as it was committed).
+    file.REF = await makeFile(S, 'referenced', { kind: 'IMAGE' });
+    file.U1 = await makeFile(S, 'unused-big', { size: 5000 });
+    file.U2 = await makeFile(S, 'unused-small');
+    file.PLACED = await makeFile(S, 'agent-placed', {
+      extra: { destination: 'media', stage_target_type: 'page', stage_target_id: 'p' },
+    });
+    await prisma.mediaObject.update({
+      where: { id: file.PLACED },
+      data: { placed_ref: `media://${file.PLACED}` },
+    });
+    file.UPLOADING = await makeFile(S, 'still-uploading', { status: 'UPLOADING' });
+    file.STAGING = await makeFile(S, 'still-staged', {
+      status: 'STAGING',
+      extra: { destination: 'media', stage_target_type: 'page', stage_target_id: 'p' },
+    });
+    file.DELETED = await makeFile(S, 'deleted', { status: 'DELETED' });
+    file.REPO = await makeFile(S, 'committed-to-repo', {
+      status: 'DELETED',
+      extra: { destination: 'repo', placed_ref: 'pages/x/assets/a.pdf' },
+    });
+    // B's own class's file: never A's to copy.
+    file.OTHER = await makeFile(Y, 'other-class');
+
+    sourceRowsBefore = await rowsIn(S);
+    yRowsBefore = await rowsIn(Y);
+
+    // B, who holds no role in S, at the import's own gate.
+    refusedForB = await importInto(W, ownerB, S);
+  });
+
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    if (orgId) await prisma.gitOrganization.delete({ where: { id: orgId } }).catch(() => {});
+    await prisma.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => {});
+  });
+
+  it('owner B cannot import from owner A’s class: refused, no job', async () => {
+    expect(refusedForB).toEqual({
+      error: 'You must own or teach the source classroom to import from it',
+    });
+    expect(await prisma.importJob.count({ where: { classroom_id: W } })).toBe(0);
+  });
+
+  it('the create request seeds a media phase sized to the READY library', async () => {
+    const result = await importInto(X, ownerA, S);
+    expect(result).not.toHaveProperty('error');
+    const job = await jobOf(X);
+    // REF, U1, U2 and PLACED: nothing still arriving, nothing deleted.
+    expect(job.progress.phases.media).toEqual({ status: 'pending', done: 0, total: 4 });
+  });
+
+  it('the content phase copies the referenced file; the media phase copies the rest once', async () => {
+    const content = await runContentPhase(X);
+    expect(Object.keys(content.pairs)).toEqual([file.REF]);
+    expect(copiesFrom(file.REF)).toHaveLength(1);
+
+    const { result, warnings } = await runMediaPhase(X);
+    expect(warnings).toEqual([]);
+    expect(result).toEqual({ total: 4, inPlace: 4, stopped: false });
+
+    // REF was not copied a second time; each other library file once.
+    expect(copiesFrom(file.REF)).toHaveLength(1);
+    for (const name of ['U1', 'U2', 'PLACED']) expect(copiesFrom(file[name])).toHaveLength(1);
+    // Nothing else of the source's ever reached storage.
+    for (const name of ['UPLOADING', 'STAGING', 'DELETED', 'REPO', 'OTHER']) {
+      expect(copiesFrom(file[name])).toHaveLength(0);
+    }
+
+    const ready = await readyIn(X);
+    expect(ready.map(row => row.filename).sort()).toEqual(
+      [
+        `agent-placed-${suite}.pdf`,
+        `referenced-${suite}.png`,
+        `unused-big-${suite}.pdf`,
+        `unused-small-${suite}.pdf`,
+      ].sort()
+    );
+    // Recorded as the importer's, under new ids.
+    for (const row of ready) {
+      expect(row.uploaded_by).toBe(ownerA);
+      expect(Object.values(file)).not.toContain(row.id);
+    }
+    // Every row in X is READY: no reservation left behind.
+    expect((await rowsIn(X)).every(row => row.status === 'READY')).toBe(true);
+
+    const job = await jobOf(X);
+    expect(Object.keys(job.progress.id_maps?.media ?? {}).sort()).toEqual(
+      [file.REF, file.U1, file.U2, file.PLACED].sort()
+    );
+    expect(job.progress.counts?.media_files).toBe(4);
+  });
+
+  it('classroom X vs Y: nothing is read from or written to any other classroom', async () => {
+    // Every copy reads the source's keys and writes X's keys.
+    const copies = sent.filter(call => call.name === 'CopyObject');
+    expect(copies.length).toBeGreaterThan(0);
+    for (const call of copies) {
+      expect(String(call.input.CopySource)).toContain(`/${S}/`);
+      expect(String(call.input.Key)).toContain(`/${X}/`);
+    }
+    // The source's and B's rows are exactly as they were.
+    expect(await rowsIn(S)).toEqual(sourceRowsBefore);
+    expect(await rowsIn(Y)).toEqual(yRowsBefore);
+    expect((await readyIn(X)).map(row => row.filename)).not.toContain(`other-class-${suite}.pdf`);
+    expect(await prisma.mediaObject.count({ where: { classroom_id: W } })).toBe(0);
+  });
+
+  it('a retry copies nothing already in place, even with no recorded pairs', async () => {
+    const before = sent.filter(call => call.name === 'CopyObject').length;
+    const { result } = await runMediaPhase(X, { knownCopies: {} });
+    expect(result).toEqual({ total: 4, inPlace: 4, stopped: false });
+    expect(sent.filter(call => call.name === 'CopyObject').length).toBe(before);
+    expect(await readyIn(X)).toHaveLength(4);
+  });
+
+  it('a retry copies only a file whose copy is gone', async () => {
+    const job = await jobOf(X);
+    const goneCopy = job.progress.id_maps!.media![file.U2];
+    await prisma.mediaObject.update({
+      where: { id: goneCopy },
+      data: { status: 'DELETED', deleted_at: new Date() },
+    });
+    const before = sent.filter(call => call.name === 'CopyObject').length;
+
+    const { result } = await runMediaPhase(X);
+    expect(result).toEqual({ total: 4, inPlace: 4, stopped: false });
+    const made = sent.filter(call => call.name === 'CopyObject').slice(before);
+    expect(made).toHaveLength(1);
+    expect(String(made[0].input.CopySource)).toContain(file.U2);
+    const ready = await readyIn(X);
+    expect(ready).toHaveLength(4);
+    expect(ready.map(row => row.id)).not.toContain(goneCopy);
+  });
+
+  it('a run that stops part way is continued by the next one', async () => {
+    // Z: pages selected, no content phase (its content references no media):
+    // the media phase alone brings the whole library, the referenced file too.
+    expect(await importInto(Z, ownerA, S)).not.toHaveProperty('error');
+    const first = await runMediaPhase(Z, { stopAfter: 1 });
+    expect(first.result.stopped).toBe(true);
+    expect(first.result.inPlace).toBe(1);
+    expect(await readyIn(Z)).toHaveLength(1);
+
+    // The pair a stopped run recorded may be lost; the derived id still finds it.
+    const before = sent.filter(call => call.name === 'CopyObject').length;
+    const second = await runMediaPhase(Z, { knownCopies: {} });
+    expect(second.result).toEqual({ total: 4, inPlace: 4, stopped: false });
+    expect(sent.filter(call => call.name === 'CopyObject').length - before).toBe(3);
+    expect(await readyIn(Z)).toHaveLength(4);
+  });
+
+  it('a file the quota refuses is skipped with one warning; the rest arrive', async () => {
+    // Q: a target A owns, almost full — room for the small files, not U1.
+    const Q = await makeClassroom('q', ownerA);
+    await makeFile(Q, 'already-here', {
+      size: quota.PRO_QUOTA_BYTES - 1000,
+    });
+    expect(await importInto(Q, ownerA, S)).not.toHaveProperty('error');
+
+    const { result, warnings } = await runMediaPhase(Q);
+    expect(result).toEqual({ total: 4, inPlace: 3, stopped: false });
+    expect(warnings).toEqual([
+      `media: Skipped document "unused-big-${suite}.pdf": the destination class's media ` +
+        'storage is full (contact hello@classmoji.io to upgrade)',
+    ]);
+    expect(copiesFrom(file.U1).filter(call => String(call.input.Key).includes(Q))).toHaveLength(0);
+    // The refused file left no reservation behind.
+    expect((await rowsIn(Q)).filter(row => row.status !== 'READY')).toEqual([]);
+    expect((await readyIn(Q)).map(row => row.filename).sort()).toEqual(
+      [
+        `already-here-${suite}.pdf`,
+        `agent-placed-${suite}.pdf`,
+        `referenced-${suite}.png`,
+        `unused-small-${suite}.pdf`,
+      ].sort()
+    );
+    expect((await jobOf(Q)).progress.counts?.media_files).toBe(3);
+  });
+
+  it('no pages or decks selected: no media phase, and the library stays where it is', async () => {
+    const M = await makeClassroom('m', ownerA);
+    expect(await importInto(M, ownerA, S, { modules: true })).not.toHaveProperty('error');
+    const job = await jobOf(M);
+    expect(job.progress.phases.media).toEqual({ status: 'skipped', done: 0, total: 0 });
+    expect(await prisma.mediaObject.count({ where: { classroom_id: M } })).toBe(0);
+  });
+
+  it('a source with no library: the phase is skipped', async () => {
+    const empty = await makeClassroom('empty', ownerA);
+    const N = await makeClassroom('n', ownerA);
+    expect(await importInto(N, ownerA, empty)).not.toHaveProperty('error');
+    expect((await jobOf(N)).progress.phases.media?.status).toBe('skipped');
+  });
+
+  it('the copies write no audit row', async () => {
+    const rows = await prisma.auditLog.count({
+      where: { classroom_id: { in: [X, Z] }, resource_type: 'MEDIA' },
+    });
+    expect(rows).toBe(0);
+  });
+});

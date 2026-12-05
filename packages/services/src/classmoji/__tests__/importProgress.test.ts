@@ -191,6 +191,75 @@ describe('the links phase', () => {
   });
 });
 
+describe('the media phase', () => {
+  it('is a counted phase, right after the slide decks, labelled Media files', () => {
+    expect(COUNTED_PHASE_KEYS).toContain('media');
+    expect(IMPORT_PHASE_ORDER.indexOf('media')).toBe(IMPORT_PHASE_ORDER.indexOf('slides') + 1);
+    expect(IMPORT_PHASE_LABELS.media).toBe('Media files');
+    // Not one of the content chips: the content phase never marks it done.
+    expect(CONTENT_PHASE_KEYS).not.toContain('media');
+  });
+
+  it('starts skipped unless selected, and carries the library size when it is', () => {
+    expect(buildInitialProgress({ pages: true }, { media: 9 }).phases.media).toEqual({
+      status: 'skipped',
+      done: 0,
+      total: 0,
+    });
+    expect(buildInitialProgress({ pages: true, media: true }, { media: 9 }).phases.media).toEqual(
+      { status: 'pending', done: 0, total: 9 }
+    );
+  });
+
+  it('counts the media files in the finished row, and names itself as the phase a failure stopped in', () => {
+    const row = importFinishedAuditData({
+      status: 'FAILED',
+      phase: 'media',
+      source_classroom_id: 'src',
+      progress: { counts: { pages: 2, media_files: 7 } },
+      warnings: [],
+    });
+    expect(row).toMatchObject({ failed_phase: 'media', counts: { pages: 2, media_files: 7 } });
+  });
+
+  it('a finished row with no media counts zero media files', () => {
+    const row = importFinishedAuditData({
+      status: 'COMPLETED',
+      phase: null,
+      source_classroom_id: 'src',
+      progress: { counts: { pages: 2 } },
+      warnings: [],
+    });
+    expect(row).toMatchObject({ counts: { media_files: 0 } });
+  });
+
+  it('names the media files in the success line, after the decks', () => {
+    expect(buildSummaryParts({ pages: 2, slides: 1, media_files: 1, modules: 3 })).toEqual([
+      '2 pages',
+      '1 slide deck',
+      '1 media file',
+      '3 modules',
+    ]);
+    expect(buildSummaryParts({ media_files: 12 })).toEqual(['12 media files']);
+    expect(buildSummaryParts({ media_files: 0 })).toEqual([]);
+  });
+
+  it('counts toward the overall bar while it runs, and a job without it reads it as skipped', () => {
+    const seeded = buildInitialProgress({ pages: true, media: true }, { pages: 1, media: 4 });
+    const halfway = applyPhaseUpdates(seeded, [
+      { phase: 'pages', status: 'done', done: 1, total: 1 },
+      { phase: 'media', status: 'running', done: 2, total: 4 },
+    ]);
+    expect(overallPercent(halfway)).toBe(75);
+
+    const { media: _media, ...phases } = seeded.phases;
+    const legacy = { ...seeded, phases } as ImportProgress;
+    expect(
+      overallPercent(applyPhaseUpdate(legacy, { phase: 'pages', status: 'done', done: 1 }))
+    ).toBe(100);
+  });
+});
+
 describe('a job created before links were copied (no `links` phase)', () => {
   const legacy = (): ImportProgress => {
     const progress = buildInitialProgress({ config: true, pages: true });

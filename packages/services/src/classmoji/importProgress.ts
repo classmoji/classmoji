@@ -22,8 +22,9 @@
  * happening), while progress carries `pages` and `slides` as SEPARATE counted
  * phases. One column value, `content`, covers both — see CONTENT_PHASE_KEYS.
  * `forms` has no column value at all: the create request copies forms itself,
- * with the repositories, so no run is ever in that phase. `links` is its own
- * column value: the run's last phase, after modules.
+ * with the repositories, so no run is ever in that phase. `media` (the files of
+ * the source's media library, copied after the content) and `links` are their
+ * own column values; `links` is the run's last phase, after modules.
  */
 
 /** Per-phase lifecycle. `skipped` means the user never selected that phase. */
@@ -35,6 +36,7 @@ export type ImportPhaseName =
   | 'repositories'
   | 'templates'
   | 'content'
+  | 'media'
   | 'modules'
   | 'links';
 
@@ -46,6 +48,7 @@ export type ImportPhaseKey =
   | 'templates'
   | 'pages'
   | 'slides'
+  | 'media'
   | 'modules'
   | 'links';
 
@@ -62,6 +65,7 @@ export const COUNTED_PHASE_KEYS = [
   'templates',
   'pages',
   'slides',
+  'media',
 ] as const;
 
 /** Stable render order for the per-phase breakdown. */
@@ -72,6 +76,7 @@ export const IMPORT_PHASE_ORDER: readonly ImportPhaseKey[] = [
   'templates',
   'pages',
   'slides',
+  'media',
   'modules',
   'links',
 ];
@@ -84,6 +89,7 @@ export const IMPORT_PHASE_LABELS: Record<ImportPhaseKey, string> = {
   templates: 'Template repositories',
   pages: 'Pages',
   slides: 'Slide decks',
+  media: 'Media files',
   modules: 'Modules',
   links: 'Linked materials',
 };
@@ -168,6 +174,13 @@ export interface ImportProgress {
     templates: CountedPhaseProgress;
     pages: CountedPhaseProgress;
     slides: CountedPhaseProgress;
+    /**
+     * The files of the source's media library, copied after the content (those
+     * the content references are copied with it, and counted here as already
+     * in place). Absent on jobs created before the library was copied: every
+     * reader treats a missing phase as `skipped`, and the run never starts it.
+     */
+    media?: CountedPhaseProgress;
     modules: SummaryPhaseProgress;
     /**
      * The links between coursework and content (a quiz's source material, an
@@ -257,6 +270,7 @@ export interface ImportPhaseSelections {
   templates?: boolean;
   pages?: boolean;
   slides?: boolean;
+  media?: boolean;
   modules?: boolean;
   links?: boolean;
 }
@@ -271,6 +285,8 @@ export interface ImportPhaseCounts {
   templates?: number;
   pages?: number;
   slides?: number;
+  /** The source's media library files (`libraryRowsWhere`). */
+  media?: number;
 }
 
 const countedPhase = (selected: boolean, total: number): CountedPhaseProgress => ({
@@ -300,6 +316,7 @@ export function buildInitialProgress(
       templates: countedPhase(!!selections.templates, counts.templates ?? 0),
       pages: countedPhase(!!selections.pages, counts.pages ?? 0),
       slides: countedPhase(!!selections.slides, counts.slides ?? 0),
+      media: countedPhase(!!selections.media, counts.media ?? 0),
       modules: summaryPhase(!!selections.modules),
       links: summaryPhase(!!selections.links),
     },
@@ -364,7 +381,7 @@ export function applyPhaseUpdate(
   const phases = { ...progress.phases };
 
   if (isCountedKey(phase)) {
-    // A phase a job created before it existed lacks (see `forms`) starts skipped.
+    // A phase a job created before it existed lacks (see `forms`, `media`) starts skipped.
     const current = progress.phases[phase] ?? countedPhase(false, 0);
     const next: CountedPhaseProgress = { ...current };
     if (update.status !== undefined) next.status = update.status;
@@ -469,6 +486,11 @@ export interface ImportSummaryCounts {
   calendar_events?: number;
   pages?: number;
   slides?: number;
+  /**
+   * Files of the source's media library with a copy in the new class after the
+   * run, referenced by the copied content or not, whichever attempt copied them.
+   */
+  media_files?: number;
   modules?: number;
   duplicated_templates?: number;
   /**
@@ -507,6 +529,7 @@ export function buildSummaryParts(counts: ImportSummaryCounts): string[] {
   if (counts.calendar_events) parts.push(plural(counts.calendar_events, 'calendar event'));
   if (counts.pages) parts.push(plural(counts.pages, 'page'));
   if (counts.slides) parts.push(plural(counts.slides, 'slide deck'));
+  if (counts.media_files) parts.push(plural(counts.media_files, 'media file'));
   if (counts.modules) parts.push(plural(counts.modules, 'module'));
   if (counts.duplicated_templates) {
     parts.push(plural(counts.duplicated_templates, 'duplicated template'));
@@ -555,6 +578,7 @@ const FINISHED_COUNT_KEYS = [
   'calendar_events',
   'pages',
   'slides',
+  'media_files',
   'modules',
   'duplicated_templates',
   'content_links',
@@ -657,6 +681,7 @@ const FAILED_PHASES: readonly string[] = [
   'repositories',
   'templates',
   'content',
+  'media',
   'modules',
   'links',
 ];
