@@ -177,7 +177,36 @@ export interface CreatePlan {
   };
   /** What the import would copy, or null without one. */
   import: classroomImportService.ImportPlan | null;
+  /**
+   * The refusals the create can still give after this dry run passed, for
+   * this provider and these checks (`refusalsStillPossible`), in order.
+   */
+  refusalsStillPossible: CreateRefusalReason[];
 }
+
+/**
+ * What a create can still refuse once its dry run passed: what can change in
+ * between (the slug, or on Github the content repository, taken meanwhile;
+ * the plan limit, re-checked as the class is made), the app's reconnection
+ * when the dry run could not check it (`will_reconnect`), and the class
+ * subgroup's outcomes when Gitlab could not say whether its path is free.
+ */
+export const refusalsStillPossible = (
+  provider: CreatePlan['provider'],
+  checks: CreatePlan['checks']
+): CreateRefusalReason[] => [
+  'slug_taken',
+  'active_class_limit',
+  ...(provider === 'GITHUB'
+    ? (['content_repo_taken', 'content_repo_exists', 'content_repo_race'] as const)
+    : []),
+  ...(checks.app === 'will_reconnect'
+    ? (['github_app_not_connected', 'github_org_renamed', 'github_rate_limited'] as const)
+    : []),
+  ...(checks.subgroup === 'unverified'
+    ? (['gitlab_subgroup_exists', 'gitlab_subgroup_failed'] as const)
+    : []),
+];
 
 /** A dry run's answer: the plan, or the refusal the create would give. */
 export type CreateDryRunOutcome = { ok: true; dryRun: true; plan: CreatePlan } | CreateRefusal;
@@ -301,7 +330,10 @@ async function dryRunPlan({
   slugOrgLogin: string;
   slugTakenHint: string;
   state: classroomImportService.ImportRequestState;
-  plan: Omit<CreatePlan, 'slug' | 'import' | 'subgroupPath' | 'checks'> & {
+  plan: Omit<
+    CreatePlan,
+    'slug' | 'import' | 'subgroupPath' | 'checks' | 'refusalsStillPossible'
+  > & {
     checks: Omit<CreatePlan['checks'], 'subgroup'>;
   };
   /**
@@ -328,15 +360,17 @@ async function dryRunPlan({
       subgroupCheck = (error as { status?: number })?.status === 404 ? 'available' : 'unverified';
     }
   }
+  const checks = { ...plan.checks, subgroup: subgroupCheck };
   return {
     ok: true,
     dryRun: true,
     plan: {
       ...plan,
-      checks: { ...plan.checks, subgroup: subgroupCheck },
+      checks,
       slug: { requested: slug, likely },
       subgroupPath,
       import: planned.plan,
+      refusalsStillPossible: refusalsStillPossible(plan.provider, checks),
     },
   };
 }

@@ -465,6 +465,13 @@ describe('the plan is what the create would make', () => {
         organizationRow: 'exists',
       },
       import: null,
+      refusalsStillPossible: [
+        'slug_taken',
+        'active_class_limit',
+        'content_repo_taken',
+        'content_repo_exists',
+        'content_repo_race',
+      ],
     });
     expect(stored.slug).toBe(plan.slug.likely);
   });
@@ -535,6 +542,34 @@ describe('the plan is what the create would make', () => {
       expect(mocks.swapActive).not.toHaveBeenCalled();
     }
   );
+
+  it('Github: an app the dry run could not check adds its reconnect outcomes', async () => {
+    mocks.gitOrgFindUnique.mockResolvedValue({ ...GIT_ORG, github_installation_id: null });
+    expect(planOf(await githubDry()).refusalsStillPossible).toEqual([
+      'slug_taken',
+      'active_class_limit',
+      'content_repo_taken',
+      'content_repo_exists',
+      'content_repo_race',
+      'github_app_not_connected',
+      'github_org_renamed',
+      'github_rate_limited',
+    ]);
+  });
+
+  it('Gitlab: the subgroup outcomes only when its path could not be checked', async () => {
+    expect(planOf(await gitlabDry()).refusalsStillPossible).toEqual([
+      'slug_taken',
+      'active_class_limit',
+    ]);
+    mocks.getGroup.mockRejectedValue(new Error('network'));
+    expect(planOf(await gitlabDry()).refusalsStillPossible).toEqual([
+      'slug_taken',
+      'active_class_limit',
+      'gitlab_subgroup_exists',
+      'gitlab_subgroup_failed',
+    ]);
+  });
 
   it("carries the import's plan as `planImport` answers it", async () => {
     const importPlan = { source: { id: 'class-src' }, counts: { quizzes: 3 } };
