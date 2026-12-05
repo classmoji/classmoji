@@ -157,6 +157,38 @@ describe('joinGitOrganization', () => {
     );
   });
 
+  it("sends a co-owner's invite with the staff team and leaves the row pending", async () => {
+    mocks.userFindUnique.mockResolvedValue(githubIdentity);
+    mocks.membershipState.mockResolvedValue('none');
+    mocks.getTeam.mockResolvedValue({ id: 9, slug: 'cs10-assistants' });
+
+    const result = await run('GITHUB', 'OWNER');
+
+    // The team of the membership's own role: every staff role shares one.
+    expect(mocks.getTeam).toHaveBeenCalledWith(
+      expect.anything(),
+      'cs10-org',
+      expect.objectContaining({ id: 'class-x' }),
+      'OWNER'
+    );
+    expect(mocks.inviteToOrganization).toHaveBeenCalledWith('cs10-org', '42', [9]);
+    // Accepted later, when Github says they joined.
+    expect(mocks.membershipUpdateById).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: true,
+      outcome: 'invited',
+      invitationUrl: 'https://github.com/orgs/cs10-org/invitation',
+    });
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      user_id: 'user-a',
+      classroom_id: 'class-x',
+      role: 'OWNER',
+      resource_id: 'user-a',
+      data: { tool: 'web:roster.join_link', membership_id: 'mem-a', outcome: 'invited' },
+    });
+  });
+
   it('leaves the membership pending when the activation cannot be queued', async () => {
     mocks.userFindUnique.mockResolvedValue(githubIdentity);
     mocks.membershipState.mockResolvedValue('active');
