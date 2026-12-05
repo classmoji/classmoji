@@ -97,6 +97,45 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
     auditRows: await prisma.auditLog.count({ where: { user_id: userId } }),
   });
 
+  /**
+   * Every table of the public schema, read from the database (so a table
+   * added later is in it): its row count and the newest transaction that
+   * wrote a row of it (`xmin`), so an update shows as well as an insert.
+   */
+  const everyTable = async () => {
+    const tables = await prisma.$queryRawUnsafe<Array<{ tablename: string }>>(
+      `SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`
+    );
+    const rows = await prisma.$queryRawUnsafe<Array<{ t: string; n: bigint; x: bigint | null }>>(
+      tables
+        .map(
+          ({ tablename }) =>
+            `SELECT '${tablename.replace(/'/g, "''")}' AS t, count(*) AS n, ` +
+            `max(xmin::text::bigint) AS x FROM "${tablename.replace(/"/g, '""')}"`
+        )
+        .join(' UNION ALL ')
+    );
+    return Object.fromEntries(rows.map(r => [r.t, `${r.n}:${r.x ?? ''}`]));
+  };
+
+  /**
+   * Runs `dryRun` between two reads of every table and answers the tables
+   * that changed, or none. Other test files write while this one runs, so a
+   * window with a change is tried again: a write of the dry run's own shows
+   * in every window, another file's rarely twice in a row.
+   */
+  const tablesChangedBy = async (dryRun: () => Promise<unknown>) => {
+    let changed: string[] = [];
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const before = await everyTable();
+      await dryRun();
+      const after = await everyTable();
+      changed = Object.keys(after).filter(t => after[t] !== before[t]);
+      if (changed.length === 0) return [];
+    }
+    return changed;
+  };
+
   beforeAll(async () => {
     vi.stubEnv('TRIGGER_SECRET_KEY', 'tr_dev_integration');
     vi.stubEnv('TRIGGER_ACCESS_TOKEN', '');
@@ -215,6 +254,54 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
     expect(stored.git_namespace).toBe(dry.plan.subgroupPath);
   });
 
+  it('a dry run writes to no table, on Github or on Gitlab', async () => {
+    const creator = await makeUser('every-table');
+    await prisma.gitLabConnection.create({
+      data: {
+        user_id: creator,
+        gitlab_user_id: `gl-every-${suite}`,
+        gitlab_username: `gl-every-${suite}`,
+        access_token: 'token',
+      },
+    });
+    git.groups = [{ id: 4343, full_path: `school-${suite}/every` }];
+
+    // The check sees a write that changes no row count: an update.
+    const before = await everyTable();
+    await prisma.user.update({ where: { id: creator }, data: { name: `Every ${suite}` } });
+    const after = await everyTable();
+    expect(Object.keys(after).filter(t => after[t] !== before[t])).toContain('users');
+
+    const common = {
+      userId: creator,
+      actor: actorFor(creator),
+      tools: TOOLS,
+      dryRun: true as const,
+    };
+
+    expect(
+      await tablesChangedBy(async () => {
+        const dry = await classroomCreate.createGithub({
+          ...common,
+          githubToken: 'gh-token',
+          gitOrgId: githubOrg.id,
+          name: `Every ${suite}`,
+        });
+        if (!dry.ok) throw new Error(dry.message);
+      })
+    ).toEqual([]);
+    expect(
+      await tablesChangedBy(async () => {
+        const dry = await classroomCreate.createGitlab({
+          ...common,
+          groupId: '4343',
+          name: `Every ${suite}`,
+        });
+        if (!dry.ok) throw new Error(dry.message);
+      })
+    ).toEqual([]);
+  });
+
   describe('the import plan', () => {
     let ownerA: string;
     let ownerB: string;
@@ -300,7 +387,7 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
       const prepared = await classroomImport.prepare(ownerA, importConfig(X));
       if ('error' in prepared) throw new Error(prepared.error);
 
-      expect(await classroomImport.planImport(prepared.state)).toEqual({
+      expect(await classroomImport.planImport(prepared.state, ownerA)).toEqual({
         plan: {
           source: {
             id: X,
@@ -338,9 +425,15 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
       });
       const prepared = await classroomImport.prepare(ownerA, importConfig(X));
       if ('error' in prepared) throw new Error(prepared.error);
-      expect(await classroomImport.planImport({ ...prepared.state, preparedFor: ownerB })).toEqual({
+      expect(
+        await classroomImport.planImport({ ...prepared.state, preparedFor: ownerB }, ownerB)
+      ).toEqual({
         error: 'You must own or teach the source classroom to import from it',
       });
+      // A state handed in for another user than the one it was checked for.
+      await expect(classroomImport.planImport(prepared.state, ownerB)).rejects.toThrow(
+        'the state was prepared for another user'
+      );
     });
 
     it('a dry run with an import writes no job and no row', async () => {

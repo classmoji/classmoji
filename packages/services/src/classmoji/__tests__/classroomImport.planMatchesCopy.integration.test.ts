@@ -65,7 +65,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
   const planned = async (request: Request) => {
     const prepared = await classroomImport.prepare(owner, { sourceClassroomId: S, ...request });
     if ('error' in prepared) throw new Error(prepared.error);
-    const plan = await classroomImport.planImport(prepared.state);
+    const plan = await classroomImport.planImport(prepared.state, owner);
     if ('error' in plan || !plan.plan) throw new Error('expected a plan');
     return plan.plan;
   };

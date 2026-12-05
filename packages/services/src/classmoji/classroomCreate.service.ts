@@ -277,12 +277,15 @@ interface CreateCommon {
  * and the import's plan.
  */
 async function dryRunPlan({
+  userId,
   slug,
   slugOrgLogin,
   slugTakenHint,
   state,
   plan,
 }: {
+  /** The creator, the user `prepare` checked the import for. */
+  userId: string;
   slug: string;
   slugOrgLogin: string;
   slugTakenHint: string;
@@ -294,7 +297,7 @@ async function dryRunPlan({
 }): Promise<CreateDryRunOutcome> {
   const likely = await firstFreeClassroomSlug(slug, slugOrgLogin);
   if (!likely) return refuse('slug_taken', slugTakenMessage(slug, slugTakenHint));
-  const planned = await classroomImportService.planImport(state);
+  const planned = await classroomImportService.planImport(state, userId);
   if ('error' in planned) return refuse('import_refused', planned.error);
   const { subgroupParent, ...rest } = plan;
   return {
@@ -594,7 +597,10 @@ export async function createGithub({
 
   // A dry run stops where the create would commit.
   if (dryRun) {
+    // The create stores the name as given; anything but a string fails it.
+    if (typeof name !== 'string') return refuse('name_required', 'Classroom name is required');
     return dryRunPlan({
+      userId: user.id,
       slug,
       slugOrgLogin: org.login,
       slugTakenHint: 'pick a different slug',
@@ -602,7 +608,7 @@ export async function createGithub({
       plan: {
         provider: 'GITHUB',
         organization: org.login,
-        name: name as string,
+        name,
         status: gate.status,
         contentRepo,
         subgroupParent: null,
@@ -866,10 +872,10 @@ export async function createGitlab({
   }
   const groupShortName = group.full_path.split('/').pop() ?? group.full_path;
 
-  // A dry run stops where the create would commit (the group's row is null
-  // only in one: nothing was recorded).
-  if (!gitOrg) {
+  // A dry run stops where the create would commit.
+  if (dryRun) {
     return dryRunPlan({
+      userId,
       slug,
       slugOrgLogin: groupShortName,
       slugTakenHint: 'pick another name',
@@ -892,6 +898,8 @@ export async function createGitlab({
       },
     });
   }
+  // Recorded above whenever this is not a dry run.
+  if (!gitOrg) throw new Error('classroomCreate: the Gitlab group has no row outside a dry run');
   const contentNamespace = await pickContentNamespace(gitOrg.id, gitOrg.login, slug);
 
   let classroom;

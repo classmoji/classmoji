@@ -360,6 +360,15 @@ describe('a dry run gives every refusal the create gives, with the same reason a
     expectNothingWritten();
   });
 
+  it('Github: refuses a name that is not a string, as name_required, where the create would fail on it', async () => {
+    expect(await githubDry({ name: 42, slug: 'web-dev' })).toEqual({
+      ok: false,
+      reason: 'name_required',
+      message: 'Classroom name is required',
+    });
+    expectNothingWritten();
+  });
+
   it('answers the refusal of an import whose source can no longer be read', async () => {
     mocks.planImport.mockResolvedValue({
       error: 'You must own or teach the source classroom to import from it',
@@ -381,7 +390,7 @@ describe('a dry run writes nothing', () => {
     expect(mocks.reposGet).toHaveBeenCalledTimes(1);
     expect(mocks.prepare).toHaveBeenCalledExactlyOnceWith('user-1', importConfig);
     expect(mocks.allowanceFor).toHaveBeenCalledExactlyOnceWith('user-1');
-    expect(mocks.planImport).toHaveBeenCalledExactlyOnceWith(NO_IMPORT);
+    expect(mocks.planImport).toHaveBeenCalledExactlyOnceWith(NO_IMPORT, 'user-1');
     expectNothingWritten();
   });
 

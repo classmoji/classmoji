@@ -360,10 +360,17 @@ export interface ImportPlan {
  * longer be read.
  */
 export async function planImport(
-  state: ImportRequestState
+  state: ImportRequestState,
+  userId: string
 ): Promise<{ error: string } | { plan: ImportPlan | null }> {
+  // A programmer error, as in `run`: the state's checks were another user's.
+  // The source is read for this user below, so a state naming a classroom
+  // they may not import from is refused, never planned.
+  if (state.preparedFor !== userId) {
+    throw new Error('classroomImport.planImport: the state was prepared for another user');
+  }
   if (!state.importRequested || !state.sourceClassroomId) return { plan: null };
-  const source = await loadImportSource(state.preparedFor, state.sourceClassroomId);
+  const source = await loadImportSource(userId, state.sourceClassroomId);
   if (!source) return { error: SOURCE_REFUSAL };
 
   const { configSelections: settings, contentSelections: content } = state;
