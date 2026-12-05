@@ -344,16 +344,74 @@ describe('import-links: the child', () => {
     expect(Object.keys(progress.counts ?? {}).sort()).toEqual(['calendar_links', 'content_links']);
   });
 
-  it('a failed ordering fails the phase (it is retried like the links)', async () => {
-    jobRow = jobWith(buildInitialProgress({ links: true }));
-    copyImportLinks.mockResolvedValue({
-      content_links: 0,
-      placed_links: 0,
-      calendar_links: 0,
-      left_out: 0,
+  describe('the link copy, the ordering and the start page never skip one another', () => {
+    const withStartPage = () =>
+      jobWith({
+        ...withCounts(
+          withIdMaps(buildInitialProgress({ pages: true, links: true }), {
+            pages: { 'p-src': 'p-copy' },
+          }),
+          { content_links: 1, calendar_links: 2 }
+        ),
+        start_page_source_id: 'p-src',
+      });
+    const phase = () =>
+      (jobRow?.progress as { phases: { links: { status: string } } }).phases.links.status;
+    const counts = () => (jobRow?.progress as { counts: Record<string, number> }).counts;
+
+    it('a failed link copy still orders and sets the start page, then fails the phase', async () => {
+      jobRow = withStartPage();
+      copyImportLinks.mockRejectedValueOnce(new Error('links away'));
+      await expect(runLinks({ importJobId: 'job-1' })).rejects.toThrow('links away');
+      expect(orderImportedModuleAssignments).toHaveBeenCalledTimes(1);
+      expect(placeStartPage).toHaveBeenCalledTimes(1);
+      // Failed, so the job can be retried (a COMPLETED one cannot); no warning
+      // to go stale once a retry copies them.
+      expect(jobRow?.warnings).toEqual([]);
+      expect(phase()).not.toBe('done');
+      // The counts the create request seeded stay.
+      expect(counts()).toMatchObject({ content_links: 1, calendar_links: 2 });
+      expect(saveManifest).not.toHaveBeenCalled();
     });
-    orderImportedModuleAssignments.mockRejectedValueOnce(new Error('db away'));
-    await expect(runLinks({ importJobId: 'job-1' })).rejects.toThrow('db away');
+
+    it('a failed start page still copies the links, and warns; the phase is done', async () => {
+      jobRow = withStartPage();
+      copyImportLinks.mockResolvedValue({
+        content_links: 4,
+        placed_links: 0,
+        calendar_links: 5,
+        left_out: 0,
+      });
+      placeStartPage.mockRejectedValueOnce(new Error('settings away'));
+      await runLinks({ importJobId: 'job-1' });
+      expect(copyImportLinks).toHaveBeenCalledTimes(1);
+      expect(jobRow?.warnings).toEqual(['start page: failed to set the start page: settings away']);
+      expect(phase()).toBe('done');
+      expect(counts()).toMatchObject({ content_links: 4, calendar_links: 5 });
+    });
+
+    it('both failing: the phase fails on the links, with no start-page warning its retry would leave stale', async () => {
+      jobRow = withStartPage();
+      copyImportLinks.mockRejectedValueOnce(new Error('links away'));
+      placeStartPage.mockRejectedValueOnce(new Error('settings away'));
+      await expect(runLinks({ importJobId: 'job-1' })).rejects.toThrow('links away');
+      expect(placeStartPage).toHaveBeenCalledTimes(1);
+      expect(jobRow?.warnings).toEqual([]);
+    });
+
+    it('a failed ordering still copies the links and sets the start page, then fails the phase', async () => {
+      jobRow = withStartPage();
+      copyImportLinks.mockResolvedValue({
+        content_links: 0,
+        placed_links: 0,
+        calendar_links: 0,
+        left_out: 0,
+      });
+      orderImportedModuleAssignments.mockRejectedValueOnce(new Error('db away'));
+      await expect(runLinks({ importJobId: 'job-1' })).rejects.toThrow('db away');
+      expect(copyImportLinks).toHaveBeenCalledTimes(1);
+      expect(placeStartPage).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('reads a job with no maps as empty ones', async () => {

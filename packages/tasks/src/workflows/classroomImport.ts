@@ -1265,7 +1265,10 @@ export const importModulesTask = task({
  * A link with an end that was not copied is left out and logged, never warned:
  * the importer did not choose that end. Database only and idempotent (each
  * copy's id is derived from its source row), so a retry adds what a failed
- * run missed and nothing twice; the counts are the links in place. When it
+ * run missed and nothing twice; the counts are the links in place. The link
+ * copy, the ordering and the start page each run whatever became of the
+ * others; a failed link copy or ordering then fails the phase (retried as
+ * above, and a failed job can be retried), a failed start page alone warns. When it
  * placed a page or deck on a repository or assignment, the content manifest
  * is rebuilt (best effort), since the content phase wrote it without them.
  *
@@ -1292,41 +1295,76 @@ export const importLinksTask = task({
     await writer.flush();
 
     const idMaps = job.progress.id_maps ?? {};
-    const summary = await ClassmojiService.importLinks.copyImportLinks({
-      sourceClassroomId: job.source_classroom_id,
-      targetClassroomId: job.classroom_id,
-      idMaps: {
-        repositories: idMaps.repositories ?? {},
-        quizzes: idMaps.quizzes ?? {},
-        pages: idMaps.pages ?? {},
-        slides: idMaps.slides ?? {},
-        forms: idMaps.forms ?? {},
-        calendar_events: idMaps.calendar_events ?? {},
-      },
-    });
+    // Three steps, each on its own: a failure of one never skips another
+    // (the start page does not wait on the links, nor they on it). A failed
+    // link copy or ordering then fails the phase, once every step has run, so
+    // a database blip retries it and a failed job can be retried (a COMPLETED
+    // one cannot); each step is idempotent. A failed start page alone is a
+    // warning, and the phase is done.
+    let summary: Awaited<ReturnType<typeof ClassmojiService.importLinks.copyImportLinks>> | null =
+      null;
+    let failure: unknown = null;
+    try {
+      summary = await ClassmojiService.importLinks.copyImportLinks({
+        sourceClassroomId: job.source_classroom_id,
+        targetClassroomId: job.classroom_id,
+        idMaps: {
+          repositories: idMaps.repositories ?? {},
+          quizzes: idMaps.quizzes ?? {},
+          pages: idMaps.pages ?? {},
+          slides: idMaps.slides ?? {},
+          forms: idMaps.forms ?? {},
+          calendar_events: idMaps.calendar_events ?? {},
+        },
+      });
+    } catch (error: unknown) {
+      logger.error('import: link copy failed', { importJobId, error: errText(error) });
+      failure ??= error;
+    }
     // Each copied module's assignments in the source's order, now that the
     // modules phase has added the quiz assignments after the request's.
-    await ClassmojiService.importLinks.orderImportedModuleAssignments({
-      sourceClassroomId: job.source_classroom_id,
-      targetClassroomId: job.classroom_id,
-      idMaps: {
-        modules: idMaps.modules ?? {},
-        repositories: idMaps.repositories ?? {},
-        quizzes: idMaps.quizzes ?? {},
-        forms: idMaps.forms ?? {},
-      },
-    });
+    try {
+      await ClassmojiService.importLinks.orderImportedModuleAssignments({
+        sourceClassroomId: job.source_classroom_id,
+        targetClassroomId: job.classroom_id,
+        idMaps: {
+          modules: idMaps.modules ?? {},
+          repositories: idMaps.repositories ?? {},
+          quizzes: idMaps.quizzes ?? {},
+          forms: idMaps.forms ?? {},
+        },
+      });
+    } catch (error: unknown) {
+      logger.error('import: ordering module assignments failed', {
+        importJobId,
+        error: errText(error),
+      });
+      failure ??= error;
+    }
     // The student start page: the create request wrote the dashboard in
     // place of a source page; now that pages exist, point it at that page's
     // copy (unless the owner has picked another since).
     if (job.progress.start_page_source_id) {
-      await ClassmojiService.importLinks.placeStartPage({
-        targetClassroomId: job.classroom_id,
-        sourcePageId: job.progress.start_page_source_id,
-        pages: idMaps.pages,
-      });
+      try {
+        await ClassmojiService.importLinks.placeStartPage({
+          targetClassroomId: job.classroom_id,
+          sourcePageId: job.progress.start_page_source_id,
+          pages: idMaps.pages,
+        });
+      } catch (error: unknown) {
+        logger.error('import: start page failed', { importJobId, error: errText(error) });
+        // When the phase fails anyway its retry sets it again: no warning to
+        // go stale. Otherwise the warning is the only word of it.
+        if (!failure) {
+          writer.addWarnings([`start page: failed to set the start page: ${errText(error)}`]);
+        }
+      }
     }
-    if (summary.left_out > 0) {
+    if (failure) {
+      await writer.flush();
+      throw failure;
+    }
+    if (summary && summary.left_out > 0) {
       logger.info('import: links left out (an end was not copied)', {
         importJobId,
         leftOut: summary.left_out,
@@ -1336,7 +1374,7 @@ export const importLinksTask = task({
     // and the content phase saved it before any link existed. Rebuilt from
     // the target's rows, best effort, as the content phase does. A push that
     // failed answers false rather than throwing, and warns the same.
-    if (summary.placed_links > 0) {
+    if (summary && summary.placed_links > 0) {
       try {
         const saved = await ClassmojiService.contentManifest.saveManifest(job.classroom_id);
         if (!saved) writer.addWarnings(['manifest: failed to refresh target manifest']);
@@ -1345,14 +1383,21 @@ export const importLinksTask = task({
       }
     }
 
-    writer.mergeCounts({
-      content_links: summary.content_links,
-      calendar_links: summary.calendar_links,
-    });
+    // A failed link copy keeps the counts the create request seeded.
+    if (summary) {
+      writer.mergeCounts({
+        content_links: summary.content_links,
+        calendar_links: summary.calendar_links,
+      });
+    }
     writer.patch({
       phase: 'links',
       status: 'done',
-      summary: `${summary.content_links} content link${summary.content_links === 1 ? '' : 's'}, ${summary.calendar_links} calendar link${summary.calendar_links === 1 ? '' : 's'}`,
+      ...(summary
+        ? {
+            summary: `${summary.content_links} content link${summary.content_links === 1 ? '' : 's'}, ${summary.calendar_links} calendar link${summary.calendar_links === 1 ? '' : 's'}`,
+          }
+        : {}),
     });
     await writer.flush();
 
