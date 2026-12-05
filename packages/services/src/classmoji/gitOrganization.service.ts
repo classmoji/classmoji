@@ -130,30 +130,25 @@ export interface SyncedInstallation {
 }
 
 /**
- * Sync the GitHub App installations accessible to a user into our database.
+ * The GitHub App installations a user can see, read live from GitHub
+ * (`GET /user/installations`) with the user's token, without writing anything:
+ * only Organization accounts that pass `validateInstallationIdentity`.
  *
- * Reads installations live from GitHub (`GET /user/installations`) and upserts a
- * GitOrganization row for each Organization-account installation. This is what
- * lets the create-classroom flow show a just-installed org immediately, without
- * waiting for the async `installation.created` webhook (which performs the same
- * idempotent upsert as a backup and handles uninstall).
+ * The list is read with the USER's token, so it is a list of installations that
+ * user can see — including installations of OTHER GitHub Apps they administer,
+ * and suspended ones. Those would name an id that mints no token, so the same
+ * gate the webhook and the repair path run keeps them out. A personal account
+ * is skipped quietly (that is the documented filter, not an anomaly); anything
+ * else is logged.
  *
- * Only Organization accounts are returned — the create-classroom action verifies
- * org admin rights, so personal-account installations aren't selectable orgs.
- *
- * Every row written here goes through `validateInstallationIdentity` first. The
- * list is read with the USER's token, so it is a list of installations that user
- * can see — including installations of OTHER GitHub Apps they administer, and
- * suspended ones. Upserting those straight through would write an id that mints
- * no token and then show the org as connected; the same gate the webhook and the
- * repair path run keeps them out. A personal account is skipped quietly (that is
- * the documented filter, not an anomaly); anything else is logged.
+ * A list of what the user can see, not of what they administer: the create
+ * checks admin rights again with the user's own token.
  *
  * @param {Octokit} octokit - Octokit authenticated with the user's token
  *   (from `GitHubProvider.getUserOctokit`).
- * @returns {Promise<SyncedInstallation[]>} the synced Organization installations.
+ * @returns {Promise<SyncedInstallation[]>} the Organization installations.
  */
-export const syncUserInstallations = async (octokit: Octokit): Promise<SyncedInstallation[]> => {
+export const listUserInstallations = async (octokit: Octokit): Promise<SyncedInstallation[]> => {
   const installations = await octokit.paginate(
     octokit.rest.apps.listInstallationsForAuthenticatedUser,
     { per_page: 100 }
@@ -180,6 +175,31 @@ export const syncUserInstallations = async (octokit: Octokit): Promise<SyncedIns
 
     orgInstallations.push(validation.synced);
   }
+
+  return orgInstallations;
+};
+
+/**
+ * Sync the GitHub App installations accessible to a user into our database.
+ *
+ * Reads installations live from GitHub (`listUserInstallations`) and upserts a
+ * GitOrganization row for each Organization-account installation. This is what
+ * lets the create-classroom flow show a just-installed org immediately, without
+ * waiting for the async `installation.created` webhook (which performs the same
+ * idempotent upsert as a backup and handles uninstall).
+ *
+ * Only Organization accounts are returned — the create-classroom action verifies
+ * org admin rights, so personal-account installations aren't selectable orgs.
+ *
+ * Every row written here went through `validateInstallationIdentity` first
+ * (`listUserInstallations`).
+ *
+ * @param {Octokit} octokit - Octokit authenticated with the user's token
+ *   (from `GitHubProvider.getUserOctokit`).
+ * @returns {Promise<SyncedInstallation[]>} the synced Organization installations.
+ */
+export const syncUserInstallations = async (octokit: Octokit): Promise<SyncedInstallation[]> => {
+  const orgInstallations = await listUserInstallations(octokit);
 
   await Promise.all(
     orgInstallations.map(inst =>

@@ -39,6 +39,7 @@ import {
 import { readOrganizationAdmin } from '../git/githubOrgAdmin.ts';
 import {
   addServiceAudit,
+  NO_SERVICE_AUDIT,
   recordForActor,
   type AuditActor,
   type ServiceAudit,
@@ -110,9 +111,9 @@ export type CreateOutcome =
       /** The source's org or group when this environment could not read it, else null. */
       unreachableSourceOrg: string | null;
       /**
-       * The CLASSROOM / CREATE row and the rows the import's `run` wrote:
-       * written, or owed and not written. The archive swap and the background
-       * run record their own.
+       * The CLASSROOM / CREATE row, the rows the import's `run` wrote and an
+       * archive swap's: written, or owed and not written. The background run
+       * records its own.
        */
       audit: ServiceAudit;
     }
@@ -146,8 +147,12 @@ export interface CreatePlan {
      */
     likely: string;
   };
-  /** ACTIVE, or LOCKED until "Archive X and continue" swaps it in. */
-  status: 'ACTIVE' | 'LOCKED';
+  /**
+   * The status a successful create answers with: ACTIVE. With "Archive X and
+   * continue" the class is made LOCKED and the swap then makes it ACTIVE; only
+   * a swap that fails leaves it LOCKED (the create's `activationWarning`).
+   */
+  status: 'ACTIVE';
   /** Github: the content repository's name. Null on Gitlab. */
   contentRepo: string | null;
   /** Gitlab: the class subgroup's path, from the likely slug. Null on Github. */
@@ -590,7 +595,11 @@ const recordCreate = (
     },
   });
 
-/** "Archive X and continue", once the new classroom is provisioned; null when not asked. */
+/**
+ * "Archive X and continue", once the new classroom is provisioned, for the
+ * creator with the actor's marks (`via`, the client) on the swap's rows;
+ * nothing when not asked.
+ */
 const finishSwap = (
   gate: Extract<CreateGate, { ok: true }>,
   classroomId: string,
@@ -605,8 +614,10 @@ const finishSwap = (
         userId,
         tool: tools.archiveAndContinue,
         impersonatedBy: actor.impersonatedBy ?? null,
+        ...(actor.via ? { via: actor.via } : {}),
+        ...(actor.clientId ? { clientId: actor.clientId } : {}),
       })
-    : Promise.resolve(null);
+    : Promise.resolve({ activationWarning: null, audit: NO_SERVICE_AUDIT });
 
 interface CreateGithubArgs extends CreateCommon {
   githubToken: string | null;
@@ -860,7 +871,7 @@ export async function createGithub({
         provider: 'GITHUB',
         organization: org.login,
         name,
-        status: gate.status,
+        status: 'ACTIVE',
         contentRepo,
         timeZone: initialTimeZone,
         archiveClassroomId: gate.archiveClassroomId,
@@ -988,17 +999,17 @@ export async function createGithub({
 
   // "Archive X and continue": only now that the class exists and its teams
   // were set up is the old class archived and this one made active.
-  const activationWarning = await finishSwap(gate, classroom.id, user.id, actor, tools);
+  const swap = await finishSwap(gate, classroom.id, user.id, actor, tools);
 
   return {
     ok: true,
     classroom: { id: classroom.id, slug: classroom.slug },
     successMessage,
-    activationWarning,
+    activationWarning: swap.activationWarning,
     importJobId,
     importWarnings,
     unreachableSourceOrg,
-    audit: addServiceAudit(audit, importAudit),
+    audit: addServiceAudit(addServiceAudit(audit, importAudit), swap.audit),
   };
 }
 
@@ -1139,7 +1150,7 @@ export async function createGitlab({
         provider: 'GITLAB',
         organization: group.full_path,
         name,
-        status: gate.status,
+        status: 'ACTIVE',
         contentRepo: null,
         timeZone: canonicalTimeZone(timezone),
         archiveClassroomId: gate.archiveClassroomId,
@@ -1303,16 +1314,16 @@ export async function createGitlab({
   });
 
   // "Archive X and continue": the subgroup exists now, so the swap can run.
-  const activationWarning = await finishSwap(gate, classroom.id, userId, actor, tools);
+  const swap = await finishSwap(gate, classroom.id, userId, actor, tools);
 
   return {
     ok: true,
     classroom: { id: classroom.id, slug: classroom.slug },
     successMessage,
-    activationWarning,
+    activationWarning: swap.activationWarning,
     importJobId,
     importWarnings,
     unreachableSourceOrg,
-    audit: addServiceAudit(audit, importAudit),
+    audit: addServiceAudit(addServiceAudit(audit, importAudit), swap.audit),
   };
 }

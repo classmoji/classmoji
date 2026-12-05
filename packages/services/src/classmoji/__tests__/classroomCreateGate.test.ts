@@ -17,6 +17,7 @@ const TOOL = 'web:classroom.create_archive_and_continue';
 beforeEach(() => {
   lifecycle.allowanceFor.mockReset();
   lifecycle.swapActive.mockReset();
+  lifecycle.swapActive.mockResolvedValue({ written: 2, missed: 0 });
 });
 
 describe('gateClassroomCreate', () => {
@@ -72,12 +73,33 @@ describe('finishArchiveAndContinue', () => {
         tool: TOOL,
         lifecycle,
       })
-    ).resolves.toBeNull();
+    ).resolves.toEqual({ activationWarning: null, audit: { written: 2, missed: 0 } });
+    // The web's rows: the tool alone, no surface marks.
     expect(lifecycle.swapActive).toHaveBeenCalledWith({
       activateClassroomId: 'new',
       archiveClassroomId: 'cs10',
       actorUserId: 'alice',
       tool: 'web:classroom.create_archive_and_continue',
+    });
+  });
+
+  it("passes a caller's surface marks to the swap's rows", async () => {
+    await finishArchiveAndContinue({
+      newClassroomId: 'new',
+      archiveClassroomId: 'cs10',
+      userId: 'alice',
+      tool: 'classroom_create',
+      via: 'mcp',
+      clientId: 'client-1',
+      lifecycle,
+    });
+    expect(lifecycle.swapActive).toHaveBeenCalledWith({
+      activateClassroomId: 'new',
+      archiveClassroomId: 'cs10',
+      actorUserId: 'alice',
+      tool: 'classroom_create',
+      via: 'mcp',
+      clientId: 'client-1',
     });
   });
 
@@ -93,7 +115,10 @@ describe('finishArchiveAndContinue', () => {
         tool: TOOL,
         lifecycle,
       })
-    ).resolves.toContain('still locked');
+    ).resolves.toMatchObject({
+      activationWarning: expect.stringContaining('still locked'),
+      audit: { written: 0, missed: 0 },
+    });
   });
 });
 
