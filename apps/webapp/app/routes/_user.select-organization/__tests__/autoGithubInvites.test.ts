@@ -87,8 +87,7 @@ describe('autoSendGithubInvites', () => {
   });
 
   it("sends a co-owner's invite in their own class only, with their role", async () => {
-    // Ada (user-a) is a pending owner of class X; Ben's owner row in class Y
-    // is not hers, and the lookup is bound to her user id.
+    // The lookup is bound to the signed-in user's id; only her rows come back.
     mocks.findMany.mockResolvedValue([membership('m-owner', 'class-x', 'OWNER')]);
     mocks.joinGitOrganization.mockResolvedValue({
       ok: true,

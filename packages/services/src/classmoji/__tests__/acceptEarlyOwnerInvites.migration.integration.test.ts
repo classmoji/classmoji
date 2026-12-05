@@ -163,6 +163,7 @@ describe.skipIf(!RUN)('accept_early_owner_invites migration (integration)', () =
       tx.classroomMembership.findMany({
         where: { id: { in: [...fixtures.keys()] } },
         select: { id: true, has_accepted_invite: true, updated_at: true },
+        orderBy: { id: 'asc' },
       });
 
     const before = await read(prisma);
