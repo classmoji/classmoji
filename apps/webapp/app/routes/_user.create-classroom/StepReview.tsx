@@ -238,8 +238,9 @@ const StepReview = ({
           <div className="text-gray-500">
             No repositories will be imported. You can add repositories later.
           </div>
-          {/* The modules bring quizzes without any repository. */}
-          {quizzesOffered && totalQuizzes > 0 && (
+          {/* The modules bring quizzes without any repository (none when quiz
+              import is not offered: quizzesToImport counts 0 then). */}
+          {totalQuizzes > 0 && (
             <div className="flex justify-between items-center mt-3">
               <span className="text-gray-500">Quizzes</span>
               <Tag color="purple" icon={<QuestionCircleOutlined />}>
