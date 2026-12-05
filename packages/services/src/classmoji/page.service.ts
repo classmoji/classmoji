@@ -1233,6 +1233,19 @@ export async function quickUpdate(pageId: string, updates: Prisma.PageUncheckedU
 }
 
 /**
+ * The page a classroom's student start page names, when students may land on
+ * it: a page OF THAT CLASSROOM, in the student menu and published. Read with
+ * every condition in the query, so another classroom's page is never read.
+ * Null otherwise (the start page then falls back to the dashboard).
+ */
+export async function findStudentStartPage(classroomId: string, pageId: string) {
+  return getPrisma().page.findFirst({
+    where: { id: pageId, classroom_id: classroomId, show_in_student_menu: true, is_draft: false },
+    select: { id: true },
+  });
+}
+
+/**
  * Find pages that should appear in student menu
  */
 export async function findForStudentMenu(classroomId: string) {

@@ -45,25 +45,13 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     return redirect('dashboard');
   }
 
-  // Specific page - verify it exists and is visible to students
+  // Specific page: one of THIS classroom's (the gate's), in the student menu
+  // and published, all decided by the query itself.
   if (defaultPage.startsWith('page:')) {
-    const pageId = defaultPage.replace('page:', '');
-
+    const pageId = defaultPage.slice('page:'.length);
     try {
-      const page = await ClassmojiService.page.findById(pageId, {
-        includeClassroom: false,
-      });
-
-      // Only redirect to a page of this classroom that is published and in
-      // the student menu.
-      if (
-        page &&
-        page.classroom_id === classroom.id &&
-        page.show_in_student_menu &&
-        !page.is_draft
-      ) {
-        return redirect(`pages/${page.id}`);
-      }
+      const page = await ClassmojiService.page.findStudentStartPage(classroom.id, pageId);
+      if (page) return redirect(`pages/${page.id}`);
     } catch {
       // Page not found or error - fall through to dashboard
     }
