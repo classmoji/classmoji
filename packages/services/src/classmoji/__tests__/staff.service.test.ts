@@ -355,6 +355,93 @@ describe('staff.addStaff', () => {
   });
 });
 
+/**
+ * Where a co-owner added on Github is left when the add's own acceptance step
+ * does not happen: the membership stays pending, and adding them again sends
+ * nothing (the class picker is what sends the invite again or accepts them).
+ */
+describe('staff.addStaff: a co-owner on Github', () => {
+  beforeEach(() => {
+    findByClassroomAndUser.mockResolvedValue(null);
+    membershipCreate.mockResolvedValue({ id: 'm-owner' });
+    inviteToOrganization.mockResolvedValue(undefined);
+  });
+
+  /** Ada already holds the OWNER row the first add created. */
+  const ownerRowExists = () => {
+    userFindFirst.mockResolvedValue({ id: 'u-1', login: 'ada', name: 'Ada L' });
+    findByClassroomAndUser.mockResolvedValue({
+      id: 'm-owner',
+      role: 'OWNER',
+      has_accepted_invite: false,
+    });
+  };
+
+  it('keeps the membership pending when the organization invite cannot be sent', async () => {
+    inviteToOrganization.mockRejectedValue(Object.assign(new Error('boom'), { status: 502 }));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await staff.addStaff({
+      actor: null,
+      classroomId: 'class-1',
+      login: 'ada',
+      role: 'OWNER',
+    });
+
+    // The add goes on: the row is written pending (the column's default),
+    // and nothing is queued to accept it.
+    expect(result).toMatchObject({ created: true, role: 'OWNER', alreadyOrgMember: false });
+    expect(membershipCreate).toHaveBeenCalledWith({
+      data: { classroom_id: 'class-1', user_id: 'u-1', role: 'OWNER' },
+    });
+    expect(triggerTask).not.toHaveBeenCalled();
+    expect(updateById).not.toHaveBeenCalled();
+    logged.mockRestore();
+
+    // Adding them again answers "already there" before any Github call.
+    vi.clearAllMocks();
+    ownerRowExists();
+    const again = await staff.addStaff({
+      actor: null,
+      classroomId: 'class-1',
+      login: 'ada',
+      role: 'OWNER',
+    });
+    expect(again).toMatchObject({ created: false, alreadyExists: true });
+    expect(inviteToOrganization).not.toHaveBeenCalled();
+    expect(triggerTask).not.toHaveBeenCalled();
+  });
+
+  it('keeps the membership pending when an organization member cannot be activated', async () => {
+    isUserMemberOfOrganization.mockResolvedValue(true);
+    triggerTask.mockRejectedValue(new Error('trigger down'));
+
+    await expect(
+      staff.addStaff({ actor: null, classroomId: 'class-1', login: 'ada', role: 'OWNER' })
+    ).rejects.toThrow('trigger down');
+
+    // The row was written before the activation was queued, and stays pending.
+    expect(membershipCreate).toHaveBeenCalledWith({
+      data: { classroom_id: 'class-1', user_id: 'u-1', role: 'OWNER' },
+    });
+    expect(updateById).not.toHaveBeenCalled();
+
+    // Adding them again answers "already there" and queues nothing.
+    vi.clearAllMocks();
+    ownerRowExists();
+    triggerTask.mockResolvedValue({ id: 'run-2' });
+    const again = await staff.addStaff({
+      actor: null,
+      classroomId: 'class-1',
+      login: 'ada',
+      role: 'OWNER',
+    });
+    expect(again).toMatchObject({ created: false, alreadyExists: true });
+    expect(addTeamMember).not.toHaveBeenCalled();
+    expect(triggerTask).not.toHaveBeenCalled();
+  });
+});
+
 describe('staff.updateStaff', () => {
   it.each(['ASSISTANT', 'TEACHER'] as const)(
     'updates the %s membership row specifically',
