@@ -6,6 +6,12 @@
  * end: the statement reads every classroom, so nothing it writes for other
  * classrooms in the database may survive.
  *
+ * Other test files create and delete classrooms while this one runs. The
+ * transaction first takes a SHARE lock on `classrooms`, so none is made or
+ * deleted while it runs (a classroom deleted after the statement read it
+ * broke its foreign key), and the second run is judged on this file's
+ * classrooms only (another file may remove a classroom's scale meanwhile).
+ *
  *   - a classroom with no rows gets exactly the rows `ensureDefaultScale`
  *     gives a new classroom (SCORE_EMOJI_MAPPINGS);
  *   - a classroom with any row is left exactly as it is;
@@ -85,6 +91,8 @@ describe.skipIf(!RUN)('seed_empty_emoji_scales migration (integration)', () => {
     let checked = false;
     await prisma
       .$transaction(async tx => {
+        // Held until the rollback below: milliseconds.
+        await tx.$executeRawUnsafe('LOCK TABLE "classrooms" IN SHARE MODE');
         await tx.$executeRawUnsafe(sql);
         const seeded = await rowsOf(tx as typeof prisma, empty);
         expect(seeded).toEqual(
@@ -99,8 +107,16 @@ describe.skipIf(!RUN)('seed_empty_emoji_scales migration (integration)', () => {
           { emoji: 'star', grade: 95, extra_tokens: 0, description: 'mine' },
         ]);
 
-        // Again: nothing more.
-        expect(await tx.$executeRawUnsafe(sql)).toBe(0);
+        // Again: nothing more for either classroom, row for row.
+        const before = [
+          await rowsOf(tx as typeof prisma, empty),
+          await rowsOf(tx as typeof prisma, scaled),
+        ];
+        await tx.$executeRawUnsafe(sql);
+        expect([
+          await rowsOf(tx as typeof prisma, empty),
+          await rowsOf(tx as typeof prisma, scaled),
+        ]).toEqual(before);
         expect(await rowsOf(tx as typeof prisma, empty)).toHaveLength(SCORE_EMOJI_MAPPINGS.length);
         checked = true;
         throw new Rollback();
