@@ -3,7 +3,6 @@ import type { Prisma } from '@classmoji/database/client';
 import { ModuleItemType } from '@classmoji/database/client';
 import { isAllowedModel } from '@classmoji/utils/ai-models';
 import { meetingLinkForCopy } from './calendarPolicy.ts';
-import * as entitlementService from './entitlement.service.ts';
 import {
   SOURCE_QUIZ_ASSIGNMENT_SELECT,
   cloneQuiz,
@@ -28,7 +27,7 @@ export interface ConfigImportSelections {
   /**
    * quizzes_enabled, slides_enabled, syllabus_bot_enabled, recent_viewers_enabled,
    * show_modules, show_pages, show_repos, default_student_page, theme.
-   * syllabus_bot_enabled only lands on a Pro target — see importClassroomConfig.
+   * Copied as stored whatever the target's plan (see importClassroomConfig).
    */
   features?: boolean;
   /**
@@ -50,12 +49,13 @@ export interface ConfigImportSummary {
   /** Which ClassroomSettings fields were written (post null/undefined filtering). */
   settings_fields: string[];
   /**
-   * Fields deliberately NOT written because the target classroom is not
-   * entitled to them (today: syllabus_bot_enabled on a non-Pro target). Present
-   * only when something was skipped, so the caller can say so rather than
-   * letting the setting vanish silently.
+   * Fields written ON that only work on Pro (today: `syllabus_bot_enabled`
+   * copied as `true`). Written whatever the target's plan; Ask Moji is served
+   * only where `askMojiAvailable` says so, so on a Free target the switch is
+   * on and Ask Moji stays off. The caller adds the Free-plan note
+   * (`FREE_PLAN_COPY_NOTE`) when this is non-empty and the target is not Pro.
    */
-  settings_fields_skipped?: string[];
+  settings_needing_pro: string[];
   /** Number of EmojiMapping rows inserted (skipDuplicates applied). */
   emoji_mappings: number;
   /** Number of LetterGradeMapping rows inserted (skipDuplicates applied). */
@@ -84,10 +84,9 @@ export const SETTINGS_FIELD_GROUPS: Record<
   features: [
     'quizzes_enabled',
     'slides_enabled',
-    // Pro-gated. This writer bypasses `updateSettings`, so the entitlement of
-    // the TARGET classroom is checked in importClassroomConfig below and the
-    // field dropped from the patch when it is not allowed. Listed here so a
-    // Pro -> Pro clone still carries it.
+    // Copied as stored, onto any plan: Ask Moji is served by plan at serve
+    // time (`askMojiAvailable`), so a Free target keeps the switch and Ask
+    // Moji stays off until the class is on Pro.
     'syllabus_bot_enabled',
     'recent_viewers_enabled',
     'show_modules',
@@ -189,6 +188,7 @@ export const importClassroomConfig = async (
 ): Promise<ConfigImportSummary> => {
   const summary: ConfigImportSummary = {
     settings_fields: [],
+    settings_needing_pro: [],
     emoji_mappings: 0,
     letter_grade_mappings: 0,
     calendar_events: 0,
@@ -207,25 +207,17 @@ export const importClassroomConfig = async (
     const sourceRecord = source as unknown as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
     const written: string[] = [];
-    const skipped: string[] = [];
 
-    // This writer does not go through `updateSettings`, so the Pro gate on
-    // syllabus_bot_enabled has to be applied here. Only ENABLING is gated —
-    // copying a `false` is always fine — and the check runs once, only when the
-    // source actually has it on.
-    const copyingBotOn =
-      fields.includes('syllabus_bot_enabled') && sourceRecord.syllabus_bot_enabled === true;
-    const botAllowedOnTarget = copyingBotOn
-      ? (await entitlementService.canUseSyllabusBot(targetClassroomId)).allowed
-      : false;
-
+    // Every field is copied as stored, `syllabus_bot_enabled` included, onto
+    // any plan (decided for #1127): Ask Moji is served by plan at serve time,
+    // never by this switch alone. The switch copied ON is reported so the
+    // caller can say it needs Pro.
     for (const field of fields) {
       const value = sourceRecord[field];
       // Skip null/undefined; false/0 are not null/undefined so they copy verbatim.
       if (value === null || value === undefined) continue;
-      if (field === 'syllabus_bot_enabled' && value === true && !botAllowedOnTarget) {
-        skipped.push(field);
-        continue;
+      if (field === 'syllabus_bot_enabled' && value === true) {
+        summary.settings_needing_pro.push(field);
       }
       if (QUIZ_MODEL_FIELDS.has(field)) {
         const id = typeof value === 'string' ? value.trim() : '';
@@ -244,7 +236,6 @@ export const importClassroomConfig = async (
       });
     }
     summary.settings_fields = written;
-    if (skipped.length > 0) summary.settings_fields_skipped = skipped;
   }
 
   // --- Grade scales (emoji + letter grade mappings) ----------------------
@@ -319,13 +310,20 @@ export const importClassroomConfig = async (
 /**
  * Maps of source resource id → cloned/target resource id, one per resource kind
  * a ModuleItem can point at. Filled by the various import passes (repositories
- * and quizzes come from repositoryImport; pages/slides from content import).
+ * and quizzes come from repositoryImport; pages/slides from content import;
+ * forms from the form copy).
  */
 export interface ModuleImportIdMaps {
   repositories: Record<string, string>;
   quizzes: Record<string, string>;
   pages: Record<string, string>;
   slides: Record<string, string>;
+  /**
+   * Forms the create request copied (`formImport.copyFormsForImport`). Absent
+   * or empty: a FORM item is skipped, like any item whose resource was not
+   * imported.
+   */
+  forms?: Record<string, string>;
   /**
    * Source module → the target module the repository copy already put
    * assignments in. Reused here rather than creating a second module of the
@@ -345,6 +343,7 @@ export interface SourceModuleItemShape {
   repository_id: string | null;
   quiz_id: string | null;
   slide_id: string | null;
+  form_id: string | null;
 }
 
 /**
@@ -368,6 +367,7 @@ export interface RemappedItem {
   repository_id: string | null;
   quiz_id: string | null;
   slide_id: string | null;
+  form_id: string | null;
 }
 
 /**
@@ -377,17 +377,13 @@ export interface RemappedItem {
  * items. Every item references an imported resource, so there is no
  * verbatim/no-remap case.
  *
- * FORM is deliberately a null case rather than a mapping: forms are not part of
- * the classroom config bundle at all — nothing exports them and `idMaps` has no
- * `forms` entry to remap through — so a FORM module item is DROPPED on import,
- * exactly as an unmapped page is. When forms join the bundle, add `forms` to
- * ModuleImportIdMaps, `form_id` to SourceModuleItemShape/RemappedItem, and turn
- * this case into the mapping its siblings already are.
+ * A FORM item maps through `idMaps.forms`, which only an import that copied
+ * the forms fills: without it the item is skipped, as an unmapped page is.
  *
  * The `default` throws instead of returning null. That reversal is the point:
- * the old `default: return null` is precisely how a FORM item would have been
- * silently swallowed by an importer nobody remembered to teach, and the next
- * ModuleItemType would go the same way. `never` makes it a compile error the
+ * a `default: return null` is how a FORM item was once silently swallowed by
+ * an importer nobody had taught, and the next ModuleItemType would go the same
+ * way. `never` makes it a compile error the
  * day the enum grows, and a loud one if a row ever carries a type this build
  * does not know.
  *
@@ -406,6 +402,7 @@ export function remapModuleItem(
     repository_id: null,
     quiz_id: null,
     slide_id: null,
+    form_id: null,
   };
 
   switch (item.item_type) {
@@ -429,10 +426,11 @@ export function remapModuleItem(
       if (!mapped) return null;
       return { ...base, slide_id: mapped };
     }
-    case ModuleItemType.FORM:
-      // Not in the config bundle yet — see the note above. Dropped, not thrown:
-      // a source classroom that happens to hold a form must still import.
-      return null;
+    case ModuleItemType.FORM: {
+      const mapped = item.form_id ? idMaps.forms?.[item.form_id] : undefined;
+      if (!mapped) return null;
+      return { ...base, form_id: mapped };
+    }
     default:
       return unhandledModuleItemType(item.item_type);
   }
@@ -472,8 +470,9 @@ export interface ImportModulesSummary {
  *     assignment gets no second one.
  *
  * Quizzes reach a module through their QUIZ assignment, so legacy QUIZ items
- * are not copied. Where quizzes are copied at all (`quizzesImported`: the new
- * classroom shows them), every QUIZ assignment of a source module is: its quiz
+ * are not copied. Where quizzes are copied at all (`quizzesImported`, decided
+ * by the create request: `classroomImport.quizzesCopyable`), every QUIZ
+ * assignment of a source module is: its quiz
  * is copied unless an earlier phase copied it (`idMaps.quizzes`; that phase
  * also gave it its assignment), with its repository link mapped through
  * `idMaps.repositories` or dropped, and its assignment is created in the
@@ -568,11 +567,17 @@ export const importModules = async (
     // re-created: each resource may appear only once per module.
     const existing = await tx.moduleItem.findMany({
       where: { module_id: targetModuleId },
-      select: { page_id: true, repository_id: true, quiz_id: true, slide_id: true },
+      select: {
+        page_id: true,
+        repository_id: true,
+        quiz_id: true,
+        slide_id: true,
+        form_id: true,
+      },
     });
     const present = new Set(
       existing.flatMap(row =>
-        [row.page_id, row.repository_id, row.quiz_id, row.slide_id].filter(
+        [row.page_id, row.repository_id, row.quiz_id, row.slide_id, row.form_id].filter(
           (id): id is string => id !== null
         )
       )
@@ -587,7 +592,11 @@ export const importModules = async (
         continue;
       }
       const targetId =
-        remapped.page_id ?? remapped.repository_id ?? remapped.quiz_id ?? remapped.slide_id;
+        remapped.page_id ??
+        remapped.repository_id ??
+        remapped.quiz_id ??
+        remapped.slide_id ??
+        remapped.form_id;
       if (targetId && present.has(targetId)) {
         summary.items += 1;
         continue;
@@ -601,6 +610,7 @@ export const importModules = async (
           repository_id: remapped.repository_id,
           quiz_id: remapped.quiz_id,
           slide_id: remapped.slide_id,
+          form_id: remapped.form_id,
         },
       });
       if (targetId) present.add(targetId);

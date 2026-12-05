@@ -300,6 +300,15 @@ describe('tool definitions', () => {
     }
   });
 
+  it('stay under 1,500 bytes; content_get says a step number is not heading text', () => {
+    for (const tool of tools) {
+      expect(Buffer.byteLength(tool.description, 'utf8'), tool.name).toBeLessThan(1500);
+    }
+    expect(contentGetTool.description).toContain(
+      'a step heading starts with its number, "3. Run it", which is generated'
+    );
+  });
+
   it('take readOnlyHint from the scope instead of hand-setting annotations', () => {
     for (const tool of tools) {
       expect(tool.annotations, `${tool.name} must not hand-set annotations`).toBeUndefined();

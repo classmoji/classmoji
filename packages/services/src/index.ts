@@ -85,6 +85,21 @@ export type {
 // The Free plan's one-active-class rule: the shape of a plan owner's counted
 // classes, for the pages that offer "Archive X and continue".
 export type { ActiveClassroomSummary } from './classmoji/planOwner.service.ts';
+// Class-to-class import into a new classroom, and its job's poll and retry
+// (`ClassmojiService.classroomImport`).
+export type {
+  ImportJobStatusValue,
+  ImportJobView,
+  ImportRequestState,
+  ImportRetryResult,
+  ImportRunResult,
+} from './classmoji/classroomImport.service.ts';
+// Creating a classroom on Github or Gitlab (`ClassmojiService.classroomCreate`).
+export type {
+  CreateOutcome,
+  CreateRefusalReason,
+  CreateTools,
+} from './classmoji/classroomCreate.service.ts';
 
 // Git provider abstraction layer
 export {

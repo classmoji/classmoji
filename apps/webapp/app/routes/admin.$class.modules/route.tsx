@@ -136,9 +136,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     },
     async delete() {
       try {
-        // Where quizzes are hidden, a module whose only assignments are quiz
-        // ones goes with them (the quizzes and attempts stay, in no module);
-        // the service's audit row records which.
+        // A module that owns assignments is refused, hidden quiz ones
+        // included; the service says why when those are all it holds.
         await ClassmojiService.module.deleteById(
           data.id!,
           classroom.id,
@@ -148,6 +147,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         return { success: 'Module deleted' };
       } catch (error: unknown) {
         console.error('Module delete error:', error);
+        // Held only by quizzes this class does not show: to its owner the
+        // module looks empty, so the service's line says what holds it.
+        if (ClassmojiService.module.isHiddenQuizzesRefusal(error)) return { error: error.message };
         const message = error instanceof Error ? error.message : '';
         const failed = { error: 'Failed to delete module. Please try again.' };
         if (!message.includes('still has')) return failed;

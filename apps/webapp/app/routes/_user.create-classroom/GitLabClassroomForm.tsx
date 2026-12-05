@@ -40,13 +40,16 @@ const CONNECT_OUTCOMES: Record<string, { type: 'success' | 'error' | 'warning'; 
 const GitLabClassroomForm = ({
   gitlab,
   importableClassrooms,
-  quizzesVisible,
+  quizzesOffered,
+  onPro,
   providerSwitch,
 }: {
   gitlab: GitLabOptions;
   importableClassrooms: ImportableClassroom[];
-  /** Quiz import is offered to Pro creators only (see the route loader). */
-  quizzesVisible: boolean;
+  /** Quiz import is offered wherever the quiz runtime is configured (see the route loader). */
+  quizzesOffered: boolean;
+  /** The creator is on Pro (so is the new class). */
+  onPro: boolean;
   providerSwitch: React.ReactNode;
 }) => {
   const navigate = useNavigate();
@@ -75,6 +78,7 @@ const GitLabClassroomForm = ({
     pages: true,
     slides: true,
     modules: true,
+    forms: true,
     duplicateTemplates: true,
   });
 
@@ -96,7 +100,7 @@ const GitLabClassroomForm = ({
     let importConfig = null;
     const anySelection = selectedModules.size > 0 || Object.values(importSelections).some(Boolean);
     if (importEnabled && sourceClassroomId && anySelection) {
-      const { pages, slides, modules, duplicateTemplates, ...config } = importSelections;
+      const { pages, slides, modules, forms, duplicateTemplates, ...config } = importSelections;
       importConfig = {
         sourceClassroomId,
         repositories: Array.from(selectedModules.entries()).map(([id, cfg]) => ({
@@ -104,7 +108,7 @@ const GitLabClassroomForm = ({
           includeQuizzes: cfg.includeQuizzes || false,
         })),
         config,
-        content: { pages, slides, modules, duplicateTemplates },
+        content: { pages, slides, modules, forms, duplicateTemplates },
       };
     }
     send({
@@ -250,7 +254,8 @@ const GitLabClassroomForm = ({
                     setSelectedModules={setSelectedModules}
                     importSelections={importSelections}
                     setImportSelections={setImportSelections}
-                    quizzesVisible={quizzesVisible}
+                    quizzesOffered={quizzesOffered}
+                    onPro={onPro}
                     isGitLab
                   />
                 </div>

@@ -56,6 +56,9 @@ const {
   QUIZ_ITEM_REFUSAL,
   listForClassroom,
   deleteById,
+  isHiddenQuizzesRefusal,
+  MODULE_HAS_HIDDEN_QUIZZES,
+  MODULE_HIDDEN_QUIZZES_MESSAGE,
   reorderModules,
   moveItemToModuleEnd,
   findOtherModulesHolding,
@@ -221,7 +224,7 @@ describe('deleteById', () => {
     }
     expect(assignmentFindMany).toHaveBeenCalledWith({
       where: { module_id: 'mod1' },
-      select: { id: true, type: true, quiz_id: true },
+      select: { type: true },
     });
     expect(assignmentDeleteMany).not.toHaveBeenCalled();
     expect(txQuizUpdateMany).not.toHaveBeenCalled();
@@ -229,51 +232,50 @@ describe('deleteById', () => {
     expect(moduleDelete).not.toHaveBeenCalled();
   });
 
-  it('where quizzes are hidden, takes only-quiz assignments with the module and says which', async () => {
-    assignmentFindMany.mockResolvedValue([
-      { id: 'q1', type: 'QUIZ', quiz_id: 'quiz-1' },
-      { id: 'q2', type: 'QUIZ', quiz_id: 'quiz-2' },
-    ]);
+  it('where quizzes are hidden, refuses a module held only by quiz assignments, saying why', async () => {
+    // To its owner the module looks empty (the page and list_modules list no
+    // quiz assignment), so the refusal is coded and says what holds it.
+    assignmentFindMany.mockResolvedValue([{ type: 'QUIZ' }, { type: 'QUIZ' }]);
 
-    const deleted = await deleteById('mod1', 'class-1', { quizzesHidden: true }, null);
-
-    expect(assignmentDeleteMany).toHaveBeenCalledWith({
-      where: { id: { in: ['q1', 'q2'] }, type: 'QUIZ' },
-    });
-    expect(txModuleDelete).toHaveBeenCalledWith({ where: { id: 'mod1' } });
-    expect(deleted.deleted_quiz_assignment_ids).toEqual(['q1', 'q2']);
-  });
-
-  it('where quizzes are hidden, sets each cut-loose quiz back to DRAFT once its assignment is gone', async () => {
-    // A quiz with no assignment is shown to students by its own status: left
-    // PUBLISHED it would reappear to them, in no module, when quizzes return.
-    assignmentFindMany.mockResolvedValue([
-      { id: 'q1', type: 'QUIZ', quiz_id: 'quiz-1' },
-      { id: 'q2', type: 'QUIZ', quiz_id: 'quiz-2' },
-    ]);
-
-    await deleteById('mod1', 'class-1', { quizzesHidden: true }, null);
-
-    expect(txQuizUpdateMany).toHaveBeenCalledWith({
-      where: { id: { in: ['quiz-1', 'quiz-2'] } },
-      data: { status: 'DRAFT' },
-    });
-    const at = (mock: { mock: { invocationCallOrder: number[] } }) =>
-      mock.mock.invocationCallOrder[0];
-    // Assignment rows before quiz rows, the lock order every other writer takes.
-    expect(at(assignmentDeleteMany)).toBeLessThan(at(txQuizUpdateMany));
-    expect(at(txQuizUpdateMany)).toBeLessThan(at(txModuleDelete));
-  });
-
-  it('where quizzes are hidden, still refuses a module that also owns other assignments', async () => {
-    assignmentFindMany.mockResolvedValue([
-      { id: 'q1', type: 'QUIZ' },
-      { id: 'r1', type: 'REPO' },
-    ]);
-
-    await expect(deleteById('mod1', 'class-1', { quizzesHidden: true }, null)).rejects.toThrow(
-      'Module still has assignments'
+    const refusal = await deleteById('mod1', 'class-1', { quizzesHidden: true }, null).then(
+      () => null,
+      (error: unknown) => error
     );
+
+    expect(isHiddenQuizzesRefusal(refusal)).toBe(true);
+    expect((refusal as Error).message).toBe(MODULE_HIDDEN_QUIZZES_MESSAGE);
+    expect((refusal as { code?: string }).code).toBe(MODULE_HAS_HIDDEN_QUIZZES);
+    // Nothing deleted, nothing changed: the quiz assignments, their quizzes
+    // and the module all stay, and no audit row is written.
+    expect(assignmentDeleteMany).not.toHaveBeenCalled();
+    expect(txQuizUpdateMany).not.toHaveBeenCalled();
+    expect(txModuleDelete).not.toHaveBeenCalled();
+    expect(moduleDelete).not.toHaveBeenCalled();
+  });
+
+  it('where quizzes show, refuses the same module with the ordinary refusal', async () => {
+    assignmentFindMany.mockResolvedValue([{ type: 'QUIZ' }]);
+
+    const refusal = await deleteById('mod1', 'class-1', { quizzesHidden: false }, null).then(
+      () => null,
+      (error: unknown) => error
+    );
+
+    expect((refusal as Error).message).toBe('Module still has assignments');
+    expect(isHiddenQuizzesRefusal(refusal)).toBe(false);
+    expect(txModuleDelete).not.toHaveBeenCalled();
+  });
+
+  it('where quizzes are hidden, refuses a module that also owns other assignments as usual', async () => {
+    assignmentFindMany.mockResolvedValue([{ type: 'QUIZ' }, { type: 'REPO' }]);
+
+    const refusal = await deleteById('mod1', 'class-1', { quizzesHidden: true }, null).then(
+      () => null,
+      (error: unknown) => error
+    );
+    // The listed assignment is what the owner can act on first.
+    expect((refusal as Error).message).toBe('Module still has assignments');
+    expect(isHiddenQuizzesRefusal(refusal)).toBe(false);
     expect(assignmentDeleteMany).not.toHaveBeenCalled();
     expect(txModuleDelete).not.toHaveBeenCalled();
   });
