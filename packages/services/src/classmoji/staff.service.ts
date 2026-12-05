@@ -462,13 +462,23 @@ const addStaffMembership = async ({
   }
 
   // Already-in-org staff get no `member_added` webhook, so flip
-  // has_accepted_invite now that the membership exists.
+  // has_accepted_invite now that the membership exists. The membership is
+  // made: a run that cannot be queued does not undo the add (it is reported,
+  // and the membership stays pending until the class picker accepts it on
+  // the person's next visit).
   if (alreadyMember) {
-    await tasks.trigger('activate_membership', {
-      login: gitUser.login,
-      ...(gitOrganization.provider === 'GITHUB' ? { githubUserId: gitUserId } : {}),
-      gitOrganizationId: gitOrganization.id,
-    });
+    try {
+      await tasks.trigger('activate_membership', {
+        login: gitUser.login,
+        ...(gitOrganization.provider === 'GITHUB' ? { githubUserId: gitUserId } : {}),
+        gitOrganizationId: gitOrganization.id,
+      });
+    } catch (error: unknown) {
+      reportError(error, {
+        surface: 'staff.activate',
+        tags: { classroom_id: classroom.id, user_id: user.id },
+      });
+    }
   }
 
   return {
