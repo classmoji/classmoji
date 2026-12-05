@@ -1269,6 +1269,9 @@ export const importModulesTask = task({
  * placed a page or deck on a repository or assignment, the content manifest
  * is rebuilt (best effort), since the content phase wrote it without them.
  *
+ * It also points the student start page at the copy of the source page it
+ * named (`importLinks.placeStartPage`), when the settings copy brought one.
+ *
  * Runs only for a job that carries the phase: a job made before links were
  * copied has none, and the orchestrator never plans it.
  */
@@ -1298,6 +1301,16 @@ export const importLinksTask = task({
         calendar_events: idMaps.calendar_events ?? {},
       },
     });
+    // The student start page: the create request wrote the dashboard in
+    // place of a source page; now that pages exist, point it at that page's
+    // copy (unless the owner has picked another since).
+    if (job.progress.start_page_source_id) {
+      await ClassmojiService.importLinks.placeStartPage({
+        targetClassroomId: job.classroom_id,
+        sourcePageId: job.progress.start_page_source_id,
+        pages: idMaps.pages,
+      });
+    }
     if (summary.left_out > 0) {
       logger.info('import: links left out (an end was not copied)', {
         importJobId,

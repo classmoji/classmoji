@@ -164,6 +164,7 @@ const configSummary = (settingsNeedingPro: string[] = []) => ({
   letter_grade_mappings: 0,
   calendar_events: 0,
   calendar_event_ids: {},
+  start_page_source_id: null,
 });
 
 beforeEach(() => {

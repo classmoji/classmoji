@@ -187,6 +187,12 @@ export interface ImportProgress {
   /** See ImportIdMaps — cross-phase hand-off plus resume skip-sets. */
   id_maps?: ImportIdMaps;
   /**
+   * The source page the source's student start page named, when the settings
+   * copy brought it: the create request writes the target the dashboard, and
+   * the links phase points it at this page's copy (`placeStartPage`).
+   */
+  start_page_source_id?: string;
+  /**
    * What each finished phase actually imported, accumulated as the run goes.
    * The action seeds the phases it ran synchronously; the task adds its own.
    * `buildSummaryParts` turns this into the final success line — which is why

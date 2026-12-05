@@ -32,6 +32,7 @@
  */
 import getPrisma from '@classmoji/database';
 import { uuidV5 } from '../media/uuidV5.ts';
+import { DASHBOARD_START_PAGE, START_PAGE_PREFIX } from './classroomConfigImport.service.ts';
 
 /** Fixed namespace of the copied link ids (never change: a retry finds rows by it). */
 const LINK_COPY_NAMESPACE = '50a0a49e-2bce-488d-8ff8-50098e93aa00';
@@ -351,6 +352,48 @@ export async function copyImportLinks({
 
   return summary;
 }
+
+/**
+ * Point the target's student start page at the copy of the source page the
+ * source's start page named (`sourcePageId`), once pages are copied. The
+ * settings copy wrote the target the dashboard in its place, so the setting
+ * never holds a source id.
+ *
+ * Only while the setting is still that dashboard value (one conditional
+ * update keyed on the classroom and the value): an owner who has picked
+ * another start page since keeps it. The copy is proven to be a page of the
+ * target classroom first, as every map value is; when the page was not
+ * copied, the setting stays the dashboard. Idempotent. Answers whether it
+ * set the page.
+ */
+export async function placeStartPage({
+  targetClassroomId,
+  sourcePageId,
+  pages,
+}: {
+  targetClassroomId: string;
+  sourcePageId: string;
+  pages: Readonly<Record<string, string>> | undefined;
+}): Promise<boolean> {
+  const prisma = getPrisma();
+  const copies = await inTarget(pick(pages, sourcePageId), ids =>
+    prisma.page.findMany({
+      where: { id: { in: ids }, classroom_id: targetClassroomId },
+      select: { id: true },
+    })
+  );
+  const copyId = copies.get(sourcePageId);
+  if (!copyId) return false;
+  const { count } = await prisma.classroomSettings.updateMany({
+    where: { classroom_id: targetClassroomId, default_student_page: DASHBOARD_START_PAGE },
+    data: { default_student_page: `${START_PAGE_PREFIX}${copyId}` },
+  });
+  return count > 0;
+}
+
+/** The one entry of `map` for `key`, as a map (empty when absent). */
+const pick = (map: Readonly<Record<string, string>> | undefined, key: string) =>
+  map && Object.hasOwn(map, key) ? { [key]: map[key] } : {};
 
 /**
  * Source assignment → its counterpart in the target, for the source

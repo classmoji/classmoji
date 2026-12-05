@@ -304,6 +304,13 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
         calendar_events: maps.calendar_events ?? {},
       },
     });
+    if (job.progress.start_page_source_id) {
+      await importLinks.placeStartPage({
+        targetClassroomId: classroomId,
+        sourcePageId: job.progress.start_page_source_id,
+        pages: maps.pages,
+      });
+    }
     // The task's `writer.mergeCounts`: `withCounts`, which replaces a key.
     const after = withCounts((await jobOf(classroomId)).progress, {
       content_links: summary.content_links,
@@ -980,6 +987,79 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
     // The request's quiz count holds the quizzes in no module it copied:
     // Quiz two and Loose picked with R1, and Loose.
     expect(job.progress.counts?.quizzes).toBe(3);
+  });
+
+  describe('the student start page', () => {
+    const startPageOf = async (classroomId: string) =>
+      (
+        await prisma.classroomSettings.findUniqueOrThrow({
+          where: { classroom_id: classroomId },
+          select: { default_student_page: true },
+        })
+      ).default_student_page;
+    /** A target that copies S's settings (features) and, when asked, its pages. */
+    const importStartPage = async (label: string, pages: boolean) => {
+      const T = await makeClassroom(label, ownerA);
+      const result = await importInto(T, ownerA, S, {
+        config: { features: true },
+        content: pages ? { pages: true } : {},
+      });
+      if ('error' in result) throw new Error(result.error);
+      return T;
+    };
+
+    beforeAll(async () => {
+      await prisma.classroomSettings.update({
+        where: { classroom_id: S },
+        data: { default_student_page: `page:${src.P1}` },
+      });
+    });
+    afterAll(async () => {
+      await prisma.classroomSettings.update({
+        where: { classroom_id: S },
+        data: { default_student_page: 'dashboard' },
+      });
+    });
+
+    it('never stores the source page: the dashboard first, then the copy of that page', async () => {
+      const T = await importStartPage('sp-mapped', true);
+      // An older worker never runs the links phase: the dashboard, never S's id.
+      expect(await startPageOf(T)).toBe('dashboard');
+      expect((await jobOf(T)).progress.start_page_source_id).toBe(src.P1);
+
+      const { pages } = await runContentPhase(T, [src.P1], []);
+      await runLinksPhase(T);
+      expect(await startPageOf(T)).toBe(`page:${pages[src.P1]}`);
+    });
+
+    it('stays the dashboard when the page was not copied, or its "copy" is in another classroom', async () => {
+      const T = await importStartPage('sp-not-copied', true);
+      await runContentPhase(T, [src.P2], []);
+      await runLinksPhase(T);
+      expect(await startPageOf(T)).toBe('dashboard');
+
+      // A poisoned map: P1's "copy" is a page of another classroom.
+      await mergeMaps(T, { pages: { [src.P1]: src.OP } });
+      await runLinksPhase(T);
+      expect(await startPageOf(T)).toBe('dashboard');
+    });
+
+    it('is the dashboard when pages are not copied, with no job at all', async () => {
+      const T = await importStartPage('sp-no-pages', false);
+      expect(await prisma.importJob.count({ where: { classroom_id: T } })).toBe(0);
+      expect(await startPageOf(T)).toBe('dashboard');
+    });
+
+    it("keeps the owner's own pick made while the import ran", async () => {
+      const T = await importStartPage('sp-owner', true);
+      const { pages } = await runContentPhase(T, [src.P1, src.P2], []);
+      await prisma.classroomSettings.update({
+        where: { classroom_id: T },
+        data: { default_student_page: `page:${pages[src.P2]}` },
+      });
+      await runLinksPhase(T);
+      expect(await startPageOf(T)).toBe(`page:${pages[src.P2]}`);
+    });
   });
 
   it('refuses B on a source B neither owns nor teaches, before anything is copied', async () => {

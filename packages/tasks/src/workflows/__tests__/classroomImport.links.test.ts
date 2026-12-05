@@ -36,11 +36,15 @@ const db = {
 vi.mock('@classmoji/database', () => ({ default: () => db }));
 
 const copyImportLinks = vi.fn();
+const placeStartPage = vi.fn(async () => true);
 const saveManifest = vi.fn(async (_classroomId: string) => true);
 const recordForActor = vi.fn(async () => ({ written: 1, missed: 0 }));
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
-    importLinks: { copyImportLinks: (...a: unknown[]) => copyImportLinks(...a) },
+    importLinks: {
+      copyImportLinks: (...a: unknown[]) => copyImportLinks(...a),
+      placeStartPage: (...a: unknown[]) => placeStartPage(...(a as [])),
+    },
     contentManifest: { saveManifest: (id: string) => saveManifest(id) },
     audit: { recordForActor, recordSystem: vi.fn() },
     subscription: { getProStateForClassroomId: async () => ({ isPro: true }) },
@@ -52,7 +56,8 @@ vi.mock('@classmoji/services', () => ({
 vi.mock('@classmoji/services/import-progress', async importOriginal => importOriginal());
 vi.mock('../../helpers/cloneContentRepo.ts', () => ({ cloneContentRepo: vi.fn() }));
 
-const { buildInitialProgress, withIdMaps } = await import('@classmoji/services/import-progress');
+const { buildInitialProgress, withCounts, withIdMaps } =
+  await import('@classmoji/services/import-progress');
 const { classroomImportTask, importModulesTask, importLinksTask } =
   await import('../classroomImport.ts');
 
@@ -211,6 +216,55 @@ describe('import-links: the child', () => {
     const progress = jobRow?.progress as { phases: { links: { status: string } } } | undefined;
     expect(progress?.phases.links.status).toBe('done');
     expect(jobRow?.warnings).toEqual(['manifest: failed to refresh target manifest: github away']);
+  });
+
+  it("replaces the request's seeded link counts with the links in place, never adds to them", async () => {
+    // The create request copied 2 calendar links itself and seeded them.
+    jobRow = jobWith(
+      withCounts(buildInitialProgress({ links: true }), { content_links: 0, calendar_links: 2 })
+    );
+    copyImportLinks.mockResolvedValue({
+      content_links: 3,
+      placed_links: 0,
+      calendar_links: 6,
+      left_out: 0,
+    });
+    await runLinks({ importJobId: 'job-1' });
+    const progress = jobRow?.progress as { counts: Record<string, number> };
+    expect(progress.counts).toMatchObject({ content_links: 3, calendar_links: 6 });
+  });
+
+  it("points the start page at the page's copy when the job carries the source page", async () => {
+    jobRow = jobWith({
+      ...withIdMaps(buildInitialProgress({ pages: true, links: true }), {
+        pages: { 'p-src': 'p-copy' },
+      }),
+      start_page_source_id: 'p-src',
+    });
+    copyImportLinks.mockResolvedValue({
+      content_links: 0,
+      placed_links: 0,
+      calendar_links: 0,
+      left_out: 0,
+    });
+    await runLinks({ importJobId: 'job-1' });
+    expect(placeStartPage).toHaveBeenCalledWith({
+      targetClassroomId: 'target',
+      sourcePageId: 'p-src',
+      pages: { 'p-src': 'p-copy' },
+    });
+  });
+
+  it('leaves the start page alone when the job carries none', async () => {
+    jobRow = jobWith(buildInitialProgress({ links: true }));
+    copyImportLinks.mockResolvedValue({
+      content_links: 0,
+      placed_links: 0,
+      calendar_links: 0,
+      left_out: 0,
+    });
+    await runLinks({ importJobId: 'job-1' });
+    expect(placeStartPage).not.toHaveBeenCalled();
   });
 
   it('reads a job with no maps as empty ones', async () => {

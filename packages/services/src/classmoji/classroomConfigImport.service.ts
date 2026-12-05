@@ -13,6 +13,11 @@ import {
 
 type RepositoryImportClient = Prisma.TransactionClient | ReturnType<typeof getPrisma>;
 
+/** The stored `default_student_page` for the dashboard: what "no page" is. */
+export const DASHBOARD_START_PAGE = 'dashboard';
+/** A stored `default_student_page` naming a page: `page:<page id>`. */
+export const START_PAGE_PREFIX = 'page:';
+
 /**
  * Selections describing which slices of a source classroom's configuration to
  * copy into a target classroom. Each flag is independent; omitting/false skips
@@ -28,7 +33,8 @@ export interface ConfigImportSelections {
   /**
    * quizzes_enabled, slides_enabled, syllabus_bot_enabled, recent_viewers_enabled,
    * show_modules, show_pages, show_repos, default_student_page, theme.
-   * Copied as stored whatever the target's plan (see importClassroomConfig).
+   * Copied as stored whatever the target's plan (see importClassroomConfig),
+   * except a start page naming a page: written as the dashboard.
    */
   features?: boolean;
   /**
@@ -69,6 +75,13 @@ export interface ConfigImportSummary {
    * (importLinks.service).
    */
   calendar_event_ids: Record<string, string>;
+  /**
+   * The source page the source's start page named (`page:<id>`), when the
+   * features group copied it. The target is written the dashboard instead,
+   * never a source id; a classroom import points it at that page's copy once
+   * the copy exists (importLinks.placeStartPage).
+   */
+  start_page_source_id: string | null;
 }
 
 /**
@@ -202,6 +215,7 @@ export const importClassroomConfig = async (
     letter_grade_mappings: 0,
     calendar_events: 0,
     calendar_event_ids: {},
+    start_page_source_id: null,
   };
 
   // --- ClassroomSettings patch -------------------------------------------
@@ -228,6 +242,19 @@ export const importClassroomConfig = async (
       if (value === null || value === undefined) continue;
       if (field === 'syllabus_bot_enabled' && value === true) {
         summary.settings_needing_pro.push(field);
+      }
+      // A start page naming a page names a SOURCE page: the target gets the
+      // dashboard, and the caller the page's id to map onto its copy.
+      if (
+        field === 'default_student_page' &&
+        typeof value === 'string' &&
+        value.startsWith(START_PAGE_PREFIX)
+      ) {
+        patch[field] = DASHBOARD_START_PAGE;
+        written.push(field);
+        const pageId = value.slice(START_PAGE_PREFIX.length);
+        if (pageId) summary.start_page_source_id = pageId;
+        continue;
       }
       if (QUIZ_MODEL_FIELDS.has(field)) {
         const id = typeof value === 'string' ? value.trim() : '';

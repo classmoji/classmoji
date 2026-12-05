@@ -674,6 +674,12 @@ export async function run({
       calendar_events: configSummary?.calendar_event_ids ?? {},
     });
     progress = withCounts(progress, syncCounts);
+    // The settings copy wrote the start page as the dashboard in place of a
+    // source page; with the pages copied, the links phase points it at that
+    // page's copy. Without them it stays the dashboard.
+    if (wantsPages && configSummary?.start_page_source_id) {
+      progress = { ...progress, start_page_source_id: configSummary.start_page_source_id };
+    }
 
     /** The job, when this request itself ended it FAILED (no run will record it). */
     let endedHere: FinishedJob | null = null;

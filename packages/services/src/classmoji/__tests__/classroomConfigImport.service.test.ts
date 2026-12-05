@@ -223,6 +223,41 @@ describe('importClassroomConfig — the Ask Moji switch is copied as stored (#11
   });
 });
 
+describe('importClassroomConfig — the student start page', () => {
+  const run = async (defaultStudentPage: string) => {
+    const update = vi.fn().mockResolvedValue({});
+    const tx = {
+      classroomSettings: {
+        findUnique: vi.fn().mockResolvedValue({ default_student_page: defaultStudentPage }),
+        update,
+      },
+    };
+    const summary = await importClassroomConfig(
+      'source-classroom',
+      'target',
+      'user-1',
+      { features: true },
+      tx as never
+    );
+    return { summary, data: update.mock.calls[0]?.[0]?.data };
+  };
+
+  it("writes the dashboard in place of a source page, and hands back that page's id", async () => {
+    const { summary, data } = await run('page:source-page-1');
+
+    expect(data).toEqual({ default_student_page: 'dashboard' });
+    expect(summary.settings_fields).toEqual(['default_student_page']);
+    expect(summary.start_page_source_id).toBe('source-page-1');
+  });
+
+  it('copies any other value as stored, naming no page', async () => {
+    const { summary, data } = await run('dashboard');
+
+    expect(data).toEqual({ default_student_page: 'dashboard' });
+    expect(summary.start_page_source_id).toBeNull();
+  });
+});
+
 describe('importClassroomConfig — quiz models', () => {
   // A hand-rolled `tx`: the source's settings row, and the update the import
   // writes to the target.
