@@ -10,13 +10,16 @@
  *             `writeAuditOrFail`), directly or through a function of its own
  *             file that it calls.
  *   service — a shared service writes the row because the tool passes an actor
- *             (`fn` names it as the handler calls it, `<object>.<function>`;
+ *             (`fn` names it as the handler calls it, `<object>.<function>`,
+ *             or every one of several, one per mode;
  *             its rows are pinned by its own tests in @classmoji/services). The
  *             handler calls `fn` and writes no row itself (`writeAudit` /
  *             `writeAuditOrFail`), so the change is not recorded twice. A
  *             grading tool (`actor: 'serviceActor'`) builds the actor with
- *             `serviceActor`; the services that wrote their own rows before
- *             (`actor: 'own'`) take the caller in their own shape.
+ *             `serviceActor`; a create, with no classroom yet, with
+ *             `creatorActor` (the caller as OWNER of the classroom made); the
+ *             services that wrote their own rows before (`actor: 'own'`) take
+ *             the caller in their own shape.
  *   both    — one mode is `service` (`fn`, `actor` as above), another `tool`:
  *             the handler calls `fn` and also writes a row itself.
  *   exempt  — writes no row, for the reason given.
@@ -37,10 +40,10 @@ vi.mock('@classmoji/database', async () =>
   (await import('../../__tests__/prismaSchemaStub.ts')).databaseModuleMock()
 );
 
-type Actor = 'serviceActor' | 'own';
+type Actor = 'serviceActor' | 'creatorActor' | 'own';
 type Entry =
   | { kind: 'tool' }
-  | { kind: 'service'; fn: string; actor: Actor }
+  | { kind: 'service'; fn: string | string[]; actor: Actor }
   | { kind: 'both'; fn: string; actor: Actor }
   | { kind: 'exempt'; reason: string };
 
@@ -90,6 +93,13 @@ const WRITES: Record<string, Entry> = {
   regrade_create: { kind: 'service', fn: 'regradeRequest.createForQuizAttempt', actor: 'own' },
   // ── tokens: the token service writes the row for the actor ──
   token_grant: { kind: 'service', fn: 'token.grantTokens', actor: 'serviceActor' },
+  // ── classroom create: the create service writes CLASSROOM / CREATE, the
+  // import's rows and an archive swap's for the creator; a dry run none ──
+  classroom_create: {
+    kind: 'service',
+    fn: ['classroomCreate.createGithub', 'classroomCreate.createGitlab'],
+    actor: 'creatorActor',
+  },
   // A submission: token.purchaseExtensionHours; a quiz: the same row from
   // token.purchaseQuizExtensionHours (pinned by extensions.test.ts).
   extension_purchase: {
@@ -488,9 +498,11 @@ describe('write audit manifest', () => {
       if (entry.kind === 'tool') {
         check(writesItsOwnRow(source), `${name}: should call writeAudit`);
       } else if (entry.kind === 'service' || entry.kind === 'both') {
-        check(calls(source, entry.fn), `${name}: should call ${entry.fn}`);
-        if (entry.actor === 'serviceActor') {
-          check(calls(source, 'serviceActor'), `${name}: should pass serviceActor(...)`);
+        for (const fn of typeof entry.fn === 'string' ? [entry.fn] : entry.fn) {
+          check(calls(source, fn), `${name}: should call ${fn}`);
+        }
+        if (entry.actor === 'serviceActor' || entry.actor === 'creatorActor') {
+          check(calls(source, entry.actor), `${name}: should pass ${entry.actor}(...)`);
         }
         if (entry.kind === 'both') {
           check(writesItsOwnRow(source), `${name}: should write its other mode's row`);

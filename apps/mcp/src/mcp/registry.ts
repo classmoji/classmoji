@@ -390,12 +390,14 @@ export const ASK_MOJI_TOOL_PREFIX = 'ask_moji_';
 /**
  * Account tools a course assistant has no business with: `billing_status`
  * reads the asker's own plan, card and receipt email; the classroom create
- * tools (`classroom_create_options`) act on the person's account as a whole,
+ * tools (`classroom_create_options`, `classroom_create`) act on the
+ * person's account as a whole,
  * and also refuse in their handlers (`refuseAgentOrViewAs`).
  */
 export const ASK_MOJI_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'billing_status',
   'classroom_create_options',
+  'classroom_create',
 ]);
 
 export function hiddenFromClient(name: string, viewer: Pick<Viewer, 'clientId'>): boolean {
