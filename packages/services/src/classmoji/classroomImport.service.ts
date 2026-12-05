@@ -445,7 +445,9 @@ export interface ImportPlan {
  * the source read for the user `prepare` checked (`loadImportSource`, by
  * their accepted OWNER or TEACHER membership), the repositories `run` would
  * keep, and the counts by the rules the copiers and the wizard share
- * (`importCopiesQuizzes`, `quizzesToImport`, `backgroundPhases`). Null when
+ * (`importCopiesQuizzes`, `quizzesToImport`, `backgroundPhases`, and the
+ * media library's `libraryRowsWhere`, read for every background phase
+ * including Media files). Null when
  * nothing is imported; the refusal `prepare` gives when the source can no
  * longer be read.
  */
