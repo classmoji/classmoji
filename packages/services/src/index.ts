@@ -88,18 +88,31 @@ export type { ActiveClassroomSummary } from './classmoji/planOwner.service.ts';
 // Class-to-class import into a new classroom, and its job's poll and retry
 // (`ClassmojiService.classroomImport`).
 export type {
+  AgentJobPhase,
+  AgentJobView,
   ImportJobStatusValue,
   ImportJobView,
+  ImportPlan,
   ImportRequestState,
   ImportRetryResult,
   ImportRunResult,
 } from './classmoji/classroomImport.service.ts';
 // Creating a classroom on Github or Gitlab (`ClassmojiService.classroomCreate`).
 export type {
+  CreateDryRunOutcome,
   CreateOutcome,
+  CreatePlan,
+  CreateRefusal,
   CreateRefusalReason,
   CreateTools,
+  RefusalAfterDryRun,
 } from './classmoji/classroomCreate.service.ts';
+// What a person can create a classroom from (`ClassmojiService.classroomCreateOptions`).
+export type {
+  GitLabOptions,
+  ImportableClassroomSource,
+  ImportSourceRepository,
+} from './classmoji/classroomCreateOptions.service.ts';
 
 // Git provider abstraction layer
 export {

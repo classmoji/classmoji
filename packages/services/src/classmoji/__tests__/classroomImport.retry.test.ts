@@ -100,6 +100,7 @@ describe('import retry audit', () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ id: 'job-1', status: 'PENDING' });
+    expect(res.audit).toEqual({ written: 1, missed: 0 });
     expect(order).toEqual(['trigger', 'audit']);
     expect(writtenRows()).toEqual([
       {
@@ -137,15 +138,25 @@ describe('import retry audit', () => {
     });
   });
 
+  it('answers a row it owed and could not write as missed, beside the body', async () => {
+    mocks.recordForActor.mockResolvedValue({ written: 0, missed: 1 });
+    const res = await retry(failedJob(), OWNER);
+    expect(res.status).toBe(200);
+    expect(res.audit).toEqual({ written: 0, missed: 1 });
+    expect(res.body).not.toHaveProperty('audit');
+  });
+
   it('writes none for a job that is not failed, or one already claimed', async () => {
     expect(await retry({ ...failedJob(), status: 'COMPLETED' }, OWNER)).toEqual({
       status: 409,
       body: { error: 'Only a failed import can be retried (this one is COMPLETED).' },
+      audit: { written: 0, missed: 0 },
     });
     mocks.updateMany.mockResolvedValue({ count: 0 });
     expect(await retry(failedJob(), OWNER)).toEqual({
       status: 409,
       body: { error: 'This import was already retried — poll for its current status.' },
+      audit: { written: 0, missed: 0 },
     });
     expect(mocks.trigger).not.toHaveBeenCalled();
     expect(mocks.recordForActor).not.toHaveBeenCalled();
@@ -192,6 +203,7 @@ describe('import retry audit', () => {
     const res = await retry(failedJob(), OWNER);
 
     expect(res.status).toBe(502);
+    expect(res.audit).toEqual({ written: 1, missed: 0 });
     expect(res.body).toMatchObject({
       id: 'job-1',
       status: 'FAILED',

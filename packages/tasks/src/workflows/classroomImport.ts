@@ -44,10 +44,12 @@ import { retryOnDatabaseBlip } from '../helpers/databaseRetry.ts';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, describeTokenMintError, getGitProvider } from '@classmoji/services';
 import { parseAuditActor, type AuditActor } from '@classmoji/services/audit';
+import { sourceMembershipWhere } from '@classmoji/services/import-source-access';
 import {
   CLASSROOM_IMPORT_TASK_ID,
   type ClassroomImportPayload,
 } from '@classmoji/services/classroom-import-contract';
+import { parseStoredSelections } from '@classmoji/services/classroom-import-request';
 /*
  * The zero-import progress module, via its package subpath export; tsc and the
  * bundler both resolve it.
@@ -116,12 +118,19 @@ interface LoadedImportJob {
 /**
  * Load the job row and give its Json columns their real shapes. Throws when the
  * row is gone — a run whose job was deleted (the classroom was removed
- * mid-import) has nothing to do and nowhere to report.
+ * mid-import) has nothing to do and nowhere to report — and when its
+ * `selections` are not of the shape a create stores (`parseStoredSelections`:
+ * the switches are read as booleans, the repositories as `{ id, includeQuizzes }`),
+ * which ends the run FAILED.
  */
 async function loadJob(prisma: PrismaClient, importJobId: string): Promise<LoadedImportJob> {
   const job = await prisma.importJob.findUnique({ where: { id: importJobId } });
   if (!job) {
     throw new Error(`ImportJob ${importJobId} no longer exists`);
+  }
+  const selections = parseStoredSelections(job.selections);
+  if (!selections) {
+    throw new Error(`ImportJob ${importJobId} has selections of an unexpected shape`);
   }
   return {
     id: job.id,
@@ -130,7 +139,7 @@ async function loadJob(prisma: PrismaClient, importJobId: string): Promise<Loade
     requested_by: job.requested_by,
     status: job.status,
     phase: job.phase,
-    selections: (job.selections ?? {}) as unknown as ImportJobSelections,
+    selections,
     progress: (job.progress ?? {}) as unknown as ImportProgress,
     warnings: (job.warnings ?? []) as unknown as string[],
   };
@@ -281,28 +290,29 @@ function phaseProgress(
 }
 
 /**
- * Re-verify that the requester still owns or teaches the source classroom, at
- * the moment the copy actually happens.
+ * Re-verify that the requester still owns or teaches the source classroom,
+ * once, when the run starts (each run, a retry's included, checks the job's
+ * `requested_by`).
  *
- * Defense in depth: the create-classroom action already checked this before
- * creating the row, but the copy now runs later, in a different process, from
- * data on a row, and the membership can be revoked in between.
+ * Defense in depth: `classroomImport.prepare` already checked this before the
+ * classroom and its job were made, but the run starts later, in a different
+ * process, from data on a row, and the membership can be revoked in between.
  *
  * Membership is all this checks. The owner-only distinction — copying the
- * source's API keys — is settled in the action, which strips the selection
- * before it is ever persisted here (see the strip in create-classroom's
- * action.ts). This task never applies `selections.config`; it reads
- * `selections.content` only.
+ * source's API keys — is settled in `prepare` (`resolveSourceAccess`), which
+ * strips the selection before it is ever persisted here. This task never
+ * applies `selections.config`; it reads `selections.content` only.
  */
 export async function assertSourceAccess(
   prisma: PrismaClient,
   job: LoadedImportJob
 ): Promise<void> {
+  // `sourceMembershipWhere`: the rule the picker and the check before the
+  // create read too (accepted OWNER or TEACHER).
   const membership = await prisma.classroomMembership.findFirst({
     where: {
       classroom_id: job.source_classroom_id,
-      user_id: job.requested_by,
-      role: { in: ['OWNER', 'TEACHER'] },
+      ...sourceMembershipWhere(job.requested_by),
     },
     select: { id: true },
   });

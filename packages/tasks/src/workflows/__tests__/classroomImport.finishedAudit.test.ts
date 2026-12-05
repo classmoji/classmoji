@@ -203,6 +203,49 @@ describe('classroom-import: the row of a finished attempt', () => {
     expect(JSON.stringify(row)).not.toContain('no longer has access');
   });
 
+  it.each([
+    ['repositories that are not a list', { repositories: { id: 'repo-1' } }],
+    ['a repository id that is not text', { repositories: [{ id: 7 }] }],
+    ['content that is a list', { content: ['modules'] }],
+  ])(
+    'stored selections holding %s: FAILED before any phase, and the run still fails',
+    async (_label, selections) => {
+      jobRow = freshJob({ selections });
+
+      await expect(run({ importJobId: 'job-1', auditActor: ACTOR })).rejects.toThrow(
+        'selections of an unexpected shape'
+      );
+
+      expect(modulesStep).not.toHaveBeenCalled();
+      expect(db.classroomMembership.findFirst).not.toHaveBeenCalled();
+      expect(jobRow).toMatchObject({ status: 'FAILED' });
+      const [, row] = actorRow();
+      expect(row.data).toMatchObject({ status: 'failed', failed_phase: 'start' });
+    }
+  );
+
+  it('a stored switch that is not a boolean: FAILED before any phase, not a phase left pending', async () => {
+    jobRow = freshJob({ selections: { content: { modules: 'yes' } } });
+
+    await expect(run({ importJobId: 'job-1', auditActor: ACTOR })).rejects.toThrow(
+      'selections of an unexpected shape'
+    );
+
+    expect(modulesStep).not.toHaveBeenCalled();
+    expect(jobRow).toMatchObject({ status: 'FAILED' });
+    const [, row] = actorRow();
+    expect(row.data).toMatchObject({ status: 'failed', failed_phase: 'start' });
+  });
+
+  it('a stored switch that is false runs no phase, and the job completes', async () => {
+    jobRow = freshJob({ selections: { content: { modules: false } } });
+
+    await run({ importJobId: 'job-1', auditActor: ACTOR });
+
+    expect(modulesStep).not.toHaveBeenCalled();
+    expect(jobRow).toMatchObject({ status: 'COMPLETED' });
+  });
+
   it('without an actor (an older payload): one system row under the task id, with the requester', async () => {
     await run({ importJobId: 'job-1' });
 
