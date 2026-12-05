@@ -29,8 +29,12 @@
  * are the links in place after the call, whichever call wrote them.
  *
  * Set-based: a fixed number of queries whatever the number of links.
+ *
+ * `orderImportedModuleAssignments` uses the same assignment match to put each
+ * copied module's assignments back in the source's order once they all exist.
  */
 import getPrisma from '@classmoji/database';
+import type { Prisma } from '@classmoji/database/client';
 import { uuidV5 } from '../media/uuidV5.ts';
 import { DASHBOARD_START_PAGE, START_PAGE_PREFIX } from './classroomConfigImport.service.ts';
 
@@ -389,6 +393,183 @@ export async function placeStartPage({
     data: { default_student_page: `${START_PAGE_PREFIX}${copyId}` },
   });
   return count > 0;
+}
+
+/** Source id → target id maps the module order step reads; every map is optional. */
+export interface ModuleOrderIdMaps {
+  modules?: Readonly<Record<string, string>>;
+  repositories?: Readonly<Record<string, string>>;
+  quizzes?: Readonly<Record<string, string>>;
+  forms?: Readonly<Record<string, string>>;
+}
+
+export interface ModuleOrderSummary {
+  /** Target modules whose assignments this call put back in order. */
+  modules: number;
+  /** Assignment rows whose position it wrote. */
+  assignments: number;
+}
+
+/** How long one module's reorder may run (Prisma's default is 5 s). */
+const MODULE_ORDER_TX_TIMEOUT_MS = 30_000;
+
+/**
+ * A module's assignments in the order the Modules page and MCP `list_modules`
+ * show them (`ASSIGNMENT_ORDER` in module.service.ts, `MODULE_ORDER` in
+ * assignment.service.ts), with the id last so the order is total.
+ */
+const DISPLAY_ORDER = [
+  { position: 'asc' },
+  { student_deadline: { sort: 'asc', nulls: 'last' } },
+  { title: 'asc' },
+  { id: 'asc' },
+] satisfies Prisma.AssignmentOrderByWithRelationInput[];
+
+/**
+ * Put each copied module's assignments back in the source module's order.
+ *
+ * The copiers each append after the module's last assignment when they run:
+ * the create request's REPO and FORM assignments first, the background modules
+ * phase's QUIZ assignments later, so a module came out grouped by kind rather
+ * than in its source order. This reorders every target module that is the
+ * copy of a source module (`idMaps.modules`): the assignments matched to an
+ * assignment of THAT source module (the same match `copyImportLinks` uses:
+ * a REPO one by its repository's copy and title, a QUIZ one by its quiz's
+ * copy, a FORM one by its form's copy) in the source's display order, then
+ * every other assignment of the module in its current order.
+ *
+ * The source's display order (position, then deadline, then title) is the
+ * key, not its raw position: a source module never rearranged by hand has
+ * every row at one position and shows its deadline order, which the copy,
+ * its deadlines stripped, could not reproduce from position alone.
+ *
+ * Only the target classroom is written: every map value is proven to be a row
+ * of it first, and each module is locked by its id AND the target classroom
+ * (the module row lock the reorder and move services take, so a hand reorder
+ * waits for this and this for it). Positions become 0..n-1 in one
+ * transaction per module, written only for the rows whose position changes;
+ * a module already in that order, on strictly increasing positions, is not
+ * written at all, so a second call writes nothing. Records no audit row (the
+ * import's copies record none). Answers what it wrote.
+ */
+export async function orderImportedModuleAssignments({
+  sourceClassroomId,
+  targetClassroomId,
+  idMaps,
+}: {
+  sourceClassroomId: string;
+  targetClassroomId: string;
+  idMaps: ModuleOrderIdMaps;
+}): Promise<ModuleOrderSummary> {
+  const prisma = getPrisma();
+  const summary: ModuleOrderSummary = { modules: 0, assignments: 0 };
+  const inTargetClass = { classroom_id: targetClassroomId };
+
+  const modules = await inTarget(idMaps.modules, ids =>
+    prisma.module.findMany({ where: { id: { in: ids }, ...inTargetClass }, select: { id: true } })
+  );
+  if (modules.size === 0) return summary;
+  const [repositories, quizzes, forms] = [
+    await inTarget(idMaps.repositories, ids =>
+      prisma.repository.findMany({
+        where: { id: { in: ids }, ...inTargetClass },
+        select: { id: true },
+      })
+    ),
+    await inTarget(idMaps.quizzes, ids =>
+      prisma.quiz.findMany({ where: { id: { in: ids }, ...inTargetClass }, select: { id: true } })
+    ),
+    await inTarget(idMaps.forms, ids =>
+      prisma.form.findMany({ where: { id: { in: ids }, ...inTargetClass }, select: { id: true } })
+    ),
+  ];
+
+  // The source modules named by the map, read in the source classroom only,
+  // each with its assignments in display order.
+  const sourceModules = await prisma.module.findMany({
+    where: { id: { in: [...modules.keys()] }, classroom_id: sourceClassroomId },
+    select: {
+      id: true,
+      assignments: { orderBy: DISPLAY_ORDER, select: { id: true } },
+    },
+    orderBy: { id: 'asc' },
+  });
+
+  // A target module must be the copy of exactly one source module: a map
+  // that sends two source modules to one target leaves no single order to
+  // follow, and that module is left as it is.
+  const sourcesOf = new Map<string, string[]>();
+  for (const source of sourceModules) {
+    const target = modules.get(source.id) as string;
+    sourcesOf.set(target, [...(sourcesOf.get(target) ?? []), source.id]);
+  }
+
+  const counterparts = await assignmentCounterparts(prisma, {
+    sourceClassroomId,
+    targetClassroomId,
+    sourceIds: sourceModules.flatMap(source => source.assignments.map(a => a.id)),
+    repositories,
+    quizzes,
+    forms,
+  });
+
+  for (const source of sourceModules) {
+    const targetModuleId = modules.get(source.id) as string;
+    if ((sourcesOf.get(targetModuleId) ?? []).length !== 1) continue;
+    // Target assignment → its source's rank in this source module. One
+    // target per source by construction; the first (lowest) rank wins if a
+    // target were ever named twice.
+    const rank = new Map<string, number>();
+    source.assignments.forEach((assignment, index) => {
+      const target = counterparts.get(assignment.id);
+      if (target && !rank.has(target)) rank.set(target, index);
+    });
+    if (rank.size === 0) continue;
+
+    const written = await prisma.$transaction(
+      async tx => {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM modules
+          WHERE id = ${targetModuleId} AND classroom_id = ${targetClassroomId}
+          FOR UPDATE
+        `;
+        if (locked.length === 0) return 0;
+        const current = await tx.assignment.findMany({
+          where: { module_id: targetModuleId },
+          orderBy: DISPLAY_ORDER,
+          select: { id: true, position: true },
+        });
+        const matched = current
+          .filter(row => rank.has(row.id))
+          .sort((a, b) => (rank.get(a.id) as number) - (rank.get(b.id) as number));
+        const rest = current.filter(row => !rank.has(row.id));
+        const wanted = [...matched, ...rest];
+
+        const sameOrder = wanted.every((row, index) => row.id === current[index].id);
+        const strictlyIncreasing = current.every(
+          (row, index) => index === 0 || row.position > current[index - 1].position
+        );
+        if (sameOrder && strictlyIncreasing) return 0;
+
+        let count = 0;
+        for (const [index, row] of wanted.entries()) {
+          if (row.position === index) continue;
+          await tx.assignment.update({
+            where: { id: row.id, module_id: targetModuleId },
+            data: { position: index },
+          });
+          count += 1;
+        }
+        return count;
+      },
+      { timeout: MODULE_ORDER_TX_TIMEOUT_MS }
+    );
+    if (written > 0) {
+      summary.modules += 1;
+      summary.assignments += written;
+    }
+  }
+  return summary;
 }
 
 /** The one entry of `map` for `key`, as a map (empty when absent). */

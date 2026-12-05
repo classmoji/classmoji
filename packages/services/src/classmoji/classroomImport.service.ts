@@ -509,6 +509,28 @@ export async function run({
       // when no such phase follows.
       if (!linksInBackground) importWarnings.push('link copy failed');
     }
+
+    // Each copied module's assignments in the source's order: the repository
+    // and form copies each appended theirs in turn, by kind. Always, like the
+    // links above: a background run without a links phase (templates only)
+    // or on a worker older than the step never orders them, and with a links
+    // phase it orders them again once the modules phase has added the quiz
+    // assignments (idempotent: a module already in order is not written).
+    // Logged only, never a warning: the classroom is complete either way.
+    try {
+      await importLinksService.orderImportedModuleAssignments({
+        sourceClassroomId,
+        targetClassroomId: classroom.id,
+        idMaps: {
+          modules: { ...importResult?.idMaps.modules, ...formResult?.idMaps.modules },
+          repositories: importResult?.idMaps.repositories ?? {},
+          quizzes: { ...importResult?.idMaps.quizzes, ...noModuleQuizzes.idMap },
+          forms: formResult?.idMaps.forms ?? {},
+        },
+      });
+    } catch (error: unknown) {
+      console.error('Error ordering imported module assignments:', error);
+    }
   }
 
   // On the Free plan, say once what was copied that needs Pro: here the

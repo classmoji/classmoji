@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   cloneModulesWithRelations: vi.fn(),
   copyQuizzesInNoModule: vi.fn(),
   copyImportLinks: vi.fn(),
+  orderImportedModuleAssignments: vi.fn(),
   importJobCreate: vi.fn(),
 }));
 
@@ -61,6 +62,7 @@ vi.mock('../repositoryImport.service.ts', () => ({
 }));
 vi.mock('../importLinks.service.ts', () => ({
   copyImportLinks: (...a: unknown[]) => mocks.copyImportLinks(...a),
+  orderImportedModuleAssignments: (...a: unknown[]) => mocks.orderImportedModuleAssignments(...a),
 }));
 vi.mock('../emojiMapping.service.ts', () => ({
   ensureDefaultScale: vi.fn().mockResolvedValue(undefined),
@@ -185,6 +187,7 @@ beforeEach(() => {
     calendar_links: 0,
     left_out: 0,
   });
+  mocks.orderImportedModuleAssignments.mockResolvedValue({ modules: 0, assignments: 0 });
   mocks.importJobCreate.mockResolvedValue({ id: 'job-1' });
 });
 
@@ -461,6 +464,51 @@ describe('classroom import: links', () => {
         calendar_events: { 'ev-src': 'ev-new' },
       },
     });
+  });
+});
+
+describe("classroom import: each module's assignment order", () => {
+  it('orders the modules this request filled, with or without a links phase after it', async () => {
+    // With a links phase (modules selected), and without one (no content).
+    const contents: Array<Record<string, boolean>> = [{ modules: true }, {}];
+    for (const content of contents) {
+      mocks.orderImportedModuleAssignments.mockClear();
+      await call(REPOS, {}, content);
+      expect(mocks.orderImportedModuleAssignments).toHaveBeenCalledTimes(1);
+      expect(mocks.orderImportedModuleAssignments).toHaveBeenCalledWith({
+        sourceClassroomId: 'source-1',
+        targetClassroomId: 'new-classroom',
+        idMaps: {
+          modules: { 'src-mod-1': 'new-mod-1' },
+          repositories: {},
+          quizzes: {},
+          forms: {},
+        },
+      });
+    }
+  });
+
+  it('after the links, and a failure is logged, never a warning', async () => {
+    const calls: string[] = [];
+    mocks.copyImportLinks.mockImplementationOnce(async () => {
+      calls.push('links');
+      return { content_links: 0, placed_links: 0, calendar_links: 0, left_out: 0 };
+    });
+    mocks.orderImportedModuleAssignments.mockImplementationOnce(async () => {
+      calls.push('order');
+      throw new Error('db down');
+    });
+
+    const result = (await call([{ id: 'repo-1' }], { calendar: true }, {})) as {
+      importWarnings: string[];
+    };
+
+    expect(calls).toEqual(['links', 'order']);
+    expect(result.importWarnings).toEqual([]);
+    expect(console.error).toHaveBeenCalledWith(
+      'Error ordering imported module assignments:',
+      expect.any(Error)
+    );
   });
 });
 
