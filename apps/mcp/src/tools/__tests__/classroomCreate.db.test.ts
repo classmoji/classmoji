@@ -314,6 +314,62 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     expect(await written(ids.a)).toEqual(before);
   });
 
+  it("lists only the caller's own import sources, and refuses another's by name", async () => {
+    const mine = await call(ids.a, 'classroom_create_options', {});
+    const listed = (mine.json.import_sources as Array<{ classroom: string }>).map(s => s.classroom);
+    expect(listed).toContain(`${stub.orgLogin}/create-x-${suite}`);
+    for (const slug of ['create-y', 'create-pending', 'create-student', 'create-assistant']) {
+      expect(listed).not.toContain(`${stub.orgLogin}/${slug}-${suite}`);
+    }
+    const foreign = await call(ids.b, 'classroom_create_options', {
+      source: `${stub.orgLogin}/create-x-${suite}`,
+    });
+    expect(foreign.json).toMatchObject({ error: 'not_found' });
+  });
+
+  it('the guard matches only the same user, organization and name, recently, as owner', async () => {
+    const { recentSameNameClassroom } = await import('../classroomCreateGuard.ts');
+    const otherOrg = (
+      await prisma.gitOrganization.create({
+        data: { provider: 'GITHUB', provider_id: `guard-${suite}`, login: `guard-org-${suite}` },
+        select: { id: true },
+      })
+    ).id;
+    try {
+      const name = `Guarded ${suite}`;
+      const made = async (slug: string, org: string, by: string, owner: 'accepted' | 'none') => {
+        const { id } = await prisma.classroom.create({
+          data: {
+            slug: `${slug}-${suite}`,
+            git_org_id: org,
+            // Stored as the Github create stores it: as sent.
+            name: `  ${name} `,
+            content_namespace: `${slug}-${suite}`,
+            content_repo: `content-${slug}-${suite}`,
+            created_by: by,
+          },
+          select: { id: true },
+        });
+        if (owner === 'accepted') await member(id, by, 'OWNER');
+        return id;
+      };
+      const mine = await made('guard-mine', orgId, ids.c, 'accepted');
+      await made('guard-other-org', otherOrg, ids.b, 'accepted');
+      await made('guard-not-owner', orgId, ids.b, 'none');
+
+      const find = (userId: string, gitOrgId: string, at = Date.now()) =>
+        recentSameNameClassroom({ userId, gitOrgId, name, now: at });
+      expect((await find(ids.c, orgId))?.id).toBe(mine);
+      // Another organization, another user, no longer an owner, too long ago.
+      expect(await find(ids.c, otherOrg)).toBeNull();
+      expect(await find(ids.a, orgId)).toBeNull();
+      expect(await find(ids.b, orgId)).toBeNull();
+      expect(await find(ids.c, orgId, Date.now() + 16 * 60 * 1000)).toBeNull();
+    } finally {
+      await prisma.gitOrganization.delete({ where: { id: otherOrg } });
+    }
+  });
+
   it("reads and retries the job of the owner's classroom, and nobody else's", async () => {
     const ref = ids.madeRef;
     const got = await call(ids.a, 'import_job_get', { classroom: ref });

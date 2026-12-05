@@ -563,10 +563,20 @@ async function classroomAnswer(classroomId: string) {
   };
 }
 
-const pollHint = (classroom: string | null, job: { status: string } | null) =>
-  job && (job.status === 'PENDING' || job.status === 'RUNNING') && classroom
+/**
+ * What to do next while the import runs. A classroom in a nested Gitlab group
+ * (an organization login with a `/`) cannot be named to the classroom tools
+ * yet, so it is not offered as a reference to poll.
+ */
+const pollHint = (classroom: string | null, job: { status: string } | null) => {
+  if (!job || (job.status !== 'PENDING' && job.status !== 'RUNNING') || !classroom) {
+    return undefined;
+  }
+  return classroom.split('/').length === 2
     ? `Poll import_job_get with classroom '${classroom}' until its status is COMPLETED or FAILED.`
-    : undefined;
+    : 'The import is running. Follow it on the classroom page in the web app: the classroom ' +
+        'tools cannot name a classroom in a nested Gitlab group yet.';
+};
 
 /** The answer to a committing create the guard found already made. */
 async function replayAnswer(classroom: RecentClassroom) {
