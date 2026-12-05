@@ -675,6 +675,38 @@ export function withImportNote(
   return [note, ...warnings].slice(0, max);
 }
 
+/**
+ * How a warning of the media phase starts: the files of the source's media
+ * library the phase could not copy, a few summaries per run (one per reason),
+ * about the library as a whole. The content phase's own media warnings (about
+ * files its pages and decks use) start `media: ` and are never these.
+ */
+export const MEDIA_LIBRARY_WARNING_PREFIX = 'media library: ';
+
+/** Whether a stored job warning is one the media phase wrote. */
+export const isMediaLibraryWarning = (warning: unknown): boolean =>
+  typeof warning === 'string' && warning.startsWith(MEDIA_LIBRARY_WARNING_PREFIX);
+
+/**
+ * `warnings` with the media phase's warnings replaced by this run's
+ * (`details`, unprefixed): every earlier run's are removed, and this run's
+ * take the place of the first of them, or go last when there were none. So a
+ * retried media phase never adds to what an earlier attempt said, and the job
+ * holds one run's few summaries however many times it ran. Capped at `max`,
+ * like every other write of the list.
+ */
+export function withMediaLibraryWarnings(
+  warnings: readonly string[],
+  details: readonly string[],
+  max = Number.POSITIVE_INFINITY
+): string[] {
+  const next = details.map(detail => `${MEDIA_LIBRARY_WARNING_PREFIX}${detail}`);
+  const first = warnings.findIndex(isMediaLibraryWarning);
+  const others = warnings.filter(warning => !isMediaLibraryWarning(warning));
+  const at = first === -1 ? others.length : first;
+  return [...others.slice(0, at), ...next, ...others.slice(at)].slice(0, max);
+}
+
 /** The coarse phase names a failure is recorded under; anything else is `start`. */
 const FAILED_PHASES: readonly string[] = [
   'config',

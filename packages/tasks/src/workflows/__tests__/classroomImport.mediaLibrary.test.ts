@@ -59,7 +59,7 @@ const opened: OpenArgs[] = [];
 let libraryPass: (
   args: OpenArgs,
   options: LibraryOptions
-) => Promise<{ total: number; inPlace: number; stopped: boolean }>;
+) => Promise<{ total: number; inPlace: number; stopped: boolean; warnings: string[] }>;
 
 const recordForActor = vi.fn(async () => ({ written: 1, missed: 0 }));
 vi.mock('@classmoji/services', () => ({
@@ -144,7 +144,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   order.length = 0;
   opened.length = 0;
-  libraryPass = async () => ({ total: 0, inPlace: 0, stopped: false });
+  libraryPass = async () => ({ total: 0, inPlace: 0, stopped: false, warnings: [] });
 });
 
 describe('classroom-import: the media phase in the plan', () => {
@@ -216,15 +216,25 @@ describe('import-media: the child', () => {
       buildInitialProgress({ pages: true, media: true }, { media: 3 }),
       { media: { 'src-ref': 'copy-ref' } }
     );
-    jobRow = jobWith(seeded);
-    const ticks: unknown[] = [];
+    jobRow = {
+      ...jobWith(seeded),
+      // A content warning, and what an earlier attempt of this phase said.
+      warnings: [
+        'media: Skipped image "chart.png": full',
+        'media library: 3 files (…) not copied: full',
+        'modules: something',
+      ],
+    };
     libraryPass = async (args, options) => {
       options.onProgress({ done: 1, total: 3 });
-      ticks.push(progressOf().phases.media);
       args.onCopied('src-a', 'copy-a');
-      args.warn('Skipped document "big.pdf": full');
-      options.onProgress({ done: 3, total: 3 });
-      return { total: 3, inPlace: 2, stopped: false };
+      options.onProgress({ done: 2, total: 3 });
+      return {
+        total: 3,
+        inPlace: 2,
+        stopped: false,
+        warnings: ['document "big.pdf" not copied: full'],
+      };
     };
 
     await expect(runMedia({ importJobId: 'job-1' })).resolves.toEqual({ total: 3, inPlace: 2 });
@@ -238,10 +248,40 @@ describe('import-media: the child', () => {
       copyIdSeed: 'job-1',
     });
     const progress = progressOf();
-    expect(progress.phases.media).toEqual({ status: 'done', done: 3, total: 3 });
+    // The chip reads the files in place, as the summary does.
+    expect(progress.phases.media).toEqual({ status: 'done', done: 2, total: 3 });
     expect(progress.id_maps?.media).toEqual({ 'src-ref': 'copy-ref', 'src-a': 'copy-a' });
     expect(progress.counts?.media_files).toBe(2);
-    expect(jobRow?.warnings).toEqual(['media: Skipped document "big.pdf": full']);
+    // This run's summary in place of the earlier attempt's; the rest kept.
+    expect(jobRow?.warnings).toEqual([
+      'media: Skipped image "chart.png": full',
+      'media library: document "big.pdf" not copied: full',
+      'modules: something',
+    ]);
+  });
+
+  it('three attempts in a row leave one summary per reason', async () => {
+    jobRow = jobWith(buildInitialProgress({ pages: true, media: true }, { media: 60 }));
+    libraryPass = async () => ({
+      total: 60,
+      inPlace: 0,
+      stopped: false,
+      warnings: ['60 files (…) not copied: storage refused', '1 file not copied: full'],
+    });
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await runMedia({ importJobId: 'job-1' });
+    }
+    expect(jobRow?.warnings).toEqual([
+      'media library: 60 files (…) not copied: storage refused',
+      'media library: 1 file not copied: full',
+    ]);
+  });
+
+  it('stops well inside its own time limit', () => {
+    const maxDuration = (importMediaTask as unknown as { maxDuration: number }).maxDuration;
+    expect(MEDIA_LIBRARY_BUDGET_MS).toBeLessThan(maxDuration * 1000);
+    // Room for the last copy started before the budget ran out (one 2 GB file).
+    expect(maxDuration * 1000 - MEDIA_LIBRARY_BUDGET_MS).toBeGreaterThanOrEqual(5 * 60 * 1000);
   });
 
   it('stops at its budget: keeps what it recorded, and fails so the retry continues', async () => {
@@ -252,7 +292,7 @@ describe('import-media: the child', () => {
       args.onCopied('src-a', 'copy-a');
       clock = 1_000 + MEDIA_LIBRARY_BUDGET_MS;
       expect(options.shouldStop()).toBe(true);
-      return { total: 5, inPlace: 1, stopped: true };
+      return { total: 5, inPlace: 1, stopped: true, warnings: ['x not copied: full'] };
     };
     const writer = {
       progress: jobRow.progress,
@@ -260,6 +300,7 @@ describe('import-media: the child', () => {
       mergeCounts: vi.fn(),
       mergeIdMaps: vi.fn(),
       addWarnings: vi.fn(),
+      setMediaLibraryWarnings: vi.fn(),
       flush: vi.fn(async () => {}),
     };
 
@@ -273,6 +314,8 @@ describe('import-media: the child', () => {
     ).rejects.toThrow('Copied 1 of 5 media files. Retry the import to copy the rest.');
     expect(writer.mergeIdMaps).toHaveBeenCalledWith({ media: { 'src-a': 'copy-a' } });
     expect(writer.mergeCounts).toHaveBeenCalledWith({ media_files: 1 });
+    // A stopped run's summaries replace the earlier ones too.
+    expect(writer.setMediaLibraryWarnings).toHaveBeenCalledWith(['x not copied: full']);
     // Never marked done; flushed before the throw.
     expect(writer.patch).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'done' }));
     expect(writer.flush).toHaveBeenCalled();
@@ -282,7 +325,7 @@ describe('import-media: the child', () => {
     jobRow = jobWith(buildInitialProgress({ pages: true, media: true }, { media: 2 }));
     libraryPass = async args => {
       args.onCopied('src-a', 'copy-a');
-      return { total: 2, inPlace: 1, stopped: true };
+      return { total: 2, inPlace: 1, stopped: true, warnings: [] };
     };
     await expect(runMedia({ importJobId: 'job-1' })).rejects.toThrow('Copied 1 of 2 media files');
     expect(progressOf().id_maps?.media).toEqual({ 'src-a': 'copy-a' });

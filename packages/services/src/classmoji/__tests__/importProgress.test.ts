@@ -19,7 +19,9 @@ import {
   FREE_PLAN_COPY_NOTE_BEFORE_FORMS,
   FORM_SCOPE_WIDENED_NOTE,
   isImportNote,
+  isMediaLibraryWarning,
   withImportNote,
+  withMediaLibraryWarnings,
   importedSourceIds,
   buildSummaryParts,
   overallPercent,
@@ -257,6 +259,47 @@ describe('the media phase', () => {
     expect(
       overallPercent(applyPhaseUpdate(legacy, { phase: 'pages', status: 'done', done: 1 }))
     ).toBe(100);
+  });
+});
+
+describe('the media phase warnings', () => {
+  const earlier = ['config: a', 'media library: 3 files (…) not copied: full', 'modules: b'];
+
+  it('are told apart from the content phase\'s media warnings', () => {
+    expect(isMediaLibraryWarning('media library: x')).toBe(true);
+    expect(isMediaLibraryWarning('media: Skipped video "a.mp4": full')).toBe(false);
+    expect(isMediaLibraryWarning(42)).toBe(false);
+  });
+
+  it("replace an earlier run's, in its place, never add to them", () => {
+    expect(withMediaLibraryWarnings(earlier, ['2 files (…) not copied: full'])).toEqual([
+      'config: a',
+      'media library: 2 files (…) not copied: full',
+      'modules: b',
+    ]);
+    // Three runs in a row hold one run's.
+    let warnings = earlier;
+    for (let run = 0; run < 3; run += 1) {
+      warnings = withMediaLibraryWarnings(warnings, ['x not copied: full', 'y not copied: gone']);
+    }
+    expect(warnings.filter(isMediaLibraryWarning)).toEqual([
+      'media library: x not copied: full',
+      'media library: y not copied: gone',
+    ]);
+    expect(warnings).toHaveLength(4);
+  });
+
+  it('go last when there were none, a clean run clears them, and the cap holds', () => {
+    expect(withMediaLibraryWarnings(['config: a'], ['x not copied: full'])).toEqual([
+      'config: a',
+      'media library: x not copied: full',
+    ]);
+    expect(withMediaLibraryWarnings(earlier, [])).toEqual(['config: a', 'modules: b']);
+    expect(withMediaLibraryWarnings(['a', 'b'], ['x', 'y'], 3)).toEqual([
+      'a',
+      'b',
+      'media library: x',
+    ]);
   });
 });
 

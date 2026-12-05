@@ -60,6 +60,7 @@ import {
   importFinishedAuditData,
   overallPercent,
   withImportNote,
+  withMediaLibraryWarnings,
   withCounts,
   withIdMaps,
   withModulesOrdered,
@@ -199,6 +200,12 @@ class ProgressWriter {
   addWarnings(warnings: readonly string[]): void {
     if (warnings.length === 0) return;
     this.#warnings = [...this.#warnings, ...warnings].slice(0, MAX_WARNINGS);
+    this.#schedule();
+  }
+
+  /** The media phase's summaries, in place of any an earlier attempt of it stored. */
+  setMediaLibraryWarnings(details: readonly string[]): void {
+    this.#warnings = withMediaLibraryWarnings(this.#warnings, details, MAX_WARNINGS);
     this.#schedule();
   }
 
@@ -686,7 +693,10 @@ export async function copyMediaLibrary({
   now = Date.now,
 }: {
   job: LoadedImportJob;
-  writer: Pick<ProgressWriter, 'patch' | 'mergeCounts' | 'mergeIdMaps' | 'addWarnings' | 'flush'>;
+  writer: Pick<
+    ProgressWriter,
+    'patch' | 'mergeCounts' | 'mergeIdMaps' | 'addWarnings' | 'setMediaLibraryWarnings' | 'flush'
+  >;
   /** When to stop starting copies (a `now()` value). */
   deadline: number;
   now?: () => number;
@@ -707,9 +717,14 @@ export async function copyMediaLibrary({
 
   const result = await media.copyLibrary({
     shouldStop: () => now() >= deadline,
+    // `done` is the files in place, the same number `media_files` records.
     onProgress: ({ done, total }) => writer.patch({ phase: 'media', status: 'running', done, total }),
   });
   writer.mergeCounts({ media_files: result.inPlace });
+  // A few summaries for this run, replacing an earlier attempt's: a retried
+  // phase never adds to them, and a large library cannot fill the job's
+  // bounded list before the later phases write theirs.
+  writer.setMediaLibraryWarnings(result.warnings);
 
   if (result.stopped) {
     await writer.flush();
@@ -721,7 +736,7 @@ export async function copyMediaLibrary({
   writer.patch({
     phase: 'media',
     status: 'done',
-    done: result.total,
+    done: result.inPlace,
     total: result.total,
     note: null,
   });

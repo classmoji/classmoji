@@ -75,11 +75,16 @@ vi.mock('../../git/index.ts', async importOriginal => ({
 
 import getPrisma from '@classmoji/database';
 import {
+  isMediaLibraryWarning,
   withCounts,
   withIdMaps,
+  withMediaLibraryWarnings,
   type ImportIdMaps,
   type ImportProgress,
 } from '../importProgress.ts';
+
+/** The task's cap on a job's warnings (`MAX_WARNINGS` in classroomImport.ts). */
+const MAX_WARNINGS = 50;
 
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
@@ -203,22 +208,29 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
       warnings: job.warnings as unknown as string[],
     };
   };
+  /** As the task's writer saves: appended warnings capped, the media phase's replaced. */
   const saveProgress = async (
     classroomId: string,
-    { maps, counts, warnings = [] }: { maps?: ImportIdMaps; counts?: object; warnings?: string[] }
+    {
+      maps,
+      counts,
+      warnings = [],
+      library,
+    }: { maps?: ImportIdMaps; counts?: object; warnings?: string[]; library?: string[] }
   ) => {
     const job = await jobOf(classroomId);
     let progress = job.progress;
     if (maps) progress = withIdMaps(progress, maps);
     if (counts) progress = withCounts(progress, counts);
+    let list = [...job.warnings, ...warnings].slice(0, MAX_WARNINGS);
+    if (library) list = withMediaLibraryWarnings(list, library, MAX_WARNINGS);
     await prisma.importJob.update({
       where: { id: job.id },
-      data: {
-        progress: progress as unknown as object,
-        warnings: [...job.warnings, ...warnings] as unknown as object,
-      },
+      data: { progress: progress as unknown as object, warnings: list as unknown as object },
     });
   };
+  const libraryWarningsOf = async (classroomId: string) =>
+    (await jobOf(classroomId)).warnings.filter(isMediaLibraryWarning);
 
   /** The session a phase opens, from the job row, exactly as the task opens it. */
   const sessionFor = async (
@@ -255,17 +267,22 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
   ) => {
     const { media, pairs, warnings } = await sessionFor(classroomId, options);
     const copiesBefore = sent.filter(call => call.name === 'CopyObject').length;
+    const ticks: { done: number; total: number }[] = [];
     const result = await media.copyLibrary({
       shouldStop: () =>
         options.stopAfter !== undefined &&
         sent.filter(call => call.name === 'CopyObject').length - copiesBefore >= options.stopAfter,
+      onProgress: tick => ticks.push(tick),
     });
     await saveProgress(classroomId, {
       maps: { media: pairs },
       counts: { media_files: result.inPlace },
       warnings,
+      library: result.warnings,
     });
-    return { result, pairs, warnings };
+    // The pass itself warns nothing file by file: only its summaries.
+    expect(warnings).toEqual([]);
+    return { result, pairs, ticks };
   };
 
   const copiesFrom = (sourceMediaId: string) =>
@@ -380,9 +397,11 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     expect(Object.keys(content.pairs)).toEqual([file.REF]);
     expect(copiesFrom(file.REF)).toHaveLength(1);
 
-    const { result, warnings } = await runMediaPhase(X);
-    expect(warnings).toEqual([]);
-    expect(result).toEqual({ total: 4, inPlace: 4, stopped: false });
+    const { result, ticks } = await runMediaPhase(X);
+    expect(result).toEqual({ total: 4, inPlace: 4, stopped: false, warnings: [] });
+    // The chip counts the referenced file (already in place) from the start.
+    expect(ticks[0]).toEqual({ done: 1, total: 4 });
+    expect(ticks[ticks.length - 1]).toEqual({ done: 4, total: 4 });
 
     // REF was not copied a second time; each other library file once.
     expect(copiesFrom(file.REF)).toHaveLength(1);
@@ -434,28 +453,65 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
   it('a retry copies nothing already in place, even with no recorded pairs', async () => {
     const before = sent.filter(call => call.name === 'CopyObject').length;
     const { result } = await runMediaPhase(X, { knownCopies: {} });
-    expect(result).toEqual({ total: 4, inPlace: 4, stopped: false });
+    expect(result).toEqual({ total: 4, inPlace: 4, stopped: false, warnings: [] });
     expect(sent.filter(call => call.name === 'CopyObject').length).toBe(before);
     expect(await readyIn(X)).toHaveLength(4);
   });
 
-  it('a retry copies only a file whose copy is gone', async () => {
+  it('a retry leaves a copy the new class deleted deleted, and counts it out', async () => {
     const job = await jobOf(X);
-    const goneCopy = job.progress.id_maps!.media![file.U2];
+    const deletedCopy = job.progress.id_maps!.media![file.U2];
+    // The new class's owner deletes the copy (a READY copy, tombstoned).
     await prisma.mediaObject.update({
-      where: { id: goneCopy },
+      where: { id: deletedCopy },
       data: { status: 'DELETED', deleted_at: new Date() },
     });
     const before = sent.filter(call => call.name === 'CopyObject').length;
 
     const { result } = await runMediaPhase(X);
-    expect(result).toEqual({ total: 4, inPlace: 4, stopped: false });
-    const made = sent.filter(call => call.name === 'CopyObject').slice(before);
-    expect(made).toHaveLength(1);
-    expect(String(made[0].input.CopySource)).toContain(file.U2);
-    const ready = await readyIn(X);
-    expect(ready).toHaveLength(4);
-    expect(ready.map(row => row.id)).not.toContain(goneCopy);
+    expect(result).toEqual({ total: 3, inPlace: 3, stopped: false, warnings: [] });
+    expect(sent.filter(call => call.name === 'CopyObject').length).toBe(before);
+    expect((await readyIn(X)).map(row => row.filename)).not.toContain(
+      `unused-small-${suite}.pdf`
+    );
+  });
+
+  it('a retry copies again a file whose copy never got as far as READY', async () => {
+    // An earlier attempt's reservation that was tombstoned on its way to READY.
+    const P = await makeClassroom('p', ownerA);
+    expect(await importInto(P, ownerA, S)).not.toHaveProperty('error');
+    const job = await jobOf(P);
+    const derived = (await import('../../media/mediaImportCopy.ts')).importCopyId(job.id, file.U2);
+    await prisma.mediaObject.create({
+      data: {
+        id: derived,
+        classroom_id: P,
+        kind: 'DOCUMENT',
+        filename: `unused-small-${suite}.pdf`,
+        ext: 'pdf',
+        content_type: 'application/pdf',
+        size_bytes: BigInt(100),
+        status: 'DELETED',
+        deleted_at: new Date(),
+        uploaded_by: ownerA,
+      },
+    });
+    const { result } = await runMediaPhase(P);
+    expect(result).toMatchObject({ total: 4, inPlace: 4 });
+    const u2Copies = copiesFrom(file.U2).filter(call => String(call.input.Key).includes(P));
+    expect(u2Copies).toHaveLength(1);
+    expect(String(u2Copies[0].input.Key)).not.toContain(derived);
+  });
+
+  it('a stopped run counts every file in place, the ones the content copied included', async () => {
+    const C = await makeClassroom('c', ownerA);
+    expect(await importInto(C, ownerA, S)).not.toHaveProperty('error');
+    await runContentPhase(C);
+    const { result } = await runMediaPhase(C, { stopAfter: 1 });
+    expect(result).toMatchObject({ stopped: true, inPlace: 2, total: 4 });
+    // The next run finishes it.
+    const { result: next } = await runMediaPhase(C);
+    expect(next).toMatchObject({ stopped: false, inPlace: 4, total: 4 });
   });
 
   it('a run that stops part way is continued by the next one', async () => {
@@ -470,7 +526,7 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     // The pair a stopped run recorded may be lost; the derived id still finds it.
     const before = sent.filter(call => call.name === 'CopyObject').length;
     const second = await runMediaPhase(Z, { knownCopies: {} });
-    expect(second.result).toEqual({ total: 4, inPlace: 4, stopped: false });
+    expect(second.result).toEqual({ total: 4, inPlace: 4, stopped: false, warnings: [] });
     expect(sent.filter(call => call.name === 'CopyObject').length - before).toBe(3);
     expect(await readyIn(Z)).toHaveLength(4);
   });
@@ -483,11 +539,12 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     });
     expect(await importInto(Q, ownerA, S)).not.toHaveProperty('error');
 
-    const { result, warnings } = await runMediaPhase(Q);
-    expect(result).toEqual({ total: 4, inPlace: 3, stopped: false });
-    expect(warnings).toEqual([
-      `media: Skipped document "unused-big-${suite}.pdf": the destination class's media ` +
-        'storage is full (contact hello@classmoji.io to upgrade)',
+    const { result, ticks } = await runMediaPhase(Q);
+    expect(result).toMatchObject({ total: 4, inPlace: 3, stopped: false });
+    expect(ticks[ticks.length - 1]).toEqual({ done: 3, total: 4 });
+    expect(await libraryWarningsOf(Q)).toEqual([
+      `media library: document "unused-big-${suite}.pdf" not copied: the destination ` +
+        "class's media storage is full (contact hello@classmoji.io to upgrade)",
     ]);
     expect(copiesFrom(file.U1).filter(call => String(call.input.Key).includes(Q))).toHaveLength(0);
     // The refused file left no reservation behind.
@@ -508,11 +565,14 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     expect(await importInto(R, ownerA, S)).not.toHaveProperty('error');
     const before = sent.length;
 
-    const { result, warnings } = await runMediaPhase(R);
-    expect(result).toEqual({ total: 4, inPlace: 0, stopped: false });
+    const { result, ticks } = await runMediaPhase(R);
+    expect(result).toMatchObject({ total: 4, inPlace: 0, stopped: false });
+    // Nothing in place: the chip says so, whatever the pass dealt with.
+    expect(ticks.every(tick => tick.done === 0)).toBe(true);
     expect(sent.length).toBe(before);
+    const warnings = await libraryWarningsOf(R);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/^media: Skipped 4 media files \(/);
+    expect(warnings[0]).toMatch(/^media library: 4 files \(/);
     expect(warnings[0]).toContain(
       'the destination class cannot serve media (content delivery is not available for it)'
     );
@@ -520,7 +580,7 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     expect((await jobOf(R)).progress.counts?.media_files).toBe(0);
   });
 
-  it('a library longer than one read: every file arrives once, even when a read page changes', async () => {
+  it('a library longer than one read: every file in it arrives once; one that leaves it does not', async () => {
     const big = await makeClassroom('big', ownerA);
     const count = 205;
     await prisma.mediaObject.createMany({
@@ -548,28 +608,148 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
     expect(await importInto(T, ownerA, big)).not.toHaveProperty('error');
     expect((await jobOf(T)).progress.phases.media?.total).toBe(count);
 
-    // While the last file of the first read is copied, it leaves the source's
-    // library: the next read starts after it all the same.
+    // While the first file copies, two files leave the source's library: the
+    // last of the first read (read, not yet reserved) and one of the second
+    // read (not read yet). Neither is copied, and the second read still starts
+    // after the first one's last row.
     const lastOfFirstPage = ids[199];
+    const inSecondPage = ids[202];
     duringSend = async (name, input) => {
-      if (name === 'CopyObject' && String(input.CopySource).includes(lastOfFirstPage)) {
-        await prisma.mediaObject.update({
-          where: { id: lastOfFirstPage },
+      if (name === 'CopyObject' && String(input.CopySource).includes(ids[0])) {
+        await prisma.mediaObject.updateMany({
+          where: { id: { in: [lastOfFirstPage, inSecondPage] } },
           data: { status: 'DELETED', deleted_at: new Date() },
         });
       }
     };
     try {
       const { result } = await runMediaPhase(T);
-      expect(result.stopped).toBe(false);
-      expect(result.inPlace).toBe(count);
+      expect(result).toEqual({ total: count - 2, inPlace: count - 2, stopped: false, warnings: [] });
     } finally {
       duringSend = null;
     }
-    for (const id of ids) expect(copiesFrom(id)).toHaveLength(1);
+    for (const id of ids) {
+      const expected = id === lastOfFirstPage || id === inSecondPage ? 0 : 1;
+      expect(copiesFrom(id)).toHaveLength(expected);
+    }
     expect(await prisma.mediaObject.count({ where: { classroom_id: T, status: 'READY' } })).toBe(
-      count
+      count - 2
     );
+    // Nothing left reserved in the target for the files that left.
+    expect(await prisma.mediaObject.count({ where: { classroom_id: T, NOT: { status: 'READY' } } })).toBe(0);
+  });
+
+  it('warnings: one per reason after the content already skipped files, and after every retry', async () => {
+    // F: a target with room for nothing; one file fails to copy outright.
+    const F = await makeClassroom('f', ownerA);
+    await makeFile(F, 'already-full', { size: quota.PRO_QUOTA_BYTES });
+    expect(await importInto(F, ownerA, S)).not.toHaveProperty('error');
+    const content = await runContentPhase(F);
+    // The content phase skipped the file its pages use, in its own words.
+    expect(content.warnings).toEqual([
+      `media: Skipped image "referenced-${suite}.png": the destination class's media storage ` +
+        'is full (contact hello@classmoji.io to upgrade)',
+    ]);
+    // Room for one small file at a time: each small file then fails in
+    // storage (its reservation released, so the room stays), and the big one
+    // is refused by the quota. Two reasons, whatever order the files come in.
+    await prisma.mediaObject.updateMany({
+      where: { classroom_id: F, filename: `already-full-${suite}.pdf` },
+      data: { size_bytes: BigInt(quota.PRO_QUOTA_BYTES - 100) },
+    });
+    const small = [file.REF, file.U2, file.PLACED];
+    duringSend = async (name, input) => {
+      if (name === 'CopyObject' && small.some(id => String(input.CopySource).includes(id))) {
+        throw new Error('storage refused the copy');
+      }
+    };
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const { result } = await runMediaPhase(F);
+        expect(result).toMatchObject({ total: 4, inPlace: 0 });
+        const library = await libraryWarningsOf(F);
+        expect(library).toHaveLength(2);
+        expect(library[0]).toMatch(
+          /^media library: 3 files \(.*\) not copied: storage refused the copy$/
+        );
+        expect(library[1]).toBe(
+          `media library: document "unused-big-${suite}.pdf" not copied: the destination ` +
+            "class's media storage is full (contact hello@classmoji.io to upgrade)"
+        );
+      }
+    } finally {
+      duringSend = null;
+    }
+    // The content phase's own warning is still there, once.
+    const all = (await jobOf(F)).warnings;
+    expect(all.filter(line => line.startsWith('media: '))).toHaveLength(1);
+    expect(all).toHaveLength(3);
+  });
+
+  it('60 files that fail to copy: one summary, and a later phase still has room to warn', async () => {
+    const many = await makeClassroom('many', ownerA);
+    await prisma.mediaObject.createMany({
+      data: Array.from({ length: 60 }, (_, i) => ({
+        classroom_id: many,
+        kind: 'DOCUMENT' as const,
+        filename: `broken-${i}-${suite}.pdf`,
+        ext: 'pdf',
+        content_type: 'application/pdf',
+        size_bytes: BigInt(10),
+        status: 'READY' as const,
+        uploaded_by: ownerA,
+        allow_download: true,
+        ready_at: new Date(),
+      })),
+    });
+    const G = await makeClassroom('g', ownerA);
+    expect(await importInto(G, ownerA, many)).not.toHaveProperty('error');
+    // Earlier phases already warned 40 times.
+    await saveProgress(G, { warnings: Array.from({ length: 40 }, (_, i) => `content: w${i}`) });
+    duringSend = async (name, input) => {
+      if (name === 'CopyObject' && String(input.CopySource).includes(`/${many}/`)) {
+        throw new Error('storage refused the copy');
+      }
+    };
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const { result } = await runMediaPhase(G);
+        expect(result).toMatchObject({ total: 60, inPlace: 0 });
+      }
+    } finally {
+      duringSend = null;
+    }
+    const library = await libraryWarningsOf(G);
+    expect(library).toHaveLength(1);
+    expect(library[0]).toMatch(/^media library: 60 files \(document "broken-/);
+    expect(library[0]).toContain('and 55 more) not copied: storage refused the copy');
+    // A later phase's warning lands.
+    await saveProgress(G, { warnings: ['modules: a later phase warned'] });
+    const all = (await jobOf(G)).warnings;
+    expect(all).toHaveLength(42);
+    expect(all[all.length - 1]).toBe('modules: a later phase warned');
+  });
+
+  it('the quota sum in SQL is the one `usedBytesFor` adds up, row for row', async () => {
+    const { usedBytesInDatabase, usedBytesFor } = await import('../../media/mediaLookup.ts');
+    const U = await makeClassroom('u', ownerA);
+    await makeFile(U, 'plain', { size: 1000 });
+    await makeFile(U, 'dropped-original', {
+      size: 9000,
+      extra: { original_deleted_at: new Date(), rendition_bytes: BigInt(300) },
+    });
+    await makeFile(U, 'reserved-now', { status: 'UPLOADING', size: 50 });
+    await makeFile(U, 'staged-now', { status: 'STAGING', size: 70 });
+    await makeFile(U, 'reserved-stale', {
+      status: 'UPLOADING',
+      size: 5000,
+      extra: { created_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000) },
+    });
+    await makeFile(U, 'deleted', { status: 'DELETED', size: 7000 });
+    await makeFile(Y, 'elsewhere', { size: 123456 });
+    const inSql = await prisma.$transaction(tx => usedBytesInDatabase(tx, U));
+    expect(inSql).toBe(await usedBytesFor(U));
+    expect(inSql).toBe(1000 + 300 + 50 + 70);
   });
 
   it('no pages or decks selected: no media phase, and the library stays where it is', async () => {

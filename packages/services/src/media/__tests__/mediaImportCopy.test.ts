@@ -1088,7 +1088,7 @@ describe('createMediaImportCopier: copy ids derived from the import', () => {
 
     expect(prisma.mediaObject.findUnique).toHaveBeenCalledWith({
       where: { id: derived },
-      select: { classroom_id: true, status: true },
+      select: { classroom_id: true, status: true, ready_at: true },
     });
     // The stale reservation goes inside the same locked transaction, before the
     // sum, and the new one reuses the id.

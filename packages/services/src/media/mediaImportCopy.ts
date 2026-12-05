@@ -70,6 +70,11 @@ export { uuidV5 };
  * proofs, same row shape and quota: the library is READ scoped to the source
  * and READY (`libraryRowsWhere`), every file a content pass or an earlier run
  * already copied is reused, and everything else goes through `copyOne`.
+ * Unlike `prepare`, the pass warns nothing file by file: it answers a few
+ * summaries, one per reason, which the caller stores in place of an earlier
+ * run's; it asks the source again just before each reservation (a file deleted
+ * there since its page was read is no longer part of the library); and it
+ * leaves this import's copy deleted when the new class deleted it.
  *
  * ## Across runs: a retried import reuses its copies
  *
@@ -231,7 +236,7 @@ export interface LibraryCopyOptions {
    * reached stay uncopied, and a later run of the same import copies them.
    */
   shouldStop?: () => boolean;
-  /** After each file is settled (copied, reused or skipped): how many of `total`. */
+  /** As the pass goes: how many of the library's `total` files are in place. */
   onProgress?: (progress: { done: number; total: number }) => void;
 }
 
@@ -240,8 +245,15 @@ export interface LibraryCopyResult {
   total: number;
   /** Of those, the ones with a READY copy in the destination now. */
   inPlace: number;
-  /** `shouldStop` ended the pass before every file was reached. */
+  /** `shouldStop` ended the copying before every file was reached. */
   stopped: boolean;
+  /**
+   * What could not be copied, one summary per reason (at most
+   * `LIBRARY_REASONS_MAX`, then one for every other reason), each naming a few
+   * files. Not prefixed; the caller stores them in place of an earlier run's
+   * (`withMediaLibraryWarnings` in `importProgress.ts`).
+   */
+  warnings: string[];
 }
 
 /** How many library rows one read takes. Metadata only; the bytes stay in R2. */
@@ -417,6 +429,50 @@ export function skippedSummary(
   );
 }
 
+/** How many reasons a library pass summarises one by one; the rest share one line. */
+export const LIBRARY_REASONS_MAX = 5;
+
+/** A reason as long as this at most: an error message can be anything. */
+const LIBRARY_REASON_MAX_CHARS = 200;
+
+/** `12 files (document "a.pdf", …, and 7 more)` or `document "a.pdf"`. */
+function filesNamed(rows: readonly Pick<MediaRow, 'kind' | 'filename'>[]): string {
+  if (rows.length === 1) return describe(rows[0]);
+  const named = rows.slice(0, SKIPPED_NAMED_MAX).map(describe);
+  const more = rows.length - named.length;
+  return `${rows.length} files (${named.join(', ')}${more > 0 ? `, and ${more} more` : ''})`;
+}
+
+/**
+ * The library pass's failures, gathered under their reasons and told as a
+ * bounded number of summaries — about the library as a whole, so they read
+ * apart from the content's own media warnings about the files its pages and
+ * decks use: `5 files (…) not copied: <reason>`.
+ */
+export class LibraryFailures {
+  readonly #byReason = new Map<string, MediaRow[]>();
+
+  add(row: MediaRow, reason: string): void {
+    const key =
+      reason.length > LIBRARY_REASON_MAX_CHARS
+        ? `${reason.slice(0, LIBRARY_REASON_MAX_CHARS - 1)}…`
+        : reason;
+    const rows = this.#byReason.get(key);
+    if (rows) rows.push(row);
+    else this.#byReason.set(key, [row]);
+  }
+
+  summaries(): string[] {
+    const groups = [...this.#byReason].sort((a, b) => b[1].length - a[1].length);
+    const lines = groups
+      .slice(0, LIBRARY_REASONS_MAX)
+      .map(([reason, rows]) => `${filesNamed(rows)} not copied: ${reason}`);
+    const rest = groups.slice(LIBRARY_REASONS_MAX).flatMap(([, rows]) => rows);
+    if (rest.length > 0) lines.push(`${filesNamed(rest)} not copied, for other reasons`);
+    return lines;
+  }
+}
+
 function errText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -484,9 +540,18 @@ type Reservation =
 type CopyOutcome = { id: string; made: boolean };
 
 /**
+ * `copyOne` found this import's own finished copy deleted in the destination
+ * (only asked for with `keepDeletedCopies`): the person who owns the new class
+ * removed it, so it is not copied again.
+ */
+const DELETED_IN_DESTINATION = 'deleted-in-destination' as const;
+
+/**
  * One object: reserve, copy, READY — or back out and say why.
  *
- * Returns the outcome, or null when the object was not copied (already warned).
+ * Returns the outcome, or null when the object was not copied (already
+ * reported through `onFailure`, or by default warned about one by one), or
+ * `DELETED_IN_DESTINATION`.
  */
 async function copyOne({
   client,
@@ -494,6 +559,8 @@ async function copyOne({
   row,
   opts,
   onQuotaFull,
+  onFailure,
+  keepDeletedCopies = false,
 }: {
   client: S3Client;
   bucket: string;
@@ -501,8 +568,26 @@ async function copyOne({
   opts: MediaImportCopyOptions;
   /** The destination had no room for this object; the caller warns. */
   onQuotaFull: (row: MediaRow) => void;
-}): Promise<CopyOutcome | null> {
+  /**
+   * Why this object could not be copied, for a caller that groups failures
+   * (the library pass). Absent: one warning per object, as `prepare` has
+   * always given.
+   */
+  onFailure?: (row: MediaRow, reason: string) => void;
+  /**
+   * A copy of this object under its derived id that was READY once and is now
+   * deleted in the destination is left deleted (`DELETED_IN_DESTINATION`)
+   * rather than made again under a fresh id. For the library pass: nothing
+   * references such a copy, so it was deleted on purpose. `prepare` keeps
+   * copying again (a discarded copy is deleted too, and its content needs it).
+   */
+  keepDeletedCopies?: boolean;
+}): Promise<CopyOutcome | null | typeof DELETED_IN_DESTINATION> {
   const { sourceClassroomId, targetClassroomId, warn } = opts;
+  const fail = (reason: string) =>
+    onFailure
+      ? onFailure(row, reason)
+      : warn(`Could not copy ${describe(row)} into this class: ${reason}`);
 
   // The copy's id: derived when the run has a seed, so a retry finds it (see
   // the header), unless a row that cannot be taken over already holds it.
@@ -521,15 +606,26 @@ async function copyOne({
   let marker: Date | null = null;
   if (opts.copyIdSeed) {
     const derivedId = importCopyId(opts.copyIdSeed, row.id);
-    let holder: { classroom_id: string; status: string } | null;
+    let holder: { classroom_id: string; status: string; ready_at?: Date | null } | null;
     try {
       holder = (await getPrisma().mediaObject.findUnique({
         where: { id: derivedId },
-        select: { classroom_id: true, status: true },
-      })) as { classroom_id: string; status: string } | null;
+        select: { classroom_id: true, status: true, ready_at: true },
+      })) as { classroom_id: string; status: string; ready_at?: Date | null } | null;
     } catch (error) {
-      warn(`Could not copy ${describe(row)} into this class: ${errText(error)}`);
+      fail(errText(error));
       return null;
+    }
+    // A copy that was READY (`ready_at`) and has since been deleted, in the
+    // destination: removed there, not a reservation released or tombstoned
+    // on its way to READY (those never got a `ready_at`).
+    if (
+      keepDeletedCopies &&
+      holder?.classroom_id === targetClassroomId &&
+      holder.status === 'DELETED' &&
+      holder.ready_at
+    ) {
+      return DELETED_IN_DESTINATION;
     }
     if (!holder) {
       newId = derivedId;
@@ -572,8 +668,7 @@ async function copyOne({
     return ours ? 'free' : 'other';
   };
   /** The warning for a copy this attempt could neither finish nor account for. */
-  const unconfirmed = () =>
-    warn(`Could not copy ${describe(row)} into this class: could not confirm the copy`);
+  const unconfirmed = () => fail('could not confirm the copy');
 
   // Every key is built — and validated by `mediaKey` — before anything is
   // written, so a variant the grammar does not accept is a refusal for this
@@ -612,11 +707,11 @@ async function copyOne({
       }
     }
   } catch (error) {
-    warn(`Could not copy ${describe(row)} into this class: ${errText(error)}`);
+    fail(errText(error));
     return null;
   }
   if (copies.length === 0) {
-    warn(`Could not copy ${describe(row)} into this class: the source object has no stored bytes`);
+    fail('the source object has no stored bytes');
     return null;
   }
 
@@ -718,7 +813,7 @@ async function copyOne({
     // Nothing is in R2 yet, so there is nothing to clean up; the rest of the
     // pass carries on without this object. Nothing was inserted either.
     marker = null;
-    warn(`Could not copy ${describe(row)} into this class: ${errText(error)}`);
+    fail(errText(error));
     return null;
   }
 
@@ -729,7 +824,7 @@ async function copyOne({
     const state = await keysState();
     if (state === 'ready') return { id: newId, made: false };
     if (state === 'free') {
-      warn(`Could not copy ${describe(row)} into this class: the copy was removed while it ran`);
+      fail('the copy was removed while it ran');
     } else {
       unconfirmed();
     }
@@ -789,7 +884,7 @@ async function copyOne({
       );
     }
     await releaseReservation(newId, reserved.createdAt);
-    warn(`Could not copy ${describe(row)} into this class: ${errText(error)}`);
+    fail(errText(error));
     return null;
   }
 
@@ -832,7 +927,7 @@ async function copyOne({
       // keys. 'unknown': a READY row might be serving them, so they stay —
       // `deleteMedia` and the classroom purge still reach them through it.
       if (outcome === 'released') await deleteQuietly(client, bucket, landed);
-      warn(`Could not copy ${describe(row)} into this class: ${errText(error)}`);
+      fail(errText(error));
       return null;
     }
     count = 1;
@@ -852,7 +947,7 @@ async function copyOne({
     // Somebody deleted the reservation underneath us (the media page lists
     // UPLOADING rows and can delete them). Nothing will serve these bytes.
     await deleteQuietly(client, bucket, landed);
-    warn(`Could not copy ${describe(row)} into this class: the copy was removed while it ran`);
+    fail('the copy was removed while it ran');
     return null;
   }
   return { id: newId, made: true };
@@ -1026,7 +1121,11 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
       opts,
       onQuotaFull: full => noRoom.push(full),
     });
-    if (!outcome) return;
+    if (outcome && outcome !== DELETED_IN_DESTINATION) await recordCopy(row, outcome);
+  }
+
+  /** A copy that landed: mapped, its job queued, and its pair handed on. */
+  async function recordCopy(row: MediaRow, outcome: CopyOutcome): Promise<void> {
     copied.set(row.id, outcome.id);
     await queueCopyProcessing(row, outcome.id);
     // A copy another attempt made is reused like a known one: not this run's
@@ -1038,32 +1137,75 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
   }
 
   /**
+   * One library file: 'copied', 'failed' (reported to `failures`), or 'gone':
+   * no longer in the source's library (deleted there since its page was read),
+   * or this import's copy of it was deleted in the destination. A file that is
+   * gone is not part of the library this pass copies, and nobody is warned.
+   */
+  async function copyLibraryRow(
+    storage: { client: S3Client; bucket: string },
+    row: MediaRow,
+    failures: LibraryFailures
+  ): Promise<'copied' | 'failed' | 'gone'> {
+    settled.add(row.id);
+    // Asked again just before the reservation: a page is read once, and a
+    // file can leave the source's library while the files before it copy.
+    const still = await getPrisma().mediaObject.findFirst({
+      where: { id: row.id, ...libraryRowsWhere(sourceClassroomId) },
+      select: { id: true },
+    });
+    if (!still) return 'gone';
+    const outcome = await copyOne({
+      ...storage,
+      row,
+      opts,
+      onQuotaFull: full => failures.add(full, DESTINATION_FULL_REASON),
+      onFailure: (failed, reason) => failures.add(failed, reason),
+      keepDeletedCopies: true,
+    });
+    if (outcome === DELETED_IN_DESTINATION) return 'gone';
+    if (!outcome) return 'failed';
+    await recordCopy(row, outcome);
+    return 'copied';
+  }
+
+  /**
    * The library pass. Reads the source's library a page at a time (ids and
    * metadata; never bytes), in a fixed order, so a later run reaches the same
    * files in the same order; each page goes through the same steps as
-   * `prepare`, minus the parse: what an earlier pass or run already copied is
-   * reused, the destination is asked once, and everything else is copied one
-   * at a time by `copyRow`.
+   * `prepare`, minus the parse: what this run or an earlier one already copied
+   * is reused, the destination is asked once, and everything else is copied
+   * one at a time by `copyOne`.
    *
-   * A whole library can be far larger than one content pass, so the skips are
-   * gathered across pages and warned about ONCE per reason at the end — the
-   * import's warning list is bounded, and one sentence per page would fill it.
+   * A whole library can be far larger than one content pass, so nothing here
+   * is warned about file by file: every file that could not be copied is
+   * gathered under its reason, and the pass answers a few summaries
+   * (`warnings`, at most `LIBRARY_REASONS_MAX` + 1), which the caller stores in
+   * place of the ones an earlier run of the pass stored.
+   *
+   * Progress and the result count files IN PLACE (a READY copy in the
+   * destination, whoever made it), never files merely dealt with. Once
+   * `shouldStop` says so, no more copies start, but the rest of the library is
+   * still read and its earlier copies counted, so `inPlace` is the library's
+   * whole count however far the copying got.
    */
   async function copyLibrary(options: LibraryCopyOptions = {}): Promise<LibraryCopyResult> {
-    const libraryIds: string[] = [];
-    const refused: MediaRow[] = [];
-    let refusedReason: string | null = null;
-    const noRoom: MediaRow[] = [];
-    let done = 0;
+    const failures = new LibraryFailures();
+    let inPlace = 0;
     let stopped = false;
     let after: string | null = null;
+    /** Library rows read, and those found gone before their reservation. */
+    let read = 0;
+    let gone = 0;
 
     // Counted before anything is copied, so the progress total is the
-    // library's size from the first tick.
-    const total = await getPrisma().mediaObject.count({
+    // library's size from the first tick; less every file found gone. The
+    // result's total is the rows actually read, less those gone.
+    let total = await getPrisma().mediaObject.count({
       where: libraryRowsWhere(sourceClassroomId),
     });
-    const tick = () => options.onProgress?.({ done, total: Math.max(total, done) });
+    const tick = () =>
+      options.onProgress?.({ done: inPlace, total: Math.max(total, inPlace) });
 
     for (;;) {
       // Keyset pages, ordered by id: stable across runs, and a file added or
@@ -1079,49 +1221,55 @@ export function createMediaImportCopier(opts: MediaImportCopyOptions): MediaImpo
       })) as MediaRow[];
       if (page.length === 0) break;
       after = page[page.length - 1].id;
-      for (const row of page) libraryIds.push(row.id);
+      read += page.length;
 
-      // What this run already settled (a content pass's copy, or its skip) and
-      // what an earlier run copied are done; the rest is copied here.
+      // What this run already dealt with (in this run's own `prepare`, when
+      // the pass shares a session with content) and what an earlier run
+      // copied are not copied again; the rest is copied here.
+      inPlace += page.filter(row => settled.has(row.id) && copied.has(row.id)).length;
       const fresh = page.filter(row => !settled.has(row.id));
       const wanted = new Set(fresh.map(row => row.id));
       if (wanted.size > 0) await reuseKnownCopies(wanted);
-      const rows = fresh.filter(row => wanted.has(row.id));
-      done += page.length - rows.length;
+      inPlace += fresh.filter(row => !wanted.has(row.id)).length;
       tick();
+      const rows = fresh.filter(row => wanted.has(row.id));
 
-      if (rows.length > 0) {
+      if (rows.length > 0 && !stopped) {
         if (options.shouldStop?.()) {
           stopped = true;
-          break;
-        }
-        const storage = await destination();
-        if ('reason' in storage) {
-          for (const row of rows) settled.add(row.id);
-          refused.push(...rows);
-          refusedReason = storage.reason;
-          done += rows.length;
-          tick();
         } else {
-          for (const row of rows) {
-            if (options.shouldStop?.()) {
-              stopped = true;
-              break;
+          const storage = await destination();
+          if ('reason' in storage) {
+            for (const row of rows) {
+              settled.add(row.id);
+              failures.add(row, storage.reason);
             }
-            await copyRow(storage, row, noRoom);
-            done += 1;
-            tick();
+          } else {
+            for (const row of rows) {
+              if (options.shouldStop?.()) {
+                stopped = true;
+                break;
+              }
+              const outcome = await copyLibraryRow(storage, row, failures);
+              if (outcome === 'copied') inPlace += 1;
+              if (outcome === 'gone') {
+                gone += 1;
+                total -= 1;
+              }
+              tick();
+            }
           }
-          if (stopped) break;
         }
       }
       if (page.length < LIBRARY_PAGE_SIZE) break;
     }
 
-    if (refused.length > 0 && refusedReason) warn(skippedSummary(refused, refusedReason));
-    if (noRoom.length > 0) warn(skippedSummary(noRoom, DESTINATION_FULL_REASON));
-    const inPlace = libraryIds.filter(id => copied.has(id)).length;
-    return { total: Math.max(total, libraryIds.length), inPlace, stopped };
+    return {
+      total: read - gone,
+      inPlace,
+      stopped,
+      warnings: failures.summaries(),
+    };
   }
 
   /**
