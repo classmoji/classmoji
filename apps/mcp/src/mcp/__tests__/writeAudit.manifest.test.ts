@@ -100,6 +100,9 @@ const WRITES: Record<string, Entry> = {
     fn: ['classroomCreate.createGithub', 'classroomCreate.createGitlab'],
     actor: 'creatorActor',
   },
+  // The import service writes the retry's row (phases reset), or how the
+  // attempt ended when its run could not start; the run itself records its end.
+  import_job_retry: { kind: 'service', fn: 'classroomImport.retry', actor: 'serviceActor' },
   // A submission: token.purchaseExtensionHours; a quiz: the same row from
   // token.purchaseQuizExtensionHours (pinned by extensions.test.ts).
   extension_purchase: {

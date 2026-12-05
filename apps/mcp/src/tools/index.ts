@@ -15,6 +15,7 @@ import { registerToolDefinition } from '../mcp/registry.ts';
 import { whoamiTool } from './whoami.ts';
 import { billingStatusTool } from './billing.ts';
 import { classroomCreateOptionsTool, classroomCreateTool } from './classroomCreate.ts';
+import { importJobGetTool, importJobRetryTool } from './importJobs.ts';
 import { feedbackReadTool, feedbackWriteTool, feedbackDeleteTool } from './feedback.ts';
 import { readTools } from './reads.ts';
 import { gradeAddTool, gradeRemoveTool, gradeRemoveAllTool } from './grades.ts';
@@ -154,6 +155,10 @@ export function registerAllTools(): void {
   // are written by the services for the creator (creatorActor).
   registerToolDefinition(classroomCreateOptionsTool);
   registerToolDefinition(classroomCreateTool);
+  // The import a create started (OWNER of that classroom): its status, and a
+  // retry of a failed one (rows written by the import service).
+  registerToolDefinition(importJobGetTool);
+  registerToolDefinition(importJobRetryTool);
 
   // The platform-wide feedback board (/feedback): any signed-in user, no
   // classroom (roles: null). No audit rows, by decision: the webapp writes

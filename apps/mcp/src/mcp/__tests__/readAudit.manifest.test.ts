@@ -28,6 +28,7 @@ const READS: Record<string, Kind> = {
   whoami: 'none', // the caller's identity
   billing_status: 'none', // the caller's own plan
   classroom_create_options: 'none', // the caller's own organizations, groups, sources and plan
+  import_job_get: 'none', // the owner's own classroom's import (the web's banner is not audited)
   feedback_read: 'none', // the public feedback board (no classroom)
   my_classrooms: 'none', // the caller's memberships
   get_classroom_info: 'none', // classroom settings
