@@ -28,6 +28,7 @@ import {
   type CreatePlan,
   type CreateRefusal,
   type CreateRefusalReason,
+  type ImportPlan,
 } from '@classmoji/services';
 import { readViewerOrganizations } from '@classmoji/services/github-org-admin';
 import { canonicalTimeZone, scopeGitlabId } from '@classmoji/utils';
@@ -36,9 +37,10 @@ import { z } from 'zod';
 import { WEBAPP_URL } from '../config.ts';
 import { creatorActor, noteServiceAudit } from '../mcp/audit.ts';
 import { ToolError, type ToolErrorKind } from '../mcp/errors.ts';
-import { tryConsume, type RateLimitConfig } from '../mcp/rateLimit.ts';
+import { giveBack, tryConsume, type RateLimitConfig } from '../mcp/rateLimit.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import {
+  CreateLockBusyError,
   recentSameNameClassroom,
   withCreateLock,
   type RecentClassroom,
@@ -89,6 +91,34 @@ export const classroomRef = (classroom: {
     ? `${classroom.git_organization.login}/${classroom.slug}`
     : null;
 
+/**
+ * Whether two `org/slug` references name the same classroom, as the
+ * registry's classroom lookup decides it (`authz/classroomContext.ts`): the
+ * organization login whatever its case, the slug exactly. Split at the last
+ * `/`, so a Gitlab group path compares whole.
+ */
+export function sameClassroomRef(a: string, b: string): boolean {
+  const split = (ref: string) => {
+    const at = ref.lastIndexOf('/');
+    return at === -1 ? null : { org: ref.slice(0, at).toLowerCase(), slug: ref.slice(at + 1) };
+  };
+  const left = split(a);
+  const right = split(b);
+  return !!left && !!right && left.org === right.org && left.slug === right.slug;
+}
+
+/** How long a provider's text an agent is handed may be. */
+const PROVIDER_TEXT_MAX = 300;
+
+/**
+ * Text a provider wrote (a Gitlab error, a group name), as an agent is handed
+ * it: control and invisible characters out, cut short
+ * (`classroomImport.agentText`, the job view's rule). A self-managed server or
+ * a proxy answering a whole page never lands in a result whole.
+ */
+export const providerText = (value: string, max = PROVIDER_TEXT_MAX): string =>
+  ClassmojiService.classroomImport.agentText(value, max);
+
 /** Whether `error` is Github refusing the token itself. */
 const isBadCredentials = (error: unknown) =>
   (error as { status?: number } | null)?.status === 401 ||
@@ -112,10 +142,38 @@ export type GithubSession =
   | { state: 'sign_in_required' }
   | { state: 'sign_in_again' };
 
+/** Whether `error` is Github's rate limit (a 429, or a 403 that says so). */
+export const isGithubRateLimit = (error: unknown): boolean => {
+  const failure = error as {
+    status?: number;
+    message?: string;
+    response?: { headers?: Record<string, string | undefined> };
+  } | null;
+  if (failure?.status === 429) return true;
+  if (failure?.status !== 403) return false;
+  return (
+    failure.response?.headers?.['x-ratelimit-remaining'] === '0' ||
+    /rate limit/i.test(failure.message ?? '')
+  );
+};
+
+/** The answer to a Github read that failed for any reason but the token. */
+export const githubReadError = (error: unknown, what: string): ToolError =>
+  isGithubRateLimit(error)
+    ? new ToolError(
+        'rate_limited',
+        'Github is rate limiting requests for your account. Try again in a few minutes.',
+        'GITHUB_RATE_LIMITED'
+      )
+    : new ToolError('internal', `${what} Try again shortly.`, 'GITHUB_UNREACHABLE', undefined, {
+        cause: error,
+      });
+
 /**
  * The caller's own Github session: their stored token (refreshed when due),
  * looked up for `userId` only, and asked of Github once. A token Github
- * refuses is cleared. Any other failure to reach Github throws.
+ * refuses is cleared. Any other failure to reach Github throws (a rate limit
+ * as `rate_limited`).
  */
 export async function githubSession(userId: string): Promise<GithubSession> {
   const tokenResult = await ClassmojiService.githubUserToken.getGitHubTokenForUser(userId);
@@ -129,15 +187,7 @@ export async function githubSession(userId: string): Promise<GithubSession> {
       await clearRefusedToken(userId, token);
       return { state: 'sign_in_again' };
     }
-    throw new ToolError(
-      'internal',
-      'Could not reach Github. Try again shortly.',
-      'GITHUB_UNREACHABLE',
-      undefined,
-      {
-        cause: error,
-      }
-    );
+    throw githubReadError(error, 'Could not reach Github.');
   }
   return { state: 'ready', token, octokit };
 }
@@ -188,7 +238,8 @@ async function githubOptions(userId: string) {
           org.databaseId !== null &&
           !installed.has(String(org.databaseId))
       )
-      .map(org => ({ login: org.login, app: 'not_installed' as const, admin: true })),
+      // Without the installations list, whether the app is on one is unknown.
+      .map(org => ({ login: org.login, app: installations ? 'not_installed' : null, admin: true })),
   ];
   return {
     signed_in: true,
@@ -244,7 +295,8 @@ export const classroomCreateOptionsTool: ToolDefinition<CreateOptionsArgs> = {
     });
     let picked: (typeof referenced)[number] | undefined;
     if (args.source !== undefined) {
-      picked = referenced.find(entry => entry.ref === args.source);
+      const wanted = args.source;
+      picked = referenced.find(entry => sameClassroomRef(entry.ref, wanted));
       if (!picked) {
         throw new ToolError(
           'not_found',
@@ -267,10 +319,10 @@ export const classroomCreateOptionsTool: ToolDefinition<CreateOptionsArgs> = {
         host: gitlab.host,
         groups: gitlab.groups.map(group => ({
           id: String(group.id),
-          full_path: group.full_path,
-          name: group.name,
+          full_path: providerText(group.full_path),
+          name: providerText(group.name),
         })),
-        error: gitlab.error,
+        error: gitlab.error === null ? null : providerText(gitlab.error),
         ...(gitlab.enabled && !gitlab.connection ? { setup_url: SETUP_URL } : {}),
       },
       import_sources: referenced.map(({ ref, source }) => ({
@@ -341,8 +393,9 @@ const CREATE_TOOL = 'classroom_create';
 
 /**
  * A committing create's own budget, beside the registry's bucket (which dry
- * runs and refusals share): 3, then 3 an hour. Taken only once the duplicate
- * guard has found nothing to answer with.
+ * runs and refusals share): 3, then 3 an hour. Taken once the duplicate guard
+ * has found nothing to answer with, and given back when the create is refused
+ * or fails, so only a create that made a classroom counts.
  */
 export const COMMIT_RATE_LIMIT: RateLimitConfig = { capacity: 3, refillPerSecond: 1 / 1200 };
 const commitBucketKey = (userId: string) => `${userId}:${CREATE_TOOL}:commit`;
@@ -386,10 +439,13 @@ export const CREATE_REFUSAL_ANSWERS = {
 export const createRefusalCode = (reason: CreateRefusalReason): string =>
   (CREATE_REFUSAL_ANSWERS[reason] as CreateRefusalAnswer).code ?? reason.toUpperCase();
 
+/** How long a refusal's sentence may be: some carry a provider's error text. */
+const REFUSAL_TEXT_MAX = 500;
+
 /**
  * The error a refusal of the create (or of its dry run, the same answer) is
- * answered with. None is recorded as a refusal: there is no classroom yet,
- * and the web records none either.
+ * answered with, its sentence bounded (`providerText`). None is recorded as a
+ * refusal: there is no classroom yet, and the web records none either.
  */
 async function createRefusalError(refusal: CreateRefusal): Promise<ToolError> {
   const mapped: CreateRefusalAnswer = CREATE_REFUSAL_ANSWERS[refusal.reason];
@@ -402,7 +458,7 @@ async function createRefusalError(refusal: CreateRefusal): Promise<ToolError> {
   }
   return new ToolError(
     mapped.kind,
-    refusal.message,
+    providerText(refusal.message, REFUSAL_TEXT_MAX),
     createRefusalCode(refusal.reason),
     Object.keys(data).length > 0 ? data : undefined
   );
@@ -454,12 +510,13 @@ interface ImportConfig {
  * among the classrooms the caller may import from (`loadImportSource`: an
  * accepted OWNER or TEACHER membership), `'all'` and each picked repository
  * among that source's own repositories, and each switch at the wizard's
- * default unless named.
+ * default unless named. Null when it asks for nothing (no repository, every
+ * switch off): the service and the web treat that as no import.
  */
 async function resolveImport(
   userId: string,
   input: NonNullable<ClassroomCreateArgs['import']>
-): Promise<ImportConfig> {
+): Promise<ImportConfig | null> {
   const options = ClassmojiService.classroomCreateOptions;
   const notFound = () =>
     new ToolError(
@@ -467,9 +524,10 @@ async function resolveImport(
       `No classroom '${input.source}' among the classrooms you own or teach.`,
       'IMPORT_SOURCE_NOT_FOUND'
     );
-  const match = (await options.loadImportableClassrooms(userId)).find(
-    source => classroomRef(source) === input.source
-  );
+  const match = (await options.loadImportableClassrooms(userId)).find(source => {
+    const ref = classroomRef(source);
+    return ref !== null && sameClassroomRef(ref, input.source);
+  });
   if (!match) throw notFound();
   const source = await options.loadImportSource(userId, match.id);
   if (!source) throw notFound();
@@ -499,19 +557,25 @@ async function resolveImport(
     Object.fromEntries(
       Object.entries(names).map(([name, entry]) => [entry.key, given?.[name] ?? entry.default])
     );
-  return {
-    sourceClassroomId: source.id,
-    repositories,
-    config: switches(IMPORT_SETTINGS, input.settings),
-    content: switches(IMPORT_CONTENT, input.content),
-  };
+  const config = switches(IMPORT_SETTINGS, input.settings);
+  const content = switches(IMPORT_CONTENT, input.content);
+  const asksForSomething =
+    repositories.length > 0 ||
+    Object.values(config).some(Boolean) ||
+    Object.values(content).some(Boolean);
+  return asksForSomething ? { sourceClassroomId: source.id, repositories, config, content } : null;
 }
 
-/** The class to archive ("Archive X and continue"), only among the caller's own active classes. */
-async function resolveArchive(userId: string, ref: string): Promise<string> {
+/**
+ * The class to archive ("Archive X and continue"), only among the caller's own
+ * active classes. With a free slot the create archives nothing whatever is
+ * named (the web's rule), so nothing is resolved: undefined.
+ */
+async function resolveArchive(userId: string, ref: string): Promise<string | undefined> {
   const allowance = await ClassmojiService.classroomLifecycle.allowanceFor(userId);
+  if (allowance.canCreate) return undefined;
   const refs = await activeClassroomRefs(allowance.active.map(c => c.id));
-  const id = [...refs].find(([, candidate]) => candidate === ref)?.[0];
+  const id = [...refs].find(([, candidate]) => sameClassroomRef(candidate, ref))?.[0];
   if (!id) {
     throw new ToolError(
       'forbidden',
@@ -606,9 +670,43 @@ const toolSwitchNames = (
       .map(([name, entry]) => [name, switches[entry.key]])
   );
 
+/** An import plan (`classroomImport.planImport`), under the tools' names. */
+const importPlanAnswer = (planned: ImportPlan) => ({
+  source: {
+    classroom: planned.source.organization
+      ? `${planned.source.organization}/${planned.source.slug}`
+      : null,
+    name: planned.source.name,
+  },
+  repositories: planned.repositories.map(r => ({
+    id: r.id,
+    title: r.title,
+    include_quizzes: r.quizzes,
+  })),
+  repositories_outside_source: planned.repositoriesOutsideSource,
+  settings: toolSwitchNames(IMPORT_SETTINGS, planned.settings),
+  content: toolSwitchNames(IMPORT_CONTENT, planned.content),
+  counts: {
+    repositories: planned.counts.repositories,
+    repository_assignments: planned.counts.repositoryAssignments,
+    quizzes: planned.counts.quizzes,
+    forms: planned.counts.forms,
+    pages: planned.counts.pages,
+    slides: planned.counts.slides,
+    media_files: planned.counts.mediaFiles,
+    modules: planned.counts.modules,
+    calendar_events: planned.counts.calendarEvents,
+    grade_mappings: planned.counts.gradeMappings,
+  },
+  warnings: planned.warnings,
+  runs_in_background: planned.runsInBackground,
+  background_available: planned.backgroundAvailable,
+});
+
+const DRY_RUN_NEXT = 'Show this to the user; call again with dry_run: false to create it.';
+
 /** A dry run's answer: the plan the service returned, under the tools' names. */
 function dryRunAnswer(plan: CreatePlan, args: ClassroomCreateArgs) {
-  const planned = plan.import;
   return ok({
     dry_run: true,
     would_create: {
@@ -633,41 +731,49 @@ function dryRunAnswer(plan: CreatePlan, args: ClassroomCreateArgs) {
       subgroup: plan.checks.subgroup,
       organization_row: plan.checks.organizationRow,
     },
-    import: planned
-      ? {
-          source: {
-            classroom: planned.source.organization
-              ? `${planned.source.organization}/${planned.source.slug}`
-              : null,
-            name: planned.source.name,
-          },
-          repositories: planned.repositories.map(r => ({
-            id: r.id,
-            title: r.title,
-            include_quizzes: r.quizzes,
-          })),
-          repositories_outside_source: planned.repositoriesOutsideSource,
-          settings: toolSwitchNames(IMPORT_SETTINGS, planned.settings),
-          content: toolSwitchNames(IMPORT_CONTENT, planned.content),
-          counts: {
-            repositories: planned.counts.repositories,
-            repository_assignments: planned.counts.repositoryAssignments,
-            quizzes: planned.counts.quizzes,
-            forms: planned.counts.forms,
-            pages: planned.counts.pages,
-            slides: planned.counts.slides,
-            media_files: planned.counts.mediaFiles,
-            modules: planned.counts.modules,
-            calendar_events: planned.counts.calendarEvents,
-            grade_mappings: planned.counts.gradeMappings,
-          },
-          warnings: planned.warnings,
-          runs_in_background: planned.runsInBackground,
-          background_available: planned.backgroundAvailable,
-        }
-      : null,
+    import: plan.import ? importPlanAnswer(plan.import) : null,
     refusals_still_possible: plan.refusalsStillPossible.map(createRefusalCode),
-    next: 'Show this to the user; call again with dry_run: false to create it.',
+    next: DRY_RUN_NEXT,
+  });
+}
+
+/**
+ * A Github dry run for an organization Classmoji has not recorded yet: the
+ * create would record it first (a write a dry run never makes), so its other
+ * checks wait for the create. The import's plan does not depend on the
+ * organization, so it is planned here by the same services the create runs
+ * (`classroomImport.prepare`, then `planImport`).
+ */
+async function unrecordedOrganizationAnswer(
+  userId: string,
+  login: string,
+  importConfig: ImportConfig | null
+) {
+  let planned: ImportPlan | null = null;
+  if (importConfig) {
+    const prepared = await ClassmojiService.classroomImport.prepare(userId, importConfig);
+    if ('error' in prepared) {
+      throw await createRefusalError({
+        ok: false,
+        reason: 'import_refused',
+        message: prepared.error,
+      });
+    }
+    const plan = await ClassmojiService.classroomImport.planImport(prepared.state, userId);
+    if ('error' in plan) {
+      throw await createRefusalError({ ok: false, reason: 'import_refused', message: plan.error });
+    }
+    planned = plan.plan;
+  }
+  return ok({
+    dry_run: true,
+    would_create: null,
+    checks: { organization_row: 'made_at_create' },
+    import: planned ? importPlanAnswer(planned) : null,
+    message:
+      `Classmoji has not recorded ${login} yet. It is recorded when the classroom is made, and ` +
+      'the checks of the organization run then; the import above is planned already.',
+    next: DRY_RUN_NEXT,
   });
 }
 
@@ -675,10 +781,10 @@ function dryRunAnswer(plan: CreatePlan, args: ClassroomCreateArgs) {
 async function createdAnswer(
   ctx: ToolContext,
   outcome: Extract<CreateOutcome, { ok: true }>,
-  args: ClassroomCreateArgs
+  importSource: string | null
 ) {
-  // The CLASSROOM / CREATE row and the import's rows, written by the services
-  // for the creator.
+  // The CLASSROOM / CREATE row, the import's rows and an archive swap's,
+  // written by the services for the creator.
   noteServiceAudit(ctx, outcome.audit);
   const classroom = await classroomAnswer(outcome.classroom.id);
   const job = outcome.importJobId ? await loadAgentJob(outcome.classroom.id) : null;
@@ -688,9 +794,9 @@ async function createdAnswer(
     classroom,
     message: outcome.successMessage,
     activation_warning: outcome.activationWarning,
-    import: args.import
+    import: importSource
       ? {
-          source: args.import.source,
+          source: importSource,
           job,
           warnings: outcome.importWarnings,
           unreachable_source: outcome.unreachableSourceOrg,
@@ -726,37 +832,81 @@ async function gitlabOrgRowId(userId: string, groupId: string): Promise<string |
   return row?.id ?? null;
 }
 
+/** What a create needs besides the request: the ids resolved for the caller. */
+interface Resolved {
+  importConfig: ImportConfig | null;
+  archiveClassroomId: string | undefined;
+}
+
+/** The import and the class to archive, each resolved for the caller (see above). */
+const resolveRequest = async (userId: string, args: ClassroomCreateArgs): Promise<Resolved> => ({
+  importConfig: args.import ? await resolveImport(userId, args.import) : null,
+  archiveClassroomId: args.archive_classroom
+    ? await resolveArchive(userId, args.archive_classroom)
+    : undefined,
+});
+
 /**
  * A committing create, under the caller's create lock: answered with the
- * classroom a retry already made when the guard finds one, else counted
- * against the commit budget and made.
+ * classroom a retry already made when the guard finds one (before anything
+ * of the request is resolved: a class archived by that create is no longer an
+ * active one), else resolved, counted against the commit budget and made. A
+ * create refused or failing gives its budget back.
  */
 async function guardedCreate(
   ctx: ToolContext,
   args: ClassroomCreateArgs,
   gitOrgId: () => Promise<string | null>,
-  create: () => Promise<CreateOutcome>
+  create: (resolved: Resolved) => Promise<CreateOutcome>
 ) {
   const userId = ctx.viewer.userId;
-  return withCreateLock(userId, async () => {
-    if (!args.allow_same_name) {
-      const orgId = await gitOrgId();
-      const existing = orgId
-        ? await recentSameNameClassroom({ userId, gitOrgId: orgId, name: args.name })
-        : null;
-      if (existing) return replayAnswer(existing);
-    }
-    if (!tryConsume(commitBucketKey(userId), COMMIT_RATE_LIMIT)) {
+  try {
+    return await withCreateLock(userId, async () => {
+      if (!args.allow_same_name) {
+        const orgId = await gitOrgId();
+        const existing = orgId
+          ? await recentSameNameClassroom({ userId, gitOrgId: orgId, name: args.name })
+          : null;
+        if (existing) return replayAnswer(existing);
+      }
+      const key = commitBucketKey(userId);
+      if (!tryConsume(key, COMMIT_RATE_LIMIT)) {
+        throw new ToolError(
+          'rate_limited',
+          'Too many classrooms created in a short time: at most 3, then 3 an hour. Retry later.',
+          'CREATE_RATE_LIMITED'
+        );
+      }
+      let outcome: CreateOutcome;
+      let resolved: Resolved;
+      try {
+        resolved = await resolveRequest(userId, args);
+        outcome = await create(resolved);
+      } catch (error: unknown) {
+        giveBack(key, COMMIT_RATE_LIMIT);
+        throw error;
+      }
+      if (!outcome.ok) {
+        giveBack(key, COMMIT_RATE_LIMIT);
+        throw await createRefusalError(outcome);
+      }
+      return createdAnswer(
+        ctx,
+        outcome,
+        resolved.importConfig ? (args.import?.source ?? null) : null
+      );
+    });
+  } catch (error: unknown) {
+    if (error instanceof CreateLockBusyError) {
       throw new ToolError(
         'rate_limited',
-        'Too many classrooms created in a short time: at most 3, then 3 an hour. Retry later.',
-        'CREATE_RATE_LIMITED'
+        'A classroom create of yours is still running. Retry in a minute: if it made this ' +
+          'classroom, the same call then answers with it.',
+        'CREATE_IN_PROGRESS'
       );
     }
-    const outcome = await create();
-    if (!outcome.ok) throw await createRefusalError(outcome);
-    return createdAnswer(ctx, outcome, args);
-  });
+    throw error;
+  }
 }
 
 export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
@@ -767,22 +917,24 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
     "or teach, as the web's create wizard does. Call classroom_create_options first. Call " +
     'with dry_run: true first: it runs every check, makes nothing and returns the plan ' +
     '(likely slug, what the import copies, refusals still possible). Show it to the user, ' +
-    'then call again with dry_run: false. Github: github_organization is a login from the ' +
-    'options, with the Classmoji app installed. Gitlab: gitlab_group_id from the options. ' +
-    "import.source is 'org/slug' from import_sources. import.repositories defaults to none: " +
-    'ask the user which to bring (ids from classroom_create_options with source) or pass ' +
-    "'all'. Settings default on except api_keys and calendar; content defaults on. A " +
-    'committed call returns the classroom and, with an import, its job: poll import_job_get ' +
-    'until it ends. The same name again within 15 minutes returns the classroom already made ' +
-    '(already_created); allow_same_name: true makes another. On the Free plan with a class ' +
-    'already active, archive_classroom names the one to archive.',
+    'then call again with dry_run: false. Ask the user for their time zone (time_zone, e.g. ' +
+    'America/New_York). Github: github_organization is a login from the options, with the ' +
+    'Classmoji app installed; for one Classmoji has not recorded yet, a dry run plans only ' +
+    'the import. Gitlab: gitlab_group_id from the options. import.source is ' +
+    "'org/slug' from import_sources. import.repositories defaults to none: ask the user " +
+    "which to bring (ids from classroom_create_options with source) or pass 'all'. Settings " +
+    'default on except api_keys and calendar; content defaults on. A committed call returns ' +
+    'the classroom and, with an import, its job: poll import_job_get until it ends. The same ' +
+    'name again within 15 minutes returns the classroom already made (already_created); ' +
+    'allow_same_name: true makes another. On the Free plan with a class already active, ' +
+    'archive_classroom names the one to archive.',
   scope: 'write',
   roles: null,
   // Makes a classroom, a Github or Gitlab content repository, teams or
   // subgroups, and copies another classroom's material: confirmed by a person.
   annotations: { destructive: true, idempotent: false, openWorld: true },
-  // Dry runs and refusals share this; a committing create also takes its own
-  // budget (COMMIT_RATE_LIMIT).
+  // Dry runs and refusals share this; a committing create that makes a
+  // classroom also takes its own budget (COMMIT_RATE_LIMIT).
   rateLimit: { capacity: 10, refillPerSecond: 1 / 60 },
   inputSchema: {
     provider: z.enum(['github', 'gitlab']).describe('Where the classroom lives'),
@@ -795,7 +947,9 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
       .string()
       .max(64)
       .optional()
-      .describe("The course's IANA time zone (e.g. America/New_York); none when left out"),
+      .describe(
+        "The course's IANA time zone (e.g. America/New_York): ask the user; none when left out"
+      ),
     archive_classroom: z
       .string()
       .min(1)
@@ -817,7 +971,10 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
       .min(1)
       .max(100)
       .optional()
-      .describe('Github: the content repository name; content-<slug> when left out'),
+      .describe(
+        'Github: the content repository name. Left out, Classmoji names it content-<name> from ' +
+          "the slug, without the organization's prefix, unique in the organization"
+      ),
     gitlab_group_id: z
       .string()
       .regex(/^\d{1,20}$/, 'Must be a Gitlab group id (digits)')
@@ -905,28 +1062,23 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
       }
     }
 
-    // Every id the create gets is resolved here, for this user.
-    const importConfig = args.import ? await resolveImport(userId, args.import) : null;
-    const archiveClassroomId = args.archive_classroom
-      ? await resolveArchive(userId, args.archive_classroom)
-      : undefined;
-
-    const common = {
+    // Every id the create gets is resolved for this user (`resolveRequest`).
+    const common = (resolved: Resolved) => ({
       userId,
       name: args.name,
       slug: args.slug,
       timezone: timeZone,
-      importConfig,
-      archiveClassroomId,
+      importConfig: resolved.importConfig,
+      archiveClassroomId: resolved.archiveClassroomId,
       actor: creatorActor(ctx, CREATE_TOOL),
       tools: { import: CREATE_TOOL, archiveAndContinue: CREATE_TOOL },
-    };
+    });
 
     if (args.provider === 'gitlab') {
       const groupId = args.gitlab_group_id as string;
       if (args.dry_run) {
         const outcome = await ClassmojiService.classroomCreate.createGitlab({
-          ...common,
+          ...common(await resolveRequest(userId, args)),
           groupId,
           dryRun: true,
         });
@@ -937,7 +1089,7 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
         ctx,
         args,
         () => gitlabOrgRowId(userId, groupId),
-        () => ClassmojiService.classroomCreate.createGitlab({ ...common, groupId })
+        resolved => ClassmojiService.classroomCreate.createGitlab({ ...common(resolved), groupId })
       );
     }
 
@@ -954,13 +1106,7 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
     try {
       installations = await ClassmojiService.gitOrganization.listUserInstallations(session.octokit);
     } catch (error: unknown) {
-      throw new ToolError(
-        'internal',
-        'Could not list the Github app installations. Try again shortly.',
-        'GITHUB_UNREACHABLE',
-        undefined,
-        { cause: error }
-      );
+      throw githubReadError(error, 'Could not list the Github app installations.');
     }
     const wanted = (args.github_organization as string).toLowerCase();
     const installation = installations.find(i => i.login.toLowerCase() === wanted);
@@ -976,21 +1122,13 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
     const github = { githubToken: session.token, contentRepo: args.content_repo };
 
     if (args.dry_run) {
+      const resolved = await resolveRequest(userId, args);
       const row = await githubOrgRow(installation.provider_id);
       if (!row) {
-        // Recorded only by a committing create (it writes the row first, as
-        // the web's create page does on load); a dry run writes nothing.
-        return ok({
-          dry_run: true,
-          would_create: null,
-          checks: { organization_row: 'made_at_create' },
-          message:
-            `Classmoji has not recorded ${installation.login} yet. It is recorded when the ` +
-            'classroom is made, and the remaining checks run then.',
-        });
+        return unrecordedOrganizationAnswer(userId, installation.login, resolved.importConfig);
       }
       const outcome = await ClassmojiService.classroomCreate.createGithub({
-        ...common,
+        ...common(resolved),
         ...github,
         gitOrgId: row.id,
         dryRun: true,
@@ -1003,7 +1141,7 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
       ctx,
       args,
       async () => (await githubOrgRow(installation.provider_id))?.id ?? null,
-      async () => {
+      async resolved => {
         let row = await githubOrgRow(installation.provider_id);
         if (!row) {
           // Just installed, and not recorded yet: recorded as the web's create
@@ -1015,7 +1153,7 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
           throw new ToolError('internal', `Could not record ${installation.login}. Try again.`);
         }
         return ClassmojiService.classroomCreate.createGithub({
-          ...common,
+          ...common(resolved),
           ...github,
           gitOrgId: row.id,
         });

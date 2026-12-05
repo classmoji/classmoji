@@ -29,7 +29,7 @@ vi.mock('@classmoji/services/github-org-admin', () => ({
   readViewerOrganizations: mocks.viewerOrgs,
 }));
 
-vi.mock('@classmoji/services', () => ({
+vi.mock('@classmoji/services', async () => ({
   GitHubProvider: {
     getUserOctokit: (token: string) => ({
       token,
@@ -54,6 +54,11 @@ vi.mock('@classmoji/services', () => ({
     },
     entitlement: { isQuizRuntimeConfigured: () => true },
     audit: { record: mocks.auditRecord, create: mocks.auditRecord },
+    classroomImport: {
+      agentText: (
+        await import('../../../../../packages/services/src/classmoji/classroomImport.service.ts')
+      ).agentText,
+    },
   },
 }));
 
@@ -211,6 +216,39 @@ describe('classroom_create_options', () => {
       kind: 'not_found',
     });
     expect(mocks.sourceRepositories).not.toHaveBeenCalled();
+  });
+
+  it('says the app is unknown on admin organizations when the installations list fails', async () => {
+    mocks.listInstallations.mockRejectedValue(new Error('Github down'));
+    const result = await call('user-A');
+    expect(result.github.organizations).toEqual([
+      { login: 'org-a', app: null, admin: true },
+      { login: 'org-b', app: null, admin: true },
+    ]);
+    expect(result.github.error).toMatch(/installations/);
+  });
+
+  it("bounds the Gitlab text it passes on: a group's names and the connection's error", async () => {
+    mocks.gitlabOptions.mockResolvedValue({
+      enabled: true,
+      connection: { username: 'gl-user' },
+      host: 'https://gitlab.example.edu',
+      groups: [{ id: 7, full_path: 'a'.repeat(1000), name: 'Dept\u202e', avatar_url: null }],
+      error: `<html>${'x'.repeat(5000)}\n</html>`,
+    });
+    const result = await call('user-A');
+    expect(Array.from(result.gitlab.error as string).length).toBeLessThanOrEqual(300);
+    expect(result.gitlab.error).not.toContain('\n');
+    expect(result.gitlab.groups[0].full_path).toHaveLength(300);
+    expect(result.gitlab.groups[0].name).toBe('Dept');
+  });
+
+  it('finds the source whatever the case of its organization, the slug exactly', async () => {
+    await call('user-A', { source: 'ORG-A/cs1' });
+    expect(mocks.sourceRepositories).toHaveBeenCalledWith('user-A', 'x');
+    await expect(call('user-A', { source: 'org-a/CS1' })).rejects.toMatchObject({
+      kind: 'not_found',
+    });
   });
 
   it('says to sign in when the caller has no Github token', async () => {

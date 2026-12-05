@@ -26,11 +26,31 @@ export const SAME_NAME_WINDOW_MS = 15 * 60 * 1000;
 const queues = new Map<string, Promise<void>>();
 
 /**
- * Run `create` after every committing create of `userId` already queued here
- * has finished, so two of them never overlap. The queue entry is dropped once
- * nothing waits behind it.
+ * How long a create waits for the same user's create before it: about the
+ * longest a create takes. A waiter that gives up runs nothing.
  */
-export async function withCreateLock<T>(userId: string, create: () => Promise<T>): Promise<T> {
+export const CREATE_LOCK_WAIT_MS = 60_000;
+
+/** A create of this user's was still running after `CREATE_LOCK_WAIT_MS`. */
+export class CreateLockBusyError extends Error {
+  constructor() {
+    super('A classroom create of yours is still running.');
+    this.name = 'CreateLockBusyError';
+  }
+}
+
+/**
+ * Run `create` after every committing create of `userId` already queued here
+ * has finished, so two of them never overlap. A caller that waits longer than
+ * `waitMs` gives up with `CreateLockBusyError` and runs nothing; the creates
+ * queued behind it still wait for the one running. The queue entry is dropped
+ * once nothing waits behind it.
+ */
+export async function withCreateLock<T>(
+  userId: string,
+  create: () => Promise<T>,
+  { waitMs = CREATE_LOCK_WAIT_MS }: { waitMs?: number } = {}
+): Promise<T> {
   const previous = queues.get(userId) ?? Promise.resolve();
   let release!: () => void;
   const mine = new Promise<void>(resolve => {
@@ -38,12 +58,26 @@ export async function withCreateLock<T>(userId: string, create: () => Promise<T>
   });
   const tail = previous.then(() => mine);
   queues.set(userId, tail);
-  await previous;
+  void tail.then(() => {
+    if (queues.get(userId) === tail) queues.delete(userId);
+  });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const turn = await Promise.race([
+    previous.then(() => true),
+    new Promise<false>(resolve => {
+      timer = setTimeout(() => resolve(false), waitMs);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (!turn) {
+    release();
+    throw new CreateLockBusyError();
+  }
   try {
     return await create();
   } finally {
     release();
-    if (queues.get(userId) === tail) queues.delete(userId);
   }
 }
 

@@ -1273,11 +1273,12 @@ const cutCodePoints = (value: string, max: number) => Array.from(value).slice(0,
 const codePoints = (value: string) => Array.from(value).length;
 
 /**
- * A string from the row as an agent is handed it: control characters
- * (line breaks included) become a space, the invisible ones that reorder or
- * hide text are removed (`INVISIBLE`), and it is cut to `max` code points.
+ * A string from the row (or from a provider) as an agent is handed it:
+ * control characters (line breaks included) become a space, the invisible ones
+ * that reorder or hide text are removed (`INVISIBLE`), and it is cut to `max`
+ * code points.
  */
-const agentText = (value: string, max: number) =>
+export const agentText = (value: string, max: number) =>
   cutCodePoints(
     value
       // oxlint-disable-next-line no-control-regex -- matching them is the point

@@ -6,7 +6,7 @@
  * trimmed. Against Postgres: classroomCreate.db.test.ts.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@classmoji/database', async () =>
   (await import('../../__tests__/prismaSchemaStub.ts')).databaseModuleMock()
@@ -14,8 +14,14 @@ vi.mock('@classmoji/database', async () =>
 
 const { setPrismaRows, resetPrismaStub, prismaCallsFor } =
   await import('../../__tests__/prismaSchemaStub.ts');
-const { withCreateLock, recentSameNameClassroom, resetCreateLocks, SAME_NAME_WINDOW_MS } =
-  await import('../classroomCreateGuard.ts');
+const {
+  withCreateLock,
+  recentSameNameClassroom,
+  resetCreateLocks,
+  SAME_NAME_WINDOW_MS,
+  CREATE_LOCK_WAIT_MS,
+  CreateLockBusyError,
+} = await import('../classroomCreateGuard.ts');
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
@@ -64,6 +70,51 @@ describe('withCreateLock', () => {
       })
     ).rejects.toThrow('boom');
     expect(await withCreateLock('user-A', async () => 'next')).toBe('next');
+  });
+});
+
+describe('withCreateLock: the wait limit', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('gives up after the wait limit while a create still runs, and runs nothing', async () => {
+    vi.useFakeTimers();
+    let releaseHolder!: () => void;
+    const holder = withCreateLock(
+      'user-A',
+      () =>
+        new Promise<string>(resolve => {
+          releaseHolder = () => resolve('first');
+        })
+    );
+    const waiterRan = vi.fn();
+    const waiter = withCreateLock('user-A', async () => waiterRan());
+    const settled = waiter.catch(error => error);
+
+    await vi.advanceTimersByTimeAsync(CREATE_LOCK_WAIT_MS - 1);
+    expect(waiterRan).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settled).toBeInstanceOf(CreateLockBusyError);
+    expect(waiterRan).not.toHaveBeenCalled();
+
+    // A create queued after the one that gave up still waits for the holder.
+    const next = vi.fn(async () => 'next');
+    const third = withCreateLock('user-A', next);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(next).not.toHaveBeenCalled();
+    releaseHolder();
+    expect(await holder).toBe('first');
+    expect(await third).toBe('next');
+  });
+
+  it('releases the lock when the holder throws, for the next create', async () => {
+    vi.useFakeTimers();
+    const first = withCreateLock('user-A', async () => {
+      throw new Error('boom');
+    });
+    await expect(first).rejects.toThrow('boom');
+    await expect(withCreateLock('user-A', async () => 'ran')).resolves.toBe('ran');
   });
 });
 

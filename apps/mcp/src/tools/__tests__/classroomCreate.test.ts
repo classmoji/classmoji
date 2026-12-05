@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   createGitlab: vi.fn(),
   findConnection: vi.fn(),
   recentSameName: vi.fn(),
+  prepare: vi.fn(),
+  planImport: vi.fn(),
 }));
 
 vi.mock('@classmoji/database', async () =>
@@ -58,7 +60,12 @@ vi.mock('@classmoji/services', async () => {
         createGitlab: mocks.createGitlab,
         CREATE_REFUSAL_REASONS: actual.ClassmojiService.classroomCreate.CREATE_REFUSAL_REASONS,
       },
-      classroomImport: { toAgentJobView: actual.ClassmojiService.classroomImport.toAgentJobView },
+      classroomImport: {
+        toAgentJobView: actual.ClassmojiService.classroomImport.toAgentJobView,
+        agentText: actual.ClassmojiService.classroomImport.agentText,
+        prepare: mocks.prepare,
+        planImport: mocks.planImport,
+      },
     },
   };
 });
@@ -72,7 +79,7 @@ const { setPrismaRows, resetPrismaStub, prismaCallsFor } =
   await import('../../__tests__/prismaSchemaStub.ts');
 const { classroomCreateTool, CREATE_REFUSAL_ANSWERS, COMMIT_RATE_LIMIT } =
   await import('../classroomCreate.ts');
-const { resetCreateLocks } = await import('../classroomCreateGuard.ts');
+const { resetCreateLocks, CREATE_LOCK_WAIT_MS } = await import('../classroomCreateGuard.ts');
 const { hiddenFromClient, toolAnnotations } = await import('../../mcp/registry.ts');
 const { resetRateLimits } = await import('../../mcp/rateLimit.ts');
 const { toolArguments } = await import('../../mcp/toolInputSchema.ts');
@@ -85,6 +92,30 @@ const { CREATE_REFUSAL_REASONS } = ClassmojiService.classroomCreate;
 const REPO_1 = '11111111-1111-4111-8111-111111111111';
 const REPO_2 = '22222222-2222-4222-8222-222222222222';
 const REPO_FOREIGN = '33333333-3333-4333-8333-333333333333';
+
+/** An import plan as `classroomImport.planImport` answers it. */
+const PLANNED_IMPORT = {
+  source: { id: 'x', slug: 'x', name: 'X', organization: 'org-a' },
+  repositories: [{ id: REPO_1, title: 'Lab 1', quizzes: true }],
+  repositoriesOutsideSource: 0,
+  settings: { grading: true, apiKeys: false },
+  content: { pages: true },
+  counts: {
+    repositories: 1,
+    repositoryAssignments: 2,
+    quizzes: 2,
+    forms: 1,
+    pages: 4,
+    slides: 0,
+    mediaFiles: 3,
+    modules: 1,
+    calendarEvents: 0,
+    gradeMappings: 5,
+  },
+  warnings: ['a note'],
+  runsInBackground: true,
+  backgroundAvailable: true,
+};
 
 const ctxFor = (userId: string, extra: Record<string, unknown> = {}) => ({
   viewer: { userId, scopes: new Set(['read', 'write']), clientId: 'client-1', ...extra },
@@ -324,10 +355,66 @@ describe('classroom_create on Github', () => {
       { provider_id: '99', login: 'org-new', github_installation_id: '9', avatar_url: '' },
     ]);
     const result = await call('user-A', github({ github_organization: 'org-new', dry_run: true }));
-    expect(result).toMatchObject({ dry_run: true, would_create: null });
+    expect(result).toMatchObject({ dry_run: true, would_create: null, import: null });
     expect(result.checks.organization_row).toBe('made_at_create');
     expect(mocks.createGithub).not.toHaveBeenCalled();
     expect(mocks.syncInstallations).not.toHaveBeenCalled();
+    expect(mocks.prepare).not.toHaveBeenCalled();
+  });
+
+  it('a dry run for an organization not recorded yet still plans the import, for the caller', async () => {
+    mocks.listInstallations.mockResolvedValue([
+      { provider_id: '99', login: 'org-new', github_installation_id: '9', avatar_url: '' },
+    ]);
+    mocks.prepare.mockResolvedValue({ state: { preparedFor: 'user-A' } });
+    mocks.planImport.mockResolvedValue({ plan: PLANNED_IMPORT });
+    const result = await call(
+      'user-A',
+      github({ github_organization: 'org-new', dry_run: true, import: { source: 'org-a/x' } })
+    );
+    expect(mocks.prepare).toHaveBeenCalledWith(
+      'user-A',
+      expect.objectContaining({ sourceClassroomId: 'x' })
+    );
+    expect(mocks.planImport).toHaveBeenCalledWith({ preparedFor: 'user-A' }, 'user-A');
+    expect(result).toMatchObject({
+      would_create: null,
+      import: {
+        source: { classroom: 'org-a/x', name: 'X' },
+        counts: { repositories: 1, quizzes: 2, media_files: 3 },
+        warnings: ['a note'],
+      },
+    });
+    expect(mocks.createGithub).not.toHaveBeenCalled();
+
+    // The import refused there is refused as the create refuses it.
+    mocks.prepare.mockResolvedValue({ error: 'You must own or teach the source classroom' });
+    await expect(
+      call(
+        'user-A',
+        github({ github_organization: 'org-new', dry_run: true, import: { source: 'org-a/x' } })
+      )
+    ).rejects.toMatchObject({ kind: 'forbidden', code: 'IMPORT_REFUSED' });
+  });
+
+  it("answers Github's rate limit as rate_limited", async () => {
+    const limited = Object.assign(new Error('API rate limit exceeded'), {
+      status: 403,
+      response: { headers: { 'x-ratelimit-remaining': '0' } },
+    });
+    mocks.getAuthenticated.mockRejectedValue(limited);
+    await expect(call('user-A', github())).rejects.toMatchObject({
+      kind: 'rate_limited',
+      code: 'GITHUB_RATE_LIMITED',
+    });
+    mocks.getAuthenticated.mockResolvedValue({ data: {} });
+    mocks.listInstallations.mockRejectedValue(Object.assign(new Error('x'), { status: 429 }));
+    await expect(call('user-A', github())).rejects.toMatchObject({ kind: 'rate_limited' });
+    mocks.listInstallations.mockRejectedValue(Object.assign(new Error('x'), { status: 500 }));
+    await expect(call('user-A', github())).rejects.toMatchObject({
+      kind: 'internal',
+      code: 'GITHUB_UNREACHABLE',
+    });
   });
 
   it('a committing create for an organization not recorded yet records it first', async () => {
@@ -520,6 +607,46 @@ describe('classroom_create resolves every id for the caller', () => {
     ]);
   });
 
+  it('resolves no class to archive while the plan has a free slot (the create would archive none)', async () => {
+    await call('user-A', github({ dry_run: true, archive_classroom: 'org-b/anything' }));
+    expect(mocks.createGithub).toHaveBeenCalledWith(
+      expect.objectContaining({ archiveClassroomId: undefined })
+    );
+  });
+
+  it('matches the organization of a reference whatever its case, the slug exactly', async () => {
+    await call('user-A', github({ dry_run: true, import: { source: 'ORG-A/x' } }));
+    expect(mocks.loadSource).toHaveBeenCalledWith('user-A', 'x');
+    await expect(
+      call('user-A', github({ dry_run: true, import: { source: 'org-a/X' } }))
+    ).rejects.toMatchObject({ code: 'IMPORT_SOURCE_NOT_FOUND' });
+    mocks.allowance.mockResolvedValue({
+      limit: 1,
+      canCreate: false,
+      active: [{ id: 'act-1', name: 'Current', slug: 'cur' }],
+    });
+    await call('user-A', github({ dry_run: true, archive_classroom: 'Org-A/cur' }));
+    expect(mocks.createGithub).toHaveBeenLastCalledWith(
+      expect.objectContaining({ archiveClassroomId: 'act-1' })
+    );
+  });
+
+  it('treats an import that asks for nothing as no import', async () => {
+    const off = (names: string[]) => Object.fromEntries(names.map(name => [name, false]));
+    const result = await call(
+      'user-A',
+      github({
+        import: {
+          source: 'org-a/x',
+          settings: off(['grading', 'grade_scales', 'tokens', 'features', 'ai_config']),
+          content: off(['pages', 'slides', 'modules', 'forms', 'duplicate_templates']),
+        },
+      })
+    );
+    expect(mocks.createGithub.mock.calls[0][0].importConfig).toBeNull();
+    expect(result.import).toBeNull();
+  });
+
   it("archives only one of the caller's own active classes", async () => {
     mocks.allowance.mockResolvedValue({
       limit: 1,
@@ -596,6 +723,61 @@ describe('classroom_create duplicate guard and budgets', () => {
     expect((await call('user-A', github({ dry_run: true }))).dry_run).toBe(true);
   });
 
+  it('gives the budget back when a create is refused or fails', async () => {
+    mocks.createGithub.mockResolvedValue({ ok: false, reason: 'slug_taken', message: 'taken' });
+    for (let i = 0; i < COMMIT_RATE_LIMIT.capacity + 2; i++) {
+      await expect(call('user-A', github())).rejects.toMatchObject({ code: 'SLUG_TAKEN' });
+    }
+    mocks.createGithub.mockRejectedValue(new Error('provider down'));
+    await expect(call('user-A', github())).rejects.toThrow('provider down');
+    // A refusal of the request itself (a source that is not theirs) too.
+    await expect(call('user-A', github({ import: { source: 'org-b/y' } }))).rejects.toMatchObject({
+      code: 'IMPORT_SOURCE_NOT_FOUND',
+    });
+    mocks.createGithub.mockResolvedValue(created());
+    for (let i = 0; i < COMMIT_RATE_LIMIT.capacity; i++) {
+      expect((await call('user-A', github())).created).toBe(true);
+    }
+    await expect(call('user-A', github())).rejects.toMatchObject({ code: 'CREATE_RATE_LIMITED' });
+  });
+
+  it('replays a create that archived a class, before the archived class is resolved again', async () => {
+    // After the first create the class it archived is no longer an active one.
+    mocks.allowance.mockResolvedValue({ limit: 1, canCreate: false, active: [] });
+    mocks.recentSameName.mockResolvedValue({
+      id: 'new-1',
+      name: 'Intro to CS',
+      slug: 'intro-to-cs',
+      status: 'ACTIVE',
+      created_at: new Date(),
+    });
+    const result = await call('user-A', github({ archive_classroom: 'org-a/cur' }));
+    expect(result).toMatchObject({ already_created: true, classroom: { id: 'new-1' } });
+    expect(mocks.createGithub).not.toHaveBeenCalled();
+  });
+
+  it('answers CREATE_IN_PROGRESS when a create of the same user is still running', async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: () => void;
+      mocks.createGithub.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finish = () => resolve(created());
+          })
+      );
+      const first = call('user-A', github());
+      const second = call('user-A', github({ allow_same_name: true })).catch(e => e);
+      await vi.advanceTimersByTimeAsync(CREATE_LOCK_WAIT_MS);
+      expect(await second).toMatchObject({ kind: 'rate_limited', code: 'CREATE_IN_PROGRESS' });
+      finish();
+      expect((await first).created).toBe(true);
+      expect(mocks.createGithub).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("runs one user's committing creates one at a time", async () => {
     let inFlight = 0;
     let most = 0;
@@ -612,36 +794,86 @@ describe('classroom_create duplicate guard and budgets', () => {
 });
 
 describe('classroom_create refusals', () => {
-  it('answers every refusal reason of the service', () => {
+  /** Each refusal's answer, written out: kind and code. */
+  const EXPECTED: Record<string, [string, string]> = {
+    name_required: ['invalid_params', 'NAME_REQUIRED'],
+    import_refused: ['forbidden', 'IMPORT_REFUSED'],
+    active_class_limit: ['forbidden', 'ACTIVE_CLASS_LIMIT'],
+    not_active_class: ['forbidden', 'NOT_ACTIVE_CLASS'],
+    empty_slug: ['invalid_params', 'EMPTY_SLUG'],
+    slug_taken: ['invalid_params', 'SLUG_TAKEN'],
+    no_github_token: ['forbidden', 'GITHUB_SIGN_IN_REQUIRED'],
+    user_not_found: ['internal', 'USER_NOT_FOUND'],
+    git_org_not_found: ['not_found', 'GIT_ORG_NOT_FOUND'],
+    not_org_admin: ['forbidden', 'NOT_ORG_ADMIN'],
+    org_admin_check_failed: ['internal', 'ORG_ADMIN_CHECK_FAILED'],
+    github_app_not_connected: ['invalid_params', 'GITHUB_APP_NOT_CONNECTED'],
+    github_org_renamed: ['invalid_params', 'GITHUB_ORG_RENAMED'],
+    github_rate_limited: ['rate_limited', 'GITHUB_RATE_LIMITED'],
+    content_repo_taken: ['invalid_params', 'CONTENT_REPO_TAKEN'],
+    content_repo_exists: ['invalid_params', 'CONTENT_REPO_EXISTS'],
+    content_repo_race: ['invalid_params', 'CONTENT_REPO_RACE'],
+    gitlab_group_required: ['invalid_params', 'GITLAB_GROUP_REQUIRED'],
+    gitlab_not_connected: ['forbidden', 'GITLAB_NOT_CONNECTED'],
+    gitlab_unreachable: ['internal', 'GITLAB_UNREACHABLE'],
+    not_group_admin: ['forbidden', 'NOT_GROUP_ADMIN'],
+    gitlab_subgroup_exists: ['invalid_params', 'GITLAB_SUBGROUP_EXISTS'],
+    gitlab_subgroup_failed: ['internal', 'GITLAB_SUBGROUP_FAILED'],
+  };
+  const WITH_SETUP_URL = new Set(['github_app_not_connected', 'gitlab_not_connected']);
+
+  it('answers every refusal reason of the service, and no other', () => {
     expect(Object.keys(CREATE_REFUSAL_ANSWERS).sort()).toEqual([...CREATE_REFUSAL_REASONS].sort());
+    expect(Object.keys(EXPECTED).sort()).toEqual([...CREATE_REFUSAL_REASONS].sort());
   });
 
-  it.each([...CREATE_REFUSAL_REASONS])(
-    'maps %s, the same for a dry run and a create',
-    async reason => {
-      const refusal = {
-        ok: false,
-        reason,
-        message: `refused: ${reason}`,
-        ...(reason === 'active_class_limit'
-          ? { activeClassrooms: [{ id: 'act-1', name: 'Current', slug: 'cur' }] }
-          : {}),
-      };
-      mocks.createGithub.mockResolvedValue(refusal);
-      const answer = CREATE_REFUSAL_ANSWERS[reason] as { kind: string; code?: string };
-      const code = answer.code ?? reason.toUpperCase();
-      for (const dryRun of [true, false]) {
-        resetRateLimits();
-        const error = await call('user-A', github({ dry_run: dryRun })).catch(e => e);
-        expect(error).toMatchObject({ kind: answer.kind, code, message: `refused: ${reason}` });
-        if (reason === 'active_class_limit') {
-          expect(error.data.active_classrooms).toEqual([
-            { classroom: 'org-a/cur', name: 'Current' },
-          ]);
-        }
+  const cases = [...CREATE_REFUSAL_REASONS].flatMap(reason =>
+    (['github', 'gitlab'] as const).map(provider => [reason, provider] as const)
+  );
+  it.each(cases)('maps %s on %s, the same for a dry run and a create', async (reason, provider) => {
+    const refusal = {
+      ok: false,
+      reason,
+      message: `refused: ${reason}`,
+      ...(reason === 'active_class_limit'
+        ? { activeClassrooms: [{ id: 'act-1', name: 'Current', slug: 'cur' }] }
+        : {}),
+    };
+    mocks.createGithub.mockResolvedValue(refusal);
+    mocks.createGitlab.mockResolvedValue(refusal);
+    const [kind, code] = EXPECTED[reason];
+    const args = (dryRun: boolean) =>
+      provider === 'github'
+        ? github({ dry_run: dryRun })
+        : { provider: 'gitlab', gitlab_group_id: '42', name: 'Intro', dry_run: dryRun };
+    for (const dryRun of [true, false]) {
+      resetRateLimits();
+      const error = await call('user-A', args(dryRun)).catch(e => e);
+      expect(error).toMatchObject({ kind, code, message: `refused: ${reason}` });
+      expect(Boolean(error.data?.setup_url)).toBe(WITH_SETUP_URL.has(reason));
+      if (reason === 'active_class_limit') {
+        expect(error.data.active_classrooms).toEqual([{ classroom: 'org-a/cur', name: 'Current' }]);
       }
     }
-  );
+  });
+
+  it("bounds a refusal's text, which can carry a provider's answer", async () => {
+    const page = `<html>${'x'.repeat(5000)}</html>\u0000\u202e`;
+    mocks.createGitlab.mockResolvedValue({
+      ok: false,
+      reason: 'gitlab_unreachable',
+      message: page,
+    });
+    const error = await call('user-A', {
+      provider: 'gitlab',
+      gitlab_group_id: '42',
+      name: 'Intro',
+      dry_run: true,
+    }).catch(e => e);
+    expect(error.code).toBe('GITLAB_UNREACHABLE');
+    expect(Array.from(error.message as string).length).toBeLessThanOrEqual(500);
+    expect(error.message).not.toMatch(/[\u0000\u202e]/);
+  });
 });
 
 describe('classroom_create, Ask Moji and View as', () => {
