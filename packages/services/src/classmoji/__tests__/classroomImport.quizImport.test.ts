@@ -41,6 +41,12 @@ const mocks = vi.hoisted(() => ({
   copyImportLinks: vi.fn(),
   orderImportedModuleAssignments: vi.fn(),
   importJobCreate: vi.fn(),
+  trigger: vi.fn(),
+}));
+
+// The background hand-off, where a test configures Trigger.
+vi.mock('@trigger.dev/sdk', () => ({
+  tasks: { trigger: (...a: unknown[]) => mocks.trigger(...a) },
 }));
 
 vi.mock('../entitlement.service.ts', () => ({
@@ -441,17 +447,47 @@ describe('classroom import: links', () => {
     );
   });
 
-  it('warns of a failed link copy only when no links phase follows to redo it', async () => {
-    mocks.copyImportLinks.mockRejectedValue(new Error('db down'));
+  describe('a failed link copy is warned only when nothing will copy the links again', () => {
+    const warnings = async (...args: Parameters<typeof call>) =>
+      ((await call(...args)) as { importWarnings: string[] }).importWarnings;
 
-    const withPhase = (await call()) as { importWarnings: string[] };
-    expect(withPhase.importWarnings).not.toContain('link copy failed');
+    beforeEach(() => {
+      mocks.copyImportLinks.mockRejectedValue(new Error('db down'));
+    });
 
-    mocks.importJobCreate.mockClear();
-    const without = (await call([{ id: 'repo-1' }], { calendar: true }, {})) as {
-      importWarnings: string[];
-    };
-    expect(without.importWarnings).toContain('link copy failed');
+    it('not warned when the job with its links phase was started', async () => {
+      vi.stubEnv('TRIGGER_SECRET_KEY', 'tr_dev_test');
+      mocks.trigger.mockResolvedValue({ id: 'run-1' });
+      expect(await warnings()).not.toContain('link copy failed');
+      expect(mocks.trigger).toHaveBeenCalledTimes(1);
+    });
+
+    it('not warned when the request ends that job FAILED (no worker): a Retry redoes the copy', async () => {
+      // beforeEach leaves TRIGGER_SECRET_KEY empty.
+      expect(await warnings()).not.toContain('link copy failed');
+      expect(mocks.importJobCreate).toHaveBeenCalledTimes(1);
+      expect(storedJob().warnings).not.toContain('link copy failed');
+    });
+
+    it('not warned when the hand-off throws: the job ends FAILED, and a Retry redoes it', async () => {
+      vi.stubEnv('TRIGGER_SECRET_KEY', 'tr_dev_test');
+      mocks.trigger.mockRejectedValue(new Error('trigger down'));
+      const result = await warnings();
+      expect(result).not.toContain('link copy failed');
+      expect(result).toContain('could not start the background import');
+    });
+
+    it('warned when a links phase was planned but no job could be made', async () => {
+      mocks.importJobCreate.mockRejectedValue(new Error('db down'));
+      const result = await warnings();
+      expect(result.filter(w => w === 'link copy failed')).toHaveLength(1);
+    });
+
+    it('warned, once, when no links phase is planned (no job for the background)', async () => {
+      const result = await warnings([{ id: 'repo-1' }], { calendar: true }, {});
+      expect(result.filter(w => w === 'link copy failed')).toHaveLength(1);
+      expect(mocks.importJobCreate).not.toHaveBeenCalled();
+    });
   });
 
   it('copies the links of what this request made when no background run copies content', async () => {

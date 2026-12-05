@@ -47,6 +47,9 @@ import * as repositoryImportService from './repositoryImport.service.ts';
 import { getProStateForClassroomId } from './subscription.service.ts';
 import * as templateImportService from './templateImport.service.ts';
 
+/** The warning for links this request could not copy and no run will. */
+const LINK_COPY_FAILED = 'link copy failed';
+
 /**
  * Whether an import copies quizzes into `classroomId`: the quiz runtime is
  * configured here and the classroom does not switch quizzes off. Its plan is
@@ -362,6 +365,8 @@ export async function run({
     contentSelections.modules
   );
   let linkSummary: importLinksService.ImportLinksSummary | null = null;
+  /** Whether this request's own link copy failed (the links phase may redo it). */
+  let linkCopyFailed = false;
 
   if (importRequested && sourceClassroomId) {
     if (anyConfigSelected) {
@@ -501,9 +506,14 @@ export async function run({
       });
     } catch (error: unknown) {
       console.error('Error importing links:', error);
-      // The links phase copies them again, from the same maps: warned only
-      // when no such phase follows.
-      if (!linksInBackground) importWarnings.push('link copy failed');
+      // Warned only when nothing will copy them again. With a links phase
+      // planned the job redoes the copy, from the same maps: as it runs, or
+      // on a Retry when this request ends it FAILED; only when no job could
+      // be made at all is it warned (after the hand-off, below). Without a
+      // links phase nothing redoes it: warned here, before any job is made,
+      // so a job (templates only) stores it too.
+      linkCopyFailed = true;
+      if (!linksInBackground) importWarnings.push(LINK_COPY_FAILED);
     }
 
     // Each copied module's assignments in the source's order: the repository
@@ -761,6 +771,11 @@ export async function run({
     // After the hand-off's try, so nothing the row's write does is ever taken
     // for a failed hand-off.
     if (endedHere) await recordImportEndedHere(actor, classroom.id, endedHere);
+  }
+  // A links phase was planned but no job was made: nothing will copy the
+  // links this request could not.
+  if (linkCopyFailed && linksInBackground && !importJobId) {
+    importWarnings.push(LINK_COPY_FAILED);
   }
 
   // Build success message — only what this request actually imported. The
