@@ -60,3 +60,15 @@ describe('the import picker asks only for accepted OWNER and TEACHER memberships
     expect(query().where).toEqual({ id: 'class-y', memberships: { some: RULE('user-b') } });
   });
 });
+
+describe('one source is read only for a classroom id', () => {
+  it.each([undefined, null, '', 42])(
+    'answers null for %s, without listing the sources',
+    async classroomId => {
+      db.classroomFindMany.mockResolvedValue([{ id: 'newest-source' }]);
+      expect(await options.loadImportSource('user-a', classroomId as never)).toBeNull();
+      expect(await options.importSourceRepositories('user-a', classroomId as never)).toBeNull();
+      expect(db.classroomFindMany).not.toHaveBeenCalled();
+    }
+  );
+});

@@ -154,12 +154,15 @@ export type ImportableClassroomSource = Awaited<
 
 /**
  * One import source, or null when `classroomId` is not a classroom this user
- * may import from (one query, the user's membership in its `where`).
+ * may import from (one query, the user's membership in its `where`). An id
+ * that is not a non-empty string answers null without a query: without it the
+ * list would not be narrowed to one classroom.
  */
 export async function loadImportSource(
   userId: string,
   classroomId: string
 ): Promise<ImportableClassroomSource | null> {
+  if (typeof classroomId !== 'string' || !classroomId) return null;
   const [source] = await loadImportableClassrooms(userId, { classroomId });
   return source ?? null;
 }
