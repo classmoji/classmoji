@@ -84,9 +84,9 @@ describe('page editor window loader', () => {
       created_by: 'user-1',
       creator: { name: 'Kate' },
       links: [
-        { repository: { title: 'Sprint 4' }, assignment: null },
-        { repository: null, assignment: { title: 'Design' } },
-        { repository: { title: 'Sprint 4' }, assignment: null },
+        { repository: { id: 'repo-1', title: 'Sprint 4' }, assignment: null },
+        { repository: null, assignment: { id: 'asg-1', title: 'Design' } },
+        { repository: { id: 'repo-1', title: 'Sprint 4' }, assignment: null },
         { repository: null, assignment: null },
       ],
     });
@@ -98,7 +98,10 @@ describe('page editor window loader', () => {
       showInStudentMenu: true,
       updatedAt: '2026-11-24T20:00:00.000Z',
       createdBy: 'Kate',
-      linkedTo: ['Sprint 4', 'Design'],
+      linkedTo: [
+        { id: 'repo-1', title: 'Sprint 4', type: 'repository' },
+        { id: 'asg-1', title: 'Design', type: 'assignment' },
+      ],
     });
   });
 

@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
-import { Select, Switch, Tag } from 'antd';
+import { Dropdown, Select, Switch, Tag } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/helpers';
@@ -54,20 +54,31 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   }
 
   // What the header row says about the page: its status, author, last change,
-  // whether students see it in their menu, and what it is linked to.
-  const linkedTo = [
-    ...new Set(
-      // `includeLinks` adds the linked rows; the service's return type does not say so.
-      (
-        (page.links ?? []) as Array<{
-          repository?: { title: string } | null;
-          assignment?: { title: string } | null;
-        }>
-      )
-        .map(link => link.repository?.title ?? link.assignment?.title)
-        .filter((title): title is string => Boolean(title))
-    ),
-  ];
+  // whether students see it in their menu, and what it is linked to. Each
+  // target carries enough to navigate there (id, title, which kind of row),
+  // deduped by that id/kind pair rather than by title alone.
+  const linkedTo = (() => {
+    // `includeLinks` adds the linked rows; the service's return type does not say so.
+    const links = (page.links ?? []) as Array<{
+      repository?: { id: string; title: string } | null;
+      assignment?: { id: string; title: string } | null;
+    }>;
+    const seen = new Set<string>();
+    const targets: Array<{ id: string; title: string; type: 'repository' | 'assignment' }> = [];
+    for (const link of links) {
+      const target = link.repository
+        ? { id: link.repository.id, title: link.repository.title, type: 'repository' as const }
+        : link.assignment
+          ? { id: link.assignment.id, title: link.assignment.title, type: 'assignment' as const }
+          : null;
+      if (!target) continue;
+      const key = `${target.type}:${target.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      targets.push(target);
+    }
+    return targets;
+  })();
   const status: 'draft' | 'public' | 'private' = page.is_draft
     ? 'draft'
     : page.is_public
@@ -483,9 +494,33 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               />
             </span>
             {page.linkedTo.length > 0 && (
-              <span>
-                Linked to <span className="text-ink-1 font-medium">{page.linkedTo.join(', ')}</span>
-              </span>
+              <Dropdown
+                trigger={['click']}
+                placement="bottomLeft"
+                menu={{
+                  items: page.linkedTo.map(target => ({
+                    key: `${target.type}:${target.id}`,
+                    label: target.title,
+                  })),
+                  onClick: ({ key }) => {
+                    const target = page.linkedTo.find(t => `${t.type}:${t.id}` === key);
+                    if (!target) return;
+                    const href =
+                      target.type === 'repository'
+                        ? `/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(target.title)}`
+                        : `/${rolePrefix}/${classSlug}/assignments/${target.id}`;
+                    navigate(href);
+                  },
+                }}
+              >
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+                >
+                  Linked to
+                  <IconChevronDown size={13} className="shrink-0" />
+                </button>
+              </Dropdown>
             )}
           </div>
         </div>
