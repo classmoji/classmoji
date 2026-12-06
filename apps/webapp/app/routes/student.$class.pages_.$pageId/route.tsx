@@ -50,11 +50,37 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // a hand-edited id for another classroom's module, or an unpublished one a
   // student should never see named, answers with no module here, same as
   // sending none at all.
-  const moduleId = new URL(request.url).searchParams.get('moduleId');
+  const url = new URL(request.url);
+  const moduleId = url.searchParams.get('moduleId');
   const trailModule = moduleId ? await ClassmojiService.module.findById(moduleId) : null;
   const module =
     trailModule && trailModule.classroom_id === classroom.id && trailModule.is_published
       ? { id: trailModule.id, title: trailModule.title }
+      : null;
+
+  // Arriving from the "Instructions" link on an assignment's own page (the
+  // assignment detail route's `instructionsPage` link, now shown to ASSISTANT
+  // too) names that assignment, so the breadcrumb leads back to it instead of
+  // the generic Pages/Modules trail — same validate-don't-trust shape as the
+  // module lookup above. A draft assignment still counts for staff (the same
+  // `canViewDrafts` roles reach a draft assignment's own page and routinely
+  // open its instructions before publishing), but not for a plain STUDENT
+  // session hand-editing the query: this route serves both directly.
+  const assignmentId = url.searchParams.get('assignmentId');
+  const trailAssignment = assignmentId
+    ? await ClassmojiService.assignment.findByIdInClassroom(assignmentId, classroom.id)
+    : null;
+  // The assignment page's own breadcrumb (`navFromItem`) only reads `from`
+  // off ITS OWN url, so without carrying it through here too, going
+  // Grading -> assignment -> Instructions -> back lands on a bare assignment
+  // url and that breadcrumb silently resets to its Modules default. Passed
+  // through raw: `navFromItem` on the far end re-validates it against the
+  // real nav items, so a stale or hand-edited value is no riskier than having
+  // none at all.
+  const assignmentFrom = assignmentId ? url.searchParams.get('from') : null;
+  const assignment =
+    trailAssignment && (trailAssignment.is_published || canViewDrafts)
+      ? { id: trailAssignment.id, title: trailAssignment.title, from: assignmentFrom }
       : null;
 
   return {
@@ -62,21 +88,24 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
     siteOrigin: pagesNav.siteOrigin,
     siteSlugByPageId: pagesNav.siteSlugByPageId,
-    module,
+    module: assignment ? null : module,
+    assignment,
   };
 };
 
 const Component = ({ loaderData, params }: Route.ComponentProps) => {
-  const { page, pagesUrl, siteOrigin, siteSlugByPageId, module } = loaderData;
+  const { page, pagesUrl, siteOrigin, siteSlugByPageId, module, assignment } = loaderData;
   const classSlug = params.class!;
   const navigate = useNavigate();
   // Read off the URL, not hardcoded '/student': this route is also served
   // under /assistant (a re-export), whose breadcrumb must lead back to ITS
   // own Modules, not the student one.
   const rolePrefix = useLocation().pathname.split('/')[1];
-  const crumbPath = module
-    ? `/${rolePrefix}/${classSlug}/modules`
-    : `/${rolePrefix}/${classSlug}/pages`;
+  const assignmentPath = assignment
+    ? `/${rolePrefix}/${classSlug}/assignments/${assignment.id}${assignment.from ? `?from=${assignment.from}` : ''}`
+    : null;
+  const crumbPath =
+    assignmentPath ?? (module ? `/${rolePrefix}/${classSlug}/modules` : `/${rolePrefix}/${classSlug}/pages`);
 
   const [current, setCurrent] = useState({ pageId: page.id, title: page.title });
   const onNav = useCallback(
@@ -105,14 +134,14 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
           type="button"
           onClick={() => navigate(crumbPath)}
           className="hover:text-gray-800 dark:hover:text-gray-200"
-          aria-label={module ? 'Back to Modules' : 'Back to Pages'}
+          aria-label={assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'}
         >
           <IconChevronLeft size={16} className="shrink-0" />
         </button>
-        <Link to={crumbPath} className="hover:text-gray-800 dark:hover:text-gray-200">
-          {module ? 'Modules' : 'Pages'}
+        <Link to={crumbPath} className="hover:text-gray-800 dark:hover:text-gray-200 truncate max-w-[16rem]">
+          {assignment ? assignment.title : module ? 'Modules' : 'Pages'}
         </Link>
-        {module && (
+        {!assignment && module && (
           <>
             <IconChevronRight size={14} className="shrink-0 text-gray-400 dark:text-gray-600" />
             <span className="truncate max-w-[16rem]">{module.title}</span>

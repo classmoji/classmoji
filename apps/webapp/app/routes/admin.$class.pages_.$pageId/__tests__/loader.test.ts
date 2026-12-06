@@ -165,8 +165,18 @@ describe("the breadcrumb's back link (?assignmentId / ?moduleId)", () => {
     const data = await call(loader, 'p-1', '?assignmentId=a-1');
 
     expect(mocks.findAssignmentByIdInClassroom).toHaveBeenCalledWith('a-1', 'class-X');
-    expect(data.assignment).toEqual({ id: 'a-1', title: 'Hello World Part 1' });
+    expect(data.assignment).toEqual({ id: 'a-1', title: 'Hello World Part 1', from: null });
     expect(mocks.findModuleById).not.toHaveBeenCalled();
+  });
+
+  it('carries the assignment page\'s own ?from along, for the round trip back to it', async () => {
+    mocks.findAssignmentByIdInClassroom.mockResolvedValue({
+      id: 'a-1',
+      title: 'Hello World Part 1',
+    });
+    const data = await call(loader, 'p-1', '?assignmentId=a-1&from=grading');
+
+    expect(data.assignment).toEqual({ id: 'a-1', title: 'Hello World Part 1', from: 'grading' });
   });
 
   it("does not trust an assignment id outside the page's own classroom", async () => {
@@ -206,7 +216,7 @@ describe("the breadcrumb's back link (?assignmentId / ?moduleId)", () => {
     mocks.findAssignmentByIdInClassroom.mockResolvedValue({ id: 'a-1', title: 'Lab 1' });
     const data = await call(loader, 'p-1', '?moduleId=m-1&assignmentId=a-1');
 
-    expect(data.assignment).toEqual({ id: 'a-1', title: 'Lab 1' });
+    expect(data.assignment).toEqual({ id: 'a-1', title: 'Lab 1', from: null });
     expect(data.module).toBeNull();
   });
 });

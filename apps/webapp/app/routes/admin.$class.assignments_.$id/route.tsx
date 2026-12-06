@@ -262,6 +262,11 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
   const isIndividual = repository.type === 'INDIVIDUAL';
   const isAdmin = rolePrefix === 'admin';
   const canManage = isAdmin || rolePrefix === 'teacher';
+  // Assistants have no page-editor route to land on, but they do have a
+  // read-only reader (`assistant.$class_.pages_.$pageId`, re-exporting the
+  // student route's reader, whose `canViewDrafts` already admits ASSISTANT):
+  // they see the same "Instructions" fact, just linked to that instead.
+  const canViewInstructions = canManage || rolePrefix === 'assistant';
   const gitOrgLogin = classroom.git_organization?.login;
   const rows = repos as unknown as SubmissionsRepo[];
 
@@ -459,13 +464,13 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
                 {repository.title}
               </a>
             </span>
-            {canManage && (
+            {canViewInstructions && (
               <span className="inline-flex items-center gap-1">
                 Instructions{' '}
                 {instructionsPage ? (
                   <>
                     <Link
-                      to={`/${rolePrefix}/${classSlug}/pages/${instructionsPage.id}?assignmentId=${assignment.id}`}
+                      to={`/${rolePrefix}/${classSlug}/pages/${instructionsPage.id}?assignmentId=${assignment.id}${navFrom ? `&from=${navFrom.section}` : ''}`}
                       className="text-ink-1 font-medium hover:underline underline-offset-2"
                     >
                       {instructionsPage.title}

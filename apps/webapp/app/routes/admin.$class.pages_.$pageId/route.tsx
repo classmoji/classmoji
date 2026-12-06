@@ -111,7 +111,17 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const trailAssignment = assignmentId
     ? await ClassmojiService.assignment.findByIdInClassroom(assignmentId, classroom.id)
     : null;
-  const assignment = trailAssignment ? { id: trailAssignment.id, title: trailAssignment.title } : null;
+  // The assignment page's own breadcrumb (`navFromItem`) only reads `from`
+  // off ITS OWN url, so without carrying it through here too, going
+  // Grading -> assignment -> Instructions -> back lands on a bare assignment
+  // url and that breadcrumb silently resets to its Modules default. Passed
+  // through raw: `navFromItem` on the far end re-validates it against the
+  // real nav items, so a stale or hand-edited value is no riskier than having
+  // none at all.
+  const assignmentFrom = assignmentId ? url.searchParams.get('from') : null;
+  const assignment = trailAssignment
+    ? { id: trailAssignment.id, title: trailAssignment.title, from: assignmentFrom }
+    : null;
 
   return {
     page: {
@@ -143,7 +153,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   const rolePrefix = pathname.split('/')[1];
   const listPath = `/${rolePrefix}/${classSlug}/pages`;
   const modulesPath = `/${rolePrefix}/${classSlug}/modules`;
-  const assignmentPath = assignment ? `/${rolePrefix}/${classSlug}/assignments/${assignment.id}` : null;
+  const assignmentPath = assignment
+    ? `/${rolePrefix}/${classSlug}/assignments/${assignment.id}${assignment.from ? `?from=${assignment.from}` : ''}`
+    : null;
   // Arrived from a module or an assignment's own "Instructions" link: the
   // breadcrumb's first crumb and the back arrow both lead back there instead
   // of Pages — "back to where you clicked from", matching the
