@@ -239,13 +239,20 @@ function moduleItemSummary(item: ModuleItemRow, position: number) {
  * draft. One that belongs to another classroom is never listed, whatever row
  * it hangs off.
  *
- * A REPO assignment's first PUBLISHED page (lowest link order, first created
- * wins — the same heuristic `page.findFirstLinkedByAssignmentIds` uses, and
- * what `student.$class.assignments_.$id` resolves to) carries `primary: true`,
- * so a caller reading on a student's behalf can tell which linked page, if
- * any, is "the" instructions page — never a draft, whatever the viewer's own
- * role. Not computed for QUIZ/FORM: this feature is REPO-only, and a flag
- * here would wrongly imply such a screen exists for those too.
+ * A REPO assignment's resolved instructions page (lowest link order — the
+ * explicit pin, when `assignment.service.pinInstructionsPage` set one, else
+ * first created; the same ordering `page.findFirstLinkedByAssignmentIds` and
+ * `student.$class.assignments_.$id` read) carries `primary: true` for
+ * whichever page that is, draft or not: a teacher's pin is a promise about
+ * one specific page, not "whichever page is published", so this never
+ * substitutes a different, lower-priority linked page in its place. A
+ * student whose pinned page is still a draft is not handed it marked
+ * primary, nor handed a substitute — `shown` below already keeps a draft out
+ * of a student's own `materials` list entirely, so a pinned draft simply
+ * carries no `primary` item for them, exactly matching the "no instructions
+ * yet" the web page shows. Not computed for QUIZ/FORM: this feature is
+ * REPO-only, and a flag here would wrongly imply such a screen exists for
+ * those too.
  */
 function assignmentMaterials(assignment: ModuleAssignmentRow, staff: boolean, classroomId: string) {
   const shown = (doc: LinkedDoc | null): doc is LinkedDoc =>
@@ -254,10 +261,8 @@ function assignmentMaterials(assignment: ModuleAssignmentRow, staff: boolean, cl
     assignment.type === 'REPO'
       ? ((assignment.pages ?? [])
           .map(link => link.page)
-          .find(
-            (doc): doc is LinkedDoc =>
-              doc !== null && doc.classroom_id === classroomId && !doc.is_draft
-          )?.id ?? null)
+          .find((doc): doc is LinkedDoc => doc !== null && doc.classroom_id === classroomId)
+            ?.id ?? null)
       : null;
   const entry = (type: 'PAGE' | 'SLIDE', doc: LinkedDoc) => ({
     type,

@@ -406,7 +406,7 @@ describe('modules read — linked pages and decks', () => {
     }
   });
 
-  it('never marks a draft primary, even one ahead of a published page in link order', async () => {
+  it('never substitutes a different page for a draft pin: staff see the true pin, a student sees no primary at all', async () => {
     mocks.listForClassroom.mockResolvedValue([
       {
         ...MODULES[0],
@@ -421,13 +421,22 @@ describe('modules read — linked pages and decks', () => {
         ],
       },
     ]);
-    for (const role of ['OWNER', 'STUDENT'] as const) {
-      const [lab] = (await read(role)).modules[0].assignments;
-      const primaries = (lab.materials as Array<{ id: string; primary?: boolean }>)
-        .filter(m => m.primary)
-        .map(m => m.id);
-      expect(primaries, role).toEqual(['p-pub-second']);
-    }
+    // Staff get the true first page marked primary, draft and all — the pin
+    // is a promise about one specific page, matching what the admin/teacher
+    // assignment page itself resolves to (draft-inclusive, no fallthrough).
+    const [ownerLab] = (await read('OWNER')).modules[0].assignments;
+    expect(ownerLab.materials).toEqual([
+      { type: 'PAGE', id: 'p-draft-first', title: 'Draft, linked first', is_draft: true, primary: true },
+      { type: 'PAGE', id: 'p-pub-second', title: 'Published, linked second', is_draft: false },
+    ]);
+    // A student's own materials list never includes a draft page at all, so
+    // nothing in it can carry `primary` — never the draft itself, and never
+    // a substitute, matching the "no instructions yet" the web page shows.
+    const [studentLab] = (await read('STUDENT')).modules[0].assignments;
+    const primaries = (studentLab.materials as Array<{ id: string; primary?: boolean }>).filter(
+      m => m.primary
+    );
+    expect(primaries).toEqual([]);
   });
 
   it('never flags primary on a QUIZ or FORM assignment, whatever pages are linked', async () => {
