@@ -787,6 +787,15 @@ const ModuleCard = ({
               const needsRepo = repoId
                 ? !(repositories.find(r => r.id === repoId)?.is_published ?? false)
                 : false;
+              // The resolved instructions page (the pin, else the first
+              // linked page) sorts first already — `pages` carries the full
+              // page row here, unlike the flat Assignments list's. Named in
+              // the Publish confirm only when it's still a draft.
+              const instructionsPage = a.type === 'REPO' ? a.pages?.[0]?.page : undefined;
+              const instructionsPageDraft =
+                instructionsPage?.is_draft && instructionsPage.title
+                  ? { title: instructionsPage.title }
+                  : undefined;
               return (
                 <ItemRow
                   key={`assignment-${a.id}`}
@@ -820,6 +829,7 @@ const ModuleCard = ({
                               assignmentPublished: a.is_published,
                               kind: a.type,
                               opensAt: a.release_at,
+                              instructionsPageDraft,
                             }),
                         }
                       : repoId

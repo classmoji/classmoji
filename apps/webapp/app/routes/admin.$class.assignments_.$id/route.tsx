@@ -1,8 +1,8 @@
-import { Button, Dropdown, Tag } from 'antd';
+import { Button, Dropdown, Tag, Tooltip } from 'antd';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconDotsVertical, IconRobot } from '@tabler/icons-react';
+import { IconChevronLeft, IconDotsVertical, IconEyeOff, IconRobot } from '@tabler/icons-react';
 import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
 
@@ -160,7 +160,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   );
 
   // What the assignment modal needs to edit this assignment.
-  const [allAssignments, modules, repositories, candidates, students, quizzesVisible] =
+  const [allAssignments, modules, repositories, candidates, students, quizzesVisible, primaryPages] =
     await Promise.all([
       ClassmojiService.assignment.listForClassroom(classroom.id),
       ClassmojiService.module.findByClassroomSlug(classSlug!),
@@ -168,7 +168,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       ClassmojiService.module.getCandidateContent(classroom.id),
       ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['STUDENT']),
       loadQuizzesVisible(classroom.id),
+      // Draft-inclusive, unlike the student instructions screen: an owner or
+      // teacher editing a not-yet-published instructions page still needs to
+      // reach it from here.
+      ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
+        classroomId: classroom.id,
+      }),
     ]);
+  const instructionsPage = primaryPages[assignment.id] ?? null;
 
   return {
     assignment,
@@ -199,6 +206,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // modal binds no quiz: a quiz's assignment is made in the quiz form.)
     candidates: quizzesVisible ? candidates : { ...candidates, quizzes: [] },
     boundFormIds: allAssignments.map(a => a.form_id).filter(Boolean) as string[],
+    instructionsPage,
   };
 };
 
@@ -233,6 +241,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     candidates,
     boundFormIds,
     canWriteFeedback,
+    instructionsPage,
   } = loaderData;
   const classSlug = classroom.slug;
   useAskMojiViewing({ kind: 'assignment', id: params.id, title: assignment.title });
@@ -450,6 +459,28 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
                 {repository.title}
               </a>
             </span>
+            {canManage && (
+              <span className="inline-flex items-center gap-1">
+                Instructions{' '}
+                {instructionsPage ? (
+                  <>
+                    <Link
+                      to={`/${rolePrefix}/${classSlug}/pages/${instructionsPage.id}?assignmentId=${assignment.id}`}
+                      className="text-ink-1 font-medium hover:underline underline-offset-2"
+                    >
+                      {instructionsPage.title}
+                    </Link>
+                    {instructionsPage.is_draft && (
+                      <Tooltip title="Draft — not visible to students yet">
+                        <IconEyeOff size={14} className="text-ink-4 shrink-0" />
+                      </Tooltip>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-ink-1 font-medium">No instructions yet</span>
+                )}
+              </span>
+            )}
             <span>
               Due <span className="text-ink-1 font-medium">{due ?? 'No deadline'}</span>
             </span>

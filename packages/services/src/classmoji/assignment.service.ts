@@ -149,8 +149,11 @@ export const findByClassroomId = async (
 
 /** The include every flat assignment listing carries. */
 const LIST_INCLUDE = {
-  // Linked resources, so the edit modal can prefill them.
-  pages: { select: { page: { select: { id: true } } } },
+  // Linked resources, so the edit modal can prefill them. `order` on pages is
+  // the one place the modal reads today's pin from (see
+  // AssignmentFormModal's `instructions_page_id` prefill: whichever linked
+  // page sorts below 0).
+  pages: { select: { page: { select: { id: true } }, order: true } },
   slides: { select: { slide: { select: { id: true } } } },
   module: { select: { id: true, title: true, slug: true, position: true } },
   repository: {
@@ -827,6 +830,14 @@ export interface AssignmentWriteInput {
   /** Pages / slide decks attached to the assignment; replaces the current set when given. */
   page_ids?: string[];
   slide_ids?: string[];
+  /**
+   * REPO assignments only: which linked page is shown to students as this
+   * assignment's instructions (`student.$class.assignments_.$id`). Left out:
+   * unchanged. Null: clears an existing pin, falling back to the default
+   * order/created_at heuristic. Must name one of the assignment's own
+   * `page_ids` (its final set, after this same write), or this throws.
+   */
+  instructions_page_id?: string | null;
 }
 
 /**
@@ -882,6 +893,45 @@ export const syncContentLinks = async (
       });
     }
   }
+};
+
+/**
+ * Pin one of the assignment's linked pages to sort first, regardless of
+ * creation order — the explicit "Instructions page" a teacher picks in the
+ * assignment form, instead of leaving it to whichever page happened to link
+ * earliest. Every reader of `PageLink` already sorts by `order asc,
+ * created_at asc` (`page.findFirstLinkedByAssignmentIds`,
+ * `studentCoursework.linkedMaterials`, the MCP content resource): this writes
+ * into that same column rather than adding a second, competing notion of
+ * "first". Call after `syncContentLinks`, so a newly linked or just-removed
+ * page is already reflected.
+ *
+ * `undefined` leaves any existing pin untouched (the common case — most
+ * callers never name this field). `null` clears it. A pin always beats the
+ * column's default `0` sibling order; any previously pinned page for this
+ * assignment is reset to `0` first, so re-pinning (or clearing) never leaves
+ * a stale winner behind. For an assignment that never uses this, both steps
+ * touch zero rows — no churn.
+ */
+export const pinInstructionsPage = async (
+  assignmentId: string,
+  instructionsPageId: string | null | undefined,
+  prisma: Db = getPrisma()
+) => {
+  if (instructionsPageId === undefined) return;
+  await prisma.pageLink.updateMany({
+    where: { assignment_id: assignmentId, order: { lt: 0 } },
+    data: { order: 0 },
+  });
+  if (instructionsPageId === null) return;
+  const link = await prisma.pageLink.findFirst({
+    where: { assignment_id: assignmentId, page_id: instructionsPageId },
+    select: { id: true },
+  });
+  if (!link) {
+    throw new Error("The instructions page must be one of the assignment's linked pages");
+  }
+  await prisma.pageLink.update({ where: { id: link.id }, data: { order: -1 } });
 };
 
 const toDate = (value: Date | string | null | undefined): Date | null | undefined =>
@@ -953,6 +1003,7 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
     grades_released: input.grades_released ?? false,
   });
   await syncContentLinks(created.id, input.page_ids, input.slide_ids);
+  await pinInstructionsPage(created.id, input.instructions_page_id, getPrisma());
   return created;
 };
 
@@ -1063,6 +1114,7 @@ export const updateInClassroom = async (
       include: { module: true, repository: true, quiz: true, form: true },
     });
     await syncContentLinks(id, input.page_ids, input.slide_ids, tx);
+    await pinInstructionsPage(id, input.instructions_page_id, tx);
     if (row.type === 'QUIZ') await mirrorQuizFromAssignment(tx, row);
     return { before, updated: row, feedbackPlaceReset };
   });

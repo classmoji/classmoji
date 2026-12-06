@@ -80,12 +80,27 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // check in student.$class.pages_.$pageId's loader. Loaded, not trusted
   // blindly: a hand-edited id for another classroom's module, or an
   // unpublished one, answers with no module here, same as sending none.
-  const moduleId = new URL(request.url).searchParams.get('moduleId');
+  const url = new URL(request.url);
+  const moduleId = url.searchParams.get('moduleId');
   const trailModule = moduleId ? await ClassmojiService.module.findById(moduleId) : null;
   const module =
     trailModule && trailModule.classroom_id === classroom.id && trailModule.is_published
       ? { id: trailModule.id, title: trailModule.title }
       : null;
+
+  // Arriving from the "Instructions" link on an assignment's own page (the
+  // assignment detail route's `instructionsPage` link) names that assignment,
+  // so the breadcrumb leads back to it directly instead of the generic Pages
+  // list — the one place a teacher actually clicked from. Takes priority over
+  // `module` (the two never co-occur in practice: each link sets only its own
+  // param), same validate-don't-trust shape as the module lookup above; a
+  // draft assignment still counts, unlike a draft module, since OWNER/TEACHER
+  // routinely open a REPO assignment's instructions page before publishing it.
+  const assignmentId = url.searchParams.get('assignmentId');
+  const trailAssignment = assignmentId
+    ? await ClassmojiService.assignment.findByIdInClassroom(assignmentId, classroom.id)
+    : null;
+  const assignment = trailAssignment ? { id: trailAssignment.id, title: trailAssignment.title } : null;
 
   return {
     page: {
@@ -98,7 +113,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       linkedTo,
     },
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
-    module,
+    module: assignment ? null : module,
+    assignment,
   };
 };
 
@@ -109,17 +125,19 @@ const STATUS_TAG = {
 } as const;
 
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
-  const { page, pagesUrl, module } = loaderData;
+  const { page, pagesUrl, module, assignment } = loaderData;
   const classSlug = params.class!;
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const rolePrefix = pathname.split('/')[1];
   const listPath = `/${rolePrefix}/${classSlug}/pages`;
   const modulesPath = `/${rolePrefix}/${classSlug}/modules`;
-  // Arrived from a module: the breadcrumb's first crumb and the back arrow
-  // both lead back to Modules instead of Pages — "back to where you clicked
-  // from", matching the student/assistant reader's same breadcrumb.
-  const crumbPath = module ? modulesPath : listPath;
+  const assignmentPath = assignment ? `/${rolePrefix}/${classSlug}/assignments/${assignment.id}` : null;
+  // Arrived from a module or an assignment's own "Instructions" link: the
+  // breadcrumb's first crumb and the back arrow both lead back there instead
+  // of Pages — "back to where you clicked from", matching the
+  // student/assistant reader's same breadcrumb.
+  const crumbPath = assignmentPath ?? (module ? modulesPath : listPath);
 
   // Status and the student menu change through the Pages list's own action: the
   // same gate (owner and teacher, writable classroom), the same classroom-bound
@@ -372,14 +390,16 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
                 type="button"
                 onClick={() => navigate(crumbPath)}
                 className="hover:text-ink-1"
-                aria-label={module ? 'Back to Modules' : 'Back to Pages'}
+                aria-label={
+                  assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'
+                }
               >
                 <IconChevronLeft size={18} />
               </button>
-              <Link to={crumbPath} className="hover:text-ink-1">
-                {module ? 'Modules' : 'Pages'}
+              <Link to={crumbPath} className="hover:text-ink-1 truncate max-w-[16rem]">
+                {assignment ? assignment.title : module ? 'Modules' : 'Pages'}
               </Link>
-              {module && (
+              {!assignment && module && (
                 <>
                   <span className="text-ink-3">/</span>
                   <span className="truncate max-w-[16rem]">{module.title}</span>

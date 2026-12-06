@@ -4,13 +4,17 @@
  * this route instead of the git host, so it is where "does this assignment
  * resolve to a page, or fall back?" is actually decided.
  *
- *   - a resolved page (the first PUBLISHED linked page, lowest link order)
- *     is handed to the view as `primaryPage`;
- *   - 0 linked pages (or every one still a draft) resolves to `primaryPage:
- *     null` — the view's own fallback card, never a dead end;
- *   - 2+ linked pages resolves to the first by the (order, created_at)
- *     heuristic — never null, never ambiguous in data terms, whatever came
- *     first.
+ *   - a resolved page (the pinned instructions page, else the first linked
+ *     page by link order — draft-inclusive, same query as the staff grading
+ *     view) is handed to the view as `primaryPage`, UNLESS it is still a
+ *     draft: a draft pick is never substituted with a different, lower-
+ *     priority linked page, it resolves to `primaryPage: null` instead —
+ *     the view's own fallback card, never a dead end, and never a page the
+ *     teacher didn't intend as the instructions;
+ *   - 0 linked pages (or every one still a draft) resolves the same way;
+ *   - 2+ linked pages, none of them the pick, resolves to the first by the
+ *     (order, created_at) heuristic — never null, never ambiguous in data
+ *     terms, whatever came first.
  *
  * QUIZ/FORM assignments, one from another classroom, an unpublished one, and
  * one not yet open to students (repository still a draft) all redirect back
@@ -27,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   listPublishedAssignments: vi.fn(),
   listForStudent: vi.fn(),
   findFirstLinkedByAssignmentIds: vi.fn(),
+  linkedMaterials: vi.fn(),
 }));
 
 vi.mock('~/utils/helpers', () => ({
@@ -43,6 +48,7 @@ vi.mock('@classmoji/services', () => ({
     studentCoursework: {
       listPublishedAssignments: (...a: unknown[]) => mocks.listPublishedAssignments(...a),
       listForStudent: (...a: unknown[]) => mocks.listForStudent(...a),
+      linkedMaterials: (...a: unknown[]) => mocks.linkedMaterials(...a),
     },
     page: {
       findFirstLinkedByAssignmentIds: (...a: unknown[]) =>
@@ -144,6 +150,7 @@ beforeEach(() => {
   mocks.listPublishedAssignments.mockResolvedValue([ASSIGNMENT_REPO]);
   mocks.listForStudent.mockResolvedValue([SUBMITTED_ROW]);
   mocks.findFirstLinkedByAssignmentIds.mockResolvedValue({});
+  mocks.linkedMaterials.mockResolvedValue(new Map());
   mocks.loadPagesNav.mockResolvedValue({ siteOrigin: null, siteSlugByPageId: {} });
 });
 
@@ -160,8 +167,21 @@ describe('assignment instructions loader — resolving the page', () => {
     });
     expect(mocks.findFirstLinkedByAssignmentIds).toHaveBeenCalledWith(
       ['a-1'],
-      expect.objectContaining({ classroomId: 'class-1', publishedOnly: true })
+      expect.objectContaining({ classroomId: 'class-1' })
     );
+    expect(mocks.findFirstLinkedByAssignmentIds.mock.calls[0][1]).not.toHaveProperty(
+      'publishedOnly'
+    );
+  });
+
+  it("resolves to null — never substituting a different page — when the pick is still a draft", async () => {
+    mocks.findFirstLinkedByAssignmentIds.mockResolvedValue({
+      'a-1': { id: 'p-spec', title: 'Lab 1 spec', is_draft: true },
+    });
+
+    const payload = await loadOk();
+
+    expect(payload.primaryPage).toBeNull();
   });
 
   it('resolves to null — the fallback card — with no linked page at all', async () => {
@@ -226,8 +246,90 @@ describe('assignment instructions loader — resolving the page', () => {
     expect(payload.primaryPage).toEqual({ id: 'p-spec', title: 'Lab 1 spec' });
     expect(mocks.findFirstLinkedByAssignmentIds).toHaveBeenCalledWith(
       ['a-1'],
-      expect.objectContaining({ classroomId: 'class-1', publishedOnly: true })
+      expect.objectContaining({ classroomId: 'class-1' })
     );
+  });
+});
+
+describe('assignment instructions loader — the other linked pages and decks', () => {
+  it('excludes the primary page from otherPages, and lists decks separately', async () => {
+    mocks.findFirstLinkedByAssignmentIds.mockResolvedValue({
+      'a-1': { id: 'p-primary', title: 'Primary' },
+    });
+    mocks.linkedMaterials.mockResolvedValue(
+      new Map([
+        [
+          'a-1',
+          [
+            { kind: 'PAGE', id: 'p-primary', title: 'Primary' },
+            { kind: 'PAGE', id: 'p-extra', title: 'Extra reading' },
+            { kind: 'SLIDE', id: 'd-1', title: 'Slides 1' },
+          ],
+        ],
+      ])
+    );
+
+    const payload = await loadOk();
+
+    expect(payload.otherPages).toEqual([
+      expect.objectContaining({ kind: 'PAGE', id: 'p-extra', title: 'Extra reading' }),
+    ]);
+    expect(payload.slideDecks).toEqual([
+      expect.objectContaining({ kind: 'SLIDE', id: 'd-1', title: 'Slides 1' }),
+    ]);
+  });
+
+  it('is empty with nothing else linked', async () => {
+    mocks.linkedMaterials.mockResolvedValue(
+      new Map([['a-1', [{ kind: 'PAGE', id: 'p-primary', title: 'Primary' }]]])
+    );
+    mocks.findFirstLinkedByAssignmentIds.mockResolvedValue({
+      'a-1': { id: 'p-primary', title: 'Primary' },
+    });
+
+    const payload = await loadOk();
+
+    expect(payload.otherPages).toEqual([]);
+    expect(payload.slideDecks).toEqual([]);
+  });
+
+  it("lists every published page when the pick is a draft — nothing is excluded, since nothing is shown as primary", async () => {
+    mocks.findFirstLinkedByAssignmentIds.mockResolvedValue({
+      'a-1': { id: 'p-draft-pin', title: 'Draft pin', is_draft: true },
+    });
+    mocks.linkedMaterials.mockResolvedValue(
+      new Map([
+        [
+          'a-1',
+          [
+            { kind: 'PAGE', id: 'p-published', title: 'Published reading' },
+            { kind: 'SLIDE', id: 'd-1', title: 'Slides 1' },
+          ],
+        ],
+      ])
+    );
+
+    const payload = await loadOk();
+
+    expect(payload.primaryPage).toBeNull();
+    expect(payload.otherPages).toEqual([
+      expect.objectContaining({ kind: 'PAGE', id: 'p-published', title: 'Published reading' }),
+    ]);
+    expect(payload.slideDecks).toEqual([
+      expect.objectContaining({ kind: 'SLIDE', id: 'd-1', title: 'Slides 1' }),
+    ]);
+  });
+
+  it('never looks it up for a SCHEDULED row', async () => {
+    mocks.listForStudent.mockResolvedValue([
+      { assignmentId: 'a-1', status: 'SCHEDULED', opensAt: '2026-11-01T00:00:00.000Z', teamHref: null, deadline: null },
+    ]);
+
+    const payload = await loadOk();
+
+    expect(payload.otherPages).toEqual([]);
+    expect(payload.slideDecks).toEqual([]);
+    expect(mocks.linkedMaterials).not.toHaveBeenCalled();
   });
 });
 

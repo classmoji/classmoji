@@ -49,6 +49,7 @@ vi.mock('@classmoji/services', () => ({
       findByClassroomSlug: vi.fn(async () => []),
       getCandidateContent: vi.fn(async () => ({ quizzes: [], forms: [] })),
     },
+    page: { findFirstLinkedByAssignmentIds: vi.fn(async () => ({})) },
     repository: { findByClassroomId: vi.fn(async () => []) },
     gitRepo: { findByRepository: (...a: unknown[]) => mocks.findByRepository(...a) },
     autogradingTest: { findByRepositoryId: vi.fn(async () => []) },

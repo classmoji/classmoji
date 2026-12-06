@@ -1,8 +1,15 @@
 import { useState } from 'react';
 import dayjs from 'dayjs';
 import { Link, redirect, useLocation, useNavigate } from 'react-router';
+import { Dropdown } from 'antd';
 import { navFromItem } from '~/utils/navFrom';
-import { IconChevronLeft, IconExternalLink } from '@tabler/icons-react';
+import {
+  IconChevronLeft,
+  IconChevronDown,
+  IconExternalLink,
+  IconFileText,
+  IconPresentation,
+} from '@tabler/icons-react';
 import { ClassmojiService } from '@classmoji/services';
 import { openToStudents } from '@classmoji/utils';
 import type { Route } from './+types/route';
@@ -11,8 +18,14 @@ import { gitContextFor } from '~/utils/gitWeb';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import { loadPagesNav } from '~/utils/pagesNav.server';
+import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
-import { PageViewPanel, sitePageUrl, type PageNavMessage } from '~/components/features/pages';
+import {
+  PageViewPanel,
+  sitePageUrl,
+  usePagePeek,
+  type PageNavMessage,
+} from '~/components/features/pages';
 import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
 import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
 import Emoji from '~/components/ui/display/Emoji';
@@ -99,24 +112,42 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   });
   if (!row) throw new Response('Assignment not found', { status: 404 });
 
-  // The one page this assignment resolves to: the first linked PUBLISHED
-  // page, same (order, created_at) heuristic the staff grading view has used
-  // since #484 — restricted to published, so a student (or staff previewing
-  // their view) is never sent to a draft. A page is the assignment's own
-  // content, not this student's, so it is looked up whenever this screen
-  // would otherwise show it: once the student has a repo, or while one is
-  // still being made for them (PREPARING with no team to join). Skipped for
-  // SCHEDULED and for a PREPARING row still waiting on a team: both show the
-  // notice below instead, with nothing to look up.
+  // The one page this assignment resolves to: the pinned instructions page,
+  // else the first linked page by the same (order, created_at) heuristic the
+  // staff grading view has used since #484 — draft-inclusive, same query as
+  // that view, so a pin is picked up exactly as the owner set it. A page
+  // that's still a draft is never shown to a student (or staff previewing
+  // their view): it is NOT skipped in favor of a different, lower-priority
+  // linked page (that would show a page the teacher didn't intend as the
+  // instructions), it is treated as if there were no instructions page yet. A
+  // page is the assignment's own content, not this student's, so it is looked
+  // up whenever this screen would otherwise show it: once the student has a
+  // repo, or while one is still being made for them (PREPARING with no team
+  // to join). Skipped for SCHEDULED and for a PREPARING row still waiting on
+  // a team: both show the notice below instead, with nothing to look up.
   const wantsPage = Boolean(row.repo) || (row.status === 'PREPARING' && !row.teamHref);
   const primaryPages = wantsPage
     ? await ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
         classroomId: classroom.id,
-        publishedOnly: true,
       })
     : {};
-  const primaryPage = primaryPages[assignment.id] ?? null;
+  const rawPrimaryPage = primaryPages[assignment.id] ?? null;
+  const primaryPage = rawPrimaryPage && !rawPrimaryPage.is_draft ? rawPrimaryPage : null;
   const pagesNav = primaryPage ? await loadPagesNav(classroom.id) : null;
+
+  // Every OTHER page and deck the instructor linked here — published only,
+  // same gate as the instructions page above. The instructions page itself
+  // isn't repeated: it's already the content below.
+  const linked = wantsPage
+    ? courseworkMaterials(
+        (await ClassmojiService.studentCoursework.linkedMaterials(classroom.id, [assignment.id])).get(
+          assignment.id
+        ),
+        classSlug
+      )
+    : [];
+  const otherPages = linked.filter(m => m.kind === 'PAGE' && m.id !== primaryPage?.id);
+  const slideDecks = linked.filter(m => m.kind === 'SLIDE');
 
   return {
     assignment: {
@@ -153,6 +184,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
     siteOrigin: pagesNav?.siteOrigin ?? null,
     siteSlug: primaryPage ? (pagesNav?.siteSlugByPageId[primaryPage.id] ?? null) : null,
+    otherPages,
+    slideDecks,
   };
 };
 
@@ -234,11 +267,14 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
     pagesUrl,
     siteOrigin,
     siteSlug,
+    otherPages,
+    slideDecks,
   } = loaderData;
   const classSlug = params.class!;
   const navigate = useNavigate();
   const web = useGitWeb();
   const location = useLocation();
+  const peek = usePagePeek();
 
   // Reached from Modules, Calendar, or its own Assignments tab (each via a
   // link that carries `?from=<section>`) — the breadcrumb leads back to
@@ -393,6 +429,50 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
               )}
             </span>
           </span>
+        )}
+        {!blocked && otherPages.length > 0 && (
+          <Dropdown
+            trigger={['click']}
+            placement="bottomLeft"
+            menu={{
+              items: otherPages.map(p => ({ key: p.id, label: p.title })),
+              onClick: ({ key }) => {
+                const p = otherPages.find(m => m.id === key);
+                if (p) peek?.openPeek({ pageId: p.id, title: p.title });
+              },
+            }}
+          >
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+            >
+              <IconFileText size={14} className="shrink-0" />
+              Linked pages
+              <IconChevronDown size={13} className="shrink-0" />
+            </button>
+          </Dropdown>
+        )}
+        {!blocked && slideDecks.length > 0 && (
+          <Dropdown
+            trigger={['click']}
+            placement="bottomLeft"
+            menu={{
+              items: slideDecks.map(d => ({ key: d.id, label: d.title })),
+              onClick: ({ key }) => {
+                const d = slideDecks.find(m => m.id === key);
+                if (d) window.open(d.href, '_blank', 'noreferrer');
+              },
+            }}
+          >
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+            >
+              <IconPresentation size={14} className="shrink-0" />
+              Linked Slides
+              <IconChevronDown size={13} className="shrink-0" />
+            </button>
+          </Dropdown>
         )}
       </div>
 

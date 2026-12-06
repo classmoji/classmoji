@@ -957,7 +957,14 @@ export const linkedMaterials = async (
   const byAssignment = new Map<string, LinkedMaterial[]>();
   if (assignmentIds.length === 0) return byAssignment;
 
-  const order = [{ order: 'asc' as const }, { created_at: 'asc' as const }];
+  // `id` only keeps a `created_at` tie (several links from one save share a
+  // `createMany` statement's `now()`) from reordering between reads — it
+  // carries no meaning of its own.
+  const order = [
+    { order: 'asc' as const },
+    { created_at: 'asc' as const },
+    { id: 'asc' as const },
+  ];
   const [pageLinks, slideLinks] = await Promise.all([
     getPrisma().pageLink.findMany({
       where: {

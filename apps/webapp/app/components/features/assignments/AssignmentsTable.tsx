@@ -36,8 +36,17 @@ export interface AssignmentRowData {
   repository?: { id: string; title: string } | null;
   quiz?: { id: string; name: string } | null;
   form?: { id: string; title: string; slug?: string | null } | null;
-  /** Pages / slide decks attached to the assignment (PageLink / SlideLink rows). */
-  pages?: Array<{ page: { id: string } }>;
+  /**
+   * Pages / slide decks attached to the assignment (PageLink / SlideLink
+   * rows), in resolved order (lowest `order`, then `created_at` — the pinned
+   * instructions page, when there is one, always comes first). A page's
+   * `order` below 0 marks it as that pin (see AssignmentFormModal's
+   * `instructions_page_id` prefill). `title`/`is_draft` are only populated by
+   * the module card's own data path (module.service's `ASSIGNMENT_INCLUDE`,
+   * which includes the full page row): a row from the flat Assignments list
+   * (assignment.service's `LIST_INCLUDE`, `id` only) leaves them undefined.
+   */
+  pages?: Array<{ page: { id: string; title?: string | null; is_draft?: boolean }; order: number }>;
   slides?: Array<{ slide: { id: string } }>;
   _count?: { git_repo_assignments: number };
 }

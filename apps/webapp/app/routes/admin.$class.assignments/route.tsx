@@ -208,6 +208,7 @@ const FORM_FIELDS = [
   'feedback_place',
   'page_ids',
   'slide_ids',
+  'instructions_page_id',
 ] as const;
 const CREATE_FIELDS = [
   ...FORM_FIELDS,

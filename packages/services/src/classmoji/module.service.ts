@@ -65,10 +65,22 @@ const ASSIGNMENT_INCLUDE = {
   // assignment's own columns.
   quiz: { select: { id: true, name: true } },
   form: { select: { id: true, title: true, slug: true, status: true } },
-  // Links made from the assignment form all sit at order 0: creation order
-  // breaks the tie, as the dashboard and Assignments page list them.
-  pages: { include: { page: true }, orderBy: [{ order: 'asc' }, { created_at: 'asc' }] },
-  slides: { include: { slide: true }, orderBy: [{ order: 'asc' }, { created_at: 'asc' }] },
+  // A page the form pinned as the assignment's instructions page (see
+  // assignment.service's pinInstructionsPage) sorts first at order -1;
+  // everything else sits at the column default 0 and ties break on creation
+  // order, as the dashboard and Assignments page list them. A final `id`
+  // tiebreak makes the query itself deterministic (several pages linked in
+  // one save share the same `created_at`, since `createMany` writes them in
+  // a single statement) — it carries no meaning of its own, it only keeps
+  // repeat reads from reordering an unpinned tie.
+  pages: {
+    include: { page: true },
+    orderBy: [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }],
+  },
+  slides: {
+    include: { slide: true },
+    orderBy: [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }],
+  },
   _count: { select: { git_repo_assignments: true } },
 } satisfies Prisma.AssignmentInclude;
 

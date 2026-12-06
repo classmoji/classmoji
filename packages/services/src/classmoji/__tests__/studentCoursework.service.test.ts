@@ -1548,7 +1548,7 @@ describe('linkedMaterials — the pages and decks linked to Up next rows', () =>
   it('reads published pages and decks of this classroom only, in their arranged order', async () => {
     await linkedMaterials('class-x', ['a-1', 'a-2']);
 
-    const order = [{ order: 'asc' }, { created_at: 'asc' }];
+    const order = [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }];
     expect(mocks.pageLinkFindMany).toHaveBeenCalledWith({
       where: {
         assignment_id: { in: ['a-1', 'a-2'] },

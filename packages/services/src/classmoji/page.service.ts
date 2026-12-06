@@ -865,18 +865,31 @@ export async function findByAssignment(assignmentId: string) {
  * Keyed by assignment id; assignments with no linked page are absent. With
  * `classroomId`, only that classroom's pages count (links are not checked
  * against the classroom when they are written), so a valid link lower in the
- * order is still found.
+ * order is still found. Each page carries `is_draft`, so a caller that must
+ * not show a draft (the student-facing instructions screen) can treat its
+ * pick as absent instead of silently falling through to a lower-order link —
+ * see `publishedOnly` below for the alternative.
  *
- * `publishedOnly` excludes drafts from the pick entirely (not just from what
- * is shown): a student never sees a draft, so the student-facing instructions
- * screen (`student.$class.assignments_.$id`) must pick the first PUBLISHED
- * link, same order, never fall back to a draft one further down the order.
+ * `publishedOnly` excludes drafts from the pick entirely at the query level
+ * (not just from what is shown), falling through to the next-lowest-order
+ * published link instead. No current caller uses it (the student instructions
+ * screen reads `is_draft` itself instead of falling through — a pin is a
+ * promise about one specific page, not "whichever page is published"), but it
+ * stays available and tested for a caller that does want the fallback.
+ *
+ * Only an explicit pin (`order: -1`) is a real guarantee: with no pin, every
+ * linked page sits at the column default `0` and the pick falls to
+ * `created_at`, which several pages linked in the same save share (`syncContentLinks`'s
+ * `createMany` writes them in one statement, so they share one `now()`). The
+ * final `id` tiebreak below only keeps that case deterministic across reads —
+ * it does not mean the "first" one is the teacher's intended page. A caller
+ * that must promise a specific page needs the pin, not this fallback.
  */
 export async function findFirstLinkedByAssignmentIds(
   assignmentIds: string[],
   { classroomId, publishedOnly }: { classroomId?: string; publishedOnly?: boolean } = {}
 ) {
-  const result: Record<string, { id: string; title: string }> = {};
+  const result: Record<string, { id: string; title: string; is_draft: boolean }> = {};
   if (assignmentIds.length === 0) return result;
 
   const pageFilter = {
@@ -888,8 +901,8 @@ export async function findFirstLinkedByAssignmentIds(
       assignment_id: { in: assignmentIds },
       ...(Object.keys(pageFilter).length ? { page: pageFilter } : {}),
     },
-    select: { assignment_id: true, page: { select: { id: true, title: true } } },
-    orderBy: [{ order: 'asc' }, { created_at: 'asc' }],
+    select: { assignment_id: true, page: { select: { id: true, title: true, is_draft: true } } },
+    orderBy: [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }],
   });
 
   for (const link of pageLinks) {
