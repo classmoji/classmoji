@@ -173,7 +173,7 @@ describe('Ask Moji instructions are never imported', () => {
       letterGradeMapping: { findMany: vi.fn().mockResolvedValue([]) },
       calendarEvent: { findMany: vi.fn().mockResolvedValue([]) },
     };
-    // A teacher of the source: the webapp strips apiKeys (sourceAccess.ts).
+    // A teacher of the source: prepare strips apiKeys (classroomImportSource.ts).
     const teacher = { ...all, apiKeys: false };
     for (const selections of [teacher, all]) {
       update.mockClear();
@@ -220,6 +220,41 @@ describe('importClassroomConfig — the Ask Moji switch is copied as stored (#11
 
     expect(data).toEqual({ syllabus_bot_enabled: false });
     expect(summary.settings_needing_pro).toEqual([]);
+  });
+});
+
+describe('importClassroomConfig — the student start page', () => {
+  const run = async (defaultStudentPage: string) => {
+    const update = vi.fn().mockResolvedValue({});
+    const tx = {
+      classroomSettings: {
+        findUnique: vi.fn().mockResolvedValue({ default_student_page: defaultStudentPage }),
+        update,
+      },
+    };
+    const summary = await importClassroomConfig(
+      'source-classroom',
+      'target',
+      'user-1',
+      { features: true },
+      tx as never
+    );
+    return { summary, data: update.mock.calls[0]?.[0]?.data };
+  };
+
+  it("writes the dashboard in place of a source page, and hands back that page's id", async () => {
+    const { summary, data } = await run('page:source-page-1');
+
+    expect(data).toEqual({ default_student_page: 'dashboard' });
+    expect(summary.settings_fields).toEqual(['default_student_page']);
+    expect(summary.start_page_source_id).toBe('source-page-1');
+  });
+
+  it('copies any other value as stored, naming no page', async () => {
+    const { summary, data } = await run('dashboard');
+
+    expect(data).toEqual({ default_student_page: 'dashboard' });
+    expect(summary.start_page_source_id).toBeNull();
   });
 });
 
@@ -462,6 +497,15 @@ describe('importModules — items, modules and quizzes', () => {
           ...data,
         })),
       },
+      // The target classroom's repositories: 'r-dst' only.
+      repository: {
+        findMany: vi.fn(
+          async ({ where }: { where: { id: { in: string[] }; classroom_id: string } }) =>
+            where.classroom_id === 'target-classroom'
+              ? where.id.in.filter(id => id === 'r-dst').map(id => ({ id }))
+              : []
+        ),
+      },
     };
     const run = (maps: Partial<ModuleImportIdMaps> = {}, options = {}) =>
       importModules(
@@ -573,6 +617,34 @@ describe('importModules — items, modules and quizzes', () => {
 
     await run();
     expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBe('r-dst');
+  });
+
+  it("drops a repository map entry that is not the target's: the quiz lands on no repository", async () => {
+    const { tx, run } = setup({
+      assignments: [
+        { ...QUIZ_ASSIGNMENT, quiz: { ...QUIZ_ASSIGNMENT.quiz, repository_id: 'r-src' } },
+      ],
+    });
+
+    // The "copy" is the source repository itself (or any row outside the target).
+    await run({ repositories: { 'r-src': 'r-src' } });
+    expect(tx.repository.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['r-src'] }, classroom_id: 'target-classroom' },
+      select: { id: true },
+    });
+    expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBeNull();
+  });
+
+  it('brings a quiz of a repository not picked, on no repository', async () => {
+    const { tx, run } = setup({
+      assignments: [
+        { ...QUIZ_ASSIGNMENT, quiz: { ...QUIZ_ASSIGNMENT.quiz, repository_id: 'r-unpicked' } },
+      ],
+    });
+
+    const summary = await run({}, { declinedQuizRepositoryIds: ['r-src'] });
+    expect(tx.quiz.create.mock.calls[0][0].data.repository_id).toBeNull();
+    expect(summary.quizzes).toBe(1);
   });
 
   it('leaves out the quizzes of a repository brought without its quizzes', async () => {
@@ -775,5 +847,83 @@ describe('importModules — form items', () => {
       data: expect.objectContaining({ page_id: 'p-dst' }),
     });
     expect(summary).toMatchObject({ items: 2, skipped_items: 0 });
+  });
+});
+
+describe('importClassroomConfig — a source with no settings row', () => {
+  const sourceWithoutSettings = () => {
+    const update = vi.fn().mockResolvedValue({});
+    const emojiCreate = vi.fn().mockResolvedValue({ count: 2 });
+    const letterCreate = vi.fn().mockResolvedValue({ count: 1 });
+    const eventCreate = vi.fn().mockResolvedValue({ count: 1 });
+    const settingsRead = vi.fn().mockResolvedValue(null);
+    const tx = {
+      classroomSettings: { findUnique: settingsRead, update },
+      emojiMapping: {
+        findMany: vi.fn().mockResolvedValue([
+          { emoji: 'a', grade: 90, extra_tokens: 0, description: null },
+          { emoji: 'b', grade: 80, extra_tokens: 0, description: null },
+        ]),
+        createMany: emojiCreate,
+      },
+      letterGradeMapping: {
+        findMany: vi.fn().mockResolvedValue([{ letter_grade: 'A', min_grade: 90 }]),
+        createMany: letterCreate,
+      },
+      calendarEvent: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'ev-1',
+            title: 'Lecture',
+            event_type: 'LECTURE',
+            start_time: new Date('2027-01-05T15:00:00Z'),
+            end_time: new Date('2027-01-05T16:00:00Z'),
+            location: null,
+            meeting_link: null,
+            description: null,
+            is_recurring: false,
+            recurrence_rule: null,
+          },
+        ]),
+        createMany: eventCreate,
+      },
+    };
+    return { tx, update, emojiCreate, letterCreate, eventCreate, settingsRead };
+  };
+
+  it('copies the grade scales and calendar events, skips only the settings, and says so', async () => {
+    const { tx, update, emojiCreate, letterCreate, eventCreate } = sourceWithoutSettings();
+    const summary = await importClassroomConfig(
+      'src',
+      'dst',
+      'user',
+      { grading: true, features: true, gradeScales: true, calendar: true },
+      tx as never
+    );
+    expect(update).not.toHaveBeenCalled();
+    expect(summary).toMatchObject({
+      settings_fields: [],
+      settings_needing_pro: [],
+      source_settings_missing: true,
+      emoji_mappings: 2,
+      letter_grade_mappings: 1,
+      calendar_events: 1,
+    });
+    expect(emojiCreate).toHaveBeenCalledTimes(1);
+    expect(letterCreate).toHaveBeenCalledTimes(1);
+    expect(eventCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads no settings row, and reports none missing, when no settings group is asked for', async () => {
+    const { tx, settingsRead } = sourceWithoutSettings();
+    const summary = await importClassroomConfig(
+      'src',
+      'dst',
+      'user',
+      { gradeScales: true },
+      tx as never
+    );
+    expect(settingsRead).not.toHaveBeenCalled();
+    expect(summary).toMatchObject({ source_settings_missing: false, emoji_mappings: 2 });
   });
 });

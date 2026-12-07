@@ -1139,7 +1139,7 @@ enum ImportJobStatus {
 // Tracks the BACKGROUND copy of a source classroom into a newly created one.
 // Classroom creation returns as soon as this row exists and the
 // `classroom-import` Trigger.dev task is triggered; the task then owns every
-// phase (config → repositories → templates → content → modules), and the admin
+// phase (config → repositories → templates → content → modules → links), and the admin
 // dashboard polls this row to draw a progress bar. Before this existed the copy
 // ran inside the create action and could pin a request for 10+ minutes.
 //
@@ -1155,7 +1155,7 @@ model ImportJob {
   // content is attributed to them.
   requested_by        String
   status              ImportJobStatus @default(PENDING)
-  // Coarse phase name: config | repositories | templates | content | modules.
+  // Coarse phase name: config | repositories | templates | content | modules | links.
   // Null before the task starts and after it finishes.
   phase               String?
   // What the user asked to import — settings groups, per-repository ids and
@@ -1168,7 +1168,7 @@ model ImportJob {
   // { phases: { config: { status, summary?, note? },
   //             repositories | templates | pages | slides:
   //               { status, done, total, note? },
-  //             modules: { status, summary?, note? } },
+  //             modules | links: { status, summary?, note? } },
   //   parts?: string[] }
   // status is pending | running | done | skipped | failed. `note` carries
   // transient state such as a GitHub rate-limit backoff, so a wait is visible

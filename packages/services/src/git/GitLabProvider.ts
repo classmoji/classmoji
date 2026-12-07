@@ -207,9 +207,18 @@ export class GitLabProvider extends GitProvider {
    * (required past 50k offset rows on large trees) without changing this.
    */
   async paginate<T>(path: string): Promise<T[]> {
+    return (await this.pages<T>(path, Infinity)).items;
+  }
+
+  /**
+   * The first `maxPages` pages of a list endpoint, as `paginate` reads them,
+   * and whether that was every page (`complete`).
+   */
+  async pages<T>(path: string, maxPages: number): Promise<{ items: T[]; complete: boolean }> {
     const items: T[] = [];
     let next: string | null = path;
-    while (next) {
+    for (let page = 0; next; page++) {
+      if (page >= maxPages) return { items, complete: false };
       const res = await this.fetchRaw(next);
       if (!res.ok) {
         const error = new Error(
@@ -223,7 +232,7 @@ export class GitLabProvider extends GitProvider {
       const match = link.split(',').find(part => /rel="next"/.test(part));
       next = match ? (match.match(/<([^>]+)>/)?.[1] ?? null) : null;
     }
-    return items;
+    return { items, complete: true };
   }
 
   /** `/api/v4/projects/:id` for a project by group path + project path. */
@@ -1380,6 +1389,26 @@ export class GitLabProvider extends GitProvider {
       slug: g.path,
       name: g.name,
     }));
+  }
+
+  /**
+   * The direct subgroups of `group` the caller can access (`all_available`,
+   * since by default Gitlab lists only those the caller is a member of), at
+   * most `maxPages` pages of 100; `complete` is false when there were more.
+   * Not `search`: Gitlab matches it against short paths only, never names.
+   * Gitlab does not document that this lists every subgroup, so an absent
+   * name is not proof that none has it. A read. Throws with `.status` when
+   * Gitlab refuses it.
+   */
+  async listSubgroups(
+    group: string,
+    { maxPages = 10 }: { maxPages?: number } = {}
+  ): Promise<{ subgroups: Array<{ id: number; path: string; name: string }>; complete: boolean }> {
+    const { items, complete } = await this.pages<{ id: number; path: string; name: string }>(
+      `/api/v4/groups/${encodeURIComponent(group)}/subgroups?all_available=true&per_page=100`,
+      maxPages
+    );
+    return { subgroups: items.map(g => ({ id: g.id, path: g.path, name: g.name })), complete };
   }
 
   /** Delete a team subgroup. Already gone is fine. */

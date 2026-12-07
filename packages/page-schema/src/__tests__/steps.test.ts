@@ -26,14 +26,21 @@ describe('isStepHeading', () => {
     expect(isStepHeading({ ...para('p'), props: { step: true } })).toBe(false);
   });
 
-  it('needs a level of exactly 1 or 2; no level is an H1', () => {
-    for (const level of [0, -3, 1.5, 2.0001, 3])
+  it('needs level 1 or 2 as the heading is drawn: no level, or one that is no level, is an H1', () => {
+    for (const level of [3, 4, 6])
       expect(isStepHeading(heading('a', level, true)), String(level)).toBe(false);
-    expect(isStepHeading({ ...heading('a', 1, true), props: { level: '2', step: true } })).toBe(
-      true
-    );
+    for (const level of ['2', '2 ', '02'])
+      expect(isStepHeading({ ...heading('a', 1, true), props: { level, step: true } }), level).toBe(
+        true
+      );
     expect(isStepHeading({ ...heading('a', 1, true), props: { step: true } })).toBe(true);
-    expect(stepLayout([heading('z', 0, true), heading('h', 1.5, true)]).size).toBe(0);
+    // Drawn as H1s, so they are H1 steps.
+    for (const level of [0, -3, 1.5, 2.0001, 7])
+      expect(isStepHeading(heading('a', level, true)), String(level)).toBe(true);
+    expect(stepLayout([heading('z', 0, true), heading('h', 1.5, true)]).get('h')).toMatchObject({
+      level: 1,
+      number: 2,
+    });
   });
 });
 
@@ -164,37 +171,22 @@ describe('heading levels', () => {
     children: [],
   });
 
-  it('reads a level as BlockNote draws it: 1 to 6, the digit as a string, 1 when missing', () => {
+  it('reads a level as the heading is drawn: 1 to 6, written loosely or not; 1 otherwise', () => {
     expect(headingLevel({ type: 'heading', props: {} })).toBe(1);
     expect(headingLevel({ type: 'heading' })).toBe(1);
     for (const level of [1, 2, 3, 4, 5, 6]) expect(headingLevel(withLevel('h', level))).toBe(level);
-    expect(headingLevel(withLevel('h', '2'))).toBe(2);
-    expect(headingLevel(withLevel('h', 2.0))).toBe(2);
-    for (const level of [
-      0,
-      -1,
-      -1e9,
-      1.5,
-      7,
-      '02',
-      'x',
-      '',
-      ' 2',
-      null,
-      true,
-      NaN,
-      Infinity,
-      -Infinity,
-    ])
-      expect(headingLevel(withLevel('h', level)), String(level)).toBeNull();
+    for (const level of ['2', 2.0, '2 ', ' 2', '02', '2.0'])
+      expect(headingLevel(withLevel('h', level)), String(level)).toBe(2);
+    for (const level of [0, -1, -1e9, 1.5, 7, 'x', '', null, true, NaN, Infinity, -Infinity, [2]])
+      expect(headingLevel(withLevel('h', level)), String(level)).toBe(1);
     expect(headingLevel(para('p'))).toBeNull();
   });
 
-  it('a heading whose level is not a real one costs nothing, even a hugely negative one', () => {
+  it('a heading with any stored level costs nothing, even a hugely negative one', () => {
     const blocks = [
-      withLevel('neg', -1e9),
+      withLevel('neg', -1e9, false),
       heading('s1', 1, true),
-      withLevel('neg2', -1e9),
+      withLevel('neg2', -1e9, false),
       heading('s2', 1, true),
     ];
     const start = performance.now();
@@ -203,25 +195,60 @@ describe('heading levels', () => {
     expect([...layout.keys()]).toEqual(['s1', 's2']);
   });
 
-  it('a heading with a level that is not a real one is body text: no step, no reset', () => {
-    for (const level of [0, -1e9, 1.5, '02', 'x', null, NaN, Infinity, 7]) {
+  it('a heading whose stored level is no level is an H1: it ends the runs, as an H1 does', () => {
+    for (const level of [0, -1e9, 1.5, 'x', null, NaN, Infinity, 7, [2]]) {
       const layout = stepLayout([
         heading('s1', 1, true),
         heading('a1', 2, true),
-        withLevel('odd', level),
+        withLevel('odd', level, false),
         heading('a2', 2, true),
         heading('s2', 1, true),
       ]);
       expect([...layout.keys()], String(level)).toEqual(['s1', 'a1', 'a2', 's2']);
-      // Inside a1's section, and a2 goes on from a1: nothing was reset.
-      expect(layout.get('a1'), String(level)).toMatchObject({
-        number: 1,
-        ids: ['a1', 'odd'],
-        hasNext: true,
-      });
-      expect(layout.get('a2'), String(level)).toMatchObject({ number: 2, hasPrev: true });
-      expect(layout.get('s1')?.ids, String(level)).toEqual(['s1', 'a1', 'odd', 'a2']);
-      expect(layout.get('s2')?.number, String(level)).toBe(2);
+      // A plain H1: s1's and a1's sections end at it, and both runs start again.
+      expect(layout.get('s1'), String(level)).toMatchObject({ ids: ['s1', 'a1'], hasNext: false });
+      expect(layout.get('a1'), String(level)).toMatchObject({ ids: ['a1'], hasNext: false });
+      expect(layout.get('a2'), String(level)).toMatchObject({ number: 1, hasPrev: false });
+      expect(layout.get('s2'), String(level)).toMatchObject({ number: 1, hasPrev: false });
+    }
+  });
+
+  it('a level written loosely counts as that level, a step included', () => {
+    for (const level of ['2 ', ' 2', '02', '2.0']) {
+      const layout = stepLayout([
+        heading('s1', 1, true),
+        heading('a1', 2, true),
+        withLevel('a2', level, true),
+        para('x'),
+        heading('s2', 1, true),
+      ]);
+      expect(layout.get('a2'), level).toMatchObject({ level: 2, number: 2, hasPrev: true });
+      expect(layout.get('s1')?.ids, level).toEqual(['s1', 'a1', 'a2', 'x']);
+      expect(layout.get('s2')?.number, level).toBe(2);
+    }
+  });
+
+  it('lays out any stored levels exactly as the same document with the levels it is drawn at', () => {
+    const LEVELS: unknown[] = [1, 2, 3, 6, '2', '2 ', '02', ' 1', 0, 1.5, 7, 'x', null, [2]];
+    let seed = 3;
+    const rand = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+    for (let doc = 0; doc < 300; doc++) {
+      const stored = Array.from({ length: 4 + rand(14) }, (_, i) =>
+        rand(3) === 0
+          ? para(`p${i}`)
+          : withLevel(`h${i}`, LEVELS[rand(LEVELS.length)], rand(3) !== 0)
+      );
+      const drawn = stored.map(block =>
+        block.type === 'heading'
+          ? { ...block, props: { ...block.props, level: headingLevel(block) } }
+          : block
+      );
+      expect([...stepLayout(stored)], `doc ${doc}`).toEqual([...stepLayout(drawn)]);
     }
   });
 

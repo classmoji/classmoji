@@ -13,6 +13,7 @@ import type {
   ImportableClassroom,
 } from './types';
 import FreePlanCopyNotice from './FreePlanCopyNotice';
+import { quizzesToImport } from './utils';
 
 interface StepReviewProps {
   formValues: CreateClassroomFormValues;
@@ -82,19 +83,23 @@ const StepReview = ({
 
   // Calculate totals
   let totalAssignments = 0;
-  let totalQuizzes = 0;
 
   if (importEnabled && sourceClassroom && selectedModules.size > 0) {
     sourceClassroom.repositories?.forEach(m => {
       if (selectedModules.has(m.id)) {
         totalAssignments += m._count?.assignments || 0;
-        const config = selectedModules.get(m.id);
-        if (config?.includeQuizzes) {
-          totalQuizzes += m._count?.quizzes || 0;
-        }
       }
     });
   }
+  // Every combination, a repository picked or not: the modules alone bring
+  // quizzes too.
+  const totalQuizzes = quizzesToImport({
+    source: importEnabled ? sourceClassroom : null,
+    selectedModules,
+    quizzesOffered,
+    modulesSelected: !!importSelections?.modules,
+    featuresSelected: !!importSelections?.features,
+  });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -233,6 +238,16 @@ const StepReview = ({
           <div className="text-gray-500">
             No repositories will be imported. You can add repositories later.
           </div>
+          {/* The modules bring quizzes without any repository (none when quiz
+              import is not offered: quizzesToImport counts 0 then). */}
+          {totalQuizzes > 0 && (
+            <div className="flex justify-between items-center mt-3">
+              <span className="text-gray-500">Quizzes</span>
+              <Tag color="purple" icon={<QuestionCircleOutlined />}>
+                {totalQuizzes}
+              </Tag>
+            </div>
+          )}
         </Card>
       )}
     </div>

@@ -20,6 +20,7 @@ export * from './csv.ts';
 export * from './grades.ts';
 export * from './emojis.ts';
 export * from './quiz.ts';
+export * from './importQuizzes.ts';
 export * from './content.ts';
 export * from './docs.ts';
 export * from './repoNames.ts';

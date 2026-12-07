@@ -2,10 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 /**
  * The class picker sends a pending member's Github org invite on its own.
- * Pins: only the signed-in user's own pending student and staff memberships
- * (never OWNER) in active Github classes are touched, nothing runs while
- * impersonating, the cards get Github's accept page per classroom, and a
- * failure is not retried (and re-audited) on every load.
+ * Pins: only the signed-in user's own pending memberships (every role, owners
+ * included) in active Github classes are touched, nothing runs while
+ * impersonating or for a HEAD request, the cards get Github's accept page per
+ * classroom, and a failure is not retried (and re-audited) on every load.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -23,11 +23,14 @@ vi.mock('~/utils/joinGitOrganization.server', () => ({
 
 const { autoSendGithubInvites } = await import('../autoGithubInvites.server');
 
-const membership = (id: string, classroomId: string) => ({
+const membership = (id: string, classroomId: string, role = 'STUDENT') => ({
   id,
-  role: 'STUDENT',
+  role,
   classroom: { id: classroomId, slug: classroomId, name: classroomId, git_organization: {} },
 });
+
+/** A page load by the user themselves. */
+const LOAD = { impersonating: false, headRequest: false };
 
 beforeEach(() => {
   mocks.findMany.mockReset();
@@ -36,18 +39,29 @@ beforeEach(() => {
 
 describe('autoSendGithubInvites', () => {
   it('does nothing while impersonating', async () => {
-    expect(await autoSendGithubInvites('user-a', true)).toEqual({});
+    expect(await autoSendGithubInvites('user-a', { ...LOAD, impersonating: true })).toEqual({});
     expect(mocks.findMany).not.toHaveBeenCalled();
   });
 
-  it("asks only for the user's own pending student and staff memberships in active Github classes", async () => {
+  it('does nothing for a HEAD request, and looks for a page load', async () => {
+    expect(
+      await autoSendGithubInvites('user-a', { impersonating: false, headRequest: true })
+    ).toEqual({});
+    expect(mocks.findMany).not.toHaveBeenCalled();
+
     mocks.findMany.mockResolvedValue([]);
-    await autoSendGithubInvites('user-a', false);
+    await autoSendGithubInvites('user-a', { impersonating: false, headRequest: false });
+    expect(mocks.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks only for the user's own pending memberships in active Github classes, owners included", async () => {
+    mocks.findMany.mockResolvedValue([]);
+    await autoSendGithubInvites('user-a', LOAD);
     expect(mocks.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           user_id: 'user-a',
-          role: { in: ['STUDENT', 'TEACHER', 'ASSISTANT'] },
+          role: { in: ['STUDENT', 'TEACHER', 'ASSISTANT', 'OWNER'] },
           has_accepted_invite: false,
           classroom: {
             status: 'ACTIVE',
@@ -66,7 +80,7 @@ describe('autoSendGithubInvites', () => {
       .mockResolvedValueOnce({ ok: true, outcome: 'invited', invitationUrl: 'https://x' })
       .mockResolvedValueOnce({ ok: true, outcome: 'added_to_team' });
 
-    const urls = await autoSendGithubInvites('user-a', false);
+    const urls = await autoSendGithubInvites('user-a', LOAD);
 
     expect(urls).toEqual({ 'class-x': 'https://x' });
     expect(mocks.joinGitOrganization).toHaveBeenCalledWith(
@@ -78,18 +92,40 @@ describe('autoSendGithubInvites', () => {
     );
   });
 
+  it("sends a co-owner's invite in their own class only, with their role", async () => {
+    // The lookup is bound to the signed-in user's id; only her rows come back.
+    mocks.findMany.mockResolvedValue([membership('m-owner', 'class-x', 'OWNER')]);
+    mocks.joinGitOrganization.mockResolvedValue({
+      ok: true,
+      outcome: 'invited',
+      invitationUrl: 'https://github.com/orgs/x/invitation',
+    });
+
+    const urls = await autoSendGithubInvites('user-a', LOAD);
+
+    expect(mocks.findMany.mock.calls[0][0].where.user_id).toBe('user-a');
+    expect(mocks.joinGitOrganization).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        userId: 'user-a',
+        membership: { id: 'm-owner', role: 'OWNER' },
+        tool: 'select-organization:auto',
+      })
+    );
+    expect(urls).toEqual({ 'class-x': 'https://github.com/orgs/x/invitation' });
+  });
+
   it('does not retry a failed invite on the next load', async () => {
     mocks.findMany.mockResolvedValue([membership('m-fail', 'class-z')]);
     mocks.joinGitOrganization.mockResolvedValue({ ok: false, reason: 'failed', message: 'x' });
 
-    await autoSendGithubInvites('user-b', false);
-    await autoSendGithubInvites('user-b', false);
+    await autoSendGithubInvites('user-b', LOAD);
+    await autoSendGithubInvites('user-b', LOAD);
 
     expect(mocks.joinGitOrganization).toHaveBeenCalledTimes(1);
   });
 
   it('never breaks the picker when the lookup fails', async () => {
     mocks.findMany.mockRejectedValue(new Error('db down'));
-    expect(await autoSendGithubInvites('user-c', false)).toEqual({});
+    expect(await autoSendGithubInvites('user-c', LOAD)).toEqual({});
   });
 });

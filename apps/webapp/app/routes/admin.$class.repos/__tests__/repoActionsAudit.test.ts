@@ -1,5 +1,5 @@
 /**
- * The repositories page's actions each write one audit row (CLAUDE.md rule 2):
+ * The repositories page's actions each write one audit row (AGENTS.md audit rule):
  * publish, unpublish and sync on a repository, and publishing one assignment
  * from the module card; a delete goes through `repository.deleteById`, which
  * writes its row with counts of what went. Rows are bound to the classroom the caller

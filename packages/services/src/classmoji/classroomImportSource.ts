@@ -18,6 +18,18 @@
 export const SOURCE_ROLES = ['OWNER', 'TEACHER'] as const;
 export type SourceRole = (typeof SOURCE_ROLES)[number];
 
+/**
+ * The memberships that make a classroom an import source for `userId`: an
+ * accepted OWNER or TEACHER role. The one filter every reader of the rule
+ * uses (the picker, `classroomImport.prepare`, the background run), so no
+ * reader can drop a condition. Spread it into a `classroomMembership` where.
+ */
+export const sourceMembershipWhere = (userId: string) => ({
+  user_id: userId,
+  role: { in: [...SOURCE_ROLES] },
+  has_accepted_invite: true as const,
+});
+
 import { API_KEYS_STRIPPED_NOTE } from './importProgress.ts';
 
 /**

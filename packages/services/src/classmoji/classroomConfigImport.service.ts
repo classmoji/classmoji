@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
 import { ModuleItemType } from '@classmoji/database/client';
+import { importBringsQuiz } from '@classmoji/utils';
 import { isAllowedModel } from '@classmoji/utils/ai-models';
 import { meetingLinkForCopy } from './calendarPolicy.ts';
 import {
@@ -8,9 +10,15 @@ import {
   cloneQuiz,
   cloneQuizAssignment,
   ensureTargetModule,
+  repositoryCopiesInTarget,
 } from './repositoryImport.service.ts';
 
 type RepositoryImportClient = Prisma.TransactionClient | ReturnType<typeof getPrisma>;
+
+/** The stored `default_student_page` for the dashboard: what "no page" is. */
+export const DASHBOARD_START_PAGE = 'dashboard';
+/** A stored `default_student_page` naming a page: `page:<page id>`. */
+export const START_PAGE_PREFIX = 'page:';
 
 /**
  * Selections describing which slices of a source classroom's configuration to
@@ -27,7 +35,8 @@ export interface ConfigImportSelections {
   /**
    * quizzes_enabled, slides_enabled, syllabus_bot_enabled, recent_viewers_enabled,
    * show_modules, show_pages, show_repos, default_student_page, theme.
-   * Copied as stored whatever the target's plan (see importClassroomConfig).
+   * Copied as stored whatever the target's plan (see importClassroomConfig),
+   * except a start page naming a page: written as the dashboard.
    */
   features?: boolean;
   /**
@@ -62,6 +71,26 @@ export interface ConfigImportSummary {
   letter_grade_mappings: number;
   /** Number of CalendarEvent rows inserted. */
   calendar_events: number;
+  /**
+   * Source event id → the id of its copy, for every event inserted. A classroom
+   * import copies the events' links through it once both ends exist
+   * (importLinks.service).
+   */
+  calendar_event_ids: Record<string, string>;
+  /**
+   * The source page the source's start page named (`page:<id>`), when the
+   * features group copied it. The target is written the dashboard instead,
+   * never a source id; a classroom import points it at that page's copy once
+   * the copy exists (importLinks.placeStartPage).
+   */
+  start_page_source_id: string | null;
+  /**
+   * A settings group was asked for and the source has no settings row (a
+   * classroom can lack one): no settings field was copied, and the grade
+   * scales and calendar events, which live in their own tables, were copied
+   * as asked. The caller says so (`SOURCE_SETTINGS_MISSING_NOTE`).
+   */
+  source_settings_missing: boolean;
 }
 
 /**
@@ -169,8 +198,10 @@ export function selectedSettingsFields(selections: ConfigImportSelections): stri
  * createMany({ skipDuplicates: true }).
  *
  * calendar: copies CalendarEvent rows verbatim (dates included), re-pointing
- * classroom_id to the target and created_by to `createdByUserId`. Does not copy
- * ids/timestamps or related override/link rows.
+ * classroom_id to the target and created_by to `createdByUserId`. Each copy
+ * gets a new id, chosen here and returned as `calendar_event_ids`. Does not
+ * copy timestamps, overrides or links (a classroom import copies the links
+ * later, through that map).
  *
  * @param {string} sourceClassroomId - Classroom to copy configuration from
  * @param {string} targetClassroomId - Classroom to copy configuration into
@@ -192,18 +223,21 @@ export const importClassroomConfig = async (
     emoji_mappings: 0,
     letter_grade_mappings: 0,
     calendar_events: 0,
+    calendar_event_ids: {},
+    start_page_source_id: null,
+    source_settings_missing: false,
   };
 
   // --- ClassroomSettings patch -------------------------------------------
+  // A source with no settings row has no settings to copy: only the fields
+  // are skipped, and the grade scales and calendar below still copy.
   const fields = selectedSettingsFields(selections);
-  if (fields.length > 0) {
-    const source = await tx.classroomSettings.findUnique({
-      where: { classroom_id: sourceClassroomId },
-    });
-    if (!source) {
-      throw new Error(`Source classroom settings not found: ${sourceClassroomId}`);
-    }
-
+  const source =
+    fields.length > 0
+      ? await tx.classroomSettings.findUnique({ where: { classroom_id: sourceClassroomId } })
+      : null;
+  if (fields.length > 0 && !source) summary.source_settings_missing = true;
+  if (source) {
     const sourceRecord = source as unknown as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
     const written: string[] = [];
@@ -218,6 +252,19 @@ export const importClassroomConfig = async (
       if (value === null || value === undefined) continue;
       if (field === 'syllabus_bot_enabled' && value === true) {
         summary.settings_needing_pro.push(field);
+      }
+      // A start page naming a page names a SOURCE page: the target gets the
+      // dashboard, and the caller the page's id to map onto its copy.
+      if (
+        field === 'default_student_page' &&
+        typeof value === 'string' &&
+        value.startsWith(START_PAGE_PREFIX)
+      ) {
+        patch[field] = DASHBOARD_START_PAGE;
+        written.push(field);
+        const pageId = value.slice(START_PAGE_PREFIX.length);
+        if (pageId) summary.start_page_source_id = pageId;
+        continue;
       }
       if (QUIZ_MODEL_FIELDS.has(field)) {
         const id = typeof value === 'string' ? value.trim() : '';
@@ -279,7 +326,9 @@ export const importClassroomConfig = async (
       where: { classroom_id: sourceClassroomId },
     });
     if (events.length > 0) {
+      const ids: Record<string, string> = {};
       const data: Prisma.CalendarEventCreateManyInput[] = events.map(event => ({
+        id: (ids[event.id] = randomUUID()),
         classroom_id: targetClassroomId,
         created_by: createdByUserId,
         title: event.title,
@@ -297,6 +346,7 @@ export const importClassroomConfig = async (
       }));
       const result = await tx.calendarEvent.createMany({ data });
       summary.calendar_events = result.count;
+      summary.calendar_event_ids = ids;
     }
   }
 
@@ -475,10 +525,11 @@ export interface ImportModulesSummary {
  * assignment of a source module is: its quiz
  * is copied unless an earlier phase copied it (`idMaps.quizzes`; that phase
  * also gave it its assignment), with its repository link mapped through
- * `idMaps.repositories` or dropped, and its assignment is created in the
+ * `idMaps.repositories` (a copy proven to be in the target) or dropped, and its assignment is created in the
  * target module, unpublished, deadlines stripped unless `stripDeadlines` is
  * false. A quiz whose repository the user chose to bring WITHOUT its quizzes
- * (`declinedQuizRepositoryIds`) is left out. Each quiz and its assignment are
+ * (`declinedQuizRepositoryIds`) is left out (`importBringsQuiz`, the rule
+ * `copyQuizzesInNoModule` shares). Each quiz and its assignment are
  * written together, in one transaction when `tx` is not one already.
  *
  * @param {string} sourceClassroomId - Classroom to copy modules from
@@ -503,6 +554,14 @@ export const importModules = async (
 ): Promise<ImportModulesSummary> => {
   const { quizzesImported = true, stripDeadlines = true } = options;
   const declined = new Set(options.declinedQuizRepositoryIds ?? []);
+  // A copied quiz's repository: the copy of its own, proven to be a
+  // repository of the target, else none. Never a source id. Read once, the
+  // first time a quiz on a repository is copied.
+  let repositoryCopies: Promise<Record<string, string>> | null = null;
+  const repositoryCopyOf = async (sourceRepositoryId: string) => {
+    repositoryCopies ??= repositoryCopiesInTarget(idMaps.repositories, targetClassroomId, tx);
+    return (await repositoryCopies)[sourceRepositoryId] ?? null;
+  };
   const sourceModules = await tx.module.findMany({
     where: { classroom_id: sourceClassroomId },
     include: {
@@ -621,7 +680,7 @@ export const importModules = async (
     for (const assignment of sourceModule.assignments) {
       const sourceQuiz = assignment.quiz;
       if (!sourceQuiz) continue;
-      if (sourceQuiz.repository_id && declined.has(sourceQuiz.repository_id)) continue;
+      if (!importBringsQuiz(sourceQuiz.repository_id, declined)) continue;
 
       const copiedId = idMaps.quizzes[sourceQuiz.id] ?? summary.id_maps.quizzes[sourceQuiz.id];
       await together(async client => {
@@ -653,7 +712,7 @@ export const importModules = async (
         }
         if (!target) {
           const repositoryId = sourceQuiz.repository_id
-            ? (idMaps.repositories[sourceQuiz.repository_id] ?? null)
+            ? await repositoryCopyOf(sourceQuiz.repository_id)
             : null;
           const cloned = await cloneQuiz(
             sourceQuiz.id,

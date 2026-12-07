@@ -397,6 +397,21 @@ describe('onOwnerAccepted', () => {
     });
   });
 
+  it('claims once when the acceptance is written again (the picker, then the activation run)', async () => {
+    classrooms = [room('vacant', null), room('other', 'carol')];
+    memberships = [owner('vacant', 'bob'), owner('other', 'carol')];
+
+    await planOwner.onOwnerAccepted('bob');
+    await planOwner.onOwnerAccepted('bob');
+
+    expect(classrooms.map(c => c.plan_owner_id)).toEqual(['bob', 'carol']);
+    expect(auditCreateMock).toHaveBeenCalledTimes(1);
+    expect(auditCreateMock.mock.calls[0][0]).toMatchObject({
+      user_id: 'bob',
+      classroom_id: 'vacant',
+    });
+  });
+
   it('keeps the claim and resolves when its audit row cannot be written', async () => {
     classrooms = [room('vacant', null)];
     memberships = [owner('vacant', 'bob')];

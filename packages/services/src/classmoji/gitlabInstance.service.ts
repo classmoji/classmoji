@@ -23,6 +23,7 @@ import {
   GITLAB_PROJECTS_SUBGROUP,
   isWorkerd,
   normalizeGitlabHost,
+  parseGitlabId,
 } from '@classmoji/utils';
 
 export interface GitLabOAuthClient {
@@ -124,6 +125,19 @@ export async function hostFor(instanceId: string | null | undefined): Promise<st
   });
   if (!row) throw new GitLabInstanceError('not_found', 'That Gitlab instance no longer exists');
   return row.host;
+}
+
+/**
+ * The Gitlab instance a user signs in with: the instance id of their Gitlab
+ * account (null: the default instance, gitlab.com), or undefined when they
+ * have no Gitlab account. A user has at most one Gitlab account.
+ */
+export async function instanceForUser(userId: string): Promise<string | null | undefined> {
+  const account = await getPrisma().account.findFirst({
+    where: { user_id: userId, provider_id: 'gitlab' },
+    select: { account_id: true },
+  });
+  return account ? parseGitlabId(account.account_id).instanceId : undefined;
 }
 
 /** The origin of a Gitlab organization's instance: its own `base_url`, else its instance's host. */

@@ -100,6 +100,23 @@ const CustomDragHandleMenu = () => (
   </DragHandleMenu>
 );
 
+/**
+ * The side menu: our + button and the drag handle with the menu above. A
+ * component of its own, handed to the controller by reference: one written
+ * inline in the editor's render is a new type on every render, so React
+ * rebuilt the + button, the handle and an open menu each time. In a live
+ * classroom the editor re-renders on every awareness change, including the
+ * one a click on the handle causes as it takes focus from the text, so the
+ * first click was lost and a collaborator's caret move closed the menu.
+ */
+const PageSideMenu = () => (
+  <SideMenu>
+    {/* Ours: the click is the button's, not only the icon's. */}
+    <AddBlockButton />
+    <DragHandleButton dragHandleMenu={CustomDragHandleMenu} />
+  </SideMenu>
+);
+
 /** What the page route can ask of a mounted editor. */
 export interface PageEditorHandle {
   getContent: () => unknown;
@@ -554,15 +571,8 @@ const PageEditor = forwardRef(function PageEditor(
               filePanel={false}
               onChange={() => onChange?.(editor.document)}
             >
-              <AlignedSideMenuController
-                sideMenu={props => (
-                  <SideMenu {...props}>
-                    {/* Ours: the click is the button's, not only the icon's. */}
-                    <AddBlockButton />
-                    <DragHandleButton {...props} dragHandleMenu={CustomDragHandleMenu} />
-                  </SideMenu>
-                )}
-              />
+              {/* By reference (see PageSideMenu): never a component written inline. */}
+              <AlignedSideMenuController sideMenu={PageSideMenu} />
               {/* The default toolbar, by reference: a component written inline here
                   (`formattingToolbar={() => <FormattingToolbar />}`) is a new type on
                   every render of this editor, and in a live classroom the editor
