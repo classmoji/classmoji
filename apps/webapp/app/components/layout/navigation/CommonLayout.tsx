@@ -693,7 +693,7 @@ const CommonLayout = ({
                 path: its own windowed header already shows viewers. Left off
                 the grading tab: its own header shows viewers too. */}
             {(showViewers || showViewAs) && (
-              <div className="hidden sm:flex items-center justify-end gap-3 mb-3">
+              <div className="hidden sm:flex items-center justify-end gap-3 mb-6">
                 {showViewers && (
                   <RecentViewers viewers={recentViewers} groupByRole={groupViewersByRole} />
                 )}
