@@ -116,7 +116,7 @@ const LOADERS: Record<string, Entry> = {
   'admin.$class.repos_.form#loader': 'none:the repository editor',
   'admin.$class.pages#loader': PRESENCE,
   'assistant.$class_.pages#loader': PRESENCE,
-  'admin.$class.pages.$pageId#loader': 'none:the hand-off into the pages editor',
+  'admin.$class.pages_.$pageId#loader': 'none:the hand-off into the pages editor',
   'admin.$class.pages.new#loader': 'none:the new-page form',
   'student.$class.pages_.$pageId#loader': 'none:a page’s content',
   'admin.$class.slides#loader': PRESENCE,
