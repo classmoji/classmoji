@@ -203,7 +203,7 @@ function requireCover(value: unknown): PageCoverImage | null {
       message: 'coverImage must be { url, position } or null',
     });
   }
-  const style = cover.style === 'inset' || cover.style === 'background' ? cover.style : undefined;
+  const style = cover.style === 'inset' || cover.style === 'glass' ? cover.style : undefined;
   return { url: cover.url, position: cover.position, ...(style ? { style } : {}) };
 }
 
