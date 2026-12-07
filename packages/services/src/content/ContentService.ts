@@ -289,8 +289,9 @@ async function resolveGitOrganization(
   // settle, as it always did.
   if (orgLogin) {
     const orgs = await getPrisma().gitOrganization.findMany({
-      // NATIVE too: a git-less classroom's organization has its slug as login,
-      // and its own content repo name settles a tie like any other.
+      // NATIVE too: a git-less classroom's organization has the login
+      // `-native-<classroom id>` (`nativeOrgLogin`), which no git host allows,
+      // so it answers alone; older dev rows used the slug, hence the tie rule.
       where: { login: orgLogin, provider: { in: ['GITHUB', 'GITLAB', 'NATIVE'] } },
       include: repo
         ? { classrooms: { where: { content_repo: repo }, select: { id: true }, take: 1 } }
@@ -301,7 +302,8 @@ async function resolveGitOrganization(
         ? orgs.filter(o => ((o as { classrooms?: unknown[] }).classrooms ?? []).length > 0)
         : orgs;
     // A git-less classroom's organization is taken only when it alone answers
-    // (its login is its slug, which another host's org may also have). One
+    // (a row made before `nativeOrgLogin` has its slug as login, which another
+    // host's org may also have). One
     // among several owners is refused rather than guessed; one that does not
     // own the repo never stands in for the git org that has the login.
     const nativeOwners = owning.filter(o => isNativeOrg(o));

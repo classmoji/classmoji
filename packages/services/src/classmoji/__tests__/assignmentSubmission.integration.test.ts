@@ -15,7 +15,12 @@
  *   - a file downloads for its student and the teaching team only, never for
  *     another student or from another classroom;
  *   - the grade item: the graded emoji less the late penalty, a counted zero
- *     past the deadline, and only released ones with `releasedOnly`.
+ *     past the deadline, and only released ones with `releasedOnly`;
+ *   - a staff member also enrolled never reads their own unreleased hand-in
+ *     grade through the gradebook's reads (`viewerId`);
+ *   - a staff write names the page's assignment; a file of a student no longer
+ *     on the roster does not download for staff; the classroom's hand-in
+ *     files are capped; stored file names are made safe.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll.
  * Skipped unless DATABASE_URL names a LOCAL, non-shared database.
@@ -238,7 +243,8 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       submit_count: 1,
       student_id: ids.a,
     });
-    expect(row.files.map(f => f.filename).sort()).toEqual(['draft v2.md', 'notes.txt']);
+    // The base name, as the download rule keeps it (quotes are escaped in the header).
+    expect(row.files.map(f => f.filename).sort()).toEqual(['draft "v2".md', 'notes.txt']);
 
     const audit = await prisma.auditLog.findFirst({
       where: { resource_id: out.submissionId, action: 'CREATE' },
@@ -486,7 +492,9 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     });
     expect(hidden!.submission!.gradeEmoji).toBeNull();
     expect(hidden!.submission!.feedback).toBeNull();
-    expect(hidden!.submission!.graded).toBe(true);
+    // Frozen (no more hand-ins), without saying it is graded before release.
+    expect(hidden!.submission!.frozen).toBe(true);
+    expect(hidden!.submission).not.toHaveProperty('graded');
 
     await prisma.assignment.update({
       where: { id: ids.handin },
@@ -532,6 +540,56 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     expect(await get(ids.x, ids.b, false)).toBeNull();
     // Classroom Y's staff, naming X's file under Y.
     expect(await get(ids.y, ids.ownerY, true)).toBeNull();
+  });
+
+  it('downloads nothing for staff once the student has left the roster', async () => {
+    const out = await svc.submitOwn({
+      classroomId: ids.y,
+      assignmentId: ids.handinY,
+      studentId: ids.c,
+      body: '',
+      newFiles: [file('c.txt')],
+      actor: actor(ids.c, 'STUDENT'),
+    });
+    if (!out.ok) throw new Error(out.reason);
+    const { id: fileId } = await prisma.assignmentSubmissionFile.findFirstOrThrow({
+      where: { submission_id: out.submissionId },
+    });
+    const staffGet = () =>
+      svc.findFileForDownload({
+        classroomId: ids.y,
+        fileId,
+        viewerId: ids.ownerY,
+        viewerIsTeachingTeam: true,
+      });
+    expect(await staffGet()).toMatchObject({ studentId: ids.c, isOwn: false });
+
+    await prisma.classroomMembership.deleteMany({
+      where: { classroom_id: ids.y, user_id: ids.c, role: 'STUDENT' },
+    });
+    try {
+      expect(await staffGet()).toBeNull();
+    } finally {
+      await member(ids.y, ids.c, 'STUDENT');
+    }
+  });
+
+  it('stores a file name the download rule accepts, its extension kept', async () => {
+    expect(svc.handInFilename('C:\\Users\\me\\essay.pdf')).toBe('essay.pdf');
+    expect(svc.handInFilename('  notes.txt ')).toBe('notes.txt');
+    // A right-to-left override that would show `x.fdp‮exe` as `x.exe`.
+    expect(svc.handInFilename('invoice\u202Efdp.exe')).toBe('file.exe');
+    expect(svc.handInFilename('report\u202E.pdf')).toBe('file.pdf');
+    expect(svc.handInFilename('zero\u200Bwidth.txt')).toBe('file.txt');
+    expect(svc.handInFilename('a\u0007\nb')).toBe('file');
+    expect(svc.handInFilename('')).toBe('file');
+    expect(svc.handInFilename(null)).toBe('file');
+    // NFC: the same visible name is the same bytes (macOS sends NFD).
+    expect(svc.handInFilename('Cafe\u0301.txt')).toBe('Caf\u00e9.txt');
+    // Too long: the base is cut, never the extension.
+    const long = svc.handInFilename('x'.repeat(500) + '.pdf');
+    expect(long.endsWith('.pdf')).toBe(true);
+    expect(new TextEncoder().encode(long).byteLength).toBeLessThanOrEqual(200);
   });
 
   it('counts the grade less the late penalty, a zero past the deadline, and released ones only', async () => {
@@ -591,5 +649,133 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       grade: 100,
       late_waived: true,
     });
+  });
+
+  it("withholds a staff member's own unreleased hand-in grade from their gradebook reads", async () => {
+    const own = await makeAssignment(ids.x, 'Own grade', {
+      student_deadline: new Date(Date.now() + 24 * HOUR),
+    });
+    const out = await svc.submitOwn({
+      classroomId: ids.x,
+      assignmentId: own,
+      studentId: ids.teacher,
+      body: 'mine',
+      actor: actor(ids.teacher, 'STUDENT'),
+    });
+    if (!out.ok) throw new Error(out.reason);
+    expect(
+      await svc.setGrade({
+        classroomId: ids.x,
+        submissionId: out.submissionId,
+        graderId: ids.owner,
+        emoji: 'star',
+        actor: actor(ids.owner, 'OWNER'),
+      })
+    ).toMatchObject({ ok: true });
+
+    const itemOf = async (viewerId: string) =>
+      (
+        (await svc.loadGradeItems({ classroomId: ids.x, quizzesVisible: false, viewerId })).get(
+          ids.teacher
+        ) ?? []
+      ).find(i => i.assignment_id === own);
+    // The teacher reading the gradebook: no grade of their own (cell, totals, CSV).
+    expect(await itemOf(ids.teacher)).toBeUndefined();
+    expect((await svc.submittedForGradebook(ids.x, { viewerId: ids.teacher }))[own]).toEqual({
+      [ids.teacher]: { submitted: true, graded: false },
+    });
+    // The owner reads it; another student's rows are unchanged for the teacher.
+    expect(await itemOf(ids.owner)).toMatchObject({ grade: 100 });
+    expect((await svc.submittedForGradebook(ids.x, { viewerId: ids.owner }))[own]).toEqual({
+      [ids.teacher]: { submitted: true, graded: true },
+    });
+
+    await prisma.assignment.update({ where: { id: own }, data: { grades_released: true } });
+    expect(await itemOf(ids.teacher)).toMatchObject({ grade: 100 });
+  });
+
+  it("grades only a hand-in of the page's assignment", async () => {
+    const lab = await svc.listForStaff({
+      classroomId: ids.x,
+      assignmentId: ids.past,
+      viewerId: ids.owner,
+    });
+    const labSid = lab!.rows.find(r => r.student.id === ids.a)!.submission!.id;
+    const base = {
+      classroomId: ids.x,
+      submissionId: labSid,
+      actor: actor(ids.owner, 'OWNER'),
+    };
+    // Named under another assignment's page: as missing, nothing written.
+    expect(
+      await svc.setGrade({ ...base, assignmentId: ids.handin, graderId: ids.owner, emoji: null })
+    ).toMatchObject({ ok: false, reason: 'not_found' });
+    expect(
+      await svc.setFeedback({ ...base, assignmentId: ids.handin, authorId: ids.owner, text: 'x' })
+    ).toMatchObject({ ok: false, reason: 'not_found' });
+    expect(
+      await svc.setLateOverride({
+        ...base,
+        assignmentId: ids.handin,
+        callerId: ids.owner,
+        value: false,
+      })
+    ).toMatchObject({ ok: false, reason: 'not_found' });
+    expect(
+      (await prisma.assignmentSubmission.findUniqueOrThrow({ where: { id: labSid } })).grade_emoji
+    ).toBe('star');
+    // Under its own page it goes through.
+    expect(
+      await svc.setFeedback({ ...base, assignmentId: ids.past, authorId: ids.owner, text: 'ok' })
+    ).toMatchObject({ ok: true, changed: true });
+  });
+
+  it("refuses a file that would take the classroom's hand-in files past their cap", async () => {
+    const { HANDIN_CLASSROOM_MAX_BYTES } = await import('@classmoji/utils');
+    const out = await svc.submitOwn({
+      classroomId: ids.y,
+      assignmentId: ids.handinY,
+      studentId: ids.c,
+      body: 'text only',
+      actor: actor(ids.c, 'STUDENT'),
+    });
+    if (!out.ok) throw new Error(out.reason);
+    // A stored file standing for nearly the whole cap (its size column).
+    const filler = await prisma.assignmentSubmissionFile.create({
+      data: {
+        submission_id: out.submissionId,
+        filename: 'filler.bin',
+        content_type: 'application/octet-stream',
+        size_bytes: HANDIN_CLASSROOM_MAX_BYTES - 100,
+        data: new Uint8Array([0]),
+      },
+      select: { id: true },
+    });
+    try {
+      expect(
+        await svc.submitOwn({
+          classroomId: ids.y,
+          assignmentId: ids.handinY,
+          studentId: ids.c,
+          body: 'with a file',
+          keepFileIds: [filler.id],
+          newFiles: [file('more.txt', 'x'.repeat(200))],
+          actor: actor(ids.c, 'STUDENT'),
+        })
+      ).toMatchObject({ ok: false, reason: 'classroom_full' });
+      // Dropping the big file frees its bytes: the new one fits.
+      expect(
+        await svc.submitOwn({
+          classroomId: ids.y,
+          assignmentId: ids.handinY,
+          studentId: ids.c,
+          body: 'with a file',
+          newFiles: [file('more.txt', 'x'.repeat(200))],
+          actor: actor(ids.c, 'STUDENT'),
+        })
+      ).toMatchObject({ ok: true });
+    } finally {
+      await prisma.assignmentSubmissionFile.deleteMany({ where: { id: filler.id } });
+    }
   });
 });

@@ -3,6 +3,8 @@ import {
   canonicalTimeZone,
   GITLAB_PROJECTS_SUBGROUP,
   GITLAB_TEAMS_SUBGROUP,
+  isNativeOrg,
+  NATIVE_PROVIDER,
 } from '@classmoji/utils';
 import { INSTRUCTIONS_MAX_CHARS } from '@classmoji/utils/ask-moji/limits';
 import { GitHubProvider } from '../git/index.ts';
@@ -336,6 +338,7 @@ export const deleteById = async (id: string, by: ClassroomDeleteActor) => {
       select: {
         slug: true,
         name: true,
+        git_org_id: true,
         git_organization: { select: { login: true, provider: true } },
         _count: { select: { audit_logs: true, memberships: true } },
       },
@@ -368,6 +371,17 @@ export const deleteById = async (id: string, by: ClassroomDeleteActor) => {
           },
         },
       }),
+      // A git-less classroom's organization row is its own (made with it,
+      // shared with nothing): it goes in the same transaction, or it would be
+      // left naming no classroom. A Github or Gitlab organization is shared
+      // and stays.
+      ...(isNativeOrg(facts.git_organization)
+        ? [
+            prisma.gitOrganization.deleteMany({
+              where: { id: facts.git_org_id, provider: NATIVE_PROVIDER },
+            }),
+          ]
+        : []),
     ],
     CLASSROOM_DELETE_TX
   );

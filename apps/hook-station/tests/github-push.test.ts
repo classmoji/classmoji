@@ -251,7 +251,12 @@ describe('which pushes are ours', () => {
 
     expect(response.statusCode).toBe(200);
     expect(findFirst).toHaveBeenCalledWith({
-      where: { content_repo: 'content-cs101', git_organization: { login: 'acme' } },
+      // By login among Github orgs only: a git-less classroom's or a Gitlab
+      // group's row of the same login is never this push's owner.
+      where: {
+        content_repo: 'content-cs101',
+        git_organization: { provider: 'GITHUB', login: 'acme' },
+      },
       select: {
         id: true,
         collab_enabled: true,

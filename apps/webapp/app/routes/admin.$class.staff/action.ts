@@ -156,7 +156,7 @@ const staffErrorMessage = (
   switch (error.code) {
     case 'git_user_not_found':
       if (isNative) {
-        return 'No Classmoji account uses that email. Ask them to sign up with it first, then add them again.';
+        return 'No Classmoji account with a confirmed email uses that address. Ask them to sign up with it first, then add them again.';
       }
       return isGitLab
         ? 'No user with that username on Gitlab. Check the spelling and try again.'
@@ -266,8 +266,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           actor: await auditActor(request, gate, 'web:staff.create'),
         });
 
-        // A git-less classroom's `login` is a user id: name the person instead.
-        const who = isNative ? result.name || login : result.login;
+        // A git-less classroom's `login` is a user id: the answer repeats the
+        // address the owner typed, never the account's name (an email that
+        // happens to match must not tell them who holds it).
+        const who = isNative ? login : result.login;
         if (result.alreadyExists) {
           return {
             action: ActionTypes.SAVE_USER,

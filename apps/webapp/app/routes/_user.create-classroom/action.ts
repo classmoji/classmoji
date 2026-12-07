@@ -1,6 +1,6 @@
 import { getAuthSession } from '@classmoji/auth/server';
 import { checkAuth } from '~/utils/helpers';
-import { ClassmojiService, type CreateOutcome } from '@classmoji/services';
+import { ClassmojiService, type CreateNativeOutcome } from '@classmoji/services';
 import { ActionTypes } from '~/constants';
 import { auditActor } from '~/utils/auditActor.server';
 import { limitPayload } from './activeClassGate.server';
@@ -11,7 +11,7 @@ import { limitPayload } from './activeClassGate.server';
  * the page shows. The active-class limit carries the classes that hold the
  * slot (possibly none), so the page can offer "Archive X and continue".
  */
-export const createResponse = (outcome: CreateOutcome) => {
+export const createResponse = (outcome: CreateNativeOutcome) => {
   if (!outcome.ok) {
     return outcome.reason === 'active_class_limit'
       ? limitPayload(outcome.message, outcome.activeClassrooms ?? [])

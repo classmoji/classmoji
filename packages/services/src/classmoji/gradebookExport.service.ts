@@ -62,10 +62,22 @@ const submissionFor = (repos: GitRepo[], assignmentId: string) => {
   return undefined;
 };
 
-export const buildGradebookExport = async (classroom: {
-  id: string;
-  slug: string;
-}): Promise<GradebookExport> => {
+export const buildGradebookExport = async (
+  classroom: {
+    id: string;
+    slug: string;
+  },
+  {
+    viewerId,
+  }: {
+    /**
+     * Who downloads it: a staff member also enrolled gets their own hand-in
+     * grades only once released, and never their own override, as the
+     * gradebook page shows them.
+     */
+    viewerId?: string;
+  } = {}
+): Promise<GradebookExport> => {
   const quizzesVisible = await quizzesVisibleOrThrow(classroom.id);
   const [
     students,
@@ -83,7 +95,7 @@ export const buildGradebookExport = async (classroom: {
     getClassroomSettingsForServer(classroom.id),
     listForClassroom(classroom.id, { publishedOnly: true }),
     // Quiz and hand-in grade items, as the gradebook counts them.
-    loadGradeItems({ classroomId: classroom.id, quizzesVisible }),
+    loadGradeItems({ classroomId: classroom.id, quizzesVisible, viewerId }),
   ]);
 
   const settings: OrganizationSettings = {
@@ -102,7 +114,9 @@ export const buildGradebookExport = async (classroom: {
     );
 
   // Current STUDENT members only: a team member who left the class is not a row.
-  const overrideByUser = new Map(memberships.map(m => [m.user_id, m.letter_grade ?? null]));
+  const overrideByUser = new Map(
+    memberships.map(m => [m.user_id, m.user_id === viewerId ? null : (m.letter_grade ?? null)])
+  );
   const roster = students
     .filter(s => overrideByUser.has(s.id))
     .sort((a, b) => (a.name ?? a.login ?? '').localeCompare(b.name ?? b.login ?? ''));

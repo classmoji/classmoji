@@ -10,6 +10,8 @@
  *   - a page save and a deck save write the store, and the checkpoint's commit
  *     writes it with the outside-edit screen;
  *   - classroom X never reads or writes classroom Y's files;
+ *   - blobs no file names are pruned past their TTL and bounded in bytes, so
+ *     every stored blob stays within the classroom's quota;
  *   - no git provider is ever asked for (`getGitProvider` throws if it is).
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll.
@@ -578,5 +580,74 @@ describe.skipIf(!RUN)('git-less classroom content store, against the database', 
         })
       )?.content
     ).toBe('outside');
+  });
+
+  describe('orphan blobs', () => {
+    const MB = 1024 * 1024;
+    const hex = () => randomUUID().replace(/-/g, '').padEnd(40, '0').slice(0, 40);
+
+    /** A blob row standing for `sizeMb` stored megabytes (its size column), `ageHours` old. */
+    const blob = async (classroomId: string, sizeMb: number, ageHours: number) => {
+      const sha = hex();
+      await prisma.$executeRaw`
+        INSERT INTO native_content_blobs (classroom_id, sha, bytes, size, created_at)
+        VALUES (${classroomId}, ${sha}, ${Buffer.from('x')}, ${sizeMb * MB},
+                now() - make_interval(hours => ${ageHours}))`;
+      return sha;
+    };
+    const shas = async (classroomId: string) =>
+      (
+        await prisma.nativeContentBlob.findMany({
+          where: { classroom_id: classroomId },
+          select: { sha: true },
+        })
+      ).map(b => b.sha);
+
+    it('prunes orphans past their TTL, and the oldest past the orphan cap, at every write', async () => {
+      const Z = await makeClassroom('orphans');
+      const expired = await blob(Z.id, 1, 25);
+      const oldest = await blob(Z.id, 100, 3);
+      const middle = await blob(Z.id, 100, 2);
+      const newest = await blob(Z.id, 100, 1);
+
+      await native.putFile(Z.id, 'notes/a.txt', Buffer.from('a'));
+
+      const left = await shas(Z.id);
+      expect(left).not.toContain(expired);
+      // 256 MB of orphans kept, newest first: 300 MB does not fit, 200 MB does.
+      expect(left).not.toContain(oldest);
+      expect(left).toEqual(expect.arrayContaining([middle, newest]));
+      expect(native.NATIVE_ORPHAN_MAX_BYTES).toBe(256 * MB);
+    });
+
+    it('keeps every stored blob, orphans included, within the quota', async () => {
+      const Z = await makeClassroom('orphans-quota');
+      // A live file of 900 MB (its size columns), leaving 124 MB for orphans.
+      const liveSha = await blob(Z.id, 900, 0);
+      await prisma.nativeContentFile.create({
+        data: { classroom_id: Z.id, path: 'big/file.bin', sha: liveSha, size: 900 * MB },
+      });
+      const older = await blob(Z.id, 100, 2);
+      const newer = await blob(Z.id, 100, 1);
+
+      await native.putFile(Z.id, 'notes/a.txt', Buffer.from('a'));
+
+      const left = await shas(Z.id);
+      expect(left).toContain(liveSha);
+      expect(left).toContain(newer);
+      expect(left).not.toContain(older);
+      const [total] = await prisma.$queryRaw<{ bytes: bigint }[]>`
+        SELECT SUM(size)::bigint AS bytes FROM native_content_blobs WHERE classroom_id = ${Z.id}`;
+      expect(Number(total!.bytes)).toBeLessThanOrEqual(native.NATIVE_CONTENT_MAX_BYTES);
+    });
+
+    it('rewriting one path keeps the superseded blob, readable by sha, until it is pruned', async () => {
+      const Z = await makeClassroom('orphans-rewrite');
+      const first = await native.putFile(Z.id, 'pages/p/content.json', Buffer.from('one'));
+      await native.putFile(Z.id, 'pages/p/content.json', Buffer.from('two'));
+      expect((await native.getBlob(Z.id, first.sha))?.toString()).toBe('one');
+      // Classroom Y never reads Z's blob.
+      expect(await native.getBlob(Y.id, first.sha)).toBeNull();
+    });
   });
 });

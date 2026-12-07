@@ -15,8 +15,11 @@
  *
  * Writes are serialized per classroom (a transaction-scoped advisory lock), so
  * a compare-and-swap is a plain read, compare and write inside the lock. A
- * blob no file names any more is kept for a day (a stale editor's merge base,
- * read by sha) and then pruned.
+ * blob no file names any more (an orphan) is kept for a day (a stale editor's
+ * merge base, read by sha) and then pruned, at every write. Orphans are also
+ * bounded in bytes: every write keeps only the newest ones that fit both
+ * `NATIVE_ORPHAN_MAX_BYTES` and what the quota leaves beside the live files,
+ * so every stored blob, orphan or not, stays within `NATIVE_CONTENT_MAX_BYTES`.
  *
  * There are no branches: one tree per classroom. A ref read names the current
  * tree (`isCurrentRef`) or nothing.
@@ -26,9 +29,19 @@ import { createHash, randomBytes } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import { REPO_REST_MAX_BYTES, formatMegabytes, isNativeOrg } from '@classmoji/utils';
 import { RepoFileTooLargeError } from './repoLimits.ts';
+import { gitBlobSha } from './gitlabContent.ts';
 
-/** Most bytes one native classroom's content may hold, every file counted once. */
+/** Git's blob sha of some bytes, the id Github and Gitlab give the same file. */
+export { gitBlobSha };
+
+/**
+ * Most bytes one native classroom's content may hold: every file counted once
+ * (a copy too), and every stored blob, orphans included, held under it.
+ */
 export const NATIVE_CONTENT_MAX_BYTES = 1024 * 1024 * 1024;
+
+/** Most bytes of blobs no file names that one native classroom keeps. */
+export const NATIVE_ORPHAN_MAX_BYTES = 256 * 1024 * 1024;
 
 /** How long a blob no file names is kept before it is pruned. */
 const ORPHAN_BLOB_TTL_HOURS = 24;
@@ -47,11 +60,6 @@ function statusError(message: string, status: number, code?: string): StatusErro
   error.status = status;
   if (code) error.code = code;
   return error;
-}
-
-/** Git's blob sha of `bytes`, the id Github and Gitlab give the same file. */
-export function gitBlobSha(bytes: Buffer): string {
-  return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 }
 
 /** A commit id for a native write: unique, shaped like a git sha, names no tree. */
@@ -296,7 +304,12 @@ async function setFile(tx: Tx, classroomId: string, path: string, sha: string, s
     ON CONFLICT (classroom_id, path) DO UPDATE SET sha = EXCLUDED.sha, size = EXCLUDED.size, updated_at = now()`;
 }
 
-/** Drop the blobs no file names that are older than the TTL. Inside the lock. */
+/**
+ * Drop the blobs no file names that are older than the TTL, then the oldest
+ * of the rest until those left fit `NATIVE_ORPHAN_MAX_BYTES` and, beside the
+ * blobs files name, `NATIVE_CONTENT_MAX_BYTES`. Inside the lock, after the
+ * write's files are set (so its own blobs are named and never taken).
+ */
 async function pruneOrphanBlobs(tx: Tx, classroomId: string): Promise<void> {
   await tx.$executeRaw`
     DELETE FROM native_content_blobs b
@@ -306,6 +319,69 @@ async function pruneOrphanBlobs(tx: Tx, classroomId: string): Promise<void> {
         SELECT 1 FROM native_content_files f
         WHERE f.classroom_id = b.classroom_id AND f.sha = b.sha
       )`;
+  const [live] = await tx.$queryRaw<{ bytes: bigint | null }[]>`
+    SELECT SUM(b.size)::bigint AS bytes FROM native_content_blobs b
+    WHERE b.classroom_id = ${classroomId}
+      AND EXISTS (
+        SELECT 1 FROM native_content_files f
+        WHERE f.classroom_id = b.classroom_id AND f.sha = b.sha
+      )`;
+  const keep = Math.max(
+    0,
+    Math.min(NATIVE_ORPHAN_MAX_BYTES, NATIVE_CONTENT_MAX_BYTES - Number(live?.bytes ?? 0))
+  );
+  await tx.$executeRaw`
+    DELETE FROM native_content_blobs d
+    USING (
+      SELECT b.sha,
+             SUM(b.size) OVER (ORDER BY b.created_at DESC, b.sha) AS newer_bytes
+      FROM native_content_blobs b
+      WHERE b.classroom_id = ${classroomId}
+        AND NOT EXISTS (
+          SELECT 1 FROM native_content_files f
+          WHERE f.classroom_id = b.classroom_id AND f.sha = b.sha
+        )
+    ) o
+    WHERE d.classroom_id = ${classroomId} AND d.sha = o.sha AND o.newer_bytes > ${keep}`;
+}
+
+/** One file ready to write: normalized path, bytes, blob sha. */
+interface PreparedFile {
+  path: string;
+  bytes: Buffer;
+  sha: string;
+}
+
+/**
+ * Write prepared files inside the classroom's lock: the quota (every file
+ * counted once, the paths replaced freed) checked first, a file already
+ * holding the same bytes left as it is, then the orphans pruned. Whether
+ * anything changed.
+ */
+async function writeLocked(tx: Tx, classroomId: string, files: PreparedFile[]): Promise<boolean> {
+  let changed = false;
+  if (files.length > 0) {
+    const existing = await tx.nativeContentFile.findMany({
+      where: {
+        classroom_id: classroomId,
+        path: { in: files.map(f => f.path) },
+      },
+      select: { path: true, sha: true, size: true },
+    });
+    const before = new Map(existing.map(row => [row.path, row]));
+    const adding =
+      files.reduce((sum, f) => sum + f.bytes.length, 0) -
+      existing.reduce((sum, row) => sum + row.size, 0);
+    if (adding > 0) assertWithinQuota(await storedBytes(tx, classroomId), adding);
+    for (const file of files) {
+      if (before.get(file.path)?.sha === file.sha) continue;
+      changed = true;
+      await storeBlob(tx, classroomId, file.sha, file.bytes);
+      await setFile(tx, classroomId, file.path, file.sha, file.bytes.length);
+    }
+  }
+  await pruneOrphanBlobs(tx, classroomId);
+  return changed;
 }
 
 export interface NativeFileWrite {
@@ -330,7 +406,7 @@ export async function writeFiles(
     check?: (getSha: (path: string) => Promise<string | null>) => Promise<void>;
   } = {}
 ): Promise<Array<{ path: string; sha: string }>> {
-  const prepared = files.map(file => {
+  const prepared: PreparedFile[] = files.map(file => {
     const path = normalizeNativePath(file.path);
     if (file.bytes.length > REPO_REST_MAX_BYTES) {
       throw new RepoFileTooLargeError(file.name ?? path.slice(path.lastIndexOf('/') + 1));
@@ -357,23 +433,7 @@ export async function writeFiles(
         })
       )?.sha ?? null;
     if (check) await check(currentSha);
-
-    const existing = await tx.nativeContentFile.findMany({
-      where: {
-        classroom_id: classroomId,
-        path: { in: prepared.map(f => f.path) },
-      },
-      select: { size: true },
-    });
-    const replaced = existing.reduce((sum, row) => sum + row.size, 0);
-    const adding = prepared.reduce((sum, f) => sum + f.bytes.length, 0) - replaced;
-    if (adding > 0) assertWithinQuota(await storedBytes(tx, classroomId), adding);
-
-    for (const file of prepared) {
-      await storeBlob(tx, classroomId, file.sha, file.bytes);
-      await setFile(tx, classroomId, file.path, file.sha, file.bytes.length);
-    }
-    await pruneOrphanBlobs(tx, classroomId);
+    await writeLocked(tx, classroomId, prepared);
     return prepared.map(f => ({ path: f.path, sha: f.sha }));
   });
 }
@@ -458,6 +518,7 @@ export async function copyFolder(
     for (const copy of copies) {
       await setFile(tx, classroomId, copy.path, copy.sha, copy.size);
     }
+    await pruneOrphanBlobs(tx, classroomId);
     return copies.map(c => ({ path: c.path, sha: c.sha }));
   });
 }
@@ -564,29 +625,11 @@ export async function commitGroups(
       live.push(entry);
     }
 
-    let changed = false;
-    const files = live.flatMap(g => g.files);
-    if (files.length > 0) {
-      const existing = await tx.nativeContentFile.findMany({
-        where: {
-          classroom_id: classroomId,
-          path: { in: files.map(f => f.path) },
-        },
-        select: { path: true, sha: true, size: true },
-      });
-      const before = new Map(existing.map(row => [row.path, row]));
-      const adding =
-        files.reduce((sum, f) => sum + f.bytes.length, 0) -
-        existing.reduce((sum, row) => sum + row.size, 0);
-      if (adding > 0) assertWithinQuota(await storedBytes(tx, classroomId), adding);
-      for (const file of files) {
-        if (before.get(file.path)?.sha === file.sha) continue;
-        changed = true;
-        await storeBlob(tx, classroomId, file.sha, file.bytes);
-        await setFile(tx, classroomId, file.path, file.sha, file.bytes.length);
-      }
-      if (changed) await pruneOrphanBlobs(tx, classroomId);
-    }
+    const changed = await writeLocked(
+      tx,
+      classroomId,
+      live.flatMap(g => g.files)
+    );
 
     return {
       commit: nativeCommitId(),

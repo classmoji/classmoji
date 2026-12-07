@@ -101,6 +101,7 @@ export type {
 // Creating a classroom on Github or Gitlab (`ClassmojiService.classroomCreate`).
 export type {
   CreateDryRunOutcome,
+  CreateNativeOutcome,
   CreateOutcome,
   CreatePlan,
   CreateRefusal,

@@ -69,7 +69,10 @@ describe('admin.$class.grades.export', () => {
       'intro-x',
       expect.objectContaining({ resourceType: 'GRADES' })
     );
-    expect(mocks.buildGradebookExport).toHaveBeenCalledWith(CLASSROOM_X);
+    // The caller is passed, so their own unreleased hand-in grades are withheld.
+    expect(mocks.buildGradebookExport).toHaveBeenCalledWith(CLASSROOM_X, {
+      viewerId: 'teacher-a',
+    });
     expect(res.headers.get('Content-Type')).toBe('text/csv; charset=utf-8');
     expect(res.headers.get('Content-Disposition')).toMatch(
       /^attachment; filename="intro-x-grades-\d{4}-\d{2}-\d{2}\.csv"$/

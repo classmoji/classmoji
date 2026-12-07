@@ -10,6 +10,7 @@ import {
   HANDIN_MAX_FILES,
   HANDIN_REQUEST_MAX_BYTES,
   HANDIN_TEXT_MAX_CHARS,
+  isNativeClassroom,
 } from '@classmoji/utils';
 import { UploadTooLargeError, readLimitedFormData } from '@classmoji/utils/upload-limit';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
@@ -20,6 +21,7 @@ import { navFromItem } from '~/utils/navFrom';
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import CourseworkMaterials from '~/components/features/assignments/CourseworkMaterials';
 import Emoji from '~/components/ui/display/Emoji';
+import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 import type { Route } from './+types/route';
 
 /**
@@ -60,39 +62,48 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     ClassmojiService.studentCoursework.linkedMaterials(classroom.id, [own.assignment.id]),
   ]);
   const navFrom = navFromItem(url.search);
+  const frozen = own.submission?.frozen === true;
+  // A pending student accepts on their Classmoji classes page in a git-less
+  // classroom, on the git host's invitation otherwise.
+  const pendingNative = !accepted && isNativeClassroom(classroom);
   return {
     classSlug,
     backLabel: navFrom?.label ?? 'Assignments',
     backTo: navFrom ? `/student/${classSlug}${navFrom.link}` : `/student/${classSlug}/assignments`,
     own,
     materials: courseworkMaterials(materials.get(own.assignment.id), classSlug),
-    canSubmit:
-      accepted &&
-      canMutate(classroom, membership?.role) &&
-      !impersonatedBy &&
-      !own.submission?.graded,
+    canSubmit: accepted && canMutate(classroom, membership?.role) && !impersonatedBy && !frozen,
     whyNot: impersonatedBy
       ? 'Handing in is not available while viewing as this student.'
       : !accepted
-        ? 'Accept your class invitation to hand in work.'
-        : own.submission?.graded
-          ? 'This hand-in is graded, so it can no longer change.'
+        ? pendingNative
+          ? PENDING_NATIVE
+          : REFUSALS.not_student
+        : frozen
+          ? REFUSALS.graded
           : !canMutate(classroom, membership?.role)
             ? 'This classroom is read-only right now.'
             : null,
+    // Where a pending student of a git-less classroom accepts their invite.
+    acceptLink: pendingNative ? '/select-organization' : null,
   };
 };
 
 type ActionResult = { ok: true; message: string } | { ok: false; error: string };
 
+const PENDING_NATIVE = 'Accept your invitation on your classes page to hand in work.';
+
 const REFUSALS: Record<string, string> = {
   not_found: 'This assignment is not open for hand-ins.',
   not_student: 'Accept your class invitation to hand in work.',
-  graded: 'This hand-in is graded, so it can no longer change.',
+  // Neutral: before grades are released a student is not told it is graded.
+  graded: 'This hand-in can no longer change. Ask your instructor if you need to update it.',
   empty: 'Add some text or a file to hand in.',
   too_long: `The text can be at most ${HANDIN_TEXT_MAX_CHARS.toLocaleString('en-US')} characters.`,
   too_many_files: `A hand-in can carry at most ${HANDIN_MAX_FILES} files.`,
   file_too_large: `Each file must be between 1 byte and ${HANDIN_FILE_MAX_BYTES / 1024 / 1024} MB.`,
+  classroom_full:
+    "This class's hand-ins have reached their storage limit. Ask your instructor, or hand in text instead.",
 };
 
 /**
@@ -170,11 +181,22 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     actor: await auditActor(request, gate, 'web:handins.submit'),
   });
   if (!result.ok) {
-    const status = result.reason === 'not_found' ? 404 : result.reason === 'graded' ? 409 : 400;
+    const status =
+      result.reason === 'not_found'
+        ? 404
+        : result.reason === 'graded'
+          ? 409
+          : result.reason === 'classroom_full'
+            ? 413
+            : 400;
+    const error =
+      result.reason === 'not_student' && isNativeClassroom(classroom)
+        ? PENDING_NATIVE
+        : (REFUSALS[result.reason] ?? 'Could not hand in.');
     return Response.json(
       {
         ok: false,
-        error: REFUSALS[result.reason] ?? 'Could not hand in.',
+        error,
       } satisfies ActionResult,
       { status }
     );
@@ -188,15 +210,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 const fmt = (value: string | Date | null | undefined) =>
   value ? dayjs(value).format('ddd MMM D, h:mm A') : null;
 
-const formatBytes = (n: number) =>
-  n < 1024
-    ? `${n} B`
-    : n < 1024 * 1024
-      ? `${(n / 1024).toFixed(0)} KB`
-      : `${(n / 1024 / 1024).toFixed(1)} MB`;
-
 const HandInPage = ({ loaderData }: Route.ComponentProps) => {
-  const { classSlug, own, materials, canSubmit, whyNot } = loaderData;
+  const { classSlug, own, materials, canSubmit, whyNot, acceptLink } = loaderData;
   const { assignment, submission } = own;
   const fetcher = useFetcher<ActionResult>();
   const busy = fetcher.state !== 'idle';
@@ -264,9 +279,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
           <section className="text-sm text-ink-2">
             Handed in {fmt(submission.submittedAt)}
             {submission.lateHours > 0 && (
-              <span className="ml-2 inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300">
-                {submission.lateHours}h late
-              </span>
+              <span className="ml-2 chip chip-submitted">{submission.lateHours}h late</span>
             )}
             {submission.isLateOverride && (
               <span className="ml-2 text-xs text-ink-3">Late penalty waived</span>
@@ -295,10 +308,6 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                 </div>
               </div>
             )}
-          </section>
-        ) : submission?.graded ? (
-          <section className="text-sm text-ink-3">
-            Graded. Your grade shows here once it is released.
           </section>
         ) : null}
 
@@ -360,20 +369,30 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
             </div>
           )}
           {(tooMany || tooBig) && (
-            <div className="text-sm text-rose-600 dark:text-rose-400">
+            <div className="text-sm text-rose-ink">
               {tooMany ? `At most ${HANDIN_MAX_FILES} files.` : 'A file is over the size limit.'}
             </div>
           )}
           {fetcher.data && (
             <div
               role="status"
-              className={`text-sm ${fetcher.data.ok ? 'text-mint-ink' : 'text-rose-600 dark:text-rose-400'}`}
+              className={`text-sm ${fetcher.data.ok ? 'text-mint-ink' : 'text-rose-ink'}`}
             >
               {fetcher.data.ok ? fetcher.data.message : fetcher.data.error}
             </div>
           )}
           {whyNot ? (
-            <div className="text-sm text-ink-3">{whyNot}</div>
+            <div className="text-sm text-ink-3">
+              {whyNot}
+              {acceptLink && (
+                <>
+                  {' '}
+                  <Link to={acceptLink} className="text-ink-1 underline">
+                    Go to your classes
+                  </Link>
+                </>
+              )}
+            </div>
           ) : (
             <div className="flex items-center gap-3">
               <button
@@ -385,7 +404,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                 {busy ? 'Handing in…' : submission ? 'Hand in again' : 'Hand in'}
               </button>
               {pastDue && (
-                <span className="text-sm text-amber-700 dark:text-amber-300">
+                <span className="text-sm text-amber-ink">
                   The due date has passed: this hand-in will be marked late.
                 </span>
               )}

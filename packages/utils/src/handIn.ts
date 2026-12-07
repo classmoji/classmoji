@@ -20,8 +20,11 @@ export const HANDIN_TEXT_MAX_CHARS = 50_000;
 export const HANDIN_FILE_MAX_BYTES = 10 * 1024 * 1024;
 /** The most files one hand-in may carry (kept and new together). */
 export const HANDIN_MAX_FILES = 5;
-/** A stored file name's length, once made safe (`safeHandInFilename`). */
-export const HANDIN_FILENAME_MAX_CHARS = 200;
+/**
+ * The most hand-in file bytes one classroom may hold, every student's files
+ * together: hand-ins live in Postgres, so each classroom's share is bounded.
+ */
+export const HANDIN_CLASSROOM_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 /**
  * The most a hand-in request body may send: every file at its cap, the text
  * at its cap in 4-byte characters, and room for the form's other fields.
@@ -35,44 +38,24 @@ const HOUR_MS = 3_600_000;
 export const normalizeHandInText = (text: string): string =>
   text.replace(/\r\n?/g, '\n').split('\u0000').join('').trimEnd();
 
-/** A control character (C0, or DEL) or a double quote: never in a stored file name. */
-const isUnsafeNameChar = (ch: string): boolean => {
-  const code = ch.charCodeAt(0);
-  return code < 0x20 || code === 0x7f || ch === '"';
-};
-
-/**
- * A file name as stored and offered back for download: no directory part, no
- * control characters or quotes (it goes into a Content-Disposition header),
- * bounded, never empty.
- */
-export const safeHandInFilename = (name: string | null | undefined): string => {
-  const raw = String(name ?? '')
-    .split(/[\\/]/)
-    .pop()!;
-  const base = [...raw]
-    .filter(ch => !isUnsafeNameChar(ch))
-    .join('')
-    .trim();
-  const bounded =
-    base.length > HANDIN_FILENAME_MAX_CHARS ? base.slice(-HANDIN_FILENAME_MAX_CHARS) : base;
-  return bounded || 'file';
-};
-
 /**
  * Whole hours a hand-in is late: from the due date plus the extension hours
  * bought to its submission time, truncated, never below zero, as
- * `submissionLateHours` counts a repo submission. 0 without a due date.
+ * `submissionLateHours` counts a repo submission. 0 without a due date, and
+ * 0 when staff waived the late penalty (`isLateOverride`).
  */
 export const handInLateHours = ({
   submittedAt,
   deadline,
   extensionHours = 0,
+  isLateOverride = false,
 }: {
   submittedAt: Date | string;
   deadline: Date | string | null | undefined;
   extensionHours?: number;
+  isLateOverride?: boolean;
 }): number => {
+  if (isLateOverride) return 0;
   const due = effectiveDeadline(deadline, extensionHours);
   if (!due) return 0;
   const late = Math.trunc((new Date(submittedAt).getTime() - due.getTime()) / HOUR_MS);
@@ -142,13 +125,12 @@ export const handInGradeItem = ({
   if (submission) {
     const raw = submission.grade_emoji != null ? emojiScale[submission.grade_emoji] : undefined;
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
-    const lateHours = submission.is_late_override
-      ? 0
-      : handInLateHours({
-          submittedAt: submission.submitted_at,
-          deadline: assignment.student_deadline,
-          extensionHours,
-        });
+    const lateHours = handInLateHours({
+      submittedAt: submission.submitted_at,
+      deadline: assignment.student_deadline,
+      extensionHours,
+      isLateOverride: submission.is_late_override,
+    });
     return {
       ...base,
       ...(submission.is_late_override ? { late_waived: true } : {}),

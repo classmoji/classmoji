@@ -50,9 +50,14 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   const hasGitlabAccount = accounts.some(a => a.provider_id === 'gitlab');
   const requested = new URL(request.url).searchParams.get('provider');
   // No git host (`?provider=none`, or someone with neither account): the
-  // classroom gets no organization, so nothing else is read.
+  // classroom gets no organization, so only whether the switch offers Gitlab
+  // is read (no call to Gitlab).
   if (requested === 'none' || (!requested && !hasGithubAccount && !hasGitlabAccount)) {
-    return { requiresGithub: true as const, gitMode: 'NATIVE' as const };
+    return {
+      requiresGithub: true as const,
+      gitMode: 'NATIVE' as const,
+      gitlabOffered: await ClassmojiService.classroomCreateOptions.gitlabOffered(authData.userId),
+    };
   }
   const gitMode: 'GITHUB' | 'GITLAB' =
     requested === 'gitlab'
@@ -245,7 +250,14 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
 type CreateClassroomData = Extract<Route.ComponentProps['loaderData'], { requiresGithub: false }>;
 
 /** Github / Gitlab: which side the new classroom goes on. */
-const ProviderSwitch = ({ current }: { current: 'github' | 'gitlab' | 'none' }) => {
+const ProviderSwitch = ({
+  current,
+  gitlabOffered,
+}: {
+  current: 'github' | 'gitlab' | 'none';
+  /** This deployment offers Gitlab (`GitLabOptions.enabled`); Github and No git always show. */
+  gitlabOffered: boolean;
+}) => {
   const navigate = useNavigate();
   // Buttons, not links: the global link color would turn them blue.
   const option = (value: 'github' | 'gitlab' | 'none', label: React.ReactNode) => (
@@ -270,12 +282,13 @@ const ProviderSwitch = ({ current }: { current: 'github' | 'gitlab' | 'none' }) 
           <GithubOutlined className="text-gray-900 dark:text-gray-100" /> Github
         </>
       )}
-      {option(
-        'gitlab',
-        <>
-          <GitlabLogo size={14} /> Gitlab
-        </>
-      )}
+      {gitlabOffered &&
+        option(
+          'gitlab',
+          <>
+            <GitlabLogo size={14} /> Gitlab
+          </>
+        )}
       {option('none', 'No git')}
     </div>
   );
@@ -288,13 +301,22 @@ const ProviderSwitch = ({ current }: { current: 'github' | 'gitlab' | 'none' }) 
  */
 const CreateClassroom = ({ loaderData }: Route.ComponentProps) => {
   if (loaderData.gitMode === 'NATIVE') {
-    return <NativeClassroomForm providerSwitch={<ProviderSwitch current="none" />} />;
+    return (
+      <NativeClassroomForm
+        providerSwitch={<ProviderSwitch current="none" gitlabOffered={loaderData.gitlabOffered} />}
+      />
+    );
   }
   const isGitLabMode = loaderData.gitMode === 'GITLAB';
   const hasGithub = !isGitLabMode && !loaderData.requiresGithub;
   const hasGitLab = isGitLabMode && loaderData.gitlab.enabled;
   // Github, Gitlab, or a classroom with no git host.
-  const providerSwitch = <ProviderSwitch current={isGitLabMode ? 'gitlab' : 'github'} />;
+  const providerSwitch = (
+    <ProviderSwitch
+      current={isGitLabMode ? 'gitlab' : 'github'}
+      gitlabOffered={loaderData.gitlab.enabled}
+    />
+  );
 
   if (!hasGithub && !hasGitLab) {
     return (

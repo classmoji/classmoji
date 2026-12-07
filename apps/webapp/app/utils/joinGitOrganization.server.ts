@@ -10,8 +10,8 @@ import { describeInviteFailure } from '~/routes/_user.select-organization/invite
  * The git half of joining a classroom, once the membership exists (a
  * student's, or a staff member's, owners included): the Github org invite
  * (or a team add, for someone already in the org), or Gitlab activation.
- * Shared by the picker's "Accept", the picker's step on each page load and
- * the invite link (`/join/:code`), so all take one path and write the same
+ * Shared by the picker's "Accept", the picker's Github step on each page
+ * load and the invite link (`/join/:code`), so all take one path and write the same
  * audit row.
  *
  * On Github the result carries `invitationUrl`, Github's own page for the open
@@ -27,9 +27,10 @@ export type GitJoinResult =
       /**
        * `already_invited`: Github still holds an open invitation, so nothing
        * was sent and no audit row written (the class picker asks on every
-       * load).
+       * load). `already_joined`: a git-less membership that was already
+       * accepted; nothing changed and no row was written.
        */
-      outcome: 'joined' | 'added_to_team' | 'invited' | 'already_invited';
+      outcome: 'joined' | 'added_to_team' | 'invited' | 'already_invited' | 'already_joined';
       message: string;
       invitationUrl?: string;
     }
@@ -77,28 +78,46 @@ export const joinGitOrganization = async ({
   const org = classroom.git_organization;
 
   // A git-less classroom has no organization to join: the membership is
-  // accepted here, with nothing asked of any git host.
+  // accepted here, with nothing asked of any git host. Only the person
+  // themselves accepts (never an admin viewing as them: that would enroll
+  // them and could claim the plan for an owner row), and only a row still
+  // pending: the write is conditional, so an accepted membership (or a second
+  // request racing this one) changes nothing and writes no row.
   if (isNativeOrg(org)) {
-    await ClassmojiService.classroomMembership.updateById(
-      membership.id,
-      { has_accepted_invite: true },
-      // The user accepts their own invite: a classroom an owner claims on the
-      // way is audited as them, naming any admin viewing as them.
-      { actorUserId: userId, impersonatedBy }
-    );
+    if (impersonatedBy) {
+      return {
+        ok: false,
+        reason: 'failed',
+        message: 'Only the person invited can accept this class. Stop viewing as them first.',
+      };
+    }
+    const [accepted] = await getPrisma().classroomMembership.updateManyAndReturn({
+      where: {
+        id: membership.id,
+        user_id: userId,
+        classroom_id: classroom.id,
+        has_accepted_invite: false,
+      },
+      data: { has_accepted_invite: true },
+      select: { id: true, role: true },
+    });
+    if (!accepted) {
+      return { ok: true, outcome: 'already_joined', message: "You're already in this class." };
+    }
+    // An owner invitation may fill a classroom with no plan owner.
+    if (accepted.role === 'OWNER') await ClassmojiService.planOwner.onOwnerAccepted(userId);
     await ClassmojiService.audit.record({
       user_id: userId,
       classroom_id: classroom.id,
-      role: membership.role,
+      role: accepted.role,
       action: 'UPDATE',
       resource_type: 'CLASSROOM_MEMBERSHIP',
       resource_id: userId,
       data: {
         tool,
-        membership_id: membership.id,
+        membership_id: accepted.id,
         outcome: 'joined',
         provider: 'NATIVE',
-        ...(impersonatedBy ? { impersonated_by: impersonatedBy } : {}),
       } as Parameters<typeof ClassmojiService.audit.record>[0]['data'],
     });
     return { ok: true, outcome: 'joined', message: "You're in." };

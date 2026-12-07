@@ -43,12 +43,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     });
   }
 
-  const ascii = file.filename.replace(/[^\x20-\x7e]/g, '_').replace(/[\\"]/g, '_');
   return new Response(file.data, {
     headers: {
       'Content-Type': 'application/octet-stream',
       'Content-Length': String(file.data.byteLength),
-      'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+      // The name the service made safe (`handInFilename`), in the download
+      // header every content download uses.
+      'Content-Disposition': ClassmojiService.contentDelivery.contentDispositionFor(file.filename),
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "sandbox; default-src 'none'",
       'Cache-Control': 'private, no-store',

@@ -314,7 +314,10 @@ const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
       ? 'GITLAB'
       : 'GITHUB'
     : fallbackMode(user);
-  user.login = user.logins[gitMode] ?? user.login;
+  // A git-less classroom has no provider, so nobody has a username in it.
+  user.login = isNativeOrg(currentClassroom?.git_organization)
+    ? null
+    : (user.logins[gitMode] ?? user.login);
   user.provider = gitMode;
 
   // For backward compat, map classroom_memberships to format expected by UI

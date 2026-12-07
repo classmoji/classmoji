@@ -14,7 +14,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 
 import getPrisma from '@classmoji/database';
-import { nativeOrgProviderId } from '@classmoji/utils';
+import { nativeOrgLogin, nativeOrgProviderId } from '@classmoji/utils';
 import type { AuditActor } from '../audit.service.ts';
 
 const git = vi.hoisted(() => ({ calls: 0 }));
@@ -59,7 +59,7 @@ describe.skipIf(!RUN)('staff in a git-less classroom (integration)', () => {
       data: {
         provider: 'NATIVE',
         provider_id: nativeOrgProviderId(classroomId),
-        login: slug,
+        login: nativeOrgLogin(classroomId),
       },
     });
     orgIds.push(org.id);
@@ -124,6 +124,8 @@ describe.skipIf(!RUN)('staff in a git-less classroom (integration)', () => {
       created: true,
       userId: teacher.id,
       login: teacher.id,
+      // The owner typed an address: the answer never says whose account it is.
+      name: null,
     });
     const membership = await prisma.classroomMembership.findFirstOrThrow({
       where: {
@@ -153,7 +155,7 @@ describe.skipIf(!RUN)('staff in a git-less classroom (integration)', () => {
       role: 'TEACHER',
       actor: actor(X, 'web:staff.create'),
     });
-    expect(again).toMatchObject({ created: false, alreadyExists: true });
+    expect(again).toMatchObject({ created: false, alreadyExists: true, name: null });
     expect(await rowsIn(X.classroomId)).toHaveLength(1);
   });
 

@@ -557,7 +557,7 @@ export const listForStudent = async ({
 
   // One read per type for this student. A type whose read fails shows no rows
   // (its statuses would be guesses); the other types still show.
-  const [repoSubmissions, quizJoin, formJoin, settings, handInStates] = await Promise.all([
+  const [repoSubmissions, quizJoin, formJoin, settings, handInJoin] = await Promise.all([
     givenSubmissions ??
       (hasRepos
         ? helperService
@@ -621,13 +621,21 @@ export const listForStudent = async ({
             select: { default_tokens_per_hour: true, late_penalty_points_per_hour: true },
           }))().catch(degraded('classroom settings', context, null))
       : null,
-    // This student's own hand-ins, with only released grades.
+    // This student's own hand-ins, with only released grades, and the hours
+    // they bought on each (which move a hand-in's due date, so its Missing).
     handInAssignments.length
-      ? ownStatesForStudent({
-          classroomId,
-          studentId: userId,
-          assignments: handInAssignments,
-        }).catch(degraded('hand-ins', context, null))
+      ? Promise.all([
+          ownStatesForStudent({
+            classroomId,
+            studentId: userId,
+            assignments: handInAssignments,
+          }),
+          netQuizExtensionHours({
+            classroomId,
+            studentId: userId,
+            assignmentIds: handInAssignments.map(a => a.id),
+          }),
+        ]).catch(degraded('hand-ins', context, null))
       : null,
   ]);
   const classroomTokensPerHour = settings?.default_tokens_per_hour ?? 0;
@@ -943,10 +951,11 @@ export const listForStudent = async ({
       });
     } else if (a.type === 'SUBMISSION') {
       // A failed hand-in read shows no row: its status would be a guess.
-      if (!handInStates) continue;
+      if (!handInJoin) continue;
+      const [handInStates, handInHours] = handInJoin;
       const state = handInStates.get(a.id);
       const href = `/student/${classroomSlug}/handins/${encodeURIComponent(a.id)}?from=assignments`;
-      const due = effectiveDeadline(a.student_deadline, 0);
+      const due = effectiveDeadline(a.student_deadline, Math.max(0, handInHours.get(a.id) ?? 0));
       const missing = !state && due !== null && now.getTime() > due.getTime();
       rows.push({
         ...base,

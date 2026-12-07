@@ -252,9 +252,13 @@ async function handlePush(data: PushEventPayload): Promise<void> {
     where: {
       content_repo: repo,
       // The org by GitHub's immutable id when the payload has it (a renamed
-      // org keeps it; its login changes), else by login.
+      // org keeps it; its login changes), else by login, among Github orgs
+      // only (a Gitlab group or a git-less classroom's row is never a Github
+      // push's owner).
       git_organization:
-        ownerId != null ? { provider: 'GITHUB', provider_id: String(ownerId) } : { login: owner },
+        ownerId != null
+          ? { provider: 'GITHUB', provider_id: String(ownerId) }
+          : { provider: 'GITHUB', login: owner },
     },
     select: {
       id: true,

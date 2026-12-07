@@ -533,10 +533,11 @@ const addStaffMembership = async ({
  * addStaff in a git-less classroom: `email` names an existing Classmoji
  * account by its verified address (no git host to look anyone up on, and no
  * account is made here). The membership is made pending, like every staff
- * add, and the class picker accepts it on the person's next visit
- * (`web:roster.native_accept`). Nobody with that address: `git_user_not_found`.
- * `login` in the answer (and so in the audit row) is the user id, never the
- * address.
+ * add, until the person accepts it themselves (the class picker's Accept).
+ * Nobody with that address: `git_user_not_found`. `login` in the answer (and
+ * so in the audit row) is the user id, never the address, and `name` is null:
+ * the owner typed an address, and the answer must not tell them whose account
+ * it is.
  */
 const addNativeStaff = async ({
   classroomId,
@@ -554,7 +555,7 @@ const addNativeStaff = async ({
           email: { equals: address, mode: 'insensitive' },
           emailVerified: true,
         },
-        select: { id: true, name: true },
+        select: { id: true },
       })
     : null;
   if (!user) {
@@ -565,7 +566,7 @@ const addNativeStaff = async ({
     alreadyExists: !created,
     userId: user.id,
     login: user.id,
-    name: user.name,
+    name: null,
     role,
     alreadyOrgMember: false,
   });

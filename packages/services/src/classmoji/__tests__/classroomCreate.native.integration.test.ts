@@ -9,7 +9,10 @@
  *   - two creators naming their class the same get two classrooms, two
  *     organization rows, and the second a suffixed slug;
  *   - a blank name and a name with no slug characters are refused, writing
- *     nothing;
+ *     nothing; so is an account whose email is not confirmed;
+ *   - the organization's login is `-native-<classroom id>`, never the slug, so
+ *     a Github org whose login is that slug is never the class's;
+ *   - deleting the classroom deletes its organization row with it;
  *   - a repository cannot be made in it (`repository.create`).
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll.
@@ -18,6 +21,7 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { nativeOrgLogin } from '@classmoji/utils';
 
 vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
 vi.mock('../../git/index.ts', async importOriginal => ({
@@ -54,9 +58,12 @@ describe.skipIf(!RUN)('creating a git-less classroom, against the database', () 
     tool: 'test:classroom.create',
   });
 
-  const makeUser = async (label: string) => {
+  const githubOrgIds: string[] = [];
+  let classroomService: typeof import('../classroom.service.ts');
+
+  const makeUser = async (label: string, emailVerified = true) => {
     const { id } = await prisma.user.create({
-      data: { email: `native-${label}-${suite}@example.test` },
+      data: { email: `native-${label}-${suite}@example.test`, emailVerified },
       select: { id: true },
     });
     userIds.push(id);
@@ -77,6 +84,7 @@ describe.skipIf(!RUN)('creating a git-less classroom, against the database', () 
     prisma = (await import('@classmoji/database')).default();
     classroomCreate = await import('../classroomCreate.service.ts');
     repositoryService = await import('../repository.service.ts');
+    classroomService = await import('../classroom.service.ts');
   });
 
   afterAll(async () => {
@@ -91,6 +99,7 @@ describe.skipIf(!RUN)('creating a git-less classroom, against the database', () 
     await prisma.gitOrganization.deleteMany({
       where: { id: { in: classrooms.map(c => c.git_org_id) }, provider: 'NATIVE' },
     });
+    await prisma.gitOrganization.deleteMany({ where: { id: { in: githubOrgIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   });
 
@@ -108,11 +117,13 @@ describe.skipIf(!RUN)('creating a git-less classroom, against the database', () 
     expect(classroom.git_organization).toMatchObject({
       provider: 'NATIVE',
       provider_id: `native:${classroom.id}`,
-      login: classroom.slug,
+      login: nativeOrgLogin(classroom.id),
       github_installation_id: null,
       gitlab_connection_id: null,
       access_token: null,
     });
+    // A leading hyphen: no Github org or Gitlab group can have this login.
+    expect(classroom.git_organization.login).toMatch(/^-native-[0-9a-f-]{36}$/);
     expect(classroom.settings?.timezone).toBe('America/New_York');
     expect(classroom.memberships).toEqual([
       expect.objectContaining({ user_id: userId, role: 'OWNER', has_accepted_invite: true }),
@@ -150,6 +161,58 @@ describe.skipIf(!RUN)('creating a git-less classroom, against the database', () 
     expect(await create(userId, '!!!')).toMatchObject({ ok: false, reason: 'empty_slug' });
     expect(await prisma.classroom.count({ where: { created_by: userId } })).toBe(0);
     expect(await prisma.auditLog.count({ where: { user_id: userId } })).toBe(0);
+  });
+
+  it('refuses an account whose email is not confirmed, writing nothing', async () => {
+    const userId = await makeUser('unverified', false);
+    expect(await create(userId, `Physics ${suite}`)).toMatchObject({
+      ok: false,
+      reason: 'email_not_verified',
+      message: classroomCreate.EMAIL_NOT_VERIFIED_MESSAGE,
+    });
+    expect(await prisma.classroom.count({ where: { created_by: userId } })).toBe(0);
+    expect(await prisma.auditLog.count({ where: { user_id: userId } })).toBe(0);
+  });
+
+  it('never shares a login with a Github org named like the classroom', async () => {
+    const userId = await makeUser('collide');
+    const outcome = await create(userId, `Geology ${suite}`);
+    if (!outcome.ok) throw new Error(outcome.message);
+    // A real Github org whose login is the class's slug, owning a class of
+    // the same content repo name.
+    const github = await prisma.gitOrganization.create({
+      data: { provider: 'GITHUB', provider_id: `gh-${suite}`, login: outcome.classroom.slug },
+    });
+    githubOrgIds.push(github.id);
+
+    const bySlug = await prisma.gitOrganization.findMany({
+      where: { login: outcome.classroom.slug },
+      select: { id: true },
+    });
+    expect(bySlug).toEqual([{ id: github.id }]);
+    const byNativeLogin = await prisma.gitOrganization.findMany({
+      where: { login: nativeOrgLogin(outcome.classroom.id) },
+      select: { provider: true, provider_id: true },
+    });
+    expect(byNativeLogin).toEqual([
+      { provider: 'NATIVE', provider_id: `native:${outcome.classroom.id}` },
+    ]);
+  });
+
+  it('deletes the organization row with the classroom', async () => {
+    const userId = await makeUser('delete');
+    const outcome = await create(userId, `Botany ${suite}`);
+    if (!outcome.ok) throw new Error(outcome.message);
+    const { git_org_id } = await prisma.classroom.findUniqueOrThrow({
+      where: { id: outcome.classroom.id },
+      select: { git_org_id: true },
+    });
+
+    await classroomService.deleteById(outcome.classroom.id, { actorId: userId });
+
+    expect(await prisma.classroom.count({ where: { id: outcome.classroom.id } })).toBe(0);
+    expect(await prisma.gitOrganization.count({ where: { id: git_org_id } })).toBe(0);
+    await prisma.platformAuditLog.deleteMany({ where: { target_id: outcome.classroom.id } });
   });
 
   it('refuses a repository in a git-less classroom', async () => {

@@ -30,6 +30,7 @@ import {
   defaultContentRepoName,
   GITLAB_PROJECTS_SUBGROUP,
   NATIVE_PROVIDER,
+  nativeOrgLogin,
   nativeOrgProviderId,
   GITLAB_TEAMS_SUBGROUP,
   sanitizeRepoName,
@@ -1337,6 +1338,24 @@ export async function createGitlab({
 type CreateNativeArgs = Omit<CreateCommon, 'importConfig' | 'dryRun'>;
 
 /**
+ * Refusals only the git-less create gives, beside `CREATE_REFUSAL_REASONS`.
+ * Kept apart because the MCP answers every `CREATE_REFUSAL_REASONS` code and
+ * has no git-less create (a parity gap): when it gets one, these move there.
+ *
+ *  - `email_not_verified`: a Github or Gitlab create needs that account; a
+ *    git-less one needs only a Classmoji account, so it must have confirmed
+ *    its email first (the root's setup redirect guards pages, not actions).
+ */
+export const NATIVE_CREATE_REFUSAL_REASONS = ['email_not_verified'] as const;
+
+export const EMAIL_NOT_VERIFIED_MESSAGE = 'Confirm your email address before creating a classroom.';
+
+/** A git-less create's outcome: a create's, or a refusal only it gives. */
+export type CreateNativeOutcome =
+  | CreateOutcome
+  | { ok: false; reason: (typeof NATIVE_CREATE_REFUSAL_REASONS)[number]; message: string };
+
+/**
  * Create a classroom with no git host: modules, quizzes, forms, the calendar
  * and the gradebook, with no repositories (`nativeClassroom.ts` in
  * @classmoji/utils). Anyone signed in may create one; the Free plan's
@@ -1344,8 +1363,10 @@ type CreateNativeArgs = Omit<CreateCommon, 'importConfig' | 'dryRun'>;
  *
  * The classroom gets a GitOrganization row of its own, of provider NATIVE,
  * made in the same transaction: `git_org_id` stays required, and no git call
- * can succeed on the row (no installation, no connection). Its login is the
- * classroom's slug; its content repo name is a placeholder no git host holds.
+ * can succeed on the row (no installation, no connection). Its login is
+ * `nativeOrgLogin` (`-native-<classroom id>`, a name no git host allows, so
+ * it never collides with a real organization's); its content repo name is a
+ * placeholder no git host holds.
  */
 export async function createNative({
   userId,
@@ -1355,11 +1376,14 @@ export async function createNative({
   archiveClassroomId,
   actor,
   tools,
-}: CreateNativeArgs): Promise<CreateOutcome> {
+}: CreateNativeArgs): Promise<CreateNativeOutcome> {
   assertCreator(userId, actor);
 
   const user = await userService.findById(userId);
   if (!user) return refuse('user_not_found', 'Unauthorized');
+  if (!user.email || !user.emailVerified) {
+    return { ok: false, reason: 'email_not_verified', message: EMAIL_NOT_VERIFIED_MESSAGE };
+  }
 
   if (!name || typeof name !== 'string' || !name.trim()) {
     return refuse('name_required', 'Classroom name is required');
@@ -1399,7 +1423,7 @@ export async function createNative({
             data: {
               provider: NATIVE_PROVIDER,
               provider_id: nativeOrgProviderId(classroomId),
-              login: classroomSlug,
+              login: nativeOrgLogin(classroomId),
             },
           });
           const row = await tx.classroom.create({

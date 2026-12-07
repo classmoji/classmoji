@@ -2,13 +2,16 @@ import { useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { IconLoader2 } from '@tabler/icons-react';
 import { namedAction } from '~/utils/namedAction.server';
-import { feedbackPlaceRefusal, openToStudents, titleToIdentifier } from '@classmoji/utils';
-
 import {
-  ClassmojiService,
-  type CourseworkType,
-  type LinkedMaterial,
-} from '@classmoji/services';
+  feedbackPlaceRefusal,
+  isNativeClassroom,
+  NATIVE_CLASSROOM_REFUSAL,
+  nativeClassroomRefusal,
+  openToStudents,
+  titleToIdentifier,
+} from '@classmoji/utils';
+
+import { ClassmojiService, type CourseworkType, type LinkedMaterial } from '@classmoji/services';
 import {
   requireClassroomAdmin,
   requireClassroomStaff,
@@ -307,6 +310,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         // the template, named after the assignment, so each student's copy is
         // `<title-slug>-<login>` (or `-<team>` for a team assignment).
         // Published later from the Repositories page.
+        // A git-less classroom has no repositories: say so, rather than fail
+        // trying to make a template on a git host it does not have.
+        if (assignmentData.type === 'REPO' && isNativeClassroom(classroom)) {
+          return { error: NATIVE_CLASSROOM_REFUSAL };
+        }
         if (assignmentData.type === 'REPO' && !assignmentData.repository_id) {
           const title = String(assignmentData.title ?? '').trim();
           // The repository is named separately from the assignment: the form
@@ -410,6 +418,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       } catch (error: unknown) {
         const placeRefusal = feedbackPlaceError(error);
         if (placeRefusal) return { error: feedbackPlaceRefusalMessage(placeRefusal, terms) };
+        const nativeRefusal = nativeClassroomRefusal(error);
+        if (nativeRefusal) return { error: nativeRefusal };
         console.error('[admin.assignments] Assignment create error:', error);
         return { error: 'Failed to create assignment. Please try again.' };
       }
@@ -507,17 +517,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 };
 
 const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
-  const {
-    counts,
-    rows,
-    modules,
-    repositories,
-    pages,
-    slides,
-    forms,
-    tags,
-    boundFormIds,
-  } = loaderData;
+  const { counts, rows, modules, repositories, pages, slides, forms, tags, boundFormIds } =
+    loaderData;
   const { class: classSlug } = useParams();
   const [formOpen, setFormOpen] = useState(false);
   const formSet = useMemo(() => new Set(boundFormIds), [boundFormIds]);

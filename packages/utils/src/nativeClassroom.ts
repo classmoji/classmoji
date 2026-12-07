@@ -30,6 +30,16 @@ export const isNativeClassroom = (
 export const nativeOrgProviderId = (classroomId: string) => `native:${classroomId}`;
 
 /**
+ * The login of a native classroom's own organization row: `-native-<classroom
+ * id>`. Github and Gitlab both refuse a name that starts with a hyphen, so no
+ * real organization or group can hold it, and login lookups (the content
+ * proxy's `/content/{login}/{repo}/…`, the webhook fallbacks) never meet a
+ * git host's org of the same name. Safe in a URL path as it is (letters,
+ * digits and hyphens).
+ */
+export const nativeOrgLogin = (classroomId: string) => `-native-${classroomId}`;
+
+/**
  * The path segment that names a member on a people page
  * (`/admin/:class/students/:login`): their git username in the classroom,
  * else their user id, which the lookups accept too. In a git-less classroom
@@ -50,3 +60,13 @@ export class NativeClassroomError extends Error {
     this.name = 'NativeClassroomError';
   }
 }
+
+/**
+ * The message of a `NativeClassroomError` (matched by its code, so a copy of
+ * the class from another bundle counts too), else null: for a route's catch,
+ * so the refusal reaches the person instead of a generic failure.
+ */
+export const nativeClassroomRefusal = (error: unknown): string | null =>
+  error instanceof Error && (error as { code?: unknown }).code === 'native_classroom'
+    ? error.message
+    : null;

@@ -13,6 +13,11 @@ import { ActionTypes } from '~/constants';
 import { gitTerms } from '~/utils/gitWeb';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import {
+  isNativeClassroom,
+  NATIVE_CLASSROOM_REFUSAL,
+  nativeClassroomRefusal,
+} from '@classmoji/utils';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -364,6 +369,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       }
     },
     async create() {
+      // A git-less classroom has no repositories (the service refuses too).
+      if (isNativeClassroom(classroom)) return saveError(NATIVE_CLASSROOM_REFUSAL);
       if (!(await isClassroomTag(tag))) {
         return saveError('Please choose a team tag from this classroom.');
       }
@@ -399,6 +406,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         };
       } catch (error: unknown) {
         if (isTitleTaken(error)) return saveError(TITLE_TAKEN);
+        const nativeRefusal = nativeClassroomRefusal(error);
+        if (nativeRefusal) return saveError(nativeRefusal);
         console.error('Repository create error:', error);
         return {
           error: `Failed to create ${terms.repo}. Please try again.`,

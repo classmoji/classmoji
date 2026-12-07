@@ -16,7 +16,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 
 import getPrisma from '@classmoji/database';
-import { nativeOrgProviderId } from '@classmoji/utils';
+import { nativeOrgLogin, nativeOrgProviderId } from '@classmoji/utils';
 import type { AuditActor } from '../audit.service.ts';
 
 const git = vi.hoisted(() => ({ calls: 0 }));
@@ -81,7 +81,7 @@ describe.skipIf(!RUN)('teams in a git-less classroom (integration)', () => {
       data: {
         provider: 'NATIVE',
         provider_id: nativeOrgProviderId(classroomId),
-        login: slug,
+        login: nativeOrgLogin(classroomId),
       },
     });
     orgIds.push(org.id);

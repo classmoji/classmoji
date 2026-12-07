@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  HANDIN_FILENAME_MAX_CHARS,
-  handInGradeItem,
-  handInLateHours,
-  normalizeHandInText,
-  safeHandInFilename,
-} from '../handIn.ts';
+import { handInGradeItem, handInLateHours, normalizeHandInText } from '../handIn.ts';
 import { openToStudents, scheduledForStudents } from '../assignmentVisibility.ts';
 
 const HOUR = 3_600_000;
@@ -22,18 +16,9 @@ const assignment = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe('hand-in text and file names', () => {
+describe('hand-in text', () => {
   it('normalizes line endings, drops NUL and trailing space', () => {
     expect(normalizeHandInText('a\r\nb\rc\u0000  \n')).toBe('a\nb\nc');
-  });
-
-  it('keeps the base name only, without control characters or quotes, bounded and never empty', () => {
-    expect(safeHandInFilename('../../etc/pass"wd')).toBe('passwd');
-    expect(safeHandInFilename('C:\\Users\\me\\essay.pdf')).toBe('essay.pdf');
-    expect(safeHandInFilename('a\u0007\nb.txt')).toBe('ab.txt');
-    expect(safeHandInFilename('')).toBe('file');
-    expect(safeHandInFilename(null)).toBe('file');
-    expect(safeHandInFilename('x'.repeat(500) + '.txt')).toHaveLength(HANDIN_FILENAME_MAX_CHARS);
   });
 });
 
@@ -44,6 +29,12 @@ describe('handInLateHours', () => {
     expect(handInLateHours({ submittedAt: now, deadline, extensionHours: 2 })).toBe(1);
     expect(handInLateHours({ submittedAt: now, deadline, extensionHours: 10 })).toBe(0);
     expect(handInLateHours({ submittedAt: now, deadline: null })).toBe(0);
+  });
+
+  it('is 0 when staff waived the late penalty', () => {
+    const deadline = new Date(now.getTime() - 3.5 * HOUR);
+    expect(handInLateHours({ submittedAt: now, deadline, isLateOverride: true })).toBe(0);
+    expect(handInLateHours({ submittedAt: now, deadline, isLateOverride: false })).toBe(3);
   });
 });
 

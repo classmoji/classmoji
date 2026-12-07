@@ -18,6 +18,7 @@ import GradesReleasedControl, {
   type GradeReleaseChange,
 } from '~/components/features/grading/GradesReleasedControl';
 import Emoji from '~/components/ui/display/Emoji';
+import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 import type { Route } from './+types/route';
 
 /**
@@ -110,7 +111,8 @@ const fail = (error: string, status = 400) =>
 /**
  * The grading writes, one intent each (`?/grade`, `?/feedback`,
  * `?/lateOverride`, `?/release`). The hand-in comes from the body's id only,
- * matched by the service against the gated classroom. The service records
+ * matched by the service against the gated classroom and this page's
+ * assignment (a hand-in of another assignment answers as missing). The service records
  * each change for the actor; the route writes no row of its own.
  */
 export const action = async ({ params, request, url }: Route.ActionArgs) => {
@@ -177,6 +179,7 @@ export const action = async ({ params, request, url }: Route.ActionArgs) => {
       const result = await ClassmojiService.assignmentSubmission.setGrade({
         classroomId: classroom.id,
         submissionId,
+        assignmentId: params.id!,
         graderId: userId,
         emoji,
         actor: await auditActor(request, gate, 'web:handins.grade'),
@@ -192,6 +195,7 @@ export const action = async ({ params, request, url }: Route.ActionArgs) => {
       const result = await ClassmojiService.assignmentSubmission.setFeedback({
         classroomId: classroom.id,
         submissionId,
+        assignmentId: params.id!,
         authorId: userId,
         text: data.feedback,
         actor: await auditActor(request, gate, 'web:handins.feedback'),
@@ -204,6 +208,7 @@ export const action = async ({ params, request, url }: Route.ActionArgs) => {
       const result = await ClassmojiService.assignmentSubmission.setLateOverride({
         classroomId: classroom.id,
         submissionId,
+        assignmentId: params.id!,
         callerId: userId,
         value: data.value,
         actor: await auditActor(request, gate, 'web:handins.late_override'),
@@ -244,34 +249,13 @@ export const action = async ({ params, request, url }: Route.ActionArgs) => {
 const fmt = (value: string | Date | null | undefined) =>
   value ? dayjs(value).format('MMM D, h:mm A') : null;
 
-const formatBytes = (n: number) =>
-  n < 1024
-    ? `${n} B`
-    : n < 1024 * 1024
-      ? `${(n / 1024).toFixed(0)} KB`
-      : `${(n / 1024 / 1024).toFixed(1)} MB`;
-
-const Chip = ({
-  tone,
-  children,
-}: {
-  tone: 'grey' | 'green' | 'amber' | 'red';
-  children: React.ReactNode;
-}) => {
-  const tones = {
-    grey: 'bg-stone-500/15 text-ink-2',
-    green: 'bg-mint-bg text-mint-ink',
-    amber: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
-    red: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
-  };
-  return (
-    <span
-      className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full ${tones[tone]}`}
-    >
-      {children}
-    </span>
-  );
-};
+/** A status chip: the shared `.chip` styles (ui-components), in the sentence case of the table. */
+const CHIP = {
+  grey: 'chip chip-upcoming',
+  green: 'chip chip-done normal-case tracking-normal font-medium',
+  amber: 'chip chip-submitted',
+  red: 'chip chip-late normal-case tracking-normal font-medium',
+} as const;
 
 const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
   const { classSlug, rolePrefix, assignment, rows, selected, scale, canGrade, canRelease } =
@@ -331,10 +315,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
         </div>
       </div>
       {message && (
-        <div
-          className={`text-sm ${message.ok ? 'text-mint-ink' : 'text-rose-600 dark:text-rose-400'}`}
-          role="status"
-        >
+        <div className={`text-sm ${message.ok ? 'text-mint-ink' : 'text-rose-ink'}`} role="status">
           {message.ok ? message.message : message.error}
         </div>
       )}
@@ -362,21 +343,21 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                 const s = row.submission;
                 const status = !s ? (
                   deadlinePassed ? (
-                    <Chip tone="red">Missing</Chip>
+                    <span className={CHIP.red}>Missing</span>
                   ) : (
-                    <Chip tone="grey">Not handed in</Chip>
+                    <span className={CHIP.grey}>Not handed in</span>
                   )
                 ) : s.lateHours > 0 ? (
-                  <Chip tone="amber">{s.lateHours}h late</Chip>
+                  <span className={CHIP.amber}>{s.lateHours}h late</span>
                 ) : s.isLateOverride ? (
-                  <Chip tone="grey">Late waived</Chip>
+                  <span className={CHIP.grey}>Late waived</span>
                 ) : (
-                  <Chip tone="green">Handed in</Chip>
+                  <span className={CHIP.green}>Handed in</span>
                 );
                 return (
                   <tr
                     key={row.student.id}
-                    className={`border-b border-line last:border-b-0 ${s ? 'cursor-pointer hover:bg-stone-50 dark:hover:bg-neutral-800/40' : ''}`}
+                    className={`border-b border-line last:border-b-0 ${s ? 'cursor-pointer hover:bg-panel-hover' : ''}`}
                     onClick={s ? () => open(s.id) : undefined}
                   >
                     <td className="py-2.5 pr-4 text-ink-1">
@@ -485,8 +466,8 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                             }
                             className={`px-2 py-1 rounded-md ring-1 disabled:cursor-not-allowed disabled:opacity-50 ${
                               isSelected
-                                ? 'ring-amber-500 bg-amber-500/15'
-                                : 'ring-transparent hover:bg-stone-100 dark:hover:bg-neutral-800'
+                                ? 'ring-amber-bord bg-amber-bg'
+                                : 'ring-transparent hover:bg-panel-hover'
                             }`}
                           >
                             <Emoji emoji={emoji} />
