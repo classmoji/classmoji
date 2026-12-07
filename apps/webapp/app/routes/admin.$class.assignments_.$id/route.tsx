@@ -92,7 +92,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const repositoryId = assignment.repository.id;
   const [gitRepos, autogradingTests, graderPool, emojiMappings, classroomSettings] =
     await Promise.all([
-      ClassmojiService.gitRepo.findByRepository(classSlug!, repositoryId),
+      // Removed students left out, as list_submissions does (#927).
+      ClassmojiService.gitRepo.findByRepository(classSlug!, repositoryId, { onRosterOnly: true }),
       ClassmojiService.autogradingTest.findByRepositoryId(repositoryId),
       // The grader pool spans every staff role that can be flagged as a grader,
       // ASSISTANT and TEACHER, the same pair the RANDOM bulk assignment draws from.

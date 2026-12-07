@@ -18,6 +18,7 @@ import {
   withLogins,
 } from '@classmoji/utils';
 import { findClassroomGitProvider } from './classroomGitProvider.ts';
+import { onRosterRepoWhere } from './gitRepo.service.ts';
 import type { GitProvider, IssueStatus, Prisma } from '@classmoji/database/client';
 import { getGitProvider } from '../git/index.ts';
 import {
@@ -29,6 +30,9 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { auditLabel, auditSender } from './auditLabel.ts';
+
+// The roster rule lives with the repos; re-exported for the callers that had it here.
+export { onRosterRepoWhere };
 
 /** The Prisma client, or an interactive transaction's client. */
 type Db = Prisma.TransactionClient;
@@ -216,18 +220,15 @@ export const findFirst = async (query: Prisma.GitRepoAssignmentWhereInput) => {
 };
 
 /**
- * Find all GitRepoAssignments for a classroom
+ * Find all GitRepoAssignments for a classroom, removed students' left out
+ * (onRosterRepoWhere).
  * @param {string} classroomId - UUID of the Classroom
  * @returns {Promise<Object[]>}
  */
 export const findByClassroomId = async (classroomId: string) => {
   return withLogins(
     await getPrisma().gitRepoAssignment.findMany({
-      where: {
-        git_repo: {
-          classroom_id: classroomId,
-        },
-      },
+      where: { git_repo: onRosterRepoWhere(classroomId) },
       include: {
         assignment: true,
         // Commit count for the repository column, as of the last refresh.
@@ -273,14 +274,20 @@ export const findByClassroomId = async (classroomId: string) => {
 export const findByAssignmentId = async (
   assignmentId: string,
   classroomSlug: string | null = null,
-  classroomId: string | null = null
+  classroomId: string | null = null,
+  /** Leave out removed students' repos (onRosterRepoWhere); needs classroomId. */
+  { onRosterOnly = false }: { onRosterOnly?: boolean } = {}
 ) => {
   const where: Prisma.GitRepoAssignmentWhereInput = { assignment_id: assignmentId };
 
   if (classroomSlug || classroomId) {
     where.git_repo = {
       ...(classroomSlug ? { classroom: { slug: classroomSlug } } : {}),
-      ...(classroomId ? { classroom_id: classroomId } : {}),
+      ...(classroomId
+        ? onRosterOnly
+          ? onRosterRepoWhere(classroomId)
+          : { classroom_id: classroomId }
+        : {}),
     };
   }
 
