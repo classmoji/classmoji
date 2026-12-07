@@ -72,6 +72,19 @@ interface ThreadCardProps {
   act: (payload: CommentIntent) => Promise<boolean>;
   onSelect: (thread: CommentThread) => void;
   onRequestDelete: (comment: PageComment, thread: CommentThread) => void;
+  /**
+   * CommentsPanel is fading this card out of the Open list after a resolve
+   * that just landed (`justResolved`), and keeping it mounted there for the
+   * duration of that fade. Without this, the SAME render that starts the
+   * fade is also the first one where `thread.resolvedAt` is already set —
+   * the "Resolve" button would flip to "Reopen" and a new "Resolved by…"
+   * line would appear with no transition of their own, snapping the card's
+   * height right as the fade begins (the reported "jump in spacing"). While
+   * true, this card renders exactly as it did just before the resolve, for
+   * as long as it keeps fading: nothing about its own layout ever needs to
+   * change, since it is about to disappear from this list regardless.
+   */
+  freezeAsOpen?: boolean;
 }
 
 export function ThreadCard({
@@ -84,9 +97,10 @@ export function ThreadCard({
   act,
   onSelect,
   onRequestDelete,
+  freezeAsOpen = false,
 }: ThreadCardProps) {
   const [resolving, setResolving] = useState(false);
-  const resolved = thread.resolvedAt !== null;
+  const resolved = !freezeAsOpen && thread.resolvedAt !== null;
 
   const setResolved = async (value: boolean) => {
     setResolving(true);
@@ -137,7 +151,7 @@ export function ThreadCard({
         {canResolve && (
           <button
             type="button"
-            disabled={resolving}
+            disabled={resolving || freezeAsOpen}
             onClick={() => void setResolved(!resolved)}
             aria-label={resolved ? 'Reopen thread' : 'Resolve thread'}
             title={resolved ? 'Reopen' : 'Resolve'}

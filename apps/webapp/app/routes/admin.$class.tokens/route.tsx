@@ -18,10 +18,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const transactions = await ClassmojiService.token.findTransactions({
     classroom_id: classroom.id,
   });
-  const students = await ClassmojiService.classroomMembership.findUsersByRole(
-    classroom.id,
-    'STUDENT'
-  );
+  const students = await ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT', {
+    // Not the class creator's test student ("Student view").
+    is_test_student: false,
+  });
   // Every student's token ledger.
   await recordView(request, gate, {
     resourceType: 'TOKEN_HISTORY',

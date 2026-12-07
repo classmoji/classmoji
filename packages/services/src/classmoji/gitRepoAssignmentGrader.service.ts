@@ -16,6 +16,7 @@ import { findClassroomGitProvider } from './classroomGitProvider.ts';
 import * as classroomService from './classroom.service.ts';
 import * as classroomMembershipService from './classroomMembership.service.ts';
 import * as gitRepoAssignmentService from './gitRepoAssignment.service.ts';
+import { onRosterRepoWhere, realRosterRepoWhere } from './gitRepo.service.ts';
 import * as notificationService from './notification.service.ts';
 import { planGraderReassignment } from './graderReassignPlan.ts';
 import {
@@ -65,13 +66,8 @@ interface GraderProgress {
  */
 export const findGradersProgress = async (classroomId: string) => {
   const assignmentGraders = await getPrisma().gitRepoAssignmentGrader.findMany({
-    where: {
-      git_repo_assignment: {
-        git_repo: {
-          classroom_id: classroomId,
-        },
-      },
-    },
+    // Removed students' submissions are no one's work (#927).
+    where: { git_repo_assignment: { git_repo: realRosterRepoWhere(classroomId) } },
     include: {
       grader: { include: GIT_IDENTITY },
       git_repo_assignment: {
@@ -341,6 +337,9 @@ interface GraderInfo {
  * a submission with no match in the template is skipped, and a template
  * submission with several graders yields several assignments.
  *
+ * Only submissions of students still on the roster get a grader (and team
+ * repos): a removed student's rows stay in the database (#927).
+ *
  * Fans out one `add_grader_to_git_repo_assignment` run per (submission, grader).
  * `sessionId` is optional: the web route passes one so the run tags can drive
  * its progress stream; MCP omits it and the runs go out untagged.
@@ -387,7 +386,10 @@ export const assignGradersToAssignment = async ({
   const repoAssignments = await gitRepoAssignmentService.findByAssignmentId(
     assignmentId,
     classroomSlug,
-    classroom.id
+    classroom.id,
+    // The test student's repo gets no grader by bulk assignment: the owner
+    // grades their own test work from the assignment page.
+    { onRosterOnly: true, realOnly: true }
   );
 
   let graderLoginList: GraderInfo[] = [];
@@ -420,7 +422,8 @@ export const assignGradersToAssignment = async ({
     const templateRepoAssignments = await gitRepoAssignmentService.findByAssignmentId(
       templateAssignmentId!,
       classroomSlug,
-      classroom.id
+      classroom.id,
+      { onRosterOnly: true }
     );
 
     graderLoginList = templateRepoAssignments.map(repoAssignment => ({
@@ -541,7 +544,7 @@ export const gradingReport = async ({
         ...graderFilter,
         git_repo_assignment: {
           ...assignmentFilter,
-          git_repo: { classroom_id: classroomId },
+          git_repo: realRosterRepoWhere(classroomId),
         },
       },
       select: {
@@ -561,7 +564,7 @@ export const gradingReport = async ({
         ...(graderId ? { grader_id: graderId } : { grader_id: { not: null } }),
         git_repo_assignment: {
           ...assignmentFilter,
-          git_repo: { classroom_id: classroomId },
+          git_repo: realRosterRepoWhere(classroomId),
         },
       },
       select: {
@@ -656,7 +659,7 @@ export const gradingReport = async ({
 const ungradedSlotWhere = (classroomId: string, graderId: string) => ({
   grader_id: graderId,
   git_repo_assignment: {
-    git_repo: { classroom_id: classroomId },
+    git_repo: onRosterRepoWhere(classroomId),
     grades: { none: {} },
   },
 });
@@ -710,7 +713,7 @@ export const countUngradedSlotsByGrader = async (
     by: ['grader_id'],
     where: {
       git_repo_assignment: {
-        git_repo: { classroom_id: classroomId },
+        git_repo: onRosterRepoWhere(classroomId),
         grades: { none: {} },
       },
     },
@@ -751,7 +754,7 @@ export const planUngradedReassignment = async ({
       : await getPrisma().gitRepoAssignmentGrader.findMany({
           where: {
             grader_id: { in: candidates.map(c => c.id) },
-            git_repo_assignment: { git_repo: { classroom_id: classroomId } },
+            git_repo_assignment: { git_repo: onRosterRepoWhere(classroomId) },
           },
           select: {
             grader_id: true,

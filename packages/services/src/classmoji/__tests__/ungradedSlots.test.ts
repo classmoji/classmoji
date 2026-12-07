@@ -4,7 +4,8 @@
  *
  *   - "Ungraded" is a submission with NO grade at all (any grader), and every
  *     query is scoped to the classroom through git_repo.classroom_id — another
- *     classroom's rows never count. (The live DB check exercises the same
+ *     classroom's rows never count — and to students still on its roster
+ *     (onRosterRepoWhere): a removed student's submission is no one's work (#927). (The live DB check exercises the same
  *     where-clauses against Postgres; here they are pinned.)
  *   - The reassignment pool is ASSISTANT/TEACHER with is_grader, minus the
  *     departing grader and anyone without a login.
@@ -92,10 +93,11 @@ vi.mock('../../git/index.ts', () => ({ getGitProvider: vi.fn(), ensureClassroomT
 
 const graders = await import('../gitRepoAssignmentGrader.service.ts');
 const staff = await import('../staff.service.ts');
+const { onRosterRepoWhere } = await import('../gitRepo.service.ts');
 
 const UNGRADED_IN_CLASS_1 = {
   grader_id: 'u-gone',
-  git_repo_assignment: { git_repo: { classroom_id: 'class-1' }, grades: { none: {} } },
+  git_repo_assignment: { git_repo: onRosterRepoWhere('class-1'), grades: { none: {} } },
 };
 
 beforeEach(() => {
@@ -129,7 +131,7 @@ describe('countUngradedSlotsByGrader', () => {
     ]);
     expect(await graders.countUngradedSlotsByGrader('class-1')).toEqual({ 'u-ann': 4, 'u-bob': 1 });
     expect(graderGroupBy.mock.calls[0][0].where).toEqual({
-      git_repo_assignment: { git_repo: { classroom_id: 'class-1' }, grades: { none: {} } },
+      git_repo_assignment: { git_repo: onRosterRepoWhere('class-1'), grades: { none: {} } },
     });
   });
 });
@@ -169,7 +171,7 @@ describe('planUngradedReassignment', () => {
     // Loads are read for the candidates only, in this classroom only.
     expect(graderFindMany.mock.calls[0][0].where).toEqual({
       grader_id: { in: ['u-ann', 'u-bob'] },
-      git_repo_assignment: { git_repo: { classroom_id: 'class-1' } },
+      git_repo_assignment: { git_repo: onRosterRepoWhere('class-1') },
     });
     // ann already has one on a1, so bob takes it.
     expect(plan.moves).toEqual([

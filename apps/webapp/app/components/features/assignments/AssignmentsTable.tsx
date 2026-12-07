@@ -3,6 +3,8 @@ import { Link } from 'react-router';
 import dayjs from 'dayjs';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { gitTerms } from '~/utils/gitWeb';
+import { withNavFrom } from '~/utils/navFrom';
+import { withPagesBackLink } from '~/utils/pagesBackLink';
 import {
   IconFileText,
   IconFolder,
@@ -34,8 +36,17 @@ export interface AssignmentRowData {
   repository?: { id: string; title: string } | null;
   quiz?: { id: string; name: string } | null;
   form?: { id: string; title: string; slug?: string | null } | null;
-  /** Pages / slide decks attached to the assignment (PageLink / SlideLink rows). */
-  pages?: Array<{ page: { id: string } }>;
+  /**
+   * Pages / slide decks attached to the assignment (PageLink / SlideLink
+   * rows), in resolved order (lowest `order`, then `created_at` — the pinned
+   * instructions page, when there is one, always comes first). A page's
+   * `order` below 0 marks it as that pin (see AssignmentFormModal's
+   * `instructions_page_id` prefill). `title`/`is_draft` are only populated by
+   * the module card's own data path (module.service's `ASSIGNMENT_INCLUDE`,
+   * which includes the full page row): a row from the flat Assignments list
+   * (assignment.service's `LIST_INCLUDE`, `id` only) leaves them undefined.
+   */
+  pages?: Array<{ page: { id: string; title?: string | null; is_draft?: boolean }; order: number }>;
   slides?: Array<{ slide: { id: string } }>;
   _count?: { git_repo_assignments: number };
 }
@@ -111,7 +122,25 @@ const AssignmentsTable = ({
           <IconFileText size={16} className="text-gray-400 shrink-0" />
           {a.type === 'REPO' ? (
             <Link
-              to={`/admin/${classSlug}/assignments/${a.id}`}
+              to={withNavFrom(`/admin/${classSlug}/assignments/${a.id}`, 'modules')}
+              className="text-ink-1 truncate hover:underline underline-offset-2"
+            >
+              {a.title}
+            </Link>
+          ) : a.type === 'QUIZ' && a.quiz && quizzesVisible ? (
+            <Link
+              to={withNavFrom(`/admin/${classSlug}/quizzes/${a.quiz.id}`, 'modules')}
+              className="text-ink-1 truncate hover:underline underline-offset-2"
+            >
+              {a.title}
+            </Link>
+          ) : a.type === 'FORM' ? (
+            <Link
+              to={withPagesBackLink(
+                `/admin/${classSlug}/forms${a.form?.slug ? `/${encodeURIComponent(a.form.slug)}` : ''}`,
+                'Modules',
+                `/admin/${classSlug}/modules`
+              )}
               className="text-ink-1 truncate hover:underline underline-offset-2"
             >
               {a.title}

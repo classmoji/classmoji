@@ -69,7 +69,7 @@ vi.mock('@classmoji/database', () => ({
       return fn({
         classroom: { create: (...a: unknown[]) => mocks.classroomCreate(...a) },
         classroomSettings: { create: (...a: unknown[]) => mocks.settingsCreate(...a) },
-        classroomMembership: { create: (...a: unknown[]) => mocks.membershipCreate(...a) },
+        classroomMembership: { createMany: (...a: unknown[]) => mocks.membershipCreate(...a) },
       });
     },
   }),
@@ -402,7 +402,12 @@ describe('the CREATE row', () => {
       action: 'CREATE',
       resourceType: 'CLASSROOM',
       resourceId: 'class-new',
-      data: { provider: 'GITHUB', git_organization_id: 'org-1', status: 'ACTIVE' },
+      data: {
+        provider: 'GITHUB',
+        git_organization_id: 'org-1',
+        status: 'ACTIVE',
+        creator_roles: 'OWNER,ASSISTANT,STUDENT(test)',
+      },
     });
   });
 
@@ -500,7 +505,12 @@ describe('the CREATE row', () => {
       action: 'CREATE',
       resourceType: 'CLASSROOM',
       resourceId: 'class-new',
-      data: { provider: 'GITLAB', git_organization_id: 'gl-org-1', status: 'ACTIVE' },
+      data: {
+        provider: 'GITLAB',
+        git_organization_id: 'gl-org-1',
+        status: 'ACTIVE',
+        creator_roles: 'OWNER,ASSISTANT,STUDENT(test)',
+      },
     });
   });
 
@@ -554,6 +564,7 @@ describe('the CREATE row', () => {
         provider: 'GITHUB',
         git_organization_id: 'org-1',
         status: 'ACTIVE',
+        creator_roles: 'OWNER,ASSISTANT,STUDENT(test)',
         impersonated_by: 'admin-1',
       },
     });
@@ -637,13 +648,31 @@ describe('the import', () => {
       actor: { ...CREATOR, tool: 'web:classroom.import' },
       beforeBackground: expect.any(Function),
     });
+    // The creator holds every role, plus a test student ("Student view").
     expect(mocks.membershipCreate).toHaveBeenCalledWith({
-      data: {
+      data: [
+        {
         classroom_id: 'class-new',
         user_id: 'user-1',
         role: 'OWNER',
-        has_accepted_invite: true,
-      },
+          has_accepted_invite: true,
+          is_test_student: false,
+        },
+        {
+          classroom_id: 'class-new',
+          user_id: 'user-1',
+          role: 'ASSISTANT',
+          has_accepted_invite: true,
+          is_test_student: false,
+        },
+        {
+          classroom_id: 'class-new',
+          user_id: 'user-1',
+          role: 'STUDENT',
+          has_accepted_invite: true,
+          is_test_student: true,
+        },
+      ],
     });
     expect(mocks.membershipCreate.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.run.mock.invocationCallOrder[0]
@@ -1176,7 +1205,11 @@ describe('isolation between users', () => {
       plan_owner_id: 'user-a',
       git_org_id: 'org-1',
     });
-    expect(mocks.membershipCreate.mock.calls[0][0].data.user_id).toBe('user-a');
+    expect(
+      mocks.membershipCreate.mock.calls[0][0].data.every(
+        (row: { user_id: string }) => row.user_id === 'user-a'
+      )
+    ).toBe(true);
     expect(mocks.assertCanCreateActive.mock.calls[0][1]).toBe('user-a');
     expect(mocks.recordForActor.mock.calls[0][0]).toBe(A);
   });

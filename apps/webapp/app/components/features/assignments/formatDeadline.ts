@@ -7,13 +7,18 @@ import type { AssignmentStatus } from './AssignmentsTabsCard';
  * pill shows, gets the plain date, or it would read "Submitted" and
  * "overdue" side by side.
  */
+// The weekday-prefixed "ddd MMM D, h:mm A" is the same deadline format the
+// assignment page's own Due line and the dashboard's Up next card use.
+const DATE_FORMAT = 'ddd MMM D, h:mm A';
+
 export const formatDeadline = (deadline: string, status: AssignmentStatus, now = dayjs()) => {
   const target = dayjs(deadline);
-  if (status === 'completed') return target.format('MMM D');
+  const time = target.format('h:mm A');
+  if (status === 'completed') return target.format(DATE_FORMAT);
   const today = now.startOf('day');
   const days = target.startOf('day').diff(today, 'day');
-  if (days < 0) return `overdue · ${target.format('MMM D')}`;
-  if (days === 0) return 'due today';
-  if (days === 1) return 'due tomorrow';
-  return target.format('MMM D');
+  if (days < 0) return `overdue · ${target.format(DATE_FORMAT)}`;
+  if (days === 0) return `due today, ${time}`;
+  if (days === 1) return `due tomorrow, ${time}`;
+  return target.format(DATE_FORMAT);
 };

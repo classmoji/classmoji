@@ -3,7 +3,7 @@
  */
 
 import {
-  IconFileText,
+  IconFolder,
   IconUsers,
   IconUserCheck,
   IconSettings,
@@ -29,13 +29,15 @@ import { IconCalendar, IconLayoutDashboard } from '~/components/ui/display/table
 export const routeCategories = {
   content: {
     label: 'Content',
-    // Pages is LAST on purpose: it is the class's reading surface (its front
-    // page, docked), not a task list, so it sits after the coursework entries.
-    items: ['modules', 'assignments', 'repositories', 'slides', 'quizzes', 'forms', 'pages'],
+    // Assignments, Repositories, Quizzes and Forms are grouped together
+    // (coursework); Slides sits just above Pages, which is LAST on purpose:
+    // it is the class's reading surface (its front page, docked), not a
+    // task list, so it sits after everything else.
+    items: ['modules', 'assignments', 'repositories', 'quizzes', 'forms', 'slides', 'pages'],
   },
   assessment: {
     label: 'Assessment',
-    items: ['grades', 'grading', 'regrade-requests', 'tokens', 'ask-moji'],
+    items: ['grading', 'grades', 'regrade-requests', 'tokens', 'ask-moji'],
   },
   people: {
     label: 'People',
@@ -80,13 +82,16 @@ export const routes = {
     link: '/assignments',
     label: 'Assignments',
     icon: IconClipboardList,
-    roles: ['STUDENT'],
+    // OWNER and TEACHER get the exact same read-only, classroom-wide view
+    // (requireClassroomStaff gates the shared loader; teacher.$class_.assignments
+    // re-exports it). Assistant parity is a later step.
+    roles: ['OWNER', 'TEACHER', 'STUDENT'],
     category: 'content',
   },
   repositories: {
     link: '/repos',
     label: 'Repositories',
-    icon: IconFileText,
+    icon: IconFolder,
     // Students see their own (and their teams') repositories here, including
     // ones handed out without an assignment.
     roles: ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'],
@@ -142,7 +147,7 @@ export const routes = {
   },
   grades: {
     link: '/grades',
-    label: 'Grades',
+    label: 'Gradebook',
     icon: IconNumber,
     // Letter grades and per-student comments are a teaching-staff surface:
     // OWNER and TEACHER, matching the gate on the grades route itself. The
@@ -154,9 +159,8 @@ export const routes = {
     link: '/grading',
     label: 'Grading',
     icon: IconChecklist,
-    // The queue lists what the viewer is assigned to grade, and any staff role
-    // can be flagged as a grader — not assistants alone.
-    roles: ['TEACHER', 'ASSISTANT'],
+    // Any teaching-team role can be flagged as a grader, not just assistants.
+    roles: ['OWNER', 'TEACHER', 'ASSISTANT'],
     category: 'assessment',
   },
   'regrade-requests': {

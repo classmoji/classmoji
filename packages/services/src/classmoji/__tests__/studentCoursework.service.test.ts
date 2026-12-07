@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   findAllAssignmentsForStudent: vi.fn(),
   findForUserByQuizIds: vi.fn(),
   findSubmittedForUserByFormIds: vi.fn(),
+  findInProgressForUserByFormIds: vi.fn(),
   quizFindMany: vi.fn(),
   formFindMany: vi.fn(),
   settingsFindUnique: vi.fn(),
@@ -56,8 +57,12 @@ vi.mock('../quizLateWaiver.service.ts', () => ({
 }));
 vi.mock('../formResponse.service.ts', () => ({
   findSubmittedForUserByFormIds: (...a: unknown[]) => mocks.findSubmittedForUserByFormIds(...a),
+  findInProgressForUserByFormIds: (...a: unknown[]) => mocks.findInProgressForUserByFormIds(...a),
 }));
-vi.mock('../../emails/escape.ts', () => ({ pagesUrl: () => 'https://pages.test' }));
+vi.mock('../../emails/escape.ts', () => ({
+  pagesUrl: () => 'https://pages.test',
+  appUrl: () => 'https://app.test',
+}));
 
 const { linkedMaterials, listForStudent, upNext } = await import('../studentCoursework.service.ts');
 
@@ -168,6 +173,7 @@ beforeEach(() => {
   mocks.findAllAssignmentsForStudent.mockResolvedValue([]);
   mocks.findForUserByQuizIds.mockResolvedValue([]);
   mocks.findSubmittedForUserByFormIds.mockResolvedValue([]);
+  mocks.findInProgressForUserByFormIds.mockResolvedValue(new Set());
   mocks.quizFindMany.mockResolvedValue([]);
   mocks.formFindMany.mockResolvedValue([]);
   mocks.netQuizExtensionHours.mockResolvedValue(new Map());
@@ -192,6 +198,7 @@ describe('listForStudent — which assignments appear', () => {
         'student_deadline',
         'closes_at',
         'tokens_per_hour',
+        'submission_mode',
         'quiz_id',
         'form_id',
         'module',
@@ -425,7 +432,17 @@ describe('listForStudent — work the student cannot open yet (includeUnopened)'
         ['r-undated', 'PREPARING', true],
       ])
     );
-    expect(rows.every(r => r.href === null && r.action === null && !r.repo)).toBe(true);
+    // Published and released: the title still opens the in-app instructions
+    // screen (it shows its own "Being set up" notice), even with no repo yet.
+    expect(
+      rows.every(
+        r =>
+          r.href === `/student/intro-101/assignments/${r.assignmentId}?from=assignments` &&
+          r.external === false &&
+          r.action === null &&
+          !r.repo
+      )
+    ).toBe(true);
     expect(mocks.findSelfFormedForStudent).not.toHaveBeenCalled();
   });
 
@@ -520,9 +537,12 @@ describe('listForStudent — REPO rows keep every field the page showed', () => 
       isExtraCredit: true,
       status: 'NOT_SUBMITTED',
       done: false,
-      href: 'https://github.com/intro-101-org/lab-ra-1-ada/issues/7',
-      external: true,
-      action: { kind: 'OPEN', href: 'https://github.com/intro-101-org/lab-ra-1-ada/issues/7' },
+      // The title now opens the in-app windowed instructions screen, not the
+      // git host directly (resolveRepoAssignmentHref) — the issue link itself
+      // still shows on `row.repo.issueUrl`, asserted below.
+      href: '/student/intro-101/assignments/r-1?from=assignments',
+      external: false,
+      action: { kind: 'OPEN', href: '/student/intro-101/assignments/r-1?from=assignments' },
     });
     expect(row.repo).toEqual({
       gitRepoAssignmentId: 'ra-1',
@@ -603,6 +623,20 @@ describe('listForStudent — REPO rows keep every field the page showed', () => 
     expect(JSON.stringify(row)).not.toContain('heart');
   });
 
+  it('carries no link at all when neither a repo nor an issue url resolves', async () => {
+    mocks.listForClassroom.mockResolvedValue([assignment('r-1', 'REPO')]);
+    mocks.findAllAssignmentsForStudent.mockResolvedValue([
+      submission('ra-1', 'r-1', { git_repo: null, provider_issue_number: null }),
+    ]);
+
+    const [row] = await list();
+
+    expect(row.repo).toMatchObject({ repoUrl: null, issueUrl: null });
+    expect(row.href).toBeNull();
+    expect(row.external).toBe(false);
+    expect(row.action).toBeNull();
+  });
+
   it("links a push-mode repo to the repository, late by the push's time", async () => {
     mocks.listForClassroom.mockResolvedValue([assignment('r-1', 'REPO')]);
     mocks.findAllAssignmentsForStudent.mockResolvedValue([
@@ -624,7 +658,11 @@ describe('listForStudent — REPO rows keep every field the page showed', () => 
 
     expect(row.repo).toMatchObject({ issueUrl: null });
     expect(row.numLateHours).toBe(2);
-    expect(row.href).toBe('https://github.com/intro-101-org/lab-ra-1-ada');
+    // Still resolves to the in-app screen from the repo link alone (no issue
+    // in push mode): resolveRepoAssignmentHref only asks whether there is
+    // anything to show at all.
+    expect(row.href).toBe('/student/intro-101/assignments/r-1?from=assignments');
+    expect(row.external).toBe(false);
   });
 
   it('counts a submitted issue-mode row late by its close time, less the hours bought', async () => {
@@ -898,13 +936,13 @@ describe('listForStudent — QUIZ rows', () => {
     return (await list())[0];
   };
 
-  it("is titled with the quiz's own name and linked to the quiz list", async () => {
+  it("is titled with the quiz's own name and linked to the quiz itself", async () => {
     const row = await quizRow([]);
 
     expect(row).toMatchObject({
       type: 'QUIZ',
       title: 'Quiz name quiz-a-q',
-      href: '/student/intro-101/quizzes?quiz=quiz-a-q',
+      href: '/student/intro-101/quizzes/quiz-a-q?from=assignments',
       external: false,
     });
   });
@@ -972,14 +1010,14 @@ describe('listForStudent — QUIZ rows', () => {
     expect(row).toMatchObject({ status: 'CLOSED', done: true, action: null, extend: null });
   });
 
-  it('is Completed with the counting score, a running retake beside it', async () => {
+  it('is Submitted with the counting score, a running retake beside it', async () => {
     const row = await quizRow(
       [attempt('retake', 'quiz-a-q', 1, false, null), attempt('done', 'quiz-a-q', 30, true, 88)],
       { grading_strategy: 'MOST_RECENT' }
     );
 
     expect(row).toMatchObject({
-      status: 'COMPLETED',
+      status: 'SUBMITTED',
       done: true,
       score: 88,
       scoredAt: at(-29).toISOString(),
@@ -991,7 +1029,7 @@ describe('listForStudent — QUIZ rows', () => {
   it('keeps a 0 as the score', async () => {
     const row = await quizRow([attempt('zero', 'quiz-a-q', 5, true, 0)]);
 
-    expect(row).toMatchObject({ status: 'COMPLETED', score: 0 });
+    expect(row).toMatchObject({ status: 'SUBMITTED', score: 0 });
   });
 
   it('is Closed, done and never overdue, once its close date has passed and it was never taken', async () => {
@@ -1010,14 +1048,14 @@ describe('listForStudent — QUIZ rows', () => {
     expect(open).toMatchObject({ status: 'NOT_STARTED', action: { kind: 'START_QUIZ' } });
   });
 
-  it('is Completed, not Closed, for a closed quiz the student finished', async () => {
+  it('is Submitted, not Closed, for a closed quiz the student finished', async () => {
     const row = await quizRow(
       [attempt('done', 'quiz-a-q', 30, true, 70)],
       {},
       { closes_at: at(-1) }
     );
 
-    expect(row).toMatchObject({ status: 'COMPLETED', score: 70 });
+    expect(row).toMatchObject({ status: 'SUBMITTED', score: 70 });
   });
 
   it('can still be resumed when it closed during an attempt', async () => {
@@ -1181,7 +1219,7 @@ describe('listForStudent — QUIZ late hours and extensions', () => {
       attempts: [finished('pending', 3, null)],
       assignmentOver: DUE_20H_AGO,
     });
-    expect(row).toMatchObject({ status: 'COMPLETED', missing: false, score: null });
+    expect(row).toMatchObject({ status: 'SUBMITTED', missing: false, score: null });
   });
 
   it("offers Extend before the due date and after, at the quiz's price or the classroom's", async () => {
@@ -1226,20 +1264,20 @@ describe('listForStudent — QUIZ late hours and extensions', () => {
   });
 
   it('offers Extend only where the hours still change something', async () => {
-    // Completed on time, attempts left: a retake can still use the hours.
+    // Submitted on time, attempts left: a retake can still use the hours.
     expect(
       (await quizRow({ attempts: [finished('ok', -2, 80)], assignmentOver: DUE_20H_AGO })).extend
     ).toEqual(OFFERED);
 
-    // Completed on time with every attempt used: nothing left to buy for.
+    // Submitted on time with every attempt used: nothing left to buy for.
     const exhausted = await quizRow({
       attempts: [finished('ok', -2, 80)],
       quizOver: { max_attempts: 1 },
       assignmentOver: DUE_20H_AGO,
     });
-    expect(exhausted).toMatchObject({ status: 'COMPLETED', extend: null });
+    expect(exhausted).toMatchObject({ status: 'SUBMITTED', extend: null });
 
-    // Completed on time and closed: no attempt can start.
+    // Submitted on time and closed: no attempt can start.
     expect(
       (
         await quizRow({
@@ -1292,7 +1330,7 @@ describe('listForStudent — QUIZ late hours and extensions', () => {
         })
       ).suggestedExtensionHours
     ).toBe(20);
-    // Completed late: the counting attempt's late hours.
+    // Submitted late: the counting attempt's late hours.
     expect(
       (await quizRow({ attempts: [finished('late', 5, 90)], assignmentOver: DUE_20H_AGO }))
         .suggestedExtensionHours
@@ -1341,14 +1379,17 @@ describe('listForStudent — FORM rows', () => {
 
   it('is Not submitted, with Fill out, and links to the fill page', async () => {
     const row = await formRow();
+    const href =
+      'https://pages.test/intro-101/forms/slug-form-a-f?fromLabel=Assignments&fromUrl=https%3A%2F%2Fapp.test%2Fstudent%2Fintro-101%2Fassignments';
 
     expect(row).toMatchObject({
       type: 'FORM',
       status: 'NOT_SUBMITTED',
       done: false,
-      href: 'https://pages.test/intro-101/forms/slug-form-a-f',
+      href,
       external: true,
-      action: { kind: 'FILL_OUT', href: 'https://pages.test/intro-101/forms/slug-form-a-f' },
+      externalSameTab: true,
+      action: { kind: 'FILL_OUT', href },
     });
   });
 
@@ -1378,7 +1419,8 @@ describe('listForStudent — FORM rows', () => {
   });
 
   it('keeps Fill out on a submitted form that takes several responses, while it is open', async () => {
-    const href = 'https://pages.test/intro-101/forms/slug-form-a-f';
+    const href =
+      'https://pages.test/intro-101/forms/slug-form-a-f?fromLabel=Assignments&fromUrl=https%3A%2F%2Fapp.test%2Fstudent%2Fintro-101%2Fassignments';
     expect(await formRow({ responses_per_person: 'MANY' }, true)).toMatchObject({
       status: 'SUBMITTED',
       done: true,
@@ -1506,7 +1548,7 @@ describe('linkedMaterials — the pages and decks linked to Up next rows', () =>
   it('reads published pages and decks of this classroom only, in their arranged order', async () => {
     await linkedMaterials('class-x', ['a-1', 'a-2']);
 
-    const order = [{ order: 'asc' }, { created_at: 'asc' }];
+    const order = [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }];
     expect(mocks.pageLinkFindMany).toHaveBeenCalledWith({
       where: {
         assignment_id: { in: ['a-1', 'a-2'] },

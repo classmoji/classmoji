@@ -282,6 +282,7 @@ Rows that belong to one feature. The rules a gate or feature author must follow 
 - A consent approval that issues a code writes a PlatformAuditLog row (`oauth.consent.grant`).
 - The admin on audit rows written during a View as turn comes from the Ask Moji token minted under View as.
 - Each `--write` run of `packages/database/scripts/catchUpOauth2Grants.ts` records a PlatformAuditLog `oauth.catch_up.run`, whose start is the next run's default.
+- Each `--apply` run of `packages/database/scripts/backfillCreatorRoles.ts` (an existing class's creator gets TEACHER, ASSISTANT and a test STUDENT row, as a new class's creator does) records one PlatformAuditLog `classroom.backfill_creator_roles` with counts only, and no classroom rows: a one-off data fix run by a maintainer, like the catch-up above.
 
 ### Ask Moji
 - `askMojiSession` starts and reuses conversations, mints session tokens and writes the audit rows.

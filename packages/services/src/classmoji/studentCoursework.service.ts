@@ -14,19 +14,22 @@
  *   - QUIZ: their attempts, scored by the shared selector over late-penalised
  *     scores (`countingQuizScore`): the row shows the raw percentage of the
  *     attempt that counts, and its late hours. Status, first match wins:
- *     Completed > In progress > Closed > Not started.
+ *     Submitted (any attempt finished) > In progress > Closed > Not started.
  *
  * REPO and QUIZ rows carry the same late and extension fields: hours late
  * after the hours bought, the price of an hour, the hours bought, and where
  * Extend buys them (the submission for a repo, the assignment for a quiz).
- *   - FORM: their SUBMITTED response. Status: Submitted > Closed > Not
- *     submitted, where Closed is a CLOSED form or one past its close date (the
- *     fill page treats both as closed). A PUBLIC form records no student
- *     identity, so its row carries no per-student status (only Closed once
- *     it closes) and is untracked: listed, but never counted or Up next.
+ *   - FORM: their response. Status, first match wins: Submitted > In progress
+ *     (a DRAFT or PENDING_VERIFICATION response exists but nothing is
+ *     SUBMITTED yet) > Closed > Not submitted, where Closed is a CLOSED form
+ *     or one past its close date (the fill page treats both as closed). A
+ *     PUBLIC form records no student identity, so its row carries no
+ *     per-student status (only Closed once it closes) and is untracked:
+ *     listed, but never counted or Up next.
  *
- * A done row (submitted, completed, or closed) sits under Completed and is
- * never Up next, so a closed row never reads as overdue.
+ * A done row (submitted or closed) sits under Completed and is never Up next,
+ * so a closed row never reads as overdue. A row still in progress (a running
+ * quiz attempt, or an unsubmitted form draft) is neither.
  */
 
 import { reportError } from '@classmoji/utils/error-report';
@@ -46,13 +49,15 @@ import {
   quizAttemptGrade,
   quizPercentageEmoji,
   quizLateHours,
+  resolveRepoAssignmentHref,
   titleToIdentifier,
   type GitWebContext,
   type StoredSubmissionFeedback,
   type StudentFeedbackView,
 } from '@classmoji/utils';
-import { pagesUrl } from '../emails/escape.ts';
+import { appUrl, pagesUrl } from '../emails/escape.ts';
 import * as formResponseService from './formResponse.service.ts';
+import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 import * as helperService from './helper.service.ts';
 import * as submissionFeedbackService from './submissionFeedback.service.ts';
 import * as teamService from './team.service.ts';
@@ -65,13 +70,21 @@ export type CourseworkType = 'REPO' | 'QUIZ' | 'FORM';
 
 /**
  * Where a row stands for this student. REPO rows use NOT_SUBMITTED/SUBMITTED;
- * QUIZ rows NOT_STARTED/IN_PROGRESS/COMPLETED/CLOSED; FORM rows
- * NOT_SUBMITTED/SUBMITTED/CLOSED.
+ * QUIZ rows NOT_STARTED/IN_PROGRESS/SUBMITTED/CLOSED (a quiz reads SUBMITTED
+ * once any attempt has finished, the same word a repo or form uses once
+ * there's nothing left to do); FORM rows NOT_SUBMITTED/IN_PROGRESS/SUBMITTED/
+ * CLOSED.
  *
  * Two more, only for a caller that asks for them (`includeUnopened`):
  * SCHEDULED, any type, published with its `release_at` still ahead ("Opens
  * Tue 2pm"); and PREPARING, a REPO assignment that is released but not in this
  * student's repo yet (the repo is being made, or they have no team).
+ *
+ * Two more are never produced here: DRAFT and PUBLISHED describe an
+ * assignment's own lifecycle (not published yet / published and open), read
+ * only by the classroom-wide owner/teacher Assignments view, which has no one
+ * student's state to show instead. CLOSED is shared both ways: that same view
+ * also reads it for a published row past its own deadline.
  */
 export type CourseworkStatus =
   | 'SCHEDULED'
@@ -80,8 +93,9 @@ export type CourseworkStatus =
   | 'SUBMITTED'
   | 'NOT_STARTED'
   | 'IN_PROGRESS'
-  | 'COMPLETED'
-  | 'CLOSED';
+  | 'CLOSED'
+  | 'DRAFT'
+  | 'PUBLISHED';
 
 /** What a row's button does, where it has one. */
 export type CourseworkAction =
@@ -216,10 +230,21 @@ export interface StudentCourseworkRow {
   /** QUIZ: attempts used, and the cap (0 = unlimited). */
   attemptsUsed: number | null;
   maxAttempts: number | null;
-  /** Where the row goes. */
+  /**
+   * Where the row goes. A REPO row with a repo (once this student has one)
+   * opens the in-app windowed instructions screen
+   * (`resolveRepoAssignmentHref`), not the git host directly.
+   */
   href: string | null;
-  /** Whether `href` leaves the app (GitHub, the pages app). */
+  /** Whether `href` leaves the app (GitHub, the pages app). Always false for REPO now. */
   external: boolean;
+  /**
+   * FORM only: `href` leaves the app, but it's still a deliberate, in-place
+   * navigation to open the one form clicked — not a popup to glance at
+   * alongside this page, the way a git host link is. The title link opens it
+   * in the same tab.
+   */
+  externalSameTab?: boolean;
   action: CourseworkAction | null;
   repo?: RepoRowFields;
 }
@@ -411,6 +436,9 @@ export const listPublishedAssignments = (classroomId: string) =>
       closes_at: true,
       // Its extension price; empty = the classroom's.
       tokens_per_hour: true,
+      // The instructions screen's Issue badge: ISSUE mode gets one once
+      // ready, push mode never does, set up or not.
+      submission_mode: true,
       quiz_id: true,
       form_id: true,
       module: { select: { id: true, title: true } },
@@ -571,6 +599,7 @@ export const listForStudent = async ({
             },
           }),
           formResponseService.findSubmittedForUserByFormIds(userId, formIds),
+          formResponseService.findInProgressForUserByFormIds(userId, formIds),
         ]).catch(degraded('form', context, null))
       : null,
     // The classroom's extension price, for rows whose assignment sets none,
@@ -593,7 +622,7 @@ export const listForStudent = async ({
     new Map<string, number>(),
     new Set<string>(),
   ];
-  const [forms, submittedResponses] = formJoin ?? [[], []];
+  const [forms, submittedResponses, inProgressFormIds] = formJoin ?? [[], [], new Set<string>()];
 
   // First submission row per assignment wins: the student's own before their
   // team's, the order findAllAssignmentsForStudent returns them in.
@@ -667,11 +696,21 @@ export const listForStudent = async ({
           repository.team_formation_mode === 'SELF_FORMED' &&
           !!repository.slug &&
           teamlessSlugs.has(repository.slug);
+        // The assignment itself is already published and released, so its
+        // title still opens the in-app instructions screen even though this
+        // student has no repo yet: that screen shows its own "Being set up"
+        // (or "Join a team") notice rather than a blind link.
+        const { href, external } = resolveRepoAssignmentHref(classroomSlug, a.id, true);
         rows.push({
           ...unopenedRow(a, 'PREPARING'),
           // Released work the student owes: counted, unlike a scheduled row.
           tracked: true,
           teamHref: needsTeam ? `/student/${classroomSlug}/repos/${repository.slug}/team` : null,
+          // `?from=assignments` so the instructions screen's own breadcrumb
+          // leads back here (never a plain query string already, see
+          // resolveRepoAssignmentHref).
+          href: href ? `${href}?from=assignments` : href,
+          external,
         });
         continue;
       }
@@ -683,7 +722,22 @@ export const listForStudent = async ({
         classroomTokensPerHour,
         feedbackTexts.get(ra.id) ?? null
       );
-      const href = repo.issueUrl ?? repo.repoUrl;
+      // The title now opens the in-app, windowed instructions screen (see
+      // resolveRepoAssignmentHref), not the git host directly: the repo and
+      // issue links still show in that screen's own properties row, and a row
+      // with no resolvable page falls back to that screen's own "open the
+      // issue/repo" card. Nothing to show at all (no repo URL, broken git
+      // state) keeps no link, same as before.
+      const resolved = resolveRepoAssignmentHref(
+        classroomSlug,
+        a.id,
+        Boolean(repo.issueUrl || repo.repoUrl)
+      );
+      // `?from=assignments` so the instructions screen's own breadcrumb leads
+      // back here (never a plain query string already, see
+      // resolveRepoAssignmentHref).
+      const href = resolved.href ? `${resolved.href}?from=assignments` : resolved.href;
+      const external = resolved.external;
       const submitted = ra.status === 'CLOSED';
       // Hours can be bought at any time, before the deadline or after it,
       // submitted or not. Nothing to buy: no deadline, no price, a late
@@ -711,7 +765,7 @@ export const listForStudent = async ({
         status: submitted ? 'SUBMITTED' : 'NOT_SUBMITTED',
         done: submitted,
         href,
-        external: true,
+        external,
         action: href ? { kind: 'OPEN', href } : null,
         repo,
       });
@@ -754,7 +808,7 @@ export const listForStudent = async ({
       // attempt starts.
       const closed = isClosed(a.closes_at, now);
       const status: CourseworkStatus = standing.completed
-        ? 'COMPLETED'
+        ? 'SUBMITTED'
         : standing.inProgress
           ? 'IN_PROGRESS'
           : closed
@@ -798,7 +852,7 @@ export const listForStudent = async ({
         title: quiz.name,
         deadline: iso(a.student_deadline),
         status,
-        done: status === 'COMPLETED' || status === 'CLOSED',
+        done: status === 'SUBMITTED' || status === 'CLOSED',
         score: counting.raw_percentage,
         scoreEmoji: countingGrade?.effective.emoji ?? null,
         originalScoreEmoji: countingGrade?.original.emoji ?? null,
@@ -808,7 +862,9 @@ export const listForStudent = async ({
         scoredAt: iso(counting.counting?.completed_at),
         attemptsUsed: standing.attemptsUsed,
         maxAttempts: quiz.max_attempts,
-        href: `/student/${classroomSlug}/quizzes?quiz=${encodeURIComponent(quiz.id)}`,
+        // The quiz's own landing screen (resume/review open directly; else a
+        // "ready to start?" confirmation) — not the quizzes list.
+        href: `/student/${classroomSlug}/quizzes/${encodeURIComponent(quiz.id)}?from=assignments`,
         external: false,
         action:
           status === 'IN_PROGRESS' && standing.inProgress
@@ -825,21 +881,34 @@ export const listForStudent = async ({
       const closed =
         form.status === 'CLOSED' ||
         (form.closes_at !== null && form.closes_at.getTime() <= now.getTime());
-      const href = `${pagesBase}/${classroomSlug}/forms/${form.slug}`;
+      // The pages app can't read this app's own `?from=<section>` convention
+      // (a different origin, no shared registry) — hand it a label and an
+      // absolute URL back directly instead, the same two query params the
+      // webapp's own `withPagesBackLink` builds (kept in sync by hand, since
+      // a service can't import that app-side helper). This link goes
+      // straight to the pages app, with no webapp hop left to make the URL
+      // absolute later, so it is built absolute right here (the same
+      // `appUrl()` emails already build absolute links with).
+      const href = `${pagesBase}/${classroomSlug}/forms/${form.slug}?fromLabel=Assignments&fromUrl=${encodeURIComponent(`${appUrl()}/student/${classroomSlug}/assignments`)}`;
       const isPublic = form.access === 'PUBLIC';
       const status: CourseworkStatus | null =
         !isPublic && submittedFormIds.has(form.id)
           ? 'SUBMITTED'
-          : closed
-            ? 'CLOSED'
-            : isPublic
-              ? null
-              : 'NOT_SUBMITTED';
+          : !isPublic && inProgressFormIds.has(form.id)
+            ? 'IN_PROGRESS'
+            : closed
+              ? 'CLOSED'
+              : isPublic
+                ? null
+                : 'NOT_SUBMITTED';
       // A form that takes several responses per person still takes the next
       // one after the first: the row reads Submitted and keeps Fill out until
-      // the form closes. A full cap is the fill page's to say.
+      // the form closes. A full cap is the fill page's to say. A draft or
+      // pending-verification response (In progress) is also still fillable:
+      // the fill page resumes it from the student's own identity/cookie.
       const fillable =
         status === 'NOT_SUBMITTED' ||
+        status === 'IN_PROGRESS' ||
         (status === 'SUBMITTED' && form.responses_per_person === 'MANY' && !closed);
       rows.push({
         ...base,
@@ -852,6 +921,7 @@ export const listForStudent = async ({
         done: status === 'SUBMITTED' || status === 'CLOSED',
         href,
         external: true,
+        externalSameTab: true,
         action: fillable ? { kind: 'FILL_OUT', href } : null,
       });
     }
@@ -888,7 +958,6 @@ export const linkedMaterials = async (
   const byAssignment = new Map<string, LinkedMaterial[]>();
   if (assignmentIds.length === 0) return byAssignment;
 
-  const order = [{ order: 'asc' as const }, { created_at: 'asc' as const }];
   const [pageLinks, slideLinks] = await Promise.all([
     getPrisma().pageLink.findMany({
       where: {
@@ -896,7 +965,7 @@ export const linkedMaterials = async (
         page: { is_draft: false, classroom_id: classroomId },
       },
       select: { assignment_id: true, page: { select: { id: true, title: true } } },
-      orderBy: order,
+      orderBy: LINKED_RESOURCE_ORDER_BY,
     }),
     getPrisma().slideLink.findMany({
       where: {
@@ -904,7 +973,7 @@ export const linkedMaterials = async (
         slide: { is_draft: false, classroom_id: classroomId },
       },
       select: { assignment_id: true, slide: { select: { id: true, title: true } } },
-      orderBy: order,
+      orderBy: LINKED_RESOURCE_ORDER_BY,
     }),
   ]);
 

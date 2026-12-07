@@ -30,6 +30,7 @@ import {
 import { effectiveDeadline } from '@classmoji/utils';
 import { useStartQuiz } from '~/components/features/quiz/useStartQuiz';
 import { CountedEmoji, LateChip, QuizGradeEmoji } from '~/components/features/quiz/QuizGradeEmoji';
+import { navFromItem } from '~/utils/navFrom';
 
 const { Text } = Typography;
 
@@ -325,6 +326,19 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
 
   // Derive role prefix from current URL (e.g., /student or /assistant)
   const rolePrefix = location.pathname.split('/')[1];
+
+  // A quiz drawer (`.$quizId`, nested under this route) is open, or — just as
+  // important — closing: the moment "Leave" is clicked the drawer plays its
+  // own slide-shut animation before the URL actually changes, and this list
+  // is what sits behind it the whole time. When the drawer was reached from
+  // somewhere else entirely (`?from=…`: Modules, Assignments, the dashboard),
+  // showing the real table there read as a bug — a flash of the wrong page —
+  // right before landing on the actual entry point. Reached from the list's
+  // own row instead (no `from=`), the list genuinely is what's behind it, so
+  // it still shows, same as before. Rendering nothing for the tagged case
+  // isn't a cross-fade into the real destination, but it beats showing a page
+  // the student never asked for.
+  const quizDrawerOpen = /\/quizzes\/[^/]+/.test(location.pathname) && !!navFromItem(location.search);
 
   // Fetch available repos from GitHub org
   const fetchRepos = async () => {
@@ -740,61 +754,65 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
     <div className="min-h-full relative">
       <Outlet />
 
-      <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Quizzes</h1>
-      </div>
+      {!quizDrawerOpen && (
+        <>
+          <div className="flex items-center justify-between gap-3 mt-2 mb-4">
+            <h1 className="text-lg font-semibold text-ink-1">Quizzes</h1>
+          </div>
 
-      <div className="flex -mb-px relative">
-        {tabs.map((tab, idx) => {
-          const isActive = tab.key === activeTab;
-          const baseZ = tabs.length - idx;
-          const zStyle = { zIndex: isActive ? 10 : baseZ };
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setActiveTab(tab.key)}
-              style={
-                isActive
-                  ? { ...zStyle, color: 'var(--accent)', borderTopColor: 'var(--accent)' }
-                  : zStyle
-              }
-              className={`relative px-4 py-2 text-sm font-medium rounded-t-2xl border whitespace-nowrap transition-colors ${
-                idx > 0 ? '-ml-2' : ''
-              } ${
-                isActive
-                  ? 'bg-panel border-line border-b-transparent'
-                  : 'bg-nav-hover text-ink-3 border-line hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              {tab.label}
-              <span
-                className={`ml-2 text-xs tabular-nums ${isActive ? 'text-ink-3' : 'text-ink-4'}`}
-              >
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+          <div className="flex -mb-px relative">
+            {tabs.map((tab, idx) => {
+              const isActive = tab.key === activeTab;
+              const baseZ = tabs.length - idx;
+              const zStyle = { zIndex: isActive ? 10 : baseZ };
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setActiveTab(tab.key)}
+                  style={
+                    isActive
+                      ? { ...zStyle, color: 'var(--accent)', borderTopColor: 'var(--accent)' }
+                      : zStyle
+                  }
+                  className={`relative px-4 py-2 text-sm font-medium rounded-t-2xl border whitespace-nowrap transition-colors ${
+                    idx > 0 ? '-ml-2' : ''
+                  } ${
+                    isActive
+                      ? 'bg-panel border-line border-b-transparent'
+                      : 'bg-nav-hover text-ink-3 border-line hover:text-gray-800 dark:hover:text-gray-200'
+                  }`}
+                >
+                  {tab.label}
+                  <span
+                    className={`ml-2 text-xs tabular-nums ${isActive ? 'text-ink-3' : 'text-ink-4'}`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-      <section className="rounded-2xl rounded-tl-none bg-panel ring-1 ring-line min-h-[calc(100vh-14rem)] p-5 sm:p-6">
-        <Table
-          columns={columns}
-          dataSource={dataSource}
-          rowKey="id"
-          rowHoverable={false}
-          size="small"
-          scroll={{ x: 'max-content' }}
-          pagination={{ pageSize, defaultCurrent: defaultPage }}
-          rowClassName={record => (record.id === focusQuizId ? '[&>td]:bg-accent-soft!' : '')}
-          expandable={{
-            expandedRowRender: renderAttempts,
-            rowExpandable: record => record.attemptCount > 0,
-          }}
-          locale={{ emptyText }}
-        />
-      </section>
+          <section className="rounded-2xl rounded-tl-none bg-panel ring-1 ring-line min-h-[calc(100vh-14rem)] p-5 sm:p-6">
+            <Table
+              columns={columns}
+              dataSource={dataSource}
+              rowKey="id"
+              rowHoverable={false}
+              size="small"
+              scroll={{ x: 'max-content' }}
+              pagination={{ pageSize, defaultCurrent: defaultPage }}
+              rowClassName={record => (record.id === focusQuizId ? '[&>td]:bg-accent-soft!' : '')}
+              expandable={{
+                expandedRowRender: renderAttempts,
+                rowExpandable: record => record.attemptCount > 0,
+              }}
+              locale={{ emptyText }}
+            />
+          </section>
+        </>
+      )}
 
       {/* Repository selection modal for TAs/admins on code-aware quizzes */}
       <Modal

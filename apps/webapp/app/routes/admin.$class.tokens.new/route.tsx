@@ -35,10 +35,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     action: 'view_form',
   });
 
-  const students = await ClassmojiService.classroomMembership.findUsersByRole(
-    classroom.id,
-    'STUDENT'
-  );
+  const students = await ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT', {
+    // Not the class creator's test student ("Student view").
+    is_test_student: false,
+  });
   return { students };
 };
 

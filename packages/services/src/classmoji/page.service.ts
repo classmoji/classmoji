@@ -2,6 +2,7 @@ import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, { USER_PUBLIC_SELECT } from '@classmoji/database';
 import { titleToIdentifier, RESERVED_PAGE_SLUGS, withLogins } from '@classmoji/utils';
 import { uniqueViolationTarget } from './uniqueViolation.ts';
+import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 import { ContentService } from '../content/ContentService.ts';
 import { getGitProvider } from '../git/index.ts';
 import type { GitLabProvider } from '../git/GitLabProvider.ts';
@@ -865,22 +866,35 @@ export async function findByAssignment(assignmentId: string) {
  * Keyed by assignment id; assignments with no linked page are absent. With
  * `classroomId`, only that classroom's pages count (links are not checked
  * against the classroom when they are written), so a valid link lower in the
- * order is still found.
+ * order is still found. Each page carries `is_draft`, so a caller that must
+ * not show a draft (the student-facing instructions screen) can treat its
+ * pick as absent instead of silently falling through to a lower-order link —
+ * a pin is a promise about one specific page, not "whichever page is
+ * published", so this never substitutes a different, lower-priority link.
+ *
+ * Only an explicit pin (`order: -1`) is a real guarantee: with no pin, every
+ * linked page sits at the column default `0` and the pick falls to
+ * `created_at`, which several pages linked in the same save share (`syncContentLinks`'s
+ * `createMany` writes them in one statement, so they share one `now()`). The
+ * final `id` tiebreak below only keeps that case deterministic across reads —
+ * it does not mean the "first" one is the teacher's intended page. A caller
+ * that must promise a specific page needs the pin, not this fallback.
  */
 export async function findFirstLinkedByAssignmentIds(
   assignmentIds: string[],
   { classroomId }: { classroomId?: string } = {}
 ) {
-  const result: Record<string, { id: string; title: string }> = {};
+  const result: Record<string, { id: string; title: string; is_draft: boolean }> = {};
   if (assignmentIds.length === 0) return result;
 
+  const pageFilter = classroomId ? { classroom_id: classroomId } : {};
   const pageLinks = await getPrisma().pageLink.findMany({
     where: {
       assignment_id: { in: assignmentIds },
-      ...(classroomId ? { page: { classroom_id: classroomId } } : {}),
+      ...(Object.keys(pageFilter).length ? { page: pageFilter } : {}),
     },
-    select: { assignment_id: true, page: { select: { id: true, title: true } } },
-    orderBy: [{ order: 'asc' }, { created_at: 'asc' }],
+    select: { assignment_id: true, page: { select: { id: true, title: true, is_draft: true } } },
+    orderBy: LINKED_RESOURCE_ORDER_BY,
   });
 
   for (const link of pageLinks) {

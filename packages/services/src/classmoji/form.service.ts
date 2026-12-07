@@ -570,7 +570,8 @@ async function resolveOptionSource(
   }
 
   const memberships = await tx.classroomMembership.findMany({
-    where: { classroom_id: classroomId, role: { in: roles } },
+    // The test student is no one's teammate or roster option.
+    where: { classroom_id: classroomId, role: { in: roles }, is_test_student: false },
     select: { user_id: true, user: { select: { name: true, ...GIT_IDENTITY } } },
     orderBy: [{ user: { name: 'asc' } }, { user_id: 'asc' }],
   });

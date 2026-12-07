@@ -274,7 +274,11 @@ export function writeCover(doc: Y.Doc, cover: PageCoverImage | null): void {
   if (cover == null) {
     if (meta.has(COVER_IMAGE_KEY)) meta.delete(COVER_IMAGE_KEY);
   } else if (!deepEqual(meta.get(COVER_IMAGE_KEY), cover)) {
-    meta.set(COVER_IMAGE_KEY, { url: cover.url, position: cover.position });
+    meta.set(COVER_IMAGE_KEY, {
+      url: cover.url,
+      position: cover.position,
+      ...(cover.style ? { style: cover.style } : {}),
+    });
   }
 }
 

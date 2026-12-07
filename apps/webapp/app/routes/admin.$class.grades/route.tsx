@@ -162,6 +162,8 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
           // whose own row takes no override or note (the action refuses it).
           comment: m.user_id === viewerId ? null : m.comment,
           ...(m.user_id === viewerId ? { is_viewer: true } : {}),
+          // The creator's own Student view: listed, tagged "Test student".
+          ...(m.is_test_student ? { is_test_student: true } : {}),
         }))
       ),
     // The columns: every published assignment, grouped under its module in the
@@ -352,7 +354,7 @@ const Grades = ({ loaderData }: Route.ComponentProps) => {
       <Suspense
         fallback={
           <div className="min-h-full">
-            <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Grades</h1>
+            <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Gradebook</h1>
             <Skeleton active />
           </div>
         }
@@ -517,7 +519,12 @@ const studentOfRow = async (
     membershipId,
     caller.classroom.id
   );
-  if (studentId !== null && studentId === caller.userId) {
+  if (
+    studentId !== null &&
+    studentId === caller.userId &&
+    // A creator may grade their own test student.
+    !(await ClassmojiService.classroomMembership.isTestStudent(caller.classroom.id, studentId))
+  ) {
     await recordRefusal(request, caller, { tool: 'web:admin.grades', reason: 'self' });
     return { refused: { error: 'You cannot set your own letter or note.' } };
   }

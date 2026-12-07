@@ -4,7 +4,8 @@ import { useLocation } from 'react-router';
 import { Button } from 'antd';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
-import { isReleased } from '@classmoji/utils';
+import { isReleased, resolveRepoAssignmentHref } from '@classmoji/utils';
+import { withNavFrom } from '~/utils/navFrom';
 import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
@@ -57,12 +58,18 @@ const moduleView = (
   assignments: m.assignments.map(a => {
     // A student's view of an assignment that has not reached them yet, the
     // same two states the Assignments page shows. Scheduled: its release date
-    // is ahead (a REPO one already in their repo is simply open). Preparing: a
-    // released REPO assignment not in their repo yet. Staff see neither.
+    // is ahead (a REPO one already in their repo is simply open) — staff see
+    // the full row instead, since Modules (unlike Assignments) is where they
+    // preview a scheduled or draft row's content before it opens. Preparing: a
+    // released REPO assignment not in this viewer's repo yet — computed the
+    // same way for everyone, staff included, because it only asks whether
+    // THIS viewer's own repo exists yet, the same question
+    // studentCoursework.service.ts's PREPARING row asks with no staff
+    // exception; it protects nothing a staff view needs to keep hidden.
     const inRepo = a.type === 'REPO' && inViewersRepo.has(a.id);
     const released = isReleased(a.release_at, now);
     const opensAt = !isStaff && !released && !inRepo ? a.release_at : null;
-    const preparing = !isStaff && a.type === 'REPO' && released && !inRepo;
+    const preparing = a.type === 'REPO' && released && !inRepo;
     // Until it opens a scheduled assignment is its title and dates, no more:
     // no quiz or form to open, no attached page or deck.
     const scheduled = opensAt !== null;
@@ -251,7 +258,7 @@ type LoadedModules = Extract<Awaited<ReturnType<typeof loader>>, { enabled: true
 // item: the module's assignments (a REPO one links to the viewer's own issue
 // and shows their submission state; quiz and form ones open the quiz or form)
 // and its pages and slides.
-const buildModuleLeaves = (
+export const buildModuleLeaves = (
   module: LoadedModules[number],
   raByAssignmentId: Record<string, AnyRepoAssignment>,
   ctx: StudentTreeCtx
@@ -285,8 +292,19 @@ const buildModuleLeaves = (
         ? ctx.selfFormedByRepositoryId?.[a.repository_id]
         : undefined;
       const beingSetUp = a.preparing && !(selfFormed && !selfFormed.hasTeam);
+      // A being-set-up row still links, same as the Assignments tab
+      // (studentCoursework.service.ts's PREPARING row): the destination page
+      // itself shows the "being set up" state, so there is always something
+      // to land on, even before the viewer has their own repo or issue.
+      const href = beingSetUp
+        ? withNavFrom(
+            resolveRepoAssignmentHref(ctx.classSlug, String(a.id), true, ctx.rolePrefix).href!,
+            'modules'
+          )
+        : leaf.href;
       leaves.push({
         ...leaf,
+        href,
         submissionNode: beingSetUp ? (
           <CourseworkStatusPill status="PREPARING" />
         ) : (
@@ -522,6 +540,8 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
                 });
               }}
               isStaff={isStaff}
+              classSlug={classSlug}
+              rolePrefix={rolePrefix}
             />
           ))}
         </div>

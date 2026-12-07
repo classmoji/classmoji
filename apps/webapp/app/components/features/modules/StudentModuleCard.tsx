@@ -1,8 +1,9 @@
 import { Fragment } from 'react';
+import { useNavigate } from 'react-router';
 import { Tag } from 'antd';
 import { IconChevronDown, IconChevronRight, type Icon } from '@tabler/icons-react';
 
-import { usePagePeek } from '~/components/features/pages';
+import { inAppPageUrl } from '~/components/features/pages';
 import { TYPE_META, typeLabel } from './moduleItemMeta';
 import type { ModuleTreeNode } from './ReadOnlyModulesTree';
 
@@ -22,6 +23,9 @@ interface StudentModuleCardProps {
   onToggle: () => void;
   /** Staff preview drafts; the card chips them instead of hiding them. */
   isStaff: boolean;
+  classSlug: string;
+  /** 'student' or 'assistant' — which Modules a page row's breadcrumb leads back to. */
+  rolePrefix: string;
 }
 
 /** The kind a leaf reads as, and its icon, mirroring the admin card's rows. */
@@ -69,8 +73,10 @@ const StudentModuleCard = ({
   expanded,
   onToggle,
   isStaff,
+  classSlug,
+  rolePrefix,
 }: StudentModuleCardProps) => {
-  const peek = usePagePeek();
+  const navigate = useNavigate();
   // Content reads first, then what is due; each group keeps the module's order.
   const ordered = [
     ...leaves.filter(n => groupOf(n) === 'Content'),
@@ -137,14 +143,31 @@ const StudentModuleCard = ({
                   ) : null;
                 const { label, icon: RowIcon } = kindOf(node);
                 const titleText = typeof node.name === 'string' ? node.name : '';
-                // The whole row is the link: pages peek in place, everything
-                // else opens its own app. Repository rows keep their team action.
+                // The whole row is the link. A page opens in the same docked
+                // view its own "Open"/"Continue" CTA opens it in (so the
+                // breadcrumb there can name this module) — never a new tab. An
+                // assignment or quiz is just as much an in-app webapp route as
+                // a page is (`resolveRepoAssignmentHref` and the quiz leaf's
+                // href are both always same-origin), so those navigate too.
+                // Only a genuinely different app's screen leaves this one: a
+                // form (same tab — a real cross-origin page load, not a popup)
+                // or a slide deck (kept as a new tab on purpose, so it can run
+                // alongside the module tree rather than replacing it).
                 const open =
-                  node.pageId && peek
-                    ? () => peek.openPeek({ pageId: node.pageId!, title: titleText })
-                    : node.href
-                      ? () => window.open(node.href, '_blank', 'noreferrer')
-                      : undefined;
+                  node.pageId && classSlug
+                    ? () =>
+                        navigate(
+                          `${inAppPageUrl(rolePrefix, classSlug, node.pageId!)}?moduleId=${encodeURIComponent(module.id)}`
+                        )
+                    : !node.href
+                      ? undefined
+                      : node.resourceIcon === 'slide'
+                        ? () => window.open(node.href, '_blank', 'noreferrer')
+                        : node.resourceIcon === 'form'
+                          ? () => {
+                              window.location.href = node.href!;
+                            }
+                          : () => navigate(node.href!);
                 const rowProps = {
                   role: open ? ('link' as const) : undefined,
                   tabIndex: open ? 0 : undefined,
@@ -180,9 +203,11 @@ const StudentModuleCard = ({
                           <RowIcon size={18} className="text-gray-400" />
                           <span className="min-w-0 truncate text-ink-1 group-hover:underline underline-offset-2 decoration-ink-3">
                             {/* The "Assignments" section heading already says what these
-                                are; only a quiz or form row needs its kind spelled out. */}
+                                are; only a quiz or form row needs its kind spelled out.
+                                A space inside the bold span, not a margin after it: a
+                                margin breaks the hover underline into two segments. */}
                             {label !== 'Assignment' && (
-                              <span className="font-semibold mr-2">{label}:</span>
+                              <span className="font-semibold">{label}: </span>
                             )}
                             {node.name}
                           </span>
@@ -200,7 +225,9 @@ const StudentModuleCard = ({
                         >
                           <RowIcon size={18} className="text-gray-400 shrink-0" />
                           <span className="min-w-0 flex-1 truncate text-ink-1 group-hover:underline underline-offset-2 decoration-ink-3">
-                            <span className="font-semibold mr-2">{label}:</span>
+                            {/* A space inside the bold span, not a margin after it: a
+                                margin breaks the hover underline into two segments. */}
+                            <span className="font-semibold">{label}: </span>
                             {node.name}
                           </span>
                           {node.statusNode}

@@ -1,16 +1,20 @@
-import { useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
 import { App, Table, Button, Tag, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
 import { useCallout } from '@classmoji/ui-components';
-import { IconEye, IconArrowLeft, IconClock, IconTrophy } from '@tabler/icons-react';
+import { IconEye, IconClock, IconTrophy, IconChevronLeft } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { TrophyOutlined, PlayCircleOutlined, ClearOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import { UserThumbnailView, SectionHeader, QuizLateWaiverButton } from '~/components';
 import Emoji from '~/components/ui/display/Emoji';
-import { LateWaivedChip, QuizGradeEmoji } from '~/components/features/quiz/QuizGradeEmoji';
+import {
+  CountedEmoji,
+  LateWaivedChip,
+  QuizGradeEmoji,
+} from '~/components/features/quiz/QuizGradeEmoji';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import { formatDuration } from '~/utils/quizUtils';
@@ -26,6 +30,7 @@ import {
 import { namedAction } from '~/utils/namedAction.server';
 import { assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { navFromItem } from '~/utils/navFrom';
 
 dayjs.extend(relativeTime);
 
@@ -99,13 +104,7 @@ const CurrentScoreCell = ({ student }: { student: QuizStudent }) => {
         adjusted={student.countingAdjusted}
         orphaned={student.countingOrphaned}
       />
-      {student.countedEmoji && (
-        <Tooltip title="What it counts for after the late penalty">
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-orange-700 dark:text-orange-300">
-            → <Emoji emoji={student.countedEmoji} fontSize={16} />
-          </span>
-        </Tooltip>
-      )}
+      <CountedEmoji emoji={student.countedEmoji} size={16} />
       {pill}
     </span>
   );
@@ -346,7 +345,18 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
   const fetcher = useFetcher();
   // Served under every prefix this route's gate allows (/admin, /teacher and /assistant),
   // so links stay on the prefix the user arrived on.
-  const rolePrefix = useLocation().pathname.split('/')[1];
+  const location = useLocation();
+  const rolePrefix = location.pathname.split('/')[1];
+
+  // Reached from the module card, the flat Assignments list, Grading,
+  // Repositories or Calendar (each via the assignment page's redirect, which
+  // forwards `from`), or straight from the Quizzes list, which sets none —
+  // Quizzes is this page's own natural parent, so it's the default.
+  const navFrom = navFromItem(location.search);
+  const backLabel = navFrom?.label ?? 'Quizzes';
+  const backTo = navFrom
+    ? `/${rolePrefix}/${classSlug}${navFrom.link}`
+    : `/${rolePrefix}/${classSlug}/quizzes`;
 
   // Repo selection state for code-aware quiz preview
   const [repoModalVisible, setRepoModalVisible] = useState(false);
@@ -882,10 +892,17 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
           <Button
             type="text"
             className="text-gray-600! hover:text-gray-900! dark:text-gray-100! dark:hover:text-white!"
-            icon={<IconArrowLeft size={20} />}
-            onClick={() => navigate(`/${rolePrefix}/${classSlug}/quizzes`)}
-            aria-label="Back to quizzes"
+            icon={<IconChevronLeft size={20} />}
+            onClick={() => navigate(backTo)}
+            aria-label={`Back to ${backLabel.toLowerCase()}`}
           />
+          <Link
+            to={backTo}
+            className="text-sm text-ink-2 hover:text-ink-1 shrink-0"
+          >
+            {backLabel}
+          </Link>
+          <span className="text-ink-3 shrink-0">/</span>
           <h1 className="text-lg font-semibold text-ink-1 truncate">Quiz: {quiz.name}</h1>
         </div>
 

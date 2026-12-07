@@ -165,9 +165,23 @@ export function sectionViewerFromMemberships(
 export const sectionViewer = async ({
   userId,
   classroomId,
+  roleCeiling,
 }: {
   userId: string;
   classroomId: string;
+  /**
+   * Clamp every membership row's role down to this before deriving the rest
+   * of `SectionViewer` — never raises capability, same identity, just a lower
+   * effective role for every field derived from it (canEditAnyState,
+   * revealAll, canViewDrafts, ...). This is what lets the pages app's
+   * embedded reader compute capability as if the viewer's role were no
+   * higher than ASSISTANT or STUDENT, regardless of their real role, when an
+   * owner or teacher is browsing through the webapp's `/student/...` or
+   * `/assistant/...` to see what that role actually sees (an intentional,
+   * documented pattern) — see apps/pages' roleCeiling.ts. Omitted/null: no
+   * change, every existing caller is unaffected.
+   */
+  roleCeiling?: Role | null;
 }): Promise<SectionViewer> => {
   if (!isSectionId(userId) || !isSectionId(classroomId)) return { ...NO_SECTION_VIEWER };
 
@@ -175,7 +189,16 @@ export const sectionViewer = async ({
     where: { user_id: userId, classroom_id: classroomId },
     select: { role: true, has_accepted_invite: true },
   });
-  return sectionViewerFromMemberships(rows);
+  const clamped = roleCeiling
+    ? rows.map(row => ({
+        ...row,
+        role:
+          (ROLE_PRIORITY[row.role] ?? 0) > (ROLE_PRIORITY[roleCeiling] ?? 0)
+            ? roleCeiling
+            : row.role,
+      }))
+    : rows;
+  return sectionViewerFromMemberships(clamped);
 };
 
 export interface ReaderState {
