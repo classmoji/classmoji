@@ -53,6 +53,10 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
 - The emoji grading picker's (`EmojiGradeOptions.tsx`) selected-fill was a literal `#ffebc2`, no dark
   variant — on a dark page the selected grade showed a stark pale-yellow pill (see Screenshots).
   Replaced with `var(--amber-bg)`, the same warm token family already used for amber chips/banners.
+- Finished the list-page-title migration: five pages (Pages, Repositories, Gradebook, Ask Moji
+  insights, Grading) were still on the old `text-base font-semibold text-gray-600 dark:text-gray-400`
+  convention while every other list page (26 routes) — and AGENTS.md's own Standard Page Layout spec
+  — had already moved to `text-lg font-semibold text-ink-1` (see Screenshots).
 
 ## Why?
 
@@ -112,6 +116,15 @@ before/after is shown.
 | --- | --- | --- |
 | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/emoji-grade-selected-fill/before-dark.png" width="200"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/emoji-grade-selected-fill/after-light.png" width="200"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/emoji-grade-selected-fill/after-dark.png" width="200"> |
 
+### List-page titles finished migrating to the token-based look
+
+One representative page (Gradebook) shown; the other four (Pages, Repositories, Ask Moji insights,
+Grading) are the identical one-line change.
+
+| Before | After |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/list-page-title-migration/before.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/list-page-title-migration/after.png" width="320"> |
+
 ## How to test
 
 1. Hover/click a "Save changes"/"Parse students"/"Add student(s)" button on the calendar event
@@ -125,7 +138,9 @@ before/after is shown.
    top — its border should tint faintly green, not stay unchanged.
 4. In dark mode, open a submission's grading panel (gradebook → a "to grade" cell) and pick an emoji
    grade — its selected pill should be a warm dark amber, not a stark pale-yellow square.
-5.
+5. Open Pages, Repositories, Gradebook, Ask Moji insights (if enabled) and Grading — each page title
+   should be the larger, darker-ink style every other list page already uses.
+6.
 
 ## Checklist
 
