@@ -13,7 +13,9 @@
 
 import { expect, test } from '@playwright/test';
 import {
+  PAGE_COVER_MESSAGE,
   PAGE_NAV_MESSAGE,
+  buildCoverMessage,
   buildEmbeddedPageHref,
   buildNavMessage,
   resolveEmbedParentOrigin,
@@ -210,5 +212,39 @@ test.describe('resolveNavGridHref', () => {
         'embed=true'
       )
     ).toBe('/x%20y/a%2Fb?embed=true');
+  });
+});
+
+test.describe('the cover message and coverHost', () => {
+  test('buildCoverMessage carries the page, its cover url and position', () => {
+    expect(
+      buildCoverMessage({
+        classroomSlug: 'cs1',
+        pageId: 'p1',
+        url: 'https://x/c.png',
+        position: 30,
+      })
+    ).toEqual({
+      type: PAGE_COVER_MESSAGE,
+      classroomSlug: 'cs1',
+      pageId: 'p1',
+      url: 'https://x/c.png',
+      position: 30,
+    });
+    expect(
+      buildCoverMessage({ classroomSlug: 'cs1', pageId: 'p1', url: null, position: 50 }).url
+    ).toBeNull();
+  });
+
+  test('an in-frame link keeps coverHost, and never invents it', () => {
+    expect(
+      buildEmbeddedPageHref(
+        'cs1',
+        'p2',
+        '?embed=true&parentOrigin=http%3A%2F%2Fa.test&coverHost=true'
+      )
+    ).toBe('/cs1/p2?embed=true&parentOrigin=http%3A%2F%2Fa.test&coverHost=true');
+    expect(buildEmbeddedPageHref('cs1', 'p2', '?embed=true')).toBe('/cs1/p2?embed=true');
+    expect(buildEmbeddedPageHref('cs1', 'p2', '?coverHost=1')).toBe('/cs1/p2');
   });
 });

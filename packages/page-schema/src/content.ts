@@ -16,9 +16,19 @@ export interface PageBlock {
   children?: PageBlock[];
 }
 
+/**
+ * How a cover is displayed. Absent on `PageCoverImage` reads as `'inset'` —
+ * the traditional boxed cover rendered inline, the default everywhere
+ * (including the only style outside the windowed embed). `'glass'` is the
+ * full-bleed cover drawn behind the editor window's chrome, an instructor's
+ * choice there.
+ */
+export type PageCoverStyle = 'glass' | 'inset';
+
 export interface PageCoverImage {
   url: string;
   position: number;
+  style?: PageCoverStyle;
 }
 
 export interface PageContent<Block = unknown> {

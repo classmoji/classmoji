@@ -87,4 +87,5 @@ export {
   type PageBlock,
   type PageContent,
   type PageCoverImage,
+  type PageCoverStyle,
 } from './content.ts';

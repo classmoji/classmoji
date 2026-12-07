@@ -718,7 +718,13 @@ const ModuleCard = ({
               const { label, published } = describeItem(item);
               const edit = () => {
                 if (item.item_type === 'PAGE' && item.page) {
-                  navigate(`/${rolePrefix}/${classSlug}/pages/${item.page.id}`);
+                  // `moduleId` lets the page's breadcrumb say "Modules /
+                  // {this module}" instead of falling back to generic
+                  // "Pages" — same treatment as StudentModuleCard's own
+                  // page rows.
+                  navigate(
+                    `/${rolePrefix}/${classSlug}/pages/${item.page.id}?moduleId=${encodeURIComponent(module.id)}`
+                  );
                 } else if (item.item_type === 'SLIDE' && item.slide) {
                   window.open(`${slidesUrl}/${item.slide.id}`, '_blank');
                 } else if (item.item_type === 'QUIZ' && quizzesVisible) {

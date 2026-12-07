@@ -1,4 +1,6 @@
 import { useCallback, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
@@ -40,17 +42,41 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
   const pagesNav = await loadPagesNav(classroom.id);
 
+  // Arriving from the Modules tree (StudentModuleCard) names the module it
+  // was opened from, so the breadcrumb can show the real trail ("Modules /
+  // {module} / {page}") instead of the generic "Pages" header — every other
+  // entry point (a notification link, the fallback pages directory) sends no
+  // `moduleId`, and keeps that generic header. Loaded, not trusted blindly:
+  // a hand-edited id for another classroom's module, or an unpublished one a
+  // student should never see named, answers with no module here, same as
+  // sending none at all.
+  const moduleId = new URL(request.url).searchParams.get('moduleId');
+  const trailModule = moduleId ? await ClassmojiService.module.findById(moduleId) : null;
+  const module =
+    trailModule && trailModule.classroom_id === classroom.id && trailModule.is_published
+      ? { id: trailModule.id, title: trailModule.title }
+      : null;
+
   return {
     page: { id: page.id, title: page.title },
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
     siteOrigin: pagesNav.siteOrigin,
     siteSlugByPageId: pagesNav.siteSlugByPageId,
+    module,
   };
 };
 
 const Component = ({ loaderData, params }: Route.ComponentProps) => {
-  const { page, pagesUrl, siteOrigin, siteSlugByPageId } = loaderData;
+  const { page, pagesUrl, siteOrigin, siteSlugByPageId, module } = loaderData;
   const classSlug = params.class!;
+  const navigate = useNavigate();
+  // Read off the URL, not hardcoded '/student': this route is also served
+  // under /assistant (a re-export), whose breadcrumb must lead back to ITS
+  // own Modules, not the student one.
+  const rolePrefix = useLocation().pathname.split('/')[1];
+  const crumbPath = module
+    ? `/${rolePrefix}/${classSlug}/modules`
+    : `/${rolePrefix}/${classSlug}/pages`;
 
   const [current, setCurrent] = useState({ pageId: page.id, title: page.title });
   const onNav = useCallback(
@@ -71,10 +97,33 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full relative">
-      <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Pages</h1>
-      </div>
-      <div className="flex h-[calc(100vh-9.5rem)] min-h-[420px] flex-col overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+      <nav
+        aria-label="Breadcrumb"
+        className="flex items-center gap-1.5 mt-2 mb-4 text-sm text-gray-500 dark:text-gray-400 flex-wrap"
+      >
+        <button
+          type="button"
+          onClick={() => navigate(crumbPath)}
+          className="hover:text-gray-800 dark:hover:text-gray-200"
+          aria-label={module ? 'Back to Modules' : 'Back to Pages'}
+        >
+          <IconChevronLeft size={16} className="shrink-0" />
+        </button>
+        <Link to={crumbPath} className="hover:text-gray-800 dark:hover:text-gray-200">
+          {module ? 'Modules' : 'Pages'}
+        </Link>
+        {module && (
+          <>
+            <IconChevronRight size={14} className="shrink-0 text-gray-400 dark:text-gray-600" />
+            <span className="truncate max-w-[16rem]">{module.title}</span>
+          </>
+        )}
+        <IconChevronRight size={14} className="shrink-0 text-gray-400 dark:text-gray-600" />
+        <span className="font-semibold text-gray-700 dark:text-gray-200 truncate max-w-[20rem]">
+          {current.title}
+        </span>
+      </nav>
+      <div className="min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
         <PageViewPanel
           variant="docked"
           pagesUrl={pagesUrl}
@@ -85,6 +134,9 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
           onNav={onNav}
           homeRef={page.id}
           homeTitle={page.title}
+          showTitle={false}
+          autoHeight
+          roleCeiling={rolePrefix === 'assistant' ? 'ASSISTANT' : 'STUDENT'}
         />
       </div>
     </div>

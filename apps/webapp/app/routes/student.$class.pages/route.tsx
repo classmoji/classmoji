@@ -99,7 +99,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
     return (
       <div className="min-h-full relative">
         {Title}
-        <div className="flex h-[calc(100vh-9.5rem)] min-h-[420px] flex-col overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+        <div className="min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
           <PageViewPanel
             variant="docked"
             pagesUrl={pagesUrl}
@@ -110,6 +110,8 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
             onNav={onNav}
             homeRef={homePage.id}
             homeTitle={homePage.title}
+            autoHeight
+            roleCeiling={rolePath === '/assistant' ? 'ASSISTANT' : 'STUDENT'}
           />
         </div>
       </div>
