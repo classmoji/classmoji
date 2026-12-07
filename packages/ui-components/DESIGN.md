@@ -237,9 +237,7 @@ form labels) stays Title Case or sentence case; there is no other legitimate ALL
   text, inputs, a button, anchored to a trigger (`TokenExtensionPopover.tsx`: `trigger="click"`, a
   titled card with a `Space.Compact` input and a primary `Button`). `title`, `content`, `trigger`,
   `placement`. Picks up the shared `antd.css` shadow restoration (`.ant-popover-container`) and the
-  theme's primary color on any `Button` inside it. **Open drift**: the panel itself stays white in
-  dark mode (live-tested on `TokenExtensionPopover.tsx`) — unlike a portaled `Modal`/`Drawer`, it
-  doesn't pick up the page's dark theme; not yet understood why.
+  theme's primary color on any `Button` inside it.
 - **`clickBurst`** (`@classmoji/ui-components/click-burst`) — infrastructure, installed once per app
   root. Auto-plays on every control click app-wide (colored via `--burst-color`); not normally
   called directly.
