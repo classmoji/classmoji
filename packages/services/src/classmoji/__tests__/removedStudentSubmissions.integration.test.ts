@@ -9,7 +9,9 @@
  *   - team repos always count;
  *   - findByRepository and findByAssignmentId filter only when asked (sync and
  *     creation must still see every repo);
- *   - grading_report and the grader-load counts leave the removed student out;
+ *   - grading_report, the grader-load counts and the dashboard stats (grading
+ *     progress, grader progress, late count, assignment health) leave the
+ *     removed student out;
  *   - re-adding the student brings their rows back.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -17,6 +19,8 @@ import getPrisma from '@classmoji/database';
 import * as gitRepo from '../gitRepo.service.ts';
 import * as gitRepoAssignment from '../gitRepoAssignment.service.ts';
 import * as graders from '../gitRepoAssignmentGrader.service.ts';
+import * as helper from '../helper.service.ts';
+import * as dashboard from '../dashboard.service.ts';
 import { RUN_DB_SUITES, createTwoClassrooms, type TwoClassrooms } from './helpers/twoClassrooms.ts';
 
 describe.skipIf(!RUN_DB_SUITES)("removed students' submissions (integration)", () => {
@@ -143,6 +147,29 @@ describe.skipIf(!RUN_DB_SUITES)("removed students' submissions (integration)", (
 
   it('grader load counts only ungraded work of students on the roster', async () => {
     expect(await graders.countUngradedSlotsByGrader(fx.X.id)).toEqual({ [fx.X.assistantId]: 1 });
+  });
+
+  describe('dashboard stats', () => {
+    it('grading progress: 1 of the 2 counted submissions graded', async () => {
+      const rows = await helper.findClassroomGradingProgressPerAssignment(fx.X.id);
+      expect(rows.find(r => r.id === fx.X.assignmentId)?.progress).toBe(50);
+    });
+
+    it('grader progress: 2 assigned, 1 completed', async () => {
+      const rows = await graders.findGradersProgress(fx.X.id);
+      expect(rows.find(r => r.id === fx.X.assistantId)).toMatchObject({ total: 2, completed: 1 });
+    });
+
+    it('late count: only the counted submissions', async () => {
+      expect((await gitRepoAssignment.getLateCount(fx.X.slug)).total).toBe(2);
+    });
+
+    it('assignment health: the submission rate never counts a removed student', async () => {
+      const rows = await dashboard.assignmentHealth(fx.X.id);
+      // X's one enrolled student submitted; the removed student's submission
+      // would make it 2 of 1.
+      expect(rows.find(r => r.assignmentId === fx.X.assignmentId)?.submissionRate).toBe(1);
+    });
   });
 
   it('re-adding the student brings their submission back', async () => {

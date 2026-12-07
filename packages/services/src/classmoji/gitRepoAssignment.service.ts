@@ -18,7 +18,7 @@ import {
   withLogins,
 } from '@classmoji/utils';
 import { findClassroomGitProvider } from './classroomGitProvider.ts';
-import { onRosterRepoWhere } from './gitRepo.service.ts';
+import { onRosterOf, onRosterRepoWhere } from './gitRepo.service.ts';
 import type { GitProvider, IssueStatus, Prisma } from '@classmoji/database/client';
 import { getGitProvider } from '../git/index.ts';
 import {
@@ -1410,7 +1410,11 @@ export const isCountedLate = (row: CountedLateRow) =>
 export const getLateCount = async (classroomSlug: string) => {
   const repoAssignments = await getPrisma().gitRepoAssignment.findMany({
     where: {
-      git_repo: { classroom: { slug: classroomSlug } },
+      // Removed students left out, as the submission lists do (#927).
+      git_repo: {
+        classroom: { slug: classroomSlug },
+        ...onRosterOf({ classroom: { slug: classroomSlug } }),
+      },
     },
     select: {
       closed_at: true,

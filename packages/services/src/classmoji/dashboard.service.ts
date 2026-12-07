@@ -18,6 +18,7 @@
  */
 
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
+import { onRosterRepoWhere } from './gitRepo.service.ts';
 import {
   DEFAULT_EMOJI_GRADE_MAPPINGS,
   displayUsername,
@@ -392,6 +393,8 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
         id: true,
         title: true,
         git_repo_assignments: {
+          // Students on the roster (and teams), as the enrolled count below (#927).
+          where: { git_repo: onRosterRepoWhere(classroomId) },
           select: {
             id: true,
             closed_at: true,
