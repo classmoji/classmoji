@@ -30,16 +30,23 @@ Small UI bugs and polish items, each independent of the others.
 
 Fixes #
 
+## Depends on
+
+This branch merged in #1159 (`feat/owner-assignments-tab`, base `staging`) so the cleanup items
+also apply to the owner Assignments tab's new screens. The stated commit/file count includes that
+PR's content until it lands and this branch rebases off `staging`.
+
 ## Screenshots (if UI changes)
 
 ### Comment bubble blocked the block menu's "Step" item
 
 Selecting a heading's text raised the "Comment" bubble; opening that same block's drag-handle
 menu (the six dots) then rendered the menu partly underneath the bubble, with no way to click
-"Step" (or whatever else fell under it). The bubble's `z-[60]` (`z-[60]` fixed + portal on this
-branch's current code) outranked BlockNote's own floating UI, which reserves `z-index: 20` for its
-menus/toolbars. Lowered it to `z-10`, below that floor, so BlockNote's menu always stays on top and
-dismisses normally on an outside click.
+"Step" (or whatever else fell under it). The bubble's `z-[60]` outranked BlockNote's own floating
+UI, which reserves `z-index: 20` for its menus/toolbars. Lowered it to `z-10`, below that floor, so
+BlockNote's menu always stays on top and dismisses normally on an outside click. (After merging
+#1159, the bubble is positioned `absolute` in-tree rather than portaled to `document.body` — that
+positioning change is unrelated to this fix; the `z-10` value carried over unchanged.)
 
 **Light mode:**
 
