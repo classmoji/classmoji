@@ -9,7 +9,7 @@ const row = (classroom: string, role: string, accepted = true, test = false) => 
   is_test_student: test,
 });
 
-describe('class memberships (one card per class, "Switch role")', () => {
+describe('class memberships (one card per class, "View as")', () => {
   it('shows a class creator once, at Owner, whatever the row order', () => {
     const rows = [
       row('x', 'STUDENT', true, true),
@@ -40,7 +40,7 @@ describe('class memberships (one card per class, "Switch role")', () => {
     expect(onePerClass([row('x', 'STUDENT', false)], r => r.classroom)).toHaveLength(1);
   });
 
-  it('"Switch role" lists accepted roles only, most privileged first', () => {
+  it('"View as" lists accepted roles only, most privileged first', () => {
     const rows = [
       row('x', 'STUDENT', true, true),
       row('x', 'TEACHER'),

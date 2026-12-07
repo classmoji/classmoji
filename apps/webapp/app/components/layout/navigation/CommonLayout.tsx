@@ -12,7 +12,6 @@ import { routes, routeCategories, DEMO_ORG_ID, getThemeByKey } from '~/constants
 import OrgSelect from './OrgSelect';
 import useStore from '~/store';
 import {
-  StudentViewBar,
   ViewAsMenu,
   viewAsRowsFor,
   type ViewAsMembership,
@@ -144,11 +143,8 @@ const CommonLayout = ({
   const roleSettings = useRoleSettings();
   const rootData = useRouteLoaderData<typeof rootLoader>('root');
   const { user, memberships = [], quizzesAvailable = false } = rootData ?? {};
-  // The roles this person holds in this class ("Switch role"), and whether they
-  // are in Student view (their test student) right now.
+  // The roles this person holds in this class ("View as").
   const viewAsRows = viewAsRowsFor(memberships as ViewAsMembership[], classroom?.id);
-  const inStudentView =
-    role === 'STUDENT' && viewAsRows.some(r => r.role === 'STUDENT' && r.is_test_student);
   // The root loader's `askMojiAvailable` for this classroom (for a
   // member). The insights entry follows it, like the sidebar button.
   const askMojiAvailable = rootData?.askMoji?.available === true;
@@ -696,15 +692,12 @@ const CommonLayout = ({
                 top-right action button of its own. Left off a page editor
                 path: its own windowed header already shows viewers. Left off
                 the grading tab: its own header shows viewers too. */}
-            {inStudentView && params.class && (
-              <StudentViewBar rows={viewAsRows} classSlug={params.class} />
-            )}
             {(showViewers || showViewAs) && (
               <div className="hidden sm:flex items-center justify-end gap-3 -mt-1 mb-1">
                 {showViewers && (
                   <RecentViewers viewers={recentViewers} groupByRole={groupViewersByRole} />
                 )}
-                {/* "Switch role" (a class creator's roles and Student view), at the
+                {/* "View as" (a class creator's roles and Student view), at the
                     top right like Canvas's Student View button. */}
                 {showViewAs && params.class && (
                   <ViewAsMenu rows={viewAsRows} currentRole={role} classSlug={params.class} />

@@ -22,7 +22,7 @@ export const classHomeFor = (role: string, classSlug: string) => {
   return role === 'STUDENT' ? `${path}/${classSlug}` : `${path}/${classSlug}/dashboard`;
 };
 
-/** This person's rows in one class that "Switch role" can switch between. */
+/** This person's rows in one class that "View as" can switch between. */
 export const viewAsRowsFor = (
   memberships: readonly ViewAsMembership[],
   classroomId: string | number | undefined
@@ -34,7 +34,7 @@ export const viewAsRowsFor = (
         .filter((r, _, all) => r.role !== 'TEACHER' || !all.some(o => o.role === 'OWNER'));
 
 /**
- * "Switch role": switch between the roles you hold in this class (a class creator
+ * "View as": switch between the roles you hold in this class (a class creator
  * holds Owner, Teacher, Assistant and a test student, "Student view"). Shown at
  * the top right of the content, like Canvas's Student View button. Renders
  * nothing for someone holding a single role.
@@ -64,7 +64,7 @@ export function ViewAsMenu({
             type: 'group',
             label: (
               <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
-                Switch role
+                View as
               </span>
             ),
             children: rows.map(r => ({
@@ -88,10 +88,10 @@ export function ViewAsMenu({
       <button
         type="button"
         className="btn inline-flex items-center gap-2"
-        aria-label={`Switch role: ${labelOf(current) ?? current.role.toLowerCase()}`}
+        aria-label={`View as: ${labelOf(current) ?? current.role.toLowerCase()}`}
       >
         <IconEye size={16} stroke={1.75} aria-hidden />
-        <span>Switch role</span>
+        <span>View as</span>
         {labelOf(current) ? (
           <span className="text-xs font-semibold uppercase tracking-[0.04em] text-ink-2">
             {labelOf(current)}
@@ -102,39 +102,5 @@ export function ViewAsMenu({
         <IconChevronDown size={14} className="text-ink-4" aria-hidden />
       </button>
     </Dropdown>
-  );
-}
-
-/**
- * Shown across the top of the content while a class creator is in Student
- * view (their test student). Leave returns to their highest staff role.
- */
-export function StudentViewBar({
-  rows,
-  classSlug,
-}: {
-  rows: ViewAsMembership[];
-  classSlug: string;
-}) {
-  const navigate = useNavigate();
-  const staff = rows.find(r => r.role !== 'STUDENT');
-  return (
-    <div
-      role="status"
-      className="fixed top-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-4 rounded-xl border border-amber-bord bg-amber-bg px-4 py-2.5 text-sm text-amber-ink shadow-lg"
-    >
-      <span>
-        <strong className="font-semibold">You&apos;re in student view.</strong>
-      </span>
-      {staff && (
-        <button
-          type="button"
-          className="btn"
-          onClick={() => navigate(classHomeFor(staff.role, classSlug))}
-        >
-          Leave student view
-        </button>
-      )}
-    </div>
   );
 }
