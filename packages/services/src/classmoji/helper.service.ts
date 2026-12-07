@@ -1,5 +1,5 @@
 import { findTeamsByUserId } from './teamMembership.service.ts';
-import { findMany as findRepositories } from './gitRepo.service.ts';
+import { findMany as findRepositories, onRosterRepoWhere } from './gitRepo.service.ts';
 import { findByClassroomId as findEmojiMappingsByClassroomId } from './emojiMapping.service.ts';
 import { findRepositoriesPerStudent } from './user.service.ts';
 import * as classroomService from './classroom.service.ts';
@@ -96,9 +96,11 @@ export const findRegradeOptionsForStudent = async (userId: string, classroomSlug
   return [...own, ...fromTeams];
 };
 
+/** Per-assignment grading progress, removed students left out (onRosterRepoWhere, #927). */
 export const findClassroomGradingProgressPerAssignment = async (classroomId: string) => {
   let numberOfAssignments = await getPrisma().gitRepoAssignment.groupBy({
     where: {
+      git_repo: onRosterRepoWhere(classroomId),
       assignment: {
         module: { classroom_id: classroomId },
         is_extra_credit: false,
@@ -110,6 +112,7 @@ export const findClassroomGradingProgressPerAssignment = async (classroomId: str
 
   const numExtraCreditAssignments = await getPrisma().gitRepoAssignment.groupBy({
     where: {
+      git_repo: onRosterRepoWhere(classroomId),
       status: 'CLOSED',
       assignment: {
         module: { classroom_id: classroomId },
@@ -124,6 +127,7 @@ export const findClassroomGradingProgressPerAssignment = async (classroomId: str
 
   let gradedAssignments = await getPrisma().gitRepoAssignment.groupBy({
     where: {
+      git_repo: onRosterRepoWhere(classroomId),
       assignment: {
         module: { classroom_id: classroomId },
         is_extra_credit: false,
@@ -138,6 +142,7 @@ export const findClassroomGradingProgressPerAssignment = async (classroomId: str
 
   const extraCreditGradedAssignments = await getPrisma().gitRepoAssignment.groupBy({
     where: {
+      git_repo: onRosterRepoWhere(classroomId),
       status: 'CLOSED',
       assignment: {
         module: { classroom_id: classroomId },

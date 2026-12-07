@@ -66,13 +66,8 @@ interface GraderProgress {
  */
 export const findGradersProgress = async (classroomId: string) => {
   const assignmentGraders = await getPrisma().gitRepoAssignmentGrader.findMany({
-    where: {
-      git_repo_assignment: {
-        git_repo: {
-          classroom_id: classroomId,
-        },
-      },
-    },
+    // Removed students' submissions are no one's work (#927).
+    where: { git_repo_assignment: { git_repo: onRosterRepoWhere(classroomId) } },
     include: {
       grader: { include: GIT_IDENTITY },
       git_repo_assignment: {
