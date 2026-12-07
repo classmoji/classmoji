@@ -14,11 +14,15 @@
 import { registerToolDefinition } from '../mcp/registry.ts';
 import { whoamiTool } from './whoami.ts';
 import { billingStatusTool } from './billing.ts';
+import { classroomCreateOptionsTool, classroomCreateTool } from './classroomCreate.ts';
+import { importJobGetTool, importJobRetryTool } from './importJobs.ts';
 import { feedbackReadTool, feedbackWriteTool, feedbackDeleteTool } from './feedback.ts';
 import { readTools } from './reads.ts';
 import { gradeAddTool, gradeRemoveTool, gradeRemoveAllTool } from './grades.ts';
 import { graderAssignTool, graderUnassignTool, graderAssignBulkTool } from './graders.ts';
 import { submissionLateOverrideTool } from './lateOverride.ts';
+import { studentGradeUpdateTool } from './studentGrade.ts';
+import { submissionFeedbackUpdateTool } from './submissionFeedback.ts';
 import { emojiMappingUpsertTool, letterGradeMappingUpsertTool } from './mappings.ts';
 import { assignmentCreateTool, assignmentUpdateTool, assignmentDeleteTool } from './assignments.ts';
 import { regradeCreateTool, regradeResolveTool } from './regrades.ts';
@@ -145,6 +149,17 @@ export function registerAllTools(): void {
   // The caller's own plan (Settings → Billing).
   registerToolDefinition(billingStatusTool);
 
+  // Creating a classroom (any signed-in user, no classroom: roles null), as
+  // the web's create wizard does. Hidden from Ask Moji and refused under View
+  // as; reading one's own options writes no audit row, and the create's rows
+  // are written by the services for the creator (creatorActor).
+  registerToolDefinition(classroomCreateOptionsTool);
+  registerToolDefinition(classroomCreateTool);
+  // The import a create started (OWNER of that classroom): its status, and a
+  // retry of a failed one (rows written by the import service).
+  registerToolDefinition(importJobGetTool);
+  registerToolDefinition(importJobRetryTool);
+
   // The platform-wide feedback board (/feedback): any signed-in user, no
   // classroom (roles: null). No audit rows, by decision: the webapp writes
   // none for the board either.
@@ -165,6 +180,14 @@ export function registerAllTools(): void {
   // Late-penalty exemption (OWNER+TEACHER — the web shield button's tier); one
   // submission, a list, or every submission of an assignment.
   registerToolDefinition(submissionLateOverrideTool);
+
+  // A student's letter override and private staff note (OWNER+TEACHER — the
+  // gradebook's feedback modal and the student report).
+  registerToolDefinition(studentGradeUpdateTool);
+
+  // A submission's feedback text (teaching team, the grading tier): the one
+  // shared text the student reads once the assignment's grades are released.
+  registerToolDefinition(submissionFeedbackUpdateTool);
 
   // Grader assignment: single add/remove OWNER+TEACHER (the web assignment
   // page); bulk (OWNER, the web assign-graders route) distributes across a

@@ -173,6 +173,7 @@ describe('the extension is a delivery format, not part of the public_id', () => 
     expect(out).toEqual({
       text: '<video src="media://m1"></video><video src="media://m1"></video>',
       replaced: 2,
+      publicIds: [TEAM],
     });
   });
 

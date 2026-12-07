@@ -8,10 +8,25 @@
  * progress on REPO assignments.
  */
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { openToStudents, titleToIdentifier, withLogins } from '@classmoji/utils';
+import {
+  feedbackPlaceRefusal,
+  openToStudents,
+  resolveFeedbackPlaceUpdate,
+  titleToIdentifier,
+  withLogins,
+  type FeedbackPlace,
+  type FeedbackPlaceRefusal,
+} from '@classmoji/utils';
 import type { AssignmentType, Prisma } from '@classmoji/database/client';
 import * as entitlementService from './entitlement.service.ts';
 import * as notificationService from './notification.service.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  type AuditActor,
+  type ServiceAudit,
+} from './audit.service.ts';
+import { reorderAuditData } from './orderAudit.ts';
 import {
   QUIZ_ASSIGNMENT_CREATE_REFUSAL,
   QUIZ_ASSIGNMENT_DELETE_REFUSAL,
@@ -23,6 +38,27 @@ import {
 
 /** The Prisma client, or an interactive transaction's client. */
 type Db = Prisma.TransactionClient;
+
+/**
+ * A write that names a feedback place the assignment cannot have
+ * (`feedbackPlaceRefusal` in @classmoji/utils): `reason` is the rule's typed
+ * answer, for the web and MCP to word themselves. Nothing has been written.
+ */
+export class FeedbackPlaceError extends Error {
+  reason: FeedbackPlaceRefusal;
+
+  constructor(reason: FeedbackPlaceRefusal) {
+    super(`Feedback place refused: ${reason}`);
+    this.name = 'FeedbackPlaceError';
+    this.reason = reason;
+  }
+}
+
+/** A Prisma update value as written (`x` or `{ set: x }`). */
+const plainValue = (value: unknown): unknown =>
+  value !== null && typeof value === 'object' && 'set' in value
+    ? (value as { set: unknown }).set
+    : value;
 
 /**
  * Find an Assignment by ID
@@ -331,31 +367,6 @@ export const publishReleased = async (repositoryId: string) => {
   });
 };
 
-export const findForReleaseByRepository = async (
-  repositoryId: string,
-  assignmentIds?: string[]
-) => {
-  return getPrisma().assignment.findMany({
-    where: {
-      type: 'REPO',
-      repository_id: repositoryId,
-      is_published: false,
-      ...(assignmentIds && assignmentIds.length > 0 ? { id: { in: assignmentIds } } : {}),
-    },
-    include: {
-      repository: {
-        include: {
-          classroom: {
-            include: {
-              git_organization: true,
-            },
-          },
-        },
-      },
-    },
-  });
-};
-
 /**
  * Create an Assignment
  * @param {Object} data - Assignment data
@@ -428,6 +439,16 @@ const weightToStore = (weight: number | undefined | null) => Number(weight ?? 10
 
 const createWith = async (db: Db, data: Prisma.AssignmentUncheckedCreateInput) => {
   const type = await validateTarget(data, db);
+  // A place named by the caller follows the one rule (REPO only, offered, and
+  // ISSUE with issue submission); left out, the row takes the default.
+  if (data.feedback_place !== undefined) {
+    const reason = feedbackPlaceRefusal({
+      type,
+      submissionMode: data.submission_mode ?? 'ISSUE',
+      place: data.feedback_place,
+    });
+    if (reason) throw new FeedbackPlaceError(reason);
+  }
   return db.assignment.create({
     data: {
       ...data,
@@ -479,25 +500,74 @@ export const createMany = async (assignments: Prisma.AssignmentUncheckedCreateIn
  * @param {Object} updates - Fields to update
  * @returns {Promise<Object>}
  */
-export const update = async (id: string, updates: Prisma.AssignmentUpdateInput) => {
+export const update = async (id: string, updates: Prisma.AssignmentUpdateInput) =>
+  (await updateWithPrevious(id, updates)).updated;
+
+/**
+ * `update`, also answering the fields it read just before writing (under the
+ * row lock), so a caller can tell what its own write changed (the release
+ * job: whether its write is the one that published a draft).
+ *
+ * `emailGradedStudents: false` withholds the email of a grades release (the
+ * "Graded" notice of a false→true flip of `grades_released`): the students
+ * still get the bell item. Every other notice this write sends, a due date
+ * change's included, emails as usual.
+ */
+export const updateWithPrevious = async (
+  id: string,
+  updates: Prisma.AssignmentUpdateInput,
+  options: NotifyAfterUpdateOptions = {}
+) => {
   // One transaction: a QUIZ row's quiz is mirrored from the row as written
   // (read back, so any update shape the caller used is covered). The row is
   // locked before the previous values are read, so two writes at once see
   // each other's result and a publish is announced once.
   const { previous, updated } = await getPrisma().$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM assignments WHERE id = ${id} FOR UPDATE`;
+    // Every column a caller of this path writes, so a caller can tell which
+    // of them its write changed (MCP assignment_update's audit row).
     const previous = await tx.assignment.findUnique({
       where: { id },
       select: {
+        title: true,
         student_deadline: true,
+        grader_deadline: true,
+        weight: true,
         grades_released: true,
         is_published: true,
         release_at: true,
+        closes_at: true,
+        tokens_per_hour: true,
+        type: true,
+        submission_mode: true,
+        feedback_place: true,
       },
     });
+    // The feedback place, checked against the row as locked: a place sent is
+    // refused or written; a mode moving off ISSUE takes an Issue place back
+    // to In Classmoji in this same write.
+    let data = updates;
+    if (previous && ('feedback_place' in updates || 'submission_mode' in updates)) {
+      const resolved = resolveFeedbackPlaceUpdate({
+        type: previous.type,
+        current: {
+          submissionMode: previous.submission_mode,
+          feedbackPlace: previous.feedback_place,
+        },
+        submissionMode:
+          'submission_mode' in updates
+            ? (plainValue(updates.submission_mode) as string | undefined)
+            : undefined,
+        feedbackPlace: 'feedback_place' in updates ? plainValue(updates.feedback_place) : undefined,
+      });
+      if (!resolved.ok) throw new FeedbackPlaceError(resolved.reason);
+      if (resolved.feedbackPlace !== undefined) {
+        data = { ...updates, feedback_place: resolved.feedbackPlace };
+      }
+    }
     const updated = await tx.assignment.update({
       where: { id },
-      data: updates,
+      data,
       include: {
         module: true,
         repository: true,
@@ -509,10 +579,102 @@ export const update = async (id: string, updates: Prisma.AssignmentUpdateInput) 
   });
 
   // Notifications only once the write has committed.
-  await notifyAfterUpdate(id, updates, previous, updated);
+  await notifyAfterUpdate(id, updates, previous, updated, options);
 
-  return updated;
+  return { previous, updated };
 };
+
+/**
+ * Release (or hide) an assignment's grades to its students: the notifying
+ * write `update` makes (a false→true flip notifies the graded students: a
+ * bell item, and an email unless `emailStudents` is false). The caller has
+ * checked the assignment belongs to `classroomId`.
+ *
+ * When the flag changed, one audit row is written for `actor` after the
+ * write (`recordGradesReleased`). A repeat that changes nothing records
+ * nothing.
+ */
+export const setGradesReleased = async ({
+  assignmentId,
+  classroomId,
+  released,
+  emailStudents = true,
+  actor,
+}: {
+  assignmentId: string;
+  classroomId: string;
+  released: boolean;
+  /** False: a release sends the bell item only, no email. Default true. */
+  emailStudents?: boolean;
+  /** Who the change is recorded for; null writes no audit row. */
+  actor: AuditActor | null;
+}): Promise<{ changed: boolean; audit: ServiceAudit }> => {
+  const { previous, updated } = await updateWithPrevious(
+    assignmentId,
+    { grades_released: released },
+    { emailGradedStudents: emailStudents }
+  );
+  return recordGradesReleased({
+    assignmentId,
+    classroomId,
+    previous,
+    updated,
+    emailStudents,
+    actor,
+  });
+};
+
+/**
+ * The audit row of a grades release, for a write that has already been made
+ * through `updateWithPrevious` (by `setGradesReleased`, or by a caller whose
+ * one write also sets other fields: MCP assignment_update): from the value it
+ * replaced and the value it wrote. When the flag changed, one row for
+ * `actor` (ASSIGNMENT, UPDATE: `fields: ['grades_released']`, `values`,
+ * `value` and `previous`, plus `email_students: false` on a release made
+ * without the students' email), the same whichever caller made the write;
+ * when it did not, none.
+ */
+export const recordGradesReleased = async ({
+  assignmentId,
+  classroomId,
+  previous,
+  updated,
+  emailStudents = true,
+  actor,
+}: {
+  assignmentId: string;
+  classroomId: string;
+  previous: { grades_released: boolean } | null;
+  updated: { grades_released: boolean };
+  /** What the write passed as `emailGradedStudents`. Default true. */
+  emailStudents?: boolean;
+  actor: AuditActor | null;
+}): Promise<{ changed: boolean; audit: ServiceAudit }> => {
+  if (previous?.grades_released === updated.grades_released) {
+    return { changed: false, audit: NO_SERVICE_AUDIT };
+  }
+  const values = { grades_released: updated.grades_released };
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'ASSIGNMENT',
+    resourceId: assignmentId,
+    action: 'UPDATE',
+    data: {
+      fields: ['grades_released'],
+      values,
+      value: JSON.stringify(values),
+      previous: { grades_released: previous?.grades_released ?? null },
+      ...(updated.grades_released && !emailStudents ? { email_students: false } : {}),
+    },
+  });
+  return { changed: true, audit };
+};
+
+/** Options of `updateWithPrevious` and `notifyAfterUpdate`. */
+export interface NotifyAfterUpdateOptions {
+  /** False: a grades release sends its bell item only, no email. Default true. */
+  emailGradedStudents?: boolean;
+}
 
 type AssignmentNotificationSnapshot = {
   student_deadline: Date | null;
@@ -541,6 +703,9 @@ type AssignmentNotificationSnapshot = {
  *
  * A QUIZ row that goes from unpublished to published tells the class through
  * the quiz publish notice (`notifyQuizPublished`), whichever path published it.
+ *
+ * `options.emailGradedStudents: false` makes the graded notice bell-only; it
+ * changes no other notice.
  */
 export const notifyAfterUpdate = async (
   id: string,
@@ -562,7 +727,8 @@ export const notifyAfterUpdate = async (
     module: { classroom_id: string };
     repository?: { is_published: boolean } | null;
     form?: { status: string } | null;
-  }
+  },
+  options: NotifyAfterUpdateOptions = {}
 ) => {
   const now = new Date();
   if (updated.type === 'QUIZ' && previous && !previous.is_published && updated.is_published) {
@@ -621,6 +787,7 @@ export const notifyAfterUpdate = async (
           resourceType: 'assignment',
           resourceId: id,
           title: `Graded: ${updated.title}`,
+          email: options.emailGradedStudents !== false,
         });
       }
     });
@@ -635,6 +802,12 @@ export interface AssignmentWriteInput {
   type: AssignmentTargetType;
   /** REPO assignments only: ISSUE (close an issue) or REPO (a push submits). */
   submission_mode?: SubmissionModeInput;
+  /**
+   * REPO assignments only: where feedback goes (`FEEDBACK_PLACES_OFFERED`;
+   * ISSUE needs submission_mode ISSUE). Left out: the default (IN_APP) on
+   * create, unchanged on update. Refused with `FeedbackPlaceError`.
+   */
+  feedback_place?: FeedbackPlace;
   repository_id?: string | null;
   quiz_id?: string | null;
   form_id?: string | null;
@@ -763,6 +936,8 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
     module_id: input.module_id,
     type: input.type,
     submission_mode: input.type === 'REPO' ? (input.submission_mode ?? 'ISSUE') : 'ISSUE',
+    // Checked by `create` (FeedbackPlaceError): a quiz or form names none.
+    ...(input.feedback_place !== undefined ? { feedback_place: input.feedback_place } : {}),
     repository_id: input.repository_id ?? null,
     quiz_id: input.quiz_id ?? null,
     form_id: input.form_id ?? null,
@@ -786,6 +961,14 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
  * (change the kind by deleting and recreating); everything else is editable.
  * Notifications fire exactly as they do for `update`. On a QUIZ row the quiz
  * is mirrored in the same transaction (a new title renames the quiz).
+ *
+ * The feedback place is decided under the row lock from the row as it stands
+ * (`resolveFeedbackPlaceUpdate`): a place sent is checked against the mode the
+ * row will have and refused with `FeedbackPlaceError` (nothing written); a
+ * mode moving to push while the place is Issue, with no place sent, sets In
+ * Classmoji in the same write. The answer's `feedbackPlaceReset` says so,
+ * for the caller's audit row (`feedback_place` among its fields). Stored
+ * feedback text is never touched.
  */
 export const updateInClassroom = async (
   id: string,
@@ -846,7 +1029,7 @@ export const updateInClassroom = async (
   if (input.tokens_per_hour !== undefined) data.tokens_per_hour = input.tokens_per_hour;
   if (input.grades_released !== undefined) data.grades_released = input.grades_released;
 
-  const { before, updated } = await prisma.$transaction(async tx => {
+  const { before, updated, feedbackPlaceReset } = await prisma.$transaction(async tx => {
     // Locked, then read again: the publish state and deadline the
     // notifications compare against are the ones this write replaced.
     await tx.$queryRaw`SELECT id FROM assignments WHERE id = ${id} FOR UPDATE`;
@@ -857,8 +1040,23 @@ export const updateInClassroom = async (
         grades_released: true,
         is_published: true,
         release_at: true,
+        type: true,
+        submission_mode: true,
+        feedback_place: true,
       },
     });
+    let feedbackPlaceReset = false;
+    if (before && (input.feedback_place !== undefined || data.submission_mode !== undefined)) {
+      const resolved = resolveFeedbackPlaceUpdate({
+        type: before.type,
+        current: { submissionMode: before.submission_mode, feedbackPlace: before.feedback_place },
+        submissionMode: data.submission_mode as string | undefined,
+        feedbackPlace: input.feedback_place,
+      });
+      if (!resolved.ok) throw new FeedbackPlaceError(resolved.reason);
+      if (resolved.feedbackPlace !== undefined) data.feedback_place = resolved.feedbackPlace;
+      feedbackPlaceReset = resolved.reset;
+    }
     const row = await tx.assignment.update({
       where: { id },
       data,
@@ -866,12 +1064,12 @@ export const updateInClassroom = async (
     });
     await syncContentLinks(id, input.page_ids, input.slide_ids, tx);
     if (row.type === 'QUIZ') await mirrorQuizFromAssignment(tx, row);
-    return { before, updated: row };
+    return { before, updated: row, feedbackPlaceReset };
   });
 
   await notifyAfterUpdate(id, data, before ?? previous, updated);
 
-  return updated;
+  return Object.assign(updated, { feedbackPlaceReset });
 };
 
 /** Delete an assignment the classroom owns. Submissions and grades cascade. */
@@ -881,15 +1079,33 @@ export const updateInClassroom = async (
  * The module is proven to belong to the classroom first, and the list has to
  * name every assignment in it — a partial list would leave the rest behind on
  * stale positions.
+ *
+ * Recorded for `actor` when the order changed: MODULES / UPDATE on the
+ * module, `kind: 'ASSIGNMENTS'`, with the assignments that moved and their new
+ * places (`orderAudit.ts`), read against the order in place under the module
+ * row's lock. The same order again, or `actor: null`: no row.
  */
 export const reorderInModule = async (
   moduleId: string,
   orderedAssignmentIds: string[],
-  classroomId: string
-) =>
-  getPrisma().$transaction(tx =>
+  classroomId: string,
+  actor: AuditActor | null
+): Promise<{ audit: ServiceAudit }> => {
+  const { before } = await getPrisma().$transaction(tx =>
     reorderInModuleTx(tx, moduleId, orderedAssignmentIds, classroomId)
   );
+  const change = reorderAuditData('ASSIGNMENTS', before, orderedAssignmentIds);
+  const audit = change
+    ? await recordForActor(actor, {
+        classroomId,
+        resourceType: 'MODULES',
+        resourceId: moduleId,
+        action: 'UPDATE',
+        data: change,
+      })
+    : NO_SERVICE_AUDIT;
+  return { audit };
+};
 
 /** Whether `ordered` names exactly the ids in `existing`, each once. */
 const sameIdSet = (existing: Iterable<string>, ordered: string[]) => {
@@ -902,7 +1118,11 @@ const sameIdSet = (existing: Iterable<string>, ordered: string[]) => {
   );
 };
 
-/** `reorderInModule` inside the caller's transaction. */
+/**
+ * `reorderInModule` inside the caller's transaction. Records nothing; returns
+ * the module's assignments in the order they showed before the write
+ * (`before`), for the caller's row.
+ */
 export const reorderInModuleTx = async (
   tx: Db,
   moduleId: string,
@@ -922,6 +1142,7 @@ export const reorderInModuleTx = async (
 
   const existing = await tx.assignment.findMany({
     where: { module_id: moduleId },
+    orderBy: MODULE_ORDER,
     select: { id: true },
   });
   if (
@@ -939,6 +1160,7 @@ export const reorderInModuleTx = async (
       data: { position: index },
     });
   }
+  return { before: existing.map(a => a.id) };
 };
 
 /**
@@ -950,16 +1172,52 @@ export const reorderInModuleTx = async (
  * Only the module changes: weight, deadlines, grades and submissions travel
  * with the assignment, and the course grade is a weighted mean over all of
  * them, so which module holds it does not move any number.
+ *
+ * A move is recorded for `actor` as the MCP's assignment_update records one:
+ * ASSIGNMENT / UPDATE with `fields: ['module_id']`, `values`, `from_module_id`
+ * (and `value`, their digest), plus the `position` it landed on. A plain
+ * reorder (the module it is already in) is recorded as `reorderInModule`
+ * records one. `actor: null`: no row.
  */
 export const moveToModule = async (
   assignmentId: string,
   toModuleId: string,
   orderedAssignmentIds: string[],
-  classroomId: string
-) =>
-  getPrisma().$transaction(tx =>
+  classroomId: string,
+  actor: AuditActor | null
+): Promise<{ audit: ServiceAudit }> => {
+  const { fromModuleId, before } = await getPrisma().$transaction(tx =>
     moveToModuleTx(tx, assignmentId, toModuleId, orderedAssignmentIds, classroomId)
   );
+  if (fromModuleId === toModuleId) {
+    const change = reorderAuditData('ASSIGNMENTS', before, orderedAssignmentIds);
+    const audit = change
+      ? await recordForActor(actor, {
+          classroomId,
+          resourceType: 'MODULES',
+          resourceId: toModuleId,
+          action: 'UPDATE',
+          data: change,
+        })
+      : NO_SERVICE_AUDIT;
+    return { audit };
+  }
+  const values = { module_id: toModuleId };
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'ASSIGNMENT',
+    resourceId: assignmentId,
+    action: 'UPDATE',
+    data: {
+      fields: ['module_id'],
+      values,
+      from_module_id: fromModuleId,
+      value: JSON.stringify({ ...values, from_module_id: fromModuleId }),
+      position: orderedAssignmentIds.indexOf(assignmentId),
+    },
+  });
+  return { audit };
+};
 
 /**
  * `moveToModule` inside the caller's transaction. Everything is checked
@@ -967,7 +1225,8 @@ export const moveToModule = async (
  * assignment is, and the ordering names exactly the target's assignments plus
  * the moved one), then the move, the target's order and the source's
  * compaction land together. Both module rows are locked in id order, as
- * `moveToModuleEnd` and `module.deleteById` lock them.
+ * `moveToModuleEnd` and `module.deleteById` lock them. Records nothing;
+ * returns the module it came from and, for a plain reorder, the order before.
  */
 export const moveToModuleTx = async (
   tx: Db,
@@ -1009,7 +1268,7 @@ export const moveToModuleTx = async (
       data: { module_id: toModuleId },
     });
   }
-  await reorderInModuleTx(tx, toModuleId, orderedAssignmentIds, classroomId);
+  const { before } = await reorderInModuleTx(tx, toModuleId, orderedAssignmentIds, classroomId);
 
   if (fromModuleId !== toModuleId) {
     const remaining = await tx.assignment.findMany({
@@ -1021,6 +1280,7 @@ export const moveToModuleTx = async (
       await tx.assignment.update({ where: { id: row.id }, data: { position: index } });
     }
   }
+  return { fromModuleId, before };
 };
 
 // One module's assignments in display order: the hand-arranged position, then

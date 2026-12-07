@@ -74,6 +74,7 @@ describe('assertSourceAccess', () => {
     expect(where.classroom_id).toBe('source-classroom');
     expect(where.user_id).toBe('user-1');
     expect([...where.role.in].sort()).toEqual(['OWNER', 'TEACHER']);
+    expect(where.has_accepted_invite).toBe(true);
   });
 
   // Guards the obvious regression in the other direction: quietly re-narrowing

@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLoaderData, Link, useFetcher, data } from 'react-router';
 import { Popconfirm, Modal, Input, Tooltip, Spin } from 'antd';
@@ -6,6 +7,7 @@ import { useToast } from '~/hooks';
 import getPrisma from '@classmoji/database';
 import { getAuthSession, assertSlideAccess } from '@classmoji/auth/server';
 import { UploadTooLargeError, readLimitedFormData } from '@classmoji/utils/upload-limit';
+import { reportError } from '@classmoji/utils/error-report';
 import { ClassmojiService } from '@classmoji/services';
 import { ContentService } from '@classmoji/content';
 import { isDeckSlide, slideService } from '@classmoji/services/slides';
@@ -14,6 +16,8 @@ import { enqueueDeckThumbnail } from '~/utils/deckThumbnailEnqueue.server';
 import { deckOnlyMessage, isDeckKind } from '~/utils/slideKind';
 import { classroomWriteRefusal } from '~/utils/classroomWrites';
 import { liveEditingEnv, notifyDeckMeta } from '~/utils/collab/collab.server';
+import { auditActor } from '@classmoji/auth/audit-actor';
+import { recordAudit } from '~/utils/audit.server';
 
 /**
  * What ONE card is built from — the whole of what this page sends the browser.
@@ -174,6 +178,34 @@ const writeRefusal = (access: Awaited<ReturnType<typeof assertSlideAccess>>, int
     { intent }
   );
 
+/**
+ * The audit row of a change this list made to a deck (SLIDES), for the caller
+ * the deck's gate admitted, written after the change; a failed write is
+ * reported (`audit_miss`), never thrown. `edit` access always resolves a role.
+ */
+const auditSlideChange = async (
+  request: Request,
+  access: Awaited<ReturnType<typeof assertSlideAccess>>,
+  row: {
+    action: 'CREATE' | 'UPDATE';
+    tool: `slides:${string}`;
+    slideId: string;
+    data: Record<string, unknown>;
+  }
+) => {
+  const role = access.membership?.role;
+  if (!access.userId || !role) return;
+  await recordAudit(request, {
+    user_id: access.userId,
+    classroom_id: access.slide.classroom_id,
+    role,
+    resource_type: 'SLIDES',
+    resource_id: row.slideId,
+    action: row.action,
+    data: { tool: row.tool, ...row.data },
+  });
+};
+
 export const action = async ({ request }: { request: Request }) => {
   // A session before the body is touched. Every intent needs one — each is
   // gated by `assertSlideAccess` below, which refuses an anonymous caller — and
@@ -216,15 +248,37 @@ export const action = async ({ request }: { request: Request }) => {
         error instanceof Error ? error.message : 'You do not have permission to delete this slide';
       return { error: message };
     }
+    await recordMutationRefusal(
+      request,
+      {
+        userId: access.userId,
+        classroom: {
+          id: access.slide.classroom_id,
+          status: (access.slide.classroom as { status?: string } | undefined)?.status,
+        },
+        role: access.membership?.role,
+      },
+      'slides:list.delete'
+    );
     const locked = writeRefusal(access, 'delete');
     if (locked) return locked;
 
-    // Delete the slide (no theme cleanup for simple deletion).
+    // Delete the slide (no theme cleanup for simple deletion). The service
+    // records the deleted deck for the caller.
     try {
-      await slideService.deleteSlide({ slideId, deleteTheme: false });
+      await slideService.deleteSlide({
+        slideId,
+        deleteTheme: false,
+        actor: await auditActor(
+          request,
+          { userId: access.userId as string, membership: access.membership },
+          'slides:slide.delete'
+        ),
+      });
       return { success: true, intent: 'delete', deletedSlideId: slideId };
     } catch (error: unknown) {
       console.error('Failed to delete slide:', error);
+      reportError(error, { surface: 'slides.list_action', tags: { intent: 'delete' } });
       const message = error instanceof Error ? error.message : 'Failed to delete slide';
       return { error: message };
     }
@@ -293,6 +347,18 @@ export const action = async ({ request }: { request: Request }) => {
         error instanceof Error ? error.message : 'You do not have permission to rename this slide';
       return { error: message };
     }
+    await recordMutationRefusal(
+      request,
+      {
+        userId: access.userId,
+        classroom: {
+          id: access.slide.classroom_id,
+          status: (access.slide.classroom as { status?: string } | undefined)?.status,
+        },
+        role: access.membership?.role,
+      },
+      'slides:list.rename'
+    );
     const locked = writeRefusal(access, 'rename');
     if (locked) return locked;
 
@@ -310,6 +376,16 @@ export const action = async ({ request }: { request: Request }) => {
       });
       const { classroom, kind, ...slide } = updated;
 
+      // As MCP `slide_update` records it: the field, never the title.
+      if (slide.title !== access.slide.title) {
+        await auditSlideChange(request, access, {
+          action: 'UPDATE',
+          tool: 'slides:slide.rename',
+          slideId: slide.id,
+          data: { fields: ['title'] },
+        });
+      }
+
       // Update the content manifest
       await ClassmojiService.contentManifest.saveManifest(slide.classroom_id);
 
@@ -320,6 +396,7 @@ export const action = async ({ request }: { request: Request }) => {
       return { success: true, intent: 'rename', slide };
     } catch (error: unknown) {
       console.error('Failed to rename slide:', error);
+      reportError(error, { surface: 'slides.list_action', tags: { intent: 'rename' } });
       const message = error instanceof Error ? error.message : 'Failed to rename slide';
       return { error: message };
     }
@@ -347,6 +424,18 @@ export const action = async ({ request }: { request: Request }) => {
           : 'You do not have permission to duplicate this slide';
       return { error: message };
     }
+    await recordMutationRefusal(
+      request,
+      {
+        userId: access.userId,
+        classroom: {
+          id: access.slide.classroom_id,
+          status: (access.slide.classroom as { status?: string } | undefined)?.status,
+        },
+        role: access.membership?.role,
+      },
+      'slides:list.duplicate'
+    );
     const locked = writeRefusal(access, 'duplicate');
     if (locked) return locked;
 
@@ -380,9 +469,11 @@ export const action = async ({ request }: { request: Request }) => {
         return { error: 'Git organization not configured for this classroom' };
       }
 
-      // A copy is a new slide: same plan limit as creating one, checked before
-      // the folder copy so a refusal leaves nothing in the content repo.
-      await ClassmojiService.planLimits.assertCanCreateContent(slide.classroom_id, 'slides');
+      // A copy is a new deck (the row below is always one): same plan limit as
+      // creating one, checked before the folder copy so a refusal leaves nothing
+      // in the content repo. One value for the kind checked and the kind written.
+      const copyKind = 'DECK' as const;
+      await ClassmojiService.planLimits.assertCanCreateSlide(slide.classroom_id, copyKind);
 
       // Content repo is STORED and user-editable — never re-derived from the namespace.
       const repo = slide.classroom.content_repo;
@@ -434,7 +525,13 @@ export const action = async ({ request }: { request: Request }) => {
         existingPaths = await ClassmojiService.contentAssets.listContentAssetPaths(
           slide.classroom_id
         );
-      } catch {
+      } catch (error: unknown) {
+        // The copy goes ahead treating every asset as new.
+        reportError(error, {
+          surface: 'slides.list_action',
+          level: 'warning',
+          tags: { intent: 'duplicate' },
+        });
         existingPaths = new Set<string>();
       }
 
@@ -530,6 +627,7 @@ export const action = async ({ request }: { request: Request }) => {
           slug: newSlug,
           content_path: newContentPath,
           classroom_id: slide.classroom_id,
+          kind: copyKind,
           created_by: authData.userId || slide.created_by,
           is_draft: slide.is_draft,
           is_public: slide.is_public,
@@ -556,6 +654,14 @@ export const action = async ({ request }: { request: Request }) => {
       // awaited, and unable to fail a duplication that has already committed.
       void ClassmojiService.deckThumbnail.enqueueDeckThumbnail(newSlide.id, slide.classroom_id);
 
+      // The copy is a new deck: recorded on it, naming the deck it copies.
+      await auditSlideChange(request, access, {
+        action: 'CREATE',
+        tool: 'slides:slide.duplicate',
+        slideId: newSlide.id,
+        data: { source_slide_id: slideId, kind: copyKind },
+      });
+
       // Update the content manifest
       await ClassmojiService.contentManifest.saveManifest(slide.classroom_id);
 
@@ -564,6 +670,7 @@ export const action = async ({ request }: { request: Request }) => {
       return { success: true, intent: 'duplicate', newSlide: toSlideCard(newSlide) };
     } catch (error: unknown) {
       console.error('Failed to duplicate slide:', error);
+      reportError(error, { surface: 'slides.list_action', tags: { intent: 'duplicate' } });
       const message = error instanceof Error ? error.message : 'Failed to duplicate slide';
       return { error: message };
     }
@@ -996,6 +1103,9 @@ export default function SlidesIndex() {
         }}
         okText="Rename"
         confirmLoading={isSubmitting}
+        // Remount on each open so the field's autoFocus runs every time (antd 6
+        // would otherwise start focus on the Close button).
+        destroyOnHidden
       >
         <div className="py-4">
           <Input

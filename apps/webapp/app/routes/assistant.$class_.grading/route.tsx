@@ -1,6 +1,7 @@
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
+import { recordView } from '~/utils/viewAudit.server';
 import RepositoryAssignmentsTable from './RepositoryAssignmentsTable';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
@@ -8,10 +9,11 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   // Named so a denial is identifiable rather than the shared default
   // 'TEACHING_RESOURCE'/'access'. Served under /assistant and /teacher alike,
   // and the name describes the resource rather than the prefix.
-  const { userId, classroom } = await requireClassroomTeachingTeam(request, classSlug!, {
+  const gate = await requireClassroomTeachingTeam(request, classSlug!, {
     resourceType: 'GRADING_QUEUE',
     action: 'view_grading_queue',
   });
+  const { userId, classroom } = gate;
   const assignedGraderItems = await ClassmojiService.gitRepoAssignmentGrader.findAssignedByGrader(
     userId,
     classroom.id
@@ -30,6 +32,13 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const instructionPages = await ClassmojiService.page.findFirstLinkedByAssignmentIds([
     ...new Set(allRepositoryAssignments.map(ra => ra.assignment_id)),
   ]);
+
+  // Every submission in the classroom (the MCP's grading-queue row).
+  await recordView(request, gate, {
+    resourceType: 'GIT_REPO_ASSIGNMENT',
+    tool: 'web:grading.view',
+    data: { count: allRepositoryAssignments.length },
+  });
 
   return {
     allRepositoryAssignments,

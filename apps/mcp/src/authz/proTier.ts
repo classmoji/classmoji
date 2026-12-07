@@ -56,7 +56,15 @@ export async function assertProTier(ctx: ToolContext): Promise<void> {
     if (thrown instanceof Response) {
       // Same message the auth helper's 403 body carries, so the three surfaces
       // say the same thing to a user who hits the gate on any of them.
-      throw new ToolError('forbidden', 'This feature requires a Pro subscription');
+      throw new ToolError(
+        'forbidden',
+        'This feature requires a Pro subscription',
+        undefined,
+        undefined,
+        {
+          refusal: 'plan',
+        }
+      );
     }
     throw thrown;
   }

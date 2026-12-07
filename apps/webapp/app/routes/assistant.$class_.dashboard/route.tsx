@@ -5,6 +5,7 @@ import { Skeleton } from 'antd';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
+import { recordView } from '~/utils/viewAudit.server';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import InstallAppBanner from '~/components/features/InstallAppBanner';
 import GradingTabsCard from '../admin.$class.dashboard/GradingTabsCard';
@@ -23,14 +24,11 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   // This loader is served under both /assistant and /teacher (which re-exports
   // it), and the name describes the resource, not the prefix, so it is right
   // for both consumers.
-  const { userId, classroom, membership } = await requireClassroomTeachingTeam(
-    request,
-    classSlug!,
-    {
-      resourceType: 'STAFF_DASHBOARD',
-      action: 'view_dashboard',
-    }
-  );
+  const gate = await requireClassroomTeachingTeam(request, classSlug!, {
+    resourceType: 'STAFF_DASHBOARD',
+    action: 'view_dashboard',
+  });
+  const { userId, classroom, membership } = gate;
 
   const cockpitPromise = Promise.all([
     ClassmojiService.taDashboard.overdueQueue(userId, classroom.id),
@@ -45,7 +43,17 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       ClassmojiService.gitRepoAssignment.findByClassroomId(classroom.id),
       ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
       ClassmojiService.gitRepoAssignmentGrader.findGradersProgress(classroom.id),
-    ]),
+    ]).then(async data => {
+      // Every submission in the classroom (the grading queue's row, as the
+      // grading page and the MCP's grading-queue write it): recorded once the
+      // data is read, before it is streamed.
+      await recordView(request, gate, {
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        tool: 'web:dashboard.grading',
+        data: { count: data[1].length },
+      });
+      return data;
+    }),
     cockpit: cockpitPromise,
     // Teachers cannot browse /admin (that namespace is owner-only), so this is
     // the only dashboard where a teacher can be shown that their classroom's

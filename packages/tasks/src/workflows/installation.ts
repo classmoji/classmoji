@@ -4,7 +4,10 @@ import { retryOnDatabaseBlip } from '../helpers/databaseRetry.ts';
 import getPrisma from '@classmoji/database';
 import {
   GitHubProvider,
+  type InstallationAuditEvent,
   clearInstallationIfMatches,
+  recordInstallationChange,
+  setInstallationIdIfDifferent,
   validateInstallationIdentity,
 } from '@classmoji/services';
 
@@ -14,8 +17,16 @@ interface InstallationPayload {
     account: { id: number; login: string; [key: string]: unknown };
     [key: string]: unknown;
   };
+  /** Who acted on Github (only the login is read, for the system rows). */
+  sender?: { login?: unknown } | null;
   [key: string]: unknown;
 }
+
+/** The task ids, and the sources of the system rows their changes get. */
+const CREATED_SOURCE = 'webhook-new_installation_handler';
+const UNINSTALLED_SOURCE = 'webhook-app_uninstalled_handler';
+const SUSPENDED_SOURCE = 'webhook-app_suspended_handler';
+const UNSUSPENDED_SOURCE = 'webhook-app_unsuspended_handler';
 
 interface AdoptResult {
   success: true;
@@ -45,7 +56,8 @@ interface AdoptResult {
  */
 const adoptInstallation = async (
   payload: InstallationPayload,
-  label: string
+  label: string,
+  audit: { source: string; event: InstallationAuditEvent }
 ): Promise<AdoptResult> => {
   const {
     installation: { id: installationId, account },
@@ -71,6 +83,24 @@ const adoptInstallation = async (
   if (!validation.ok) {
     console.warn(`[${label}] installation=${installationId} rejected: ${validation.reason}`);
     return { success: true, skipped: validation.reason };
+  }
+
+  // Whether this delivery changes the org's installation: the id is written
+  // first only where it differs, and each classroom of the org gets a system
+  // row when it did (a redelivery, or a new org with no classroom, gets none).
+  // The upsert below writes the same id, as it always did.
+  const changed = await setInstallationIdIfDifferent({
+    providerId: validation.synced.provider_id,
+    installationId: validation.synced.github_installation_id,
+  });
+  if (changed > 0) {
+    await recordInstallationChange({
+      providerId: validation.synced.provider_id,
+      source: audit.source,
+      event: audit.event,
+      installationId: validation.synced.github_installation_id,
+      sender: payload.sender?.login,
+    });
   }
 
   // GitHub has just confirmed this installation is live FOR THIS ACCOUNT, so
@@ -104,10 +134,14 @@ const adoptInstallation = async (
  * Classroom creation happens via the UI.
  */
 export const newInstallationHandlerTask = task({
-  id: 'webhook-new_installation_handler',
+  id: CREATED_SOURCE,
   // Github does not redeliver a webhook whose task failed. Safe to repeat: an upsert.
   ...retryOnGitBlip,
-  run: async (payload: InstallationPayload) => adoptInstallation(payload, 'installation.created'),
+  run: async (payload: InstallationPayload) =>
+    adoptInstallation(payload, 'installation.created', {
+      source: CREATED_SOURCE,
+      event: 'installation_created',
+    }),
 });
 
 /**
@@ -120,7 +154,7 @@ export const newInstallationHandlerTask = task({
  * installed and fine. A delivery that no longer matches clears nothing.
  */
 export const appUninstalledHandlerTask = task({
-  id: 'webhook-app_uninstalled_handler',
+  id: UNINSTALLED_SOURCE,
   // Database only, and the clear is conditional, so safe to repeat.
   ...retryOnDatabaseBlip,
   run: async (payload: InstallationPayload) => {
@@ -132,6 +166,16 @@ export const appUninstalledHandlerTask = task({
       providerId: String(account.id),
       installationId: String(installationId),
     });
+    // Only the delivery whose clear landed records it, once per classroom.
+    if (cleared > 0) {
+      await recordInstallationChange({
+        providerId: String(account.id),
+        source: UNINSTALLED_SOURCE,
+        event: 'installation_deleted',
+        installationId: String(installationId),
+        sender: payload.sender?.login,
+      });
+    }
 
     return { success: true, cleared };
   },
@@ -147,7 +191,7 @@ export const appUninstalledHandlerTask = task({
  * it back after re-validating against live GitHub.
  */
 export const appSuspendedHandlerTask = task({
-  id: 'webhook-app_suspended_handler',
+  id: SUSPENDED_SOURCE,
   // Database only, and the clear is conditional, so safe to repeat.
   ...retryOnDatabaseBlip,
   run: async (payload: InstallationPayload) => {
@@ -159,6 +203,16 @@ export const appSuspendedHandlerTask = task({
       providerId: String(account.id),
       installationId: String(installationId),
     });
+    // Only the delivery whose clear landed records it, once per classroom.
+    if (cleared > 0) {
+      await recordInstallationChange({
+        providerId: String(account.id),
+        source: SUSPENDED_SOURCE,
+        event: 'installation_suspended',
+        installationId: String(installationId),
+        sender: payload.sender?.login,
+      });
+    }
 
     return { success: true, cleared };
   },
@@ -173,8 +227,12 @@ export const appSuspendedHandlerTask = task({
  * removed — or re-suspended — must write nothing.
  */
 export const appUnsuspendedHandlerTask = task({
-  id: 'webhook-app_unsuspended_handler',
+  id: UNSUSPENDED_SOURCE,
   // Same adoption as a new installation, so the same retry.
   ...retryOnGitBlip,
-  run: async (payload: InstallationPayload) => adoptInstallation(payload, 'installation.unsuspend'),
+  run: async (payload: InstallationPayload) =>
+    adoptInstallation(payload, 'installation.unsuspend', {
+      source: UNSUSPENDED_SOURCE,
+      event: 'installation_unsuspended',
+    }),
 });

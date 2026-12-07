@@ -6,6 +6,7 @@ import type {
   NotificationType,
 } from '@classmoji/database/client';
 import { tasks } from '@trigger.dev/sdk';
+import { reportError } from '@classmoji/utils/error-report';
 import * as entitlementService from './entitlement.service.ts';
 import { renderEmail } from './notificationEmails.ts';
 
@@ -60,12 +61,18 @@ export interface CreateNotificationsInput {
   resourceId: string;
   title: string;
   metadata?: Prisma.InputJsonValue;
+  /**
+   * False writes the bell rows and sends no email, whatever the recipients'
+   * preferences (a grade release the teacher asked to keep quiet). Default true.
+   */
+  email?: boolean;
 }
 
 /**
  * Create notifications for a set of recipients and enqueue per-user emails
- * for those whose preference is enabled. Failures are logged and swallowed -
- * notifications must never break the primary action.
+ * for those whose preference is enabled (none when `email` is false).
+ * Failures are logged and swallowed - notifications must never break the
+ * primary action.
  */
 export const createNotifications = async (input: CreateNotificationsInput) => {
   const {
@@ -76,6 +83,7 @@ export const createNotifications = async (input: CreateNotificationsInput) => {
     resourceId,
     title,
     metadata,
+    email = true,
   } = input;
 
   const uniqueRecipientUserIds = [...new Set(recipientUserIds.filter(Boolean))];
@@ -98,8 +106,15 @@ export const createNotifications = async (input: CreateNotificationsInput) => {
     });
   } catch (error) {
     console.error('[notifications] createMany failed', { type, error });
+    reportError(error, {
+      surface: 'notify.create',
+      tags: { type },
+      extra: { recipients: uniqueRecipientUserIds.length },
+    });
     return { count: 0 };
   }
+
+  if (!email) return { count: uniqueRecipientUserIds.length };
 
   void enqueueEmails({
     type,
@@ -119,6 +134,7 @@ export const runSafely = async <T>(label: string, fn: () => Promise<T>): Promise
     return await fn();
   } catch (error) {
     console.error(`[notifications] ${label} failed`, { error });
+    reportError(error, { surface: 'notify.run', tags: { label } });
     return null;
   }
 };
@@ -195,9 +211,15 @@ const enqueueEmails = async ({
     } catch (error) {
       // Notifications must never break the primary action.
       console.error('[notifications] email enqueue failed', { type, count: emails.length, error });
+      reportError(error, {
+        surface: 'notify.email_enqueue',
+        tags: { type },
+        extra: { emails: emails.length },
+      });
     }
   } catch (error) {
     console.error('[notifications] enqueueEmails failed', { type, error });
+    reportError(error, { surface: 'notify.email_prepare', tags: { type } });
   }
 };
 

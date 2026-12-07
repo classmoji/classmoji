@@ -11,16 +11,24 @@ import { publishAssignment, publishAssignmentAndRepository, syncAssignment } fro
 import { startContributionsCalculation } from '~/utils/repoContributions.server';
 import { ActionTypes } from '~/constants';
 import { addClassroomAuditLog } from '~/utils/helpers';
+import { auditActor } from '~/utils/auditActor.server';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
 
-  const { classroom, userId, membership } = await requireClassroomAdmin(request, classSlug, {
+  const gate = await requireClassroomAdmin(request, classSlug, {
     resourceType: 'REPOSITORIES',
     action: 'manage_repositories',
   });
+  const { classroom, userId, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.repos'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const terms = gitTerms(isGitLabClassroom(classroom));
@@ -38,15 +46,16 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       : undefined;
   if (typeof assignmentId !== 'string' || !assignmentId) return { error: 'Invalid request.' };
 
-  // One audit row per repository action (CLAUDE.md rule 2), named like the
-  // MCP repo tools' rows so both surfaces read together.
+  // One audit row per repository action that changed something or queued work
+  // (AGENTS.md audit rule), named like the MCP repo tools' rows, and written on the
+  // same rule, so both surfaces read together.
   const auditRepository = (
     action: 'UPDATE' | 'DELETE',
     tool: string,
-    metadata: Record<string, unknown> = {},
-    options: { dedupe?: boolean } = {}
+    metadata: Record<string, unknown> = {}
   ) =>
     addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId,
       role: membership!.role,
@@ -54,19 +63,16 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       resourceType: 'REPOSITORIES',
       resourceId: assignmentId,
       metadata: { tool, ...metadata },
-      ...options,
     });
 
   return namedAction(request, {
     async delete() {
-      const repository = await ClassmojiService.repository.findByIdInClassroom(
+      // The service records the delete with counts of what it removed.
+      await ClassmojiService.repository.deleteById(
         assignmentId,
-        classroom.id
+        classroom.id,
+        await auditActor(request, gate, 'web:repos.delete')
       );
-      await ClassmojiService.repository.deleteById(assignmentId, classroom.id);
-      await auditRepository('DELETE', 'web:repos.delete', {
-        title: repository?.title ?? null,
-      });
 
       return {
         success: `${terms.Repo} deleted`,
@@ -75,13 +81,24 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     },
 
     async publish() {
-      const result = await publishAssignment(classSlug, classroom.id, assignmentId, userId);
+      const outcome = { changed: false };
+      const result = await publishAssignment(
+        classSlug,
+        classroom.id,
+        assignmentId,
+        userId,
+        outcome
+      );
       if (!('error' in result)) {
         const session = 'triggerSession' in result ? result.triggerSession : null;
-        await auditRepository('UPDATE', 'web:repos.publish', {
-          is_published: true,
-          ...(session ? { repos_to_create: session.numReposToCreate / 2 } : {}),
-        });
+        // A row only when this publish changed something or queued
+        // provisioning (MCP repo_publish's rule); a repeat answers the same.
+        if (outcome.changed || session) {
+          await auditRepository('UPDATE', 'web:repos.publish', {
+            is_published: true,
+            ...(session ? { repos_to_create: session.numReposToCreate / 2 } : {}),
+          });
+        }
       }
       return result;
     },
@@ -99,11 +116,12 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       if (!('error' in result)) {
         const session = 'triggerSession' in result ? result.triggerSession : null;
         await addClassroomAuditLog({
+          request,
           classroomId: classroom.id,
           userId,
           role: membership!.role,
           action: 'UPDATE',
-          resourceType: 'ASSIGNMENTS',
+          resourceType: 'ASSIGNMENT',
           resourceId: assignmentId,
           metadata: {
             tool: 'web:repos.publish_assignment',
@@ -124,14 +142,17 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     },
 
     async unpublish() {
-      await ClassmojiService.repository.setPublished(assignmentId, false, classroom.id);
-      await auditRepository('UPDATE', 'web:repos.unpublish', { is_published: false });
+      const { changed } = await ClassmojiService.repository.setPublished(
+        assignmentId,
+        false,
+        classroom.id
+      );
+      // Already unpublished: nothing changed, so no row (the answer is the same).
+      if (changed) await auditRepository('UPDATE', 'web:repos.unpublish', { is_published: false });
       return { success: `${terms.Repo} unpublished` };
     },
 
     async sync() {
-      // Two syncs a few seconds apart are two actions: never folded into one row.
-      const once = { dedupe: false };
       let res: Awaited<ReturnType<typeof syncAssignment>>;
       try {
         res = await syncAssignment(classSlug, classroom.id, assignmentId, userId);
@@ -141,16 +162,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         console.error('[admin.repos] Sync failed:', error);
         // Part of the work was queued before the failure: record what was.
         if (error instanceof RepositorySyncPartialError) {
-          await auditRepository(
-            'UPDATE',
-            'web:repos.sync',
-            {
-              partial: true,
-              repos_to_create: error.reposToCreate,
-              assignments_to_add: error.assignmentsToAdd,
-            },
-            once
-          );
+          await auditRepository('UPDATE', 'web:repos.sync', {
+            partial: true,
+            repos_to_create: error.reposToCreate,
+            assignments_to_add: error.assignmentsToAdd,
+          });
         }
         return { error: 'Sync could not finish. Try again in a minute.' };
       }
@@ -158,15 +174,13 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         triggerSession: { numReposToCreate, numIssuesToCreate },
       } = res;
       // The session counts two runs per repo and per issue (Github + database).
-      await auditRepository(
-        'UPDATE',
-        'web:repos.sync',
-        {
+      // Already in sync: nothing was queued, so no row (MCP repo_sync's rule).
+      if (numReposToCreate + numIssuesToCreate > 0) {
+        await auditRepository('UPDATE', 'web:repos.sync', {
           repos_to_create: numReposToCreate / 2,
           assignments_to_add: numIssuesToCreate / 2,
-        },
-        once
-      );
+        });
+      }
 
       if (numReposToCreate + numIssuesToCreate == 0)
         return {
@@ -186,6 +200,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         return { action: 'CALCULATE_REPO_CONTRIBUTIONS', error: 'Repository not found.' };
       }
       return startContributionsCalculation({
+        request,
         classroom,
         repositoryId: repository.id,
         userId,

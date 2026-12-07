@@ -1449,7 +1449,7 @@ describe.skipIf(!DATABASE_URL)('the authorization server (real Postgres)', () =>
       expect(await grantRows()).toHaveLength(before);
     });
 
-    it('an approval whose row cannot be written answers 500, and the client gets no code', async () => {
+    it('an approval whose row cannot be written still answers with the code: no row, one audit_miss line', async () => {
       const signed = await signedQueryFor(ownCookie);
       const before = (await grantRows()).length;
       await db.$executeRawUnsafe(`
@@ -1459,19 +1459,25 @@ describe.skipIf(!DATABASE_URL)('the authorization server (real Postgres)', () =>
         CREATE TRIGGER it_refuse_grant_row BEFORE INSERT ON platform_audit_logs
         FOR EACH ROW WHEN (NEW.action = 'oauth.consent.grant')
         EXECUTE FUNCTION it_refuse_grant_row()`);
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
       let res: Response;
       try {
         res = await answer(ownCookie, signed, true);
       } finally {
         await db.$executeRawUnsafe('DROP TRIGGER it_refuse_grant_row ON platform_audit_logs');
+        logged.mockRestore();
       }
-      expect(res.status).toBe(500);
-      // The consent page reads the client's redirect from `url`: none, so no
-      // code reaches the client.
-      const text = await res.text();
-      expect(text).not.toContain('"url"');
-      expect(text).not.toMatch(/[?&]code=/);
+      // The consent was stored before the row was tried: the approval stands
+      // and the client gets its code.
+      expect(res.status).toBe(200);
+      const { url } = (await res.json()) as { url: string };
+      expect(new URL(url).searchParams.get('code')).toBeTruthy();
       expect(await grantRows()).toHaveLength(before);
+      const misses = logged.mock.calls.filter(call => call[0] === 'audit_miss');
+      expect(misses).toHaveLength(1);
+      expect(JSON.parse(String(misses[0]![1]))).toMatchObject({
+        row: { action: 'oauth.consent.grant' },
+      });
     });
 
     it('keeps at most 200 characters of the client’s name in the row', async () => {

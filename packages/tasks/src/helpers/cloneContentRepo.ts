@@ -88,6 +88,29 @@ export interface CloneContentRepoPayload {
    * media references are pushed verbatim.
    */
   media?: RolloverMediaCopy;
+  /**
+   * The import's id maps (source page / deck id → the target row's id, decided
+   * before this push) and the two classroom slugs. Links between the course's
+   * own pages and decks are repointed at the copies in the same pass as the
+   * other rewrites (`ClassmojiService.contentImport.rewriteImportedLinks`).
+   * Absent: such links are pushed as they were.
+   */
+  links?: ImportLinkContext;
+}
+
+/**
+ * The services' `ImportLinkContext`, structurally (the same reasoning as
+ * `RolloverMediaCopy` below): which links the copy repoints, and where to.
+ */
+export interface ImportLinkContext {
+  sourceSlug: string;
+  targetSlug: string;
+  /** Source page id → the target page's id. */
+  pages: ReadonlyMap<string, string>;
+  /** Source slide id → the target slide's id. */
+  slides: ReadonlyMap<string, string>;
+  /** The product's own hosts: an absolute URL is rewritten only on one of them. */
+  ownHosts: ReadonlySet<string>;
 }
 
 /**
@@ -130,7 +153,11 @@ export type CloneSkipReason =
 export type CloneContentRepoResult =
   | {
       pushed: true;
-      /** Files rewritten: source-repo URLs repointed at the target repo, or media refs at the copies. */
+      /**
+       * Files rewritten: source-repo URLs repointed at the target repo, media
+       * refs at the copies, or links to the course's own pages and decks at
+       * the target's rows.
+       */
       rewritten: number;
       /** Files in the pushed tree (excluding .git). */
       files: number;
@@ -260,6 +287,17 @@ function listFilesRecursive(dir: string): string[] {
  * What cannot be copied (Free target, no room, a failed copy, an object that
  * is not the source's) is left byte-for-byte as it was and named in the import
  * warnings — never repointed at a copy that does not exist.
+ *
+ * ## Links between the course's own pages and decks
+ *
+ * Last in the same per-file step (one read, one write, only when something
+ * changed): a page's `content.json` and a deck's `deck.json` and `index.html`
+ * get their links to the source's pages and decks repointed at the target's
+ * rows (`rewriteImportedLinks`, which parses the document). Not on a file over
+ * the size cap: the oversized warning already says its links were left as
+ * they were. A document the rewrite cannot walk (nested past the stack, say)
+ * keeps its links as they were and is named in one warning; the import goes
+ * on. One that is not JSON at all is left as it is, without a warning.
  */
 async function rewriteAssetUrls({
   root,
@@ -267,15 +305,33 @@ async function rewriteAssetUrls({
   target,
   media,
   warn,
+  links,
 }: {
   root: string;
   source: ContentRepoCoordinates;
   target: ContentRepoCoordinates;
   media?: RolloverMediaCopy;
   warn?: (detail: string) => void;
+  links?: ImportLinkContext;
 }): Promise<{ rewritten: number; files: number; copied: ReadonlySet<string> }> {
-  const { rewriteContentUrls, isTextContentPath, mayReferenceMedia } =
+  const { rewriteContentUrls, isTextContentPath, mayReferenceMedia, rewriteImportedLinks } =
     ClassmojiService.contentImport;
+  /** Page and deck documents whose links could not be rewritten: one warning. */
+  const unlinked: string[] = [];
+  /** The file with the course's own links repointed (a no-op without `links`). */
+  const relink = (posixPath: string, text: string): string => {
+    if (!links) return text;
+    try {
+      return rewriteImportedLinks(posixPath, text, links) ?? text;
+    } catch (error: unknown) {
+      logger.warn('content import: left a document’s links as they were', {
+        file: posixPath,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      unlinked.push(posixPath);
+      return text;
+    }
+  };
   const files = listFilesRecursive(root);
   // Repo-relative and POSIX-separated, which is how a reference spells a path.
   const copied = new Set(files.map(file => path.relative(root, file).split(path.sep).join('/')));
@@ -306,6 +362,7 @@ async function rewriteAssetUrls({
   for (const file of files) {
     const relative = path.relative(root, file);
     if (!isTextContentPath(relative)) continue;
+    const posixPath = relative.split(path.sep).join('/');
     let stat: fs.Stats;
     try {
       stat = fs.statSync(file);
@@ -317,7 +374,7 @@ async function rewriteAssetUrls({
         file: relative,
         size: stat.size,
       });
-      oversized.push({ file: relative.split(path.sep).join('/'), size: stat.size });
+      oversized.push({ file: posixPath, size: stat.size });
       // The media rewrite still runs: it is a plain scan, and it is what keeps
       // the source's signed media URLs out of the copy.
       if (media) {
@@ -332,17 +389,20 @@ async function rewriteAssetUrls({
     }
 
     const original = fs.readFileSync(file, 'utf8');
-    const updated = rewriteContentUrls(original, {
-      sourceLogin: source.orgLogin,
-      sourceRepo: source.repo,
-      sourcePath: '',
-      targetLogin: target.orgLogin,
-      targetRepo: target.repo,
-      targetPath: '',
-      targetHasPath,
-      onUncopiedRef,
-      ...(media ? { rewriteMedia: (text: string) => media.rewrite(text) } : {}),
-    });
+    const updated = relink(
+      posixPath,
+      rewriteContentUrls(original, {
+        sourceLogin: source.orgLogin,
+        sourceRepo: source.repo,
+        sourcePath: '',
+        targetLogin: target.orgLogin,
+        targetRepo: target.repo,
+        targetPath: '',
+        targetHasPath,
+        onUncopiedRef,
+        ...(media ? { rewriteMedia: (text: string) => media.rewrite(text) } : {}),
+      })
+    );
     if (updated === original) continue;
     fs.writeFileSync(file, updated, 'utf8');
     rewritten++;
@@ -359,12 +419,29 @@ async function rewriteAssetUrls({
   }
 
   if (oversized.length > 0) warn?.(oversizedWarning(oversized));
+  if (unlinked.length > 0) warn?.(unlinkedWarning(unlinked));
 
   return { rewritten, files: files.length, copied };
 }
 
 /** How many oversized files one warning names before it summarizes the rest. */
 const OVERSIZED_NAMED_MAX = 5;
+
+/**
+ * One warning for every page or deck document whose links to the course's own
+ * pages and decks could not be repointed: they still name the source class.
+ * File paths only, never content. Exported for tests.
+ */
+export function unlinkedWarning(files: readonly string[]): string {
+  const named = files.slice(0, OVERSIZED_NAMED_MAX);
+  const more = files.length - named.length;
+  const list = named.join(', ') + (more > 0 ? `, and ${more} more` : '');
+  const noun = files.length === 1 ? 'file' : `${files.length} files`;
+  return (
+    `Copied ${noun} without updating ${files.length === 1 ? 'its' : 'their'} links to this ` +
+    `class's own pages and decks: ${list}`
+  );
+}
 
 /**
  * One warning for every text file the repo-URL rewrite skipped for size. Its
@@ -397,7 +474,8 @@ export function oversizedWarning(files: readonly { file: string; size: number }[
 export const cloneContentRepo = async (
   payload: CloneContentRepoPayload
 ): Promise<CloneContentRepoResult> => {
-  const { source, target, keepPages, keepSlides, commitMessage, onStep, media, warn } = payload;
+  const { source, target, keepPages, keepSlides, commitMessage, onStep, media, warn, links } =
+    payload;
 
   // Unique per run: two imports in the same org must never share a directory.
   const localPath = path.join(
@@ -471,6 +549,7 @@ export const cloneContentRepo = async (
       target,
       media,
       warn,
+      links,
     });
     if (files === 0) {
       logger.warn('content import: nothing left to push after pruning', {

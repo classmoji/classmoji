@@ -801,7 +801,9 @@ export const contentGetTool: ToolDefinition<ContentGetArgs> = {
     'notes are never included; a locked page section the caller has not unlocked appears only ' +
     'as a "[Locked section ...]" line, a checkable heading ends with the caller\'s own ' +
     '"[done]" or "[not done]" state, and a student check list item starts with their own ' +
-    '"[x]" or "[ ]"; `open_comments` counts the open comment threads you can read, listed by ' +
+    '"[x]" or "[ ]"; a step heading starts with its number, "3. Run it", which is generated ' +
+    "and not part of the heading's text; `open_comments` counts the open comment threads you " +
+    'can read, listed by ' +
     'page_comments_list). ' +
     "For `kind: 'doc'` it is a Classmoji product documentation page from classmoji.io: pass the " +
     'page slug as `id`, and the response carries the canonical `url` you may cite. ' +

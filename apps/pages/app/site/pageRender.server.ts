@@ -1,6 +1,8 @@
 import type { Role } from '@classmoji/database/client';
 
+import { reportError } from '@classmoji/utils/error-report';
 import { ClassmojiService } from '~/utils/db.server.ts';
+import { recordAudit } from '~/utils/audit.server.ts';
 import { assetResolveContext } from '~/utils/assetRefs.server.ts';
 import { readerPayloadDeps } from '~/utils/readerDeps.server.ts';
 import {
@@ -120,6 +122,11 @@ export async function readSitePageContent(
   } catch (error) {
     if (error instanceof SiteContentUnavailableError) {
       console.error('[site] content unavailable:', error.message, error.status);
+      // The 503 says nothing about why; the report carries the cause.
+      reportError(error, {
+        surface: 'pages.site.content_read',
+        tags: { page_id: page.id, status: error.status ?? undefined },
+      });
       throw serviceUnavailable(request);
     }
     throw error;
@@ -344,7 +351,8 @@ export async function loadSitePageView(
  * writes (`data.tool: 'page_reader'`, `via: 'site'`, `impersonated_by`). A
  * user loading their own page, and any load that ships no reader state (a
  * non-member, a pending member), writes nothing; a HEAD shows no one
- * anything. A failed log line must not fail the page.
+ * anything. A failed log line must not fail the page: it is reported
+ * (`audit_miss`) and the page loads.
  */
 async function auditViewAsLoad(
   request: Request,
@@ -355,24 +363,18 @@ async function auditViewAsLoad(
   const { viewer } = context;
   if (!viewer.impersonated || !viewer.userId || viewer.role === null) return;
   if (!payload.readerSections.member || request.method === 'HEAD') return;
-  try {
-    await ClassmojiService.audit.create({
+  await recordAudit(
+    {
       user_id: viewer.userId,
       classroom_id: context.site.classroom_id,
       role: viewer.role,
       resource_type: 'PAGES',
       resource_id: page.id,
       action: 'VIEW',
-      data: {
-        tool: 'page_reader',
-        via: 'site',
-        page_id: page.id,
-        ...(viewer.impersonatedBy ? { impersonated_by: viewer.impersonatedBy } : {}),
-      },
-    });
-  } catch (error) {
-    console.warn('[site] view-as audit failed:', error);
-  }
+      data: { tool: 'page_reader', via: 'site', page_id: page.id },
+    },
+    { impersonatedBy: viewer.impersonatedBy }
+  );
 }
 
 /**

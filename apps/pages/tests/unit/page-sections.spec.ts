@@ -47,6 +47,7 @@ import {
 import { openLockedSections } from '~/components/viewer/sections/sectionCheckbox.ts';
 import {
   SECTION_CHECK_GUTTER,
+  SECTION_CHECK_GUTTER_STEP,
   clipLeftOf,
   sectionCheckLayout,
 } from '~/components/viewer/sections/useSectionCheckGutter.ts';
@@ -1211,7 +1212,7 @@ test.describe('POST /api/page-sections', () => {
       block_id: 'h-top',
       checked,
     });
-    // Check rows skip the dedup window: each one is a real change.
+    // Each check row is a real change.
     expect(calls.audit).toEqual([
       {
         userId: 'student-1',
@@ -1220,7 +1221,6 @@ test.describe('POST /api/page-sections', () => {
         pageId: 'page-a',
         action: 'CREATE',
         data: checkRow(true),
-        dedupe: false,
       },
       {
         userId: 'ta-1',
@@ -1229,7 +1229,6 @@ test.describe('POST /api/page-sections', () => {
         pageId: 'page-a',
         action: 'CREATE',
         data: checkRow(true),
-        dedupe: false,
       },
       {
         userId: 'ta-1',
@@ -1238,7 +1237,6 @@ test.describe('POST /api/page-sections', () => {
         pageId: 'page-a',
         action: 'DELETE',
         data: checkRow(false),
-        dedupe: false,
       },
     ]);
   });
@@ -1269,7 +1267,6 @@ test.describe('POST /api/page-sections', () => {
       'DELETE',
       'CREATE',
     ]);
-    expect(calls.audit.every(row => (row as { dedupe?: boolean }).dedupe === false)).toBe(true);
   });
 
   test('audit: a repeat check or a repeat uncheck writes no audit row', async () => {
@@ -1316,10 +1313,9 @@ test.describe('POST /api/page-sections', () => {
     );
     expect(calls.audit).toEqual([]);
 
+    // The audit service's `record` answers a failed write; it does not throw.
     const { deps: noAudit, calls: noAuditCalls } = makeDeps({
-      audit: async () => {
-        throw new Error('audit down');
-      },
+      audit: async () => ({ written: false, reason: 'audit write failed: audit down' }),
     });
     const res = await call(
       handleSectionsPost(
@@ -1450,10 +1446,9 @@ test.describe('GET /api/page-sections', () => {
   });
 
   test('a failed audit does not fail the list', async () => {
+    // The audit service's `record` answers a failed write; it does not throw.
     const { deps } = makeDeps({
-      audit: async () => {
-        throw new Error('audit down');
-      },
+      audit: async () => ({ written: false, reason: 'audit write failed: audit down' }),
     });
     expect(
       (await call(handleSectionsGet(get('pageId=page-a&blockId=solo', 'teacher-1'), deps))).status
@@ -2247,6 +2242,21 @@ test.describe('the tick box gutter', () => {
     expect(sectionCheckLayout(page(heading(300) + heading(20)).body)).toBe('inline');
   });
 
+  test('a step heading needs room for the circle too', () => {
+    const step = (left: number) =>
+      page(
+        `<div>${heading(left, '').replace('data-checkable="true"', 'data-checkable="true" data-step="true" data-level="2"')}</div>`
+      ).body;
+    // 38px is enough for a plain heading and not for a step: its box sits 78px out.
+    expect(sectionCheckLayout(step(SECTION_CHECK_GUTTER))).toBe('inline');
+    expect(sectionCheckLayout(step(SECTION_CHECK_GUTTER_STEP))).toBe('gutter');
+    // A step prop on an H3 is not a step: the plain gutter will do.
+    const deep = page(
+      `<div>${heading(SECTION_CHECK_GUTTER).replace('data-checkable="true"', 'data-checkable="true" data-step="true" data-level="3"')}</div>`
+    ).body;
+    expect(sectionCheckLayout(deep)).toBe('gutter');
+  });
+
   test('hidden boxes and collapsed headings are not measured', () => {
     expect(sectionCheckLayout(page(heading(20).replace('<button ', '<button hidden ')).body)).toBe(
       null
@@ -2335,9 +2345,8 @@ test.describe('student check lists: POST /api/page-sections', () => {
           block_id: 'item-1',
           checked: true,
         },
-        dedupe: false,
       }),
-      expect.objectContaining({ action: 'DELETE', dedupe: false }),
+      expect.objectContaining({ action: 'DELETE' }),
     ]);
   });
 

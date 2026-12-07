@@ -10,10 +10,12 @@ import {
 } from '@classmoji/services';
 import type { Route } from './+types/route';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
+import { auditActor } from '~/utils/auditActor.server';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import ProgressSummaryCard, { type BucketCounts } from './ProgressSummaryCard';
 import AssignmentsTabsCard, { type AssignmentRow } from './AssignmentsTabsCard';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 interface AssignmentsData {
   classroomTitle: string;
@@ -167,7 +169,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       const gitRepoAssignmentId = idFrom(data.git_repo_assignment_id);
       const assignmentId = idFrom(data.assignment_id);
       const metadata = {
-        hours_requested: data.hours_purchased,
+        // Recorded by the gate as a number, or null for anything else.
+        hours_requested:
+          typeof data.hours_purchased === 'number' && Number.isFinite(data.hours_purchased)
+            ? data.hours_purchased
+            : null,
         ...(gitRepoAssignmentId ? { git_repo_assignment_id: gitRepoAssignmentId } : {}),
         ...(assignmentId ? { assignment_id: assignmentId } : {}),
       };
@@ -207,7 +213,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         if (claimed !== undefined && claimed !== null && !idFrom(claimed)) {
           throw new Error('Invalid student ID.');
         }
-        const { userId, classroom, membership } = await assertClassroomAccess({
+        const gate = await assertClassroomAccess({
           request,
           classroomSlug: classSlug,
           allowedRoles: ['STUDENT'],
@@ -216,17 +222,25 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           metadata,
           ...(idFrom(claimed) ? { resourceOwnerId: claimed, requireOwnership: true } : {}),
         });
+        const { userId, classroom, membership } = gate;
         if (idFrom(claimed) && claimed !== userId) {
           throw new Response('Forbidden', { status: 403 });
         }
+        await recordMutationRefusal(
+          request,
+          { userId, classroom, role: membership?.role },
+          'web:student.assignments'
+        );
         assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
         const hours = checkBody(classroom.id);
 
+        // The service records the purchase for the person the gate admitted.
         await ClassmojiService.token.purchaseQuizExtensionHours({
           classroomId: classroom.id,
           studentId: userId,
           assignmentId,
           hours,
+          actor: await auditActor(request, gate, 'web:assignments.purchase_extension'),
         });
       } else {
         // A repo submission: the student themselves, or staff on their behalf.
@@ -234,7 +248,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         if (!studentId) {
           throw new Error('Invalid student ID.');
         }
-        const { classroom, membership } = await assertClassroomAccess({
+        const gate = await assertClassroomAccess({
           request,
           classroomSlug: classSlug,
           allowedRoles: ['OWNER', 'TEACHER'],
@@ -244,14 +258,22 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           resourceOwnerId: studentId,
           selfAccessRoles: ['STUDENT'],
         });
+        const { classroom, membership } = gate;
+        await recordMutationRefusal(
+          request,
+          { userId: gate.userId, classroom, role: membership?.role },
+          'web:student.assignments'
+        );
         assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
         const hours = checkBody(classroom.id);
 
+        // The service records the purchase for the person the gate admitted.
         await ClassmojiService.token.purchaseExtensionHours({
           classroomId: classroom.id,
           studentId,
           gitRepoAssignmentId: gitRepoAssignmentId!,
           hours,
+          actor: await auditActor(request, gate, 'web:assignments.purchase_extension'),
         });
       }
       return {

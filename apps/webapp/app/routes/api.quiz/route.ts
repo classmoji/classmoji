@@ -29,10 +29,13 @@
  * - recordModalOpen: Calculates gap time and adds to unfocused duration when modal reopens
  * The timing actions answer 409 for an `ai_agent` attempt too.
  */
-import { assertClassroomAccess } from '~/utils/helpers';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
+import { addClassroomAuditLog, assertClassroomAccess } from '~/utils/helpers';
+import { sessionImpersonator } from '@classmoji/auth/request-impersonator';
 import { assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import { isTriggerChatAttempt } from '@classmoji/utils';
+import { reportError } from '@classmoji/utils/error-report';
 import type { Role } from '@classmoji/database/client';
 import type { Route } from './+types/route';
 
@@ -318,6 +321,11 @@ export async function action({ request }: Route.ActionArgs) {
       attemptedAction: data._action,
       metadata: context.metadata,
     });
+    await recordMutationRefusal(
+      request,
+      { userId: access.userId, classroom: access.classroom, role: access.membership?.role },
+      'web:api.quiz'
+    );
     assertClassroomMutationAllowed({
       status: access.classroom.status,
       role: access.membership!.role,
@@ -337,6 +345,11 @@ export async function action({ request }: Route.ActionArgs) {
     // catch below answers it as any other failure (a 500 with fixed copy), so
     // it neither serves the quiz nor tells the student quizzes are gone.
     if (!(await quizzesVisibleOrThrow(context.classroomId))) {
+      await recordRefusal(
+        request,
+        { userId: access.userId, classroom: access.classroom, role: access.membership?.role },
+        { tool: 'web:api.quiz', reason: 'feature_off' }
+      );
       return new Response(JSON.stringify(QUIZZES_UNAVAILABLE_BODY), {
         status: 403,
         headers: { 'Content-Type': 'application/json' },
@@ -344,6 +357,14 @@ export async function action({ request }: Route.ActionArgs) {
     }
 
     const { userId } = access;
+    // A member acting on someone else's attempt: recorded in the classroom the
+    // gate authorized, never the attempt's id (it came with the request).
+    const recordNotOwner = () =>
+      recordRefusal(
+        request,
+        { userId, classroom: access.classroom, role: access.membership?.role },
+        { tool: 'web:api.quiz', reason: 'not_owner' }
+      );
 
     /**
      * The pre-attempt source-material check (quiz source material §4.3).
@@ -365,6 +386,33 @@ export async function action({ request }: Route.ActionArgs) {
       return configured > 0 && startable === 0 ? sourceMaterialUnavailableResponse() : null;
     };
 
+    /**
+     * The audit row of an attempt `createNew` just made for the caller (a
+     * student's, or a staff member's preview): QUIZ_ATTEMPT / CREATE on it, in
+     * the classroom the gate authorized. Resuming an attempt records nothing,
+     * and the timing actions are not recorded at all.
+     */
+    const recordNewAttempt = (
+      tool: 'web:quiz.start' | 'web:quiz.restart',
+      created: { attemptId?: string; attemptCount?: number },
+      previewRepoSet = false
+    ) =>
+      addClassroomAuditLog({
+        request,
+        classroomId: access.classroom.id,
+        userId,
+        role: access.membership!.role,
+        action: 'CREATE',
+        resourceType: 'QUIZ_ATTEMPT',
+        resourceId: created.attemptId,
+        metadata: {
+          tool,
+          quiz_id: context.quiz!.id,
+          attempt_number: created.attemptCount,
+          ...(previewRepoSet ? { preview_repo_set: true } : {}),
+        },
+      });
+
     // The caller's session, for the GitHub user token a staff preview's
     // repository is checked with. While an admin views as a student ("View
     // As"), the session and `userId` above are that student's, so the
@@ -372,6 +420,9 @@ export async function action({ request }: Route.ActionArgs) {
     // else's.
     const { getAuthSession } = await import('@classmoji/auth/server');
     const authData = await getAuthSession(request);
+    // The admin viewing as the caller, for the row of an expired attempt
+    // closed on the way to a new one.
+    const viewAs = { impersonatedBy: sessionImpersonator(authData) };
 
     switch (data._action) {
       case 'startQuiz': {
@@ -407,6 +458,7 @@ export async function action({ request }: Route.ActionArgs) {
 
             // Verify ownership
             if (attemptData.attempt.user_id.toString() !== userId.toString()) {
+              await recordNotOwner();
               return new Response(JSON.stringify({ error: 'Unauthorized' }), {
                 status: 403,
                 headers: { 'Content-Type': 'application/json' },
@@ -426,7 +478,8 @@ export async function action({ request }: Route.ActionArgs) {
             const result = await ClassmojiService.quizAttempt.createNew(
               data.quizId,
               userId,
-              access.membership!
+              access.membership!,
+              viewAs
             );
 
             if (!result.success) {
@@ -435,6 +488,9 @@ export async function action({ request }: Route.ActionArgs) {
                 headers: { 'Content-Type': 'application/json' },
               });
             }
+
+            // The new attempt is the caller's own: one row, on it.
+            await recordNewAttempt('web:quiz.start', result);
 
             // Fetch the full attempt with quiz data
             const attemptData = await ClassmojiService.quizAttempt.findWithMessages(
@@ -480,6 +536,7 @@ export async function action({ request }: Route.ActionArgs) {
           }
 
           if (attempt.user_id.toString() !== userId.toString()) {
+            await recordNotOwner();
             return new Response(JSON.stringify({ error: 'Forbidden' }), {
               status: 403,
               headers: { 'Content-Type': 'application/json' },
@@ -540,6 +597,7 @@ export async function action({ request }: Route.ActionArgs) {
           }
 
           if (attempt.user_id.toString() !== userId.toString()) {
+            await recordNotOwner();
             return new Response(JSON.stringify({ error: 'Forbidden' }), {
               status: 403,
               headers: { 'Content-Type': 'application/json' },
@@ -592,6 +650,7 @@ export async function action({ request }: Route.ActionArgs) {
           }
 
           if (attempt.user_id.toString() !== userId.toString()) {
+            await recordNotOwner();
             return new Response(JSON.stringify({ error: 'Forbidden' }), {
               status: 403,
               headers: { 'Content-Type': 'application/json' },
@@ -661,7 +720,8 @@ export async function action({ request }: Route.ActionArgs) {
           const result = await ClassmojiService.quizAttempt.createNew(
             data.quizId,
             userId,
-            access.membership!
+            access.membership!,
+            viewAs
           );
 
           if (!result.success) {
@@ -670,6 +730,12 @@ export async function action({ request }: Route.ActionArgs) {
               headers: { 'Content-Type': 'application/json' },
             });
           }
+
+          // The new attempt is the caller's own: one row, on it, as soon as it
+          // exists, so a failure saving the preview's repository below still
+          // leaves the attempt recorded. `preview_repo_set` says a repository
+          // was named for it (checked above), never which.
+          await recordNewAttempt('web:quiz.restart', result, previewRepo !== null);
 
           // The preview's repository, checked above: saved to agent_config,
           // where the chat runtime reads it.
@@ -685,6 +751,7 @@ export async function action({ request }: Route.ActionArgs) {
         } catch (error: unknown) {
           if (error instanceof Response) return error;
           console.error('[restartQuiz] Error:', error);
+          reportError(error, { surface: 'quiz.restart' });
           return new Response(JSON.stringify({ success: false, message: RESTART_FAILED_MESSAGE }), {
             status: 500,
             headers: { 'Content-Type': 'application/json' },
@@ -702,6 +769,7 @@ export async function action({ request }: Route.ActionArgs) {
     // A gate's refusal (access, classroom status) goes back exactly as thrown.
     if (error instanceof Response) return error;
     console.error('API Quiz action error:', error);
+    reportError(error, { surface: 'quiz.action' });
     return new Response(JSON.stringify({ success: false, error: GENERIC_FAILURE_MESSAGE }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' },
