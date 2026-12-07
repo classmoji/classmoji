@@ -39,6 +39,11 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
 - Deleted dead `border-iron` CSS: the token (`theme.css`) and its dark-mode override rule
   (`global.css`) had zero real call sites anywhere in the app (no screenshot: removes an unused
   class, nothing visibly changes).
+- `StatusBadge`'s `graded` state and `EmojiScale`'s active-grade fill both hardcoded a literal
+  `background: 'white'` instead of `var(--panel)`, so either would render a plain white pill/tile on
+  a dark page. Fixed both (no screenshot: neither component has a real call site in the app today,
+  so this couldn't be reproduced live — verified by the same token mechanism already confirmed
+  elsewhere: `--panel` is `#ffffff` in light mode, an exact match for the literal it replaces).
 
 ## Why?
 
