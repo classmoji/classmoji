@@ -70,11 +70,18 @@ export const recordPushTime = async (gitRepoId: string, pushedAt: Date) => {
  * `classroom` names the classroom as the caller's query does (by id or slug).
  */
 export const onRosterOf = (
-  classroom: { classroom_id: string } | { classroom: { slug: string } }
+  classroom: { classroom_id: string } | { classroom: { slug: string } },
+  { realOnly = false }: { realOnly?: boolean } = {}
 ): Prisma.GitRepoWhereInput => ({
   OR: [
     { student_id: null },
-    { student: { classroom_memberships: { some: { ...classroom, role: 'STUDENT' } } } },
+    {
+      student: {
+        classroom_memberships: {
+          some: { ...classroom, role: 'STUDENT', ...(realOnly ? { is_test_student: false } : {}) },
+        },
+      },
+    },
   ],
 });
 
@@ -82,6 +89,17 @@ export const onRosterOf = (
 export const onRosterRepoWhere = (classroomId: string): Prisma.GitRepoWhereInput => ({
   classroom_id: classroomId,
   ...onRosterOf({ classroom_id: classroomId }),
+});
+
+/**
+ * A classroom's repos of REAL students: removed students and the class
+ * creator's test student ("Student view") left out. For stats, counts, grading
+ * queues and random grader assignment; submission lists and the gradebook keep
+ * the test student (onRosterRepoWhere).
+ */
+export const realRosterRepoWhere = (classroomId: string): Prisma.GitRepoWhereInput => ({
+  classroom_id: classroomId,
+  ...onRosterOf({ classroom_id: classroomId }, { realOnly: true }),
 });
 
 /**

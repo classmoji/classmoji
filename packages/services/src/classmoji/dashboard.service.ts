@@ -18,7 +18,8 @@
  */
 
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { onRosterRepoWhere } from './gitRepo.service.ts';
+import { realStudentMembership } from './classroomStudents.ts';
+import { realRosterRepoWhere } from './gitRepo.service.ts';
 import {
   DEFAULT_EMOJI_GRADE_MAPPINGS,
   calculateLetterGrade,
@@ -120,7 +121,7 @@ export async function cohortOverview(classroomId: string): Promise<CohortOvervie
   const now = new Date();
 
   const memberships = await prisma.classroomMembership.findMany({
-    where: { classroom_id: classroomId, role: 'STUDENT' },
+    where: realStudentMembership(classroomId),
     select: { user_id: true },
   });
   const studentIds = memberships.map(m => m.user_id);
@@ -412,7 +413,7 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
         student_deadline: true,
         git_repo_assignments: {
           // Students on the roster (and teams), as the enrolled count below (#927).
-          where: { git_repo: onRosterRepoWhere(classroomId) },
+          where: { git_repo: realRosterRepoWhere(classroomId) },
           select: {
             id: true,
             closed_at: true,
@@ -428,7 +429,7 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
       },
     }),
     prisma.classroomMembership.count({
-      where: { classroom_id: classroomId, role: 'STUDENT' },
+      where: realStudentMembership(classroomId),
     }),
     loadClassroomEmojiMap(classroomId),
   ]);
@@ -613,7 +614,7 @@ export async function classGradeSummary(
   const quizzesVisible = await quizzesVisibleOrThrow(classroom.id);
   const [students, emojiMappings, letterGradeMappings, memberships, settingsRow, quizItems] =
     await Promise.all([
-      findRepositoriesPerStudent(classroom),
+      findRepositoriesPerStudent(classroom, { realOnly: true }),
       findEmojiMappingsByClassroomId(classroom.id) as Promise<Record<string, number>>,
       findLetterGradeMappingsByClassroomId(classroom.id),
       findMembershipsByClassroomId(classroom.id, 'STUDENT'),

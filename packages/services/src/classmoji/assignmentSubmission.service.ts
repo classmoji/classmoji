@@ -58,6 +58,7 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { findScaleByClassroomId } from './emojiMapping.service.ts';
+import { isTestStudent } from './classroomMembership.service.ts';
 import { loadQuizGradeItems, netQuizExtensionHoursByStudent } from './quizGradeItems.service.ts';
 
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -690,13 +691,15 @@ export const listForStaff = async ({
     }),
   ]);
   const byStudent = new Map(rows.map(r => [r.student_id, r]));
+  // A creator's own test student's hand-in reads like anyone's (not withheld).
+  const viewerIsTestStudent = await isTestStudent(classroomId, viewerId);
   const seen = new Set<string>();
   const out: StaffHandInRow[] = [];
   for (const { user } of roster) {
     if (seen.has(user.id)) continue;
     seen.add(user.id);
     const row = byStudent.get(user.id);
-    const isOwn = user.id === viewerId;
+    const isOwn = !viewerIsTestStudent && user.id === viewerId;
     const withheld = withholdsOwnFeedback({
       isOwnSubmission: isOwn,
       gradesReleased: assignment.grades_released,
@@ -803,7 +806,7 @@ export const findForStaff = async ({
   });
   if (!row) return null;
   const extensionHours = await extensionHoursFor(classroomId, row.student_id, row.assignment_id);
-  const isOwn = row.student_id === viewerId;
+  const isOwn = row.student_id === viewerId && !(await isTestStudent(classroomId, viewerId));
   const withheld = withholdsOwnFeedback({
     isOwnSubmission: isOwn,
     gradesReleased: row.assignment.grades_released,
@@ -932,7 +935,10 @@ export const setGrade = async ({
   const result = await getPrisma().$transaction(async tx => {
     const row = await lockForStaff(tx, classroomId, submissionId, assignmentId);
     if (!row) return { refusal: 'not_found' as const };
-    if (row.student_id === graderId) return { refusal: 'self' as const };
+    // The creator may work on their own test student ("Student view").
+    if (row.student_id === graderId && !(await isTestStudent(classroomId, graderId, tx))) {
+      return { refusal: 'self' as const };
+    }
     if (row.grade_emoji === emoji) return { row, changed: false };
     await tx.assignmentSubmission.update({
       where: { id: row.id },
@@ -996,7 +1002,10 @@ export const setFeedback = async ({
   const result = await getPrisma().$transaction(async tx => {
     const row = await lockForStaff(tx, classroomId, submissionId, assignmentId);
     if (!row) return { refusal: 'not_found' as const };
-    if (row.student_id === authorId) return { refusal: 'self' as const };
+    // The creator may work on their own test student ("Student view").
+    if (row.student_id === authorId && !(await isTestStudent(classroomId, authorId, tx))) {
+      return { refusal: 'self' as const };
+    }
     if ((row.feedback ?? null) === next) return { row, changed: false };
     await tx.assignmentSubmission.update({
       where: { id: row.id },
@@ -1055,7 +1064,10 @@ export const setLateOverride = async ({
   const result = await getPrisma().$transaction(async tx => {
     const row = await lockForStaff(tx, classroomId, submissionId, assignmentId);
     if (!row) return { refusal: 'not_found' as const };
-    if (row.student_id === callerId) return { refusal: 'self' as const };
+    // The creator may work on their own test student ("Student view").
+    if (row.student_id === callerId && !(await isTestStudent(classroomId, callerId, tx))) {
+      return { refusal: 'self' as const };
+    }
     if (row.is_late_override === value) return { row, changed: false };
     await tx.assignmentSubmission.update({
       where: { id: row.id },
@@ -1183,13 +1195,17 @@ export const submittedForGradebook = async (
     },
   });
   const out: Record<string, Record<string, { submitted: true; graded: boolean }>> = {};
+  // A creator's own test student's hand-ins are not withheld from them.
+  const viewerIsTestStudent =
+    viewerId !== undefined && isId(viewerId) && (await isTestStudent(classroomId, viewerId));
   for (const row of rows) {
     (out[row.assignment_id] ??= {})[row.student_id] = {
       submitted: true,
       graded:
         row.grade_emoji !== null &&
         !withholdsOwnFeedback({
-          isOwnSubmission: viewerId !== undefined && row.student_id === viewerId,
+          isOwnSubmission:
+            viewerId !== undefined && row.student_id === viewerId && !viewerIsTestStudent,
           gradesReleased: row.assignment.grades_released,
         }),
     };
@@ -1277,12 +1293,15 @@ export const loadHandInGradeItems = async ({
   const key = (a: string, b: string) => `${a}\u0000${b}`;
   const rowByKey = new Map(rows.map(r => [key(r.assignment_id, r.student_id), r]));
   const latePenaltyPerHour = settings?.late_penalty_points_per_hour ?? 0;
+  // A creator's own test student's grades are not withheld from them.
+  const viewerIsTestStudent =
+    viewerId !== undefined && isId(viewerId) && (await isTestStudent(classroomId, viewerId));
   for (const studentId of studentIds) {
     const items: GradedItem[] = [];
     for (const assignment of open) {
       if (
         withholdsOwnFeedback({
-          isOwnSubmission: viewerId !== undefined && studentId === viewerId,
+          isOwnSubmission: viewerId !== undefined && studentId === viewerId && !viewerIsTestStudent,
           gradesReleased: assignment.grades_released,
         })
       ) {

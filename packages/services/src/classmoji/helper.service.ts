@@ -1,5 +1,5 @@
 import { findTeamsByUserId } from './teamMembership.service.ts';
-import { findMany as findRepositories, onRosterRepoWhere } from './gitRepo.service.ts';
+import { findMany as findRepositories, realRosterRepoWhere } from './gitRepo.service.ts';
 import { findByClassroomId as findEmojiMappingsByClassroomId } from './emojiMapping.service.ts';
 import { findRepositoriesPerStudent } from './user.service.ts';
 import * as classroomService from './classroom.service.ts';
@@ -97,11 +97,11 @@ export const findRegradeOptionsForStudent = async (userId: string, classroomSlug
   return [...own, ...fromTeams];
 };
 
-/** Per-assignment grading progress, removed students left out (onRosterRepoWhere, #927). */
+/** Per-assignment grading progress, removed and test students left out (realRosterRepoWhere, #927). */
 export const findClassroomGradingProgressPerAssignment = async (classroomId: string) => {
   let numberOfAssignments = await getPrisma().gitRepoAssignment.groupBy({
     where: {
-      git_repo: onRosterRepoWhere(classroomId),
+      git_repo: realRosterRepoWhere(classroomId),
       assignment: {
         module: { classroom_id: classroomId },
         is_extra_credit: false,
@@ -113,7 +113,7 @@ export const findClassroomGradingProgressPerAssignment = async (classroomId: str
 
   const numExtraCreditAssignments = await getPrisma().gitRepoAssignment.groupBy({
     where: {
-      git_repo: onRosterRepoWhere(classroomId),
+      git_repo: realRosterRepoWhere(classroomId),
       status: 'CLOSED',
       assignment: {
         module: { classroom_id: classroomId },
@@ -128,7 +128,7 @@ export const findClassroomGradingProgressPerAssignment = async (classroomId: str
 
   let gradedAssignments = await getPrisma().gitRepoAssignment.groupBy({
     where: {
-      git_repo: onRosterRepoWhere(classroomId),
+      git_repo: realRosterRepoWhere(classroomId),
       assignment: {
         module: { classroom_id: classroomId },
         is_extra_credit: false,
@@ -143,7 +143,7 @@ export const findClassroomGradingProgressPerAssignment = async (classroomId: str
 
   const extraCreditGradedAssignments = await getPrisma().gitRepoAssignment.groupBy({
     where: {
-      git_repo: onRosterRepoWhere(classroomId),
+      git_repo: realRosterRepoWhere(classroomId),
       status: 'CLOSED',
       assignment: {
         module: { classroom_id: classroomId },
@@ -209,7 +209,10 @@ export const calculateClassLeaderboard = async (
   }
 
   const emojiMappings = await findEmojiMappingsByClassroomId(classroom.id);
-  const students = await findRepositoriesPerStudent(classroom);
+  // Real students only: the test student is not ranked.
+  const students = await findRepositoriesPerStudent(classroom, {
+    realOnly: true,
+  });
 
   const settings = await classroomService.getClassroomSettingsForServer(classroom.id);
 

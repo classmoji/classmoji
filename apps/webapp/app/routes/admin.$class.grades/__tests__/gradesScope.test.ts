@@ -91,6 +91,7 @@ vi.mock('@classmoji/services', () => ({
       updateInClassroom: (...a: unknown[]) => mocks.updateInClassroom(...a),
       findUserIdInClassroom: (...a: unknown[]) => mocks.findUserIdInClassroom(...a),
       findByClassroomId: (...a: unknown[]) => mocks.findByClassroomId(...a),
+      isTestStudent: async () => false,
     },
     emojiMapping: {
       findByClassroomId: (...a: unknown[]) => mocks.findEmojiMappings(...a),

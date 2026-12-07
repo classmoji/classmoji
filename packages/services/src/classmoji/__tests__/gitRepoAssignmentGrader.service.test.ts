@@ -230,8 +230,10 @@ describe('assignGradersToAssignment — EXISTING', () => {
     });
 
     // Removed students are left out of both sides (#927).
+    // ...and the test student ("Student view") from the target side.
     expect(findByAssignmentId).toHaveBeenCalledWith('a-target', 'cs1-25f', 'class-1', {
       onRosterOnly: true,
+      realOnly: true,
     });
     expect(findByAssignmentId).toHaveBeenCalledWith('a-template', 'cs1-25f', 'class-1', {
       onRosterOnly: true,

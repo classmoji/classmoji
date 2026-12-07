@@ -2385,11 +2385,27 @@ export const assertClassroomAccess = async ({
   // return (the roster's owner-only fields, the slides list's drafts), so the
   // resolution has to be deterministic rather than whichever row Postgres
   // happened to return first.
-  const membership = await resolveHighestMembership(
+  let membership = await resolveHighestMembership(
     classroom.id,
     authData.userId,
     rolesForLookup.length ? rolesForLookup : null,
   );
+  // Student view: a class creator on a /student page is their test student
+  // there, not the owner, so the page shows what students see (no drafts,
+  // locked sections or staff extras). It only ever lowers the role.
+  if (
+    membership &&
+    membership.role !== "STUDENT" &&
+    rolesForLookup.includes("STUDENT") &&
+    new URL(request.url).pathname.startsWith("/student/")
+  ) {
+    const studentRow = await classroomMembershipService.findByClassroomAndUser(
+      classroom.id,
+      authData.userId,
+      ["STUDENT"],
+    );
+    if (studentRow?.is_test_student) membership = studentRow;
+  }
 
   // Determine access rights
   const rolesArray = Array.isArray(allowedRoles)

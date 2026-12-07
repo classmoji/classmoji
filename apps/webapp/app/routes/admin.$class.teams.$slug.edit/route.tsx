@@ -26,7 +26,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
   const students = await ClassmojiService.classroomMembership.findUsersByRole(
     classroom.id,
-    'STUDENT'
+    'STUDENT',
+    {
+      // Not the class creator's test student ("Student view").
+      is_test_student: false,
+    }
   );
   // Keyed the way the team service names a member: the git username, else
   // (a git-less classroom) the user id.
@@ -87,7 +91,11 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
   useEffect(() => {
     if (!renameSubmitted.current) return;
     const data = fetcher?.data as
-      | { action?: string; newSlug?: string; failed?: { name: string; error: string }[] }
+      | {
+          action?: string;
+          newSlug?: string;
+          failed?: { name: string; error: string }[];
+        }
       | undefined;
     if (data?.action === ActionTypes.RENAME_TEAM && data.newSlug) {
       renameSubmitted.current = false;
@@ -95,7 +103,9 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       if (failures.length > 0) {
         setRenameFailures(failures);
       }
-      navigate(`/admin/${classSlug}/teams/${data.newSlug}/edit`, { replace: true });
+      navigate(`/admin/${classSlug}/teams/${data.newSlug}/edit`, {
+        replace: true,
+      });
     }
   }, [fetcher?.data, classSlug, navigate]);
 
@@ -199,7 +209,11 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       key: 'name',
       render: (
         _: unknown,
-        student: { name: string | null; login: string | null; [key: string]: unknown }
+        student: {
+          name: string | null;
+          login: string | null;
+          [key: string]: unknown;
+        }
       ) => {
         return <UserThumbnailView user={student} />;
       },
@@ -343,7 +357,10 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
               }}
               options={Object.values(students)
                 .map(student => {
-                  return { label: student!.name ?? '', value: memberPathKey(student!) };
+                  return {
+                    label: student!.name ?? '',
+                    value: memberPathKey(student!),
+                  };
                 })
                 .filter(option => !teamMembers.map(memberPathKey).includes(option.value))}
             />

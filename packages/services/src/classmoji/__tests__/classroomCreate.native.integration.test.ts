@@ -125,8 +125,20 @@ describe.skipIf(!RUN)('creating a git-less classroom, against the database', () 
     // A leading hyphen: no Github org or Gitlab group can have this login.
     expect(classroom.git_organization.login).toMatch(/^-native-[0-9a-f-]{36}$/);
     expect(classroom.settings?.timezone).toBe('America/New_York');
-    expect(classroom.memberships).toEqual([
-      expect.objectContaining({ user_id: userId, role: 'OWNER', has_accepted_invite: true }),
+    // The creator's rows, as on Github and Gitlab: OWNER, ASSISTANT and a test student.
+    expect(
+      classroom.memberships
+        .map(m => ({
+          user_id: m.user_id,
+          role: m.role,
+          has_accepted_invite: m.has_accepted_invite,
+          is_test_student: m.is_test_student,
+        }))
+        .sort((a, b) => a.role.localeCompare(b.role))
+    ).toEqual([
+      { user_id: userId, role: 'ASSISTANT', has_accepted_invite: true, is_test_student: false },
+      { user_id: userId, role: 'OWNER', has_accepted_invite: true, is_test_student: false },
+      { user_id: userId, role: 'STUDENT', has_accepted_invite: true, is_test_student: true },
     ]);
     expect(classroom.created_by).toBe(userId);
     expect(classroom.plan_owner_id).toBe(userId);

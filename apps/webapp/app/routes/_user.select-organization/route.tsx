@@ -19,6 +19,7 @@ import { connectGithub, connectGitlabAt } from '~/utils/connectGitAccount';
 
 import { ClassmojiService, notificationService, pendingSurveyQuestions } from '@classmoji/services';
 import { ActionTypes, roleSettings } from '~/constants';
+import { onePerClass, pickClassMembership } from '~/utils/classMemberships';
 import useStore from '~/store';
 import getPrisma from '@classmoji/database';
 import { tasks } from '@trigger.dev/sdk';
@@ -424,7 +425,19 @@ function formatUpdated(d: Date | string | null | undefined): string {
   return `${years}y ago`;
 }
 
-function buildLandingClasses(memberships: LandingMembership[]): LandingClass[] {
+function buildLandingClasses(allMemberships: LandingMembership[]): LandingClass[] {
+  // One card per class for the roles accepted there, at the highest of them (a
+  // class creator holds every role plus a test student). A pending invite keeps
+  // its own card: it is where the person accepts it. Pinning acts on the card's
+  // own row, so its pin is that row's.
+  const classIdOf = (m: LandingMembership) => String(m.organization.id);
+  const memberships = [
+    ...onePerClass(
+      allMemberships.filter(m => m.has_accepted_invite),
+      classIdOf
+    ),
+    ...allMemberships.filter(m => !m.has_accepted_invite),
+  ];
   const items = memberships.map(m => {
     const org = m.organization as LandingMembership['organization'] & {
       updated_at?: Date | string | null;
@@ -986,10 +999,15 @@ export const action = checkAuth(
       return { error: 'Classroom not found' };
     }
 
-    const membership = await getPrisma().classroomMembership.findFirst({
+    // The row being accepted: a pending one first, the highest role among them,
+    // so the Github team matches the invite (a person can hold several rows).
+
+    const rows = await getPrisma().classroomMembership.findMany({
       where: { classroom_id, user_id: user.userId },
       include: { classroom: { include: { git_organization: true } } },
     });
+    const pending = rows.filter(r => !r.has_accepted_invite);
+    const membership = pickClassMembership(pending.length ? pending : rows);
 
     if (!membership) {
       return { error: 'Classroom not found' };

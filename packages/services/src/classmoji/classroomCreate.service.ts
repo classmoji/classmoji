@@ -70,6 +70,7 @@ import * as gitOrganizationService from './gitOrganization.service.ts';
 import * as pageService from './page.service.ts';
 import type { ActiveClassroomSummary } from './planOwner.service.ts';
 import * as userService from './user.service.ts';
+import { CREATOR_ROLES_AUDIT, creatorMembershipRows } from './classroomStudents.ts';
 
 /** Why a create was refused: one code per distinct refusal, in the order they are listed. */
 export const CREATE_REFUSAL_REASONS = [
@@ -595,6 +596,8 @@ const recordCreate = (
       provider: data.provider,
       git_organization_id: data.gitOrganizationId,
       status: data.status,
+      // The creator's memberships (`creatorMembershipRows`).
+      creator_roles: CREATOR_ROLES_AUDIT,
       ...(data.state.importRequested && data.state.sourceClassroomId
         ? { import_source_classroom_id: data.state.sourceClassroomId }
         : {}),
@@ -925,13 +928,9 @@ export async function createGithub({
             data: { classroom_id: row.id, timezone: initialTimeZone },
           });
 
-          await tx.classroomMembership.create({
-            data: {
-              classroom_id: row.id,
-              user_id: user.id,
-              role: 'OWNER',
-              has_accepted_invite: true,
-            },
+          await tx.classroomMembership.createMany({
+            // Every role, plus their test student ("Student view").
+            data: creatorMembershipRows(row.id, user.id),
           });
 
           return row;
@@ -1199,13 +1198,9 @@ export async function createGitlab({
           await tx.classroomSettings.create({
             data: { classroom_id: row.id, timezone: canonicalTimeZone(timezone) },
           });
-          await tx.classroomMembership.create({
-            data: {
-              classroom_id: row.id,
-              user_id: userId,
-              role: 'OWNER',
-              has_accepted_invite: true,
-            },
+          await tx.classroomMembership.createMany({
+            // Every role, plus their test student ("Student view").
+            data: creatorMembershipRows(row.id, userId),
           });
           return row;
         })
@@ -1442,13 +1437,8 @@ export async function createNative({
           await tx.classroomSettings.create({
             data: { classroom_id: row.id, timezone: initialTimeZone },
           });
-          await tx.classroomMembership.create({
-            data: {
-              classroom_id: row.id,
-              user_id: user.id,
-              role: 'OWNER',
-              has_accepted_invite: true,
-            },
+          await tx.classroomMembership.createMany({
+            data: creatorMembershipRows(row.id, user.id),
           });
           return { classroom: row, org };
         })

@@ -59,9 +59,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     action: 'view_roster',
   });
 
+  // Real students only: the creator's test student ("Student view") is not
+  // on the roster.
+
   const students = await ClassmojiService.classroomMembership.findUsersByRole(
     classroom.id,
-    'STUDENT'
+    'STUDENT',
+    { is_test_student: false }
   );
   invariant(students, 'Error fetching students');
 

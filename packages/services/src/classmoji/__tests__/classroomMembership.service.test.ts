@@ -176,6 +176,33 @@ describe('remove', () => {
     expect(results.map(r => r.status).sort()).toEqual(['fulfilled', 'rejected']);
     const rejected = results.find(r => r.status === 'rejected') as PromiseRejectedResult;
     expect((rejected.reason as Error).message).toBe(LAST_OWNER_ERROR);
+    // One OWNER row deleted (the other call is the same removal's test student).
+    const ownerDeletes = deleteManyMock.mock.calls.filter(
+      ([arg]) => (arg as { where: { role?: string } }).where.role === 'OWNER'
+    );
+    expect(ownerDeletes).toHaveLength(1);
+  });
+
+  it("removing an owner also removes their assistant role and test student, never a real STUDENT row", async () => {
+    findFirstMock.mockResolvedValue({ id: 'm1', role: 'OWNER' });
+    countMock.mockResolvedValue(2);
+    deleteManyMock.mockResolvedValue({ count: 1 });
+
+    await membershipService.remove('c1', 'u1', 'OWNER');
+
+    expect(deleteManyMock.mock.calls.map(([arg]) => (arg as { where: object }).where)).toEqual([
+      { classroom_id: 'c1', user_id: 'u1', role: 'OWNER' },
+      {
+        classroom_id: 'c1',
+        user_id: 'u1',
+        OR: [{ role: 'ASSISTANT' }, { role: 'STUDENT', is_test_student: true }],
+      },
+    ]);
+  });
+
+  it('removing a non-owner role touches no other row', async () => {
+    deleteManyMock.mockResolvedValue({ count: 1 });
+    await membershipService.remove('c1', 'u1', 'TEACHER');
     expect(deleteManyMock).toHaveBeenCalledTimes(1);
   });
 });
@@ -502,6 +529,7 @@ describe('findStudentByLoginInClassroom', () => {
         comment: true,
         letter_grade: true,
         has_accepted_invite: true,
+        is_test_student: true,
         user: { select: { id: true, name: true, image: true, school_id: true, ...GIT_IDENTITY } },
       },
     });

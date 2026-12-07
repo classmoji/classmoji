@@ -182,9 +182,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     ]);
   const instructionsPage = primaryPages[assignment.id] ?? null;
 
+  // The creator's own Student view: listed like any student, tagged in the table.
+  const testStudentIds = new Set(students.filter(s => s.is_test_student).map(s => s.id));
   return {
     assignment,
-    repos,
+    repos: repos.map(repo => ({
+      ...repo,
+      is_test_student: repo.student_id != null && testStudentIds.has(repo.student_id),
+    })),
     contributors,
     // What the grader picker reads of each grader: id, login and name.
     assistants: graderPool

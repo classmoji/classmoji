@@ -21,7 +21,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   getAuthSession: vi.fn(),
   findById: vi.fn(),
-  membershipFindFirst: vi.fn(),
+  membershipLookup: vi.fn(),
   membershipFindMany: vi.fn(),
   acceptPendingInvite: vi.fn(),
   recordRefusal: vi.fn(),
@@ -86,8 +86,10 @@ vi.mock('@classmoji/database', () => ({
   default: () => ({
     account: { findMany: vi.fn(async () => []) },
     classroomMembership: {
-      findFirst: (...a: unknown[]) => mocks.membershipFindFirst(...a),
-      findMany: (...a: unknown[]) => mocks.membershipFindMany(...a),
+      // The action's first read (with the classroom) picks the row to accept;
+      // a second, the native path's, lists the pending rows.
+      findMany: (query: { include?: unknown }) =>
+        query?.include ? mocks.membershipLookup(query) : mocks.membershipFindMany(query),
       updateManyAndReturn: vi.fn(async () => {
         throw new Error('the accept goes through acceptPendingInvite');
       }),
@@ -150,12 +152,9 @@ beforeEach(() => {
     classroom_memberships: [],
     memberships: [],
   });
-  mocks.membershipFindFirst.mockResolvedValue({
-    id: 'mem-s',
-    role: 'STUDENT',
-    has_accepted_invite: false,
-    classroom: NATIVE_CLASSROOM,
-  });
+  mocks.membershipLookup.mockResolvedValue([
+    { id: 'mem-s', role: 'STUDENT', has_accepted_invite: false, classroom: NATIVE_CLASSROOM },
+  ]);
   mocks.membershipFindMany.mockResolvedValue([{ id: 'mem-s', role: 'STUDENT' }]);
   mocks.acceptPendingInvite.mockResolvedValue({ accepted: true });
   mocks.auditRecord.mockResolvedValue({ written: true });
@@ -260,12 +259,14 @@ describe('Accept on a git-less class', () => {
   ])(
     'is refused in a class that is %s, recording only the refusal',
     async (_label, change, reason) => {
-      mocks.membershipFindFirst.mockResolvedValue({
-        id: 'mem-s',
-        role: 'STUDENT',
-        has_accepted_invite: false,
-        classroom: { ...NATIVE_CLASSROOM, ...change },
-      });
+      mocks.membershipLookup.mockResolvedValue([
+        {
+          id: 'mem-s',
+          role: 'STUDENT',
+          has_accepted_invite: false,
+          classroom: { ...NATIVE_CLASSROOM, ...change },
+        },
+      ]);
       expect((await accept()).error).toBe('This class is not active. Ask your instructor.');
       expect(mocks.acceptPendingInvite).not.toHaveBeenCalled();
       expect(mocks.auditRecord).not.toHaveBeenCalled();
@@ -283,7 +284,7 @@ describe('Accept on a git-less class', () => {
   );
 
   it('answers a class the person has no membership in as not found', async () => {
-    mocks.membershipFindFirst.mockResolvedValue(null);
+    mocks.membershipLookup.mockResolvedValue([]);
     expect(await accept()).toEqual({ error: 'Classroom not found' });
     expect(mocks.acceptPendingInvite).not.toHaveBeenCalled();
   });

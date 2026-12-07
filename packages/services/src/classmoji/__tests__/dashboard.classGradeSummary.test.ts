@@ -72,7 +72,9 @@ describe('classGradeSummary', () => {
 
     await classGradeSummary(CLASS_X);
 
-    expect(mocks.findRepositoriesPerStudent).toHaveBeenCalledWith(CLASS_X);
+    expect(mocks.findRepositoriesPerStudent).toHaveBeenCalledWith(CLASS_X, {
+      realOnly: true,
+    });
     expect(mocks.findRepositoriesPerStudent).not.toHaveBeenCalledWith(CLASS_Y);
     for (const fn of [
       mocks.findEmojiMappings,

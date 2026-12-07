@@ -71,7 +71,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const lateCountPromise = ClassmojiService.gitRepoAssignment.getLateCount(classSlug!);
 
   const dataPromise = Promise.all([
-    ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT'),
+    // Real students only: the test student is not counted.
+    ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT', {
+      is_test_student: false,
+    }),
     // The viewer's own unreleased hand-ins are withheld, as in the gradebook.
     ClassmojiService.helper.calculateClassLeaderboard(classSlug!, {
       viewerId: userId,

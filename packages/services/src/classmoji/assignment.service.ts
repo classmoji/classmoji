@@ -273,7 +273,9 @@ export const findReadyForRelease = async (beforeDate: Date = new Date()) => {
           OR: [
             {
               type: 'INDIVIDUAL',
-              classroom: { memberships: { none: { role: 'STUDENT' } } },
+              // Real students: a class creator's test student must not make a
+              // class with no students publish its parked drafts.
+              classroom: { memberships: { none: { role: 'STUDENT', is_test_student: false } } },
             },
             { type: { not: 'INDIVIDUAL' }, tag_id: null },
           ],

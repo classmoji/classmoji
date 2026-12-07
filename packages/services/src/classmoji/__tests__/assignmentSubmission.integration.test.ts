@@ -694,6 +694,68 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     expect(await itemOf(ids.teacher)).toMatchObject({ grade: 100 });
   });
 
+  it("lets a class creator grade their own test student's hand-in and see its grade", async () => {
+    const creator = await makeUser('creator');
+    await prisma.classroomMembership.createMany({
+      data: [
+        { classroom_id: ids.x, user_id: creator, role: 'OWNER', has_accepted_invite: true },
+        {
+          classroom_id: ids.x,
+          user_id: creator,
+          role: 'STUDENT',
+          has_accepted_invite: true,
+          is_test_student: true,
+        },
+      ],
+    });
+    const own = await makeAssignment(ids.x, 'Test student', {
+      student_deadline: new Date(Date.now() + 24 * HOUR),
+    });
+    const out = await svc.submitOwn({
+      classroomId: ids.x,
+      assignmentId: own,
+      studentId: creator,
+      body: 'trying it',
+      actor: actor(creator, 'STUDENT'),
+    });
+    if (!out.ok) throw new Error(out.reason);
+    expect(
+      await svc.setGrade({
+        classroomId: ids.x,
+        submissionId: out.submissionId,
+        graderId: creator,
+        emoji: 'star',
+        actor: actor(creator, 'OWNER'),
+      })
+    ).toMatchObject({ ok: true, changed: true });
+    expect(
+      await svc.setFeedback({
+        classroomId: ids.x,
+        submissionId: out.submissionId,
+        authorId: creator,
+        text: 'fine',
+        actor: actor(creator, 'OWNER'),
+      })
+    ).toMatchObject({ ok: true });
+
+    // Unreleased, and still shown to the creator: the test student is not their own work.
+    const view = await svc.listForStaff({
+      classroomId: ids.x,
+      assignmentId: own,
+      viewerId: creator,
+    });
+    expect(view!.rows.find(r => r.student.id === creator)).toMatchObject({ isOwn: false });
+    const item = (
+      (
+        await svc.loadGradeItems({ classroomId: ids.x, quizzesVisible: false, viewerId: creator })
+      ).get(creator) ?? []
+    ).find(i => i.assignment_id === own);
+    expect(item).toMatchObject({ grade: 100 });
+    expect((await svc.submittedForGradebook(ids.x, { viewerId: creator }))[own]).toEqual({
+      [creator]: { submitted: true, graded: true },
+    });
+  });
+
   it("grades only a hand-in of the page's assignment", async () => {
     const lab = await svc.listForStaff({
       classroomId: ids.x,
