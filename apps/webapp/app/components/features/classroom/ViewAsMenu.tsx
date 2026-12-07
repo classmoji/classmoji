@@ -121,7 +121,7 @@ export function StudentViewBar({
   return (
     <div
       role="status"
-      className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-bord bg-amber-bg px-3.5 py-2.5 text-sm text-amber-ink"
+      className="fixed top-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-4 rounded-xl border border-amber-bord bg-amber-bg px-4 py-2.5 text-sm text-amber-ink shadow-lg"
     >
       <span>
         <strong className="font-semibold">You&apos;re in student view.</strong>
