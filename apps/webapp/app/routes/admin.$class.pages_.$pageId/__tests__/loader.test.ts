@@ -79,6 +79,8 @@ describe('page editor window loader', () => {
       updatedAt: '2026-11-24T20:00:00.000Z',
       createdBy: 'Kate',
       linkedTo: ['Sprint 4', 'Design'],
+      // No content repo on the test classroom: no source link.
+      sourceUrl: null,
     });
   });
 
