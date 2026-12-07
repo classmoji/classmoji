@@ -10,6 +10,7 @@ const countMock = vi.fn();
 const updateMock = vi.fn();
 const updateManyMock = vi.fn();
 const deleteManyMock = vi.fn();
+const createManyMock = vi.fn();
 const deleteMock = vi.fn();
 const queryRawMock = vi.fn();
 const transactionMock = vi.fn((fn: (tx: unknown) => unknown) => fn(client));
@@ -25,6 +26,7 @@ const client = {
     update: (...args: unknown[]) => updateMock(...args),
     updateMany: (...args: unknown[]) => updateManyMock(...args),
     deleteMany: (...args: unknown[]) => deleteManyMock(...args),
+    createMany: (...args: unknown[]) => createManyMock(...args),
     delete: (...args: unknown[]) => deleteMock(...args),
   },
   // Student logins are looked up on the classroom organization's provider.
@@ -286,6 +288,28 @@ describe('plan-owner hand-off', () => {
     await membershipService.updateById('m1', { has_accepted_invite: true });
 
     expect(onOwnerAcceptedMock).toHaveBeenCalledWith('u1', {});
+  });
+
+  it('gives an owner who accepts an ASSISTANT row and a test student, keeping rows they hold', async () => {
+    updateMock.mockResolvedValue({ id: 'm1', role: 'OWNER', user_id: 'u1', classroom_id: 'c1' });
+
+    await membershipService.updateById('m1', { has_accepted_invite: true });
+
+    expect(createManyMock).toHaveBeenCalledWith({
+      data: [
+        { classroom_id: 'c1', user_id: 'u1', role: 'ASSISTANT', has_accepted_invite: true, is_test_student: false },
+        { classroom_id: 'c1', user_id: 'u1', role: 'STUDENT', has_accepted_invite: true, is_test_student: true },
+      ],
+      skipDuplicates: true,
+    });
+  });
+
+  it('grants nothing to an owner whose update is not an acceptance', async () => {
+    updateMock.mockResolvedValue({ id: 'm1', role: 'OWNER', user_id: 'u1', classroom_id: 'c1' });
+
+    await membershipService.updateById('m1', { pin_order: 1 });
+
+    expect(createManyMock).not.toHaveBeenCalled();
   });
 
   it('hands the claim the admin viewing as the owner who accepts', async () => {

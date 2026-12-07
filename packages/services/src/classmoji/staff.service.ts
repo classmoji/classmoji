@@ -634,7 +634,10 @@ const addGitLabStaff = async ({
   }
 
   // Added as an accepted owner straight away (no invite on Gitlab).
-  if (role === 'OWNER') await planOwnerService.onOwnerAccepted(user.id);
+  if (role === 'OWNER') {
+    await planOwnerService.onOwnerAccepted(user.id);
+    await classroomMembershipService.grantOwnerCompanions(classroom.id, user.id);
+  }
 
   return {
     created: true,

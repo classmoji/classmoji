@@ -373,8 +373,10 @@ export const update = async (
       ? await leaveOwnership(classroomId, userId, write, actor)
       : await write(getPrisma());
 
-  if (updated.role === 'OWNER' && acceptsInvite(updates))
+  if (updated.role === 'OWNER' && acceptsInvite(updates)) {
     await planOwnerService.onOwnerAccepted(userId, acceptedBy(actor, userId));
+    await grantOwnerCompanions(classroomId, userId);
+  }
   return withLogins(updated);
 };
 
@@ -468,8 +470,10 @@ export const updateById = async (
       ? await leaveOwnership(membership.classroom_id, membership.user_id, write, actor)
       : await write(getPrisma());
 
-  if (updated.role === 'OWNER' && acceptsInvite(updates))
+  if (updated.role === 'OWNER' && acceptsInvite(updates)) {
     await planOwnerService.onOwnerAccepted(updated.user_id, acceptedBy(actor, updated.user_id));
+    await grantOwnerCompanions(updated.classroom_id, updated.user_id);
+  }
   return withLogins(updated);
 };
 
@@ -589,6 +593,23 @@ export const isTestStudent = async (
   (await db.classroomMembership.count({
     where: { classroom_id: classroomId, user_id: userId, role: 'STUDENT', is_test_student: true },
   })) > 0;
+
+/**
+ * Every accepted owner holds an ASSISTANT row and a test student ("Student
+ * view"), as a class creator does, so any owner can use View as. Rows they
+ * already hold are kept (a real STUDENT row stays real).
+ */
+export const grantOwnerCompanions = (classroomId: string, userId: string) =>
+  getPrisma().classroomMembership.createMany({
+    data: (['ASSISTANT', 'STUDENT'] as const).map(role => ({
+      classroom_id: classroomId,
+      user_id: userId,
+      role,
+      has_accepted_invite: true,
+      is_test_student: role === 'STUDENT',
+    })),
+    skipDuplicates: true,
+  });
 
 /** The rows that leave with a person's OWNER row: their ASSISTANT row and test student (a creator's). */
 export const OWNER_COMPANION_ROWS: Prisma.ClassroomMembershipWhereInput = {
