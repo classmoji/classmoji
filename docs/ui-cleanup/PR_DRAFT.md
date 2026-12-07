@@ -24,6 +24,12 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
   hardcoded `#1f883d`, and removed seven redundant inline-style overrides that pinned some primary
   buttons to the stale hex and silently broke their hover/active states (no screenshot: the color
   difference is 2/255 in one channel, invisible in a static image — see How to test).
+- The extension-hours "Purchase" button (`TokenExtensionPopover.tsx`) had no `type="primary"`, so it
+  rendered as antd's plain gray default button instead of the green call-to-action every other
+  confirm action uses, and instead of what the Design Language doc already described it as. Made it
+  `type="primary"` (no screenshot: couldn't reproduce the popover's trigger condition in the dev
+  seed data; verified by the same global-theme mechanism already confirmed live for every other
+  `type="primary"` button on this branch, portaled or not).
 
 ## Why?
 
@@ -62,7 +68,9 @@ dismisses normally on an outside click.
    modals, Extension Tokens "new", Students "add", or a Repository form's autograding-test modal —
    each should be the same `#21883d` green as any other primary button, with a visible hover/active
    darken (previously frozen by the inline style).
-2.
+2. Find a REPO assignment past its deadline, unsubmitted, with `tokens_per_hour` > 0 (classroom or
+   assignment override) and a nonzero token balance; the student Assignments page's extension
+   popover's "Purchase" button should be a solid green primary button, not gray.
 3.
 
 ## Checklist
