@@ -112,7 +112,6 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
             homeTitle={homePage.title}
             autoHeight
             roleCeiling={rolePath === '/assistant' ? 'ASSISTANT' : 'STUDENT'}
-            comments={rolePath === '/assistant'}
           />
         </div>
       </div>
