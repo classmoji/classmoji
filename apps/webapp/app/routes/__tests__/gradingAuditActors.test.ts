@@ -39,6 +39,8 @@ vi.mock('~/utils/helpers', () => ({
 }));
 vi.mock('~/utils/routeAuth.server', () => ({
   requireClassroomAdmin: (...a: unknown[]) => mocks.requireClassroomAdmin(...a),
+  // The assignment page's bulk modal admits teachers too (OWNER or TEACHER); same fake gate.
+  requireClassroomStaff: (...a: unknown[]) => mocks.requireClassroomAdmin(...a),
   assertClassroomMutationAllowed: (...a: unknown[]) => mocks.assertClassroomMutationAllowed(...a),
 }));
 vi.mock('@classmoji/auth/request-impersonator', () => ({
@@ -355,7 +357,7 @@ describe('api.gitRepoAssignment.$class: addGrader / removeGrader', () => {
       actor: {
         userId: 'teacher-1',
         role: 'TEACHER',
-        tool: 'web:grading.add_grader',
+        tool: 'web:graders.add',
         impersonatedBy: null,
       },
     });
@@ -395,7 +397,7 @@ describe('api.gitRepoAssignment.$class: addGrader / removeGrader', () => {
       actor: {
         userId: 'owner-1',
         role: 'OWNER',
-        tool: 'web:grading.remove_grader',
+        tool: 'web:graders.remove',
         impersonatedBy: null,
       },
     });
@@ -427,8 +429,23 @@ describe('api.gitRepoAssignment.$class: addGrader / removeGrader', () => {
     mocks.requestImpersonator.mockResolvedValue('admin-7');
     await post('addGrader', { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' });
     expect(mocks.addGraderInClassroom.mock.calls[0][0].actor).toEqual(
-      actor('web:grading.add_grader', 'admin-7')
+      actor('web:graders.add', 'admin-7')
     );
+  });
+
+  it('gates both on OWNER and TEACHER: an assistant is refused before anything is looked up', async () => {
+    mocks.gate.mockRejectedValue(new Response('Forbidden', { status: 403 }));
+    for (const intent of ['addGrader', 'removeGrader']) {
+      await expect(
+        post(intent, { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' })
+      ).rejects.toMatchObject({ status: 403 });
+    }
+    expect(mocks.gate.mock.calls.map(c => (c[0] as { allowedRoles: string[] }).allowedRoles)).toEqual([
+      ['OWNER', 'TEACHER'],
+      ['OWNER', 'TEACHER'],
+    ]);
+    expect(mocks.addGraderInClassroom).not.toHaveBeenCalled();
+    expect(mocks.removeGraderInClassroom).not.toHaveBeenCalled();
   });
 
   it('writes no audit row of its own', async () => {

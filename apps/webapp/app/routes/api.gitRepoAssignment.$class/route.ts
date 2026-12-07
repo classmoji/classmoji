@@ -438,7 +438,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         gitOrganization: classroom.git_organization,
         gitRepoAssignmentId: data.gitRepoAssignmentId,
         graderId: data.graderId,
-        actor: await auditActor(request, gate, 'web:grading.add_grader'),
+        actor: await auditActor(request, gate, 'web:graders.add'),
       });
       if (result.status === 'submission_not_found') {
         return errorResponse(
@@ -484,7 +484,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         gitOrganization: classroom.git_organization,
         gitRepoAssignmentId: data.gitRepoAssignmentId,
         graderId: data.graderId,
-        actor: await auditActor(request, gate, 'web:grading.remove_grader'),
+        actor: await auditActor(request, gate, 'web:graders.remove'),
       });
       if (result.status === 'submission_not_found') {
         return errorResponse(

@@ -6,9 +6,10 @@
  * /teacher), whose action admits OWNER or TEACHER, and on the owner-only
  * repository page (admin.$class.repos_.$title/action.ts). The wider of the two
  * is the web's rule, so grader_assign / grader_unassign are OWNER + TEACHER.
- * Bulk assignment (.assign-graders) is requireClassroomAdmin, so
- * grader_assign_bulk stays OWNER only. `roles` is who may CALL a tool; who
- * may BE a grader is a separate rule, below.
+ * Bulk assignment (.assign-graders, re-exported under /teacher) is
+ * requireClassroomStaff, OWNER or TEACHER, and so is grader_assign_bulk.
+ * `roles` is who may CALL a tool; who may BE a grader is a separate rule,
+ * below.
  *
  * Backbone: HelperService.addGraderInClassroom / removeGraderInClassroom, the
  * same classroom-scoped helpers the web actions call, so both surfaces apply
@@ -45,7 +46,6 @@ import {
   loadAssignmentInClassroom,
   noteServiceAudit,
   ok,
-  OWNER_ONLY,
   OWNER_TEACHER,
   requireClassroomCtx,
   scopedNotFound,
@@ -191,7 +191,7 @@ export const graderAssignBulkTool: ToolDefinition<GraderAssignBulkArgs> = {
   annotations: { destructive: false, openWorld: true },
   title: 'Bulk-assign graders to an assignment',
   description:
-    'Distributes graders across ALL submissions of one assignment at once. Owner only. ' +
+    'Distributes graders across ALL submissions of one assignment at once. Owners and teachers. ' +
     "method=RANDOM shuffles the classroom's assistants and teachers that have is_grader set and " +
     'walks them round-robin, so the load is spread evenly and each submission gets exactly one ' +
     'grader. ' +
@@ -202,7 +202,7 @@ export const graderAssignBulkTool: ToolDefinition<GraderAssignBulkArgs> = {
     'queued, so with a multi-grader template it can exceed the submission count. Assignment ids ' +
     'come from list_repos. For one-off changes use grader_assign / grader_unassign instead.',
   scope: 'write',
-  roles: OWNER_ONLY,
+  roles: OWNER_TEACHER,
   inputSchema: {
     classroom: z.string().describe("Classroom reference as 'org/slug'"),
     assignment_id: uuidString().describe('Assignment whose submissions get graders'),

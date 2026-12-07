@@ -111,6 +111,7 @@ const teams = await import('../admin.$class.teams/route.tsx');
 const teamEdit = await import('../admin.$class.teams.$slug.edit/route.tsx');
 const tokens = await import('../admin.$class.tokens/route.tsx');
 const grading = await import('../assistant.$class_.grading/route.tsx');
+const { GRADING_STATS } = await import('../assistant.$class_.grading/gradingStats.ts');
 const submission = await import('../admin.$class.submissions.$id/route.tsx');
 const analytics = await import('../api.repos.$id.analytics/route.ts');
 const studentTokens = await import('../student.$class.tokens/route.tsx');
@@ -208,11 +209,26 @@ describe('staff screens of other people’s data write one VIEW row', () => {
     ]);
   });
 
-  it('the grading queue (GIT_REPO_ASSIGNMENT, the count)', async () => {
+  it('the grading queue (GIT_REPO_ASSIGNMENT, the count, and the stats a teacher reads)', async () => {
     signedInAs('staff-1', 'TEACHER');
     await load(grading.loader as AnyLoader, '/teacher/x/grading', { class: 'x' });
     expect(rows()).toEqual([
-      view({ resource_type: 'GIT_REPO_ASSIGNMENT', data: { tool: 'web:grading.view', count: 1 } }),
+      view({
+        resource_type: 'GIT_REPO_ASSIGNMENT',
+        data: { tool: 'web:grading.view', count: 1, stats: GRADING_STATS.join(',') },
+      }),
+    ]);
+  });
+
+  it('an assistant reads the queue only: no stats on the row', async () => {
+    signedInAs('staff-1', 'ASSISTANT');
+    await load(grading.loader as AnyLoader, '/assistant/x/grading', { class: 'x' });
+    expect(rows()).toEqual([
+      view({
+        role: 'ASSISTANT',
+        resource_type: 'GIT_REPO_ASSIGNMENT',
+        data: { tool: 'web:grading.view', count: 1 },
+      }),
     ]);
   });
 
