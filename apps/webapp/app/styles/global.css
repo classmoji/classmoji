@@ -498,10 +498,6 @@ label {
   border-color: #4b5563; /* gray-600 */
 }
 
-.dark .border-iron {
-  border-color: #4b5563; /* gray-600 */
-}
-
 .dark .border-blue-200 {
   border-color: rgba(29, 78, 216, 0.5); /* blue-900/50 */
 }
