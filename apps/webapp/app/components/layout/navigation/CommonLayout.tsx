@@ -11,6 +11,11 @@ import { useRoleSettings, useSubscription, useRole, useDarkMode } from '~/hooks'
 import { routes, routeCategories, DEMO_ORG_ID, getThemeByKey } from '~/constants';
 import OrgSelect from './OrgSelect';
 import useStore from '~/store';
+import {
+  ViewAsMenu,
+  viewAsRowsFor,
+  type ViewAsMembership,
+} from '~/components/features/classroom/ViewAsMenu';
 import tokenImage from '~/assets/images/token.png';
 import githubLogo from '~/assets/images/github_logo.svg';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
@@ -138,6 +143,8 @@ const CommonLayout = ({
   const roleSettings = useRoleSettings();
   const rootData = useRouteLoaderData<typeof rootLoader>('root');
   const { user, memberships = [], quizzesAvailable = false } = rootData ?? {};
+  // The roles this person holds in this class ("View as").
+  const viewAsRows = viewAsRowsFor(memberships as ViewAsMembership[], classroom?.id);
   // The root loader's `askMojiAvailable` for this classroom (for a
   // member). The insights entry follows it, like the sidebar button.
   const askMojiAvailable = rootData?.askMoji?.available === true;
@@ -452,6 +459,13 @@ const CommonLayout = ({
     // "Pages" item in CONTENT now — see routeCategories.content.)
   ];
 
+  const showViewers =
+    recentViewers?.length >= 2 &&
+    !pathname.endsWith('/assignments') &&
+    !isPageEditorPath(pathname) &&
+    !pathname.includes('/grading');
+  const showViewAs = viewAsRows.length >= 2 && !isPageEditorPath(pathname);
+
   return (
     <div
       className="flex h-screen p-2"
@@ -678,12 +692,16 @@ const CommonLayout = ({
                 top-right action button of its own. Left off a page editor
                 path: its own windowed header already shows viewers. Left off
                 the grading tab: its own header shows viewers too. */}
-            {recentViewers?.length >= 2 &&
-              !pathname.endsWith('/assignments') &&
-              !isPageEditorPath(pathname) &&
-              !pathname.includes('/grading') && (
-              <div className="hidden sm:flex justify-end -mt-1 mb-1">
-                <RecentViewers viewers={recentViewers} groupByRole={groupViewersByRole} />
+            {(showViewers || showViewAs) && (
+              <div className="hidden sm:flex items-center justify-end gap-3 mb-6">
+                {showViewers && (
+                  <RecentViewers viewers={recentViewers} groupByRole={groupViewersByRole} />
+                )}
+                {/* "View as" (a class creator's roles and Student view), at the
+                    top right like Canvas's Student View button. */}
+                {showViewAs && params.class && (
+                  <ViewAsMenu rows={viewAsRows} currentRole={role} classSlug={params.class} />
+                )}
               </div>
             )}
             <RecentViewersContext.Provider

@@ -111,7 +111,9 @@ describe('buildGradebookExport', () => {
   it('scopes every read by the classroom it was handed', async () => {
     await buildGradebookExport(CLASSROOM);
 
-    expect(mocks.findRepositoriesPerStudent).toHaveBeenCalledWith(CLASSROOM);
+    expect(mocks.findRepositoriesPerStudent).toHaveBeenCalledWith(CLASSROOM, {
+      realOnly: true,
+    });
     expect(mocks.findMemberships).toHaveBeenCalledWith('class-x', 'STUDENT');
     expect(mocks.listForClassroom).toHaveBeenCalledWith('class-x', { publishedOnly: true });
     expect(mocks.loadQuizGradeItems).toHaveBeenCalledWith({

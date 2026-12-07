@@ -91,6 +91,7 @@ interface SocketData {
     login: string | null;
     classroom_memberships: Array<{
       role: string;
+      has_accepted_invite?: boolean;
       classroom: { id: string; slug: string };
     }>;
   };

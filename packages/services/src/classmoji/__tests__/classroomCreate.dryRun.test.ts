@@ -78,7 +78,7 @@ vi.mock('@classmoji/database', () => ({
       return fn({
         classroom: { create: (...a: unknown[]) => mocks.classroomCreate(...a) },
         classroomSettings: { create: (...a: unknown[]) => mocks.settingsCreate(...a) },
-        classroomMembership: { create: (...a: unknown[]) => mocks.membershipCreate(...a) },
+        classroomMembership: { createMany: (...a: unknown[]) => mocks.membershipCreate(...a) },
       });
     },
   }),

@@ -60,9 +60,12 @@ export const loader = checkAuth(
             return data({ error: 'Classroom not found' }, { status: 404 });
           }
 
+          // The OWNER row itself: a person may hold several roles here.
+
           const membership = await ClassmojiService.classroomMembership.findByClassroomAndUser(
             classroom.id,
-            authData!.userId
+            authData!.userId,
+            ['OWNER']
           );
 
           if (!membership || membership.role !== 'OWNER') {

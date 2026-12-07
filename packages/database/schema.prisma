@@ -1117,6 +1117,10 @@ model ClassroomMembership {
   // Null = this user has not finished the in-classroom guided tour for this
   // classroom; a timestamp records completion (per user, per classroom, per role).
   tour_completed_at   DateTime?
+  /// A STUDENT row that is the class creator's own "Student view" (like
+  /// Canvas's test student): it gets repositories and shows in the gradebook,
+  /// but never counts as a real student (stats, roster, teams, emails).
+  is_test_student     Boolean   @default(false)
   created_at          DateTime  @default(now())
   updated_at          DateTime  @default(now()) @updatedAt
 
