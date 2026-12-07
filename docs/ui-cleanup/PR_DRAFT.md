@@ -44,6 +44,13 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
   a dark page. Fixed both (no screenshot: neither component has a real call site in the app today,
   so this couldn't be reproduced live — verified by the same token mechanism already confirmed
   elsewhere: `--panel` is `#ffffff` in light mode, an exact match for the literal it replaces).
+- Deleted dead `.panel`/`.panel-head`/`.panel-body` CSS (`components.css`): all three had zero real
+  call sites — only `.card` (a separate, actually-used rule) is real (no screenshot: removes unused
+  classes, nothing visibly changes).
+- The quiz result header's eyebrow label (`QuizResultContext.tsx`) used literal
+  `text-gray-600 dark:text-gray-300` instead of `text-ink-3`, the one eyebrow label in the app not
+  on the shared token (no screenshot: no quiz attempts exist in the dev seed data to reproduce live;
+  verified against the token values every other real eyebrow label already uses).
 
 ## Why?
 
