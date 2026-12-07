@@ -501,9 +501,10 @@ interface OccurrenceRow {
  * Whether the calendar expands this event into dated occurrences: flagged
  * recurring AND a rule object carrying a `days` array. The service's own test
  * (expandRecurringEvent / getRecurrenceRule, not exported), restated here. An
- * event flagged recurring whose rule names no days — calendar_event_create
- * accepted `{"until": "…"}` until #917, and such rows remain — is shown as ONE undated occurrence reading the
- * undated bucket, exactly like a single event, so it is treated as one. The
+ * event flagged recurring whose rule names no days (calendar_event_create
+ * accepted `{"until": "…"}` until #917, and such rows remain) is shown as ONE
+ * undated occurrence reading the undated bucket, exactly like a single event,
+ * so it is treated as one. The
  * web decides the same thing from the expanded row (`isExpandedOccurrence`).
  */
 function expandsIntoOccurrences(event: {
