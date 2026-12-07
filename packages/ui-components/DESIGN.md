@@ -1,6 +1,6 @@
 # Classmoji Design Language
 
-Snapshot as of 2026-12-03. This is a reference, not enforcement — nothing checks it against the
+Snapshot as of 2026-12-07. This is a reference, not enforcement — nothing checks it against the
 code. A token, component or variant change should update the matching entry here in the same PR;
 otherwise the next person (human or AI) trusts a stale answer.
 
@@ -196,7 +196,7 @@ Notes, per component above:
 - **Icon library** — a second icon set, `@tabler/icons-react`, is used directly across most of the existing app (e.g. `CourseworkTags.tsx`, `ButtonNew.tsx`). Don't mix the two within one view; their stroke weights read differently side by side. Use this package's set only when building or matching redesigned UI; otherwise match whatever the surrounding screen already uses.
 - **Logo** — deliberately off the app's font stack; the wordmark sets `fontFamily: 'Fredoka, sans-serif'` directly, not `--font-sans`. That's intentional brand identity, not drift; don't "fix" it to match body type.
 - **antd `Tooltip`** — not a `@classmoji/ui-components` export; antd's own component, themed from `apps/webapp/app/config/antd.ts`. Dark spotlight bubble is antd's default look, left unthemed. If the content needs more than one line or its own controls, use `Popover` instead.
-- **antd `Popover`** — also antd, not this package. The card picks up the shared `antd.css` shadow restoration (`.ant-popover-container`) and the theme's primary color on any `Button` inside it — including the known accent hex mismatch (the swatch's "Purchase" button is `#1f883d`, not `--accent`'s `#21883d` — see the tracker for the fix).
+- **antd `Popover`** — also antd, not this package. The card picks up the shared `antd.css` shadow restoration (`.ant-popover-container`) and the theme's primary color on any `Button` inside it.
 - **`clickBurst`** — auto-plays on every control click app-wide (colored via `--burst-color`); not normally called directly.
 - **`Sandpack*` / upload / `mediaOptions`** — not part of the visual language; no design guidance needed here.
 
