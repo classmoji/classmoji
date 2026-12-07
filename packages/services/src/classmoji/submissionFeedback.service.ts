@@ -22,6 +22,7 @@
  *     student reads.
  */
 
+import { isTestStudent } from './classroomMembership.service.ts';
 import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
 import {
@@ -209,7 +210,10 @@ export const setForSubmission = async ({
           })
         ).map(m => m.user_id)
       : [];
-    if (isOwnSubmission(actor.userId, { studentId: row.git_repo.student_id, teamMemberIds })) {
+    if (
+      isOwnSubmission(actor.userId, { studentId: row.git_repo.student_id, teamMemberIds }) &&
+      !(await isTestStudent(classroomId, actor.userId, tx))
+    ) {
       return { refusal: 'self' };
     }
     if (row.assignment.feedback_place !== 'IN_APP') {
@@ -298,8 +302,10 @@ const scopedSubmissions = async (classroomId: string, ids: string[], viewerId: s
         ).map(m => m.team_id)
       : []
   );
+  // A creator's own test student's work reads like anyone's (not withheld).
+  const viewerIsTestStudent = isId(viewerId) && (await isTestStudent(classroomId, viewerId));
   return rows.map(row => {
-    const own = isOwnSubmission(viewerId, {
+    const own = !viewerIsTestStudent && isOwnSubmission(viewerId, {
       studentId: row.git_repo.student_id,
       teamMemberIds:
         row.git_repo.team_id && viewerTeams.has(row.git_repo.team_id) ? [viewerId] : [],

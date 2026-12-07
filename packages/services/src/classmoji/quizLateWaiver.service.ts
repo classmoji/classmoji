@@ -32,6 +32,7 @@
  *     otherwise. Never ahead of time.
  */
 
+import { isTestStudent } from './classroomMembership.service.ts';
 import getPrisma from '@classmoji/database';
 import { lateHours } from '@classmoji/utils';
 
@@ -204,7 +205,7 @@ export const setQuizLateWaiver = async ({
   if (!studentId || (waived && !membership)) {
     throw new QuizLateWaiverError('not_student', 'Not a student in this classroom');
   }
-  if (actorId && studentId === actorId) {
+  if (actorId && studentId === actorId && !(await isTestStudent(classroomId, actorId))) {
     throw new QuizLateWaiverError('self', 'You cannot waive your own late penalty');
   }
 

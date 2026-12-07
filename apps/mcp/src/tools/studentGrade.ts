@@ -97,7 +97,10 @@ export const studentGradeUpdateTool: ToolDefinition<StudentGradeUpdateArgs> = {
     // Nobody sets their own final letter or reads/writes the note about
     // themselves (someone who is both staff and a student here), as nobody
     // waives their own late penalty.
-    if (args.student_id === ctx.viewer.userId) {
+    if (
+      args.student_id === ctx.viewer.userId &&
+      !(await ClassmojiService.classroomMembership.isTestStudent(classroomId, ctx.viewer.userId))
+    ) {
       throw new ToolError(
         'forbidden',
         'You cannot set your own letter override or staff note',

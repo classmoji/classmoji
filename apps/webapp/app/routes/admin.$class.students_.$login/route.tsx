@@ -333,6 +333,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   // both staff and a student here), as on the gradebook and the MCP.
   const refuseOwnRow = async () => {
     if (String(enrollment.user.id) !== String(userId)) return null;
+    // A creator may grade their own test student.
+    if (enrollment.is_test_student) return null;
     await recordRefusal(
       request,
       { userId, classroom, role: membership?.role },

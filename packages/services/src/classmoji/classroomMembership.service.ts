@@ -182,6 +182,7 @@ export const findStudentByLoginInClassroom = async (classroomId: string, login: 
       letter_grade: true,
       // Pending or accepted: the report offers no quiz late shield while pending.
       has_accepted_invite: true,
+      is_test_student: true,
       user: {
         // `school_id` is owner-only contact info (see
         // apps/webapp/app/utils/studentFields.server.ts). Selected here because
@@ -575,28 +576,47 @@ export interface MembershipRemovalActor extends MembershipActor {
  * @param {Role} [role] - Optional role to remove; omit to remove every role
  * @returns {Promise<Object>}
  */
+/**
+ * Whether `userId` holds the class creator's test student ("Student view") in
+ * this classroom. Their own test work is not "their own work" for the
+ * self-grading refusals: grading it is how a creator tries grading out.
+ */
+export const isTestStudent = async (
+  classroomId: string,
+  userId: string,
+  db: Pick<Prisma.TransactionClient, 'classroomMembership'> = getPrisma()
+): Promise<boolean> =>
+  (await db.classroomMembership.count({
+    where: { classroom_id: classroomId, user_id: userId, role: 'STUDENT', is_test_student: true },
+  })) > 0;
+
+/** The rows that leave with a person's OWNER row: their TEACHER and ASSISTANT rows and test student. */
+export const OWNER_COMPANION_ROWS: Prisma.ClassroomMembershipWhereInput = {
+  OR: [{ role: { in: ['TEACHER', 'ASSISTANT'] } }, { role: 'STUDENT', is_test_student: true }],
+};
+
+/** Removing `role`, these roles of the same person leave with it (OWNER takes the other staff roles). */
+export const rolesLeavingWith = (role: Role): Role[] =>
+  role === 'OWNER' ? ['OWNER', 'TEACHER', 'ASSISTANT'] : [role];
+
 export const remove = async (
   classroomId: string,
   userId: string,
   role?: Role,
   actor: MembershipRemovalActor = {}
 ) => {
-  // Their test student ("Student view") goes with their ownership: it is part
-  // of being the class creator, and no roster lists it to remove by hand.
-  let testStudentRemoved = 0;
+  // Ownership takes the person's other staff roles and test student with it,
+  // so removing an owner ends their access as it did before creators held
+  // every role. A real STUDENT row stays.
+  let otherRowsRemoved = 0;
   const deleteRows = async (db: Prisma.TransactionClient) => {
     const deleted = await db.classroomMembership.deleteMany({
       where: { classroom_id: classroomId, user_id: userId, ...(role ? { role } : {}) },
     });
     if (role === 'OWNER' && deleted.count > 0) {
-      testStudentRemoved = (
+      otherRowsRemoved = (
         await db.classroomMembership.deleteMany({
-          where: {
-            classroom_id: classroomId,
-            user_id: userId,
-            role: 'STUDENT',
-            is_test_student: true,
-          },
+          where: { classroom_id: classroomId, user_id: userId, ...OWNER_COMPANION_ROWS },
         })
       ).count;
     }
@@ -636,7 +656,7 @@ export const remove = async (
               ? { had_accepted_invite: actor.hadAcceptedInvite }
               : {}),
             removal: 'completed',
-            ...(testStudentRemoved > 0 ? { test_student_removed: true } : {}),
+            ...(otherRowsRemoved > 0 ? { companion_rows_removed: otherRowsRemoved } : {}),
           },
         })
       : NO_SERVICE_AUDIT;
@@ -684,7 +704,13 @@ export const countUserMembershipsInGitOrg = async (
   };
 
   if (excludeClassroomId && excludeRole) {
-    where.NOT = { classroom_id: excludeClassroomId, role: excludeRole };
+    where.NOT =
+      excludeRole === 'OWNER'
+        ? {
+            classroom_id: excludeClassroomId,
+            OR: [{ role: { in: rolesLeavingWith('OWNER') } }, { role: 'STUDENT', is_test_student: true }],
+          }
+        : { classroom_id: excludeClassroomId, role: excludeRole };
   } else if (excludeClassroomId) {
     where.classroom_id = { not: excludeClassroomId };
   }

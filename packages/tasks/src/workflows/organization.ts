@@ -409,8 +409,10 @@ export const removeUserFromOrganizationTask = task({
         const namespace = classroomRow?.git_namespace;
         if (namespace && gitlabUsername) {
           const provider = getGitProvider(gitOrgData) as GitLabProvider;
+          // Removing OWNER takes the TEACHER and ASSISTANT rows with it.
+          const leaving = ClassmojiService.classroomMembership.rolesLeavingWith(userRole);
           const remaining = (['OWNER', 'TEACHER', 'ASSISTANT'] as const).filter(
-            other => other !== userRole
+            other => !leaving.includes(other)
           );
           const stillHeld: Array<(typeof remaining)[number]> = [];
           for (const other of remaining) {
@@ -465,8 +467,10 @@ export const removeUserFromOrganizationTask = task({
       const userRole = role || 'STUDENT';
       const teamSlug = getTeamNameForClassroom(classroomData, userRole);
 
+      // Removing OWNER takes the TEACHER and ASSISTANT rows with it.
+      const leaving = ClassmojiService.classroomMembership.rolesLeavingWith(userRole);
       const rolesSharingTeam = (['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'] as const).filter(
-        other => other !== userRole && getTeamNameForClassroom(classroomData, other) === teamSlug
+        other => !leaving.includes(other) && getTeamNameForClassroom(classroomData, other) === teamSlug
       );
       const keepsTeam =
         rolesSharingTeam.length > 0 &&

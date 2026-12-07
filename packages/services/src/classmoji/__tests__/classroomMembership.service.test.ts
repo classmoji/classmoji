@@ -183,7 +183,7 @@ describe('remove', () => {
     expect(ownerDeletes).toHaveLength(1);
   });
 
-  it("removing an owner also removes their test student, never a real STUDENT row", async () => {
+  it("removing an owner also removes their other staff roles and test student, never a real STUDENT row", async () => {
     findFirstMock.mockResolvedValue({ id: 'm1', role: 'OWNER' });
     countMock.mockResolvedValue(2);
     deleteManyMock.mockResolvedValue({ count: 1 });
@@ -192,7 +192,11 @@ describe('remove', () => {
 
     expect(deleteManyMock.mock.calls.map(([arg]) => (arg as { where: object }).where)).toEqual([
       { classroom_id: 'c1', user_id: 'u1', role: 'OWNER' },
-      { classroom_id: 'c1', user_id: 'u1', role: 'STUDENT', is_test_student: true },
+      {
+        classroom_id: 'c1',
+        user_id: 'u1',
+        OR: [{ role: { in: ['TEACHER', 'ASSISTANT'] } }, { role: 'STUDENT', is_test_student: true }],
+      },
     ]);
   });
 
@@ -520,6 +524,7 @@ describe('findStudentByLoginInClassroom', () => {
         comment: true,
         letter_grade: true,
         has_accepted_invite: true,
+        is_test_student: true,
         user: { select: { id: true, name: true, image: true, school_id: true, ...GIT_IDENTITY } },
       },
     });

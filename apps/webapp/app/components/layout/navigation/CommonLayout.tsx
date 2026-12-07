@@ -144,7 +144,7 @@ const CommonLayout = ({
   const roleSettings = useRoleSettings();
   const rootData = useRouteLoaderData<typeof rootLoader>('root');
   const { user, memberships = [], quizzesAvailable = false } = rootData ?? {};
-  // The roles this person holds in this class ("View as"), and whether they
+  // The roles this person holds in this class ("Switch role"), and whether they
   // are in Student view (their test student) right now.
   const viewAsRows = viewAsRowsFor(memberships as ViewAsMembership[], classroom?.id);
   const inStudentView =
@@ -704,7 +704,7 @@ const CommonLayout = ({
                 {showViewers && (
                   <RecentViewers viewers={recentViewers} groupByRole={groupViewersByRole} />
                 )}
-                {/* "View as" (a class creator's roles and Student view), at the
+                {/* "Switch role" (a class creator's roles and Student view), at the
                     top right like Canvas's Student View button. */}
                 {showViewAs && params.class && (
                   <ViewAsMenu rows={viewAsRows} currentRole={role} classSlug={params.class} />

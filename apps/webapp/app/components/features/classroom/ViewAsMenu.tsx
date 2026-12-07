@@ -29,7 +29,7 @@ export const classHomeFor = (role: string, classSlug: string) => {
   return role === 'STUDENT' ? `${path}/${classSlug}` : `${path}/${classSlug}/dashboard`;
 };
 
-/** This person's rows in one class that "View as" can switch between. */
+/** This person's rows in one class that "Switch role" can switch between. */
 export const viewAsRowsFor = (
   memberships: readonly ViewAsMembership[],
   classroomId: string | number | undefined
@@ -39,7 +39,7 @@ export const viewAsRowsFor = (
     : viewableRoles(memberships.filter(m => String(m.organization.id) === String(classroomId)));
 
 /**
- * "View as": switch between the roles you hold in this class (a class creator
+ * "Switch role": switch between the roles you hold in this class (a class creator
  * holds Owner, Teacher, Assistant and a test student, "Student view"). Shown at
  * the top right of the content, like Canvas's Student View button. Renders
  * nothing for someone holding a single role.
@@ -96,10 +96,10 @@ export function ViewAsMenu({
       <button
         type="button"
         className="btn inline-flex items-center gap-2"
-        aria-label={`View as: ${labelOf(current) ?? current.role.toLowerCase()}`}
+        aria-label={`Switch role: ${labelOf(current) ?? current.role.toLowerCase()}`}
       >
         <IconEye size={16} stroke={1.75} aria-hidden />
-        <span>View as</span>
+        <span>Switch role</span>
         {labelOf(current) ? (
           <span className="text-xs font-semibold uppercase tracking-[0.04em] text-ink-2">
             {labelOf(current)}
