@@ -167,33 +167,61 @@ interface Lifecycle {
   is_archived: boolean;
 }
 
+/**
+ * The marks a caller's surface puts on its rows besides the tool: the MCP's
+ * `via: 'mcp'` and its client. The web passes none, and its rows carry none.
+ */
+export interface SurfaceMarks {
+  via?: string;
+  clientId?: string | null;
+}
+
+const surfaceData = ({ via, clientId }: SurfaceMarks = {}) => ({
+  ...(via ? { via } : {}),
+  ...(clientId ? { client_id: clientId } : {}),
+});
+
 const auditLifecycle = async (
   classroomId: string,
   actorUserId: string,
   tool: string,
   from: Lifecycle,
-  to: Lifecycle
-): Promise<void> => {
-  if (from.status === to.status && from.is_archived === to.is_archived) return;
-  await auditService.create(
-    {
-      user_id: actorUserId,
-      classroom_id: classroomId,
-      role: 'OWNER',
-      resource_type: 'CLASSROOM',
-      resource_id: classroomId,
-      action: 'UPDATE',
-      data: { tool, from: { ...from }, to: { ...to } },
-    },
-    { dedupe: false }
-  );
+  to: Lifecycle,
+  impersonatedBy: string | null | undefined,
+  marks?: SurfaceMarks
+): Promise<auditService.ServiceAudit> => {
+  if (from.status === to.status && from.is_archived === to.is_archived) {
+    return auditService.NO_SERVICE_AUDIT;
+  }
+  const { written } = await auditService.record({
+    user_id: actorUserId,
+    classroom_id: classroomId,
+    role: 'OWNER',
+    resource_type: 'CLASSROOM',
+    resource_id: classroomId,
+    action: 'UPDATE',
+    data: auditService.withImpersonator(
+      { tool, ...surfaceData(marks), from: { ...from }, to: { ...to } },
+      impersonatedBy
+    ),
+  });
+  return written ? { written: 1, missed: 0 } : { written: 0, missed: 1 };
 };
 
-const auditRepair = async (repair: PlanOwnerChange | null, actorUserId: string) => {
-  if (repair) {
-    await planOwnerService.auditPlanOwnerChange(repair, { actorUserId, reason: 'owner_left' });
-  }
-};
+const auditRepair = async (
+  repair: PlanOwnerChange | null,
+  actorUserId: string,
+  impersonatedBy: string | null | undefined,
+  tool: string
+): Promise<auditService.ServiceAudit> =>
+  repair
+    ? planOwnerService.auditPlanOwnerChange(repair, {
+        actorUserId,
+        impersonatedBy,
+        reason: 'owner_left',
+        tool,
+      })
+    : auditService.NO_SERVICE_AUDIT;
 
 /**
  * Set a classroom's `status` and/or `is_archived`. Going to ACTIVE from any
@@ -208,6 +236,7 @@ export const setLifecycle = async ({
   isArchived,
   actorUserId,
   tool,
+  impersonatedBy,
 }: {
   classroomId: string;
   status?: Status;
@@ -215,6 +244,8 @@ export const setLifecycle = async ({
   actorUserId: string;
   /** The surface, for the audit row (`web:classroom.status`, `classroom_status_update`, ...). */
   tool: string;
+  /** The platform admin viewing as the actor ("View as"), for the audit rows. */
+  impersonatedBy?: string | null;
 }): Promise<Lifecycle> => {
   const { before, after, repair } = await getPrisma().$transaction(async tx => {
     const row = (await lockClassrooms(tx, [classroomId])).get(classroomId);
@@ -237,18 +268,26 @@ export const setLifecycle = async ({
     return { before: { status: row.status, is_archived: row.is_archived }, after, repair };
   });
 
-  await auditRepair(repair, actorUserId);
-  await auditLifecycle(classroomId, actorUserId, tool, before, after);
+  await auditRepair(repair, actorUserId, impersonatedBy, tool);
+  await auditLifecycle(classroomId, actorUserId, tool, before, after, impersonatedBy);
   return after;
 };
 
 /** Archive: read-only for everyone but owners, off the landing list and the public site. */
-export const archive = (args: { classroomId: string; actorUserId: string; tool: string }) =>
-  setLifecycle({ ...args, status: 'LOCKED', isArchived: true });
+export const archive = (args: {
+  classroomId: string;
+  actorUserId: string;
+  tool: string;
+  impersonatedBy?: string | null;
+}) => setLifecycle({ ...args, status: 'LOCKED', isArchived: true });
 
 /** Unarchive: back to ACTIVE, which the one-active-class rule may refuse. */
-export const unarchive = (args: { classroomId: string; actorUserId: string; tool: string }) =>
-  setLifecycle({ ...args, status: 'ACTIVE', isArchived: false });
+export const unarchive = (args: {
+  classroomId: string;
+  actorUserId: string;
+  tool: string;
+  impersonatedBy?: string | null;
+}) => setLifecycle({ ...args, status: 'ACTIVE', isArchived: false });
 
 /**
  * Archive one classroom and activate another in ONE transaction: the
@@ -264,12 +303,17 @@ export const swapActive = async ({
   archiveClassroomId,
   actorUserId,
   tool,
+  impersonatedBy,
+  via,
+  clientId,
 }: {
   activateClassroomId: string;
   archiveClassroomId: string;
   actorUserId: string;
   tool: string;
-}): Promise<void> => {
+  /** The platform admin viewing as the actor ("View as"), for the audit rows. */
+  impersonatedBy?: string | null;
+} & SurfaceMarks): Promise<auditService.ServiceAudit> => {
   const result = await getPrisma().$transaction(async tx => {
     const rows = await lockClassrooms(tx, [activateClassroomId, archiveClassroomId]);
     const toActivate = rows.get(activateClassroomId);
@@ -304,20 +348,31 @@ export const swapActive = async ({
     return { toActivate, toArchive, repair };
   });
 
-  await auditRepair(result.repair, actorUserId);
-  await auditLifecycle(
+  // The rows the swap owed: the plan-owner repair (which carries the viewing
+  // admin, never the surface's marks) and the two lifecycle changes.
+  const marks = { via, clientId };
+  const repairAudit = await auditRepair(result.repair, actorUserId, impersonatedBy, tool);
+  const archived = await auditLifecycle(
     archiveClassroomId,
     actorUserId,
     tool,
     { status: result.toArchive.status, is_archived: result.toArchive.is_archived },
-    { status: 'LOCKED', is_archived: true }
+    { status: 'LOCKED', is_archived: true },
+    impersonatedBy,
+    marks
   );
-  await auditLifecycle(
+  const activated = await auditLifecycle(
     activateClassroomId,
     actorUserId,
     tool,
     { status: result.toActivate.status, is_archived: result.toActivate.is_archived },
-    { status: 'ACTIVE', is_archived: false }
+    { status: 'ACTIVE', is_archived: false },
+    impersonatedBy,
+    marks
+  );
+  return auditService.addServiceAudit(
+    auditService.addServiceAudit(repairAudit, archived),
+    activated
   );
 };
 

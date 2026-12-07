@@ -1,3 +1,4 @@
+import { recordRefusal } from '@classmoji/auth/refusal-audit';
 import { useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { Drawer, ConfigProvider, theme, Modal } from 'antd';
@@ -55,6 +56,11 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   // 4. Verify this is the admin's own attempt (admins preview as themselves)
   if (attemptData.attempt.user_id.toString() !== userId.toString()) {
+    await recordRefusal(
+      request,
+      { userId, classroom, role: membership?.role },
+      { tool: 'web:admin.quizzes_.$quizId.preview', reason: 'not_owner' }
+    );
     throw new Response('Unauthorized - This is not your preview attempt', { status: 403 });
   }
 
@@ -65,6 +71,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   if (
     membership &&
     (await closeIfExpired(attemptData.attempt, {
+      request,
       userId: String(userId),
       role: membership.role,
       surface: 'preview_attempt_view',
@@ -204,8 +211,8 @@ export default function AdminQuizPreviewDrawer({ loaderData }: Route.ComponentPr
         }
         open={opened}
         onClose={() => handleClose()}
-        maskClosable={false}
-        width="90%"
+        mask={{ closable: false }}
+        size="90%"
         styles={{
           header: {
             backgroundColor: isDarkMode ? '#1f2937' : '#f9f9f9',

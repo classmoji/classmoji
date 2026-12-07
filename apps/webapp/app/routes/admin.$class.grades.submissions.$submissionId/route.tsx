@@ -20,10 +20,11 @@ import type { Route } from './+types/route';
  */
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   // OWNER and TEACHER, the gradebook's own gate.
-  const { userId, classroom, membership } = await requireClassroomStaff(request, params.class!, {
-    resourceType: 'GRADES',
-    action: 'view_submission_panel',
-  });
+  const { userId, classroom, membership, impersonatedBy } = await requireClassroomStaff(
+    request,
+    params.class!,
+    { resourceType: 'GRADES', action: 'view_submission_panel' }
+  );
 
   // The id comes from the URL: it is matched against the gated classroom in
   // the query, and anything else reads as not found.
@@ -31,6 +32,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     classroomId: classroom.id,
     provider: classroom.git_organization?.provider,
     submissionId: params.submissionId!,
+    viewerId: userId,
   });
   if (!panel) {
     throw new Response('Submission not found', { status: 404 });
@@ -38,6 +40,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
 
   // A staff read of a student's (or team's) submission.
   await addClassroomAuditLog({
+    request,
     classroomId: classroom.id,
     userId,
     role: membership?.role,
@@ -57,6 +60,8 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     ...panel,
     // Grade and resolve controls show only where the classroom takes changes.
     canMutate: canMutate(classroom, membership?.role),
+    // Feedback is written under its author's name: never while viewing as them.
+    viewingAs: Boolean(impersonatedBy),
   };
 };
 

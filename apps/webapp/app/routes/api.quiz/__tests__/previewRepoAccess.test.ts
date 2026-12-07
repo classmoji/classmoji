@@ -40,13 +40,15 @@ vi.mock('@classmoji/services', () => ({
       findWithMessages: vi.fn(),
     },
     aiConversation: { addMessage: vi.fn() },
-    audit: { create: vi.fn() },
+    audit: { create: vi.fn(), record: vi.fn(async () => ({ written: true })) },
   },
   QuizAttemptNotFoundError: class QuizAttemptNotFoundError extends Error {},
 }));
 
 vi.mock('~/utils/helpers', () => ({
   assertClassroomAccess: (...a: unknown[]) => assertAccessMock(...a),
+  // A new attempt's row has its own tests (attemptAudit.test.ts).
+  addClassroomAuditLog: async () => {},
 }));
 vi.mock('~/utils/classroomProFlag.server', () => ({ quizzesVisibleOrThrow: async () => true }));
 vi.mock('~/utils/routeAuth.server', () => ({ assertClassroomMutationAllowed: () => undefined }));

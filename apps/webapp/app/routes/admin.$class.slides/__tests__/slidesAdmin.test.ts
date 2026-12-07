@@ -14,6 +14,11 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { sameObject } from '../../../__tests__/support/sameObject.ts';
+
+/** The request the route under test was last called with. */
+let routeRequest: Request;
+
 const mocks = vi.hoisted(() => ({
   assertClassroomAccess: vi.fn(),
   assertClassroomMutationAllowed: vi.fn(),
@@ -99,10 +104,10 @@ const actionArgs = (body: Record<string, string>) => {
   for (const [key, value] of Object.entries(body)) formData.append(key, value);
   return {
     params: { class: CLASS_SLUG },
-    request: new Request(`http://localhost/admin/${CLASS_SLUG}/slides`, {
+    request: (routeRequest = new Request(`http://localhost/admin/${CLASS_SLUG}/slides`, {
       method: 'POST',
       body: formData,
-    }),
+    })),
   } as unknown as Parameters<typeof route.action>[0];
 };
 
@@ -255,16 +260,15 @@ describe('slides action — inputs it will not act on', () => {
  * The rows are shaped to match theirs — resource_type 'SLIDES', the deck id,
  * action UPDATE — so both surfaces can be queried together.
  *
- * `tool` is not decoration. The audit service dedups within a 5-second window
- * on (user, classroom, role, resource_type, resource_id, action) plus
- * `data.tool`; without a distinct tool per toggle, flipping two switches on one
- * deck in quick succession would record only the first.
+ * `tool` names the toggle, so flipping two switches on one deck reads as two
+ * different changes.
  */
 describe('slides action — audit rows', () => {
   it('audits a status change with the flags it wrote', async () => {
     await route.action(actionArgs({ slideId: OWN_SLIDE, field: 'status', value: 'public' }));
 
     expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith({
+      request: sameObject(routeRequest),
       classroomId: 'class-1',
       userId: 'owner-1',
       role: 'OWNER',
@@ -297,7 +301,7 @@ describe('slides action — audit rows', () => {
     }
   );
 
-  it('gives the two toggles distinct tool names so neither is deduped away', async () => {
+  it('gives the two toggles distinct tool names', async () => {
     await route.action(actionArgs({ slideId: OWN_SLIDE, field: 'allow_team_edit', value: 'true' }));
     await route.action(
       actionArgs({ slideId: OWN_SLIDE, field: 'show_speaker_notes', value: 'true' })
@@ -403,7 +407,7 @@ describe('slides loader', () => {
   it('lists only decks of the authorized classroom', async () => {
     await route.loader({
       params: { class: CLASS_SLUG },
-      request: new Request(`http://localhost/admin/${CLASS_SLUG}/slides`),
+      request: (routeRequest = new Request(`http://localhost/admin/${CLASS_SLUG}/slides`)),
     } as unknown as Parameters<typeof route.loader>[0]);
 
     expect(mocks.findMany).toHaveBeenCalledWith(
@@ -416,7 +420,7 @@ describe('slides loader', () => {
     // capabilities, not list data — so the list selects explicitly.
     await route.loader({
       params: { class: CLASS_SLUG },
-      request: new Request(`http://localhost/admin/${CLASS_SLUG}/slides`),
+      request: (routeRequest = new Request(`http://localhost/admin/${CLASS_SLUG}/slides`)),
     } as unknown as Parameters<typeof route.loader>[0]);
 
     const select = mocks.findMany.mock.calls[0][0].select as Record<string, unknown>;
@@ -440,7 +444,7 @@ describe('slides loader', () => {
 
     const data = await route.loader({
       params: { class: CLASS_SLUG },
-      request: new Request(`http://localhost/admin/${CLASS_SLUG}/slides`),
+      request: (routeRequest = new Request(`http://localhost/admin/${CLASS_SLUG}/slides`)),
     } as unknown as Parameters<typeof route.loader>[0]);
 
     expect(data.slides.map(s => [s.kindLabel, s.linkHost])).toEqual([

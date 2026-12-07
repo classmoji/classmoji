@@ -20,6 +20,15 @@
 
 import getPrisma from '@classmoji/database';
 import { ContentService } from '../content/ContentService.ts';
+import {
+  NO_SERVICE_AUDIT,
+  logAuditMiss,
+  recordForActor,
+  type ActorAuditRow,
+  type AuditActor,
+  type ServiceAudit,
+} from '../classmoji/audit.service.ts';
+import { auditResolutions } from '../classmoji/auditLabel.ts';
 import { recordContentAssets } from '../classmoji/contentAssets.service.ts';
 import { warmContentText } from '../classmoji/contentDelivery.service.ts';
 import { enqueueDeckThumbnail } from '../classmoji/deckThumbnail.service.ts';
@@ -269,11 +278,147 @@ function parseBaseDeckStrict(content: string | null | undefined): DeckJson | nul
 export async function acceptDeckPreview(
   slide: SlideContentTarget,
   {
-    resolveThemeUrls,
+    actor,
+    ...options
   }: {
     /** Resolver for shared:/custom: theme URLs, called with the MERGED deck. */
     resolveThemeUrls?: (deck: DeckJson) => Promise<DeckThemeUrls | undefined>;
-  } = {}
+    /**
+     * Who a merge is recorded for (SLIDES / UPDATE: `outcome`, `new_sha`,
+     * `html_regenerated`, and `semantic` with `auto_merged`, `preview_kept`
+     * with `reason` when they apply), after it is committed: `outcome:
+     * 'merged'`, or `'no_changes'` when main already held everything the
+     * preview had (the provider answered that there was nothing to merge; a
+     * merge without a merge commit sha still changed main). A step that fails
+     * after the commit still writes the row, with `step_failed` naming the
+     * step, and its error is then thrown as it came. A conflict merged nothing and writes
+     * none, nor does `null`.
+     */
+    actor: AuditActor | null;
+  }
+): Promise<AcceptDeckPreviewResult & { audit: ServiceAudit }> {
+  const progress = startedMerge();
+  let result: AcceptDeckPreviewResult;
+  try {
+    result = await mergeDeckPreviewIntoMain(slide, options, progress);
+  } catch (error: unknown) {
+    await recordUnfinishedMerge(actor, slide, progress);
+    throw error;
+  }
+  const audit = result.merged
+    ? await recordDeckAudit(actor, slide, {
+        action: 'UPDATE',
+        data: {
+          outcome: result.semantic || progress.mergeCommit ? 'merged' : 'no_changes',
+          new_sha: result.sha,
+          html_regenerated: result.html_regenerated,
+          ...(result.semantic ? { semantic: true, auto_merged: result.auto_merged } : {}),
+          ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
+        },
+      })
+    : NO_SERVICE_AUDIT;
+  return { ...result, audit };
+}
+
+/** A step of an accept or a resolve that runs after its commit. */
+type DeckMergeStep = 'read_merged_deck' | 'regenerate_html' | 'record_commit';
+
+/**
+ * How far an accept or a resolve got, kept up to date as it runs, so that a
+ * step failing after the commit still leaves the row that commit owes.
+ */
+interface DeckMergeProgress {
+  /**
+   * The git merge changed main (false: the provider answered that main
+   * already held the preview).
+   */
+  mergeCommit: boolean;
+  /** A commit of this merge stands on main. */
+  committed: boolean;
+  /** deck.json's blob sha on main, once known. */
+  sha: string | null;
+  /** The artifact was committed with the merged deck. */
+  htmlRegenerated: boolean;
+  /** Present when the semantic 3-way made the commit. */
+  semantic: { autoMerged: number } | null;
+  /** The step running now, which a failure leaves undone. */
+  step: DeckMergeStep | null;
+}
+
+const startedMerge = (): DeckMergeProgress => ({
+  mergeCommit: false,
+  committed: false,
+  sha: null,
+  htmlRegenerated: false,
+  semantic: null,
+  step: null,
+});
+
+/**
+ * The row of a merge whose commit stands although a later step threw
+ * (`outcome: 'merged'`, `step_failed` naming that step, and what is known of
+ * the commit); nothing when no commit was made. Never thrown, so the caller
+ * throws the step's own error.
+ */
+async function recordUnfinishedMerge(
+  actor: AuditActor | null,
+  slide: SlideContentTarget,
+  progress: DeckMergeProgress,
+  extra: () => Record<string, unknown> = () => ({})
+): Promise<void> {
+  if (!progress.committed) return;
+  try {
+    await recordDeckAudit(actor, slide, {
+      action: 'UPDATE',
+      data: {
+        outcome: 'merged',
+        ...(progress.semantic
+          ? { semantic: true, ...extra(), auto_merged: progress.semantic.autoMerged }
+          : extra()),
+        new_sha: progress.sha,
+        html_regenerated: progress.htmlRegenerated,
+        step_failed: progress.step ?? 'after_commit',
+      },
+    });
+  } catch {
+    // Never in the way of the step's own error.
+  }
+}
+
+/**
+ * The audit row of a change this module made to `slide`'s deck, for `actor`
+ * (SLIDES, the deck's id), through `recordForActor`: after the change, never
+ * thrown. A target without its ids (every caller passes the stored row, so
+ * this is a caller's bug) is logged as an `audit_miss` and counted as missed.
+ */
+async function recordDeckAudit(
+  actor: AuditActor | null,
+  slide: SlideContentTarget,
+  row: Pick<ActorAuditRow, 'action' | 'data'>
+): Promise<ServiceAudit> {
+  if (!actor) return NO_SERVICE_AUDIT;
+  const slideId = slide.id;
+  const classroomId = (slide as { classroom_id?: unknown }).classroom_id ?? slide.classroom?.id;
+  if (typeof slideId !== 'string' || typeof classroomId !== 'string') {
+    logAuditMiss('deck target without its ids', { tool: actor.tool, action: row.action });
+    return { written: 0, missed: 1 };
+  }
+  return recordForActor(actor, {
+    classroomId,
+    resourceType: 'SLIDES',
+    resourceId: slideId,
+    ...row,
+  });
+}
+
+async function mergeDeckPreviewIntoMain(
+  slide: SlideContentTarget,
+  {
+    resolveThemeUrls,
+  }: {
+    resolveThemeUrls?: (deck: DeckJson) => Promise<DeckThemeUrls | undefined>;
+  },
+  progress: DeckMergeProgress
 ): Promise<AcceptDeckPreviewResult> {
   assertDeckSlide(slide, 'Accepting a deck preview');
   const { gitOrganization, repo } = resolveSlideRepoContext(slide);
@@ -295,8 +440,14 @@ export async function acceptDeckPreview(
     // on main's pre-write deck.json sha, artifact regenerated in the same
     // atomic batch) and the branch is deleted; genuine collisions →
     // structured report with only the units that need a decision, branch kept.
-    return acceptDeckSemanticFallback(slide, resolveThemeUrls);
+    return acceptDeckSemanticFallback(slide, progress, resolveThemeUrls);
   }
+
+  // The merge is on main (unless main already held the preview): from here a
+  // failing step still owes its row.
+  progress.mergeCommit = !result.noop;
+  progress.committed = progress.mergeCommit;
+  progress.step = 'read_merged_deck';
 
   // Clean merge: regenerate the artifact on main from the merged deck.json.
   // The deck is read at the MERGE COMMIT sha when available — a deterministic
@@ -370,13 +521,16 @@ export async function acceptDeckPreview(
   let mergedSha: string | null = null;
   let htmlRegenerated = false;
   const mergedFile = await readDeckFile(result.sha);
+  progress.step = 'regenerate_html';
   if (mergedFile) {
     mergedSha = mergedFile.sha;
+    progress.sha = mergedSha;
     const deck = parseDeck(mergedFile.content);
     if (deck) {
       try {
         await regenerateFrom(deck, mergedFile.sha);
         htmlRegenerated = true;
+        progress.htmlRegenerated = true;
       } catch (error: unknown) {
         if (!(error instanceof DeckConflictError)) throw error;
         // A concurrent writer moved deck.json between the merge and this
@@ -392,6 +546,8 @@ export async function acceptDeckPreview(
             await regenerateFrom(freshDeck, freshFile.sha);
             mergedSha = freshFile.sha;
             htmlRegenerated = true;
+            progress.sha = mergedSha;
+            progress.htmlRegenerated = true;
           } else {
             console.error(
               `[deckPreview] Fresh deck.json at ${deckPath} is unreadable on retry — artifact NOT regenerated`
@@ -414,6 +570,7 @@ export async function acceptDeckPreview(
     // merge was a no-op for content; there is nothing to regenerate.
     console.warn(`[deckPreview] No deck.json on main after merge for ${deckPath}`);
   }
+  progress.step = null;
 
   // Write-through. A git merge produces a commit nobody in this process wrote,
   // so there is no put() result to take shas from — but both are already in
@@ -571,7 +728,15 @@ async function commitSemanticDeckMerge(
     oursSha,
     theirsSha,
     resolveThemeUrls,
-  }: { oursSha: string; theirsSha: string | null; resolveThemeUrls?: ThemeUrlResolver }
+    autoMerged,
+    progress,
+  }: {
+    oursSha: string;
+    theirsSha: string | null;
+    resolveThemeUrls?: ThemeUrlResolver;
+    autoMerged: number;
+    progress: DeckMergeProgress;
+  }
 ): Promise<{ sha: string; preview_kept?: boolean; reason?: string }> {
   const { gitOrganization, repo } = resolveSlideRepoContext(slide);
   const branch = previewBranchName(slide.content_path);
@@ -585,7 +750,19 @@ async function commitSemanticDeckMerge(
     shaSource: 'deck',
     message: `Accept slides preview (auto-merged): ${slide.title}`,
     ...(themeUrls ? { themeUrls } : {}),
+    // deck.json and the artifact are one commit: from here a failing step
+    // (the save recording it) still owes the merge's row.
+    onCommitted: ({ sha }) => {
+      Object.assign(progress, {
+        committed: true,
+        sha,
+        htmlRegenerated: true,
+        semantic: { autoMerged },
+        step: 'record_commit',
+      });
+    },
   });
+  progress.step = null;
 
   // TOCTOU note: this guard is a compare-THEN-delete — a stacking apply can
   // still land on the branch between the getMeta read and the deleteBranch
@@ -738,6 +915,7 @@ function buildDeckUnitPreviews(
 /** The accept path taken when the git merge reports a conflict. */
 async function acceptDeckSemanticFallback(
   slide: SlideContentTarget,
+  progress: DeckMergeProgress,
   resolveThemeUrls?: ThemeUrlResolver
 ): Promise<AcceptDeckPreviewResult> {
   const threeWay = await readDeckThreeWay(slide);
@@ -783,6 +961,8 @@ async function acceptDeckSemanticFallback(
         oursSha: ours.sha,
         theirsSha: theirs?.sha ?? null,
         resolveThemeUrls,
+        autoMerged: merge.autoMerged,
+        progress,
       });
       return {
         merged: true,
@@ -831,6 +1011,53 @@ async function acceptDeckSemanticFallback(
 export async function resolveDeckPreviewConflicts(
   slide: SlideContentTarget,
   {
+    actor,
+    ...options
+  }: {
+    resolutions: MergeResolution[];
+    resolveThemeUrls?: ThemeUrlResolver;
+    expectedOursSha?: string;
+    expectedTheirsSha?: string;
+    /**
+     * Who the resolved merge is recorded for (SLIDES / UPDATE: `outcome:
+     * 'merged'`, `semantic`, the picks applied (`auditResolutions`:
+     * `resolutions`, `resolutions_count`), `auto_merged`, `new_sha`,
+     * `html_regenerated`, and `preview_kept` with `reason` when it applies),
+     * after it is committed; `null` writes none. A step that fails after the
+     * commit still writes the row, with `step_failed`, and its error is then
+     * thrown as it came. A refusal writes none.
+     */
+    actor: AuditActor | null;
+  }
+): Promise<ResolveDeckPreviewResult & { audit: ServiceAudit }> {
+  const progress = startedMerge();
+  // Read only once a commit stands: by then the merge has checked every pick.
+  const picks = () => auditResolutions(options.resolutions);
+  let result: ResolveDeckPreviewResult;
+  try {
+    result = await resolveDeckPreviewMerge(slide, options, progress);
+  } catch (error: unknown) {
+    await recordUnfinishedMerge(actor, slide, progress, picks);
+    throw error;
+  }
+  const audit = await recordDeckAudit(actor, slide, {
+    action: 'UPDATE',
+    data: {
+      outcome: 'merged',
+      semantic: true,
+      ...picks(),
+      auto_merged: result.auto_merged,
+      new_sha: result.sha,
+      html_regenerated: result.html_regenerated,
+      ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
+    },
+  });
+  return { ...result, audit };
+}
+
+async function resolveDeckPreviewMerge(
+  slide: SlideContentTarget,
+  {
     resolutions,
     resolveThemeUrls,
     expectedOursSha,
@@ -840,7 +1067,8 @@ export async function resolveDeckPreviewConflicts(
     resolveThemeUrls?: ThemeUrlResolver;
     expectedOursSha?: string;
     expectedTheirsSha?: string;
-  }
+  },
+  progress: DeckMergeProgress
 ): Promise<ResolveDeckPreviewResult> {
   assertDeckSlide(slide, 'Resolving deck preview conflicts');
   if (!resolutions?.length) {
@@ -924,6 +1152,8 @@ export async function resolveDeckPreviewConflicts(
         oursSha: ours.sha,
         theirsSha: theirs?.sha ?? null,
         resolveThemeUrls,
+        autoMerged: resolved.autoMerged,
+        progress,
       });
       return {
         merged: true,
@@ -957,24 +1187,34 @@ export async function resolveDeckPreviewConflicts(
  * Discard the deck's preview branch (delete it; main is untouched).
  * 404-tolerant: an already-gone branch reports `existed: false` instead of
  * throwing (GitHub answers 422 "Reference does not exist" — some proxies 404).
+ *
+ * A branch that was deleted writes one audit row for `actor` (SLIDES /
+ * DELETE, `existed: true`); one already gone deleted nothing and writes none.
+ * The accepts that delete the branch once it is merged pass `actor: null`:
+ * their own row records the accept.
  */
 export async function discardDeckPreview(
-  slide: SlideContentTarget
-): Promise<{ discarded: true; existed: boolean }> {
+  slide: SlideContentTarget,
+  { actor }: { actor: AuditActor | null }
+): Promise<{ discarded: true; existed: boolean; audit: ServiceAudit }> {
   assertDeckSlide(slide, 'Discarding a deck preview');
   const { gitOrganization, repo } = resolveSlideRepoContext(slide);
   const branch = previewBranchName(slide.content_path);
 
   try {
     await ContentService.deleteBranch({ gitOrganization, repo, branch });
-    return { discarded: true, existed: true };
   } catch (error: unknown) {
     const status = (error as { status?: number }).status;
     if (status === 404 || status === 422) {
-      return { discarded: true, existed: false };
+      return { discarded: true, existed: false, audit: NO_SERVICE_AUDIT };
     }
     throw error;
   }
+  const audit = await recordDeckAudit(actor, slide, {
+    action: 'DELETE',
+    data: { existed: true },
+  });
+  return { discarded: true, existed: true, audit };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

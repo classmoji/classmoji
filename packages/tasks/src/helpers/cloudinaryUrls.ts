@@ -298,10 +298,11 @@ export function rewriteText(
   cloudName: string,
   known: ReadonlySet<string>,
   replacements: ReadonlyMap<string, string>
-): { text: string; replaced: number } {
+): { text: string; replaced: number; publicIds: string[] } {
   let out = '';
   let cursor = 0;
   let replaced = 0;
+  const publicIds = new Set<string>();
   for (const ref of scanText(text, cloudName, known)) {
     if (ref.kind !== 'video') continue;
     const replacement = replacements.get(ref.publicId);
@@ -309,6 +310,7 @@ export function rewriteText(
     out += text.slice(cursor, ref.index) + replacement;
     cursor = ref.index + ref.raw.length;
     replaced++;
+    publicIds.add(ref.publicId);
   }
-  return { text: out + text.slice(cursor), replaced };
+  return { text: out + text.slice(cursor), replaced, publicIds: [...publicIds] };
 }

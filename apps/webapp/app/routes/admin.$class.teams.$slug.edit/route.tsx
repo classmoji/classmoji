@@ -10,16 +10,18 @@ import { UserThumbnailView, TableActionButtons } from '~/components';
 import { action } from './action';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
+import { recordView } from '~/utils/viewAudit.server';
 import type { Route } from './+types/route';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
   const slug = params.slug!;
 
-  const { classroom } = await requireClassroomAdmin(request, classSlug, {
+  const gate = await requireClassroomAdmin(request, classSlug, {
     resourceType: 'TEAMS',
     action: 'view_team_edit',
   });
+  const { classroom } = gate;
 
   const students = await ClassmojiService.classroomMembership.findUsersByRole(
     classroom.id,
@@ -40,6 +42,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const provider = classroom.git_organization?.provider;
   const canRenameTeam = provider === 'GITHUB' || provider === 'GITLAB';
   const isGitLab = provider === 'GITLAB';
+
+  // One team's members, and the roster to add from.
+  await recordView(request, gate, {
+    resourceType: 'TEAMS',
+    resourceId: team.id,
+    tool: 'web:team.view',
+  });
 
   return {
     team,
@@ -199,7 +208,7 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
   ];
 
   return (
-    <Drawer onClose={close} title={`@${slug}`} open={Boolean(open)} width="50%">
+    <Drawer onClose={close} title={`@${slug}`} open={Boolean(open)} size="50%">
       {canRenameTeam && (
         <>
           <p className="pb-2 font-semibold text-base">Rename team</p>
@@ -311,19 +320,21 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
               placeholder="Search by student name"
               value={membersToAdd}
               onChange={setMembersToAdd}
-              filterOption={(input, option) => {
-                const allMembers = membersToAdd.concat(teamMembers.map(m => m.login ?? ''));
-                return (
-                  (option!.label as string).toLowerCase().includes(input.toLowerCase()) &&
-                  allMembers.includes(option!.value as string) == false
-                );
+              showSearch={{
+                filterOption: (input, option) => {
+                  const allMembers = membersToAdd.concat(teamMembers.map(m => m.login ?? ''));
+                  return (
+                    (option!.label as string).toLowerCase().includes(input.toLowerCase()) &&
+                    allMembers.includes(option!.value as string) == false
+                  );
+                },
+                filterSort: (a, b) => (a.label as string).localeCompare(b.label as string),
               }}
               options={Object.values(students)
                 .map(student => {
                   return { label: student!.name ?? '', value: student!.login ?? '' };
                 })
                 .filter(option => !teamMembers.map(m => m.login).includes(option.value))}
-              filterSort={(a, b) => (a.label as string).localeCompare(b.label as string)}
             />
           </div>
           <Button className="w-[10%]" onClick={onAddStudents}>

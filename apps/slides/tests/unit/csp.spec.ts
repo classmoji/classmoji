@@ -54,6 +54,7 @@ const ENV_KEYS = [
   'CONTENT_DELIVERY_ORIGIN',
   'COLLAB_URL',
   'COLLAB_WS_URL',
+  'SENTRY_TUNNEL_URL',
 ] as const;
 let savedEnv: Record<string, string | undefined> = {};
 
@@ -65,6 +66,7 @@ test.beforeEach(() => {
   process.env.CONTENT_DELIVERY_ORIGIN = 'https://content.classmoji.test/';
   process.env.COLLAB_URL = 'https://collab.classmoji.test';
   process.env.COLLAB_WS_URL = 'wss://collab.classmoji.test';
+  delete process.env.SENTRY_TUNNEL_URL;
 });
 
 test.afterEach(() => {
@@ -265,6 +267,25 @@ test.describe('the app policy', () => {
         "font-src 'self' data: https:",
       ].join('; ')
     );
+  });
+
+  test('names the Sentry relay in connect-src when one is configured, and nothing without', () => {
+    const connect = (env: Record<string, string | undefined>) =>
+      appContentSecurityPolicy({
+        nonce: 'N',
+        url: new URL('/abc', 'https://slides.classmoji.test'),
+        env: { ...process.env, ...env },
+      })
+        .split('; ')
+        .find(d => d.startsWith('connect-src'));
+    expect(connect({ SENTRY_TUNNEL_URL: 'https://errors.classmoji.test/e' })).toBe(
+      "connect-src 'self' wss://slides.classmoji.test wss://collab.classmoji.test https://errors.classmoji.test https:"
+    );
+    const without =
+      "connect-src 'self' wss://slides.classmoji.test wss://collab.classmoji.test https:";
+    expect(connect({ SENTRY_TUNNEL_URL: undefined })).toBe(without);
+    expect(connect({ SENTRY_TUNNEL_URL: 'http://errors.classmoji.test/e' })).toBe(without);
+    expect(connect({ SENTRY_TUNNEL_URL: 'not a url' })).toBe(without);
   });
 
   test('the content origin is read as an origin, or not at all', () => {

@@ -142,7 +142,9 @@ describe('pollGitlabPushes', () => {
     const result = await pollGitlabPushes();
 
     expect(result).toEqual({ repos: 1, recorded: 1, failed: 0 });
-    expect(mocks.recordPush).toHaveBeenCalledWith('extended', ago(2 * DAY));
+    expect(mocks.recordPush).toHaveBeenCalledWith('extended', ago(2 * DAY), {
+      source: 'gitlab-poll-pushes',
+    });
     expect(mocks.updateManyRepos).not.toHaveBeenCalled();
   });
 

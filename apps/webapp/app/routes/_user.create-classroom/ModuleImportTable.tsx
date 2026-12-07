@@ -17,8 +17,8 @@ interface ModuleImportTableProps {
   selectedModules: Map<string, ModuleConfig>;
   onModuleToggle: (moduleId: string, checked: boolean) => void;
   onQuizToggle: (moduleId: string, checked: boolean) => void;
-  /** Off: the two quiz columns are left out. */
-  quizzesVisible: boolean;
+  /** Off (no quiz runtime here): the two quiz columns are left out. */
+  quizzesOffered: boolean;
 }
 
 const ModuleImportTable = ({
@@ -26,7 +26,7 @@ const ModuleImportTable = ({
   selectedModules,
   onModuleToggle,
   onQuizToggle,
-  quizzesVisible,
+  quizzesOffered,
 }: ModuleImportTableProps) => {
   if (!repositories || repositories.length === 0) {
     return <Empty description="This classroom has no repositories to import" className="py-8" />;
@@ -100,7 +100,7 @@ const ModuleImportTable = ({
       dataSource={repositories}
       columns={
         columns.filter(
-          c => quizzesVisible || (c.key !== 'quizzes' && c.key !== 'includeQuizzes')
+          c => quizzesOffered || (c.key !== 'quizzes' && c.key !== 'includeQuizzes')
         ) as Parameters<typeof Table>[0]['columns']
       }
       rowKey="id"

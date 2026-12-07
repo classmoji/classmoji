@@ -20,6 +20,7 @@
  *     (plan D8: the thread list is the shared discussion every member sees).
  */
 import type { ClassmojiService } from '@classmoji/services';
+import { reportError } from '@classmoji/utils/error-report';
 
 import { checkOrigin, readCappedBody } from './originCheck.server.ts';
 import {
@@ -279,7 +280,7 @@ export interface PageCommentsDeps<P extends SectionsPage = SectionsPage> {
   loadCommentBlocks(page: P, viewer: CommentViewer): Promise<unknown[]>;
   /** `ClassmojiService.pageComments`. */
   rules: PageCommentsRules;
-  /** One audit row, written with `{ dedupe: false }`. */
+  /** One audit row per event. */
   audit(row: CommentAuditRow): Promise<unknown>;
   /** The per-user rate limit (`createCommentRateLimiter`). */
   rateLimit: CommentRateLimiter;
@@ -324,20 +325,19 @@ async function guarded(label: string, run: () => Promise<Response>): Promise<Res
     return await run();
   } catch (error) {
     console.error(`[page-comments] ${label} failed:`, error);
+    reportError(error, { surface: 'pages.page_comments', tags: { op: label } });
     return fail(500, 'SERVER_ERROR', 'Something went wrong');
   }
 }
 
 /**
  * Write the audit row without letting a logging failure undo or fail what the
- * user just did (the write has already happened).
+ * user just did (the write has already happened): `deps.audit` is the audit
+ * service's `record`, which reports a failed write (`audit_miss`) instead of
+ * throwing.
  */
 async function auditQuietly(deps: Pick<PageCommentsDeps, 'audit'>, row: CommentAuditRow) {
-  try {
-    await deps.audit(row);
-  } catch (error) {
-    console.warn(`[page-comments] audit (${String(row.data.tool)}) failed:`, error);
-  }
+  await deps.audit(row);
 }
 
 type Resolved<P> =

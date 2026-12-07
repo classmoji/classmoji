@@ -19,6 +19,7 @@ import type { ClassroomStatus, Role } from '@classmoji/database/client';
 import { ToolError } from '../mcp/errors.ts';
 import type { Viewer } from '../auth/resolveViewer.ts';
 import { applyRoleCeiling, assertEntryAllowed, parseClassroomRef, requireRole } from './pure.ts';
+import { markRefusedClassroom } from '../mcp/refusalAudit.ts';
 
 type Classroom = NonNullable<Awaited<ReturnType<typeof ClassmojiService.classroom.findById>>>;
 type Membership = NonNullable<
@@ -126,29 +127,50 @@ export async function resolveClassroomContext(
   // enrolled resolves as STUDENT on `/student/`. It narrows the roles found and
   // is never folded into `allowedRoles`, where an empty list means "any
   // member". It refuses when it removes every role the gate admitted, before
-  // the unfiltered lookup below, which is an unordered findFirst and could hand
-  // a capped role straight back.
+  // the lookups of the caller's other roles below, which would read as
+  // "insufficient role" instead.
   //
   // Tool role resolution only. Locked-section reveal (`sectionViewer`) and the
   // in-handler `holdsRole` sub-gates still read the caller's real memberships.
-  let memberships = applyRoleCeiling(
-    found.filter((m): m is Membership => Boolean(m)),
-    viewer.roleCeiling
-  );
-  if (memberships.length === 0 && rolesFilter) {
-    // Distinguish "not a member" from "insufficient role" for the error message.
-    const any = await ClassmojiService.classroomMembership.findByClassroomAndUser(
-      classroom.id,
-      viewer.userId,
-      null
-    );
-    memberships = any ? [any] : [];
-  }
+  // A refusal below is marked with the classroom it happened in and the role
+  // the refusing check read, so the registry can record it
+  // (mcp/refusalAudit.ts); the error is rethrown as is.
+  const held = found.filter((m): m is Membership => Boolean(m));
+  let effective: Membership;
+  let memberships: Membership[];
+  // A role_ceiling refusal: the highest role held that the gate admits.
+  let refusedAs: Role | null = held[0]?.role ?? null;
+  try {
+    memberships = applyRoleCeiling(held, viewer.roleCeiling);
+    if (memberships.length === 0 && rolesFilter) {
+      // The caller holds none of the roles the gate admits. Their other roles,
+      // one lookup each in privilege order, tell "not a member" from
+      // "insufficient role" for the error message, and give the role a
+      // wrong-role refusal is recorded under.
+      const others = ROLE_PRIORITY.filter(role => !candidateRoles.includes(role));
+      memberships = (
+        await Promise.all(
+          others.map(role =>
+            ClassmojiService.classroomMembership.findByClassroomAndUser(
+              classroom.id,
+              viewer.userId,
+              [role]
+            )
+          )
+        )
+      ).filter((m): m is Membership => Boolean(m));
+      refusedAs = memberships[0]?.role ?? null;
+    }
 
-  // Pure decisions: role gate (memberships arrive highest-privilege first, so
-  // the pick is deterministic), then entry gate.
-  const effective = requireRole(memberships, allowedRoles);
-  assertEntryAllowed({ status: classroom.status, role: effective.role });
+    // Pure decisions: role gate (memberships arrive highest-privilege first, so
+    // the pick is deterministic), then entry gate, which reads the role picked.
+    effective = requireRole(memberships, allowedRoles);
+    refusedAs = effective.role;
+    assertEntryAllowed({ status: classroom.status, role: effective.role });
+  } catch (error) {
+    markRefusedClassroom(error, classroom.id, refusedAs);
+    throw error;
+  }
 
   return {
     classroomId: classroom.id,

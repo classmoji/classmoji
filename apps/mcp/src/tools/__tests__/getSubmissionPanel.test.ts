@@ -245,6 +245,92 @@ describe('get_submission — what the submission panel shows', () => {
     ]);
   });
 
+  // One student's own submission: the login comes from their git accounts,
+  // which the read must load (the stub returns the row whatever it selects).
+  it("names an individual student by their login on the classroom's provider", async () => {
+    setPrismaRows({
+      gitRepoAssignment: {
+        findFirst: () => ({
+          ...ROW,
+          git_repo: {
+            ...ROW.git_repo,
+            team: null,
+            student: {
+              id: 'grace',
+              name: 'Grace',
+              image: null,
+              accounts: [
+                { provider_id: 'github', username: 'grace-gh', account_id: '3' },
+                { provider_id: 'gitlab', username: 'grace-gl', account_id: '4' },
+              ],
+            },
+          },
+        }),
+      },
+      autogradingResult: { findFirst: () => null },
+    });
+    const gitlabCtx = {
+      ...ctx,
+      classroom: {
+        ...(ctx as unknown as { classroom: Record<string, unknown> }).classroom,
+        classroom: {
+          slug: 'w26',
+          git_organization: { login: 'cs-group', provider: 'GITLAB' },
+          settings: {},
+        },
+      },
+    } as unknown as ToolContext;
+
+    const onGithub = parse(
+      await getSubmissionTool.handler({ classroom: 'cs-org/w26', submission_id: 'sub-1' }, ctx)
+    );
+    const onGitlab = parse(
+      await getSubmissionTool.handler(
+        { classroom: 'cs-group/w26', submission_id: 'sub-1' },
+        gitlabCtx
+      )
+    );
+
+    expect(onGithub.student).toEqual({
+      id: 'grace',
+      name: 'Grace',
+      login: 'grace-gh',
+      avatar: null,
+    });
+    expect(onGitlab.student).toEqual({
+      id: 'grace',
+      name: 'Grace',
+      login: 'grace-gl',
+      avatar: null,
+    });
+    expect(onGithub.team_members).toBeNull();
+
+    const [read] = prismaCallsFor('gitRepoAssignment', 'findFirst');
+    const student = (
+      read.args as {
+        include: {
+          git_repo: {
+            include: {
+              student: {
+                select: Record<string, unknown> & {
+                  accounts: { select: Record<string, unknown> };
+                };
+              };
+            };
+          };
+        };
+      }
+    ).include.git_repo.include.student;
+    // Public identity only: no contact columns are read, the account's email included.
+    expect(Object.keys(student.select).sort()).toEqual(['accounts', 'id', 'image', 'name']);
+    expect(Object.keys(student.select.accounts.select).sort()).toEqual([
+      'account_id',
+      'image',
+      'provider_id',
+      'username',
+    ]);
+  });
+
   it('counts late hours from the submission time, net of extension hours', async () => {
     setPrismaRows({
       gitRepoAssignment: {

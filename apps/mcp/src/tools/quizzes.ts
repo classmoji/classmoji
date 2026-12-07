@@ -75,6 +75,7 @@ import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import { assertProTier } from '../authz/proTier.ts';
 import { quizPlacement, sanitizedSettings, type QuizPlacementSource } from '../resources/shape.ts';
 import {
+  assertRowInClassroom,
   holdsRole,
   loadQuizInClassroom,
   loadRepositoryInClassroom,
@@ -82,7 +83,6 @@ import {
   QUIZ_AUTHORS,
   QUIZ_STAFF,
   requireClassroomCtx,
-  scopedNotFound,
   writeAudit,
 } from './shared.ts';
 
@@ -98,10 +98,22 @@ import {
 async function assertQuizSurfaceEnabled(ctx: ToolContext): Promise<void> {
   await assertProTier(ctx);
   if (sanitizedSettings(ctx).quizzes_enabled === false) {
-    throw new ToolError('forbidden', 'Quizzes are disabled for this classroom');
+    throw new ToolError(
+      'forbidden',
+      'Quizzes are disabled for this classroom',
+      undefined,
+      undefined,
+      { refusal: 'feature_off' }
+    );
   }
   if (!ClassmojiService.entitlement.isQuizRuntimeConfigured()) {
-    throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+    throw new ToolError(
+      'forbidden',
+      'Quizzes are not available in this classroom',
+      undefined,
+      undefined,
+      { refusal: 'feature_off' }
+    );
   }
 }
 
@@ -157,9 +169,7 @@ const QUIZ_AUTHOR_SETTING_ARGS = [
  */
 async function loadModuleInClassroom(moduleId: string, ctx: ToolContext): Promise<string> {
   const module = await ClassmojiService.module.findById(moduleId);
-  if (!module || module.classroom_id !== requireClassroomCtx(ctx).classroomId) {
-    throw scopedNotFound('Module');
-  }
+  assertRowInClassroom(module, module?.classroom_id, ctx, 'Module');
   return module.id;
 }
 

@@ -1,3 +1,4 @@
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { useMemo, useState } from 'react';
 import { data as reply, useNavigate, useParams, useLocation } from 'react-router';
 import { Drawer, ConfigProvider, theme, Modal } from 'antd';
@@ -25,7 +26,7 @@ import {
   studentQuizRegradeView,
   studentQuizScoring,
 } from '~/utils/quizPayloads';
-import { impersonatedBy } from '~/routes/admin.$class.ask-moji/impersonation.server';
+import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import { isTriggerChatAttempt, redactQuizEvaluationBlocks } from '@classmoji/utils';
 import { attemptAnswerRules } from '@classmoji/utils/quiz-agent';
 import { closeIfExpired } from '~/utils/quizAttemptExpiry.server';
@@ -83,6 +84,11 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     ? ['OWNER', 'ASSISTANT', 'TEACHER'].includes(membership.role)
     : false;
   if (!isInstructor && attemptData.attempt.user_id.toString() !== userId.toString()) {
+    await recordRefusal(
+      request,
+      { userId, classroom, role: membership?.role },
+      { tool: 'web:student.quizzes.$quizId.attempt', reason: 'not_owner' }
+    );
     throw new Response('Unauthorized', { status: 403 });
   }
 
@@ -93,6 +99,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   if (
     membership &&
     (await closeIfExpired(attemptData.attempt, {
+      request,
       userId: String(userId),
       role: membership.role,
       surface:
@@ -140,10 +147,11 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   // row, on either runtime, naming the classroom the gate authorized and the
   // role it enforced. Steps 2 and 3 bind the attempt to that classroom. A
   // student or staff member reading their own attempt is not logged; a
-  // refused or 404 read never gets here. Repeated loads within the audit
-  // service's dedup window fold into one row.
+  // refused or 404 read never gets here. Repeated loads within seconds are
+  // counted on one row.
   if (isInstructor && !viewerOwnsAttempt) {
     await addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId: String(userId),
       role: membership?.role,
@@ -360,12 +368,17 @@ export async function action({ params, request }: Route.ActionArgs) {
   const quizId = params.quizId!;
   const attemptId = params.attemptId!;
   const { userId, classroom, membership } = await requireStudentAccess(request, params.class!, {
-    resourceType: 'REGRADE_REQUESTS',
+    resourceType: 'REGRADE_REQUEST',
     action: 'request_quiz_regrade',
     metadata: { quiz_id: quizId, attempt_id: attemptId },
   });
   // Read-only classroom: the refusal comes back as data for the request
   // modal; a thrown 403 would replace the drawer with the error page.
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:student.quizzes.$quizId.attempt.$attemptId'
+  );
   const blocked = mutationRefusal(classroom, membership?.role);
   if (blocked) return blocked;
 
@@ -398,7 +411,7 @@ export async function action({ params, request }: Route.ActionArgs) {
       comment: typeof body.comment === 'string' ? body.comment : '',
       actorUserId: userId,
       tool: 'web:quiz_attempt.request_regrade',
-      impersonatedBy: await impersonatedBy(request),
+      impersonatedBy: await requestImpersonator(request),
     });
     return { ok: true, created };
   } catch (error) {
@@ -493,8 +506,8 @@ export default function StudentQuizAttemptDrawer({ loaderData }: Route.Component
         }
         open={opened}
         onClose={handleClose}
-        maskClosable={false}
-        width="90%"
+        mask={{ closable: false }}
+        size="90%"
         styles={{
           header: {
             backgroundColor: isDarkMode ? '#1f2937' : '#f9f9f9',

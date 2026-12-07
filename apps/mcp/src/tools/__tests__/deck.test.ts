@@ -32,9 +32,16 @@ const mocks = vi.hoisted(() => ({
   resolveSharedThemeUrls: vi.fn(),
   auditCreate: vi.fn(),
   findMembership: vi.fn(),
+  classroomFindAll: vi.fn(),
 }));
 
 vi.mock('@classmoji/services/slides', async () => {
+  // The services that write their own audit row answer `audit`; a test that
+  // sets no outcome gets a written row.
+  const withAudit = (result: unknown) =>
+    result && typeof result === 'object' && !('audit' in result)
+      ? { ...result, audit: { written: 1, missed: 0 } }
+      : result;
   // Real pure engine — normalization/validation semantics must be genuine.
   const deckHtml = await vi.importActual<
     typeof import('../../../../../packages/services/src/slides/deckHtml.ts')
@@ -47,9 +54,10 @@ vi.mock('@classmoji/services/slides', async () => {
     saveDeck: (...a: unknown[]) => mocks.saveDeck(...a),
     getDeckPreviewStatus: (...a: unknown[]) => mocks.getDeckPreviewStatus(...a),
     ensureDeckPreviewBranch: (...a: unknown[]) => mocks.ensureDeckPreviewBranch(...a),
-    acceptDeckPreview: (...a: unknown[]) => mocks.acceptDeckPreview(...a),
-    resolveDeckPreviewConflicts: (...a: unknown[]) => mocks.resolveDeckPreviewConflicts(...a),
-    discardDeckPreview: (...a: unknown[]) => mocks.discardDeckPreview(...a),
+    acceptDeckPreview: async (...a: unknown[]) => withAudit(await mocks.acceptDeckPreview(...a)),
+    resolveDeckPreviewConflicts: async (...a: unknown[]) =>
+      withAudit(await mocks.resolveDeckPreviewConflicts(...a)),
+    discardDeckPreview: async (...a: unknown[]) => withAudit(await mocks.discardDeckPreview(...a)),
     resolveSharedThemeUrls: (...a: unknown[]) => mocks.resolveSharedThemeUrls(...a),
     slideService: {
       findById: (...a: unknown[]) => mocks.slideFindById(...a),
@@ -60,9 +68,21 @@ vi.mock('@classmoji/services/slides', async () => {
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
-    audit: { create: (...a: unknown[]) => mocks.auditCreate(...a) },
+    audit: {
+      create: (...a: unknown[]) => mocks.auditCreate(...a),
+      record: (row: unknown) =>
+        import('../../__tests__/support/auditRecord.ts').then(m =>
+          m.recordThrough(r => mocks.auditCreate(r))(row)
+        ),
+    },
     classroomMembership: {
       findByClassroomAndUser: (...a: unknown[]) => mocks.findMembership(...a),
+    },
+    // The classroom lookup a call through the registry makes.
+    classroom: {
+      findAll: (...a: unknown[]) => mocks.classroomFindAll(...a),
+      getClassroomForUI: (c: unknown) => c,
+      getTimeZone: async () => null,
     },
   },
 }));
@@ -70,6 +90,8 @@ vi.mock('@classmoji/services', () => ({
 const { DeckParseError } = await vi.importActual<
   typeof import('../../../../../packages/services/src/slides/deckHtml.ts')
 >('../../../../../packages/services/src/slides/deckHtml.ts');
+
+const { callThroughRegistry, resultJson } = await import('../../__tests__/support/registryCall.ts');
 
 const {
   deckOutlineTool,
@@ -96,6 +118,19 @@ function makeCtx(role: 'OWNER' | 'TEACHER' | 'ASSISTANT' | 'STUDENT', userId = '
 }
 
 const CTX = makeCtx('TEACHER', 'teacher-1');
+
+/**
+ * The actor the tools hand the services that write their own row: the
+ * caller, its role here, the tool, the MCP's client and `via`.
+ */
+const MCP_ACTOR = (tool: string) => ({
+  userId: 'teacher-1',
+  role: 'TEACHER',
+  tool,
+  impersonatedBy: null,
+  clientId: 'c',
+  via: 'mcp',
+});
 const ASSISTANT_CTX = makeCtx('ASSISTANT', 'ta-1');
 
 /** Published deck (is_draft false) — applies default to the preview branch. */
@@ -1011,22 +1046,37 @@ describe('deck_preview_accept', () => {
     // regenerate-on-accept needs them for the artifact).
     const opts = mocks.acceptDeckPreview.mock.calls[0][1] as {
       resolveThemeUrls: (deck: DeckJson) => Promise<unknown>;
+      actor: unknown;
     };
     expect(opts.resolveThemeUrls).toBeTypeOf('function');
     await opts.resolveThemeUrls(DECK());
     expect(mocks.resolveSharedThemeUrls).toHaveBeenCalledTimes(1);
 
-    const audit = mocks.auditCreate.mock.calls[0][0] as {
-      action: string;
-      data: Record<string, unknown>;
-    };
-    expect(audit.action).toBe('UPDATE');
-    expect(audit.data).toMatchObject({
-      tool: 'deck_preview_accept',
-      outcome: 'merged',
+    // The service records the merge for the caller; the tool writes no row.
+    expect(opts.actor).toEqual(MCP_ACTOR('deck_preview_accept'));
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('a merge whose row the service could not write is marked audit_incomplete', async () => {
+    mocks.getDeckPreviewStatus.mockResolvedValue({ exists: true, commits_ahead: 2 });
+    mocks.acceptDeckPreview.mockResolvedValue({
+      merged: true,
+      sha: 'merge-sha',
+      html_regenerated: true,
+      audit: { written: 0, missed: 1 },
+    });
+    const ctx = makeCtx('TEACHER', 'teacher-1');
+
+    const payload = parse(
+      await deckPreviewAcceptTool.handler({ classroom: 'org/x', slide_id: SLIDE_ID }, ctx)
+    );
+    expect(payload).toEqual({
+      success: true,
+      merged: true,
       new_sha: 'merge-sha',
       html_regenerated: true,
     });
+    expect(ctx.auditIncomplete).toBe(true);
   });
 
   it('preview_kept (concurrent stacking apply during accept) surfaces in payload + audit', async () => {
@@ -1050,11 +1100,10 @@ describe('deck_preview_accept', () => {
       message: expect.stringContaining('preview branch was retained'),
     });
 
-    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(audit.data).toMatchObject({ preview_kept: true, reason: expect.any(String) });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
-  it('conflict: structured per-unit report as a NON-error payload, with guidance + audit', async () => {
+  it('conflict: structured per-unit report as a NON-error payload, with guidance, no row', async () => {
     const units = [
       { id: 'aaa', index: '1', ours: { id: 'aaa' }, theirs: { id: 'aaa' }, base: { id: 'aaa' } },
     ];
@@ -1092,16 +1141,9 @@ describe('deck_preview_accept', () => {
     expect(payload.message).toContain('3 change(s) auto-merge cleanly');
     expect(payload.message).toContain('2 conflict(s)');
 
-    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(audit.data).toMatchObject({
-      tool: 'deck_preview_accept',
-      outcome: 'conflict',
-      conflict_unit_ids: ['aaa'],
-      order_conflict: true,
-      auto_merged: 3,
-      ours_sha: 'ours-sha',
-      theirs_sha: 'theirs-sha',
-    });
+    // Nothing was merged, so nothing is recorded as changed, and no row is owed.
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(CTX.auditIncomplete).toBeUndefined();
   });
 
   it('a semantic auto-merge surfaces semantic + auto_merged in payload and audit', async () => {
@@ -1126,8 +1168,7 @@ describe('deck_preview_accept', () => {
       new_sha: 'merge-sha',
       html_regenerated: true,
     });
-    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(audit.data).toMatchObject({ outcome: 'merged', semantic: true, auto_merged: 7 });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('a 409 during the semantic merge maps to CONTENT_CONFLICT', async () => {
@@ -1190,21 +1231,16 @@ describe('deck_preview_accept with resolutions', () => {
     const opts = mocks.resolveDeckPreviewConflicts.mock.calls[0][1] as {
       resolutions: unknown;
       resolveThemeUrls: (deck: DeckJson) => Promise<unknown>;
+      actor: unknown;
     };
     expect(opts.resolutions).toEqual(RESOLUTIONS);
     expect(opts.resolveThemeUrls).toBeTypeOf('function');
     await opts.resolveThemeUrls(DECK());
     expect(mocks.resolveSharedThemeUrls).toHaveBeenCalledTimes(1);
 
-    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(audit.data).toMatchObject({
-      tool: 'deck_preview_accept',
-      outcome: 'merged',
-      semantic: true,
-      resolutions: RESOLUTIONS,
-      auto_merged: 4,
-      new_sha: 'resolved-sha',
-    });
+    // The service records the resolved merge for the caller.
+    expect(opts.actor).toEqual(MCP_ACTOR('deck_preview_accept'));
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('maps PreviewResolutionError to invalid_params carrying its code AND ids — no audit', async () => {
@@ -1296,15 +1332,14 @@ describe('deck_preview_discard', () => {
     );
 
     expect(payload).toEqual({ success: true, discarded: true });
-    const audit = mocks.auditCreate.mock.calls[0][0] as {
-      action: string;
-      data: Record<string, unknown>;
-    };
-    expect(audit.action).toBe('DELETE');
-    expect(audit.data).toMatchObject({ tool: 'deck_preview_discard', existed: true });
+    // The service records the deleted branch for the caller.
+    expect(mocks.discardDeckPreview.mock.calls[0][1]).toEqual({
+      actor: MCP_ACTOR('deck_preview_discard'),
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
-  it('is tolerant of an already-gone preview (still success, with a note)', async () => {
+  it('is tolerant of an already-gone preview (still success, with a note, no DELETE row)', async () => {
     mocks.discardDeckPreview.mockResolvedValue({ discarded: true, existed: false });
 
     const payload = parse(
@@ -1316,5 +1351,66 @@ describe('deck_preview_discard', () => {
       discarded: true,
       note: expect.stringMatching(/already gone/),
     });
+    // Nothing was deleted, so nothing is recorded as deleted.
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
+});
+
+// ─── The service's missed row, as a client sees it ───────────────────────────
+
+describe('a missed service row through the registry', () => {
+  const WRITTEN = { written: 1, missed: 0 };
+  const MISSED = { written: 0, missed: 1 };
+  const NONE = { written: 0, missed: 0 };
+  const RESOLUTIONS = [{ id: 'aaa', choose: 'ours' as const }];
+
+  beforeEach(() => {
+    mocks.classroomFindAll.mockResolvedValue([{ id: 'class-1', status: 'ACTIVE', settings: {} }]);
+    mocks.findMembership.mockResolvedValue({ id: 'm-1', role: 'TEACHER' });
+  });
+
+  const cases = [
+    {
+      tool: deckPreviewDiscardTool,
+      args: { classroom: 'org/x', slide_id: SLIDE_ID },
+      answer: (audit: typeof WRITTEN) =>
+        mocks.discardDeckPreview.mockResolvedValue({ discarded: true, existed: true, audit }),
+    },
+    {
+      tool: deckPreviewAcceptTool,
+      args: { classroom: 'org/x', slide_id: SLIDE_ID, resolutions: RESOLUTIONS },
+      answer: (audit: typeof WRITTEN) => {
+        mocks.getDeckPreviewStatus.mockResolvedValue({ exists: true, commits_ahead: 1 });
+        mocks.resolveDeckPreviewConflicts.mockResolvedValue({
+          merged: true,
+          semantic: true,
+          html_regenerated: true,
+          auto_merged: 1,
+          resolved: RESOLUTIONS,
+          sha: 'resolved-sha',
+          audit,
+        });
+      },
+    },
+  ];
+
+  it.each(cases.map(c => [c.tool.name, c] as const))(
+    '%s: the same answer, with audit_incomplete only when the row was missed',
+    async (_name, { tool, args, answer }) => {
+      answer(WRITTEN);
+      const written = await callThroughRegistry(tool, args, 'teacher-1');
+      expect(written.isError).toBeFalsy();
+      expect(resultJson(written)).not.toHaveProperty('audit_incomplete');
+
+      answer(MISSED);
+      const missed = await callThroughRegistry(tool, args, 'teacher-1');
+      expect(missed.isError).toBeFalsy();
+      expect(resultJson(missed)).toEqual({ ...resultJson(written), audit_incomplete: true });
+
+      answer(NONE);
+      expect(resultJson(await callThroughRegistry(tool, args, 'teacher-1'))).toEqual(
+        resultJson(written)
+      );
+    }
+  );
 });

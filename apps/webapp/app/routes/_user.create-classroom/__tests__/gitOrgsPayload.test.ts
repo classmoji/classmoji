@@ -27,6 +27,8 @@ vi.mock('@classmoji/services', () => ({
         },
       ]),
     },
+    // No import sources.
+    classroomCreateOptions: { loadImportableClassrooms: vi.fn().mockResolvedValue([]) },
     subscription: {
       getCurrent: vi.fn().mockResolvedValue({ id: null, tier: 'FREE' }),
       isSubscriptionActive: vi.fn(() => false),

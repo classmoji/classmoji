@@ -8,6 +8,8 @@
   },
   "exports": {
     "./server": "./src/server.ts",
+    "./request-impersonator": "./src/requestImpersonator.ts",
+    "./audit-actor": "./src/auditActor.ts",
     "./client": "./src/client.ts",
     "./predicates": "./src/predicates.ts",
     "./classroom-role": "./src/classroomRole.ts",
@@ -20,6 +22,7 @@
     "./invite-token": "./src/inviteToken.ts",
     "./app-connection": "./src/appConnectionMessages.ts",
     "./media-http": "./src/mediaHttp.ts",
+    "./refusal-audit": "./src/refusalAudit.ts",
     "./session-response": "./src/sessionResponse.ts",
     "./cimd-worker": "./src/cimdWorker.ts"
   },

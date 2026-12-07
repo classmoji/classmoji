@@ -4,8 +4,6 @@ import { useLocation, useNavigate, useParams } from 'react-router';
 import { titleToIdentifier } from '@classmoji/utils';
 import type { MenuProps } from 'antd';
 import {
-  IconChevronDown,
-  IconChevronRight,
   IconDotsVertical,
   IconFileText,
   IconGitPullRequest,
@@ -20,6 +18,7 @@ import { useRepositoryActions } from './useRepositoryActions';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
+import TreeExpandIcon from '~/components/ui/tables/TreeExpandIcon';
 
 // An Assignment belongs to a Repository (origin schema: Assignment.repository_id).
 interface AssignmentRow {
@@ -468,27 +467,9 @@ const RepositoriesTable = ({
         rowKey="key"
         rowHoverable={false}
         size="middle"
+        components={{ ExpandIcon: TreeExpandIcon }}
         expandable={{
           expandedRowKeys,
-          // A chevron, not antd's plus/minus box: the same disclosure the
-          // module cards use. Leaf rows keep the spacer so names stay aligned.
-          expandIcon: ({ expanded, onExpand, record, expandable }) =>
-            expandable ? (
-              <button
-                type="button"
-                aria-expanded={expanded}
-                aria-label={`${expanded ? 'Collapse' : 'Expand'} ${record.name}`}
-                onClick={e => {
-                  e.stopPropagation();
-                  onExpand(record, e);
-                }}
-                className="float-left mr-2 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded align-middle text-ink-3 transition-colors hover:bg-stone-100 hover:text-ink-1 dark:hover:bg-neutral-800"
-              >
-                {expanded ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
-              </button>
-            ) : (
-              <span className="float-left mr-2 inline-block h-5 w-5 shrink-0" />
-            ),
           onExpand: (expanded, record) =>
             setCollapsed(prev => {
               const next = new Set(prev);

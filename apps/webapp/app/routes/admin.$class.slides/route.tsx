@@ -27,6 +27,7 @@ import { TableActionButtons, RecentViewers } from '~/components';
 import { SlideActionLink, SlideKindChip } from '~/components/features/slides';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * A row of this list.
@@ -131,6 +132,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'SLIDES',
     attemptedAction: 'update_slide_visibility',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.slides'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   // Three short fields, read capped.
@@ -156,9 +162,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
    *
    * On success it records an audit row, matching the MCP slide tools' shape
    * (resource_type 'SLIDES', the deck id, action UPDATE). `tool` names the
-   * specific toggle: the audit service dedups UPDATEs on the same deck inside a
-   * 5-second window, so flipping two switches in quick succession would
-   * otherwise leave only the first one recorded.
+   * specific toggle.
    */
   const updateSlideInClassroom = async (
     data: Record<string, boolean>,
@@ -172,6 +176,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       return { error: 'Slide not found' };
     }
     await addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId,
       role: membership!.role,

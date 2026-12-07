@@ -15,6 +15,7 @@
  * - Periods are calendar days / Monday weeks in REPORTING_TZ (see time.ts).
  */
 import { prisma } from '~/utils/db.server';
+import { LIST_VIEW_ACTIONS } from '~/utils/audit.server';
 import { median } from '~/utils/dashboard';
 import {
   GROWTH_RANGES,
@@ -302,6 +303,9 @@ export async function loadLatestActivity(limit = 10): Promise<ActivityEntry[]> {
       },
     }),
     prisma.platformAuditLog.findMany({
+      // List and search reads are one per page load: left out, or Home would
+      // list its own loads.
+      where: { action: { notIn: [...LIST_VIEW_ACTIONS] } },
       orderBy: { created_at: 'desc' },
       take: limit,
       select: {
@@ -346,7 +350,10 @@ export async function loadLatestActivity(limit = 10): Promise<ActivityEntry[]> {
     ...adminRows.map(r => ({
       at: r.created_at.toISOString(),
       kind: 'admin' as const,
-      actor: { id: r.actor?.id ?? null, name: r.actor?.name ?? 'An admin' },
+      actor: {
+        id: r.actor?.id ?? null,
+        name: r.actor?.name ?? systemActorName(r.action) ?? 'An admin',
+      },
       text: describeAdminAction(r.action, r.data),
       href: r.target_type === 'user' && r.target_id ? `/people/${r.target_id}` : '/ops/activity',
     })),
@@ -363,6 +370,10 @@ export async function loadLatestActivity(limit = 10): Promise<ActivityEntry[]> {
   ];
   return entries.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
 }
+
+/** ` (page 3)` past the first page of a list view, else nothing. */
+const listPage = (d: Record<string, unknown>) =>
+  typeof d.page === 'number' && d.page > 1 ? ` (page ${d.page})` : '';
 
 /** One line for a platform audit row, used by the feed and the activity log. */
 export const describeAdminAction = (action: string, data: unknown): string => {
@@ -397,9 +408,59 @@ export const describeAdminAction = (action: string, data: unknown): string => {
       return `exported ${d.rows ?? 0} ${d.list ?? 'rows'} as CSV`;
     case 'classroom.view':
       return `opened ${d.classroomName ?? 'a classroom'}`;
+    case 'people.list.view':
+      return `opened the people list${listPage(d)}`;
+    case 'classrooms.list.view':
+      return `opened the classrooms list${listPage(d)}`;
+    case 'home.view':
+      return 'opened Home';
+    case 'search.view':
+      return 'searched people and classrooms';
+    // Written by the classroom service when a classroom is deleted.
+    case 'classroom.delete': {
+      const named = d.slug ?? d.name;
+      const which = named ? `classroom ${named}` : 'a classroom';
+      return d.reason === 'create_rollback'
+        ? `removed ${which} when creating it did not finish`
+        : `deleted ${which}`;
+    }
+    // Written by the daily sandbox sweep.
+    case 'classroom.delete_sandboxes': {
+      const n = typeof d.classrooms === 'number' ? d.classrooms : 0;
+      return `removed ${n} sandbox classroom${n === 1 ? '' : 's'}`;
+    }
+    // The Gitlab instance switches (routes/_shell.ops.gitlab).
+    case 'gitlab_instance.approve':
+      return `approved the Gitlab instance ${d.host ?? ''}`.trim();
+    case 'gitlab_instance.reject':
+      return `declined the Gitlab instance ${d.host ?? ''}`.trim();
+    case 'gitlab_instance.toggle':
+      return `turned the Gitlab instance ${d.host ? `${d.host} ` : ''}${d.disabled ? 'off' : 'on'}`;
+    case 'gitlab_instance.credentials':
+      return `replaced the credentials of the Gitlab instance ${d.host ?? ''}`.trim();
     default:
       return action;
   }
+};
+
+/**
+ * Who a platform audit row with no actor stands for, when the action is one
+ * a schedule writes (null: the actor is a person, or was one before their
+ * account was deleted).
+ */
+export const systemActorName = (action: string): string | null =>
+  action === 'classroom.delete_sandboxes' ? 'Daily cleanup' : null;
+
+/**
+ * The reason an admin typed for a platform audit row, shown in quotes beside
+ * it. `classroom.delete` keeps a reason code in `data.reason` instead, which
+ * `describeAdminAction` words itself.
+ */
+export const adminReason = (action: string, data: unknown): string | null => {
+  if (action === 'classroom.delete') return null;
+  const reason =
+    data && typeof data === 'object' ? (data as { reason?: unknown }).reason : undefined;
+  return typeof reason === 'string' ? reason : null;
 };
 
 // ───────── Insights ─────────
