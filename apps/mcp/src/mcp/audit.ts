@@ -114,6 +114,24 @@ export function serviceActor(ctx: ToolContext, tool: string): AuditActor {
 }
 
 /**
+ * Who a classroom create is recorded for: the caller, as OWNER of the
+ * classroom about to be made (there is no membership yet to read a role
+ * from), under `tool`, with `via: 'mcp'` and the client, as `serviceActor`
+ * marks a row. `impersonatedBy` is always null: a create is refused under
+ * View as before it gets here (`refuseAgentOrViewAs`).
+ */
+export function creatorActor(ctx: ToolContext, tool: string): AuditActor {
+  return {
+    userId: ctx.viewer.userId,
+    role: 'OWNER',
+    tool,
+    impersonatedBy: null,
+    clientId: ctx.viewer.clientId,
+    via: 'mcp',
+  };
+}
+
+/**
  * A shared service's answer about the rows it owed this call: when one could
  * not be written, the call is marked as `writeAudit` marks it, so the registry
  * adds `audit_incomplete: true` to the result. A call that owed no row

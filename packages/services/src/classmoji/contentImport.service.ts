@@ -49,6 +49,17 @@ import {
 } from '../slides/slideSource.ts';
 import type { Prisma, SlideKind } from '@classmoji/database/client';
 
+// The whole-repo copy's link rewrite (pages and decks repointed at their
+// copies), next to the repo-URL rewrite it runs beside.
+export {
+  importLinkFileKind,
+  ownHostsOf,
+  remapInternalUrl,
+  rewriteImportedLinks,
+  type ImportLinkContext,
+  type ImportLinkFileKind,
+} from './contentImportLinks.ts';
+
 /** Cap on retained warnings and on per-warning detail length (bounded output). */
 const MAX_WARNINGS = 50;
 const WARNING_DETAIL_MAX = 200;
@@ -743,9 +754,19 @@ export interface ImportMediaCopy {
    * later `discard` (a later pass whose commit failed) leaves them.
    */
   keep(): void;
+  /**
+   * Copy every file of the source's media library this run has not already
+   * dealt with, referenced or not (`createMediaImportCopier`'s `copyLibrary`).
+   * Unlike `prepare`, a failure to READ the library (the module would not
+   * load, the database blinked) throws: this pass is a step of its own, and a
+   * retry of it continues where it stopped. Per-file failures are warned about.
+   */
+  copyLibrary(options?: LibraryCopyOptions): Promise<LibraryCopyResult>;
 }
 
 type MediaCopyModule = typeof import('../media/mediaImportCopy.ts');
+type LibraryCopyOptions = import('../media/mediaImportCopy.ts').LibraryCopyOptions;
+type LibraryCopyResult = import('../media/mediaImportCopy.ts').LibraryCopyResult;
 
 /**
  * Open the media copy for one import run.
@@ -794,23 +815,27 @@ export function openImportMediaCopy({
 }): ImportMediaCopy {
   let copier: ReturnType<MediaCopyModule['createMediaImportCopier']> | null = null;
 
+  const open = async () => {
+    if (!copier) {
+      const { createMediaImportCopier } = await import('../media/mediaImportCopy.ts');
+      copier = createMediaImportCopier({
+        sourceClassroomId,
+        targetClassroomId,
+        importedBy,
+        warn,
+        knownCopies,
+        onCopied,
+        copyIdSeed,
+      });
+    }
+    return copier;
+  };
+
   const prepare = async (texts: readonly (string | null | undefined)[]): Promise<void> => {
     const candidates = texts.filter((text): text is string => mayReferenceMedia(text));
     if (candidates.length === 0) return;
     try {
-      if (!copier) {
-        const { createMediaImportCopier } = await import('../media/mediaImportCopy.ts');
-        copier = createMediaImportCopier({
-          sourceClassroomId,
-          targetClassroomId,
-          importedBy,
-          warn,
-          knownCopies,
-          onCopied,
-          copyIdSeed,
-        });
-      }
-      await copier.prepare(candidates);
+      await (await open()).prepare(candidates);
     } catch (error: unknown) {
       warn(`could not copy media into this class: ${errText(error)}`);
     }
@@ -818,6 +843,7 @@ export function openImportMediaCopy({
 
   return {
     prepare,
+    copyLibrary: async options => (await open()).copyLibrary(options),
     rewrite: text => (copier ? copier.rewrite(text) : text),
     copyObject: async sourceMediaId => {
       await prepare([`media://${sourceMediaId}`]);

@@ -5,7 +5,8 @@
  * own classroom, for the person as their own actor (CLASSROOM_MEMBERSHIP /
  * UPDATE, `event: 'invite_accepted'`). A membership the write did not accept
  * (another load got there first) gets none, and a HEAD request changes
- * nothing.
+ * nothing. The Github step (`autoSendGithubInvites`) is told the same: the
+ * loader passes it whether the request is HEAD.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   onOwnerAccepted: vi.fn(),
   trigger: vi.fn(),
   addClassroomAuditLog: vi.fn(),
+  autoSendGithubInvites: vi.fn(),
 }));
 
 vi.mock('@classmoji/auth/server', () => ({
@@ -34,7 +36,9 @@ vi.mock('~/utils/helpers', () => ({
   checkAuth: (fn: unknown) => fn,
   addClassroomAuditLog: (...a: unknown[]) => mocks.addClassroomAuditLog(...a),
 }));
-vi.mock('../autoGithubInvites.server', () => ({ autoSendGithubInvites: vi.fn(async () => ({})) }));
+vi.mock('../autoGithubInvites.server', () => ({
+  autoSendGithubInvites: (...a: unknown[]) => mocks.autoSendGithubInvites(...a),
+}));
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     user: {
@@ -109,6 +113,7 @@ beforeEach(() => {
     { id: 'mem-x', classroom_id: 'class-x', role: 'STUDENT' },
   ]);
   mocks.addClassroomAuditLog.mockResolvedValue(undefined);
+  mocks.autoSendGithubInvites.mockResolvedValue({});
 });
 
 describe('the Gitlab auto-accept', () => {
@@ -152,5 +157,23 @@ describe('the Gitlab auto-accept', () => {
     expect(mocks.updateManyAndReturn).not.toHaveBeenCalled();
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
     expect(mocks.trigger).not.toHaveBeenCalled();
+  });
+});
+
+describe('the Github step', () => {
+  it('is told a page load is not a HEAD request', async () => {
+    await runLoader();
+    expect(mocks.autoSendGithubInvites).toHaveBeenCalledExactlyOnceWith('user-1', {
+      impersonating: false,
+      headRequest: false,
+    });
+  });
+
+  it('is told a HEAD request is one', async () => {
+    await runLoader('HEAD');
+    expect(mocks.autoSendGithubInvites).toHaveBeenCalledExactlyOnceWith('user-1', {
+      impersonating: false,
+      headRequest: true,
+    });
   });
 });

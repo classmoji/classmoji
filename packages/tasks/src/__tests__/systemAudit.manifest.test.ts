@@ -199,7 +199,9 @@ const TASKS: Record<string, TaskEntry> = {
   'import-content-repo': exempt(STARTED_BY_A_PERSON),
   'import-templates': exempt(STARTED_BY_A_PERSON),
   'import-content': exempt(STARTED_BY_A_PERSON),
+  'import-media': exempt(STARTED_BY_A_PERSON),
   'import-modules': exempt(STARTED_BY_A_PERSON),
+  'import-links': exempt(STARTED_BY_A_PERSON),
   // An installation id its check repairs (the run's other changes are the
   // person's request, or the release job's row).
   create_git_repos: system(

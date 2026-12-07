@@ -39,6 +39,7 @@ export {
   codeBlockDisplayLanguage,
   codeBlockHighlightLanguage,
   createPageSchema,
+  STEP_SET_META,
   type PageHeadingOptions,
   type PageSchema,
   type ToggledState,

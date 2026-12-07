@@ -21,50 +21,77 @@
  * (config|repositories|templates|content|modules — what the user is told is
  * happening), while progress carries `pages` and `slides` as SEPARATE counted
  * phases. One column value, `content`, covers both — see CONTENT_PHASE_KEYS.
+ * `forms` has no column value at all: the create request copies forms itself,
+ * with the repositories, so no run is ever in that phase. `media` (the files of
+ * the source's media library, copied after the content) and `links` are their
+ * own column values; `links` is the run's last phase, after modules.
  */
 
 /** Per-phase lifecycle. `skipped` means the user never selected that phase. */
 export type ImportPhaseStatus = 'pending' | 'running' | 'done' | 'skipped' | 'failed';
 
 /** The coarse phase names stored on `ImportJob.phase`. */
-export type ImportPhaseName = 'config' | 'repositories' | 'templates' | 'content' | 'modules';
+export type ImportPhaseName =
+  | 'config'
+  | 'repositories'
+  | 'templates'
+  | 'content'
+  | 'media'
+  | 'modules'
+  | 'links';
 
 /** Every phase tracked inside `progress.phases`. */
 export type ImportPhaseKey =
   | 'config'
   | 'repositories'
+  | 'forms'
   | 'templates'
   | 'pages'
   | 'slides'
-  | 'modules';
+  | 'media'
+  | 'modules'
+  | 'links';
 
 /** The progress phases the coarse `content` phase expands into. */
 export const CONTENT_PHASE_KEYS = ['pages', 'slides'] as const;
 
 /** Phases reported as one line — no per-item count is meaningful for them. */
-export const SUMMARY_PHASE_KEYS = ['config', 'modules'] as const;
+export const SUMMARY_PHASE_KEYS = ['config', 'modules', 'links'] as const;
 
 /** Phases long enough to deserve a done/total bar. */
-export const COUNTED_PHASE_KEYS = ['repositories', 'templates', 'pages', 'slides'] as const;
+export const COUNTED_PHASE_KEYS = [
+  'repositories',
+  'forms',
+  'templates',
+  'pages',
+  'slides',
+  'media',
+] as const;
 
 /** Stable render order for the per-phase breakdown. */
 export const IMPORT_PHASE_ORDER: readonly ImportPhaseKey[] = [
   'config',
   'repositories',
+  'forms',
   'templates',
   'pages',
   'slides',
+  'media',
   'modules',
+  'links',
 ];
 
 /** Human labels for the progress UI (kept beside the order so they can't diverge). */
 export const IMPORT_PHASE_LABELS: Record<ImportPhaseKey, string> = {
   config: 'Settings, scales & calendar',
   repositories: 'Repositories',
+  forms: 'Forms',
   templates: 'Template repositories',
   pages: 'Pages',
   slides: 'Slide decks',
+  media: 'Media files',
   modules: 'Modules',
+  links: 'Linked materials',
 };
 
 /**
@@ -118,6 +145,8 @@ export interface ImportIdMaps {
   modules?: Record<string, string>;
   pages?: Record<string, string>;
   slides?: Record<string, string>;
+  /** Source form → its copy, made by the create request; the modules phase places them. */
+  forms?: Record<string, string>;
   templates?: Record<string, string>;
   /**
    * Source media object id → the copy made in the destination, recorded as
@@ -125,16 +154,42 @@ export interface ImportIdMaps {
    * instead of copying the object (and billing the destination) a second time.
    */
   media?: Record<string, string>;
+  /**
+   * Source calendar event → its copy, made by the create request's settings
+   * copy. The links phase copies the events' links to pages, decks and
+   * assignments through it. Absent on jobs created before links were copied.
+   */
+  calendar_events?: Record<string, string>;
 }
 
 export interface ImportProgress {
   phases: {
     config: SummaryPhaseProgress;
     repositories: CountedPhaseProgress;
+    /**
+     * Absent on jobs created before forms were copied: every reader treats a
+     * missing phase as `skipped`.
+     */
+    forms?: CountedPhaseProgress;
     templates: CountedPhaseProgress;
     pages: CountedPhaseProgress;
     slides: CountedPhaseProgress;
+    /**
+     * The files of the source's media library, copied after the content (those
+     * the content references are copied with it, and counted here as already
+     * in place). Absent on jobs created before the library was copied: every
+     * reader treats a missing phase as `skipped`, and the run never starts it.
+     */
+    media?: CountedPhaseProgress;
     modules: SummaryPhaseProgress;
+    /**
+     * The links between coursework and content (a quiz's source material, an
+     * assignment's or repository's pages and decks) and the calendar events'
+     * links, copied once both ends exist. Absent on jobs created before links
+     * were copied: every reader treats a missing phase as `skipped`, and the
+     * run never starts it.
+     */
+    links?: SummaryPhaseProgress;
   };
   /**
    * Final success-message parts, filled once at COMPLETED. Stored (rather than
@@ -144,6 +199,21 @@ export interface ImportProgress {
   parts?: string[];
   /** See ImportIdMaps — cross-phase hand-off plus resume skip-sets. */
   id_maps?: ImportIdMaps;
+  /**
+   * The source page the source's student start page named, when the settings
+   * copy brought it: the create request writes the target the dashboard, and
+   * the links phase points it at this page's copy (`placeStartPage`).
+   */
+  start_page_source_id?: string;
+  /**
+   * True once the links phase has put every copied module's assignments in
+   * the source's order (`orderImportedModuleAssignments`), which it does once
+   * per import: a later run of that phase (a retry) leaves the modules as they
+   * are, so an order someone made after the import ordered them is kept.
+   * Only the links phase sets it (only then does every assignment exist);
+   * absent on jobs made before it existed. Never shown.
+   */
+  modules_ordered?: boolean;
   /**
    * What each finished phase actually imported, accumulated as the run goes.
    * The action seeds the phases it ran synchronously; the task adds its own.
@@ -184,6 +254,11 @@ export interface ImportJobSelections {
     slides?: boolean;
     modules?: boolean;
     duplicateTemplates?: boolean;
+    /**
+     * Copy the source's form definitions (never their responses). The create
+     * request does it; kept here for the record.
+     */
+    forms?: boolean;
   };
 }
 
@@ -191,10 +266,13 @@ export interface ImportJobSelections {
 export interface ImportPhaseSelections {
   config?: boolean;
   repositories?: boolean;
+  forms?: boolean;
   templates?: boolean;
   pages?: boolean;
   slides?: boolean;
+  media?: boolean;
   modules?: boolean;
+  links?: boolean;
 }
 
 /**
@@ -203,9 +281,12 @@ export interface ImportPhaseSelections {
  */
 export interface ImportPhaseCounts {
   repositories?: number;
+  forms?: number;
   templates?: number;
   pages?: number;
   slides?: number;
+  /** The source's media library files (`libraryRowsWhere`). */
+  media?: number;
 }
 
 const countedPhase = (selected: boolean, total: number): CountedPhaseProgress => ({
@@ -231,10 +312,13 @@ export function buildInitialProgress(
     phases: {
       config: summaryPhase(!!selections.config),
       repositories: countedPhase(!!selections.repositories, counts.repositories ?? 0),
+      forms: countedPhase(!!selections.forms, counts.forms ?? 0),
       templates: countedPhase(!!selections.templates, counts.templates ?? 0),
       pages: countedPhase(!!selections.pages, counts.pages ?? 0),
       slides: countedPhase(!!selections.slides, counts.slides ?? 0),
+      media: countedPhase(!!selections.media, counts.media ?? 0),
       modules: summaryPhase(!!selections.modules),
+      links: summaryPhase(!!selections.links),
     },
   };
 }
@@ -297,7 +381,8 @@ export function applyPhaseUpdate(
   const phases = { ...progress.phases };
 
   if (isCountedKey(phase)) {
-    const current = progress.phases[phase];
+    // A phase a job created before it existed lacks (see `forms`, `media`) starts skipped.
+    const current = progress.phases[phase] ?? countedPhase(false, 0);
     const next: CountedPhaseProgress = { ...current };
     if (update.status !== undefined) next.status = update.status;
     if (update.total !== undefined) next.total = Math.max(0, Math.trunc(update.total));
@@ -306,7 +391,8 @@ export function applyPhaseUpdate(
     if (next.total > 0) next.done = Math.min(next.done, next.total);
     phases[phase] = applyNote(next, update.note, update.note_level);
   } else {
-    const current = progress.phases[phase];
+    // A phase a job created before it existed lacks (see `links`) starts skipped.
+    const current = progress.phases[phase] ?? summaryPhase(false);
     const next: SummaryPhaseProgress = { ...current };
     if (update.status !== undefined) next.status = update.status;
     if (update.summary !== undefined) next.summary = update.summary;
@@ -324,6 +410,11 @@ export function applyPhaseUpdates(
   return updates.reduce(applyPhaseUpdate, progress);
 }
 
+/** Mark the copied modules as ordered (see `modules_ordered`; returns a new object). */
+export function withModulesOrdered(progress: ImportProgress): ImportProgress {
+  return { ...progress, modules_ordered: true };
+}
+
 /** Attach the final success-message parts (returns a new object). */
 export function withSummaryParts(progress: ImportProgress, parts: string[]): ImportProgress {
   return { ...progress, parts };
@@ -336,8 +427,10 @@ const ID_MAP_KINDS: readonly (keyof ImportIdMaps)[] = [
   'modules',
   'pages',
   'slides',
+  'forms',
   'templates',
   'media',
+  'calendar_events',
 ];
 
 /**
@@ -384,6 +477,8 @@ export interface ImportSummaryCounts {
   repositories?: number;
   assignments?: number;
   quizzes?: number;
+  /** Forms copied (their definitions; their assignments are not in `assignments`). */
+  forms?: number;
   /** true when any ClassroomSettings field was actually copied. */
   settings?: boolean;
   /** emoji + letter-grade mappings, already summed. */
@@ -391,8 +486,21 @@ export interface ImportSummaryCounts {
   calendar_events?: number;
   pages?: number;
   slides?: number;
+  /**
+   * Files of the source's media library with a copy in the new class after the
+   * run, referenced by the copied content or not, whichever attempt copied them.
+   */
+  media_files?: number;
   modules?: number;
   duplicated_templates?: number;
+  /**
+   * Page and deck links copied onto coursework: a quiz's source material, an
+   * assignment's or repository's materials. Those in place after the run,
+   * whichever attempt wrote them. Not part of the success line.
+   */
+  content_links?: number;
+  /** Calendar event links copied (to pages, decks, assignments), counted the same way. */
+  calendar_links?: number;
 }
 
 /** `1 page` / `3 pages` — irregular plurals passed explicitly. */
@@ -415,11 +523,13 @@ export function buildSummaryParts(counts: ImportSummaryCounts): string[] {
   if (counts.repositories) parts.push(plural(counts.repositories, 'repository', 'repositories'));
   if (counts.assignments) parts.push(plural(counts.assignments, 'assignment'));
   if (counts.quizzes) parts.push(plural(counts.quizzes, 'quiz', 'quizzes'));
+  if (counts.forms) parts.push(plural(counts.forms, 'form'));
   if (counts.settings) parts.push('settings');
   if (counts.grade_mappings) parts.push(plural(counts.grade_mappings, 'grade mapping'));
   if (counts.calendar_events) parts.push(plural(counts.calendar_events, 'calendar event'));
   if (counts.pages) parts.push(plural(counts.pages, 'page'));
   if (counts.slides) parts.push(plural(counts.slides, 'slide deck'));
+  if (counts.media_files) parts.push(plural(counts.media_files, 'media file'));
   if (counts.modules) parts.push(plural(counts.modules, 'module'));
   if (counts.duplicated_templates) {
     parts.push(plural(counts.duplicated_templates, 'duplicated template'));
@@ -440,7 +550,8 @@ export function overallPercent(progress: ImportProgress): number {
   let total = 0;
   for (const key of IMPORT_PHASE_ORDER) {
     const phase = progress.phases[key];
-    if (phase.status === 'skipped') continue;
+    // A phase the job predates (see `forms`) counts as skipped.
+    if (!phase || phase.status === 'skipped') continue;
     total += 1;
     if (phase.status === 'done' || phase.status === 'failed') {
       done += 1;
@@ -462,17 +573,29 @@ const FINISHED_COUNT_KEYS = [
   'repositories',
   'assignments',
   'quizzes',
+  'forms',
   'grade_mappings',
   'calendar_events',
   'pages',
   'slides',
+  'media_files',
   'modules',
   'duplicated_templates',
+  'content_links',
+  'calendar_links',
 ] as const;
 
 /** A count as stored, or 0: a non-negative whole number only. */
 const countOf = (value: unknown) =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0;
+
+/**
+ * The item warning an import adds when it could not put some copied modules'
+ * assignments back in the source class's order (`orderImportedModuleAssignments`).
+ * Everything was copied; only the order may differ. Fixed text.
+ */
+export const MODULE_ORDER_WARNING =
+  "Some modules' assignments could not be put in the source class's order.";
 
 /**
  * A job warning that is a note about what the importer may copy, not an item
@@ -484,12 +607,123 @@ const countOf = (value: unknown) =>
 export const API_KEYS_STRIPPED_NOTE =
   'AI API keys were not copied — only an owner of the source classroom can copy its keys.';
 
+/**
+ * The note an import into a class on the Free plan adds when it copied
+ * something that needs Pro to work: quizzes, forms, the Ask Moji switch turned
+ * on, media files, or pages or slide decks past the Free plan's limits.
+ * Everything is copied whatever the target's plan (decided for #1127); the
+ * gates that decide what shows and works are unchanged, so this says what to
+ * expect. Fixed text: no titles, no counts.
+ */
+export const FREE_PLAN_COPY_NOTE =
+  'This class is on the Free plan. Everything you chose was copied, but quizzes, forms, Ask Moji ' +
+  'and media files may not work without Pro, and once a class has more pages or slide decks than ' +
+  "the Free plan's limits, it can only add more on Pro.";
+
+/**
+ * The note an import adds when a copied form had a peer review scoped to a
+ * team tag or repository that was not copied: the copy's peer review covers
+ * the whole class instead (it never names the source's tag or repository).
+ * Every form was still copied, so it is a note, not an item warning. Fixed
+ * text: no titles, no counts.
+ */
+export const FORM_SCOPE_WIDENED_NOTE =
+  'Some forms had peer reviews limited to a team tag or repository that was not copied; in this ' +
+  'class those peer reviews cover the whole class. Check them before you publish the forms.';
+
+/**
+ * The note an import adds when a settings group was asked for and the source
+ * classroom has no settings saved: no settings were copied (its grade scales
+ * and calendar events were, as asked). Nothing failed, so it is a note. Fixed
+ * text.
+ */
+export const SOURCE_SETTINGS_MISSING_NOTE =
+  'The source classroom has no settings saved, so no settings were copied.';
+
+/**
+ * `FREE_PLAN_COPY_NOTE` as jobs stored it before forms were copied. Notes are
+ * told apart by their exact text, so a job that holds this wording keeps it as
+ * a note, and it counts as the Free-plan note already being there
+ * (`withImportNote`): a retry never adds the newer wording beside it.
+ */
+export const FREE_PLAN_COPY_NOTE_BEFORE_FORMS =
+  'This class is on the Free plan. Everything you chose was copied, but quizzes, Ask Moji and ' +
+  'media files may not work without Pro, and once a class has more pages or slide decks than the ' +
+  "Free plan's limits, it can only add more on Pro.";
+
+/** The wordings a note was stored under before its current one. */
+const EARLIER_WORDINGS: Readonly<Record<string, readonly string[]>> = {
+  [FREE_PLAN_COPY_NOTE]: [FREE_PLAN_COPY_NOTE_BEFORE_FORMS],
+};
+
 /** Every job warning that is a note (see API_KEYS_STRIPPED_NOTE), not an item warning. */
-export const IMPORT_NOTES: readonly string[] = [API_KEYS_STRIPPED_NOTE];
+export const IMPORT_NOTES: readonly string[] = [
+  API_KEYS_STRIPPED_NOTE,
+  FREE_PLAN_COPY_NOTE,
+  FREE_PLAN_COPY_NOTE_BEFORE_FORMS,
+  FORM_SCOPE_WIDENED_NOTE,
+  SOURCE_SETTINGS_MISSING_NOTE,
+];
 
 /** Whether a stored job warning is a note rather than an item that failed or was skipped. */
 export const isImportNote = (warning: unknown): boolean =>
   typeof warning === 'string' && IMPORT_NOTES.includes(warning);
+
+/**
+ * `warnings` with `note` in it exactly once: kept where it is when already
+ * there (a retry, or the request and the background run both deciding it),
+ * under this wording or an earlier one, otherwise put first, so a list already
+ * at its cap (`max`) keeps the note and drops its last item warning instead.
+ */
+export function withImportNote(
+  warnings: readonly string[],
+  note: string,
+  max = Number.POSITIVE_INFINITY
+): string[] {
+  const wordings = [note, ...(EARLIER_WORDINGS[note] ?? [])];
+  if (warnings.some(warning => wordings.includes(warning))) return [...warnings];
+  return [note, ...warnings].slice(0, max);
+}
+
+/**
+ * How a warning of the media phase starts: the files of the source's media
+ * library the phase could not copy, a few summaries per run (one per reason),
+ * about the library as a whole. The content phase's own media warnings (about
+ * files its pages and decks use) start `media: ` and are never these.
+ */
+export const MEDIA_LIBRARY_WARNING_PREFIX = 'media library: ';
+
+/** Whether a stored job warning is one the media phase wrote. */
+export const isMediaLibraryWarning = (warning: unknown): boolean =>
+  typeof warning === 'string' && warning.startsWith(MEDIA_LIBRARY_WARNING_PREFIX);
+
+/**
+ * `warnings` with the media phase's warnings replaced by this run's
+ * (`details`, unprefixed): every earlier run's are removed, and this run's
+ * take the place of the first of them, or go last when there were none. So a
+ * retried media phase never adds to what an earlier attempt said, and the job
+ * holds one run's few summaries however many times it ran. Capped at `max`,
+ * like every other write of the list.
+ *
+ * Room is kept for the first of this run's lines even when the other warnings
+ * already fill the list: they then keep `max - 1` places (the last one goes).
+ * Every other phase's warning is about an item of its own; a library line is
+ * the only record that files of the library were left out, and with the list
+ * full, appending and cutting would drop it on every run.
+ */
+export function withMediaLibraryWarnings(
+  warnings: readonly string[],
+  details: readonly string[],
+  max = Number.POSITIVE_INFINITY
+): string[] {
+  const next = details.map(detail => `${MEDIA_LIBRARY_WARNING_PREFIX}${detail}`);
+  const first = warnings.findIndex(isMediaLibraryWarning);
+  const others = warnings.filter(warning => !isMediaLibraryWarning(warning));
+  if (next.length === 0) return others.slice(0, max);
+  const kept = others.length >= max ? others.slice(0, Math.max(0, max - 1)) : others;
+  const at = Math.min(first === -1 ? kept.length : first, kept.length);
+  return [...kept.slice(0, at), ...next, ...kept.slice(at)].slice(0, max);
+}
 
 /** The coarse phase names a failure is recorded under; anything else is `start`. */
 const FAILED_PHASES: readonly string[] = [
@@ -497,7 +731,9 @@ const FAILED_PHASES: readonly string[] = [
   'repositories',
   'templates',
   'content',
+  'media',
   'modules',
+  'links',
 ];
 
 /**

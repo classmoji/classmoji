@@ -1,5 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
-import { mirroredQuizStatus, mirroredQuizWeight, titleToIdentifier } from '@classmoji/utils';
+import {
+  importBringsQuiz,
+  mirroredQuizStatus,
+  mirroredQuizWeight,
+  titleToIdentifier,
+} from '@classmoji/utils';
 import type { Prisma } from '@classmoji/database/client';
 
 export type RepositoryImportClient = Prisma.TransactionClient | ReturnType<typeof getPrisma>;
@@ -152,32 +158,142 @@ export const cloneQuiz = async (
     throw new Error(`Source quiz not found: ${sourceQuizId}`);
   }
 
-  // Source material links are not cloned: they name the source classroom's
-  // page and slide ids, which would have to be mapped to the target's copies.
+  // Source material links are not cloned here: they name the source
+  // classroom's page and slide ids. A classroom import copies them once both
+  // ends exist in the target (importLinks.service).
   return tx.quiz.create({
-    data: {
-      classroom_id: targetClassroomId,
-      repository_id: targetRepositoryId,
-      name: sourceQuiz.name,
-      system_prompt: sourceQuiz.system_prompt,
-      rubric_prompt: sourceQuiz.rubric_prompt,
-      weight: sourceQuiz.weight,
-      question_count: sourceQuiz.question_count,
-      difficulty_level: sourceQuiz.difficulty_level,
-      subject: sourceQuiz.subject,
-      include_code_context: sourceQuiz.include_code_context,
-      course_search_enabled: sourceQuiz.course_search_enabled,
-      excluded_paths: sourceQuiz.excluded_paths ?? [],
-      code_sandbox_enabled: sourceQuiz.code_sandbox_enabled,
-      hint_cost: sourceQuiz.hint_cost,
-      max_answers: sourceQuiz.max_answers,
-      grading_strategy: sourceQuiz.grading_strategy,
-      max_attempts: sourceQuiz.max_attempts,
-      // Conditionally set status and deadline
-      status: setDraft ? 'DRAFT' : sourceQuiz.status,
-      due_date: stripDeadlines ? null : sourceQuiz.due_date,
-    },
+    data: quizCopyData(sourceQuiz, targetClassroomId, targetRepositoryId, {
+      setDraft,
+      stripDeadlines,
+    }),
   });
+};
+
+/**
+ * The columns an imported quiz is written with: its source's, in the target
+ * classroom and repository (or none), a draft unless `setDraft` is false,
+ * with no due date when `stripDeadlines`. The one list `cloneQuiz` and
+ * `copyQuizzesInNoModule` share.
+ */
+function quizCopyData(
+  sourceQuiz: Prisma.QuizGetPayload<Record<string, never>>,
+  targetClassroomId: string,
+  targetRepositoryId: string | null,
+  { setDraft, stripDeadlines }: { setDraft: boolean; stripDeadlines: boolean }
+) {
+  return {
+    classroom_id: targetClassroomId,
+    repository_id: targetRepositoryId,
+    name: sourceQuiz.name,
+    system_prompt: sourceQuiz.system_prompt,
+    rubric_prompt: sourceQuiz.rubric_prompt,
+    weight: sourceQuiz.weight,
+    question_count: sourceQuiz.question_count,
+    difficulty_level: sourceQuiz.difficulty_level,
+    subject: sourceQuiz.subject,
+    include_code_context: sourceQuiz.include_code_context,
+    course_search_enabled: sourceQuiz.course_search_enabled,
+    excluded_paths: sourceQuiz.excluded_paths ?? [],
+    code_sandbox_enabled: sourceQuiz.code_sandbox_enabled,
+    hint_cost: sourceQuiz.hint_cost,
+    max_answers: sourceQuiz.max_answers,
+    grading_strategy: sourceQuiz.grading_strategy,
+    max_attempts: sourceQuiz.max_attempts,
+    // Conditionally set status and deadline
+    status: setDraft ? ('DRAFT' as const) : sourceQuiz.status,
+    due_date: stripDeadlines ? null : sourceQuiz.due_date,
+  };
+}
+
+/**
+ * The entries of a source → target repository map whose target is a
+ * repository of the target classroom. Anything else (a stale or wrong map
+ * entry) is dropped, so a copied quiz never names a repository outside its
+ * classroom, let alone a source id.
+ */
+export const repositoryCopiesInTarget = async (
+  map: Readonly<Record<string, string>> | undefined,
+  targetClassroomId: string,
+  tx: RepositoryImportClient = getPrisma()
+): Promise<Record<string, string>> => {
+  const entries = Object.entries(map ?? {}).filter(
+    ([source, target]) => typeof source === 'string' && typeof target === 'string'
+  );
+  if (entries.length === 0) return {};
+  const found = new Set(
+    (
+      await tx.repository.findMany({
+        where: {
+          id: { in: [...new Set(entries.map(([, target]) => target))] },
+          classroom_id: targetClassroomId,
+        },
+        select: { id: true },
+      })
+    ).map(row => row.id)
+  );
+  return Object.fromEntries(entries.filter(([, target]) => found.has(target)));
+};
+
+/**
+ * Copy the source classroom's quizzes that sit in no module: a quiz with no
+ * assignment (one made before quizzes became assignments and never placed,
+ * or one an earlier import brought with its repository). Each comes across
+ * as `cloneQuiz` writes it (a draft, no due date unless `stripDeadlines` is
+ * false), with no assignment: it was in no module, and lands in none.
+ *
+ * Which: the modules phase's rule (`importBringsQuiz`): every one except the
+ * quizzes of a repository picked WITHOUT its quizzes
+ * (`declinedRepositoryIds`), and except those the repository copy already
+ * brought (`alreadyCopied`, its quiz map). Each lands on its repository's
+ * copy (`repositoryCopies`, proven to be in the target classroom) when there
+ * is one, else on no repository: a repository not picked, or whose copy
+ * failed.
+ *
+ * Two reads and one `createMany`, with the ids chosen here so the map is
+ * known without reading the rows back.
+ */
+export const copyQuizzesInNoModule = async ({
+  sourceClassroomId,
+  targetClassroomId,
+  declinedRepositoryIds,
+  repositoryCopies,
+  alreadyCopied,
+  stripDeadlines = true,
+}: {
+  sourceClassroomId: string;
+  targetClassroomId: string;
+  declinedRepositoryIds: readonly string[];
+  repositoryCopies: Readonly<Record<string, string>>;
+  alreadyCopied: Readonly<Record<string, string>>;
+  stripDeadlines?: boolean;
+}): Promise<{ quizzes: number; idMap: Record<string, string> }> => {
+  const copied = Object.keys(alreadyCopied);
+  const declined = new Set(declinedRepositoryIds);
+  const sourceQuizzes = (
+    await getPrisma().quiz.findMany({
+      where: {
+        classroom_id: sourceClassroomId,
+        assignment: { is: null },
+        ...(copied.length > 0 ? { id: { notIn: copied } } : {}),
+      },
+      orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+    })
+  ).filter(quiz => importBringsQuiz(quiz.repository_id, declined));
+  if (sourceQuizzes.length === 0) return { quizzes: 0, idMap: {} };
+  const copies = await repositoryCopiesInTarget(repositoryCopies, targetClassroomId);
+
+  const idMap: Record<string, string> = {};
+  const data = sourceQuizzes.map(quiz => {
+    const id = randomUUID();
+    idMap[quiz.id] = id;
+    const repositoryId = quiz.repository_id ? (copies[quiz.repository_id] ?? null) : null;
+    return {
+      id,
+      ...quizCopyData(quiz, targetClassroomId, repositoryId, { setDraft: true, stripDeadlines }),
+    };
+  });
+  const { count } = await getPrisma().quiz.createMany({ data });
+  return { quizzes: count, idMap };
 };
 
 /**
@@ -501,7 +617,8 @@ export const cloneModulesWithRelations = async (
         targetClassroomId,
         {
           includeAssignments: true,
-          includeQuizzes: config.includeQuizzes || false,
+          // `=== true`, the one reading of it (`parseImportRequest`, `planImport`).
+          includeQuizzes: config.includeQuizzes === true,
           stripDeadlines,
         },
         tx

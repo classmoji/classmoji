@@ -7,10 +7,12 @@ import { reportError } from '@classmoji/utils/error-report';
 import { describeInviteFailure } from '~/routes/_user.select-organization/inviteError.server';
 
 /**
- * The git half of joining a classroom, once the STUDENT membership exists:
- * the Github org invite (or a team add, for someone already in the org), or
- * Gitlab activation. Shared by the picker's "Accept" and the invite link
- * (`/join/:code`), so both take one path and write the same audit row.
+ * The git half of joining a classroom, once the membership exists (a
+ * student's, or a staff member's, owners included): the Github org invite
+ * (or a team add, for someone already in the org), or Gitlab activation.
+ * Shared by the picker's "Accept", the picker's step on each page load and
+ * the invite link (`/join/:code`), so all take one path and write the same
+ * audit row.
  *
  * On Github the result carries `invitationUrl`, Github's own page for the open
  * invitation. Sending the student there right away is the point: Github emails

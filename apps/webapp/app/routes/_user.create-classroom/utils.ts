@@ -13,3 +13,10 @@ export const slugify = (str: string) => {
 export const slugifyInput = (str: string) => str.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
 
 export const STEPS = [{ title: 'Basic Info' }, { title: 'Import' }, { title: 'Review' }];
+
+/**
+ * The quiz count the import and review steps show: what the server copies.
+ * The rule lives in `@classmoji/utils` (`quizzesToImport`), shared with the
+ * create's dry run.
+ */
+export { quizzesToImport } from '@classmoji/utils';

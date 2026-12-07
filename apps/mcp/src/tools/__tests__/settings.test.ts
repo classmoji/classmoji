@@ -58,8 +58,11 @@ class ClassroomSettingsValidationError extends Error {
   }
 }
 
+class ClassroomSettingsEntitlementError extends Error {}
+
 vi.mock('@classmoji/services', () => ({
   ClassroomSettingsValidationError,
+  ClassroomSettingsEntitlementError,
   ClassmojiService: {
     classroom: {
       normalizeTimeZoneSetting: (value: unknown) => {
@@ -276,6 +279,24 @@ describe('classroom_settings_update', () => {
       )
     ).rejects.toMatchObject({ kind: 'invalid_params' });
     expect(mocks.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("answers the settings service's own start-page refusal as invalid_params", async () => {
+    // The page passed the tool's check, then the service's shared rule (the
+    // one the web Settings page reads) refused it: a page deleted in between.
+    mocks.pageFindById.mockResolvedValue({ id: 'page-1', classroom_id: 'class-1' });
+    mocks.updateClassroomSettings.mockRejectedValueOnce(
+      new ClassroomSettingsValidationError(
+        'START_PAGE_INVALID',
+        "The start page must be the dashboard or one of this class's pages."
+      )
+    );
+    await expect(
+      classroomSettingsUpdateTool.handler(
+        { classroom: 'org/w26', default_student_page: 'page:page-1' },
+        CTX
+      )
+    ).rejects.toMatchObject({ kind: 'invalid_params' });
   });
 
   it('saves settings and name as one call with its actor, and writes no row itself', async () => {
