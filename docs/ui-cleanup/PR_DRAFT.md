@@ -36,6 +36,9 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
   border color. Replaced with `hover:border-primary/40`, which needs no light/dark split since
   `--accent` has one value in both modes (no screenshot: a hover-only border-opacity change doesn't
   read in a static image — see How to test).
+- Deleted dead `border-iron` CSS: the token (`theme.css`) and its dark-mode override rule
+  (`global.css`) had zero real call sites anywhere in the app (no screenshot: removes an unused
+  class, nothing visibly changes).
 
 ## Why?
 
