@@ -16,7 +16,7 @@ import {
   formMediaType,
   moreFormFieldsThan,
   readLimitedBody,
-} from '@classmoji/utils/upload-limit';
+} from "@classmoji/utils/upload-limit";
 
 /**
  * The authorization server's endpoints (oauth-provider, and the jwt plugin's
@@ -37,25 +37,25 @@ import {
  * /oauth2/revoke, `/jwks` and the discovery documents.
  */
 export const OAUTH_PATHS_NOT_USED = [
-  '/oauth2/create-client',
-  '/oauth2/get-client',
-  '/oauth2/get-clients',
-  '/oauth2/update-client',
-  '/oauth2/delete-client',
-  '/oauth2/client/rotate-secret',
-  '/oauth2/client/rotate-keys',
-  '/oauth2/get-consent',
-  '/oauth2/get-consents',
-  '/oauth2/update-consent',
-  '/oauth2/delete-consent',
-  '/oauth2/end-session',
-  '/oauth2/end-session/confirm',
-  '/oauth2/userinfo',
-  '/oauth2/introspect',
-  '/oauth2/public-client',
-  '/oauth2/public-client-prelogin',
-  '/oauth2/continue',
-  '/token',
+  "/oauth2/create-client",
+  "/oauth2/get-client",
+  "/oauth2/get-clients",
+  "/oauth2/update-client",
+  "/oauth2/delete-client",
+  "/oauth2/client/rotate-secret",
+  "/oauth2/client/rotate-keys",
+  "/oauth2/get-consent",
+  "/oauth2/get-consents",
+  "/oauth2/update-consent",
+  "/oauth2/delete-consent",
+  "/oauth2/end-session",
+  "/oauth2/end-session/confirm",
+  "/oauth2/userinfo",
+  "/oauth2/introspect",
+  "/oauth2/public-client",
+  "/oauth2/public-client-prelogin",
+  "/oauth2/continue",
+  "/token",
 ] as const;
 
 /**
@@ -67,9 +67,9 @@ export const OAUTH_PATHS_NOT_USED = [
  * 1.4 served no keys there, so neither is mapped.
  */
 export const LEGACY_MCP_PATHS: Readonly<Record<string, string>> = {
-  '/api/auth/mcp/authorize': '/api/auth/oauth2/authorize',
-  '/api/auth/mcp/token': '/api/auth/oauth2/token',
-  '/api/auth/mcp/register': '/api/auth/oauth2/register',
+  "/api/auth/mcp/authorize": "/api/auth/oauth2/authorize",
+  "/api/auth/mcp/token": "/api/auth/oauth2/token",
+  "/api/auth/mcp/register": "/api/auth/oauth2/register",
 };
 
 /**
@@ -77,12 +77,14 @@ export const LEGACY_MCP_PATHS: Readonly<Record<string, string>> = {
  * (LEGACY_MCP_PATHS), with the same method, headers, query and body; any other
  * request unchanged.
  */
-export async function withLegacyMcpPathMapped(request: Request): Promise<Request> {
+export async function withLegacyMcpPathMapped(
+  request: Request,
+): Promise<Request> {
   const url = new URL(request.url);
   const target = LEGACY_MCP_PATHS[url.pathname];
   if (!target) return request;
   url.pathname = target;
-  const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
+  const hasBody = request.method !== "GET" && request.method !== "HEAD";
   return new Request(url, {
     method: request.method,
     headers: request.headers,
@@ -105,12 +107,12 @@ const JSON_MEDIA_TYPE = /^application\/([a-z0-9.+-]*\+)?json/i;
 const formTooLarge = () =>
   new Response(
     JSON.stringify({
-      error: 'invalid_request',
+      error: "invalid_request",
       error_description:
         `A form sent here is at most ${AUTH_FORM_BODY_MAX_BYTES} bytes ` +
         `and ${FORM_FIELDS_MAX} fields.`,
     }),
-    { status: 413, headers: { 'Content-Type': 'application/json' } }
+    { status: 413, headers: { "Content-Type": "application/json" } },
   );
 
 /**
@@ -125,15 +127,18 @@ const formTooLarge = () =>
  * url-encoded one is labelled exactly that, so it is parsed as the form that
  * was counted. Any other request is returned unchanged, its body unread.
  */
-export async function withFormBodyLimited(request: Request): Promise<Request | Response> {
-  const contentType = request.headers.get('content-type');
-  const lowered = (contentType ?? '').toLowerCase();
+export async function withFormBodyLimited(
+  request: Request,
+): Promise<Request | Response> {
+  const contentType = request.headers.get("content-type");
+  const lowered = (contentType ?? "").toLowerCase();
   const parsedAsForm =
     !JSON_MEDIA_TYPE.test(lowered) &&
     (lowered.includes(URLENCODED_FORM) || lowered.includes(MULTIPART_FORM));
   if (!request.body || !parsedAsForm) return request;
 
-  if (declaredBodyTooLarge(request.headers, AUTH_FORM_BODY_MAX_BYTES)) return formTooLarge();
+  if (declaredBodyTooLarge(request.headers, AUTH_FORM_BODY_MAX_BYTES))
+    return formTooLarge();
   let bytes: Uint8Array<ArrayBuffer>;
   try {
     bytes = await readLimitedBody(request.body, AUTH_FORM_BODY_MAX_BYTES);
@@ -144,7 +149,8 @@ export async function withFormBodyLimited(request: Request): Promise<Request | R
   if (moreFormFieldsThan([bytes], FORM_FIELDS_MAX)) return formTooLarge();
 
   const headers = new Headers(request.headers);
-  if (formMediaType(contentType) === URLENCODED_FORM) headers.set('content-type', URLENCODED_FORM);
+  if (formMediaType(contentType) === URLENCODED_FORM)
+    headers.set("content-type", URLENCODED_FORM);
   return new Request(request.url, {
     method: request.method,
     headers,
@@ -164,10 +170,10 @@ export async function withFormBodyLimited(request: Request): Promise<Request | R
  * to them, on Classmoji's own origin.
  */
 export const OAUTH_CORS_PATHS: ReadonlySet<string> = new Set([
-  '/api/auth/oauth2/token',
-  '/api/auth/oauth2/register',
-  '/api/auth/oauth2/revoke',
-  '/api/auth/jwks',
+  "/api/auth/oauth2/token",
+  "/api/auth/oauth2/register",
+  "/api/auth/oauth2/revoke",
+  "/api/auth/jwks",
 ]);
 
 /**
@@ -177,9 +183,10 @@ export const OAUTH_CORS_PATHS: ReadonlySet<string> = new Set([
  * discovery requests.
  */
 export const OAUTH_CORS_HEADERS: Readonly<Record<string, string>> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, MCP-Protocol-Version',
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "Authorization, Content-Type, MCP-Protocol-Version",
 };
 
 /** The answer to a CORS preflight (OPTIONS), with OAUTH_CORS_HEADERS. */
@@ -189,7 +196,10 @@ export function corsPreflightResponse(): Response {
 
 /** Whether `request` is a preflight for one of OAUTH_CORS_PATHS. */
 export function isOAuthCorsPreflight(request: Request): boolean {
-  return request.method === 'OPTIONS' && OAUTH_CORS_PATHS.has(new URL(request.url).pathname);
+  return (
+    request.method === "OPTIONS" &&
+    OAUTH_CORS_PATHS.has(new URL(request.url).pathname)
+  );
 }
 
 /**
@@ -206,7 +216,8 @@ export function withOAuthCors(request: Request, response: Response): Response {
 /** `response` with OAUTH_CORS_HEADERS added, keeping its status, body and other headers. */
 export function withCorsHeaders(response: Response): Response {
   const headers = new Headers(response.headers);
-  for (const [name, value] of Object.entries(OAUTH_CORS_HEADERS)) headers.set(name, value);
+  for (const [name, value] of Object.entries(OAUTH_CORS_HEADERS))
+    headers.set(name, value);
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -214,8 +225,8 @@ export function withCorsHeaders(response: Response): Response {
   });
 }
 
-/** better-auth's basePath: every endpoint a discovery document names sits under it. */
-const AUTH_BASE_PATH = '/api/auth';
+/** better-auth's basePath (`server.ts` passes this one): every endpoint a discovery document names sits under it. */
+export const AUTH_BASE_PATH = "/api/auth";
 
 /**
  * The endpoints oauth-provider names in its discovery documents that the
@@ -223,7 +234,7 @@ const AUTH_BASE_PATH = '/api/auth';
  * session. Advertised, a client calling them gets a 404 (#919).
  */
 const isUnservedEndpoint = (value: unknown): boolean => {
-  if (typeof value !== 'string') return false;
+  if (typeof value !== "string") return false;
   let pathname: string;
   try {
     pathname = new URL(value).pathname;
@@ -232,7 +243,7 @@ const isUnservedEndpoint = (value: unknown): boolean => {
   }
   if (!pathname.startsWith(`${AUTH_BASE_PATH}/`)) return false;
   return (OAUTH_PATHS_NOT_USED as readonly string[]).includes(
-    pathname.slice(AUTH_BASE_PATH.length)
+    pathname.slice(AUTH_BASE_PATH.length),
   );
 };
 
@@ -244,7 +255,7 @@ const isUnservedEndpoint = (value: unknown): boolean => {
  * whenever the jwt plugin is on although no client is ever registered for it.
  */
 export const isUnsupportedMetadataKey = (key: string): boolean =>
-  key.startsWith('dpop_') || key.startsWith('backchannel_logout_');
+  key.startsWith("dpop_") || key.startsWith("backchannel_logout_");
 
 /**
  * The discovery document this server publishes, from the one oauth-provider
@@ -255,17 +266,19 @@ export const isUnsupportedMetadataKey = (key: string): boolean =>
  * from the same `baseURL` as AUTH_ISSUER (./mcpResource.ts).
  */
 export function servedDiscoveryDocument(
-  document: Record<string, unknown>
+  document: Record<string, unknown>,
 ): Record<string, unknown> {
   const unserved = Object.keys(document).filter(
-    key => key.endsWith('_endpoint') && isUnservedEndpoint(document[key])
+    (key) => key.endsWith("_endpoint") && isUnservedEndpoint(document[key]),
   );
   return Object.fromEntries(
     Object.entries(document).filter(
       ([key]) =>
         !isUnsupportedMetadataKey(key) &&
-        !unserved.some(endpoint => key === endpoint || key.startsWith(`${endpoint}_`))
-    )
+        !unserved.some(
+          (endpoint) => key === endpoint || key.startsWith(`${endpoint}_`),
+        ),
+    ),
   );
 }
 
@@ -275,19 +288,23 @@ export function servedDiscoveryDocument(
  * dropped, since the body changes. Anything but a 200 JSON object is returned
  * unchanged.
  */
-export async function withoutUnsupportedMetadata(response: Response): Promise<Response> {
+export async function withoutUnsupportedMetadata(
+  response: Response,
+): Promise<Response> {
   if (response.status !== 200) return response;
-  if (!(response.headers.get('content-type') ?? '').includes('json')) return response;
+  if (!(response.headers.get("content-type") ?? "").includes("json"))
+    return response;
   let document: unknown;
   try {
     document = await response.clone().json();
   } catch {
     return response;
   }
-  if (!document || typeof document !== 'object' || Array.isArray(document)) return response;
+  if (!document || typeof document !== "object" || Array.isArray(document))
+    return response;
   const kept = servedDiscoveryDocument(document as Record<string, unknown>);
   const headers = new Headers(response.headers);
-  headers.delete('content-length');
+  headers.delete("content-length");
   return new Response(JSON.stringify(kept), {
     status: response.status,
     statusText: response.statusText,
