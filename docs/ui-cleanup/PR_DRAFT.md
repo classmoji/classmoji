@@ -50,6 +50,9 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
   `text-gray-600 dark:text-gray-300` instead of `text-ink-3`, the one eyebrow label in the app not
   on the shared token (no screenshot: no quiz attempts exist in the dev seed data to reproduce live;
   verified against the token values every other real eyebrow label already uses).
+- The emoji grading picker's (`EmojiGradeOptions.tsx`) selected-fill was a literal `#ffebc2`, no dark
+  variant — on a dark page the selected grade showed a stark pale-yellow pill (see Screenshots).
+  Replaced with `var(--amber-bg)`, the same warm token family already used for amber chips/banners.
 
 ## Why?
 
@@ -99,6 +102,16 @@ assignment with a nonzero token price and a nonzero balance (reverted after).
 | --- | --- | --- |
 | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/token-extension-popover/before-light.png" width="300"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/token-extension-popover/after-light.png" width="300"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/token-extension-popover/after-dark.png" width="300"> |
 
+### Emoji grade picker's selected fill was a literal hex with no dark variant
+
+`#ffebc2` showed as a stark pale-yellow pill on a dark page; `var(--amber-bg)` has a real dark value.
+The light-mode difference is imperceptible (`#ffebc2` vs. the token's `#fbf1dc`), so only the dark
+before/after is shown.
+
+| Before (dark) | After (light) | After (dark) |
+| --- | --- | --- |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/emoji-grade-selected-fill/before-dark.png" width="200"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/emoji-grade-selected-fill/after-light.png" width="200"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/emoji-grade-selected-fill/after-dark.png" width="200"> |
+
 ## How to test
 
 1. Hover/click a "Save changes"/"Parse students"/"Add student(s)" button on the calendar event
@@ -110,7 +123,9 @@ assignment with a nonzero token price and a nonzero balance (reverted after).
    popover's "Purchase" button should be a solid green primary button, not gray.
 3. Open a staff member's report (`admin/:class/staff/:login`) and hover one of the stat cards at the
    top — its border should tint faintly green, not stay unchanged.
-4.
+4. In dark mode, open a submission's grading panel (gradebook → a "to grade" cell) and pick an emoji
+   grade — its selected pill should be a warm dark amber, not a stark pale-yellow square.
+5.
 
 ## Checklist
 
