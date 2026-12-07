@@ -8,11 +8,8 @@
  *    match: resource_type 'QUIZ', the quiz id, and the AuditLogAction enum.
  *
  *    That enum has no PUBLISH, so publishing and re-weighting are both UPDATE
- *    with the intent carried in `data.tool`. `tool` is load-bearing beyond
- *    naming: the audit service dedups inside a 5-second window on (user,
- *    classroom, role, resource_type, resource_id, action) plus `data.tool`, so a
- *    publish followed immediately by a weight change would otherwise collapse to
- *    one row.
+ *    with the intent carried in `data.tool`, which tells a publish from a
+ *    weight change on the same quiz.
  *
  * 2. Each write is bound to a quiz IN THE AUTHORIZED CLASSROOM. Authorization
  *    binds to `params.class`, but the quiz id arrives in the JSON body and
@@ -23,6 +20,11 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { sameObject } from '../../../__tests__/support/sameObject.ts';
+
+/** The request the route under test was last called with. */
+let routeRequest: Request;
 
 const mocks = vi.hoisted(() => ({
   assertClassroomAccess: vi.fn(),
@@ -113,11 +115,11 @@ const FOREIGN_QUIZ = 'quiz-in-another-classroom';
 const submit = (body: Record<string, unknown>) =>
   route.action({
     params: { class: CLASS_SLUG },
-    request: new Request(`http://localhost/admin/${CLASS_SLUG}/quizzes`, {
+    request: (routeRequest = new Request(`http://localhost/admin/${CLASS_SLUG}/quizzes`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    }),
+    })),
   } as unknown as Parameters<typeof route.action>[0]);
 
 /** The single audit entry the action wrote. */
@@ -161,6 +163,7 @@ describe('admin quizzes action — audit rows', () => {
     await submit({ _action: 'createQuiz', name: 'Week 1', assignment: { moduleId: 'mod-1' } });
 
     expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith({
+      request: sameObject(routeRequest),
       classroomId: 'class-1',
       userId: 'owner-1',
       // The role the gate ENFORCED, matching what MCP's writeAudit records.
@@ -478,7 +481,7 @@ describe('admin quizzes action — audit rows', () => {
     });
   });
 
-  it('keeps publish and weight distinguishable so the dedup window cannot merge them', async () => {
+  it('keeps publish and weight distinguishable', async () => {
     // Same user, classroom, role, resource and action — `tool` is the only
     // thing keeping these two rows apart.
     await submit({ _action: 'publishQuiz', id: 'quiz-1' });
@@ -501,12 +504,40 @@ describe('admin quizzes action — audit rows', () => {
     });
   });
 
+  it('writes no DELETE row for clearMyAttempts when there was nothing to clear', async () => {
+    mocks.clearForUser.mockResolvedValue({ success: true, deletedCount: 0 });
+
+    const response = (await submit({ _action: 'clearMyAttempts' })) as Response;
+
+    expect(await response.json()).toMatchObject({ deletedCount: 0 });
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
   it('writes nothing when the authorization gate throws', async () => {
     mocks.assertClassroomAccess.mockRejectedValue(new Response('Forbidden', { status: 403 }));
 
     await expect(submit({ _action: 'deleteQuiz', id: 'quiz-1' })).rejects.toBeInstanceOf(Response);
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("names one of the route's own actions to the gate, never the body's text", async () => {
+    mocks.assertClassroomAccess.mockRejectedValue(new Response('Forbidden', { status: 403 }));
+
+    for (const sent of [
+      'publishQuiz',
+      'not an action at all',
+      { nested: 'object' },
+      42,
+      undefined,
+    ]) {
+      mocks.assertClassroomAccess.mockClear();
+      await submit({ _action: sent, id: 'quiz-1' }).catch(() => {});
+      expect(mocks.assertClassroomAccess).toHaveBeenCalledTimes(1);
+      expect(mocks.assertClassroomAccess.mock.calls[0][0]).toMatchObject({
+        attemptedAction: sent === 'publishQuiz' ? 'publishQuiz' : 'unknown',
+      });
+    }
   });
 });
 

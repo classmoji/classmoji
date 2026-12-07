@@ -1,7 +1,10 @@
+import { reportError } from '@classmoji/utils/error-report';
 import getPrisma from '@classmoji/database';
 import type { GitOrganization, GitProvider, Prisma } from '@classmoji/database/client';
 import type { Octokit } from 'octokit';
 import { GitHubProvider } from '../git/GitHubProvider.ts';
+import { logAuditMiss, recordSystem } from './audit.service.ts';
+import { auditSender } from './auditLabel.ts';
 
 /**
  * Find a GitOrganization by its UUID
@@ -127,30 +130,25 @@ export interface SyncedInstallation {
 }
 
 /**
- * Sync the GitHub App installations accessible to a user into our database.
+ * The GitHub App installations a user can see, read live from GitHub
+ * (`GET /user/installations`) with the user's token, without writing anything:
+ * only Organization accounts that pass `validateInstallationIdentity`.
  *
- * Reads installations live from GitHub (`GET /user/installations`) and upserts a
- * GitOrganization row for each Organization-account installation. This is what
- * lets the create-classroom flow show a just-installed org immediately, without
- * waiting for the async `installation.created` webhook (which performs the same
- * idempotent upsert as a backup and handles uninstall).
+ * The list is read with the USER's token, so it is a list of installations that
+ * user can see — including installations of OTHER GitHub Apps they administer,
+ * and suspended ones. Those would name an id that mints no token, so the same
+ * gate the webhook and the repair path run keeps them out. A personal account
+ * is skipped quietly (that is the documented filter, not an anomaly); anything
+ * else is logged.
  *
- * Only Organization accounts are returned — the create-classroom action verifies
- * org admin rights, so personal-account installations aren't selectable orgs.
- *
- * Every row written here goes through `validateInstallationIdentity` first. The
- * list is read with the USER's token, so it is a list of installations that user
- * can see — including installations of OTHER GitHub Apps they administer, and
- * suspended ones. Upserting those straight through would write an id that mints
- * no token and then show the org as connected; the same gate the webhook and the
- * repair path run keeps them out. A personal account is skipped quietly (that is
- * the documented filter, not an anomaly); anything else is logged.
+ * A list of what the user can see, not of what they administer: the create
+ * checks admin rights again with the user's own token.
  *
  * @param {Octokit} octokit - Octokit authenticated with the user's token
  *   (from `GitHubProvider.getUserOctokit`).
- * @returns {Promise<SyncedInstallation[]>} the synced Organization installations.
+ * @returns {Promise<SyncedInstallation[]>} the Organization installations.
  */
-export const syncUserInstallations = async (octokit: Octokit): Promise<SyncedInstallation[]> => {
+export const listUserInstallations = async (octokit: Octokit): Promise<SyncedInstallation[]> => {
   const installations = await octokit.paginate(
     octokit.rest.apps.listInstallationsForAuthenticatedUser,
     { per_page: 100 }
@@ -177,6 +175,31 @@ export const syncUserInstallations = async (octokit: Octokit): Promise<SyncedIns
 
     orgInstallations.push(validation.synced);
   }
+
+  return orgInstallations;
+};
+
+/**
+ * Sync the GitHub App installations accessible to a user into our database.
+ *
+ * Reads installations live from GitHub (`listUserInstallations`) and upserts a
+ * GitOrganization row for each Organization-account installation. This is what
+ * lets the create-classroom flow show a just-installed org immediately, without
+ * waiting for the async `installation.created` webhook (which performs the same
+ * idempotent upsert as a backup and handles uninstall).
+ *
+ * Only Organization accounts are returned — the create-classroom action verifies
+ * org admin rights, so personal-account installations aren't selectable orgs.
+ *
+ * Every row written here went through `validateInstallationIdentity` first
+ * (`listUserInstallations`).
+ *
+ * @param {Octokit} octokit - Octokit authenticated with the user's token
+ *   (from `GitHubProvider.getUserOctokit`).
+ * @returns {Promise<SyncedInstallation[]>} the synced Organization installations.
+ */
+export const syncUserInstallations = async (octokit: Octokit): Promise<SyncedInstallation[]> => {
+  const orgInstallations = await listUserInstallations(octokit);
 
   await Promise.all(
     orgInstallations.map(inst =>
@@ -261,49 +284,6 @@ export const update = async (id: string, updates: Prisma.GitOrganizationUpdateIn
       classrooms: true,
     },
   });
-};
-
-/**
- * Delete a GitOrganization by ID
- * @param {string} id - UUID of the GitOrganization
- * @returns {Promise<Object>}
- */
-export const deleteById = async (id: string) => {
-  return getPrisma().gitOrganization.delete({
-    where: { id },
-  });
-};
-
-/**
- * Count classrooms in a GitOrganization
- * Used to determine if it's safe to delete the GitOrganization
- * @param {string} gitOrgId - UUID of the GitOrganization
- * @returns {Promise<number>}
- */
-export const countClassrooms = async (gitOrgId: string) => {
-  return getPrisma().classroom.count({
-    where: { git_org_id: gitOrgId },
-  });
-};
-
-/**
- * Delete GitOrganization only if it has no classrooms
- * Returns true if deleted, false if still has classrooms
- * @param {string} gitOrgId - UUID of the GitOrganization
- * @returns {Promise<boolean>}
- */
-export const deleteIfOrphaned = async (gitOrgId: string) => {
-  const classroomCount = await countClassrooms(gitOrgId);
-
-  if (classroomCount > 0) {
-    return false;
-  }
-
-  await getPrisma().gitOrganization.delete({
-    where: { id: gitOrgId },
-  });
-
-  return true;
 };
 
 // ---------------------------------------------------------------------------
@@ -633,10 +613,10 @@ export const claimInstallationIfNull = async ({
 /**
  * Clear an installation id, but only where it is still THAT installation.
  *
- * The uninstall webhook used to clear by account id alone, so a stale or
- * replayed `installation.deleted` could wipe the id a later reinstall had
- * already written — which is half of why 45 orgs are disconnected. Matching the
- * id makes the clear idempotent and makes a late delivery a no-op.
+ * The uninstall webhook clears by account id AND installation id, so a stale
+ * or replayed `installation.deleted` cannot wipe the id a later reinstall has
+ * already written. Matching the id makes the clear idempotent and makes a late
+ * delivery a no-op.
  *
  * @param {Object} params
  * @param {string} params.providerId - The GitHub org account id from the payload.
@@ -664,7 +644,132 @@ export const clearInstallationIfMatches = async ({
   return count;
 };
 
-export type RepairInstallationResult =
+/**
+ * Save `installationId` on the Github organization `providerId` when it holds
+ * another id or none, and answer how many rows that changed (0 or 1). The
+ * adopting webhooks (`installation.created`, `installation.unsuspend`) call it
+ * just before their upsert, which then writes the same id: the count is how a
+ * delivery knows it changed the installation, and a redelivery finds nothing
+ * to change.
+ */
+export const setInstallationIdIfDifferent = async ({
+  providerId,
+  installationId,
+}: {
+  providerId: string;
+  installationId: string;
+}): Promise<number> => {
+  const { count } = await getPrisma().gitOrganization.updateMany({
+    where: {
+      provider: 'GITHUB',
+      provider_id: providerId,
+      // NOT `{ not: id }` alone: that never matches a NULL column.
+      OR: [{ github_installation_id: null }, { github_installation_id: { not: installationId } }],
+    },
+    data: { github_installation_id: installationId },
+  });
+  return count;
+};
+
+/** The most classrooms of one organization that one installation change records. */
+export const INSTALLATION_AUDIT_CLASSROOMS_MAX = 100;
+
+/** What an installation change was, as its system rows name it. */
+export type InstallationAuditEvent =
+  | 'installation_created'
+  | 'installation_deleted'
+  | 'installation_suspended'
+  | 'installation_unsuspended'
+  | 'installation_repaired';
+
+/**
+ * One system row (GIT_ORGANIZATION / UPDATE, on the organization) in each
+ * classroom of a Github organization (by its Github id `providerId`, or its
+ * row `orgId`), for an installation change a webhook, the repair sweep or a
+ * task's installation check has ALREADY saved: `event`, the installation id,
+ * and the Github sender's login when there is one. At most
+ * `INSTALLATION_AUDIT_CLASSROOMS_MAX` classrooms, the non-archived first, then
+ * the newest. An organization with no classroom gets none. Never throws: a
+ * failed classroom read is logged as one `audit_miss`, a failed write as
+ * `recordSystem` logs it.
+ */
+export const recordInstallationChange = async ({
+  providerId,
+  orgId,
+  source,
+  event,
+  installationId,
+  sender,
+}: ({ providerId: string; orgId?: undefined } | { orgId: string; providerId?: undefined }) & {
+  source: string;
+  event: InstallationAuditEvent;
+  installationId: string | null;
+  sender?: unknown;
+}): Promise<{ written: number; missed: number }> => {
+  const login = auditSender(sender);
+  const data = {
+    event,
+    installation_id: installationId,
+    ...(login ? { sender: login } : {}),
+  };
+  let classrooms: Array<{ id: string; git_org_id: string }>;
+  try {
+    classrooms = await getPrisma().classroom.findMany({
+      where: orgId
+        ? { git_org_id: orgId, git_organization: { provider: 'GITHUB' } }
+        : { git_organization: { provider: 'GITHUB', provider_id: providerId } },
+      select: { id: true, git_org_id: true },
+      orderBy: [{ is_archived: 'asc' }, { created_at: 'desc' }, { id: 'asc' }],
+      take: INSTALLATION_AUDIT_CLASSROOMS_MAX,
+    });
+  } catch (error) {
+    logAuditMiss(
+      `classroom lookup failed: ${error instanceof Error ? error.message : String(error)}`,
+      { resource_type: 'GIT_ORGANIZATION', action: 'UPDATE', data: { ...data, tool: source } }
+    );
+    return { written: 0, missed: 1 };
+  }
+  let written = 0;
+  let missed = 0;
+  for (const classroom of classrooms) {
+    const result = await recordSystem({
+      classroomId: classroom.id,
+      action: 'UPDATE',
+      resourceType: 'GIT_ORGANIZATION',
+      resourceId: classroom.git_org_id,
+      source,
+      data,
+    });
+    if (result.written) written += 1;
+    else missed += 1;
+  }
+  return { written, missed };
+};
+
+/**
+ * The rows of an installation id a repair saved (`repair.claimed`): one per
+ * classroom of the organization, `event: 'installation_repaired'`, with the id
+ * the repair answers. A claim whose follow-up read failed answers no id; it
+ * gets no row rather than one without the id. Never throws.
+ */
+export const recordInstallationRepair = async (
+  orgId: string,
+  repair: RepairInstallationResult,
+  source: string
+): Promise<{ written: number; missed: number }> => {
+  const installationId =
+    repair.claimed && 'org' in repair ? (repair.org?.github_installation_id ?? null) : null;
+  if (!installationId) return { written: 0, missed: 0 };
+  return recordInstallationChange({
+    orgId,
+    source,
+    event: 'installation_repaired',
+    installationId,
+  });
+};
+
+/** What a repair found, before `claimed` is added. */
+type RepairInstallationOutcome =
   | { status: 'connected'; org: GitOrganization }
   | { status: 'already-connected'; org: GitOrganization | null }
   | { status: 'not-installed' }
@@ -677,6 +782,15 @@ export type RepairInstallationResult =
   | { status: 'error'; message: string };
 
 /**
+ * A repair's answer. `claimed` is true exactly when THIS call saved the
+ * installation id (its conditional write changed the row), whatever the final
+ * status: the write can commit and the follow-up read still fail (`error`).
+ * A caller that joined another caller's in-flight lookup gets that lookup's
+ * status with `claimed: false`, since the write was the other call's.
+ */
+export type RepairInstallationResult = RepairInstallationOutcome & { claimed: boolean };
+
+/**
  * How long one org must wait between GitHub lookups, in ms.
  *
  * Per process, not per user: the "Check again" button, the create-classroom
@@ -687,7 +801,7 @@ const REPAIR_COOLDOWN_MS = 15_000;
 
 /** orgId → timestamp (ms) before which another GitHub lookup is refused. */
 const repairCooldowns = new Map<string, number>();
-/** orgId → the lookup already running, so concurrent callers share one result. */
+/** orgId → the lookup already running, so concurrent callers share one status. */
 const repairInFlight = new Map<string, Promise<RepairInstallationResult>>();
 
 /**
@@ -734,12 +848,23 @@ export interface RepairInstallationOptions {
 
 /**
  * The lookup-and-claim itself. Wrapped by `repairInstallation`, which owns the
- * cooldown and the in-flight sharing.
+ * cooldown and the in-flight sharing. `claimed` is read from the claim's own
+ * answer, so it stays true when a later step of this call fails.
  */
 const performRepair = async (
   orgId: string,
   opts: RepairInstallationOptions
 ): Promise<RepairInstallationResult> => {
+  const state = { claimed: false };
+  const outcome = await lookupAndClaim(orgId, opts, state);
+  return { ...outcome, claimed: state.claimed };
+};
+
+const lookupAndClaim = async (
+  orgId: string,
+  opts: RepairInstallationOptions,
+  state: { claimed: boolean }
+): Promise<RepairInstallationOutcome> => {
   let login: string | null = null;
 
   try {
@@ -800,6 +925,7 @@ const performRepair = async (
       installationId: lookup.synced.github_installation_id,
       login: lookup.synced.login,
     });
+    state.claimed = claim.claimed;
 
     if (!claim.claimed) {
       // Somebody (the webhook, another tab) filled the column first. Their id
@@ -827,6 +953,7 @@ const performRepair = async (
       message
     );
     logRepair(orgId, login, 'error');
+    reportError(error, { surface: 'git_org.repair', extra: { orgId } });
     return { status: 'error', message };
   }
 };
@@ -846,8 +973,9 @@ const performRepair = async (
  *   rather than asking again.
  *
  * The in-flight map is keyed by org alone, so a caller that joins somebody
- * else's live lookup gets THAT lookup's answer — its own `opts` are not applied
- * to a request already in the air.
+ * else's live lookup gets THAT lookup's status — its own `opts` are not applied
+ * to a request already in the air — with `claimed: false`: only the caller that
+ * started the lookup made its write.
  *
  * @param {string} orgId - GitOrganization UUID.
  * @param {RepairInstallationOptions} [opts] - Sweep-friendly overrides.
@@ -861,14 +989,14 @@ export const repairInstallation = (
   pruneExpiredCooldowns(now);
 
   const inFlight = repairInFlight.get(orgId);
-  if (inFlight) return inFlight;
+  if (inFlight) return inFlight.then(result => ({ ...result, claimed: false }));
 
   if (!opts.bypassCooldown) {
     const until = repairCooldowns.get(orgId) ?? 0;
     if (until > now) {
       const retryAfterSeconds = Math.max(1, Math.ceil((until - now) / 1000));
       logRepair(orgId, null, 'rate-limited');
-      return Promise.resolve({ status: 'rate-limited', retryAfterSeconds });
+      return Promise.resolve({ status: 'rate-limited', retryAfterSeconds, claimed: false });
     }
   }
 

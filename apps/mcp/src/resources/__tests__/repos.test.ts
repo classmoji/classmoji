@@ -14,8 +14,15 @@ const findByClassroomId = vi.fn();
 const findPublished = vi.fn();
 const findForUser = vi.fn();
 
-vi.mock('@classmoji/services', () => ({
+vi.mock('@classmoji/database', async () =>
+  (await import('../../__tests__/prismaSchemaStub.ts')).databaseModuleMock()
+);
+
+vi.mock('@classmoji/services', async () => ({
   ClassmojiService: {
+    // The real student read, over the prisma stub (no released text: none).
+    submissionFeedback:
+      await import('../../../../../packages/services/src/classmoji/submissionFeedback.service.ts'),
     repository: {
       findByClassroomId: (...a: unknown[]) => findByClassroomId(...a),
       findPublished: (...a: unknown[]) => findPublished(...a),
@@ -185,6 +192,53 @@ describe('repos resource', () => {
     const student = (await reposResource.handler(VARS, ctxFor('STUDENT'), URI)) as ReposPayload;
     expect(assignmentsOf(student)).toHaveLength(1);
     expect(assignmentsOf(student)[0]).not.toHaveProperty('module_id');
+  });
+
+  it("tells staff each assignment's submission_mode and feedback_place; students not the place", async () => {
+    const assignment = (id: string, submission_mode: string, feedback_place: string) => ({
+      id,
+      module_id: 'mod-7',
+      title: id,
+      slug: id,
+      weight: 100,
+      is_published: true,
+      student_deadline: DEADLINE,
+      grades_released: false,
+      tokens_per_hour: null,
+      submission_mode,
+      feedback_place,
+    });
+    const row = {
+      ...REPO_ROW,
+      assignments: [assignment('push', 'REPO', 'IN_APP'), assignment('issue', 'ISSUE', 'ISSUE')],
+    };
+    findByClassroomId.mockResolvedValue([row]);
+    const staff = (await reposResource.handler(VARS, ctxFor('ASSISTANT'), URI)) as ReposPayload;
+    expect(
+      (staff.repositories[0].assignments as Array<Record<string, unknown>>).map(a => [
+        a.id,
+        a.submission_mode,
+        a.feedback_place,
+      ])
+    ).toEqual([
+      ['push', 'REPO', 'IN_APP'],
+      ['issue', 'ISSUE', 'ISSUE'],
+    ]);
+
+    findPublished.mockResolvedValue([row]);
+    findForUser.mockResolvedValue([
+      {
+        id: 'sub-1',
+        status: 'OPEN',
+        assignment: { id: 'push', grades_released: false, feedback_place: 'IN_APP' },
+        git_repo: { repository_id: 'repo-1', name: 'workshop-a' },
+        grades: [],
+        graders: [],
+      },
+    ]);
+    const student = (await reposResource.handler(VARS, ctxFor('STUDENT'), URI)) as ReposPayload;
+    expect(student.repositories[0].assignments).toHaveLength(2);
+    expect(JSON.stringify(student)).not.toContain('feedback_place');
   });
 
   it("reports an assignment's own price and what an hour actually costs", async () => {

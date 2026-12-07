@@ -65,6 +65,7 @@
 
 import { ClassmojiService } from '@classmoji/services';
 import { withoutAnswers } from '@classmoji/services/form-contract';
+import { withImpersonator } from '@classmoji/services/audit';
 import { z } from 'zod';
 import { isoDateTime, uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
@@ -77,6 +78,7 @@ import {
   requireClassroomCtx,
   scopedNotFound,
   writeAudit,
+  writeAuditOrFail,
 } from './shared.ts';
 
 /** Audit vocabulary, shared with the pages routes and the webapp redirect. */
@@ -1076,7 +1078,7 @@ export const listFormResponsesTool: ToolDefinition<ListFormResponsesArgs> = {
 
     // Reading other people's submissions is itself an act worth recording —
     // the same reason the web's responses loader audits its own VIEW.
-    await writeAudit(ctx, {
+    await writeAuditOrFail(ctx, {
       resource_type: FORMS_RESOURCE,
       resource_id: form.id,
       action: 'VIEW',
@@ -1150,7 +1152,7 @@ export const formResponseGetTool: ToolDefinition<FormResponseGetArgs> = {
     const identity = identityDisclosure(identityIds, args.include_identity_answers);
     const names = await namesFor([row], identityIds);
 
-    await writeAudit(ctx, {
+    await writeAuditOrFail(ctx, {
       resource_type: FORMS_RESOURCE,
       resource_id: row.id,
       action: 'VIEW',
@@ -1161,8 +1163,7 @@ export const formResponseGetTool: ToolDefinition<FormResponseGetArgs> = {
         form_id: form.id,
         form_slug: form.slug,
         response_id: row.id,
-        // The response id as the value keeps reveals of different responses
-        // apart in the audit service's dedup window.
+        // The response id as the value: which response was revealed.
         ...(identity.revealed ? { value: row.id } : {}),
         ...identity.audit,
       },
@@ -1370,12 +1371,18 @@ export const formResponseCreateTool: ToolDefinition<FormResponseCreateArgs> = {
           user_id: ctx.viewer.userId,
           classroom_id: classroom.classroomId,
           role: classroom.role,
-          data: {
-            tool: 'forms.responses.create',
-            via: VIA_MCP,
-            mcp_tool: 'form_response_create',
-            form_slug: form.slug,
-          },
+          // The service writes this row inside its own transaction, not
+          // through writeAudit: the client and View as are named here.
+          data: withImpersonator(
+            {
+              tool: 'forms.responses.create',
+              via: VIA_MCP,
+              client_id: ctx.viewer.clientId,
+              mcp_tool: 'form_response_create',
+              form_slug: form.slug,
+            },
+            ctx.viewer.impersonatedBy
+          ),
         },
       })
     )) as CreateResponsesReport;
@@ -1401,7 +1408,7 @@ export const formResponseCreateTool: ToolDefinition<FormResponseCreateArgs> = {
      */
     const dryRun = report.outcome === 'dry_run';
     if (dryRun || (report.outcome === 'committed' && report.counts.created === 0)) {
-      await writeAudit(ctx, {
+      await writeAuditOrFail(ctx, {
         resource_type: FORMS_RESOURCE,
         resource_id: form.id,
         action: 'VIEW',

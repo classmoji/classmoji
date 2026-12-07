@@ -60,6 +60,67 @@ export function isCheckableHeading(block: unknown): block is SectionBlock {
   );
 }
 
+/** The heading levels that can be steps. */
+export const STEP_MAX_LEVEL = 2;
+
+/** Longer than any way of writing a level: read as no level (constant time). */
+const LEVEL_TEXT_MAX = 16;
+/** A level written as text: plain decimal digits, with an optional `.0…`. */
+const LEVEL_TEXT = /^\d+(?:\.0+)?$/;
+
+/**
+ * The start of the problem `validatePageBlocks` names for a heading level a
+ * write may not store: a page with it still opens and draws.
+ */
+export const HEADING_LEVEL_PROBLEM = 'heading level must be 1, 2, 3, 4, 5 or 6';
+
+/**
+ * The level a heading is drawn at, 1 to 6, from its `props.level`. The one
+ * rule for every reader of a level: the heading's element (`h${level}`, page
+ * schema), sections, steps and the text extractor, so they all agree on any
+ * stored value without the content being changed.
+ *
+ * - missing: 1, BlockNote's default;
+ * - a whole number from 1 to 6, as a number or as plain decimal digits once
+ *   trimmed: that level (`2`, `2.0`, `"2"`, `" 2 "`, `"02"`, `"2.0"`);
+ * - anything else (0, 7, 1.5, `"x"`, `"+2"`, `"2e0"`, `"0x2"`, null, true, an
+ *   array, an object): 1, the level such a heading is drawn at.
+ *
+ * Writes are held to the strict form, a number from 1 to 6
+ * (`validatePageBlocks`); this is how what is already stored is read.
+ */
+export function headingLevelValue(level: unknown): number {
+  let value: number;
+  if (typeof level === 'number') value = level;
+  else if (typeof level === 'string') {
+    const text = level.length <= LEVEL_TEXT_MAX ? level.trim() : '';
+    value = LEVEL_TEXT.test(text) ? Number(text) : NaN;
+  } else return 1;
+  return Number.isInteger(value) && value >= 1 && value <= 6 ? value : 1;
+}
+
+/**
+ * A heading block's level (`headingLevelValue` of its `props.level`; no props
+ * is an H1), or null when it is not a heading.
+ */
+export function headingLevel(block: unknown): number | null {
+  if (!isHeading(block)) return null;
+  return headingLevelValue(isObject(block.props) ? block.props.level : undefined);
+}
+
+/**
+ * A heading the author made a step (`props.step === true`) at a level that can
+ * be one: 1 or 2 as `headingLevel` reads it (a heading with no level, or one
+ * drawn as an H1 because its stored level is no level, is an H1). The prop on
+ * a deeper heading (from an older client) is ignored rather than drawn.
+ */
+export function isStepHeading(block: unknown): block is SectionBlock {
+  if (!isHeading(block) || !isObject(block.props)) return false;
+  if ((block.props as Record<string, unknown>).step !== true) return false;
+  const level = headingLevel(block);
+  return level !== null && level <= STEP_MAX_LEVEL;
+}
+
 export const CHECK_LIST_ITEM_TYPE = 'checkListItem';
 
 /** A `checkListItem` block, personal or not. */
@@ -85,12 +146,6 @@ export function isPersonalCheckListItem(block: unknown): block is SectionBlock {
  */
 export function isCheckTarget(block: unknown): block is SectionBlock {
   return isCheckableHeading(block) || isPersonalCheckListItem(block);
-}
-
-/** A heading's level, 1 (BlockNote's default) when missing or unreadable. */
-function headingLevel(block: SectionBlock): number {
-  const level = isObject(block.props) ? Number((block.props as { level?: unknown }).level) : NaN;
-  return Number.isFinite(level) ? level : 1;
 }
 
 /**
@@ -234,8 +289,9 @@ export function checkListRun(blocks: unknown, id: string): string[] {
 /**
  * Every checkable heading's section: heading id -> the ids of the heading and
  * of the siblings that follow it in the SAME list, up to (not including) the
- * next heading whose level is the same or higher (a smaller or equal number).
- * Children of a listed block are not listed: they render inside it.
+ * next heading whose level is the same or higher (a smaller or equal number),
+ * levels as `headingLevel` reads them. Children of a listed block are not
+ * listed: they render inside it.
  * Headings at any depth (columns, toggles, locked sections) get a range
  * within their own sibling list. Blocks without a string id are skipped.
  */
@@ -248,11 +304,12 @@ export function checkableSectionRanges(blocks: unknown): Map<string, string[]> {
       if (!isObject(block)) continue;
       const id = blockId(block);
       if (id && isCheckableHeading(block) && !ranges.has(id)) {
-        const level = headingLevel(block);
+        const level = headingLevelValue((block.props as Record<string, unknown>).level);
         const range = [id];
         for (let j = i + 1; j < list.length; j++) {
           const next = list[j];
-          if (isHeading(next) && headingLevel(next) <= level) break;
+          const nextLevel = headingLevel(next);
+          if (nextLevel !== null && nextLevel <= level) break;
           const nextId = isObject(next) ? blockId(next) : null;
           if (nextId) range.push(nextId);
         }
@@ -394,4 +451,110 @@ export function countQuoteOccurrences(text: string, quote: string): number {
     count++;
   }
   return count;
+}
+
+// ── Steps ──────────────────────────────────────────────────────────────────
+
+/** One step: what the reader draws for it, read off the document alone. */
+export interface StepInfo {
+  /** The step heading's level (1 or 2). */
+  level: number;
+  /** Its number within its run (1 for the first). */
+  number: number;
+  /** The step heading's id, then the ids of the siblings in its section. */
+  ids: string[];
+  /** True when a step of the same level follows in the same run. */
+  hasNext: boolean;
+  /** True when a step of the same level came before it in the same run. */
+  hasPrev: boolean;
+  /** True when the heading is the first block of its sibling list. */
+  firstInList: boolean;
+  /** How many steps contain this heading, itself included (1 = top level). */
+  depth: number;
+}
+
+/**
+ * Every step heading: heading id -> `StepInfo`.
+ *
+ * A step's section is the heading plus the siblings after it up to (not
+ * including) the next heading of the same or a higher level, as for a
+ * checkable section. Steps are numbered in runs: consecutive step headings of
+ * one level in one sibling list. A heading of a higher level ends the runs
+ * below it, and a heading of the same level that is NOT a step ends its own
+ * run, so the numbers start again at 1 after it. Headings at any depth (columns,
+ * toggles, locked sections) are numbered within their own sibling list.
+ *
+ * Ids: the drawing is keyed on block ids, so a step heading without a string
+ * id cannot be drawn. It is not a step: like a plain heading of its level, it
+ * ends its run (the step before it has no line down to it, and the next step
+ * is numbered 1). The same goes for a step heading whose id an earlier block
+ * in document order already gave a step: the first one keeps it. Any other
+ * block without a string id is left out of its step's `ids` (it is not
+ * indented and carries no line).
+ *
+ * Levels: as `headingLevel` reads them (always 1 to 6), so a heading counts at
+ * the level it is drawn at.
+ */
+export function stepLayout(blocks: unknown): Map<string, StepInfo> {
+  const steps = new Map<string, StepInfo>();
+  const visitList = (list: unknown) => {
+    if (!Array.isArray(list)) return;
+    const counter: number[] = [];
+    const previous: Array<StepInfo | undefined> = [];
+    for (let i = 0; i < list.length; i++) {
+      const block = list[i];
+      if (!isObject(block)) continue;
+      const level = headingLevel(block);
+      if (level !== null) {
+        // Deeper runs end at any heading; this level's run ends unless this is a step.
+        for (let l = level + 1; l <= 6; l++) {
+          counter[l] = 0;
+          previous[l] = undefined;
+        }
+        const id = blockId(block);
+        if (id && !steps.has(id) && isStepHeading(block)) {
+          const before = previous[level];
+          counter[level] = (counter[level] ?? 0) + 1;
+          const info: StepInfo = {
+            level,
+            number: counter[level],
+            ids: [id],
+            hasNext: false,
+            hasPrev: Boolean(before),
+            firstInList: i === 0,
+            depth: 1,
+          };
+          if (before) before.hasNext = true;
+          previous[level] = info;
+          for (let j = i + 1; j < list.length; j++) {
+            const next = list[j];
+            const nextLevel = headingLevel(next);
+            if (nextLevel !== null && nextLevel <= level) break;
+            const nextId = isObject(next) ? blockId(next) : null;
+            if (nextId) info.ids.push(nextId);
+          }
+          steps.set(id, info);
+        } else {
+          counter[level] = 0;
+          previous[level] = undefined;
+        }
+      }
+      visitList(block.children);
+    }
+  };
+  visitList(blocks);
+
+  // An H2 step inside an H1 step sits one level in: depth counts the steps whose
+  // `ids` hold the heading's id (its own included). By id, as the drawing is:
+  // a block elsewhere that repeats the id counts too. One pass over every
+  // step's `ids`, which is linear: a block is in at most one H1 and one H2
+  // step's section.
+  const holders = new Map<string, number>();
+  for (const info of steps.values()) {
+    for (const id of new Set(info.ids)) {
+      if (steps.has(id)) holders.set(id, (holders.get(id) ?? 0) + 1);
+    }
+  }
+  for (const [id, info] of steps) info.depth = holders.get(id) ?? 0;
+  return steps;
 }

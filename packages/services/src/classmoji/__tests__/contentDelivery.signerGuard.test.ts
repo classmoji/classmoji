@@ -417,7 +417,8 @@ describe('the upload path — the one sha carried in from outside the map', () =
     const result = await uploadPageAsset(
       page as unknown as Parameters<typeof uploadPageAsset>[0],
       Buffer.from('bytes'),
-      'new.png'
+      'new.png',
+      { actor: null }
     );
 
     expect(result.displayUrl).toContain(`/c/${CLASSROOM_A}/blob/${SHA_ORPHAN}.png`);
@@ -436,7 +437,8 @@ describe('the upload path — the one sha carried in from outside the map', () =
     const result = await uploadPageAsset(
       page as unknown as Parameters<typeof uploadPageAsset>[0],
       Buffer.from('bytes'),
-      'new.png'
+      'new.png',
+      { actor: null }
     );
 
     expect(result.displayUrl).toBeNull();

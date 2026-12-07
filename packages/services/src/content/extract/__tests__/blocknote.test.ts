@@ -161,6 +161,145 @@ describe('extractText — blocknote', () => {
     expect(blocknote(heading({ checkable: true })).text).toBe('Step 1');
   });
 
+  it('a step heading starts with its number as the reader draws it', () => {
+    const h = (id: string, level: number, label: string, props: Record<string, unknown> = {}) => ({
+      id,
+      type: 'heading',
+      props: { level, ...props },
+      content: [{ type: 'text', text: label, styles: {} }],
+      children: [],
+    });
+    const p = (id: string, label: string) => ({
+      id,
+      type: 'paragraph',
+      props: {},
+      content: [{ type: 'text', text: label, styles: {} }],
+      children: [],
+    });
+    const column = (id: string, children: unknown[]) => ({
+      id,
+      type: 'column',
+      props: {},
+      children,
+    });
+    const page = [
+      h('s1', 1, 'Install', { step: true }),
+      p('a', 'Get the tools.'),
+      h('s2', 1, 'Configure', { step: true, checkable: true }),
+      h('s2a', 2, 'Edit the file', { step: true }),
+      h('s2b', 2, 'Save it', { step: true }),
+      // The prop on an H3 is not a step.
+      h('deep', 3, 'Deep heading', { step: true }),
+      // A column is a list of its own.
+      {
+        id: 'cols',
+        type: 'columnList',
+        props: {},
+        children: [column('c1', [h('cs', 2, 'In a column', { step: true })])],
+      },
+      // A locked body is never in this text.
+      {
+        id: 'lock',
+        type: 'lockedSection',
+        props: { title: 'Hint' },
+        children: [h('ls', 1, 'Hidden step', { step: true })],
+      },
+      h('s3', 1, 'Run it', { step: true }),
+      h('plain', 1, 'Plain heading'),
+      h('s4', 1, 'Starts again', { step: true }),
+    ];
+    expect(blocknote(page).text).toBe(
+      [
+        '1. Install',
+        'Get the tools.',
+        '2. Configure',
+        '1. Edit the file',
+        '2. Save it',
+        'Deep heading',
+        '1. In a column',
+        'Hint',
+        '3. Run it',
+        'Plain heading',
+        '1. Starts again',
+      ].join('\n')
+    );
+  });
+
+  describe('step numbers and locked bodies', () => {
+    const h = (id: string, level: number, label: string, step = true) => ({
+      id,
+      type: 'heading',
+      props: { level, ...(step ? { step: true } : {}) },
+      content: label ? [{ type: 'text', text: label, styles: {} }] : [],
+      children: [],
+    });
+    const locked = (id: string, children: unknown[]) => ({
+      id,
+      type: 'lockedSection',
+      props: { title: `Locked ${id}` },
+      content: [],
+      children,
+    });
+    /** Every locked body removed, written out here rather than with the library's redaction. */
+    const withoutBodies = (blocks: unknown[]): unknown[] =>
+      blocks.map(raw => {
+        const block = raw as { type: string; children?: unknown[] };
+        if (block.type === 'lockedSection') return { ...block, children: [] };
+        return Array.isArray(block.children)
+          ? { ...block, children: withoutBodies(block.children) }
+          : block;
+      });
+
+    it('a step inside a locked body never changes a visible number, even with the same id', () => {
+      const page = [
+        h('v', 1, 'Visible'),
+        locked('L', [h('x1', 1, 'Hidden A'), h('x2', 1, 'Hidden B'), h('v', 1, 'Hidden C')]),
+        h('w', 1, 'Next'),
+      ];
+      expect(blocknote(page).text).toBe(['1. Visible', 'Locked L', '2. Next'].join('\n'));
+    });
+
+    it('an empty step gives no line, and the next step still counts it', () => {
+      const page = [h('a', 1, 'First'), h('e', 1, ''), h('b', 1, 'Third')];
+      expect(blocknote(page).text).toBe(['1. First', '3. Third'].join('\n'));
+      expect(blocknote([h('e', 1, '   ')]).text).toBe('');
+    });
+
+    it('the text of any document is the text of the document without its locked bodies', () => {
+      // mulberry32: deterministic, and every bit of it varies.
+      let seed = 11;
+      const rand = (n: number) => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) % n;
+      };
+      // A small id pool, so ids repeat inside and outside locked bodies.
+      const id = () => `id${rand(6)}`;
+      const block = (depth: number): unknown => {
+        const pick = rand(depth > 1 ? 3 : 4);
+        if (pick === 0)
+          return {
+            id: id(),
+            type: 'paragraph',
+            props: {},
+            content: [{ type: 'text', text: `p${rand(100)}`, styles: {} }],
+            children: [],
+          };
+        if (pick === 3)
+          return locked(
+            id(),
+            Array.from({ length: 1 + rand(5) }, () => block(depth + 1))
+          );
+        return h(id(), 1 + rand(3), rand(5) === 0 ? '' : `t${rand(100)}`, rand(4) !== 0);
+      };
+      for (let doc = 0; doc < 300; doc++) {
+        const page = Array.from({ length: 3 + rand(10) }, () => block(0));
+        expect(blocknote(page), `doc ${doc}`).toEqual(blocknote(withoutBodies(page)));
+      }
+    });
+  });
+
   it('a student check list item extracts like any check list item (no per-reader state)', () => {
     const item = (props: Record<string, unknown>) => [
       {

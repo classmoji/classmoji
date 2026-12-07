@@ -119,18 +119,27 @@ vi.mock('~/hooks', () => ({
 }));
 vi.mock('~/utils/quizUtils', () => ({ formatDuration: () => '' }));
 vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+// What the three routes and the components they import take from antd.
+// Dialogs come from App.useApp(); Modal is only rendered as a component.
 vi.mock('antd', () => ({
+  App: Object.assign(() => null, {
+    useApp: () => ({ modal: { confirm: vi.fn(), error: vi.fn() } }),
+  }),
+  Alert: () => null,
   Table: () => null,
   Button: () => null,
   Tag: () => null,
   Tooltip: () => null,
   Badge: () => null,
   Space: () => null,
-  Modal: Object.assign(() => null, { confirm: vi.fn(), error: vi.fn() }),
+  Modal: () => null,
   Select: () => null,
   Spin: () => null,
   Drawer: () => null,
   ConfigProvider: () => null,
+  Form: Object.assign(() => null, { Item: () => null }),
+  Input: Object.assign(() => null, { TextArea: () => null }),
+  Segmented: () => null,
   theme: { darkAlgorithm: {}, defaultAlgorithm: {} },
 }));
 vi.mock('@ant-design/icons', () => ({
@@ -158,6 +167,7 @@ vi.mock('react-router', () => ({
 }));
 
 const detailRoute = await import('../admin.$class.quizzes_.$quizId.tsx');
+const { expectAwaitsWrite } = await import('../../__tests__/support/awaitedWrite.ts');
 const staffAttemptRoute =
   await import('../admin.$class.quizzes_.$quizId.attempt.$attemptId/route.tsx');
 const studentAttemptRoute =
@@ -414,6 +424,13 @@ describe('quiz results page payload', () => {
       membership: { role: 'ASSISTANT' },
     });
     payload = await detailRoute.loader(detailArgs());
+  });
+
+  it('waits for its VIEW row before answering', async () => {
+    await expectAwaitsWrite(mocks.addAuditLog, () => detailRoute.loader(detailArgs()));
+    expect(mocks.addAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'VIEW', resourceType: 'QUIZ_DETAILS' })
+    );
   });
 
   it('gives each student row exactly the user fields the thumbnail renders', () => {

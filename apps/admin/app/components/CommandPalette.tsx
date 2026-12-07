@@ -28,6 +28,29 @@ interface Item {
 
 const EMPTY: Results = { people: [], classrooms: [], posts: [] };
 
+/**
+ * The results a search answer carries, or null when the search did not
+ * answer (an error status, or a body that is not results), so the palette
+ * says so instead of showing what an earlier search found.
+ */
+export const readSearchResponse = async (res: Response): Promise<Results | null> => {
+  if (!res.ok) return null;
+  try {
+    const body = (await res.json()) as Partial<Results> | null;
+    if (
+      !body ||
+      !Array.isArray(body.people) ||
+      !Array.isArray(body.classrooms) ||
+      !Array.isArray(body.posts)
+    ) {
+      return null;
+    }
+    return body as Results;
+  } catch {
+    return null;
+  }
+};
+
 const PAGES = [
   { to: '/', label: 'Home' },
   { to: '/people', label: 'People' },
@@ -48,6 +71,8 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
   const [q, setQ] = useState('');
   const [results, setResults] = useState<Results>(EMPTY);
   const [loading, setLoading] = useState(false);
+  /** The last search did not answer: say so, with nothing stale below it. */
+  const [failed, setFailed] = useState(false);
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -56,6 +81,7 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
     if (open) {
       setQ('');
       setResults(EMPTY);
+      setFailed(false);
       setActive(0);
       setTimeout(() => inputRef.current?.focus(), 0);
     }
@@ -66,6 +92,7 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
     const term = q.trim();
     if (term.length < 2) {
       setResults(EMPTY);
+      setFailed(false);
       return;
     }
     const ctrl = new AbortController();
@@ -75,9 +102,16 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
         const res = await fetch(`/api/search?q=${encodeURIComponent(term)}`, {
           signal: ctrl.signal,
         });
-        if (res.ok) setResults((await res.json()) as Results);
+        const next = await readSearchResponse(res);
+        if (ctrl.signal.aborted) return;
+        setResults(next ?? EMPTY);
+        setFailed(next === null);
       } catch {
-        // Aborted by the next keystroke, or offline: keep what is shown.
+        // Aborted by the next keystroke: that search answers instead.
+        if (ctrl.signal.aborted) return;
+        // Offline, or the request failed outright.
+        setResults(EMPTY);
+        setFailed(true);
       } finally {
         setLoading(false);
       }
@@ -219,6 +253,11 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
             <span className="w-3 h-3 rounded-full border-2 border-line-strong border-t-transparent animate-spin" />
           ) : null}
         </div>
+        {failed ? (
+          <p role="alert" className="px-4 py-3 text-sm text-center text-red-600 dark:text-red-400">
+            Search is unavailable. Try again.
+          </p>
+        ) : null}
         <div
           ref={listRef}
           id="cmdk-list"
@@ -226,9 +265,13 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
           className="max-h-[50vh] overflow-y-auto py-1"
         >
           {items.length === 0 ? (
-            <p className="px-4 py-6 text-sm text-ink-3 text-center">
-              {q.trim().length < 2 ? 'Type a name, email, username, slug or id.' : 'Nothing found.'}
-            </p>
+            failed ? null : (
+              <p className="px-4 py-6 text-sm text-ink-3 text-center">
+                {q.trim().length < 2
+                  ? 'Type a name, email, username, slug or id.'
+                  : 'Nothing found.'}
+              </p>
+            )
           ) : (
             items.map((item, i) => {
               const header = item.group !== lastGroup ? item.group : null;

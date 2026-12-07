@@ -1,4 +1,4 @@
-import { repairInstallation } from '@classmoji/services';
+import { recordInstallationRepair, repairInstallation } from '@classmoji/services';
 import type { RepairInstallationResult } from '@classmoji/services';
 
 /**
@@ -63,8 +63,15 @@ const notInstalledMessage = (login: string, status: RepairInstallationResult['st
  * - App genuinely not usable on the org: throws `GitAppNotInstalledError` with
  *   an actionable message.
  * - Throttled or unexpected failure: throws a plain `Error` (transient).
+ *
+ * An id this call's repair saved is recorded as one system row in each
+ * classroom of the org (`installation_repaired`), under `audit.source`, the
+ * calling task's id: no person in Classmoji asked for the repair.
  */
-export const ensureGitInstallation = async <T extends InstallationGuardOrg>(org: T): Promise<T> => {
+export const ensureGitInstallation = async <T extends InstallationGuardOrg>(
+  org: T,
+  audit: { source: string }
+): Promise<T> => {
   if (org.provider !== 'GITHUB' || org.github_installation_id) return org;
 
   const login = org.login ?? org.id ?? 'unknown organization';
@@ -74,6 +81,7 @@ export const ensureGitInstallation = async <T extends InstallationGuardOrg>(org:
   }
 
   const repair = await repairInstallation(org.id);
+  if (repair.claimed) await recordInstallationRepair(org.id, repair, audit.source);
 
   switch (repair.status) {
     case 'connected':

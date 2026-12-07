@@ -156,7 +156,7 @@ test.describe('page uploads answer a refusal as a 4xx', () => {
   // uploader's to fix; `uploadRefusalStatus` is the one mapping (415/400/413),
   // and it has to run before the catch-all that answers 500 and logs a fault.
   test('api.upload maps refusals before its 500', () => {
-    const handler = UPLOAD_SOURCE.slice(UPLOAD_SOURCE.indexOf('await uploadPageAsset(page, file)'));
+    const handler = UPLOAD_SOURCE.slice(UPLOAD_SOURCE.indexOf('await uploadPageAsset(page, file, actor)'));
     const refusal = handler.indexOf('const refused = uploadRefusalStatus(error);');
     const fault = handler.indexOf("console.error('[upload] Failed:', error);");
 
@@ -167,7 +167,7 @@ test.describe('page uploads answer a refusal as a 4xx', () => {
   });
 
   test('api.upload answers a file the router sends to media with 409 USE_MEDIA, first', () => {
-    const handler = UPLOAD_SOURCE.slice(UPLOAD_SOURCE.indexOf('await uploadPageAsset(page, file)'));
+    const handler = UPLOAD_SOURCE.slice(UPLOAD_SOURCE.indexOf('await uploadPageAsset(page, file, actor)'));
     const routed = handler.indexOf('ClassmojiService.media.mediaRoutingResponse(error)');
     const refusal = handler.indexOf('const refused = uploadRefusalStatus(error);');
 

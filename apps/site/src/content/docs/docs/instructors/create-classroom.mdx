@@ -44,7 +44,7 @@ A few things to know:
 
 Under **Also copy** you can bring over more from the source classroom:
 - **Settings**: grading and late penalty, grade scales (emoji and letter mappings), tokens and extensions, features and appearance, AI and quiz config. AI API keys are a separate, owner-only checkbox.
-- **Pages** and **slide decks**, imported as drafts
+- **Pages** and **slide decks**, imported as drafts. Links between them point at the copies in the new classroom. A link to a page or deck that was not copied still points at the old classroom.
 - **Modules**, imported as drafts. Their items only link to content you're importing in the same run.
 - **Duplicate template repos**: private copies of the assignment templates in this org, so editing a template next term can't change the old one
 - **Calendar events**, with dates copied as-is
@@ -56,6 +56,12 @@ If this is your first rodeo, skip it.
 Give everything a final look and hit **Create classroom**. You'll land on the admin dashboard.
 
 <Screenshot src={dashboardImg} alt="Classmoji admin dashboard with class stats, a submissions chart, and the student leaderboard" frame url="app.classmoji.io/admin/cs-101/dashboard" size="lg" />
+
+### From an AI assistant
+
+With the [Classmoji MCP server](/docs/instructors/mcp-server) connected, you can ask Claude or another assistant to create the classroom for you, import included. It finds the organizations and classrooms you can use, shows you what it would create and copy, and creates it once you say yes. It asks you which repositories to bring and picks none on its own.
+
+Installing the Classmoji Github app and connecting Gitlab still happen here, on the web.
 
 ### What's next
 

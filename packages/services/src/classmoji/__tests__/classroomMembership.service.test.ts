@@ -207,6 +207,25 @@ describe('plan-owner hand-off', () => {
     expect(auditChangeMock).toHaveBeenCalledWith(change, {
       actorUserId: 'boss',
       reason: 'owner_left',
+      tool: undefined,
+    });
+  });
+
+  it("names the removal's surface on the hand-off row when the run carries its actor", async () => {
+    findFirstMock.mockResolvedValue({ id: 'm1', role: 'OWNER' });
+    countMock.mockResolvedValue(2);
+    const change = { classroomId: 'c1', from: 'u1', to: 'u2' };
+    handOffMock.mockResolvedValue(change);
+
+    await membershipService.remove('c1', 'u1', 'OWNER', {
+      actorUserId: 'boss',
+      audit: { userId: 'boss', role: 'OWNER', tool: 'web:staff.remove' },
+    });
+
+    expect(auditChangeMock).toHaveBeenCalledWith(change, {
+      actorUserId: 'boss',
+      reason: 'owner_left',
+      tool: 'web:staff.remove',
     });
   });
 
@@ -239,7 +258,31 @@ describe('plan-owner hand-off', () => {
 
     await membershipService.updateById('m1', { has_accepted_invite: true });
 
-    expect(onOwnerAcceptedMock).toHaveBeenCalledWith('u1');
+    expect(onOwnerAcceptedMock).toHaveBeenCalledWith('u1', {});
+  });
+
+  it('hands the claim the admin viewing as the owner who accepts', async () => {
+    updateMock.mockResolvedValue({ id: 'm1', role: 'OWNER', user_id: 'u1' });
+
+    await membershipService.updateById(
+      'm1',
+      { has_accepted_invite: true },
+      { actorUserId: 'u1', impersonatedBy: 'admin-1' }
+    );
+
+    expect(onOwnerAcceptedMock).toHaveBeenCalledWith('u1', { impersonatedBy: 'admin-1' });
+  });
+
+  it('names no admin on the claim when someone else accepted for the owner', async () => {
+    updateMock.mockResolvedValue({ id: 'm1', role: 'OWNER', user_id: 'u1' });
+
+    await membershipService.updateById(
+      'm1',
+      { has_accepted_invite: true },
+      { actorUserId: 'u2', impersonatedBy: 'admin-1' }
+    );
+
+    expect(onOwnerAcceptedMock).toHaveBeenCalledWith('u1', {});
   });
 
   it('does not claim anything when a student accepts', async () => {
@@ -372,6 +415,15 @@ describe('updateInClassroom', () => {
     });
   });
 
+  it("binds the write to a role too when asked, so another role's row matches nothing", async () => {
+    await membershipService.updateInClassroom('m1', 'c1', { comment: 'x' }, { role: 'STUDENT' });
+
+    expect(updateManyMock).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'm1', classroom_id: 'c1', role: 'STUDENT' },
+      data: { comment: 'x' },
+    });
+  });
+
   it('reports false when no row matched, rather than throwing', async () => {
     // How a membership from another classroom is refused: the id is real, the
     // binding is not, so the update matches nothing.
@@ -405,6 +457,24 @@ describe('updateInClassroom', () => {
         is_grader: true,
       } as Parameters<typeof membershipService.updateInClassroom>[2])
     ).rejects.toThrow('is_grader');
+  });
+});
+
+describe('findUserIdInClassroom', () => {
+  it('reads the user of a membership bound to both its id and the classroom', async () => {
+    findFirstMock.mockResolvedValue({ user_id: 'u1' });
+
+    expect(await membershipService.findUserIdInClassroom('m1', 'c1')).toBe('u1');
+    expect(findFirstMock).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'm1', classroom_id: 'c1' },
+      select: { user_id: true },
+    });
+  });
+
+  it('is null for a membership of another classroom', async () => {
+    findFirstMock.mockResolvedValue(null);
+
+    expect(await membershipService.findUserIdInClassroom('m1', 'c1')).toBeNull();
   });
 });
 

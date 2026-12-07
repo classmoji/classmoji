@@ -30,6 +30,13 @@ import getPrisma from '@classmoji/database';
 import { canonicalTimeZone, defaultContentRepoName } from '@classmoji/utils';
 import { createWithUniqueClassroomSlug } from './classroomSlug.ts';
 import { purgeClassroomMedia } from '../media/index.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  type AuditActor,
+  type ServiceAudit,
+} from './audit.service.ts';
+import { CLASSROOM_DELETE_TX } from './classroom.service.ts';
 
 const EXAMPLE_ORG = {
   provider: 'GITHUB' as const,
@@ -88,8 +95,14 @@ export async function provisionExampleClassroom(params: {
   ownerLogin: string;
   /** The creator's browser zone; validated here, dropped when invalid. */
   timezone?: string | null;
-}): Promise<{ id: string; slug: string } | null> {
-  const { ownerUserId, ownerLogin } = params;
+  /**
+   * Who asked for it, for the new sandbox's CLASSROOM / CREATE row (its
+   * owner). Written only when this call built the sandbox: an existing one is
+   * handed back with no row. Null (the default) writes nothing.
+   */
+  actor?: AuditActor | null;
+}): Promise<{ id: string; slug: string; audit: ServiceAudit } | null> {
+  const { ownerUserId, ownerLogin, actor = null } = params;
   const timezone = canonicalTimeZone(params.timezone);
   const prisma = getPrisma();
 
@@ -127,7 +140,7 @@ export async function provisionExampleClassroom(params: {
     },
     select: { id: true, slug: true },
   });
-  if (existing) return existing;
+  if (existing) return { ...existing, audit: NO_SERVICE_AUDIT };
 
   // Build the entire sandbox in ONE interactive transaction so it's all-or-
   // nothing: any failure rolls back every write, leaving no partial classroom to
@@ -149,7 +162,15 @@ export async function provisionExampleClassroom(params: {
         timezone,
       })
   );
-  return result;
+  // The sandbox is built and committed, its owner a member: its first row.
+  const audit = await recordForActor(actor, {
+    classroomId: result.id,
+    resourceType: 'CLASSROOM',
+    resourceId: result.id,
+    action: 'CREATE',
+    data: { is_example: true },
+  });
+  return { ...result, audit };
 }
 
 /**
@@ -489,9 +510,40 @@ export interface ExampleCleanupReport {
   candidates: number;
   /** Of those, deleted. */
   deleted: number;
-  /** Of those, kept for now: their media purge failed (retried next run). */
+  /**
+   * Of those, kept for now: their media purge failed, their delete did not
+   * save, or the run had no time left to try (all retried next run).
+   */
   kept: number;
 }
+
+/** How many sandboxes the sweep deletes in one transaction, with one row. */
+export const SANDBOX_SWEEP_CHUNK = 5;
+
+/**
+ * How long one sweep may spend, from its start. The task that runs it
+ * (`example-classroom-cleanup`) is stopped at 15 minutes (`maxDuration: 900`
+ * in `packages/tasks/trigger.config.js`); 14 leaves a minute for the run's
+ * start, its last rollback and its log line. It is sized so that a chunk that
+ * runs out its whole limit (`CLASSROOM_DELETE_TX`, 10 minutes) and then a
+ * lone retry that does too (`SANDBOX_RETRY_TX`, 2) still leave time for the
+ * chunk-mates' retries.
+ */
+export const SANDBOX_SWEEP_BUDGET_MS = 14 * 60_000;
+
+/**
+ * The limit of a lone retry, after its chunk failed: shorter than a chunk's
+ * (`CLASSROOM_DELETE_TX`), so one sandbox that cannot be deleted in time does
+ * not use up the run its chunk-mates need.
+ */
+export const SANDBOX_RETRY_TX = { maxWait: 10_000, timeout: 2 * 60_000 };
+
+/**
+ * The shortest transaction limit the sweep still starts a piece of work with.
+ * With less time than this left, it stops, and what is left waits for the
+ * next run.
+ */
+export const SANDBOX_SWEEP_MIN_TX_MS = 60_000;
 
 /**
  * Delete every example classroom older than the cutoff, whatever happened in
@@ -505,38 +557,162 @@ export interface ExampleCleanupReport {
  * installation. A sandbox holding media goes through `purgeClassroomMedia`
  * first, as `classroom.deleteById` does, so no R2 object is left unnamed; one
  * whose purge fails stays until the next run.
+ *
+ * The sandboxes still due are deleted in chunks of `SANDBOX_SWEEP_CHUNK`
+ * (oldest first), all-or-nothing per chunk, like `classroom.deleteById`: each
+ * chunk is one transaction that deletes its sandboxes and writes one
+ * `platform_audit_logs` row, `classroom.delete_sandboxes` (no actor: the
+ * schedule), with how many classrooms that chunk deleted and how many audit
+ * rows they held (counted just before the delete). A chunk that fails (its
+ * row cannot be written, or its delete runs out of time) is retried once
+ * every chunk has had its turn, one sandbox at a time, each in its own
+ * transaction with its own row (one classroom and its audit rows) and the
+ * shorter `SANDBOX_RETRY_TX` limit, so a sandbox that always fails keeps only
+ * itself, not its chunk-mates or the chunks after it; one that fails alone is
+ * logged and stays, with no row, for the next run. A delete that deletes
+ * nothing writes no row.
+ *
+ * The whole run stays inside `budgetMs` (`SANDBOX_SWEEP_BUDGET_MS` by
+ * default, measured with `clock`): no transaction may run past it (its limit
+ * is cut to the time left, and set as the transaction's `statement_timeout`
+ * too, since Prisma checks its own limit only between statements and the
+ * cascade is one statement), and once less than `SANDBOX_SWEEP_MIN_TX_MS` is
+ * left the sweep starts nothing more (no purge, no delete). What it did not
+ * reach is kept for the next run.
  */
 export async function deleteAbandonedExampleClassrooms(
-  options: { olderThanDays?: number; now?: Date } = {}
+  options: {
+    olderThanDays?: number;
+    now?: Date;
+    chunkSize?: number;
+    /** Milliseconds since the epoch; `Date.now` by default. Tests drive it. */
+    clock?: () => number;
+    budgetMs?: number;
+  } = {}
 ): Promise<ExampleCleanupReport> {
   const days = options.olderThanDays ?? ABANDONED_EXAMPLE_AGE_DAYS;
   const now = options.now ?? new Date();
+  const chunkSize = Math.max(1, options.chunkSize ?? SANDBOX_SWEEP_CHUNK);
+  const clock = options.clock ?? Date.now;
+  const deadline = clock() + (options.budgetMs ?? SANDBOX_SWEEP_BUDGET_MS);
   const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
   const prisma = getPrisma();
+
+  /**
+   * The limit a transaction may start with now: `limit`, cut so that its wait
+   * for a connection and its run end by the deadline; null when too little
+   * time is left to start one.
+   */
+  const txLimit = (limit: { maxWait: number; timeout: number }) => {
+    const timeout = Math.min(limit.timeout, deadline - clock() - limit.maxWait);
+    return timeout < SANDBOX_SWEEP_MIN_TX_MS ? null : { maxWait: limit.maxWait, timeout };
+  };
+  let outOfTime = false;
+  const stop = () => {
+    if (!outOfTime) {
+      outOfTime = true;
+      console.warn('[exampleClassroom] sweep out of time; the rest is kept until next run');
+    }
+  };
 
   const candidates = await prisma.classroom.findMany({
     where: { is_example: true, created_at: { lt: cutoff } },
     select: { id: true, _count: { select: { media_objects: true } } },
+    orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
   });
 
-  const plain = candidates.filter(c => (c._count.media_objects ?? 0) === 0).map(c => c.id);
-  let deleted = 0;
-  if (plain.length > 0) {
-    const result = await prisma.classroom.deleteMany({
-      where: { id: { in: plain }, is_example: true },
-    });
-    deleted += result.count;
-  }
-
-  for (const c of candidates.filter(c => (c._count.media_objects ?? 0) > 0)) {
+  // Media first, outside the transactions (it calls the store): a sandbox
+  // whose purge fails is kept for the next run.
+  const due: string[] = [];
+  for (const c of candidates) {
+    if ((c._count.media_objects ?? 0) === 0) {
+      due.push(c.id);
+      continue;
+    }
+    if (outOfTime || deadline - clock() < SANDBOX_SWEEP_MIN_TX_MS) {
+      stop();
+      continue;
+    }
     try {
       await purgeClassroomMedia(c.id);
-      await prisma.classroom.deleteMany({ where: { id: c.id, is_example: true } });
-      deleted += 1;
+      due.push(c.id);
     } catch (error: unknown) {
       console.error('[exampleClassroom] media purge failed; kept until next run', {
         classroomId: c.id,
         error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** Delete `ids` and write their one row, in one transaction; how many went. */
+  const deleteRecorded = (ids: string[], limit: { maxWait: number; timeout: number }) =>
+    prisma.$transaction(async tx => {
+      // Prisma notices its limit only when a statement returns: the cascade,
+      // one statement, would run on past it. Postgres ends it at the limit
+      // (for this transaction only).
+      await tx.$queryRaw`SELECT set_config('statement_timeout', ${String(limit.timeout)}, true)`;
+      const auditRows = await tx.auditLog.count({ where: { classroom_id: { in: ids } } });
+      const result = await tx.classroom.deleteMany({
+        where: { id: { in: ids }, is_example: true },
+      });
+      if (result.count > 0) {
+        await tx.platformAuditLog.create({
+          data: {
+            actor_id: null,
+            action: 'classroom.delete_sandboxes',
+            target_type: 'classrooms',
+            target_id: null,
+            classroom_id: null,
+            data: { classrooms: result.count, audit_rows: auditRows },
+          },
+        });
+      }
+      return result.count;
+    }, limit);
+
+  const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+  let deleted = 0;
+  // Sandboxes of the chunks that failed, retried once every chunk has gone.
+  const retry: string[] = [];
+  for (let i = 0; i < due.length; i += chunkSize) {
+    const chunk = due.slice(i, i + chunkSize);
+    const limit = txLimit(CLASSROOM_DELETE_TX);
+    if (!limit) {
+      stop();
+      break;
+    }
+    try {
+      deleted += await deleteRecorded(chunk, limit);
+    } catch (error: unknown) {
+      if (chunk.length === 1) {
+        console.error('[exampleClassroom] sandbox delete failed; kept until next run', {
+          classroomIds: chunk,
+          error: errorMessage(error),
+        });
+        continue;
+      }
+      console.error('[exampleClassroom] sandbox chunk delete failed; retrying one by one', {
+        classroomIds: chunk,
+        error: errorMessage(error),
+      });
+      retry.push(...chunk);
+    }
+  }
+
+  // Each sandbox of a failed chunk on its own.
+  for (const id of outOfTime ? [] : retry) {
+    const limit = txLimit(SANDBOX_RETRY_TX);
+    if (!limit) {
+      stop();
+      break;
+    }
+    try {
+      deleted += await deleteRecorded([id], limit);
+    } catch (error: unknown) {
+      console.error('[exampleClassroom] sandbox delete failed; kept until next run', {
+        classroomIds: [id],
+        error: errorMessage(error),
       });
     }
   }

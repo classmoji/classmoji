@@ -18,6 +18,8 @@ export interface AssignmentRowData {
   type: string;
   /** REPO assignments: ISSUE (close an issue) or REPO (a push submits). */
   submission_mode?: 'ISSUE' | 'REPO' | string;
+  /** REPO assignments: where feedback goes (`FeedbackPlace`). */
+  feedback_place?: string;
   weight: number;
   is_extra_credit: boolean;
   is_published: boolean;
@@ -118,7 +120,7 @@ const AssignmentsTable = ({
             <span className="text-ink-1 truncate">{a.title}</span>
           )}
           {a.is_extra_credit && (
-            <Tag color="green" bordered={false} className="text-xs m-0 shrink-0">
+            <Tag color="green" variant="filled" className="text-xs m-0 shrink-0">
               EC
             </Tag>
           )}

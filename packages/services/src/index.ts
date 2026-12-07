@@ -85,6 +85,34 @@ export type {
 // The Free plan's one-active-class rule: the shape of a plan owner's counted
 // classes, for the pages that offer "Archive X and continue".
 export type { ActiveClassroomSummary } from './classmoji/planOwner.service.ts';
+// Class-to-class import into a new classroom, and its job's poll and retry
+// (`ClassmojiService.classroomImport`).
+export type {
+  AgentJobPhase,
+  AgentJobView,
+  ImportJobStatusValue,
+  ImportJobView,
+  ImportPlan,
+  ImportRequestState,
+  ImportRetryResult,
+  ImportRunResult,
+} from './classmoji/classroomImport.service.ts';
+// Creating a classroom on Github or Gitlab (`ClassmojiService.classroomCreate`).
+export type {
+  CreateDryRunOutcome,
+  CreateOutcome,
+  CreatePlan,
+  CreateRefusal,
+  CreateRefusalReason,
+  CreateTools,
+  RefusalAfterDryRun,
+} from './classmoji/classroomCreate.service.ts';
+// What a person can create a classroom from (`ClassmojiService.classroomCreateOptions`).
+export type {
+  GitLabOptions,
+  ImportableClassroomSource,
+  ImportSourceRepository,
+} from './classmoji/classroomCreateOptions.service.ts';
 
 // Git provider abstraction layer
 export {
@@ -96,6 +124,7 @@ export {
   getTeamNameForClassroom,
   ensureClassroomTeam,
   describeTokenMintError,
+  tokenMintErrorStatus,
   redactAccessTokens,
   Octokit,
 } from './git/index.ts';
@@ -136,9 +165,13 @@ export {
   listAppInstallations,
   claimInstallationIfNull,
   clearInstallationIfMatches,
+  setInstallationIdIfDifferent,
+  recordInstallationChange,
+  recordInstallationRepair,
   repairInstallation,
 } from './classmoji/gitOrganization.service.ts';
 export type {
+  InstallationAuditEvent,
   InstallationLike,
   InstallationAccountLike,
   InstallationRejection,
@@ -162,6 +195,13 @@ export type {
   StaffRemovalStart,
   UngradedSlotsOutcome,
 } from './helper/index.ts';
+export { ungradedCountsBeforeSettling, ungradedOutcomeCounts } from './classmoji/staffAudit.ts';
+export type {
+  IssueSubmissionEvent,
+  LateOverrideMode,
+  LateOverrideOutcome,
+  SubmissionSystemSource,
+} from './classmoji/gitRepoAssignment.service.ts';
 export { waitForRunOutcome } from './helper/runWait.ts';
 export { isTriggerConfigured } from './helper/triggerConfig.ts';
 export type { RunOutcome } from './helper/runWait.ts';
@@ -205,6 +245,17 @@ export {
   QUIZ_ASSIGNMENT_DELETE_REFUSAL,
 } from './classmoji/quizAssignment.service.ts';
 export type { QuizAssignmentErrorCode } from './classmoji/quizAssignment.service.ts';
+// An assignment write naming a feedback place the assignment cannot have;
+// `reason` is @classmoji/utils' `FeedbackPlaceRefusal`.
+export { FeedbackPlaceError } from './classmoji/assignment.service.ts';
+// Submission feedback (ClassmojiService.submissionFeedback): the shapes its
+// write and reads answer.
+export type {
+  SetSubmissionFeedbackOutcome,
+  StaffFeedbackRead,
+  StaffSubmissionFeedback,
+  SubmissionFeedbackRefusal,
+} from './classmoji/submissionFeedback.service.ts';
 // Quiz source material: the linked pages and decks a quiz is about. The
 // Trigger.dev quiz task reads them through
 // `ClassmojiService.quizSourceMaterial.load`; the flat names are for callers

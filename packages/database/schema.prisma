@@ -101,6 +101,17 @@ enum SubmissionMode {
   REPO
 }
 
+// Where a REPO assignment's feedback reaches the student. IN_APP: one shared
+// text per submission written in Classmoji (`submission_feedback`).
+// PULL_REQUEST: the repository's Feedback pull request (not offered yet).
+// ISSUE: the assignment's issue; only with submission_mode ISSUE. The rule is
+// `feedbackPlaceRefusal` in @classmoji/utils (submissionFeedback.ts).
+enum FeedbackPlace {
+  IN_APP
+  PULL_REQUEST
+  ISSUE
+}
+
 enum QuizStatus {
   DRAFT
   PUBLISHED
@@ -628,6 +639,8 @@ model User {
   git_repos                     GitRepo[]                 @relation("StudentRepositories")
   graded_repository_assignments GitRepoAssignmentGrader[]
   grades_given                  AssignmentGrade[]
+  /// Submission feedback texts this user (teaching team) last changed.
+  submission_feedback_written   SubmissionFeedback[]      @relation("SubmissionFeedbackAuthor")
   quiz_attempts                 QuizAttempt[]
   /// Quiz attempts whose score this user (teaching team) adjusted.
   quiz_attempts_adjusted        QuizAttempt[]             @relation("QuizAttemptAdjustedBy")
@@ -1126,7 +1139,7 @@ enum ImportJobStatus {
 // Tracks the BACKGROUND copy of a source classroom into a newly created one.
 // Classroom creation returns as soon as this row exists and the
 // `classroom-import` Trigger.dev task is triggered; the task then owns every
-// phase (config → repositories → templates → content → modules), and the admin
+// phase (config → repositories → templates → content → modules → links), and the admin
 // dashboard polls this row to draw a progress bar. Before this existed the copy
 // ran inside the create action and could pin a request for 10+ minutes.
 //
@@ -1142,7 +1155,7 @@ model ImportJob {
   // content is attributed to them.
   requested_by        String
   status              ImportJobStatus @default(PENDING)
-  // Coarse phase name: config | repositories | templates | content | modules.
+  // Coarse phase name: config | repositories | templates | content | modules | links.
   // Null before the task starts and after it finishes.
   phase               String?
   // What the user asked to import — settings groups, per-repository ids and
@@ -1155,7 +1168,7 @@ model ImportJob {
   // { phases: { config: { status, summary?, note? },
   //             repositories | templates | pages | slides:
   //               { status, done, total, note? },
-  //             modules: { status, summary?, note? } },
+  //             modules | links: { status, summary?, note? } },
   //   parts?: string[] }
   // status is pending | running | done | skipped | failed. `note` carries
   // transient state such as a GitHub rate-limit backoff, so a wait is visible
@@ -1318,6 +1331,9 @@ model Assignment {
   type             AssignmentType
   // Meaningful for type = REPO only; quiz/form assignments keep the default.
   submission_mode  SubmissionMode @default(ISSUE)
+  // Meaningful for type = REPO only; quiz/form assignments keep the default.
+  // ISSUE needs submission_mode ISSUE (feedbackPlaceRefusal in @classmoji/utils).
+  feedback_place   FeedbackPlace  @default(IN_APP)
   repository_id    String?
   quiz_id          String?        @unique
   form_id          String?        @unique
@@ -1497,6 +1513,7 @@ model GitRepoAssignment {
   regrade_requests   RegradeRequest[]
   token_transactions TokenTransaction[]
   analytics_snapshot GitRepoAnalyticsSnapshot?
+  feedback           SubmissionFeedback?
 
   @@unique([provider, provider_id])
   @@unique([git_repo_id, assignment_id])
@@ -1561,6 +1578,27 @@ model GitRepoAssignmentGrader {
 
   @@unique([git_repo_assignment_id, grader_id])
   @@map("git_repo_assignment_graders")
+}
+
+/// The teaching team's one shared feedback text on a submission, for
+/// assignments whose feedback_place is IN_APP. Kept out of the submission row
+/// so the text never rides along in its includes; read it on purpose
+/// (`ClassmojiService.submissionFeedback`). Students see it only through
+/// `studentFeedbackView` (@classmoji/utils), once grades are released.
+model SubmissionFeedback {
+  id                     String   @id @default(uuid())
+  git_repo_assignment_id String   @unique
+  body                   String
+  /// Who last changed the text; null once that user is deleted.
+  author_id              String?
+  created_at             DateTime @default(now())
+  updated_at             DateTime @default(now()) @updatedAt
+
+  git_repo_assignment GitRepoAssignment @relation(fields: [git_repo_assignment_id], references: [id], onDelete: Cascade)
+  author              User?             @relation("SubmissionFeedbackAuthor", fields: [author_id], references: [id], onDelete: SetNull)
+
+  @@index([author_id])
+  @@map("submission_feedback")
 }
 
 model AssignmentGrade {
@@ -1752,20 +1790,39 @@ model TokenTransaction {
   @@map("token_transactions")
 }
 
+/// Written only by the audit service (`ClassmojiService.audit`). Through
+/// `create`, every mutation is its own row; a read-class row (VIEW,
+/// ACCESS_DENIED, COLLAB_JOIN, COLLAB_LEAVE) repeated within 5 s of its first
+/// occurrence, with nothing else in between for that user and resource, bumps
+/// `count` instead (and so `updated_at`). Through `recordNonMemberRefusal`, a
+/// refusal of someone who holds no role in the classroom is one row per person
+/// per classroom per UTC day, with `count` the day's refusals.
+/// `role` is null only on ACCESS_DENIED and on a system row (CHECK
+/// audit_logs_role_required_check, in the migration: Prisma does not model
+/// CHECK constraints). A system row is written by a scheduled job or a webhook
+/// through `recordSystem`: `user_id` null, `data.actor` 'system' and `data.tool`
+/// the job or webhook; a null user if and only if that marker (CHECK
+/// audit_logs_system_actor_check). A system row has no role (CHECK
+/// audit_logs_system_role_check) and records a change, never a read or a
+/// refusal: CREATE, UPDATE, DELETE or COLLAB_CHECKPOINT (CHECK
+/// audit_logs_system_action_check, the audit service's `SYSTEM_ACTIONS`).
 model AuditLog {
   id            String         @id @default(uuid())
   classroom_id  String
-  user_id       String
-  role          Role
+  user_id       String?
+  role          Role?
   action        AuditLogAction
   resource_type String
   resource_id   String?
   data          Json?
+  /// How many identical reads this row stands for (always 1 for a mutation).
+  count         Int            @default(1)
+  /// The first occurrence; `updated_at` is the last one merged into it.
   timestamp     DateTime       @default(now())
   updated_at    DateTime       @default(now()) @updatedAt
 
   classroom Classroom @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
-  user      User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([classroom_id])
   @@index([user_id])
@@ -1797,7 +1854,9 @@ model UserActivityDay {
 model PlatformAuditLog {
   id           String   @id @default(uuid())
   actor_id     String?
-  /// Dotted name, e.g. `impersonate`, `delivery.toggle`, `delivery.bulk`, `user.view`.
+  /// Dotted name, e.g. `impersonate`, `delivery.toggle`, `delivery.bulk`, `user.view`,
+  /// `classroom.delete` (the record a deleted classroom leaves; its audit_logs rows
+  /// cascade away with it), `classroom.delete_sandboxes` (the daily sandbox sweep).
   action       String
   /// `user` | `classroom` | `classrooms`
   target_type  String

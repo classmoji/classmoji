@@ -55,6 +55,16 @@ describe('reserved registries', () => {
     expect(isReservedSubdomain('collab')).toBe(true);
   });
 
+  it('refuses the Sentry relay host (errors.classmoji.io, errors.staging.classmoji.io)', () => {
+    expect(isReservedSubdomain('errors')).toBe(true);
+  });
+
+  it('refuses the content delivery hosts and the staging Gitlab host', () => {
+    expect(isReservedSubdomain('content')).toBe(true);
+    expect(isReservedSubdomain('content-staging')).toBe(true);
+    expect(isReservedSubdomain('gitlab')).toBe(true);
+  });
+
   it('refuses the platform-owned first path segments', () => {
     expect(isReservedPageSlug('schedule')).toBe(true);
     expect(isReservedPageSlug('sign-in')).toBe(true);

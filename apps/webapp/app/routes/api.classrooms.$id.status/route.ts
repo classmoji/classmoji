@@ -10,6 +10,7 @@
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/routeAuth.server';
 import { lifecycleRefusal } from '~/utils/classroomLifecycle.server';
+import { recordReturnedRefusal } from '@classmoji/auth/refusal-audit';
 import type { Route } from './+types/route';
 
 const STATUSES = ['ACTIVE', 'LOCKED', 'UNPUBLISHED'] as const;
@@ -36,7 +37,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   // updated below. `classroomId` makes them the same row by construction. It
   // also 404s an unknown id only after the session check, so ids stay
   // unenumerable to anonymous callers.
-  const { userId } = await assertClassroomAccess({
+  const { userId, impersonatedBy, classroom, membership } = await assertClassroomAccess({
     request,
     classroomId,
     allowedRoles: ['OWNER'],
@@ -51,11 +52,21 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       status: body.status,
       actorUserId: userId,
       tool: 'web:classroom.status',
+      impersonatedBy,
     });
     return Response.json({ status: updated.status });
   } catch (error) {
     const refusal = lifecycleRefusal(error);
-    if (refusal) return refusal;
+    // The Free plan's active-class rule is the plan's refusal (a 403); a
+    // class with no plan owner (409) is not a refusal of the caller.
+    if (refusal) {
+      return recordReturnedRefusal(
+        request,
+        { userId, classroom, role: membership?.role, impersonatedBy },
+        { tool: 'web:classroom.status', reason: 'plan' },
+        refusal
+      );
+    }
     throw error;
   }
 };

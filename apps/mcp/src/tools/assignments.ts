@@ -71,12 +71,22 @@
  * missing repo (repo_sync / web Sync) and never publishes the repository (repo_publish).
  * assignment_create runs it when the assignment is created published.
  *
- * Backbone: ClassmojiService.assignment.update — the NOTIFYING path, which on
- * a QUIZ row also writes the quiz's own copy of its due date, weight and status
- * in the same transaction (fires
- * ASSIGNMENT_DUE_DATE_CHANGED on deadline change and ASSIGNMENT_GRADED on a
- * false→true grades_released flip). Never assignment.releaseGrades, which is
- * the same DB write with the notification silently skipped (plan §5.2 gap 7).
+ * Backbone: ClassmojiService.assignment.updateWithPrevious (what `update`
+ * runs) — the NOTIFYING path, which on a QUIZ row also writes the quiz's own
+ * copy of its due date, weight and status in the same transaction (fires
+ * ASSIGNMENT_DUE_DATE_CHANGED on deadline change), and answers the values it
+ * replaced, read under the row's lock, so the audit row names only the fields
+ * that changed, with their old values (`previous`), and none is written when
+ * nothing did. grades_released is part of that one write (ASSIGNMENT_GRADED
+ * on a false→true flip), so an update is never half applied; its row is
+ * assignment.recordGradesReleased's, built from the same previous and updated
+ * values, the row the web's release (assignment.setGradesReleased) writes.
+ * email_students false (only with grades_released true, so under that field's
+ * tiers) makes the release's ASSIGNMENT_GRADED notice bell-only, as the web's
+ * "Release without emailing" does; the row then carries email_students: false.
+ * Any other notice of the same write (a moved deadline) still emails.
+ * Never assignment.releaseGrades, which is the same DB write with the
+ * notification silently skipped (plan §5.2 gap 7).
  * updateInClassroom (the web path for the date fields) runs the same
  * notifyAfterUpdate, which ignores grader_deadline and release_at: neither
  * schedules anything in the service (the release above is the caller's
@@ -95,10 +105,28 @@
  *
  * The move and the field edits are two writes, each audited as soon as it
  * lands, so a failure in the second never leaves the first unrecorded.
+ *
+ * feedback_place (where a REPO assignment's feedback reaches the student:
+ * IN_APP, the teaching team's text in Classmoji, or ISSUE, the submission's
+ * issue) is OWNER only, as on the web's assignment form, and follows the one
+ * rule of @classmoji/utils (`feedbackPlaceRefusal`): refused on a QUIZ or FORM
+ * row for every role, before the role check (they have no feedback place);
+ * ISSUE refused unless the assignment is submitted by closing an issue, after
+ * the role check (so a teacher is told the field is the owner's, whatever the
+ * row's mode). The service applies the same rule again under the row's lock
+ * (`FeedbackPlaceError`). It rides the ASSIGNMENT row's `fields`, `values` and
+ * `previous` like any column, including when the service changed it itself.
+ * Changing it never deletes a stored feedback text.
  */
 
 import { ClassmojiService } from '@classmoji/services';
-import { ownerOnlyAssignmentFields } from '@classmoji/utils';
+import {
+  FEEDBACK_PLACES_OFFERED,
+  feedbackPlaceRefusal,
+  ownerOnlyAssignmentFields,
+  type FeedbackPlaceRefusal,
+  type OfferedFeedbackPlace,
+} from '@classmoji/utils';
 import {
   openAssignmentInExistingRepos,
   type OpenAssignmentSkipReason,
@@ -106,9 +134,11 @@ import {
 import type { Prisma } from '@classmoji/database/client';
 import { z } from 'zod';
 import { isoDateTime, uuidString } from '@classmoji/utils/zod-formats';
+import { reportError } from '@classmoji/utils/error-report';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
 import {
+  assertRowInClassroom,
   holdsRole,
   loadAssignmentInClassroom,
   loadCourseworkAssignmentInClassroom,
@@ -116,10 +146,38 @@ import {
   ok,
   OWNER_ONLY,
   OWNER_TEACHER,
+  noteServiceAudit,
   requireClassroomCtx,
   scopedNotFound,
+  serviceActor,
   writeAudit,
 } from './shared.ts';
+
+/** The columns assignment_update's own row records (grades_released has the service's row). */
+type AssignmentUpdateField =
+  | 'title'
+  | 'is_published'
+  | 'student_deadline'
+  | 'weight'
+  | 'grader_deadline'
+  | 'release_at'
+  | 'closes_at'
+  | 'tokens_per_hour'
+  | 'feedback_place';
+
+/** A stored value as an audit row records it: dates as ISO strings, absent as null. */
+const recordedValue = (value: unknown): string | number | boolean | null =>
+  value instanceof Date
+    ? value.toISOString()
+    : typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+      ? value
+      : null;
+
+/** Whether two stored values are the same (dates by their time). */
+const sameValue = (a: unknown, b: unknown): boolean =>
+  a instanceof Date || b instanceof Date
+    ? a instanceof Date && b instanceof Date && a.getTime() === b.getTime()
+    : (a ?? null) === (b ?? null);
 
 /** What putting an assignment into the existing student repos did, for the response. */
 interface ReleaseOutcome {
@@ -146,6 +204,10 @@ async function releaseIntoRepos(
     return { opened_in_repos: 0, release_note: releaseNote(reason, isPublished, releaseAt) };
   } catch (error) {
     console.error('[mcp] opening an assignment in student repos failed:', error);
+    reportError(error, {
+      surface: 'mcp.trigger.open_assignment_in_repos',
+      tags: { assignment_id: assignmentId },
+    });
     return {
       opened_in_repos: 0,
       failed: true,
@@ -182,6 +244,30 @@ function releaseNote(
   }
 }
 
+/** Why a feedback place is refused, as the tools say it (`feedbackPlaceRefusal`). */
+function feedbackPlaceMessage(reason: FeedbackPlaceRefusal): string {
+  switch (reason) {
+    case 'not_repo':
+      return 'feedback_place is for repo assignments: a quiz or form assignment has none';
+    case 'issue_needs_issue_mode':
+      return (
+        'feedback_place ISSUE needs submission_mode ISSUE: a push-mode assignment has no ' +
+        'issue to give feedback on'
+      );
+    default:
+      return `feedback_place must be one of: ${FEEDBACK_PLACES_OFFERED.join(', ')}`;
+  }
+}
+
+/** The service's refusal of a feedback place (`FeedbackPlaceError`), as invalid_params. */
+function feedbackPlaceError(error: unknown): ToolError | null {
+  if ((error as { name?: string } | null)?.name !== 'FeedbackPlaceError') return null;
+  return new ToolError(
+    'invalid_params',
+    feedbackPlaceMessage((error as { reason: FeedbackPlaceRefusal }).reason)
+  );
+}
+
 /** Prisma unique-violation (P2002) — Assignment is @@unique([repository_id, title]). */
 function isUniqueTitleViolation(error: unknown): boolean {
   return error instanceof Error && 'code' in error && (error as { code?: string }).code === 'P2002';
@@ -195,12 +281,14 @@ interface AssignmentUpdateArgs {
   student_deadline?: string;
   weight?: number;
   grades_released?: boolean;
+  email_students?: boolean;
   grader_deadline?: string | null;
   release_at?: string | null;
   closes_at?: string | null;
   tokens_per_hour?: number | null;
   description?: string;
   module_id?: string;
+  feedback_place?: OfferedFeedbackPlace;
 }
 
 /**
@@ -230,15 +318,17 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
   description:
     'Updates an assignment (a due-dated, gradeable unit of a module): title, is_published, ' +
     'student_deadline, weight, grades_released, grader_deadline, release_at, closes_at, ' +
-    'tokens_per_hour, description and/or module_id. Owners can update all fields; teachers only ' +
+    'tokens_per_hour, feedback_place, description and/or module_id. Owners can update all ' +
+    'fields; teachers only ' +
     'grades_released and student_deadline, and on a quiz assignment student_deadline, weight, ' +
     'release_at, closes_at, tokens_per_hour and is_published. title is unique per repository. ' +
     'Publishing a repo assignment, or moving its release_at, adds it to existing student ' +
     'repositories once released and its repository is published (an issue each in ISSUE ' +
     'mode); opened_in_repos counts them, release_note says why none. Releasing grades ' +
-    'notifies graded students; moving the student deadline notifies affected students. ' +
-    'release_at is when a repo assignment opens in ' +
-    'student repos (checked hourly); on a quiz, when a published quiz opens. ' +
+    'notifies graded students (bell and email; email_students false: no email); moving the ' +
+    'student deadline notifies affected students. ' +
+    'release_at: when a repo assignment opens in ' +
+    'student repos (checked hourly) or a published quiz opens. ' +
     'closes_at (quiz only) stops new attempts. grades_released is refused on a quiz (its ' +
     'score shows at once). Pass null to clear grader_deadline, release_at or closes_at. ' +
     'description: future issues only.\n' +
@@ -274,6 +364,13 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       .boolean()
       .optional()
       .describe('Whether grades for this assignment are visible to students'),
+    email_students: z
+      .boolean()
+      .optional()
+      .describe(
+        'Only with grades_released true. false: graded students get the in-app notice but no ' +
+          'email. Default true. Other notices (a moved deadline) still email'
+      ),
     // Nullable, unlike on assignment_create: the web edit form clears either
     // date by sending null (AssignmentFormModal toIso → updateInClassroom).
     grader_deadline: isoDateTime()
@@ -312,6 +409,12 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       .describe(
         'Module to move the assignment into (see list_modules). Owner only; a quiz moves with quiz_update'
       ),
+    feedback_place: z
+      .enum(FEEDBACK_PLACES_OFFERED)
+      .optional()
+      .describe(
+        "Repo assignments only: where students read feedback once grades are released. IN_APP: the teaching team's text in Classmoji (submission_feedback_update). ISSUE: the submission's issue, only when submission_mode is ISSUE. Owner only"
+      ),
   },
   handler: async (args, ctx) => {
     const updates: Prisma.AssignmentUpdateInput = {};
@@ -334,9 +437,7 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     }
     if (args.student_deadline !== undefined) setDate('student_deadline', args.student_deadline);
     if (args.weight !== undefined) updates.weight = values.weight = args.weight;
-    if (args.grades_released !== undefined) {
-      updates.grades_released = values.grades_released = args.grades_released;
-    }
+    if (args.grades_released !== undefined) updates.grades_released = args.grades_released;
     if (args.grader_deadline !== undefined) setDate('grader_deadline', args.grader_deadline);
     if (args.release_at !== undefined) setDate('release_at', args.release_at);
     if (args.closes_at !== undefined) setDate('closes_at', args.closes_at);
@@ -347,6 +448,17 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     if (args.description !== undefined) {
       updates.description = args.description;
       values.description_length = args.description.length;
+    }
+    if (args.feedback_place !== undefined) {
+      updates.feedback_place = values.feedback_place = args.feedback_place;
+    }
+    // Not a column: it says whether this call's release emails the students,
+    // so it goes with a release and nothing else.
+    if (args.email_students !== undefined && args.grades_released !== true) {
+      throw new ToolError(
+        'invalid_params',
+        'email_students applies to a grades release: pass it with grades_released true'
+      );
     }
 
     // What the caller asked to change, for the empty check and the role tier.
@@ -360,8 +472,8 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       throw new ToolError(
         'invalid_params',
         'Provide at least one of: title, is_published, student_deadline, weight, ' +
-          'grades_released, grader_deadline, release_at, closes_at, tokens_per_hour, ' +
-          'description, module_id'
+          'grades_released, grader_deadline, release_at, closes_at, tokens_per_hour, module_id, ' +
+          'feedback_place, description'
       );
     }
 
@@ -395,6 +507,10 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
           : 'closes_at is for quiz assignments: a form closes with form_update closes_at'
       );
     }
+    // Only a repo assignment has a feedback place.
+    if (assignment.type !== 'REPO' && args.feedback_place !== undefined) {
+      throw new ToolError('invalid_params', feedbackPlaceMessage('not_repo'));
+    }
 
     // Per-field tier: OWNER-only fields for this type need an OWNER membership
     // (checked via holdsRole so a multi-role OWNER whose gate resolved as
@@ -416,6 +532,17 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       );
     }
 
+    // The place against the row's own submission mode (the one rule), before
+    // anything is written; the service checks it again under the row's lock.
+    if (args.feedback_place !== undefined) {
+      const reason = feedbackPlaceRefusal({
+        type: assignment.type,
+        submissionMode: assignment.submission_mode,
+        place: args.feedback_place,
+      });
+      if (reason) throw new ToolError('invalid_params', feedbackPlaceMessage(reason));
+    }
+
     // S1 for the move target, resolved before anything is written: the module
     // has to be in this classroom, and a foreign or unknown one gets the same
     // not_found. Naming the module the assignment is already in is not a move.
@@ -423,9 +550,7 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     let movedFromModuleId: string | null = null;
     if (args.module_id !== undefined && args.module_id !== assignment.module_id) {
       const target = await ClassmojiService.module.findById(args.module_id);
-      if (!target || target.classroom_id !== classroom.classroomId) {
-        throw scopedNotFound('Module');
-      }
+      assertRowInClassroom(target, target?.classroom_id, ctx, 'Module');
       let result;
       try {
         result = await ClassmojiService.assignment.moveToModuleEnd(
@@ -457,7 +582,14 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       }
     }
 
-    const fields = Object.keys(updates);
+    // One write for every field, grades_released included, so the update is
+    // never half applied. grades_released is recorded through
+    // assignment.recordGradesReleased, from this write's previous and updated
+    // values: the row the web's release writes. The other fields are this
+    // tool's row.
+    const columns = Object.keys(updates).filter(
+      (field): field is AssignmentUpdateField => field !== 'grades_released'
+    );
     let updated: Pick<
       typeof assignment,
       | 'id'
@@ -470,12 +602,20 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       | 'release_at'
       | 'closes_at'
       | 'tokens_per_hour'
+      | 'feedback_place'
       | 'description'
     > = assignment;
     let release: ReleaseOutcome | null = null;
-    if (fields.length > 0) {
+    if (Object.keys(updates).length > 0) {
+      let previous: Awaited<
+        ReturnType<typeof ClassmojiService.assignment.updateWithPrevious>
+      >['previous'];
       try {
-        updated = await ClassmojiService.assignment.update(assignment.id, updates);
+        ({ previous, updated } = await ClassmojiService.assignment.updateWithPrevious(
+          assignment.id,
+          updates,
+          { emailGradedStudents: args.email_students !== false }
+        ));
       } catch (error) {
         if (args.title !== undefined && isUniqueTitleViolation(error)) {
           throw new ToolError(
@@ -483,7 +623,32 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
             'An assignment with this title already exists in this repository.'
           );
         }
-        throw error;
+        throw feedbackPlaceError(error) ?? error;
+      }
+      // The service moves the place itself when the mode leaves ISSUE (a
+      // reset): recorded like a place this call sent.
+      if (
+        !columns.includes('feedback_place') &&
+        previous &&
+        previous.feedback_place !== updated.feedback_place
+      ) {
+        columns.push('feedback_place');
+        values.feedback_place = updated.feedback_place;
+      }
+      // The fields this write changed, from the values it replaced (read under
+      // the row's lock): their new values, and the old ones beside them.
+      const fields = columns.filter(
+        field =>
+          !sameValue(
+            (previous as Record<string, unknown> | null)?.[field],
+            (updated as Record<string, unknown>)[field]
+          )
+      );
+      const previousValues: Record<string, string | number | boolean | null> = {};
+      for (const field of fields) {
+        previousValues[field] = recordedValue(
+          (previous as Record<string, unknown> | null)?.[field]
+        );
       }
       // Published, or the release date moved: put it into the student repos
       // that exist (see the header). Never on an unpublish: a past release_at
@@ -503,28 +668,47 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
         if (release.opened_in_repos > 0 && !updated.is_published) {
           updated = { ...updated, is_published: true };
           values.is_published = true;
-          if (!fields.includes('is_published')) fields.push('is_published');
+          if (!fields.includes('is_published')) {
+            fields.push('is_published');
+            previousValues.is_published = false;
+          }
         }
       }
-      await writeAudit(ctx, {
-        resource_type: 'ASSIGNMENT',
-        resource_id: assignment.id,
-        action: 'UPDATE',
-        // `value` is what keeps two different edits inside audit's 5s dedup window
-        // from collapsing into one row; an identical re-send still dedups.
-        data: {
-          tool: 'assignment_update',
-          fields,
-          values,
-          value: JSON.stringify(values),
-          ...(release
-            ? {
-                opened_in_repos: release.opened_in_repos,
-                ...(release.failed ? { open_in_repos_failed: true } : {}),
-              }
-            : {}),
-        },
-      });
+      const changedValues = Object.fromEntries(fields.map(field => [field, values[field] ?? null]));
+      // Only a write that changed something, or queued the assignment into
+      // repos, is a row: the same values again change nothing.
+      if (fields.length > 0 || (release?.opened_in_repos ?? 0) > 0) {
+        await writeAudit(ctx, {
+          resource_type: 'ASSIGNMENT',
+          resource_id: assignment.id,
+          action: 'UPDATE',
+          // `value`: a digest of what was written, to tell edits apart in the log.
+          data: {
+            tool: 'assignment_update',
+            fields,
+            values: changedValues,
+            value: JSON.stringify(changedValues),
+            previous: previousValues,
+            ...(release
+              ? {
+                  opened_in_repos: release.opened_in_repos,
+                  ...(release.failed ? { open_in_repos_failed: true } : {}),
+                }
+              : {}),
+          },
+        });
+      }
+      if (args.grades_released !== undefined) {
+        const released = await ClassmojiService.assignment.recordGradesReleased({
+          assignmentId: assignment.id,
+          classroomId: classroom.classroomId,
+          previous,
+          updated,
+          emailStudents: args.email_students !== false,
+          actor: serviceActor(ctx, 'assignment_update'),
+        });
+        noteServiceAudit(ctx, released.audit);
+      }
     }
 
     return ok({
@@ -544,6 +728,7 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
           ? { closes_at: updated.closes_at?.toISOString() ?? null }
           : {}),
         tokens_per_hour: updated.tokens_per_hour,
+        ...(assignment.type === 'REPO' ? { feedback_place: updated.feedback_place } : {}),
         description: updated.description,
       },
       ...(movedFromModuleId ? { moved_from_module_id: movedFromModuleId } : {}),
@@ -571,6 +756,7 @@ interface AssignmentCreateArgs {
   tokens_per_hour?: number | null;
   release_at?: string;
   is_published?: boolean;
+  feedback_place?: OfferedFeedbackPlace;
 }
 
 export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
@@ -587,7 +773,8 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
     'release_note says why none. Student repositories are created by repo_publish with every ' +
     'released assignment, or here when the repo is published and has none yet because this is ' +
     'its first released assignment. A draft goes out when published, or within the hour of ' +
-    'its release_at.',
+    'its release_at. feedback_place: where students read feedback once grades are released, ' +
+    'IN_APP (default, the text submission_feedback_update writes) or ISSUE (ISSUE mode only).',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -623,16 +810,32 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
       ),
     release_at: isoDateTime().optional().describe('Auto-release date (ISO 8601)'),
     is_published: z.boolean().optional().describe('Publish immediately (default false = draft)'),
+    feedback_place: z
+      .enum(FEEDBACK_PLACES_OFFERED)
+      .optional()
+      .describe(
+        "Where students read feedback once grades are released. IN_APP (default): the teaching team's text in Classmoji (submission_feedback_update). ISSUE: the submission's issue, only with submission_mode ISSUE"
+      ),
   },
   handler: async (args, ctx) => {
+    const submissionMode = args.submission_mode ?? 'REPO';
+    // The one rule, before anything is read or written: ISSUE needs issue
+    // submission (this tool's own default is push). The service checks again.
+    if (args.feedback_place !== undefined) {
+      const reason = feedbackPlaceRefusal({
+        type: 'REPO',
+        submissionMode,
+        place: args.feedback_place,
+      });
+      if (reason) throw new ToolError('invalid_params', feedbackPlaceMessage(reason));
+    }
+
     // S1: the assignment row does not exist yet, so verify BOTH cross-record
     // references belong to this classroom: the module it lives in and the
     // repository it submits through. Never trust request input for scope.
     const classroom = requireClassroomCtx(ctx);
     const module = await ClassmojiService.module.findById(args.module_id);
-    if (!module || module.classroom_id !== classroom.classroomId) {
-      throw scopedNotFound('Module');
-    }
+    assertRowInClassroom(module, module?.classroom_id, ctx, 'Module');
     const repository = await loadRepositoryInClassroom(args.repository_id, ctx);
 
     // The tool creates REPO assignments only (quiz/form assignments are a
@@ -640,7 +843,9 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
     const data: Prisma.AssignmentUncheckedCreateInput = {
       module_id: module.id,
       type: 'REPO',
-      submission_mode: args.submission_mode ?? 'REPO',
+      submission_mode: submissionMode,
+      // Left out: the column default (IN_APP).
+      ...(args.feedback_place !== undefined ? { feedback_place: args.feedback_place } : {}),
       repository_id: repository.id,
       title: args.title,
       ...(args.weight !== undefined ? { weight: args.weight } : {}),
@@ -667,7 +872,7 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
           'An assignment with this title already exists in this repository.'
         );
       }
-      throw error;
+      throw feedbackPlaceError(error) ?? error;
     }
 
     // Created published: put it into the student repos that already exist
@@ -685,7 +890,8 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
         tool: 'assignment_create',
         repository_id: repository.id,
         title: args.title,
-        submission_mode: args.submission_mode ?? 'REPO',
+        submission_mode: submissionMode,
+        feedback_place: created.feedback_place,
         ...(release
           ? {
               opened_in_repos: release.opened_in_repos,
@@ -703,6 +909,7 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
         module_id: created.module_id,
         type: created.type,
         submission_mode: created.submission_mode,
+        feedback_place: created.feedback_place,
         repository_id: created.repository_id,
         weight: created.weight,
         is_extra_credit: created.is_extra_credit,
@@ -731,7 +938,7 @@ export const assignmentDeleteTool: ToolDefinition<AssignmentDeleteArgs> = {
   description:
     'Permanently deletes an assignment. Owner only. THIS CANNOT BE UNDONE and cascades: it ' +
     'deletes every student/team submission for this assignment along with all their grades, ' +
-    'grader assignments, regrade requests, token transactions, and analytics, plus its ' +
+    'feedback texts, grader assignments, regrade requests, token transactions, and analytics, plus its ' +
     'page/slide/calendar links. For an ISSUE-mode assignment it does NOT remove the issues on Github/Gitlab ' +
     'already created in student repos (they are orphaned), and it does NOT reconcile student ' +
     'token balances. A quiz assignment is refused: it goes with its quiz (quiz_delete), or ' +

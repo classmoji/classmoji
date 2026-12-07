@@ -13,6 +13,7 @@ import {
   addClassroomAuditLog,
   assertClassroomAccess,
   assertClassroomMutationAllowed,
+  type AuditMetadata,
 } from '~/utils/helpers';
 import { ClassmojiService } from '@classmoji/services';
 import { useCallout } from '@classmoji/ui-components';
@@ -22,8 +23,16 @@ import { closeLivePageForDelete } from '~/utils/collab.server';
 import { useGitWeb } from '~/hooks';
 import { adminLoader } from './loader.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = adminLoader;
+
+/** A page toggle's transaction (`updatePageInClassroom` in the action). */
+const PAGE_TOGGLE_TX = {
+  isolationLevel: 'ReadCommitted' as const,
+  maxWait: 5_000,
+  timeout: 15_000,
+};
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const { class: classSlug } = params;
@@ -35,6 +44,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'PAGES',
     attemptedAction: 'manage',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.pages'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const formData = await request.formData();
@@ -48,8 +62,9 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   // server's invariant (apps/mcp/src/tools/shared.ts: every mutation writes an
   // audit row) and uses the same resource_type vocabulary — 'PAGES' — so the
   // two surfaces can be queried together.
-  const audit = (action: string, resourceId: string, metadata: Record<string, unknown>) =>
+  const audit = (action: string, resourceId: string, metadata: AuditMetadata) =>
     addClassroomAuditLog({
+      request,
       classroomId: classroom.id,
       userId,
       role: membership!.role,
@@ -68,14 +83,38 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
    * row. Same pattern as the sibling slides route's `updateSlideInClassroom`.
    * It is also what makes the audit row truthful — a row naming the authorized
    * classroom must describe a write that landed in that classroom.
+   *
+   * Whether it CHANGED anything is read under the page row's lock in the
+   * write's own transaction: the stored flags the write replaces, compared
+   * with what it writes. A page already in that state answers 'unchanged'
+   * (no audit row), one not in this classroom 'not_found'. FOR NO KEY UPDATE,
+   * the lock the UPDATE takes: it waits for another write of the page, not for
+   * an open insert of a row that references it (a comment, a section tick).
+   * Read committed, up to 5 s for a pooled connection and 15 s in all, the
+   * house values (GRADE_TX in @classmoji/services).
    */
-  const updatePageInClassroom = async (data: Record<string, boolean>) => {
-    const { count } = await getPrisma().page.updateMany({
-      where: { id: pageId, classroom_id: classroom.id },
-      data,
-    });
-    return count === 1;
-  };
+  const updatePageInClassroom = async (
+    data: Record<string, boolean>
+  ): Promise<'changed' | 'unchanged' | 'not_found'> =>
+    getPrisma().$transaction(async tx => {
+      await tx.$queryRaw`
+        SELECT id FROM pages
+        WHERE id = ${pageId} AND classroom_id = ${classroom.id} FOR NO KEY UPDATE`;
+      const before = await tx.page.findFirst({
+        where: { id: pageId, classroom_id: classroom.id },
+        select: { is_draft: true, is_public: true, show_in_student_menu: true },
+      });
+      const { count } = await tx.page.updateMany({
+        where: { id: pageId, classroom_id: classroom.id },
+        data,
+      });
+      if (count !== 1 || !before) return 'not_found';
+      return Object.entries(data).some(
+        ([field, value]) => before[field as keyof typeof before] !== value
+      )
+        ? 'changed'
+        : 'unchanged';
+    }, PAGE_TOGGLE_TX);
 
   // Handle delete action
   if (intent === 'delete') {
@@ -117,30 +156,33 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       is_public = true;
     }
 
-    if (!(await updatePageInClassroom({ is_draft, is_public }))) {
-      return { error: 'Page not found' };
+    const outcome = await updatePageInClassroom({ is_draft, is_public });
+    if (outcome === 'not_found') return { error: 'Page not found' };
+    // A status the page already had changed nothing: no row.
+    if (outcome === 'changed') {
+      await audit('UPDATE', pageId, {
+        tool: 'web:pages.status',
+        field: 'status',
+        value,
+        is_draft,
+        is_public,
+      });
     }
-    await audit('UPDATE', pageId, {
-      tool: 'web:pages.status',
-      field: 'status',
-      value,
-      is_draft,
-      is_public,
-    });
     return { success: true };
   }
 
   // Handle boolean toggles (show_in_student_menu)
   if (field === 'show_in_student_menu') {
     const show_in_student_menu = value === 'true';
-    if (!(await updatePageInClassroom({ show_in_student_menu }))) {
-      return { error: 'Page not found' };
+    const outcome = await updatePageInClassroom({ show_in_student_menu });
+    if (outcome === 'not_found') return { error: 'Page not found' };
+    if (outcome === 'changed') {
+      await audit('UPDATE', pageId, {
+        tool: 'web:pages.show_in_student_menu',
+        field: 'show_in_student_menu',
+        value: show_in_student_menu,
+      });
     }
-    await audit('UPDATE', pageId, {
-      tool: 'web:pages.show_in_student_menu',
-      field: 'show_in_student_menu',
-      value: show_in_student_menu,
-    });
     return { success: true };
   }
 

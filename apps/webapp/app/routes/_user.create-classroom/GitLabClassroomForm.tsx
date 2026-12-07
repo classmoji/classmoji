@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { GITLAB_ANTD_BUTTON, GITLAB_BUTTON_LOGO } from '~/components/ui/gitlabButton';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useNavigate, useSearchParams } from 'react-router';
-import { Alert, Button, Card, Form, Input, Select, message } from 'antd';
+import { Alert, App, Button, Card, Form, Input, Select } from 'antd';
 
 import { useGlobalFetcher } from '~/hooks';
 import { ActionTypes } from '~/constants';
@@ -40,18 +40,22 @@ const CONNECT_OUTCOMES: Record<string, { type: 'success' | 'error' | 'warning'; 
 const GitLabClassroomForm = ({
   gitlab,
   importableClassrooms,
-  quizzesVisible,
+  quizzesOffered,
+  onPro,
   providerSwitch,
 }: {
   gitlab: GitLabOptions;
   importableClassrooms: ImportableClassroom[];
-  /** Quiz import is offered to Pro creators only (see the route loader). */
-  quizzesVisible: boolean;
+  /** Quiz import is offered wherever the quiz runtime is configured (see the route loader). */
+  quizzesOffered: boolean;
+  /** The creator is on Pro (so is the new class). */
+  onPro: boolean;
   providerSwitch: React.ReactNode;
 }) => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { fetcher, notify } = useGlobalFetcher();
+  const { message } = App.useApp();
   const [groupId, setGroupId] = useState<number | null>(gitlab.groups[0]?.id ?? null);
   const [name, setName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
@@ -74,6 +78,7 @@ const GitLabClassroomForm = ({
     pages: true,
     slides: true,
     modules: true,
+    forms: true,
     duplicateTemplates: true,
   });
 
@@ -89,13 +94,13 @@ const GitLabClassroomForm = ({
     if (!data?.classroomSlug) return;
     if (data.activation_warning) message.warning(data.activation_warning, 10);
     navigate(`/admin/${data.classroomSlug}/dashboard`);
-  }, [data, navigate]);
+  }, [data, navigate, message]);
 
   const submit = () => {
     let importConfig = null;
     const anySelection = selectedModules.size > 0 || Object.values(importSelections).some(Boolean);
     if (importEnabled && sourceClassroomId && anySelection) {
-      const { pages, slides, modules, duplicateTemplates, ...config } = importSelections;
+      const { pages, slides, modules, forms, duplicateTemplates, ...config } = importSelections;
       importConfig = {
         sourceClassroomId,
         repositories: Array.from(selectedModules.entries()).map(([id, cfg]) => ({
@@ -103,7 +108,7 @@ const GitLabClassroomForm = ({
           includeQuizzes: cfg.includeQuizzes || false,
         })),
         config,
-        content: { pages, slides, modules, duplicateTemplates },
+        content: { pages, slides, modules, forms, duplicateTemplates },
       };
     }
     send({
@@ -143,7 +148,7 @@ const GitLabClassroomForm = ({
       {providerSwitch}
 
       {outcome && (
-        <Alert type={outcome.type} showIcon message={outcome.text} style={{ marginBottom: 16 }} />
+        <Alert type={outcome.type} showIcon title={outcome.text} style={{ marginBottom: 16 }} />
       )}
 
       {!gitlab.connection ? (
@@ -182,7 +187,7 @@ const GitLabClassroomForm = ({
             <Alert
               type="error"
               showIcon
-              message="Gitlab refused the connection"
+              title="Gitlab refused the connection"
               description={`${gitlab.error} Reconnect Gitlab to continue.`}
               action={
                 <Button size="small" href={CONNECT_URL}>
@@ -194,7 +199,7 @@ const GitLabClassroomForm = ({
             <Alert
               type="warning"
               showIcon
-              message="No Gitlab groups available"
+              title="No Gitlab groups available"
               description="You need to be an Owner or Maintainer of a Gitlab group. Create one on Gitlab, then reload this page."
             />
           ) : (
@@ -249,14 +254,15 @@ const GitLabClassroomForm = ({
                     setSelectedModules={setSelectedModules}
                     importSelections={importSelections}
                     setImportSelections={setImportSelections}
-                    quizzesVisible={quizzesVisible}
+                    quizzesOffered={quizzesOffered}
+                    onPro={onPro}
                     isGitLab
                   />
                 </div>
               )}
 
               {data?.error && (
-                <Alert type="error" showIcon message={data.error} style={{ marginBottom: 16 }} />
+                <Alert type="error" showIcon title={data.error} style={{ marginBottom: 16 }} />
               )}
 
               <div className="flex justify-end gap-3">

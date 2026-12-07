@@ -5,6 +5,10 @@
  * resolves the target from the DB and builds the removal-task payload ENTIRELY
  * server-side (closing the web route's client-supplied `data.user` hole), and
  * refuses unknown / cross-classroom / non-student targets with scopedNotFound.
+ * Add hands the roster service its actor, which writes the row; remove writes
+ * the request row itself and carries its actor in the run payload, for the
+ * completion row the run writes (both pinned in @classmoji/services'
+ * peopleAudit integration test).
  * @classmoji/tasks and @trigger.dev/sdk are mocked — no real emails or GitHub.
  */
 
@@ -35,7 +39,13 @@ vi.mock('@classmoji/services', () => ({
       findByClassroomAndUser: (...a: unknown[]) => mocks.findByClassroomAndUser(...a),
     },
     classroom: { findById: (...a: unknown[]) => mocks.classroomFindById(...a) },
-    audit: { create: (...a: unknown[]) => mocks.auditCreate(...a) },
+    audit: {
+      create: (...a: unknown[]) => mocks.auditCreate(...a),
+      record: (row: unknown) =>
+        import('../../__tests__/support/auditRecord.ts').then(m =>
+          m.recordThrough(r => mocks.auditCreate(r))(row)
+        ),
+    },
   },
   buildRemoveUserPayload,
 }));
@@ -56,7 +66,8 @@ vi.mock('@trigger.dev/sdk', () => ({
   tasks: { trigger: (...a: unknown[]) => mocks.taskTrigger(...a) },
 }));
 
-const { rosterAddStudentTool, rosterRemoveStudentTool } = await import('../roster.ts');
+const { rosterAddStudentTool, rosterRemoveStudentTool, REMOVAL_TRIGGER_TIMEOUT_MS } =
+  await import('../roster.ts');
 
 const CTX: ToolContext = {
   viewer: { userId: 'owner-1', clientId: 'c', scopes: new Set(['read', 'write']) },
@@ -68,6 +79,17 @@ const CTX: ToolContext = {
     classroom: { settings: {} },
   },
 } as unknown as ToolContext;
+
+/** The actor the tools hand the services: the caller, as `serviceActor` builds it. */
+const ACTOR = (tool: string) => ({
+  userId: 'owner-1',
+  role: 'OWNER',
+  tool,
+  impersonatedBy: null,
+  clientId: 'c',
+  via: 'mcp',
+});
+const WRITTEN = { written: 1, missed: 0 };
 
 function parse(result: { content: Array<{ text: string }> }) {
   return JSON.parse(result.content[0].text);
@@ -94,6 +116,7 @@ describe('roster_add_student', () => {
       invalid: [],
       emails: [{ payload: { to: 'a@x.edu', template: { id: 'roster-added', variables: {} } } }],
       activations: [],
+      audit: WRITTEN,
     });
 
     const payload = parse(await rosterAddStudentTool.handler(ARGS, CTX));
@@ -104,13 +127,16 @@ describe('roster_add_student', () => {
       classroomId: 'class-1',
       students: ARGS.students,
       signInvite: expect.any(Function),
+      // The service records the add for the caller.
+      actor: ACTOR('roster_add_student'),
     });
     // One batched request for the whole roster, not one per recipient.
     expect(mocks.batchTrigger).toHaveBeenCalledTimes(1);
     expect(mocks.batchTrigger).toHaveBeenCalledWith({
       emails: [{ to: 'a@x.edu', template: { id: 'roster-added', variables: {} } }],
     });
-    expect((mocks.auditCreate.mock.calls[0][0] as { action: string }).action).toBe('CREATE');
+    // The tool writes no row of its own.
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('does not batch-trigger when the service returns no emails', async () => {
@@ -121,6 +147,7 @@ describe('roster_add_student', () => {
       invalid: [],
       emails: [],
       activations: [],
+      audit: WRITTEN,
     });
     await rosterAddStudentTool.handler(ARGS, CTX);
     expect(mocks.batchTrigger).not.toHaveBeenCalled();
@@ -134,12 +161,16 @@ describe('roster_add_student', () => {
       invalid: [],
       emails: [{ payload: { to: 'a@x.edu', template: { id: 'roster-added', variables: {} } } }],
       activations: [],
+      audit: WRITTEN,
     });
     mocks.batchTrigger.mockRejectedValue(new Error('trigger down'));
 
     await expect(rosterAddStudentTool.handler(ARGS, CTX)).rejects.toThrow('trigger down');
-    // The audit was written BEFORE the failing email send — mutation not stranded.
-    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    // The service wrote its row before it returned, so BEFORE the failing
+    // email send — the mutation is not stranded.
+    expect(mocks.addStudents.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.batchTrigger.mock.invocationCallOrder[0]
+    );
   });
 
   it('reports students already in the class separately from added and invited', async () => {
@@ -150,6 +181,7 @@ describe('roster_add_student', () => {
       invalid: [],
       emails: [{ payload: { to: 'b@x.edu', template: { id: 'roster-invited', variables: {} } } }],
       activations: [],
+      audit: WRITTEN,
     });
 
     const payload = parse(await rosterAddStudentTool.handler(ARGS, CTX));
@@ -161,16 +193,9 @@ describe('roster_add_student', () => {
       invalid: [],
       total: 2,
     });
-    // Only the invitee is emailed; the audit row carries the count, not addresses.
+    // Only the invitee is emailed.
     expect(mocks.batchTrigger).toHaveBeenCalledWith({
       emails: [{ to: 'b@x.edu', template: { id: 'roster-invited', variables: {} } }],
-    });
-    const row = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
-    expect(row.data).toMatchObject({
-      tool: 'roster_add_student',
-      added: 0,
-      invited: 1,
-      already_enrolled: 1,
     });
   });
 
@@ -233,10 +258,155 @@ describe('roster_remove_student', () => {
     });
     // The classroom id/slug and the git-org fields the provider factory needs.
     expect(arg[1].payload.classroom).toEqual({ id: 'class-1', slug: 'w26' });
+    // Who the run records the completed removal for: the caller (no admin
+    // outside View as).
+    expect(arg[1].payload.auditActor).toEqual({
+      userId: 'owner-1',
+      role: 'OWNER',
+      tool: 'roster_remove_student',
+      clientId: 'c',
+      via: 'mcp',
+    });
 
     const audit = mocks.auditCreate.mock.calls[0][0] as { action: string; data: { login: string } };
     expect(audit.action).toBe('DELETE');
     expect(audit.data.login).toBe('alice');
+  });
+
+  it('records the removal as requested, not done: the task removes the membership later', async () => {
+    mocks.findByGitUsername.mockResolvedValue({ id: 'stu-1', login: 'alice' });
+    mocks.findByClassroomAndUser.mockResolvedValue({
+      has_accepted_invite: true,
+      user: { id: 'stu-1', login: 'alice', name: 'Alice' },
+    });
+    mocks.taskTrigger.mockResolvedValue({ id: 'run-1' });
+    mocks.auditCreate.mockResolvedValue({ id: 'audit-1' });
+
+    const payload = parse(await rosterRemoveStudentTool.handler(ARGS, CTX));
+
+    expect(payload).toMatchObject({ success: true, queued: true });
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.taskTrigger).toHaveBeenCalledTimes(1);
+    // The row is written once the run was accepted, and records the request,
+    // not the removal (the run is not waited for).
+    expect(mocks.auditCreate.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.taskTrigger.mock.invocationCallOrder[0]
+    );
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      resource_type: 'STUDENT_ROSTER',
+      resource_id: 'stu-1',
+      action: 'DELETE',
+      data: { tool: 'roster_remove_student', user_id: 'stu-1', removal: 'requested' },
+    });
+  });
+
+  const enrolled = () => {
+    mocks.findByGitUsername.mockResolvedValue({ id: 'stu-1', login: 'alice' });
+    mocks.findByClassroomAndUser.mockResolvedValue({
+      id: 'm-stu-1',
+      has_accepted_invite: true,
+      user: { id: 'stu-1', login: 'alice', name: 'Alice' },
+    });
+  };
+
+  it('triggers once (no SDK retries), keyed to the membership', async () => {
+    enrolled();
+    mocks.taskTrigger.mockResolvedValue({ id: 'run-1' });
+
+    await rosterRemoveStudentTool.handler(ARGS, CTX);
+
+    const [, , options, requestOptions] = mocks.taskTrigger.mock.calls[0];
+    expect(options).toEqual({
+      idempotencyKey: 'roster-remove-student:class-1:m-stu-1',
+      idempotencyKeyTTL: '2m',
+    });
+    expect(requestOptions).toEqual({ retry: { maxAttempts: 1 } });
+  });
+
+  it('a trigger that fails: an error saying nothing was started, and no row', async () => {
+    enrolled();
+    mocks.taskTrigger.mockRejectedValue(new Error('Trigger.dev unavailable'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      // A definite rejection: nothing was started, and it says so.
+      await expect(rosterRemoveStudentTool.handler(ARGS, CTX)).rejects.toMatchObject({
+        kind: 'internal',
+        message:
+          'The removal was not started: the background job service did not accept it. Nothing ' +
+          'was changed and the student is still enrolled. Call roster_remove_student again; a ' +
+          'repeat starts at most one removal.',
+      });
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledWith(
+        '[mcp] remove_user_from_organization trigger failed:',
+        expect.any(Error)
+      );
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('a trigger that does not answer in time says the removal may have started, and writes no row', async () => {
+    enrolled();
+    mocks.taskTrigger.mockImplementation(() => new Promise(() => {}));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      const pending = rosterRemoveStudentTool.handler(ARGS, CTX);
+      const settled = expect(pending).rejects.toMatchObject({
+        kind: 'internal',
+        message:
+          'The background job service did not answer in time, so the removal may or may not ' +
+          'have started. Check get_roster in a minute; calling roster_remove_student again ' +
+          'within two minutes will not start a second removal.',
+      });
+      await vi.advanceTimersByTimeAsync(REMOVAL_TRIGGER_TIMEOUT_MS);
+      await settled;
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      logged.mockRestore();
+    }
+  });
+
+  it('a trigger that does not answer in time fails within the budget; a retry within the key gets the same run', async () => {
+    enrolled();
+    // Trigger.dev as the idempotency key makes it: one run per key. The first
+    // request reaches it but its answer never comes back in time.
+    const runs = new Map<string, string>();
+    let calls = 0;
+    mocks.taskTrigger.mockImplementation(
+      (_id: string, _payload: unknown, options: { idempotencyKey: string }) => {
+        if (!runs.has(options.idempotencyKey)) {
+          runs.set(options.idempotencyKey, `run-${runs.size + 1}`);
+        }
+        const run = { id: runs.get(options.idempotencyKey) };
+        return ++calls === 1 ? new Promise(() => {}) : Promise.resolve(run);
+      }
+    );
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      const first = rosterRemoveStudentTool.handler(ARGS, CTX);
+      const settled = expect(first).rejects.toMatchObject({
+        kind: 'internal',
+        message: expect.stringMatching(/^The background job service did not answer in time/),
+      });
+      await vi.advanceTimersByTimeAsync(REMOVAL_TRIGGER_TIMEOUT_MS);
+      await settled;
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+
+      const retry = parse(await rosterRemoveStudentTool.handler(ARGS, CTX));
+      expect(retry).toMatchObject({ success: true, queued: true });
+      expect(mocks.taskTrigger).toHaveBeenCalledTimes(2);
+      // Exactly one removal run, and one request row (the retry's).
+      expect([...runs.values()]).toEqual(['run-1']);
+      expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      logged.mockRestore();
+    }
   });
 
   it('sends the task only the fields it reads', async () => {
@@ -269,6 +439,7 @@ describe('roster_remove_student', () => {
     ];
     expect(Object.keys(payload).sort()).toEqual([
       'actorUserId',
+      'auditActor',
       'classroom',
       'gitOrganization',
       'role',

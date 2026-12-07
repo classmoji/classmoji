@@ -31,6 +31,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   });
 
   await addClassroomAuditLog({
+    request,
     classroomId: classroom.id,
     userId,
     role: membership!.role,
@@ -42,7 +43,6 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       repos: result.repoCount,
       commits: result.rows.length,
     },
-    dedupe: false,
   });
 
   const date = new Date().toISOString().slice(0, 10);

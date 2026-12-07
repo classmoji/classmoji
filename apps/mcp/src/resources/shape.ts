@@ -211,6 +211,8 @@ export interface SubmissionLike {
     is_published?: boolean;
     tokens_per_hour?: number | null;
     weight?: number;
+    /** Where the assignment's feedback reaches the student (IN_APP, ISSUE, PULL_REQUEST). */
+    feedback_place?: string | null;
   } | null;
   git_repo?: {
     id: string;

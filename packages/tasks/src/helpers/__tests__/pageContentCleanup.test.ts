@@ -392,4 +392,25 @@ describe('runPageCleanup', () => {
     // The unfixable page is printed even though nothing in it changes.
     expect(f.lines.map(line => line.split('\t')[1])).toEqual(['a', 'b']);
   });
+
+  it('a heading level stored loosely is named, not counted as a page that does not open', async () => {
+    const f = fakes([page('a')], {
+      live: { a: { kind: 'live', blocks: [para('ok', [run('fine')])] } },
+    });
+    const summary = await runPageCleanup(
+      {
+        ...f.deps,
+        remainingProblems: () => ['h: heading level must be 1, 2, 3, 4, 5 or 6 (it is "2 ")'],
+      },
+      { kind: 'all' },
+      { apply: false }
+    );
+    expect(summary.pages[0]).toMatchObject({
+      status: 'clean',
+      note: 'heading level stored loosely, draws fine: h: heading level must be 1, 2, 3, 4, 5 or 6 (it is "2 ")',
+    });
+    expect(summary.pages[0].stillInvalid).toBeUndefined();
+    expect(summary.stillInvalid).toBe(0);
+    expect(summary.counts.unfixable ?? 0).toBe(0);
+  });
 });

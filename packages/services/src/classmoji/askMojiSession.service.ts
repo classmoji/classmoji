@@ -17,7 +17,7 @@
  * unusable one `findOrCreate` closed without a create: UPDATE with
  * `reason: 'unusable'`), and a
  * rating set, changed or cleared (CREATE / UPDATE / DELETE `ASK_MOJI_FEEDBACK`,
- * `resource_id` = the feedback row, `dedupe: false`, `data.value` = the
+ * `resource_id` = the feedback row, `data.value` = the
  * rating or null). Reading one's own conversation is not audited. A failed
  * audit write is logged and the action stands.
  *
@@ -43,6 +43,7 @@ import {
   type AskMojiSuggestion,
   type AskMojiUIMessage,
 } from '@classmoji/utils/ask-moji';
+import { reportError } from '@classmoji/utils/error-report';
 import getPrisma from '@classmoji/database';
 import * as askMojiChat from './askMojiChat.service.ts';
 import * as askMojiFeedback from './askMojiFeedback.service.ts';
@@ -109,6 +110,7 @@ export const askMojiAvailable = async (i: {
     pro = (await canUseSyllabusBot(i.classroomId)).allowed;
   } catch (error) {
     console.error('[askMojiSession] Pro lookup failed', error);
+    reportError(error, { surface: 'ask_moji.pro_lookup', extra: { classroomId: i.classroomId } });
   }
   if (!pro) return { available: false, reason: 'PRO_REQUIRED' };
   if (!settings?.syllabus_bot_enabled) return { available: false, reason: 'NOT_ENABLED' };
@@ -160,31 +162,25 @@ const scopeOf = (a: AskMojiAccess): askMojiChat.AskMojiScope => ({
 const writeAudit = async (
   a: AskMojiAccess,
   row: {
-    resourceType: string;
+    resourceType: (typeof ASK_MOJI_AUDIT)[keyof typeof ASK_MOJI_AUDIT];
     resourceId: string;
     action: 'CREATE' | 'UPDATE' | 'DELETE';
     data: Record<string, unknown>;
   }
 ) => {
-  try {
-    await audit.create(
-      {
-        user_id: a.userId,
-        classroom_id: a.classroom.id,
-        role: a.highestRole,
-        resource_type: row.resourceType,
-        resource_id: row.resourceId,
-        action: row.action,
-        data: {
-          ...row.data,
-          ...(a.impersonation ? { impersonated_by: a.impersonation.by } : {}),
-        } as never,
-      },
-      { dedupe: false }
-    );
-  } catch (error) {
-    console.error('[askMojiSession] audit write failed', error);
-  }
+  // After the change: a failed write is reported (`audit_miss`), never thrown.
+  await audit.record({
+    user_id: a.userId,
+    classroom_id: a.classroom.id,
+    role: a.highestRole,
+    resource_type: row.resourceType,
+    resource_id: row.resourceId,
+    action: row.action,
+    data: {
+      ...row.data,
+      ...(a.impersonation ? { impersonated_by: a.impersonation.by } : {}),
+    } as never,
+  });
 };
 
 // ─── Start ──────────────────────────────────────────────────────────────────

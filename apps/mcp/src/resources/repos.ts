@@ -22,12 +22,26 @@
  *     API must not.
  *   - The student nav flag show_repos=false returns {enabled:false} for
  *     students (nav parity; staff unaffected).
+ *   - Staff rows carry each assignment's submission_mode and feedback_place
+ *     (what assignment_update's feedback_place rule reads).
+ *   - A student's own submission carries `feedback` (see below).
  *
  * grades-mine (STUDENT self):
  *   Repository submissions mirror the student dashboard's feedback list:
- *   filter = assignment.grades_released && grades.length > 0 —
- *   grades_released is the SOLE visibility gate for them. Same DTO fields
- *   (grader identity narrowed to id+name). Queries are classroom_id-scoped
+ *   filter = assignment.grades_released && (grades.length > 0 || it has an
+ *   in-app feedback text the student may read) — grades_released is the SOLE
+ *   visibility gate for them. An issue link alone does not list a submission
+ *   (every ISSUE-mode submission has one); it rides on the entries listed. Same DTO fields (grader identity narrowed to id+name).
+ *
+ *   Submission feedback (both reads): `feedback` is built ONLY by
+ *   `studentFeedbackView` (@classmoji/utils), the builder the web's
+ *   Assignments page uses, over `submissionFeedback.releasedTextsForStudent`
+ *   (the caller's own released in-app texts, ownership and release checked in
+ *   its query again): null until the assignment's grades are released; then
+ *   {place:'IN_APP', text, author_name, updated_at} when a text exists, or
+ *   {place:'ISSUE', url} (the submission's issue). A failed read of the texts
+ *   is reported and the rows go out without in-app feedback, as the web's
+ *   Assignments page degrades (issue links are built without a read). Queries are classroom_id-scoped
  *   (not slug-scoped like helper.findAllAssignmentsForStudent) because slugs
  *   are only unique per git org.
  *
@@ -47,8 +61,8 @@
  *   (`helper.gradeSummaryForStudent` over the submissions read above, which
  *   go through the same `findForUser` include as the dashboard's
  *   `findAllAssignmentsForStudent`). Where the owner released final grades
- *   and the student has one: `final_grade: {letter}` (the gradebook's Letter
- *   column, override included) and no estimated_grade. Otherwise, where the
+ *   and the student has one: `final_grade: {letter}` (the gradebook's Override
+ *   where set, else its Letter) and no estimated_grade. Otherwise, where the
  *   owner turned on `show_grades_to_students`: `estimated_grade`, over
  *   released grades only and never the override; null when there is nothing
  *   to estimate or the read failed (logged), as on the dashboard. Both keys
@@ -56,12 +70,16 @@
  */
 
 import getPrisma from '@classmoji/database';
+import { reportError } from '@classmoji/utils/error-report';
 import { ClassmojiService } from '@classmoji/services';
 import {
   countingQuizScore,
   effectiveDeadline,
   effectiveTokensPerHour,
   isReleased,
+  studentFeedbackView,
+  type GitWebContext,
+  type StoredSubmissionFeedback,
 } from '@classmoji/utils';
 import type { ResourceDefinition, ToolContext } from '../mcp/registry.ts';
 import { emojiFor, loadQuizEmojiScale, studentQuizGradeView } from '../tools/quizGradeEmoji.ts';
@@ -93,6 +111,8 @@ interface AssignmentRow {
   tokens_per_hour: number | null;
   release_at?: Date | null;
   grades_released: boolean;
+  submission_mode?: string | null;
+  feedback_place?: string | null;
 }
 
 interface RepositoryRow {
@@ -125,7 +145,10 @@ export const GRADES_MINE_DESCRIPTION =
   'your late penalty (late_hours 0; a quiz you never took still counts 0). final_grade {letter}, present once the instructor releases final grades, ' +
   'is your final course grade. Otherwise estimated_grade, present only where the instructor ' +
   'shows it, is the estimate on your dashboard from released grades: {kind:"letter",letter,' +
-  'count} or {kind:"emoji",emoji,count}; null when there is none. Students only.';
+  'count} or {kind:"emoji",emoji,count}; null when there is none. Each submission has ' +
+  'feedback once released: {place:"IN_APP",text,author_name,updated_at}, {place:"ISSUE",url} ' +
+  '(read it on the issue) or null; one with an in-app text and no grade is listed too. ' +
+  'Students only.';
 
 /** The viewer's own GitRepoAssignments in this classroom (individual + team). */
 export async function findMySubmissions(ctx: ToolContext): Promise<SubmissionLike[]> {
@@ -143,16 +166,66 @@ export async function findMySubmissions(ctx: ToolContext): Promise<SubmissionLik
   })) as SubmissionLike[];
 }
 
+/**
+ * The feedback the caller may read on each of their own submissions, keyed by
+ * submission id (see the header): one read of their released in-app texts for
+ * all of `submissions`, then the one builder per submission.
+ */
+async function myFeedback(
+  ctx: ToolContext,
+  submissions: readonly SubmissionLike[],
+  git: GitWebContext | null
+) {
+  let texts: Map<string, StoredSubmissionFeedback>;
+  try {
+    texts = await ClassmojiService.submissionFeedback.releasedTextsForStudent({
+      userId: ctx.viewer.userId,
+      submissions,
+    });
+  } catch (error: unknown) {
+    const { classroomId } = classroomCtx(ctx);
+    console.error('[mcp] student feedback read failed', { classroomId }, error);
+    reportError(error, {
+      surface: 'mcp.student_feedback.read',
+      tags: { classroom_id: classroomId },
+    });
+    texts = new Map();
+  }
+  return new Map(
+    submissions.map(s => {
+      const view = studentFeedbackView({
+        assignment: s.assignment,
+        feedback: texts.get(s.id) ?? null,
+        issueUrl: issueUrl(git, s),
+      });
+      return [
+        s.id,
+        view === null
+          ? null
+          : view.place === 'IN_APP'
+            ? {
+                place: view.place,
+                text: view.text,
+                author_name: view.authorName,
+                updated_at: view.updatedAt,
+              }
+            : { place: view.place, url: view.url },
+      ] as const;
+    })
+  );
+}
+
 export const reposResource: ResourceDefinition = {
   name: 'repos',
   uriTemplate: 'classmoji://{org}/{slug}/repos',
   title: 'Assignment containers (repos)',
   description:
     'Assignment containers ("repos") with their due-dated assignments. Staff see all incl. ' +
-    'unpublished, each assignment with the module_id it belongs to; students see published-only ' +
+    'unpublished, each assignment with the module_id it belongs to, its submission_mode and ' +
+    'feedback_place; students see published-only ' +
     'containers they have a git repo for, with their own submission status per assignment ' +
-    '(grades only after release) and its `availability` (OPEN, SCHEDULED with `opens_at`, or ' +
-    'PREPARING: released, not in their repository yet).',
+    '(grades and feedback only after release) and its `availability` (OPEN, SCHEDULED with ' +
+    '`opens_at`, or PREPARING: released, not in their repository yet).',
   scope: 'read',
   roles: MEMBER,
   handler: async (_vars, ctx) => {
@@ -218,6 +291,10 @@ export const reposResource: ResourceDefinition = {
             grader_deadline: a.grader_deadline ?? null,
             release_at: a.release_at ?? null,
             grades_released: a.grades_released,
+            // How it is submitted, and where its feedback reaches the student
+            // (ISSUE only with submission_mode ISSUE).
+            submission_mode: a.submission_mode ?? null,
+            feedback_place: a.feedback_place ?? null,
             ...price(a.tokens_per_hour),
             // What assignment_update description edits: the issue body in
             // ISSUE mode, the instructions in REPO mode.
@@ -237,6 +314,7 @@ export const reposResource: ResourceDefinition = {
       submissions.map(s => s.git_repo?.repository_id).filter(Boolean)
     );
     const byAssignment = new Map(submissions.map(s => [s.assignment?.id, s]));
+    const feedback = await myFeedback(ctx, submissions, git);
     const now = new Date();
 
     return {
@@ -279,6 +357,8 @@ export const reposResource: ResourceDefinition = {
                     // Locked decision 7: grades only after release.
                     grades: a.grades_released ? gradeRefs(mine.grades) : [],
                     graders: graderRefs(mine.graders),
+                    // Null until release, by the one builder (see the header).
+                    feedback: feedback.get(mine.id) ?? null,
                   }
                 : null,
             };
@@ -453,6 +533,7 @@ async function myGradeSummary(ctx: ToolContext, submissions: SubmissionLike[]) {
     });
   } catch (error: unknown) {
     console.error('[mcp grades-mine] grade summary failed', { classroomId, userId }, error);
+    reportError(error, { surface: 'mcp.grades_mine.summary', tags: { classroom_id: classroomId } });
     return null;
   }
 }
@@ -492,10 +573,16 @@ export const gradesMineResource: ResourceDefinition = {
         : Promise.resolve(undefined),
     ]);
     const git = orgGit(ctx);
+    const feedback = await myFeedback(ctx, submissions, git);
 
-    // The student dashboard's exact feedback filter: released AND has grades.
+    // Released, AND graded or carrying an in-app text the student may read
+    // (the builder answers null before release, so a text never shows an
+    // unreleased submission). An issue link alone lists nothing: every
+    // ISSUE-mode submission has one.
     const released = submissions.filter(
-      s => s.assignment?.grades_released && (s.grades?.length ?? 0) > 0
+      s =>
+        s.assignment?.grades_released &&
+        ((s.grades?.length ?? 0) > 0 || feedback.get(s.id)?.place === 'IN_APP')
     );
 
     return {
@@ -510,6 +597,7 @@ export const gradesMineResource: ResourceDefinition = {
         grades: gradeRefs(s.grades),
         graders: graderRefs(s.graders),
         issue_url: issueUrl(git, s),
+        feedback: feedback.get(s.id) ?? null,
       })),
       // Absent where the classroom hides quizzes: no trace of them.
       ...(quizGrades ? { quiz_grades: quizGrades } : {}),

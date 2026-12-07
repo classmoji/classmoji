@@ -1,4 +1,6 @@
 import { assertProTier, requireClassroomStaff } from '@classmoji/auth/server';
+import { refusalRecorded } from '@classmoji/auth/refusal-audit';
+import type { AuditResourceType } from '@classmoji/services/audit-resource-types';
 
 /**
  * The classroom-status mutation gate, re-exported from the platform package it
@@ -29,7 +31,7 @@ export { formMutationBlocked } from '@classmoji/auth/server';
  */
 
 /** The forms vocabulary in audit rows, shared with the webapp redirect route. */
-const FORMS_RESOURCE = 'FORMS';
+const FORMS_RESOURCE = 'FORMS' as const satisfies AuditResourceType;
 
 /**
  * Redirect a session-less caller to the webapp login, the way `root.tsx` does,
@@ -56,6 +58,8 @@ export interface FormAdminContext {
   userId: string;
   classroom: { id: string; slug: string; name?: string | null; status?: string };
   membership: { role: string };
+  /** The platform admin viewing as `userId` ("View as"), else null: for audit rows. */
+  impersonatedBy: string | null;
 }
 
 /**
@@ -73,7 +77,11 @@ export interface FormAdminContext {
 export async function assertFormAdmin(
   classroomSlug: string,
   { request, url }: { request: Request; url: URL },
-  options: { action?: string } = {}
+  options: {
+    action?: string;
+    /** For a write: the tool a plan refusal is recorded under (an ACCESS_DENIED row, reason `plan`). */
+    writeTool?: string;
+  } = {}
 ): Promise<FormAdminContext> {
   let access;
   try {
@@ -86,7 +94,22 @@ export async function assertFormAdmin(
     throw thrown;
   }
 
-  await assertProTier(classroomSlug);
+  if (options.writeTool) {
+    const gate = access as unknown as FormAdminContext;
+    await refusalRecorded(
+      request,
+      {
+        userId: gate.userId,
+        classroom: gate.classroom,
+        role: gate.membership?.role,
+        impersonatedBy: gate.impersonatedBy,
+      },
+      { tool: options.writeTool, reason: 'plan' },
+      () => assertProTier(classroomSlug)
+    );
+  } else {
+    await assertProTier(classroomSlug);
+  }
 
   return access as unknown as FormAdminContext;
 }

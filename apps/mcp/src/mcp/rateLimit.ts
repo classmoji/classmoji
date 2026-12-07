@@ -83,6 +83,15 @@ export function tryConsume(key: string, config: RateLimitConfig = DEFAULT_RATE_L
   return true;
 }
 
+/**
+ * Give back the token a call took from the bucket for `key` (never past its
+ * capacity), for a budget that counts only calls that made something.
+ */
+export function giveBack(key: string, config: RateLimitConfig = DEFAULT_RATE_LIMIT): void {
+  const bucket = buckets.get(key);
+  if (bucket) bucket.tokens = Math.min(config.capacity, bucket.tokens + 1);
+}
+
 /** Test helper: clear all buckets. */
 export function resetRateLimits(): void {
   buckets.clear();

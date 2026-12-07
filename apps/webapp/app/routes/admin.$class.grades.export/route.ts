@@ -18,6 +18,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const gradebook = await ClassmojiService.gradebookExport.buildGradebookExport(classroom);
 
   await addClassroomAuditLog({
+    request,
     classroomId: classroom.id,
     userId,
     role: membership!.role,
@@ -28,7 +29,6 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       students: gradebook.studentCount,
       assignments: gradebook.assignmentCount,
     },
-    dedupe: false,
   });
 
   const date = new Date().toISOString().slice(0, 10);

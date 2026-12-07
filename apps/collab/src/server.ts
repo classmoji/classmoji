@@ -45,6 +45,7 @@ import {
   type SlidePointer,
 } from '@classmoji/collab';
 import { DEFAULT_COLLAB_PORT } from '@classmoji/collab/env';
+import { reportError } from '@classmoji/utils/error-report';
 
 import {
   AccessRechecker,
@@ -63,12 +64,16 @@ import {
 import { durationMs, type CheckpointTrigger } from './checkpoint.ts';
 import type { CollabConfig } from './config.ts';
 import { handleRequest } from './http.ts';
-import { recordAudit, type AuditSink } from './audit.ts';
+import { reportingHook } from './report.ts';
+import { flushPendingAudit, noteSkippedAudit, recordAudit, type AuditSink } from './audit.ts';
 import { summarizeStructure, watchDeckStructure, type StructuralOp } from './structureAudit.ts';
 import { currentEpoch, isReseedMarker, type CollabDocStore } from './store/types.ts';
 import { CheckpointWarmer } from './warm.ts';
 
 export { DEFAULT_COLLAB_PORT };
+
+/** How long a shutdown waits for audit rows still being written. */
+const AUDIT_FLUSH_MS = 2_000;
 
 /** The port from COLLAB_PORT, else the default. */
 export function collabPort(env: NodeJS.ProcessEnv = process.env): number {
@@ -308,43 +313,55 @@ export class CollabRuntime {
       onRequest: payload => handleRequest(payload, this),
       extensions: [
         new Database({
+          // fetch reports through asAuthError; a failed store is only logged
+          // by Hocuspocus (the doc stays in memory), so it is reported here.
           fetch: payload => this.fetch(payload),
-          store: payload => this.store(payload),
+          store: reportingHook('store', payload => this.store(payload)),
         }),
         {
           extensionName: 'classmoji-collab',
-          afterLoadDocument: async payload => this.afterLoad(payload),
-          connected: async ({ connection, requestHeaders, context, documentName }) => {
-            const entry = this.loaded.get(documentName);
-            if (entry) entry.humanLeft = false;
-            this.rechecker.track(
-              connection as Connection<CollabConnectionContext>,
-              requestHeaders.get('cookie') ?? ''
-            );
-            this.auditConnection('COLLAB_JOIN', context);
-            // Sockets are people (agents edit over direct connections).
-            const classroomId =
-              entry?.classroomId ?? (context as Partial<CollabConnectionContext>)?.classroomId;
-            if (classroomId) this.warmer?.connected(classroomId);
-            // A client that reconnects still knows the agents' old states and
-            // ignores them sent again unchanged (same clock): send them anew.
-            this.republishAgents(documentName);
-          },
-          onChange: async payload => this.onChange(payload),
-          onDisconnect: async payload => {
+          afterLoadDocument: reportingHook('after_load', async payload => this.afterLoad(payload)),
+          connected: reportingHook(
+            'connected',
+            async ({ connection, requestHeaders, context, documentName }) => {
+              const entry = this.loaded.get(documentName);
+              if (entry) entry.humanLeft = false;
+              this.rechecker.track(
+                connection as Connection<CollabConnectionContext>,
+                requestHeaders.get('cookie') ?? ''
+              );
+              this.auditConnection('COLLAB_JOIN', context);
+              // Sockets are people (agents edit over direct connections).
+              const classroomId =
+                entry?.classroomId ?? (context as Partial<CollabConnectionContext>)?.classroomId;
+              if (classroomId) this.warmer?.connected(classroomId);
+              // A client that reconnects still knows the agents' old states and
+              // ignores them sent again unchanged (same clock): send them anew.
+              this.republishAgents(documentName);
+            }
+          ),
+          onChange: reportingHook('change', async payload => this.onChange(payload)),
+          onDisconnect: reportingHook('disconnect', async payload => {
             this.auditConnection('COLLAB_LEAVE', payload.context);
             const classroomId =
               this.loaded.get(payload.documentName)?.classroomId ??
               (payload.context as Partial<CollabConnectionContext> | undefined)?.classroomId;
             if (classroomId) this.warmer?.disconnected(classroomId);
             await this.onLastLeave(payload);
-          },
-          afterStoreDocument: async payload => this.afterStore(payload),
+          }),
+          afterStoreDocument: reportingHook('after_store', async payload =>
+            this.afterStore(payload)
+          ),
           afterUnloadDocument: async ({ documentName }) => {
             this.loaded.delete(documentName);
           },
           onListen: async () => this.rechecker.start(),
-          onDestroy: async () => this.rechecker.stop(),
+          // Runs once every connection has closed, before the process exits
+          // on a signal: the rows still being written get a short while.
+          onDestroy: async () => {
+            this.rechecker.stop();
+            await flushPendingAudit(AUDIT_FLUSH_MS);
+          },
         },
       ],
     });
@@ -433,7 +450,7 @@ export class CollabRuntime {
           cause: err,
         });
       }
-      throw asAuthError(err, `loading ${documentName}`);
+      throw asAuthError(err, `loading ${documentName}`, { stage: 'load', documentName });
     }
   }
 
@@ -593,15 +610,28 @@ export class CollabRuntime {
   /**
    * One audit row per structural transaction from an editor: UPDATE on the
    * deck like deck_apply's, with the same `{ op, id }` entries, so "who
-   * deleted slide X" is one query over people and agents. `value` keeps two
-   * different edits in the dedup window apart.
+   * deleted slide X" is one query over people and agents. `value` is a short
+   * summary of the ops.
    */
   private auditStructure(
     doc: LoadedDoc,
     context: Partial<CollabConnectionContext>,
     ops: StructuralOp[]
   ): void {
-    if (!context.userId || !context.role) return;
+    if (!context.userId) return;
+    const data = { tool: 'live_editor', ops, value: summarizeStructure(ops) };
+    if (!context.role) {
+      // A person's edit with no role to record it under: the miss is logged.
+      noteSkippedAudit(['role'], {
+        user_id: context.userId,
+        classroom_id: doc.classroomId,
+        action: 'UPDATE',
+        resource_type: 'SLIDES',
+        resource_id: doc.room.id,
+        data,
+      });
+      return;
+    }
     recordAudit(this.deps.audit, {
       userId: context.userId,
       classroomId: doc.classroomId,
@@ -609,14 +639,32 @@ export class CollabRuntime {
       action: 'UPDATE',
       resourceType: 'SLIDES',
       resourceId: doc.room.id,
-      data: { tool: 'live_editor', ops, value: summarizeStructure(ops) },
+      data,
+      impersonatedBy: context.impersonatedBy,
     });
   }
 
-  /** A socket's join/leave in the audit log (direct connections carry no role). */
+  /**
+   * A socket's join/leave in the audit log. A direct connection (an agent's
+   * edit, whose tool writes its own row) has no row here; a socket missing
+   * what its row needs leaves an `audit_miss` line instead.
+   */
   private auditConnection(action: 'COLLAB_JOIN' | 'COLLAB_LEAVE', context: unknown): void {
-    const ctx = context as Partial<CollabConnectionContext> | undefined;
-    if (!ctx?.userId || !ctx.classroomId || !ctx.role || !ctx.kind || !ctx.docId) return;
+    const ctx = context as (Partial<CollabConnectionContext> & { agent?: boolean }) | undefined;
+    if (!ctx?.userId || ctx.agent) return;
+    if (!ctx.classroomId || !ctx.role || !ctx.kind || !ctx.docId) {
+      const missing = (['classroomId', 'role', 'kind', 'docId'] as const).filter(k => !ctx[k]);
+      noteSkippedAudit(missing, {
+        user_id: ctx.userId,
+        classroom_id: ctx.classroomId ?? null,
+        role: ctx.role ?? null,
+        action,
+        resource_type: ctx.kind ? COLLAB_AUDIT_RESOURCE[ctx.kind] : null,
+        resource_id: ctx.docId ?? null,
+        data: { tool: 'collab' },
+      });
+      return;
+    }
     recordAudit(this.deps.audit, {
       userId: ctx.userId,
       classroomId: ctx.classroomId,
@@ -624,6 +672,8 @@ export class CollabRuntime {
       action,
       resourceType: COLLAB_AUDIT_RESOURCE[ctx.kind],
       resourceId: ctx.docId,
+      data: { tool: 'collab' },
+      impersonatedBy: ctx.impersonatedBy,
     });
   }
 
@@ -891,6 +941,10 @@ export class CollabRuntime {
         console.error(
           `[collab] checkpoint for classroom ${classroomId} still missing after ${streak - 1} re-trigger(s); leaving it to the sweeper`
         );
+        reportError(new Error('checkpoint still missing after re-triggers; left to the sweeper'), {
+          surface: 'collab.checkpoint_watchdog',
+          tags: { classroom_id: classroomId, retriggers: streak - 1 },
+        });
       } else {
         const generation = (this.keyGeneration.get(classroomId) ?? 0) + 1;
         this.keyGeneration.set(classroomId, generation);

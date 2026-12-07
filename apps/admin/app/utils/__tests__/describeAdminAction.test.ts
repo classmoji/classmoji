@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('~/utils/db.server', () => ({ prisma: {} }));
 
-const { describeAdminAction } = await import('../metrics.server.ts');
+const { adminReason, describeAdminAction, systemActorName } = await import('../metrics.server.ts');
 
 describe('describeAdminAction: View as', () => {
   it('describes a row from before the server recorded View as as it always did', () => {
@@ -99,5 +99,71 @@ describe('describeAdminAction: View as', () => {
 
   it('falls back to "someone" without a name', () => {
     expect(describeAdminAction('impersonate.start', null)).toBe('started viewing as someone');
+  });
+});
+
+describe('describeAdminAction: classroom deletions', () => {
+  const deleted = {
+    slug: 'cs-1-26f',
+    name: 'CS 1',
+    git_organization: 'school-org',
+    provider: 'GITHUB',
+    counts: { audit_rows: 120, members: 30, assignments: 8 },
+  };
+
+  it("names an owner's delete by the classroom's slug", () => {
+    expect(describeAdminAction('classroom.delete', deleted)).toBe('deleted classroom cs-1-26f');
+  });
+
+  it('says when the delete undid a create that did not finish', () => {
+    expect(describeAdminAction('classroom.delete', { ...deleted, reason: 'create_rollback' })).toBe(
+      'removed classroom cs-1-26f when creating it did not finish'
+    );
+  });
+
+  it('falls back to the name, then to "a classroom"', () => {
+    expect(describeAdminAction('classroom.delete', { name: 'CS 1' })).toBe(
+      'deleted classroom CS 1'
+    );
+    expect(describeAdminAction('classroom.delete', null)).toBe('deleted a classroom');
+  });
+
+  it('counts the sandboxes a sweep removed', () => {
+    expect(
+      describeAdminAction('classroom.delete_sandboxes', { classrooms: 3, audit_rows: 41 })
+    ).toBe('removed 3 sandbox classrooms');
+    expect(
+      describeAdminAction('classroom.delete_sandboxes', { classrooms: 1, audit_rows: 0 })
+    ).toBe('removed 1 sandbox classroom');
+  });
+
+  it('names the schedule as the actor of a sweep, and no one else', () => {
+    expect(systemActorName('classroom.delete_sandboxes')).toBe('Daily cleanup');
+    expect(systemActorName('classroom.delete')).toBeNull();
+    expect(systemActorName('impersonate.start')).toBeNull();
+  });
+
+  it("does not show a delete's reason code as a typed reason", () => {
+    expect(adminReason('classroom.delete', { ...deleted, reason: 'create_rollback' })).toBeNull();
+    expect(adminReason('impersonate.request', { reason: 'support ticket' })).toBe('support ticket');
+    expect(adminReason('impersonate.request', {})).toBeNull();
+  });
+});
+
+describe('describeAdminAction: list and search reads', () => {
+  it('names the list, and its page past the first; the search without its text', () => {
+    expect(describeAdminAction('people.list.view', { page: 1, query_length: 5 })).toBe(
+      'opened the people list'
+    );
+    expect(describeAdminAction('people.list.view', { page: 3 })).toBe(
+      'opened the people list (page 3)'
+    );
+    expect(describeAdminAction('classrooms.list.view', { page: 2 })).toBe(
+      'opened the classrooms list (page 2)'
+    );
+    expect(describeAdminAction('home.view', { range: '12w' })).toBe('opened Home');
+    expect(describeAdminAction('search.view', { queries: 1 })).toBe(
+      'searched people and classrooms'
+    );
   });
 });

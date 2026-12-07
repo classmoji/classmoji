@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   pushedTree: new Map<string, string>(),
   seed: new Map<string, string>(),
   failPush: false,
+  /** Set once the clone has laid the tree down: writes after it are the helper's. */
+  cloned: false,
 }));
 
 function readTree(dir: string, root = dir, out = new Map<string, string>()) {
@@ -44,6 +46,7 @@ vi.mock('simple-git', () => ({
         fs.mkdirSync(path.dirname(full), { recursive: true });
         fs.writeFileSync(full, text, 'utf8');
       }
+      mocks.cloned = true;
     },
     raw: async () => 'abc123',
     init: async () => {},
@@ -66,18 +69,26 @@ vi.mock('@trigger.dev/sdk', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('@classmoji/services', () => ({
-  ClassmojiService: {
-    contentImport: {
-      // The real rewriter runs `rewriteMedia` first; that is all this needs.
-      rewriteContentUrls: (text: string, ctx: { rewriteMedia?: (t: string) => string }) =>
-        ctx.rewriteMedia ? ctx.rewriteMedia(text) : text,
-      isTextContentPath: (p: string) => /\.(json|html?|md|css|js|txt|svg)$/i.test(p),
-      mayReferenceMedia: (t: string) => t.includes('media://') || t.includes('/media/'),
+vi.mock('@classmoji/services', async () => {
+  // The real link rewrite: pure, and what decides which files are rewritten.
+  const links = await vi.importActual<
+    typeof import('../../../../services/src/classmoji/contentImportLinks.ts')
+  >('../../../../services/src/classmoji/contentImportLinks.ts');
+  return {
+    ClassmojiService: {
+      contentImport: {
+        // The real rewriter runs `rewriteMedia` first; that is all this needs.
+        rewriteContentUrls: (text: string, ctx: { rewriteMedia?: (t: string) => string }) =>
+          ctx.rewriteMedia ? ctx.rewriteMedia(text) : text,
+        isTextContentPath: (p: string) => /\.(json|html?|md|css|js|txt|svg)$/i.test(p),
+        mayReferenceMedia: (t: string) => t.includes('media://') || t.includes('/media/'),
+        importLinkFileKind: links.importLinkFileKind,
+        rewriteImportedLinks: links.rewriteImportedLinks,
+      },
     },
-  },
-  redactAccessTokens: (text: string) => text,
-}));
+    redactAccessTokens: (text: string) => text,
+  };
+});
 
 const { cloneContentRepo, oversizedWarning } = await import('../cloneContentRepo.ts');
 
@@ -110,7 +121,11 @@ function fakeMedia() {
   };
 }
 
-const run = (media?: ReturnType<typeof fakeMedia>, warn?: (detail: string) => void) =>
+const run = (
+  media?: ReturnType<typeof fakeMedia>,
+  warn?: (detail: string) => void,
+  links?: Parameters<typeof cloneContentRepo>[0]['links']
+) =>
   cloneContentRepo({
     source: SOURCE,
     target: TARGET,
@@ -119,10 +134,12 @@ const run = (media?: ReturnType<typeof fakeMedia>, warn?: (detail: string) => vo
     commitMessage: 'Import content from content-25',
     ...(media ? { media } : {}),
     ...(warn ? { warn } : {}),
+    ...(links ? { links } : {}),
   });
 
 beforeEach(() => {
   mocks.failPush = false;
+  mocks.cloned = false;
   mocks.order.length = 0;
   mocks.pushedTree = new Map();
   mocks.seed = new Map([
@@ -265,5 +282,198 @@ describe('cloneContentRepo — text files too large to rewrite', () => {
     expect(oversizedWarning([files[0]])).toMatch(
       /^Copied text file over 5 MB without updating its links/
     );
+  });
+});
+
+/**
+ * Links between the course's own pages and decks: repointed at the target's
+ * planned rows in the SAME per-file pass as the media and repo-URL rewrites —
+ * one read and one write per changed file, and no write at all for a file
+ * whose links stay as they were.
+ */
+describe('cloneContentRepo — links to the course’s own pages and decks', () => {
+  const PAGE_A = '11111111-1111-4111-8111-111111111111';
+  const PAGE_B = '22222222-2222-4222-8222-222222222222';
+  const PAGE_UNCOPIED = '55555555-5555-4555-8555-555555555555';
+  const DECK_X = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const NEW_A = 'aaaaaaaa-0000-5000-8000-00000000000a';
+  const NEW_B = 'bbbbbbbb-0000-5000-8000-00000000000b';
+  const NEW_X = 'cccccccc-0000-5000-8000-00000000000c';
+  const LINKS = {
+    sourceSlug: 'source-class',
+    targetSlug: 'target-class',
+    pages: new Map([
+      [PAGE_A, NEW_A],
+      [PAGE_B, NEW_B],
+    ]),
+    slides: new Map([[DECK_X, NEW_X]]),
+    ownHosts: new Set(['app.classmoji.io']),
+  };
+
+  const page = (blocks: unknown[]) => JSON.stringify({ blocks }, null, 2);
+  const linkTo = (href: string) => ({
+    id: 'p1',
+    type: 'paragraph',
+    props: {},
+    content: [{ type: 'link', href, content: [{ type: 'text', text: 'Example', styles: {} }] }],
+    children: [],
+  });
+  const iframe = (id: string) =>
+    `<iframe data-src="/content/source-org/source-content/games/x/index.html?v=1&amp;slideId=${id}"></iframe>`;
+  const deckJson = (id: string, pageId: string) =>
+    JSON.stringify(
+      {
+        version: 1,
+        theme: 'white',
+        codeTheme: 'github',
+        slides: [
+          { id: 'sld00001', html: `${iframe(id)}<a href="/source-class/pages/${pageId}">x</a>` },
+        ],
+      },
+      null,
+      2
+    ) + '\n';
+
+  /** Every file the helper wrote after the clone, by repo path. */
+  function trackWrites() {
+    const writes: string[] = [];
+    const real = fs.writeFileSync;
+    const spy = vi.spyOn(fs, 'writeFileSync').mockImplementation(((
+      file: fs.PathOrFileDescriptor,
+      ...rest: unknown[]
+    ) => {
+      if (mocks.cloned && typeof file === 'string') {
+        const marker = `${path.sep}content-import-`;
+        const at = file.indexOf(marker);
+        const relative = file.slice(file.indexOf(path.sep, at + marker.length) + 1);
+        writes.push(relative.split(path.sep).join('/'));
+      }
+      return (real as (...a: unknown[]) => void)(file, ...rest);
+    }) as typeof fs.writeFileSync);
+    return { writes, restore: () => spy.mockRestore() };
+  }
+
+  beforeEach(() => {
+    mocks.seed = new Map([
+      [
+        'pages/lab-1/content.json',
+        page([
+          linkTo(`/source-class/pages/${PAGE_A}`),
+          { id: 'pl', type: 'pageLink', props: { pageId: PAGE_B, pageTitle: 'Example page' } },
+          { id: 'v', type: 'video', props: { url: `media://${OLD}` } },
+        ]),
+      ],
+      ['pages/lab-2/content.json', page([linkTo('https://classmoji.io/')])],
+      ['pages/lab-3/content.json', page([linkTo(`/source-class/pages/${PAGE_UNCOPIED}`)])],
+      ['pages/lab-4/content.json', page([linkTo(`/other-class/pages/${PAGE_A}`)])],
+      ['slides/week-1/deck.json', deckJson(DECK_X, PAGE_A)],
+      [
+        'slides/week-1/index.html',
+        `<section>${iframe(DECK_X)}<a href="/source-class/pages/${PAGE_A}">x</a></section>`,
+      ],
+      ['slides/week-1/games/x/index.html', `<a href="/source-class/pages/${PAGE_A}">x</a>`],
+    ]);
+  });
+
+  it('rewrites each changed file once, in the same pass as media, and leaves the rest unwritten', async () => {
+    const { writes, restore } = trackWrites();
+    let result;
+    try {
+      result = await run(fakeMedia(), undefined, LINKS);
+    } finally {
+      restore();
+    }
+
+    expect(writes.sort()).toEqual([
+      'pages/lab-1/content.json',
+      'slides/week-1/deck.json',
+      'slides/week-1/index.html',
+    ]);
+    expect(result).toMatchObject({ pushed: true, rewritten: 3 });
+
+    const lab1 = JSON.parse(mocks.pushedTree.get('pages/lab-1/content.json')!);
+    expect(lab1.blocks[0].content[0].href).toBe(`/target-class/pages/${NEW_A}`);
+    expect(lab1.blocks[1].props.pageId).toBe(NEW_B);
+    // The media rewrite ran in the same pass.
+    expect(lab1.blocks[2].props.url).toBe(`media://${NEW}`);
+
+    const deck = JSON.parse(mocks.pushedTree.get('slides/week-1/deck.json')!);
+    expect(deck.slides[0].html).toBe(
+      `${iframe(NEW_X)}<a href="/target-class/pages/${NEW_A}">x</a>`
+    );
+    expect(mocks.pushedTree.get('slides/week-1/deck.json')!.endsWith('}\n')).toBe(true);
+    expect(mocks.pushedTree.get('slides/week-1/index.html')).toBe(
+      `<section>${iframe(NEW_X)}<a href="/target-class/pages/${NEW_A}">x</a></section>`
+    );
+
+    // Untouched: no copied id, an uncopied id, another class, a game file.
+    for (const file of [
+      'pages/lab-2/content.json',
+      'pages/lab-3/content.json',
+      'pages/lab-4/content.json',
+      'slides/week-1/games/x/index.html',
+    ]) {
+      expect(mocks.pushedTree.get(file)).toBe(mocks.seed.get(file));
+    }
+  });
+
+  it('without links, pushes them as they were', async () => {
+    await run(undefined, undefined, undefined);
+    expect(mocks.pushedTree.get('slides/week-1/index.html')).toBe(
+      mocks.seed.get('slides/week-1/index.html')
+    );
+    expect(mocks.pushedTree.get('pages/lab-1/content.json')).toBe(
+      mocks.seed.get('pages/lab-1/content.json')
+    );
+  });
+
+  it('leaves the links of a page over the size cap as they were, and says so', async () => {
+    const big = page([
+      linkTo(`/source-class/pages/${PAGE_A}`),
+      { id: 'pad', type: 'paragraph', props: { pad: 'x'.repeat(5 * 1024 * 1024) } },
+    ]);
+    mocks.seed.set('pages/huge/content.json', big);
+    const warnings: string[] = [];
+
+    await run(undefined, detail => warnings.push(detail), LINKS);
+
+    expect(mocks.pushedTree.get('pages/huge/content.json')).toBe(big);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('pages/huge/content.json');
+  });
+
+  it('a document too deeply nested to walk is left as it was, warned, and the copy goes on', async () => {
+    // Nested far past any call stack, with a copied link at the bottom. Built
+    // as text: JSON.stringify itself cannot walk it.
+    const depth = 20_000;
+    const open = '{"type":"paragraph","props":{},"content":[],"children":[';
+    const deep =
+      `{"blocks":[${open.repeat(depth)}${JSON.stringify(linkTo(`/source-class/pages/${PAGE_A}`))}` +
+      `${']}'.repeat(depth)}]}`;
+    mocks.seed.set('pages/deep/content.json', deep);
+    const warnings: string[] = [];
+
+    await expect(run(undefined, detail => warnings.push(detail), LINKS)).resolves.toMatchObject({
+      pushed: true,
+    });
+
+    expect(mocks.pushedTree.get('pages/deep/content.json')).toBe(deep);
+    // Every other file was still rewritten.
+    expect(mocks.pushedTree.get('slides/week-1/index.html')).toContain(NEW_X);
+    expect(warnings).toEqual([
+      "Copied file without updating its links to this class's own pages and decks: " +
+        'pages/deep/content.json',
+    ]);
+  });
+
+  it('a document that is not JSON (a byte-order mark) is left as it is, without a warning', async () => {
+    const bom = `\uFEFF${page([linkTo(`/source-class/pages/${PAGE_A}`)])}`;
+    mocks.seed.set('pages/bom/content.json', bom);
+    const warnings: string[] = [];
+
+    await run(undefined, detail => warnings.push(detail), LINKS);
+
+    expect(mocks.pushedTree.get('pages/bom/content.json')).toBe(bom);
+    expect(warnings).toEqual([]);
   });
 });

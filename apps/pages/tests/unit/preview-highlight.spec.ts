@@ -88,6 +88,8 @@ test.describe('the highlight stylesheet', () => {
   test('an id cannot break out of its selector', () => {
     expect(cssAttrValue('a"] body { x')).toBe('"a\\"] body { x"');
     expect(cssAttrValue('a\\b')).toBe('"a\\\\b"');
+    // Line breaks are written as CSS escapes.
+    expect(cssAttrValue('a\nb\rc\fd')).toBe('"a\\a b\\d c\\c d"');
     const css = previewHighlightCss(
       { changed: ['x"]}*{display:none}'], added: [], removed: 0 },
       's'
@@ -137,7 +139,8 @@ test('the mark sits in the gutter, so the first letter is not covered', () => {
   // A toggle's mark reaches back over its chevron (in the frame since
   // BlockNote 0.56), which is drawn above it; a toggle heading keeps its own
   // room for the chevron.
-  expect(css.match(/margin-left: calc\(-24px - 0\.75rem\);/g)).toHaveLength(2);
+  // A toggle list item's text starts 32px in (the 24px chevron and an 8px gap).
+  expect(css.match(/margin-left: calc\(-32px - 0\.75rem\);/g)).toHaveLength(2);
   expect(css.match(/\+ 24px \+ 0\.75rem\) !important; margin-left: -0\.75rem;/g)).toHaveLength(2);
   expect(css).toContain(
     '.scope .bn-block-outer > .bn-block[data-id="b"] > .bn-toggle-frame > .bn-toggle-button { position: relative; z-index: 1; }'

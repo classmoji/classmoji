@@ -15,6 +15,8 @@ import { mean } from 'simple-statistics';
 import { UserThumbnailView } from '~/components';
 import GradeSettings from './GradeSettings';
 import FinalGradesControl from './FinalGradesControl';
+import LetterOverrideCell from './LetterOverrideCell';
+import StaffNoteButton from './StaffNoteButton';
 import {
   calculateAssignmentGrade,
   calculateStudentFinalGrade,
@@ -92,6 +94,10 @@ interface Membership {
   id: string | number;
   user_id: string | number;
   letter_grade?: string | null;
+  /** The private staff note (owner and teacher, like this page). */
+  comment?: string | null;
+  /** The viewer's own row (staff who are also enrolled): no note, no override control. */
+  is_viewer?: boolean;
 }
 
 /** A published assignment: one column, under its module's group header. */
@@ -165,7 +171,7 @@ interface GradesTableProps {
   letterGradeMappings: LetterGradeMappingEntry[];
   memberships: Membership[];
   activity?: GradebookActivity;
-  /** Whether students see their final grade (the Letter column). */
+  /** Whether students see their final grade (the Override, else the Letter column). */
   finalGradesReleased?: boolean;
   /** Owner only: may release or hide final grades. */
   canReleaseFinalGrades?: boolean;
@@ -502,6 +508,16 @@ const GradesTable = (props: GradesTableProps) => {
   const individualOf = (s: Student) =>
     calculateStudentFinalGrade(s.git_repos, emojiMappings, settings, true, false, itemsOf(s));
   const membershipOf = (s: Student) => memberships.find(m => String(m.user_id) === String(s.id));
+  // The letter the breakpoints (as edited here) give, by the function students
+  // are shown their final grade with, before any override.
+  const computedLetterOf = (s: Student) =>
+    finalStudentGrade({
+      submissions: s.git_repos.flatMap(repo => repo.assignments ?? []),
+      items: itemsOf(s),
+      emojiMappings,
+      settings,
+      letterGradeMappings,
+    })?.letter ?? null;
   const gradeOf = (s: Student, assignmentId: string) => {
     const sub = findSubmission(s, assignmentId);
     return sub ? calculateAssignmentGrade(sub, emojiMappings, settings) : null;
@@ -911,14 +927,27 @@ const GradesTable = (props: GradesTableProps) => {
           width: 220,
           sortOrder: sortOrderOf('student'),
           sorter: (a, b) => (a.name ?? a.login ?? '').localeCompare(b.name ?? b.login ?? ''),
-          render: (_: unknown, student) => (
-            <Link
-              to={student.login ? `${base}/students/${student.login}` : '#'}
-              className="block hover:underline underline-offset-2"
-            >
-              <UserThumbnailView user={student} truncate />
-            </Link>
-          ),
+          render: (_: unknown, student) => {
+            const studentMembership = membershipOf(student);
+            return (
+              <div className="flex items-center gap-1">
+                <Link
+                  to={student.login ? `${base}/students/${student.login}` : '#'}
+                  className="block min-w-0 flex-1 hover:underline underline-offset-2"
+                >
+                  <UserThumbnailView user={student} truncate />
+                </Link>
+                {studentMembership && !studentMembership.is_viewer && (
+                  <StaffNoteButton
+                    student={student}
+                    membershipId={String(studentMembership.id)}
+                    note={studentMembership.comment ?? null}
+                    actionPath={`${base}/grades`}
+                  />
+                )}
+              </div>
+            );
+          },
         };
 
     // The Teams view: team work only, so no totals and no letter.
@@ -1028,37 +1057,48 @@ const GradesTable = (props: GradesTableProps) => {
         fixed: 'right',
         width: 100,
         render: (_: unknown, student) => {
-          // The student's final grade, by the same function students are shown
-          // it with, over the breakpoints as edited here.
+          // The letter the breakpoints give, as edited here. Students see the
+          // Override instead when one is set (finalStudentGrade), so the
+          // computed letter is struck through then.
           const override = membershipOf(student)?.letter_grade ?? null;
-          const input = {
-            submissions: student.git_repos.flatMap(repo => repo.assignments ?? []),
-            items: itemsOf(student),
-            emojiMappings,
-            settings,
-            letterGradeMappings,
-          };
-          const letter = finalStudentGrade({ ...input, letterOverride: override })?.letter;
+          const letter = computedLetterOf(student);
           if (!letter) return <span className="text-ink-4">–</span>;
-          const computed = override ? finalStudentGrade(input)?.letter : letter;
           return (
-            <Tooltip
-              title={
-                override
-                  ? `Overridden on the student report (computed ${computed ?? '–'})`
-                  : undefined
-              }
-            >
+            <Tooltip title={override ? `Students see the override, ${override}` : undefined}>
               <span
-                className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
-                  override
-                    ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
-                    : 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300'
+                className={`px-1.5 py-0.5 rounded text-[11px] font-bold bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 ${
+                  override ? 'line-through opacity-50' : ''
                 }`}
               >
                 {letter}
               </span>
             </Tooltip>
+          );
+        },
+      },
+      {
+        title: (
+          <div className="flex flex-col gap-0.5">
+            <span>Override</span>
+            <span className="text-[11px] font-medium text-ink-3">final letter</span>
+          </div>
+        ),
+        key: 'override',
+        fixed: 'right',
+        width: 110,
+        render: (_: unknown, student) => {
+          const studentMembership = membershipOf(student);
+          if (!studentMembership) return null;
+          // The viewer's own row: no override control, and none is sent.
+          if (studentMembership.is_viewer) return <span className="text-ink-4">–</span>;
+          return (
+            <LetterOverrideCell
+              membershipId={String(studentMembership.id)}
+              override={studentMembership.letter_grade ?? null}
+              computed={computedLetterOf(student)}
+              letterGradeMappings={letterGradeMappings}
+              actionPath={`${base}/grades`}
+            />
           );
         },
       },
@@ -1195,6 +1235,7 @@ const GradesTable = (props: GradesTableProps) => {
               </span>
             </Table.Summary.Cell>
             <Table.Summary.Cell index={summaryCells.length + 2}></Table.Summary.Cell>
+            <Table.Summary.Cell index={summaryCells.length + 3}></Table.Summary.Cell>
           </Table.Summary.Row>
         </Table.Summary>
       );
@@ -1231,7 +1272,7 @@ const GradesTable = (props: GradesTableProps) => {
           scroll={{
             x: isTeams
               ? 220 + columnsSpec.length * 170
-              : 440 + (columnsSpec.length + groups.length) * 170,
+              : 550 + (columnsSpec.length + groups.length) * 170,
           }}
           onChange={(pagination, _filters, sorter) => {
             if (pagination.current) setPage(pagination.current);

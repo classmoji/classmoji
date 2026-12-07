@@ -50,6 +50,7 @@ import {
   type StoredQuestionResult,
 } from '@classmoji/utils/quiz-agent';
 import { resolveAttemptQuestionCount } from './quizAttempt.service.ts';
+import type { AuditResourceType } from './auditResourceTypes.ts';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1331,6 +1332,8 @@ export type ExpiredCloseActor = {
   userId: string;
   role: Role;
   surface: ExpiredCloseSurface;
+  /** The platform admin viewing as the caller ("View as"), for the audit row. */
+  impersonatedBy?: string | null;
 };
 
 /**
@@ -1412,7 +1415,7 @@ export const closeExpiredAttempt = (
         classroom_id: attempt.quiz.classroom_id,
         role: actor.role,
         action: 'UPDATE',
-        resource_type: 'QUIZ_ATTEMPT',
+        resource_type: 'QUIZ_ATTEMPT' satisfies AuditResourceType,
         resource_id: attempt.id,
         data: toJson({
           tool: 'quiz_chat.expired_close',
@@ -1425,6 +1428,7 @@ export const closeExpiredAttempt = (
           skipped_by_end: record.question_results
             .filter(r => r.skipped_by_end === true)
             .map(r => r.question_num),
+          ...(actor.impersonatedBy ? { impersonated_by: actor.impersonatedBy } : {}),
         }),
       },
     });
