@@ -29,7 +29,9 @@ export const viewAsRowsFor = (
 ) =>
   classroomId == null
     ? []
-    : viewableRoles(memberships.filter(m => String(m.organization.id) === String(classroomId)));
+    : viewableRoles(memberships.filter(m => String(m.organization.id) === String(classroomId)))
+        // Owner already covers everything Teacher sees: list Teacher only for a non-owner.
+        .filter((r, _, all) => r.role !== 'TEACHER' || !all.some(o => o.role === 'OWNER'));
 
 /**
  * "Switch role": switch between the roles you hold in this class (a class creator
