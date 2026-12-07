@@ -92,13 +92,7 @@ export function ViewAsMenu({
       >
         <IconEye size={16} stroke={1.75} aria-hidden />
         <span>View as</span>
-        {labelOf(current) ? (
-          <span className="text-xs font-semibold uppercase tracking-[0.04em] text-ink-2">
-            {labelOf(current)}
-          </span>
-        ) : (
-          <RoleChip role={current.role as StaffOrStudent} />
-        )}
+        <RoleChip role={current.role as StaffOrStudent} />
         <IconChevronDown size={14} className="text-ink-4" aria-hidden />
       </button>
     </Dropdown>
