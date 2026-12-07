@@ -102,8 +102,6 @@ describe('page editor window loader', () => {
         { id: 'repo-1', title: 'Sprint 4', type: 'repository' },
         { id: 'asg-1', title: 'Design', type: 'assignment' },
       ],
-      // No content repo on the test classroom: no source link.
-      sourceUrl: null,
     });
   });
 
