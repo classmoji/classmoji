@@ -2,6 +2,7 @@ import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, { USER_PUBLIC_SELECT } from '@classmoji/database';
 import { titleToIdentifier, RESERVED_PAGE_SLUGS, withLogins } from '@classmoji/utils';
 import { uniqueViolationTarget } from './uniqueViolation.ts';
+import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 import { ContentService } from '../content/ContentService.ts';
 import { getGitProvider } from '../git/index.ts';
 import type { GitLabProvider } from '../git/GitLabProvider.ts';
@@ -868,14 +869,8 @@ export async function findByAssignment(assignmentId: string) {
  * order is still found. Each page carries `is_draft`, so a caller that must
  * not show a draft (the student-facing instructions screen) can treat its
  * pick as absent instead of silently falling through to a lower-order link —
- * see `publishedOnly` below for the alternative.
- *
- * `publishedOnly` excludes drafts from the pick entirely at the query level
- * (not just from what is shown), falling through to the next-lowest-order
- * published link instead. No current caller uses it (the student instructions
- * screen reads `is_draft` itself instead of falling through — a pin is a
- * promise about one specific page, not "whichever page is published"), but it
- * stays available and tested for a caller that does want the fallback.
+ * a pin is a promise about one specific page, not "whichever page is
+ * published", so this never substitutes a different, lower-priority link.
  *
  * Only an explicit pin (`order: -1`) is a real guarantee: with no pin, every
  * linked page sits at the column default `0` and the pick falls to
@@ -887,22 +882,19 @@ export async function findByAssignment(assignmentId: string) {
  */
 export async function findFirstLinkedByAssignmentIds(
   assignmentIds: string[],
-  { classroomId, publishedOnly }: { classroomId?: string; publishedOnly?: boolean } = {}
+  { classroomId }: { classroomId?: string } = {}
 ) {
   const result: Record<string, { id: string; title: string; is_draft: boolean }> = {};
   if (assignmentIds.length === 0) return result;
 
-  const pageFilter = {
-    ...(classroomId ? { classroom_id: classroomId } : {}),
-    ...(publishedOnly ? { is_draft: false } : {}),
-  };
+  const pageFilter = classroomId ? { classroom_id: classroomId } : {};
   const pageLinks = await getPrisma().pageLink.findMany({
     where: {
       assignment_id: { in: assignmentIds },
       ...(Object.keys(pageFilter).length ? { page: pageFilter } : {}),
     },
     select: { assignment_id: true, page: { select: { id: true, title: true, is_draft: true } } },
-    orderBy: [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }],
+    orderBy: LINKED_RESOURCE_ORDER_BY,
   });
 
   for (const link of pageLinks) {
