@@ -62,6 +62,8 @@ const fakes = vi.hoisted(() => {
           if (typeof key !== 'string' || key === 'then') return undefined;
           if (key in errorClasses) return errorClasses[key];
           if (name === 'slides' && key === 'SLIDE_CONTENT_PATH_CONFLICT') return key;
+          // A constant, read when the tool module loads (the comment body limit).
+          if (name === 'pageComments' && key === 'COMMENT_BODY_MAX_LENGTH') return 4000;
           return (...args: unknown[]) => fn(`${name}.${key}`)(...args);
         },
       }

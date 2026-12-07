@@ -104,7 +104,7 @@ interface AssignmentRow {
   weight: number;
   is_extra_credit?: boolean;
   is_published: boolean;
-  description?: string;
+  description?: string | null;
   student_deadline?: Date | null;
   grader_deadline?: Date | null;
   /** Empty = the classroom's default price. */
@@ -296,6 +296,9 @@ export const reposResource: ResourceDefinition = {
             submission_mode: a.submission_mode ?? null,
             feedback_place: a.feedback_place ?? null,
             ...price(a.tokens_per_hour),
+            // What assignment_update description edits: the issue body in
+            // ISSUE mode (REPO mode opens no issue).
+            description: a.description ?? null,
           })),
         })),
       };
