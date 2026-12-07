@@ -71,8 +71,9 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
 
   // Each student's quiz grade items (user id → items), one batched read for the
   // roster. Projected to the item fields so nothing else reaches the page.
+  // Hand-in (SUBMISSION) items ride in the same map: their cells and the totals.
   const quizItems = quizzesVisible.then(visible =>
-    ClassmojiService.quizGradeItems.loadQuizGradeItems({
+    ClassmojiService.assignmentSubmission.loadGradeItems({
       classroomId: classroom.id,
       quizzesVisible: visible,
     })
@@ -278,7 +279,11 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
         }
       })
     );
-    return { quiz, form };
+    // Hand-in cells: who handed in and whether it is graded (no text).
+    const handin = assignments.some(a => a.type === 'SUBMISSION')
+      ? await ClassmojiService.assignmentSubmission.submittedForGradebook(classroom.id)
+      : {};
+    return { quiz, form, handin };
   });
 
   await addAuditLog({

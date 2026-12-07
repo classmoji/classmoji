@@ -1,0 +1,595 @@
+/**
+ * Hand-ins (`assignmentSubmission`, SUBMISSION assignments) against a REAL
+ * Postgres:
+ *
+ *   - a student hands in text and files, hands in again (files kept and
+ *     removed), late work is taken and its hours counted, and each hand-in
+ *     writes one ASSIGNMENT_SUBMISSION row with lengths and counts only;
+ *   - refused: a draft or unreleased assignment, another classroom's
+ *     assignment, a pending or non-student member, an empty hand-in, a graded
+ *     one (frozen);
+ *   - staff grade on the classroom's scale (an emoji off it is refused),
+ *     nobody grades their own hand-in, feedback is bounded and recorded by
+ *     length; another classroom's hand-in is not found;
+ *   - the student sees grade and feedback only once grades are released;
+ *   - a file downloads for its student and the teaching team only, never for
+ *     another student or from another classroom;
+ *   - the grade item: the graded emoji less the late penalty, a counted zero
+ *     past the deadline, and only released ones with `releasedOnly`.
+ *
+ * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll.
+ * Skipped unless DATABASE_URL names a LOCAL, non-shared database.
+ */
+
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+
+vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
+vi.mock('../../git/index.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../git/index.ts')>()),
+  getGitProvider: () => {
+    throw new Error('hand-ins must not ask for a git provider');
+  },
+}));
+
+const DATABASE_URL = process.env.DATABASE_URL ?? '';
+const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
+const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
+const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+
+const HOUR = 3_600_000;
+
+describe.skipIf(!RUN)('hand-ins, against the database', () => {
+  const suite = randomUUID().slice(0, 8);
+  const userIds: string[] = [];
+  const orgIds: string[] = [];
+  let prisma: ReturnType<(typeof import('@classmoji/database'))['default']>;
+  let svc: typeof import('../assignmentSubmission.service.ts');
+
+  // Classroom X: owner, teacher (also enrolled as a student), students A and B,
+  // a pending student. Classroom Y: its own owner and student C.
+  const ids = {} as Record<
+    | 'owner'
+    | 'teacher'
+    | 'a'
+    | 'b'
+    | 'pending'
+    | 'ownerY'
+    | 'c'
+    | 'x'
+    | 'y'
+    | 'handin'
+    | 'past'
+    | 'draft'
+    | 'later'
+    | 'handinY',
+    string
+  >;
+
+  const actor = (userId: string, role: 'OWNER' | 'TEACHER' | 'ASSISTANT' | 'STUDENT') => ({
+    userId,
+    role,
+    tool: 'test:handins',
+  });
+
+  const makeUser = async (label: string) => {
+    const { id } = await prisma.user.create({
+      data: {
+        email: `handin-${label}-${suite}@example.test`,
+        name: `Handin ${label}`,
+      },
+      select: { id: true },
+    });
+    userIds.push(id);
+    return id;
+  };
+
+  const makeClassroom = async (label: string, ownerId: string) => {
+    const org = await prisma.gitOrganization.create({
+      data: {
+        provider: 'NATIVE',
+        provider_id: `native:${label}-${suite}`,
+        login: `${label}-${suite}`,
+      },
+      select: { id: true },
+    });
+    orgIds.push(org.id);
+    const classroom = await prisma.classroom.create({
+      data: {
+        name: `Handins ${label} ${suite}`,
+        slug: `handins-${label}-${suite}`,
+        git_org_id: org.id,
+        created_by: ownerId,
+        status: 'ACTIVE',
+        content_namespace: `handins-${label}-${suite}`,
+        content_repo: `content-${label}-${suite}`,
+      },
+      select: { id: true },
+    });
+    await prisma.emojiMapping.createMany({
+      data: [
+        { classroom_id: classroom.id, emoji: 'star', grade: 100 },
+        { classroom_id: classroom.id, emoji: 'thumbsup', grade: 80 },
+      ],
+    });
+    await prisma.classroomSettings.create({
+      data: { classroom_id: classroom.id, late_penalty_points_per_hour: 2 },
+    });
+    return classroom.id;
+  };
+
+  const member = (classroomId: string, userId: string, role: string, accepted = true) =>
+    prisma.classroomMembership.create({
+      data: {
+        classroom_id: classroomId,
+        user_id: userId,
+        role: role as 'STUDENT',
+        has_accepted_invite: accepted,
+      },
+    });
+
+  const makeAssignment = async (
+    classroomId: string,
+    title: string,
+    data: {
+      is_published?: boolean;
+      release_at?: Date | null;
+      student_deadline?: Date | null;
+    }
+  ) => {
+    const mod = await prisma.module.create({
+      data: {
+        classroom_id: classroomId,
+        title: `M ${title}`,
+        is_published: true,
+      },
+      select: { id: true },
+    });
+    const a = await prisma.assignment.create({
+      data: {
+        module_id: mod.id,
+        type: 'SUBMISSION',
+        title,
+        weight: 10,
+        is_published: data.is_published ?? true,
+        release_at: data.release_at ?? null,
+        student_deadline: data.student_deadline ?? null,
+      },
+      select: { id: true },
+    });
+    return a.id;
+  };
+
+  const file = (name: string, text = 'hello') => ({
+    filename: name,
+    contentType: 'text/plain',
+    bytes: new TextEncoder().encode(text),
+  });
+
+  beforeAll(async () => {
+    prisma = (await import('@classmoji/database')).default();
+    svc = await import('../assignmentSubmission.service.ts');
+
+    ids.owner = await makeUser('owner');
+    ids.teacher = await makeUser('teacher');
+    ids.a = await makeUser('a');
+    ids.b = await makeUser('b');
+    ids.pending = await makeUser('pending');
+    ids.ownerY = await makeUser('ownerY');
+    ids.c = await makeUser('c');
+
+    ids.x = await makeClassroom('x', ids.owner);
+    ids.y = await makeClassroom('y', ids.ownerY);
+    await member(ids.x, ids.owner, 'OWNER');
+    await member(ids.x, ids.teacher, 'TEACHER');
+    await member(ids.x, ids.teacher, 'STUDENT');
+    await member(ids.x, ids.a, 'STUDENT');
+    await member(ids.x, ids.b, 'STUDENT');
+    await member(ids.x, ids.pending, 'STUDENT', false);
+    await member(ids.y, ids.ownerY, 'OWNER');
+    await member(ids.y, ids.c, 'STUDENT');
+
+    const now = Date.now();
+    ids.handin = await makeAssignment(ids.x, 'Essay', {
+      student_deadline: new Date(now + 7 * 24 * HOUR),
+    });
+    ids.past = await makeAssignment(ids.x, 'Lab report', {
+      student_deadline: new Date(now - 5 * HOUR),
+    });
+    ids.draft = await makeAssignment(ids.x, 'Draft', { is_published: false });
+    ids.later = await makeAssignment(ids.x, 'Later', {
+      release_at: new Date(now + 24 * HOUR),
+    });
+    ids.handinY = await makeAssignment(ids.y, 'Essay Y', {});
+  });
+
+  afterAll(async () => {
+    if (!userIds.length) return;
+    await prisma.auditLog.deleteMany({
+      where: {
+        OR: [{ user_id: { in: userIds } }, { classroom_id: { in: [ids.x, ids.y] } }],
+      },
+    });
+    await prisma.classroom.deleteMany({
+      where: { id: { in: [ids.x, ids.y].filter(Boolean) } },
+    });
+    await prisma.gitOrganization.deleteMany({ where: { id: { in: orgIds } } });
+    await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+  });
+
+  it('hands in text and files, and records lengths and counts only', async () => {
+    const out = await svc.submitOwn({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      studentId: ids.a,
+      body: 'My essay\r\n',
+      newFiles: [file('../../etc/notes.txt'), file('draft "v2".md')],
+      actor: actor(ids.a, 'STUDENT'),
+    });
+    expect(out).toMatchObject({ ok: true, created: true, lateHours: 0 });
+    if (!out.ok) return;
+
+    const row = await prisma.assignmentSubmission.findUniqueOrThrow({
+      where: { id: out.submissionId },
+      include: { files: { orderBy: { created_at: 'asc' } } },
+    });
+    expect(row).toMatchObject({
+      body: 'My essay',
+      submit_count: 1,
+      student_id: ids.a,
+    });
+    expect(row.files.map(f => f.filename).sort()).toEqual(['draft v2.md', 'notes.txt']);
+
+    const audit = await prisma.auditLog.findFirst({
+      where: { resource_id: out.submissionId, action: 'CREATE' },
+    });
+    expect(audit?.data).toMatchObject({
+      tool: 'test:handins',
+      event: 'handed_in',
+      assignment_id: ids.handin,
+      body_length: 8,
+      file_count: 2,
+      files_added: 2,
+    });
+    expect(JSON.stringify(audit?.data)).not.toContain('essay');
+    expect(JSON.stringify(audit?.data)).not.toContain('notes');
+  });
+
+  it('hands in again, keeping only the files named (another hand-in’s ids are ignored)', async () => {
+    const first = await svc.findOwn({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      studentId: ids.a,
+    });
+    const keepId = first!.submission!.files.find(f => f.filename === 'notes.txt')!.id;
+
+    // B's file id, smuggled into A's keep list, is not B's to lose or A's to gain.
+    const b = await svc.submitOwn({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      studentId: ids.b,
+      body: '',
+      newFiles: [file('b.txt')],
+      actor: actor(ids.b, 'STUDENT'),
+    });
+    if (!b.ok) throw new Error(b.reason);
+    const bFile = await prisma.assignmentSubmissionFile.findFirstOrThrow({
+      where: { submission_id: b.submissionId },
+    });
+
+    const again = await svc.submitOwn({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      studentId: ids.a,
+      body: 'Second take',
+      keepFileIds: [keepId, bFile.id],
+      newFiles: [file('extra.txt')],
+      actor: actor(ids.a, 'STUDENT'),
+    });
+    expect(again).toMatchObject({ ok: true, created: false });
+    const own = await svc.findOwn({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      studentId: ids.a,
+    });
+    expect(own!.submission!.body).toBe('Second take');
+    expect(own!.submission!.files.map(f => f.filename).sort()).toEqual(['extra.txt', 'notes.txt']);
+    expect(own!.submission!.submitCount).toBe(2);
+    expect(await prisma.assignmentSubmissionFile.count({ where: { id: bFile.id } })).toBe(1);
+  });
+
+  it('refuses what is not open, another classroom’s assignment, and who may not hand in', async () => {
+    const base = { body: 'x', actor: actor(ids.a, 'STUDENT' as const) };
+    const tryFor = (classroomId: string, assignmentId: string, studentId: string) =>
+      svc.submitOwn({ ...base, classroomId, assignmentId, studentId });
+
+    expect(await tryFor(ids.x, ids.draft, ids.a)).toMatchObject({
+      ok: false,
+      reason: 'not_found',
+    });
+    expect(await tryFor(ids.x, ids.later, ids.a)).toMatchObject({
+      ok: false,
+      reason: 'not_found',
+    });
+    // Classroom X naming Y's assignment, and Y's student naming X's.
+    expect(await tryFor(ids.x, ids.handinY, ids.a)).toMatchObject({
+      ok: false,
+      reason: 'not_found',
+    });
+    expect(await tryFor(ids.x, ids.handin, ids.c)).toMatchObject({
+      ok: false,
+      reason: 'not_student',
+    });
+    expect(await tryFor(ids.x, ids.handin, ids.pending)).toMatchObject({
+      ok: false,
+      reason: 'not_student',
+    });
+    expect(await tryFor(ids.x, ids.handin, ids.owner)).toMatchObject({
+      ok: false,
+      reason: 'not_student',
+    });
+    expect(
+      await svc.submitOwn({
+        ...base,
+        body: '   ',
+        classroomId: ids.x,
+        assignmentId: ids.handin,
+        studentId: ids.b,
+        keepFileIds: [],
+      })
+    ).toMatchObject({ ok: false, reason: 'empty' });
+    // No refusal wrote a row or a hand-in.
+    expect(
+      await prisma.assignmentSubmission.count({
+        where: { assignment_id: { in: [ids.draft, ids.later, ids.handinY] } },
+      })
+    ).toBe(0);
+  });
+
+  it('takes late work and counts its hours', async () => {
+    const out = await svc.submitOwn({
+      classroomId: ids.x,
+      assignmentId: ids.past,
+      studentId: ids.a,
+      body: 'late',
+      actor: actor(ids.a, 'STUDENT'),
+    });
+    expect(out).toMatchObject({ ok: true, lateHours: 5 });
+  });
+
+  it('grades on the scale only, never one’s own, and never across classrooms', async () => {
+    const list = await svc.listForStaff({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      viewerId: ids.owner,
+    });
+    const aRow = list!.rows.find(r => r.student.id === ids.a)!;
+    const sid = aRow.submission!.id;
+    // The roster lists accepted students only, never Y's.
+    expect(list!.rows.map(r => r.student.id)).not.toContain(ids.c);
+    expect(list!.rows.map(r => r.student.id)).not.toContain(ids.owner);
+
+    expect(
+      await svc.setGrade({
+        classroomId: ids.x,
+        submissionId: sid,
+        graderId: ids.owner,
+        emoji: 'rocket',
+        actor: actor(ids.owner, 'OWNER'),
+      })
+    ).toMatchObject({ ok: false, reason: 'not_on_scale' });
+    expect(
+      await svc.setGrade({
+        classroomId: ids.y,
+        submissionId: sid,
+        graderId: ids.ownerY,
+        emoji: 'star',
+        actor: actor(ids.ownerY, 'OWNER'),
+      })
+    ).toMatchObject({ ok: false, reason: 'not_found' });
+    expect(
+      await svc.setGrade({
+        classroomId: ids.x,
+        submissionId: sid,
+        graderId: ids.owner,
+        emoji: 'thumbsup',
+        actor: actor(ids.owner, 'OWNER'),
+      })
+    ).toMatchObject({ ok: true, changed: true });
+
+    // The teacher's own hand-in, as a student of the class.
+    const own = await svc.submitOwn({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      studentId: ids.teacher,
+      body: 'mine',
+      actor: actor(ids.teacher, 'STUDENT'),
+    });
+    if (!own.ok) throw new Error(own.reason);
+    expect(
+      await svc.setGrade({
+        classroomId: ids.x,
+        submissionId: own.submissionId,
+        graderId: ids.teacher,
+        emoji: 'star',
+        actor: actor(ids.teacher, 'TEACHER'),
+      })
+    ).toMatchObject({ ok: false, reason: 'self' });
+    expect(
+      await svc.setFeedback({
+        classroomId: ids.x,
+        submissionId: own.submissionId,
+        authorId: ids.teacher,
+        text: 'great',
+        actor: actor(ids.teacher, 'TEACHER'),
+      })
+    ).toMatchObject({ ok: false, reason: 'self' });
+    // Their own row is withheld from them on the staff list while unreleased.
+    const teacherView = await svc.listForStaff({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      viewerId: ids.teacher,
+    });
+    expect(teacherView!.rows.find(r => r.student.id === ids.teacher)!.isOwn).toBe(true);
+
+    const audit = await prisma.auditLog.findFirst({
+      where: { resource_id: sid, action: 'UPDATE', user_id: ids.owner },
+    });
+    expect(audit?.data).toMatchObject({
+      field: 'grade',
+      emoji: 'thumbsup',
+      student_id: ids.a,
+    });
+  });
+
+  it('freezes a graded hand-in against handing in again', async () => {
+    expect(
+      await svc.submitOwn({
+        classroomId: ids.x,
+        assignmentId: ids.handin,
+        studentId: ids.a,
+        body: 'third',
+        actor: actor(ids.a, 'STUDENT'),
+      })
+    ).toMatchObject({ ok: false, reason: 'graded' });
+  });
+
+  it('records feedback by length and shows grade and feedback only once released', async () => {
+    const before = await svc.findOwn({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      studentId: ids.a,
+    });
+    const sid = before!.submission!.id;
+    const fb = await svc.setFeedback({
+      classroomId: ids.x,
+      submissionId: sid,
+      authorId: ids.owner,
+      text: 'Nice structure',
+      actor: actor(ids.owner, 'OWNER'),
+    });
+    expect(fb).toMatchObject({ ok: true });
+    const row = await prisma.auditLog.findFirst({
+      where: {
+        resource_id: sid,
+        user_id: ids.owner,
+        data: { path: ['field'], equals: 'feedback' },
+      },
+    });
+    expect(row?.data).toMatchObject({ length: 14 });
+    expect(JSON.stringify(row?.data)).not.toContain('Nice');
+
+    const hidden = await svc.findOwn({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      studentId: ids.a,
+    });
+    expect(hidden!.submission!.gradeEmoji).toBeNull();
+    expect(hidden!.submission!.feedback).toBeNull();
+    expect(hidden!.submission!.graded).toBe(true);
+
+    await prisma.assignment.update({
+      where: { id: ids.handin },
+      data: { grades_released: true },
+    });
+    const shown = await svc.findOwn({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      studentId: ids.a,
+    });
+    expect(shown!.submission!.gradeEmoji).toBe('thumbsup');
+    expect(shown!.submission!.feedback?.text).toBe('Nice structure');
+    // B never reads A's hand-in through their own.
+    const bOwn = await svc.findOwn({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      studentId: ids.b,
+    });
+    expect(bOwn!.submission!.body).toBe('');
+    expect(bOwn!.submission!.feedback).toBeNull();
+  });
+
+  it('downloads a file for its student and the teaching team only', async () => {
+    const own = await svc.findOwn({
+      classroomId: ids.x,
+      assignmentId: ids.handin,
+      studentId: ids.a,
+    });
+    const fileId = own!.submission!.files[0].id;
+    const get = (classroomId: string, viewerId: string, viewerIsTeachingTeam: boolean) =>
+      svc.findFileForDownload({
+        classroomId,
+        fileId,
+        viewerId,
+        viewerIsTeachingTeam,
+      });
+
+    expect(await get(ids.x, ids.a, false)).toMatchObject({
+      isOwn: true,
+      studentId: ids.a,
+    });
+    expect(await get(ids.x, ids.owner, true)).toMatchObject({ isOwn: false });
+    expect(await get(ids.x, ids.b, false)).toBeNull();
+    // Classroom Y's staff, naming X's file under Y.
+    expect(await get(ids.y, ids.ownerY, true)).toBeNull();
+  });
+
+  it('counts the grade less the late penalty, a zero past the deadline, and released ones only', async () => {
+    const lab = await svc.listForStaff({
+      classroomId: ids.x,
+      assignmentId: ids.past,
+      viewerId: ids.owner,
+    });
+    const labSid = lab!.rows.find(r => r.student.id === ids.a)!.submission!.id;
+    await svc.setGrade({
+      classroomId: ids.x,
+      submissionId: labSid,
+      graderId: ids.owner,
+      emoji: 'star',
+      actor: actor(ids.owner, 'OWNER'),
+    });
+
+    const all = await svc.loadHandInGradeItems({ classroomId: ids.x });
+    const aItems = all.get(ids.a) ?? [];
+    expect(aItems.find(i => i.assignment_id === ids.handin)).toMatchObject({
+      grade: 80,
+      late_hours: 0,
+    });
+    // 5 hours late at 2 points an hour.
+    expect(aItems.find(i => i.assignment_id === ids.past)).toMatchObject({
+      grade: 90,
+      raw_grade: 100,
+      late_hours: 5,
+    });
+    // B handed nothing in on the lab, past its deadline: a counted zero.
+    expect((all.get(ids.b) ?? []).find(i => i.assignment_id === ids.past)).toMatchObject({
+      grade: 0,
+      counts_as_zero: true,
+    });
+    // Y's student is never in X's items.
+    expect(all.has(ids.c)).toBe(false);
+
+    const released = await svc.loadHandInGradeItems({
+      classroomId: ids.x,
+      releasedOnly: true,
+    });
+    expect((released.get(ids.a) ?? []).map(i => i.assignment_id)).toEqual([ids.handin]);
+
+    // A waived late penalty counts the full grade.
+    await svc.setLateOverride({
+      classroomId: ids.x,
+      submissionId: labSid,
+      callerId: ids.owner,
+      value: true,
+      actor: actor(ids.owner, 'OWNER'),
+    });
+    const waived = await svc.loadHandInGradeItems({
+      classroomId: ids.x,
+      userIds: [ids.a],
+    });
+    expect((waived.get(ids.a) ?? []).find(i => i.assignment_id === ids.past)).toMatchObject({
+      grade: 100,
+      late_waived: true,
+    });
+  });
+});

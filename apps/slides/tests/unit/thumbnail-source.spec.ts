@@ -368,10 +368,14 @@ test.describe('it branches on deliverability, not on the delivery flag', () => {
     expect(ROUTE_SOURCE).toContain(
       'ClassmojiService.contentDelivery.canDeliverContent(slide.classroom)'
     );
-    expect(ROUTE_SOURCE).toContain(
-      'await resolveDeckAssetsPublic(generated, gitOrgLogin, repo, slide.classroom_id)'
+    expect(ROUTE_SOURCE).toMatch(
+      /await resolveDeckAssetsPublic\(\s*generated,\s*gitOrgLogin,\s*repo,\s*slide\.classroom_id,\s*publicCdn\s*\)/
     );
-    expect(ROUTE_SOURCE).toContain('publicDeckThemeUrls(signedThemeUrls, gitOrgLogin, repo)');
+    expect(ROUTE_SOURCE).toContain(
+      'publicDeckThemeUrls(signedThemeUrls, gitOrgLogin, repo, publicCdn)'
+    );
+    // A git-less classroom's references never go to a Pages CDN.
+    expect(ROUTE_SOURCE).toContain('const publicCdn = !isNativeOrg(slide.classroom?.git_organization);');
   });
 
   test('the classroom is read with the installation id the question needs', () => {

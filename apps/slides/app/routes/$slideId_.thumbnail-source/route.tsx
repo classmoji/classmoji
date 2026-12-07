@@ -99,6 +99,7 @@ import {
 import { FRAME_SETTLE_JS } from '~/utils/frameSettle';
 import { MEDIA_STILL_JS } from '~/utils/mediaStill';
 import { generatedDocCspHeaders } from '~/utils/csp.server';
+import { isNativeOrg } from '@classmoji/utils';
 
 /**
  * Never cached, never indexed, never framed. The SAME headers on the refusal
@@ -427,10 +428,12 @@ export const loader = async ({
   // `getContentUrl`. The alternative was teaching the proxy to accept a render
   // token, which puts a second credential on a session-gated route to save a URL
   // rewrite.
+  // No Pages CDN for a git-less classroom's files (`publicContentUrl`).
+  const publicCdn = !isNativeOrg(slide.classroom?.git_organization);
   const signedThemeUrls = await resolveDeliveryThemeUrls(deck, gitOrgLogin, repo, deliveryCtx);
   const themeUrls = deliveryCtx
     ? signedThemeUrls
-    : publicDeckThemeUrls(signedThemeUrls, gitOrgLogin, repo);
+    : publicDeckThemeUrls(signedThemeUrls, gitOrgLogin, repo, publicCdn);
 
   const generated = generateDeckHtml(deck, {
     title: slide.title,
@@ -446,8 +449,13 @@ export const loader = async ({
   const html =
     (deliveryCtx
       ? await resolveDeckAssets(generated, deliveryCtx)
-      : await resolveDeckAssetsPublic(generated, gitOrgLogin, repo, slide.classroom_id)) ??
-    generated;
+      : await resolveDeckAssetsPublic(
+          generated,
+          gitOrgLogin,
+          repo,
+          slide.classroom_id,
+          publicCdn
+        )) ?? generated;
 
   return new Response(withReadinessMarker(html), {
     headers: { ...RENDER_HEADERS, ...generatedDocCspHeaders(READINESS_DOC_SCRIPTS) },

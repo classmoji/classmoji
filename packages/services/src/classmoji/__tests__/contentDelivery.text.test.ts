@@ -24,7 +24,10 @@ const ensureContentAssetsOutcome = vi.fn();
 const lookupContentAsset = vi.fn();
 const getContent = vi.fn();
 
-vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
+const findClassroom = vi.fn();
+vi.mock('@classmoji/database', () => ({
+  default: () => ({ classroom: { findUnique: (...args: unknown[]) => findClassroom(...args) } }),
+}));
 vi.mock('../contentAssets.service.ts', () => ({
   ensureContentAssetsOutcome: (...args: unknown[]) => ensureContentAssetsOutcome(...args),
   lookupContentAsset: (...args: unknown[]) => lookupContentAsset(...args),
@@ -86,6 +89,7 @@ beforeEach(() => {
   ensureContentAssetsOutcome.mockResolvedValue({ result: null, mapIsTrustworthy: true });
   lookupContentAsset.mockResolvedValue({ sha: DECK_SHA, type: 'blob', size: 4096 });
   getContent.mockResolvedValue({ content: 'api-bytes', sha: 'b'.repeat(40) });
+  findClassroom.mockResolvedValue({ git_organization: { provider: 'GITHUB', login: ORG } });
   process.env.CONTENT_DELIVERY_ORIGIN = ORIGIN;
   process.env.CONTENT_SIGNING_SECRET = MASTER;
 });
@@ -213,6 +217,31 @@ describe('fetchContentText fallbacks', () => {
 
     expect(result).toEqual({ text: 'cdn-bytes', sha: null, source: 'cdn' });
     expect(calls).toEqual([CDN_URL]);
+  });
+
+  it("reads a git-less classroom's own store by its row, and never a Pages CDN", async () => {
+    const org = { provider: 'NATIVE', login: ORG, provider_id: `native:${CLASSROOM_ID}` };
+    findClassroom.mockResolvedValue({ git_organization: org });
+    getContent.mockResolvedValue(null);
+    const calls = stubFetch({});
+
+    const result = await fetchContentText(offCtx, DECK_PATH);
+
+    expect(result).toBeNull();
+    expect(calls).toEqual([]);
+    expect(findClassroom).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: CLASSROOM_ID } })
+    );
+    expect(getContent).toHaveBeenCalledWith(
+      expect.objectContaining({ gitOrganization: org, repo: REPO, path: DECK_PATH })
+    );
+
+    getContent.mockResolvedValue({ content: 'store-bytes', sha: 'c'.repeat(40) });
+    expect(await fetchContentText(offCtx, DECK_PATH)).toEqual({
+      text: 'store-bytes',
+      sha: 'c'.repeat(40),
+      source: 'api',
+    });
   });
 
   it('falls back rather than failing when the Worker refuses', async () => {

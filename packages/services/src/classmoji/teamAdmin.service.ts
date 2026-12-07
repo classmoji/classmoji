@@ -44,7 +44,7 @@ import type { GitProvider as GitProviderEnum } from '@classmoji/database/client'
 import { getGitProvider } from '../git/index.ts';
 import type { GitHubProvider } from '../git/GitHubProvider.ts';
 import { sleep } from './sleep.ts';
-import { repoNamespace, scopeGitlabId, teamsNamespace } from '@classmoji/utils';
+import { isNativeOrg, repoNamespace, scopeGitlabId, teamsNamespace } from '@classmoji/utils';
 import * as classroomService from './classroom.service.ts';
 import * as userService from './user.service.ts';
 import * as teamService from './team.service.ts';
@@ -257,6 +257,37 @@ export const predictTeamSlug = (name: string): string =>
 export const isReservedSlug = (slug: string): boolean =>
   slug.endsWith('-students') || slug.endsWith('-assistants');
 
+/**
+ * The slug of a team in a git-less classroom, where no provider derives one:
+ * `predictTeamSlug`, then every run of characters other than letters, digits,
+ * `_` and `-` folded to one hyphen and the ends trimmed, so the slug is always
+ * a single URL path segment (`/teams/:slug/edit`). Empty when the name has no
+ * letter or digit at all.
+ */
+export const nativeTeamSlug = (name: string): string =>
+  predictTeamSlug(name)
+    .replace(/[^\p{L}\p{N}_-]+/gu, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+/** A git-less team's slug, refused when the name yields none or a reserved one. */
+const requireNativeSlug = (trimmedName: string): string => {
+  const slug = nativeTeamSlug(trimmedName);
+  if (!slug) {
+    throw new TeamServiceError(
+      'invalid_name',
+      '[team] a team name needs at least one letter or digit'
+    );
+  }
+  if (isReservedSlug(slug)) {
+    throw new TeamServiceError(
+      'reserved_name',
+      `[team] "${trimmedName}" is reserved for classroom teams`
+    );
+  }
+  return slug;
+};
+
 /** How many repository names a delete result lists before it stops. */
 const MAX_REPORTED_REPO_NAMES = 20;
 
@@ -317,6 +348,8 @@ const loadClassroomOrg = async (classroomId: string) => {
     gitOrganization,
     orgLogin: teamsParent,
     reposParent,
+    // A git-less classroom's teams are rows only: nothing here reaches a provider.
+    native: isNativeOrg(gitOrganization),
   };
 };
 
@@ -493,9 +526,9 @@ export const createTeam = async ({
   actor: AuditActor | null;
 }): Promise<CreateTeamResult> => {
   const trimmedName = requireName(name);
-  const { gitOrganization, orgLogin } = await loadClassroomOrg(classroomId);
+  const { gitOrganization, orgLogin, native } = await loadClassroomOrg(classroomId);
 
-  const predictedSlug = predictTeamSlug(trimmedName);
+  const predictedSlug = native ? requireNativeSlug(trimmedName) : predictTeamSlug(trimmedName);
   if (isReservedSlug(predictedSlug)) {
     throw new TeamServiceError(
       'reserved_name',
@@ -512,6 +545,18 @@ export const createTeam = async ({
       'tag_required',
       '[team] a team needs at least one tag of this classroom'
     );
+  }
+
+  if (native) {
+    return createNativeTeam({
+      classroomId,
+      name: trimmedName,
+      slug: predictedSlug,
+      isVisible,
+      validTagIds,
+      tagsFailed,
+      actor,
+    });
   }
 
   const gitProvider = getGitProvider(gitOrganization);
@@ -579,6 +624,23 @@ export const createTeam = async ({
     throw error;
   }
 
+  return recordCreated({ classroomId, team, validTagIds, tagsFailed, actor });
+};
+
+/** The TEAMS / CREATE row of a made team, and the create's answer. */
+const recordCreated = async ({
+  classroomId,
+  team,
+  validTagIds,
+  tagsFailed,
+  actor,
+}: {
+  classroomId: string;
+  team: { id: string; name: string; slug: string; is_visible: boolean };
+  validTagIds: string[];
+  tagsFailed: TagFailure[];
+  actor: AuditActor | null;
+}): Promise<CreateTeamResult> => {
   const audit = await recordForActor(actor, {
     classroomId,
     resourceType: 'TEAMS',
@@ -599,6 +661,55 @@ export const createTeam = async ({
     tagsFailed,
     audit,
   };
+};
+
+/**
+ * createTeam in a git-less classroom: the row alone (no provider, no provider
+ * id), on the slug `nativeTeamSlug` derived. The name and tags were checked
+ * by the caller; a slug already used in this classroom is `name_collision`,
+ * checked first and again by the unique index if two creates race.
+ */
+const createNativeTeam = async ({
+  classroomId,
+  name,
+  slug,
+  isVisible,
+  validTagIds,
+  tagsFailed,
+  actor,
+}: {
+  classroomId: string;
+  name: string;
+  slug: string;
+  isVisible: boolean;
+  validTagIds: string[];
+  tagsFailed: TagFailure[];
+  actor: AuditActor | null;
+}): Promise<CreateTeamResult> => {
+  const collision = () =>
+    new TeamServiceError(
+      'name_collision',
+      `[team] a team with slug "${slug}" already exists in this classroom`
+    );
+  if (await teamService.findBySlugAndClassroomId(slug, classroomId)) throw collision();
+
+  let team;
+  try {
+    team = await teamService.create({
+      providerId: null,
+      provider: null,
+      name,
+      slug,
+      classroomId,
+      isVisible,
+      tagIds: validTagIds,
+    });
+  } catch (error: unknown) {
+    if (isUniqueViolation(error)) throw collision();
+    throw error;
+  }
+
+  return recordCreated({ classroomId, team, validTagIds, tagsFailed, actor });
 };
 
 /**
@@ -633,9 +744,8 @@ export const deleteTeam = async ({
   deleteOnProvider?: boolean;
   actor: AuditActor | null;
 }): Promise<DeleteTeamResult> => {
-  const { gitOrganization, orgLogin, reposParent } = await loadClassroomOrg(classroomId);
+  const { gitOrganization, orgLogin, reposParent, native } = await loadClassroomOrg(classroomId);
   const team = await resolveTeam(classroomId, slugOrId);
-  const gitProvider = getGitProvider(gitOrganization);
 
   const teamWithRepos = await teamService.findByIdWithRepositories(team.id);
   const repositories = teamWithRepos?.git_repos ?? [];
@@ -644,7 +754,9 @@ export const deleteTeam = async ({
     .map((repo: { name: string }) => repo.name);
 
   let removedFromProvider = false;
-  if (deleteOnProvider) {
+  // A git-less classroom has no provider team to remove.
+  if (deleteOnProvider && !native) {
+    const gitProvider = getGitProvider(gitOrganization);
     removedFromProvider = true;
     try {
       await gitProvider.deleteTeam(orgLogin, team.slug);
@@ -724,7 +836,11 @@ export const renameTeam = async ({
   actor: AuditActor | null;
 }): Promise<RenameTeamResult> => {
   const trimmedName = requireName(newName);
-  const { gitOrganization, orgLogin, reposParent } = await loadClassroomOrg(classroomId);
+  const { gitOrganization, orgLogin, reposParent, native } = await loadClassroomOrg(classroomId);
+
+  if (native) {
+    return renameNativeTeam({ classroomId, slugOrId, trimmedName, actor });
+  }
 
   if (gitOrganization.provider !== 'GITHUB' && gitOrganization.provider !== 'GITLAB') {
     throw new TeamServiceError(
@@ -853,6 +969,78 @@ export const renameTeam = async ({
   };
 };
 
+/**
+ * renameTeam in a git-less classroom: the row's name and slug only (its slug
+ * from `nativeTeamSlug`). Such a classroom has no repositories, so nothing
+ * cascades. Recorded like renameTeam, with `renamed_repos: 0` and no
+ * `failed_repos`; a rename that changes nothing writes no row.
+ */
+const renameNativeTeam = async ({
+  classroomId,
+  slugOrId,
+  trimmedName,
+  actor,
+}: {
+  classroomId: string;
+  slugOrId: string;
+  trimmedName: string;
+  actor: AuditActor | null;
+}): Promise<RenameTeamResult> => {
+  const team = await resolveTeam(classroomId, slugOrId);
+  const newSlug = requireNativeSlug(trimmedName);
+  await assertSlugFree({
+    classroomId,
+    slug: newSlug,
+    teamId: team.id,
+    currentSlug: team.slug,
+  });
+
+  let written;
+  try {
+    written = await teamService.renameAndRepos({
+      teamId: team.id,
+      newName: trimmedName,
+      newSlug,
+      repoRenames: [],
+    });
+  } catch (error: unknown) {
+    // Another rename or create took the slug between the check and the write.
+    if (isUniqueViolation(error)) {
+      throw new TeamServiceError(
+        'name_collision',
+        `[team] a team with slug "${newSlug}" already exists in this classroom`
+      );
+    }
+    throw error;
+  }
+
+  const changed = written.previousName !== trimmedName || written.previousSlug !== newSlug;
+  const audit = changed
+    ? await recordForActor(actor, {
+        classroomId,
+        resourceType: 'TEAMS',
+        resourceId: team.id,
+        action: 'UPDATE',
+        data: {
+          team_id: team.id,
+          new_slug: newSlug,
+          previous_slug: written.previousSlug,
+          renamed_repos: 0,
+          failed_repos: [],
+        },
+      })
+    : NO_SERVICE_AUDIT;
+
+  return {
+    teamId: team.id,
+    newName: trimmedName,
+    newSlug,
+    renamedRepos: [],
+    failed: [],
+    audit,
+  };
+};
+
 /** Re-run autograde provisioning for these repositories (those with tests). Best-effort. */
 async function reprovisionAutograding(
   classroomId: string,
@@ -929,7 +1117,7 @@ export const addTeamMembers = async ({
   logins: string[];
   actor: AuditActor | null;
 }): Promise<AddTeamMembersResult> => {
-  const { gitOrganization, orgLogin } = await loadClassroomOrg(classroomId);
+  const { gitOrganization, orgLogin, native } = await loadClassroomOrg(classroomId);
   const team = await resolveTeam(classroomId, slugOrId);
   // Made on the first login that reaches the provider.
   let gitProvider: ReturnType<typeof getGitProvider> | null = null;
@@ -950,6 +1138,26 @@ export const addTeamMembers = async ({
   const addedUserIds: string[] = [];
 
   const membersQueue = queue<string>(async login => {
+    if (native) {
+      // A git-less classroom: the key is a member's user id (or their one
+      // username among this classroom's members), and only the row is written.
+      try {
+        const user = await findNativeMember(classroomId, login);
+        if (!user) {
+          failed.push({ login, error: 'not_found' });
+          return;
+        }
+        const { added } = await teamMembershipService.addMemberToTeam(team, user.id, null);
+        if (added) addedUserIds.push(user.id);
+        succeeded.push({ login: user.login ?? user.id });
+      } catch (error: unknown) {
+        failed.push({
+          login,
+          error: failureReason(`add ${login} to team ${team.slug}`, error, 'db_error'),
+        });
+      }
+      return;
+    }
     try {
       const user = await findUserByLogin(login, gitOrganization);
       if (!user) {
@@ -1029,8 +1237,12 @@ export const removeTeamMember = async ({
   login: string;
   actor: AuditActor | null;
 }): Promise<RemoveTeamMemberResult> => {
-  const { gitOrganization, orgLogin } = await loadClassroomOrg(classroomId);
+  const { gitOrganization, orgLogin, native } = await loadClassroomOrg(classroomId);
   const team = await resolveTeam(classroomId, slugOrId);
+
+  if (native) {
+    return removeNativeTeamMember({ classroomId, team, login, actor });
+  }
 
   const user = await findUserByLogin(login, gitOrganization);
   if (!user) {
@@ -1060,6 +1272,47 @@ export const removeTeamMember = async ({
         })
       : NO_SERVICE_AUDIT;
 
+  return { teamId: team.id, login: recordedLogin, removed: count > 0, audit };
+};
+
+/**
+ * removeTeamMember in a git-less classroom: the membership row only. The
+ * member is named by user id (or their one username among this classroom's
+ * members); anyone else is `user_not_found`. Recorded like removeTeamMember
+ * when a row went; nothing removed, no row.
+ */
+const removeNativeTeamMember = async ({
+  classroomId,
+  team,
+  login,
+  actor,
+}: {
+  classroomId: string;
+  team: { id: string; slug: string; classroom_id: string };
+  login: string;
+  actor: AuditActor | null;
+}): Promise<RemoveTeamMemberResult> => {
+  const user = await findNativeMember(classroomId, login);
+  if (!user) {
+    throw new TeamServiceError('user_not_found', `[team] no member ${login} in this classroom`);
+  }
+  const { count } = await teamMembershipService.removeMemberFromTeam(team, user.id, null);
+  const recordedLogin = user.login ?? user.id;
+  const audit =
+    count > 0
+      ? await recordForActor(actor, {
+          classroomId,
+          resourceType: 'TEAMS',
+          resourceId: team.id,
+          action: 'UPDATE',
+          data: {
+            team_id: team.id,
+            login: recordedLogin,
+            removed: true,
+            user_id: user.id,
+          },
+        })
+      : NO_SERVICE_AUDIT;
   return { teamId: team.id, login: recordedLogin, removed: count > 0, audit };
 };
 
@@ -1180,4 +1433,38 @@ const findUserByLogin = async (login: string, scope: GitUsernameScope) => {
     select: { id: true, ...GIT_IDENTITY },
   });
   return user ? withLogin(user, gitScopeProvider(scope)) : null;
+};
+
+/**
+ * A member of this classroom (any role, any invite state) named by user id,
+ * which is how a git-less classroom names people (`memberPathKey`), or else
+ * by a Github or Gitlab username that exactly one of its members holds. Never
+ * anyone outside the classroom. `login` is their username when the match was
+ * by username, else null.
+ */
+const findNativeMember = async (
+  classroomId: string,
+  key: string
+): Promise<{ id: string; login: string | null } | null> => {
+  const trimmed = key.replace('@', '').trim();
+  if (!trimmed) return null;
+  const inClassroom = {
+    classroom_memberships: { some: { classroom_id: classroomId } },
+  };
+  const byId = await getPrisma().user.findFirst({
+    where: { id: trimmed, ...inClassroom },
+    select: { id: true },
+  });
+  if (byId) return { id: byId.id, login: null };
+  const byUsername = await getPrisma().user.findMany({
+    where: {
+      ...inClassroom,
+      accounts: {
+        some: { username: { equals: trimmed, mode: 'insensitive' } },
+      },
+    },
+    select: { id: true },
+    take: 2,
+  });
+  return byUsername.length === 1 ? { id: byUsername[0]!.id, login: trimmed } : null;
 };

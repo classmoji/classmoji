@@ -201,6 +201,8 @@ describe('listForStudent — which assignments appear', () => {
         'submission_mode',
         'quiz_id',
         'form_id',
+        // A hand-in row shows its grade only once released.
+        'grades_released',
         'module',
         'repository',
         'form',

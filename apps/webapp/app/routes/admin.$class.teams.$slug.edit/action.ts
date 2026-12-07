@@ -6,6 +6,7 @@ import {
   describeTeamFailureReason,
   type TeamFailureReason,
 } from '@classmoji/services';
+import { isNativeClassroom } from '@classmoji/utils';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
@@ -141,7 +142,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       if (!result.ok) return result.payload;
 
       return {
-        success: `Removed ${login} from @${slug}.`,
+        // A git-less classroom names people by user id: no handle to echo.
+        success: isNativeClassroom(classroom)
+          ? `Removed the student from @${slug}.`
+          : `Removed ${login} from @${slug}.`,
         action: ActionTypes.REMOVE_TEAM_MEMBER,
       };
     },

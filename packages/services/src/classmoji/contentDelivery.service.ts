@@ -26,6 +26,7 @@ import {
   type MediaRecord,
 } from '../media/mediaLookup.ts';
 import { ContentService } from '../content/ContentService.ts';
+import { isNativeOrg } from '@classmoji/utils';
 import {
   ensureContentAssetsOutcome,
   isDeliverableClassroom,
@@ -2869,6 +2870,23 @@ async function readTextFromGitHub(
   const orgLogin = ctx.classroom.git_organization.login;
   const repo = ctx.classroom.content_repo;
   if (!orgLogin || !repo) return null;
+
+  // A git-less classroom: its own store, by its own organization row (a login
+  // alone could name another host's org), and never a Pages CDN, where a
+  // site of the same name would belong to someone else.
+  const own = await getPrisma().classroom.findUnique({
+    where: { id: ctx.classroom.id },
+    select: { git_organization: true },
+  });
+  if (own?.git_organization && isNativeOrg(own.git_organization)) {
+    const file = await ContentService.getContent({
+      gitOrganization: own.git_organization,
+      repo,
+      path,
+      ...(opts.skipCache ? { skipCache: true } : {}),
+    });
+    return file?.content ? { text: file.content, sha: file.sha ?? null, source: 'api' } : null;
+  }
 
   if (fallback !== 'cdn-only') {
     try {

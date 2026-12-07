@@ -28,10 +28,10 @@ import { isNativeClassroom } from '@classmoji/utils';
 
 /**
  * What a git-less classroom has no use for: repositories and their grading
- * queue need git, pages and slides are stored in a git content repository,
- * and teams are made on the git host (git-less teams come later).
+ * queue need git. Pages and slides stay (their files are in the classroom's
+ * own store), and so do teams (Classmoji rows only).
  */
-const NATIVE_HIDDEN_LINKS = ['/repos', '/grading', '/pages', '/slides', '/teams'];
+const NATIVE_HIDDEN_LINKS = ['/repos', '/grading'];
 
 interface Viewer {
   user: { id: string; name?: string | null; login?: string | null; avatar_url?: string | null };
@@ -650,6 +650,8 @@ const CommonLayout = ({
             // own floating card, so without this it would render card-on-card.
             pathname.match(/\/forms(\/|$)/) ||
             pathname.match(/\/grades(\/|$)/) ||
+            // Hand-ins (staff grading and the student's page) bring their own card.
+            pathname.match(/\/handins(\/|$)/) ||
             // The Ask Moji insights page brings its own floating card.
             pathname.match(/\/ask-moji(\/|$)/)
               ? ''

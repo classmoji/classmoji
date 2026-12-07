@@ -80,18 +80,27 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
         onOk={confirmDeleteTeam}
         onCancel={() => setPendingDelete(null)}
       >
-        <p className="text-sm text-ink-2">
-          Removes the team from Classmoji, with its memberships and its {web.terms.repo} records
-          (submissions, grades and analytics). The {web.label} {web.isGitLab ? 'subgroup' : 'team'}{' '}
-          and the {web.terms.repos} stay in the {web.terms.org} unless you choose otherwise.
-        </p>
-        <Checkbox
-          className="mt-3"
-          checked={deleteOnGitHub}
-          onChange={e => setDeleteOnGitHub(e.target.checked)}
-        >
-          Also delete the {web.label} {web.isGitLab ? 'subgroup' : 'team'} and its {web.terms.repos}
-        </Checkbox>
+        {web.isNative ? (
+          // A git-less classroom: the team is only ever a Classmoji row.
+          <p className="text-sm text-ink-2">Removes the team and its memberships from Classmoji.</p>
+        ) : (
+          <>
+            <p className="text-sm text-ink-2">
+              Removes the team from Classmoji, with its memberships and its {web.terms.repo} records
+              (submissions, grades and analytics). The {web.label}{' '}
+              {web.isGitLab ? 'subgroup' : 'team'} and the {web.terms.repos} stay in the{' '}
+              {web.terms.org} unless you choose otherwise.
+            </p>
+            <Checkbox
+              className="mt-3"
+              checked={deleteOnGitHub}
+              onChange={e => setDeleteOnGitHub(e.target.checked)}
+            >
+              Also delete the {web.label} {web.isGitLab ? 'subgroup' : 'team'} and its{' '}
+              {web.terms.repos}
+            </Checkbox>
+          </>
+        )}
       </Modal>
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <h1 className="text-lg font-semibold text-ink-1 shrink-0">Teams</h1>

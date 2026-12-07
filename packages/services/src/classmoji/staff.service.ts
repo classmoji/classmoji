@@ -37,7 +37,8 @@ import getPrisma, {
   whereGitUsername,
   type GitUsernameScope,
 } from '@classmoji/database';
-import { accountProviderId, scopeGitlabId, withLogin } from '@classmoji/utils';
+import { accountProviderId, isNativeOrg, scopeGitlabId, withLogin } from '@classmoji/utils';
+import { normalizeEmail } from '@classmoji/utils/email';
 import { getGitProvider, ensureClassroomTeam } from '../git/index.ts';
 import type { GitLabProvider } from '../git/GitLabProvider.ts';
 import { buildRemoveUserPayload } from './removeUserPayload.ts';
@@ -170,7 +171,24 @@ const assertStaffRole = (role: string): void => {
  * typed. Looking the same person up again therefore has to match the way
  * addStaff matched, or 'ada' would not find the user stored as 'Ada'.
  */
-const findUserByLoginInsensitive = async (login: string, scope: GitUsernameScope = 'GITHUB') => {
+const findUserByLoginInsensitive = async (
+  login: string,
+  scope: GitUsernameScope = 'GITHUB',
+  classroomId?: string
+) => {
+  // A git-less classroom names its people by user id (`memberPathKey`), and
+  // only a member of that classroom resolves.
+  if (typeof scope === 'object' && scope && isNativeOrg(scope.provider)) {
+    if (!classroomId) return null;
+    const member = await getPrisma().user.findFirst({
+      where: {
+        id: login.trim(),
+        classroom_memberships: { some: { classroom_id: classroomId } },
+      },
+      select: { id: true, name: true, ...GIT_IDENTITY },
+    });
+    return member ? { ...member, login: null as string | null } : null;
+  }
   const cleanLogin = login.replace('@', '').trim();
   const user = await getPrisma().user.findFirst({
     where: whereGitUsername(cleanLogin, scope),
@@ -284,6 +302,11 @@ const addStaffMembership = async ({
 
   const classroom = await loadClassroom(classroomId);
   const gitOrganization = classroom.git_organization;
+
+  if (isNativeOrg(gitOrganization)) {
+    return addNativeStaff({ classroomId: classroom.id, email: login, role });
+  }
+
   const cleanLogin = login.replace('@', '').trim();
 
   if (gitOrganization.provider === 'GITLAB') {
@@ -506,6 +529,63 @@ const addStaffMembership = async ({
  * GitLab access level per staff role on the class subgroup. Members inherit
  * every student project in it; teachers can also manage project settings.
  */
+/**
+ * addStaff in a git-less classroom: `email` names an existing Classmoji
+ * account by its verified address (no git host to look anyone up on, and no
+ * account is made here). The membership is made pending, like every staff
+ * add, and the class picker accepts it on the person's next visit
+ * (`web:roster.native_accept`). Nobody with that address: `git_user_not_found`.
+ * `login` in the answer (and so in the audit row) is the user id, never the
+ * address.
+ */
+const addNativeStaff = async ({
+  classroomId,
+  email,
+  role,
+}: {
+  classroomId: string;
+  email: string;
+  role: StaffRole;
+}): Promise<AddStaffResult> => {
+  const address = normalizeEmail(email);
+  const user = address
+    ? await getPrisma().user.findFirst({
+        where: {
+          email: { equals: address, mode: 'insensitive' },
+          emailVerified: true,
+        },
+        select: { id: true, name: true },
+      })
+    : null;
+  if (!user) {
+    throw new StaffServiceError('git_user_not_found', '[staff] no account with that email');
+  }
+  const answer = (created: boolean): AddStaffResult => ({
+    created,
+    alreadyExists: !created,
+    userId: user.id,
+    login: user.id,
+    name: user.name,
+    role,
+    alreadyOrgMember: false,
+  });
+  const existing = await classroomMembershipService.findByClassroomAndUser(
+    classroomId,
+    user.id,
+    role
+  );
+  if (existing) return answer(false);
+  try {
+    await getPrisma().classroomMembership.create({
+      data: { classroom_id: classroomId, user_id: user.id, role },
+    });
+  } catch (error: unknown) {
+    if (!isUniqueViolation(error)) throw error;
+    return answer(false);
+  }
+  return answer(true);
+};
+
 export const GITLAB_STAFF_ACCESS: Record<StaffRole, number> = {
   OWNER: 40, // Maintainer
   TEACHER: 40, // Maintainer
@@ -685,7 +765,11 @@ export const updateStaff = async ({
     );
   }
 
-  const user = await findUserByLoginInsensitive(login, await classroomProvider(classroomId));
+  const user = await findUserByLoginInsensitive(
+    login,
+    await classroomProvider(classroomId),
+    classroomId
+  );
   if (!user) {
     throw new StaffServiceError('staff_not_found', `[staff] user ${login} not found`);
   }
@@ -747,7 +831,11 @@ export const previewRemoval = async ({
 }): Promise<StaffRemovalPreview> => {
   assertStaffRole(role);
 
-  const user = await findUserByLoginInsensitive(login, await classroomProvider(classroomId));
+  const user = await findUserByLoginInsensitive(
+    login,
+    await classroomProvider(classroomId),
+    classroomId
+  );
   if (!user) {
     throw new StaffServiceError('staff_not_found', `[staff] user ${login} not found`);
   }
@@ -856,7 +944,11 @@ export const previewLeftoverSlots = async ({
     `[staff] ${login} has no open ${role} removal in classroom ${classroomId}`
   );
 
-  const user = await findUserByLoginInsensitive(login, await classroomProvider(classroomId));
+  const user = await findUserByLoginInsensitive(
+    login,
+    await classroomProvider(classroomId),
+    classroomId
+  );
   if (!user) throw notFound;
 
   const stillHoldsRole = await classroomMembershipService.findByClassroomAndUser(
@@ -954,7 +1046,7 @@ export const removeStaff = async ({
 
   const classroom = await loadClassroom(classroomId);
 
-  const user = await findUserByLoginInsensitive(login, classroom.git_organization);
+  const user = await findUserByLoginInsensitive(login, classroom.git_organization, classroomId);
   if (!user) {
     throw new StaffServiceError('staff_not_found', `[staff] user ${login} not found`);
   }

@@ -277,6 +277,14 @@ const ACTIONS: Record<string, Entry> = {
   'api.$operation#cancelTokenTransaction': 'service:token.cancelPurchase',
   'student.$class.assignments#purchaseExtensionHours': 'service:token.purchaseExtensionHours',
 
+  // ── hand-ins (SUBMISSION assignments) ──
+  // The hand-in service records each change for the actor the route passes.
+  'student.$class.handins.$id#*': 'service:assignmentSubmission.submitOwn',
+  'admin.$class.handins.$id#grade': 'service:assignmentSubmission.setGrade',
+  'admin.$class.handins.$id#feedback': 'service:assignmentSubmission.setFeedback',
+  'admin.$class.handins.$id#lateOverride': 'service:assignmentSubmission.setLateOverride',
+  'admin.$class.handins.$id#release': 'service:assignment.setGradesReleased',
+
   // ── settings ──
   'admin.$class.settings.general#saveProfile': 'service:classroom.updateClassroomSettings',
   'admin.$class.settings.general#saveRecentViewers': 'service:classroom.updateSettings',

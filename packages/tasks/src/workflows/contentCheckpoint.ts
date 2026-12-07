@@ -35,7 +35,13 @@
 import { AbortTaskRunError, idempotencyKeys, logger, task, tasks } from '@trigger.dev/sdk';
 import type * as Y from 'yjs';
 import getPrisma from '@classmoji/database';
-import { CLASSMOJI_BOT_EMAIL, ClassmojiService, getGitProvider } from '@classmoji/services';
+import {
+  CLASSMOJI_BOT_EMAIL,
+  ClassmojiService,
+  getGitProvider,
+  nativeContent,
+} from '@classmoji/services';
+import { isNativeOrg } from '@classmoji/utils';
 import {
   prepareDeckForSave,
   recordDeckCommit,
@@ -48,7 +54,11 @@ import {
 import { COLLAB_AUDIT_RESOURCE } from '@classmoji/collab';
 import { resolveCollabEnv } from '@classmoji/collab/env';
 
-import { commitFilesToRemote } from '../helpers/gitCheckpoint.ts';
+import {
+  commitFilesToRemote,
+  type CommitFilesInput,
+  type CommitFilesResult,
+} from '../helpers/gitCheckpoint.ts';
 import {
   runContentCheckpoint,
   type CheckpointClassroom,
@@ -124,6 +134,9 @@ function gitOrgOf(classroom: CheckpointClassroom) {
  */
 async function contentRemote(classroom: CheckpointClassroom) {
   const org = gitOrgOf(classroom);
+  // A git-less classroom has no remote: its store is written by
+  // `commitCheckpointFiles` below, which this URL routes to.
+  if (isNativeOrg(org)) return { url: `${NATIVE_REMOTE_PREFIX}${classroom.id}` };
   const isGitLab = org.provider === 'GITLAB';
   const owner = isGitLab && classroom.git_namespace ? classroom.git_namespace : org.login;
   let origin = 'https://github.com';
@@ -138,6 +151,35 @@ async function contentRemote(classroom: CheckpointClassroom) {
   return {
     url: `${origin}/${owner}/${classroom.content_repo}.git`,
     auth: { username: isGitLab ? 'oauth2' : 'x-access-token', password: token },
+  };
+}
+
+/** The `remote` of a git-less classroom: its id behind a scheme no git URL has. */
+const NATIVE_REMOTE_PREFIX = 'classmoji-native:';
+
+/**
+ * The checkpoint's commit: a git push for a classroom on Github or Gitlab, a
+ * write to its own store (`nativeContent.commitGroups`, same groups, same
+ * outside-edit screen, one transaction) for a git-less one.
+ */
+export async function commitCheckpointFiles(input: CommitFilesInput): Promise<CommitFilesResult> {
+  if (!input.remoteUrl.startsWith(NATIVE_REMOTE_PREFIX)) return commitFilesToRemote(input);
+  const classroomId = input.remoteUrl.slice(NATIVE_REMOTE_PREFIX.length);
+  const groups = [
+    ...(input.groups ?? []),
+    ...(input.files?.length ? [{ id: 'files', files: input.files }] : []),
+  ];
+  const result = await nativeContent.commitGroups(classroomId, groups);
+  return {
+    commit: result.commit,
+    parent: result.commit,
+    branch: nativeContent.NATIVE_BRANCH,
+    pushed: result.pushed,
+    attempts: result.pushed ? 1 : 0,
+    included: result.included,
+    excluded: result.excluded,
+    blobShas: result.blobShas,
+    lazyFetches: 0,
   };
 }
 
@@ -183,7 +225,7 @@ export function realCheckpointDeps(): CheckpointDeps {
     ensureContentRepo: async classroomId => {
       await ClassmojiService.page.ensureContentRepo(classroomId);
     },
-    commitFiles: commitFilesToRemote,
+    commitFiles: commitCheckpointFiles,
     notifyOutsideEdit: async payload => {
       // Same key shape and concurrency as hook-station's trigger, so the same
       // outside edit seen by both (or by this run's retries) is one run.
@@ -242,7 +284,7 @@ export function realCheckpointDeps(): CheckpointDeps {
     },
     repoSizeKb: async classroom => {
       const org = classroom.git_organization;
-      if (!org?.login || org.provider === 'GITLAB') return null;
+      if (!org?.login || org.provider === 'GITLAB' || isNativeOrg(org)) return null;
       const provider = getGitProvider(org as Parameters<typeof getGitProvider>[0]) as {
         getRepositorySizeKb?: (owner: string, repo: string) => Promise<number | null>;
       };

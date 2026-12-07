@@ -6,6 +6,7 @@ import { Card, Button, Drawer, Input, Modal, Table, Select, Tag } from 'antd';
 
 import { useRouteDrawer, useGlobalFetcher } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
+import { memberPathKey } from '@classmoji/utils';
 import { UserThumbnailView, TableActionButtons } from '~/components';
 import { action } from './action';
 import { ActionTypes } from '~/constants';
@@ -27,7 +28,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     classroom.id,
     'STUDENT'
   );
-  const studentsObjects = _.keyBy(students, 'login');
+  // Keyed the way the team service names a member: the git username, else
+  // (a git-less classroom) the user id.
+  const studentsObjects = _.keyBy(students, memberPathKey);
 
   const team = await ClassmojiService.team.findBySlugAndClassroomId(slug, classroom.id);
   // The lookup is classroom-scoped, so a slug that resolves to nothing is a
@@ -38,9 +41,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const tags = await ClassmojiService.organizationTag.findByClassroomId(classroom.id);
   const teamWithRepos = await ClassmojiService.team.findByIdWithRepositories(team.id);
   const repositoryCount = teamWithRepos?.git_repos.length ?? 0;
-  // Github teams and Gitlab team subgroups can both be renamed (teamAdmin.renameTeam).
+  // Github teams, Gitlab team subgroups and git-less teams (a row only) can
+  // all be renamed (teamAdmin.renameTeam).
   const provider = classroom.git_organization?.provider;
-  const canRenameTeam = provider === 'GITHUB' || provider === 'GITLAB';
+  const isNative = provider === 'NATIVE';
+  const canRenameTeam = provider === 'GITHUB' || provider === 'GITLAB' || isNative;
   const isGitLab = provider === 'GITLAB';
 
   // One team's members, and the roster to add from.
@@ -58,11 +63,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     repositoryCount,
     canRenameTeam,
     isGitLab,
+    isNative,
   };
 };
 
 const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
-  const { students, teamMembers, tags, team, repositoryCount, canRenameTeam, isGitLab } =
+  const { students, teamMembers, tags, team, repositoryCount, canRenameTeam, isGitLab, isNative } =
     loaderData;
   const host = isGitLab ? 'Gitlab' : 'Github';
   const repoWord = (n: number) => `repositor${n === 1 ? 'y' : 'ies'}`;
@@ -201,8 +207,8 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
     {
       title: 'Action(s)',
 
-      render: (_: unknown, student: { login: string | null }) => {
-        return <TableActionButtons onDelete={() => onRemoveStudent(student.login ?? '')} />;
+      render: (_: unknown, student: { id: string; login: string | null }) => {
+        return <TableActionButtons onDelete={() => onRemoveStudent(memberPathKey(student))} />;
       },
     },
   ];
@@ -225,8 +231,9 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
               </Button>
             </div>
             <p className="mt-2 text-xs text-ink-3">
-              Renames the team on {host} and every linked repository ({repositoryCount}{' '}
-              {repoWord(repositoryCount)}). Local clones need to update their git remote.
+              {isNative
+                ? 'Renames the team in Classmoji.'
+                : `Renames the team on ${host} and every linked repository (${repositoryCount} ${repoWord(repositoryCount)}). Local clones need to update their git remote.`}
             </p>
           </Card>
         </>
@@ -269,13 +276,17 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
         onOk={onRenameConfirm}
         onCancel={() => setRenameConfirmOpen(false)}
       >
-        <p>
-          This will rename the team on {host} and update{' '}
-          <strong>
-            {repositoryCount} {repoWord(repositoryCount)}
-          </strong>
-          . Team members and anyone with local clones will need to update their git remote URLs.
-        </p>
+        {isNative ? (
+          <p>The team keeps its members and tags under the new name.</p>
+        ) : (
+          <p>
+            This will rename the team on {host} and update{' '}
+            <strong>
+              {repositoryCount} {repoWord(repositoryCount)}
+            </strong>
+            . Team members and anyone with local clones will need to update their git remote URLs.
+          </p>
+        )}
       </Modal>
 
       <p className="pb-2 font-semibold text-base">Tags</p>
@@ -322,7 +333,7 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
               onChange={setMembersToAdd}
               showSearch={{
                 filterOption: (input, option) => {
-                  const allMembers = membersToAdd.concat(teamMembers.map(m => m.login ?? ''));
+                  const allMembers = membersToAdd.concat(teamMembers.map(memberPathKey));
                   return (
                     (option!.label as string).toLowerCase().includes(input.toLowerCase()) &&
                     allMembers.includes(option!.value as string) == false
@@ -332,9 +343,9 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
               }}
               options={Object.values(students)
                 .map(student => {
-                  return { label: student!.name ?? '', value: student!.login ?? '' };
+                  return { label: student!.name ?? '', value: memberPathKey(student!) };
                 })
-                .filter(option => !teamMembers.map(m => m.login).includes(option.value))}
+                .filter(option => !teamMembers.map(memberPathKey).includes(option.value))}
             />
           </div>
           <Button className="w-[10%]" onClick={onAddStudents}>

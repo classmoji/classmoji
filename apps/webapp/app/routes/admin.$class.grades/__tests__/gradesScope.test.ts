@@ -117,6 +117,12 @@ vi.mock('@classmoji/services', () => ({
     entitlement: {
       quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisibleOrThrow(...a),
     },
+    // Quiz and hand-in items load together (`loadGradeItems`); the mock stands for both.
+    assignmentSubmission: {
+      loadGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
+      submittedForGradebook: async () => ({}),
+      ownStatesForStudent: async () => new Map(),
+    },
     quizGradeItems: {
       loadQuizGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
     },

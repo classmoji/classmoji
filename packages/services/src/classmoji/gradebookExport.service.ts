@@ -13,7 +13,7 @@ import { findByClassroomId as findMembershipsByClassroomId } from './classroomMe
 import { listForClassroom } from './assignment.service.ts';
 import { getClassroomSettingsForServer } from './classroom.service.ts';
 import { quizzesVisibleOrThrow } from './entitlement.service.ts';
-import { loadQuizGradeItems } from './quizGradeItems.service.ts';
+import { loadGradeItems } from './assignmentSubmission.service.ts';
 
 /**
  * The gradebook as a CSV, for uploading to an LMS: one row per current
@@ -82,7 +82,8 @@ export const buildGradebookExport = async (classroom: {
     findMembershipsByClassroomId(classroom.id, 'STUDENT'),
     getClassroomSettingsForServer(classroom.id),
     listForClassroom(classroom.id, { publishedOnly: true }),
-    loadQuizGradeItems({ classroomId: classroom.id, quizzesVisible }),
+    // Quiz and hand-in grade items, as the gradebook counts them.
+    loadGradeItems({ classroomId: classroom.id, quizzesVisible }),
   ]);
 
   const settings: OrganizationSettings = {
@@ -91,7 +92,9 @@ export const buildGradebookExport = async (classroom: {
 
   // The gradebook's columns, in its order: module position, then creation.
   const columns = assignments
-    .filter(a => a.type === 'REPO' || (a.type === 'QUIZ' && quizzesVisible))
+    .filter(
+      a => a.type === 'REPO' || a.type === 'SUBMISSION' || (a.type === 'QUIZ' && quizzesVisible)
+    )
     .sort(
       (a, b) =>
         (a.module?.position ?? Infinity) - (b.module?.position ?? Infinity) ||
@@ -109,7 +112,7 @@ export const buildGradebookExport = async (classroom: {
     const items = quizItems.get(student.id) ?? [];
 
     const grades = columns.map(assignment => {
-      if (assignment.type === 'QUIZ') {
+      if (assignment.type === 'QUIZ' || assignment.type === 'SUBMISSION') {
         const item = items.find(i => i.assignment_id === assignment.id);
         const value = item ? gradedItemValue(item) : null;
         return value === null ? null : round1(value);

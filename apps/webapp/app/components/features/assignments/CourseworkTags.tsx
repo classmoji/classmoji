@@ -11,13 +11,14 @@ const TYPE_TAG_STYLE: Record<CourseworkType, string> = {
   REPO: 'bg-peach-bg text-peach-ink border-peach-bord',
   QUIZ: 'bg-mint-bg text-mint-ink border-mint-bord',
   FORM: 'bg-lilac-bg text-lilac-ink border-lilac-bord',
+  SUBMISSION: 'bg-amber-bg text-amber-ink border-amber-bord',
 };
 
 export const CourseworkTypeTag = ({ type }: { type: CourseworkType }) => (
   <span
     className={`inline-flex justify-center min-w-[3.25rem] px-1.5 py-0.5 rounded-md border text-[11px] font-bold tracking-[0.06em] ${TYPE_TAG_STYLE[type]}`}
   >
-    {type}
+    {type === 'SUBMISSION' ? 'HAND-IN' : type}
   </span>
 );
 

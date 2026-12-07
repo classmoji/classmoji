@@ -27,10 +27,10 @@ const ALL_TABS: TabDef[] = [
 
 /**
  * Settings a git-less classroom has no use for: repositories, the content and
- * media stores and the class website (pages live in a git content repository)
- * and team settings (teams are made on the git host).
+ * media stores and the class website (pages live in a git content repository).
+ * Team settings (tags) stay: its teams are Classmoji rows.
  */
-const NATIVE_HIDDEN_TABS = ['repos', 'content', 'media', 'website', 'team'];
+const NATIVE_HIDDEN_TABS = ['repos', 'content', 'media', 'website'];
 
 const OrgSettings = () => {
   const navigate = useNavigate();

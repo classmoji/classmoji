@@ -13,6 +13,7 @@ import { resolveHighestMembership } from '@classmoji/auth/server';
 import { addAuditLog } from '~/utils/helpers';
 import { authClient } from '@classmoji/auth/client';
 import { rememberImpersonationReturn } from '~/utils/impersonationReturn';
+import { isNativeClassroom } from '@classmoji/utils';
 import type { Route } from './+types/route';
 
 interface AssignmentSummary {
@@ -47,10 +48,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     action: 'view_staff_member',
   });
 
-  const staffUser = await ClassmojiService.user.findByGitUsername(
-    login!,
-    classroom.git_organization ?? 'GITHUB'
-  );
+  // A git-less classroom names its staff by user id (`memberPathKey`); the
+  // membership check below keeps the lookup inside this classroom.
+  const staffUser = isNativeClassroom(classroom)
+    ? await ClassmojiService.user.findById(login!)
+    : await ClassmojiService.user.findByGitUsername(login!, classroom.git_organization ?? 'GITHUB');
 
   if (!staffUser) {
     throw new Response('Staff member not found', { status: 404 });

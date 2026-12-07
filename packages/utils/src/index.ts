@@ -43,6 +43,7 @@ export * from './assignmentVisibility.ts';
 export * from './repoAssignmentHref.ts';
 export * from './quizAssignment.ts';
 export * from './submissionFeedback.ts';
+export * from './handIn.ts';
 export * from './quizScore.ts';
 export * from './quizGrade.ts';
 export * from './quizResults.ts';

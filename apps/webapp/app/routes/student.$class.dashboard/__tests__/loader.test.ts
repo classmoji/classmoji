@@ -20,6 +20,8 @@ vi.mock('@classmoji/database', () => ({
     // The grade line's reads, for the test that runs the real entry point.
     emojiMapping: { findMany: (...a: unknown[]) => emojiMappingFindManyMock(...a) },
     letterGradeMapping: { findMany: (...a: unknown[]) => letterGradeMappingFindManyMock(...a) },
+    // No hand-in assignments: no hand-in grade items.
+    assignment: { findMany: async () => [] },
   }),
 }));
 

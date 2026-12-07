@@ -44,6 +44,10 @@ vi.mock('@classmoji/utils', async importOriginal => {
 // helper.service imports getPrisma transitively; a bare stub is enough because
 // the not-found branch returns before any DB access.
 vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
+// No hand-in assignments here: hand-ins add no grade items.
+vi.mock('../assignmentSubmission.service.ts', () => ({
+  loadHandInGradeItems: async () => new Map(),
+}));
 
 const { calculateClassLeaderboard } = await import('../helper.service.ts');
 

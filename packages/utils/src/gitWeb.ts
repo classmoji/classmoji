@@ -104,6 +104,8 @@ export function gitWeb(ctx: GitWebContext) {
 
   return {
     isGitLab,
+    /** A git-less classroom (`isNativeClassroom`): it has no git host, so no link here leads anywhere. */
+    isNative: ctx.provider === 'NATIVE',
     /** "Gitlab" / "Github", for link labels. */
     label: isGitLab ? 'Gitlab' : 'Github',
     /** Provider vocabulary for UI copy (see gitTerms). */

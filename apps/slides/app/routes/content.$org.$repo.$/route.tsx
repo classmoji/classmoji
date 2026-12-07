@@ -67,7 +67,7 @@ import {
 import { assertSlideAccess, getAuthSession } from '@classmoji/auth/server';
 import { ClassmojiService } from '@classmoji/services';
 import { SLIDE_FILE_EXTENSIONS, deckHtmlForViewer } from '@classmoji/services/slides';
-import { getContentRepoName } from '@classmoji/utils';
+import { getContentRepoName, isNativeOrg } from '@classmoji/utils';
 import getPrisma from '@classmoji/database';
 
 interface ContentRouteMembership {
@@ -489,10 +489,24 @@ async function serveContent({ params, request }: ContentLoaderArgs): Promise<Res
   // requires github_installation_id", logging both failures per asset per
   // request, before reaching the CDN tier that was always going to answer.
   const preferCdn = !ClassmojiService.contentDelivery.canDeliverContent(matched);
-  // Gitlab projects have no Pages site: authenticated reads only.
-  const cdn = matched?.git_organization?.provider !== 'GITLAB';
+  // Gitlab projects have no Pages site: authenticated reads only. Nor has a
+  // git-less classroom, whose files are in its own store, read by its own
+  // organization row.
+  const provider = matched?.git_organization?.provider;
+  const isNative = isNativeOrg(matched?.git_organization);
+  const cdn = provider !== 'GITLAB' && !isNative;
   const result = binary
-    ? await fetchContent({ org, repo, path, binary, preferCdn, cdn })
+    ? await fetchContent({
+        org,
+        repo,
+        path,
+        binary,
+        preferCdn: preferCdn && !isNative,
+        cdn,
+        ...(isNative && matched?.git_organization
+          ? { gitOrganization: matched.git_organization as never }
+          : {}),
+      })
     : await fetchProxyText(matched, org, repo, path);
 
   if (!result) {

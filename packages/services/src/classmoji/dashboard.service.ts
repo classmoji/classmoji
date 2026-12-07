@@ -33,7 +33,7 @@ import { findByClassroomId as findLetterGradeMappingsByClassroomId } from './let
 import { findByClassroomId as findMembershipsByClassroomId } from './classroomMembership.service.ts';
 import { getClassroomSettingsForServer } from './classroom.service.ts';
 import { quizzesVisibleOrThrow } from './entitlement.service.ts';
-import { loadQuizGradeItems } from './quizGradeItems.service.ts';
+import { loadGradeItems } from './assignmentSubmission.service.ts';
 
 // Pure helpers (unit-tested)
 
@@ -614,7 +614,8 @@ export async function classGradeSummary(classroom: {
       findLetterGradeMappingsByClassroomId(classroom.id),
       findMembershipsByClassroomId(classroom.id, 'STUDENT'),
       getClassroomSettingsForServer(classroom.id),
-      loadQuizGradeItems({ classroomId: classroom.id, quizzesVisible }),
+      // Quiz and hand-in grade items, as the gradebook counts them.
+      loadGradeItems({ classroomId: classroom.id, quizzesVisible }),
     ]);
 
   const settings: OrganizationSettings = {
@@ -638,7 +639,8 @@ export async function classGradeSummary(classroom: {
   const median = computeGradeMedian(finals) ?? mean;
   // calculateLetterGrade walks bands highest-first, returning the first one the grade clears.
   const bands = [...letterGradeMappings].sort((a, b) => b.min_grade - a.min_grade);
-  const letterFor = (value: number) => (bands.length > 0 ? calculateLetterGrade(value, bands) : null);
+  const letterFor = (value: number) =>
+    bands.length > 0 ? calculateLetterGrade(value, bands) : null;
 
   return {
     mean,

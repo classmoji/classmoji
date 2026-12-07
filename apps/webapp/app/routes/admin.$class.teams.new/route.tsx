@@ -220,7 +220,8 @@ const AdminNewTeam = ({ loaderData }: Route.ComponentProps) => {
             >
               <Radio value="secret">Secret - can only be seen by its members.</Radio>
               <Radio value="closed">
-                Visible - can be seen by every member of this {web.terms.org}.
+                Visible - can be seen by every member of this{' '}
+                {web.isNative ? 'classroom' : web.terms.org}.
               </Radio>
             </Radio.Group>
           </div>
@@ -296,11 +297,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       } catch (error: unknown) {
         if (error instanceof TeamServiceError) {
           return {
-            error: createErrorMessage(
-              error,
-              name,
-              classroom.git_organization?.provider === 'GITLAB'
-            ),
+            error: createErrorMessage(error, name, classroom.git_organization?.provider),
             action: ActionTypes.SAVE_TEAM,
           };
         }
@@ -322,14 +319,24 @@ const TAG_REQUIRED_MESSAGE = 'A team needs at least one tag from this classroom.
 const isForeignKeyViolation = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2003';
 
-const createErrorMessage = (error: TeamServiceError, name: string, isGitLab = false) => {
+const createErrorMessage = (
+  error: TeamServiceError,
+  name: string,
+  provider: string | null | undefined
+) => {
   switch (error.code) {
     case 'invalid_name':
-      return 'Team name is required';
+      // A git-less classroom refuses a name with no letter or digit (no slug).
+      return name?.trim()
+        ? 'A team name needs at least one letter or digit.'
+        : 'Team name is required';
     case 'reserved_name':
       return `Team name "${name}" is reserved for classroom teams. Please choose a different name.`;
     case 'name_collision':
-      return isGitLab
+      if (provider === 'NATIVE') {
+        return `A team named "${name}" already exists in this classroom. Please choose a different name.`;
+      }
+      return provider === 'GITLAB'
         ? `A subgroup named "${name}" already exists in this Gitlab group. Please choose a different name.`
         : `A team named "${name}" already exists in this Github organization. Please choose a different name.`;
     case 'no_org_configured':

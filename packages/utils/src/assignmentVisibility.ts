@@ -7,7 +7,7 @@
  * and use it only to mark what students cannot see yet.
  *
  *   - The assignment itself must be published.
- *   - QUIZ and FORM assignments open at `release_at`, checked at read time.
+ *   - QUIZ, FORM and SUBMISSION assignments open at `release_at`, checked at read time.
  *     REPO assignments keep their scheduled release: the release job flips
  *     `is_published` when `release_at` passes, so reading `release_at` here
  *     could hide a repo assignment an owner published by hand.
@@ -20,6 +20,8 @@
  *     attempt (see `isClosed`).
  *   - FORM: not while the form is a DRAFT. A CLOSED form stays visible and
  *     reads as closed.
+ *   - SUBMISSION (a hand-in): opens at `release_at`, like a quiz or a form,
+ *     with nothing else to wait for.
  *
  * Module publish is not part of the rule; it governs only the Modules page.
  */
@@ -103,6 +105,8 @@ export const openToStudents = (
         !!assignment.form &&
         assignment.form.status !== 'DRAFT'
       );
+    case 'SUBMISSION':
+      return isReleased(assignment.release_at, now);
     default:
       return false;
   }
@@ -135,6 +139,8 @@ export const scheduledForStudents = (
       return quizzesVisible;
     case 'FORM':
       return !!assignment.form && assignment.form.status !== 'DRAFT';
+    case 'SUBMISSION':
+      return true;
     default:
       return false;
   }

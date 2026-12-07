@@ -118,9 +118,12 @@ export function ClassroomCard({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-base font-bold text-ink-0 tracking-tight truncate">{c.name}</div>
-            <div className="text-sm text-ink-3 mt-0.5 truncate" title={c.githubOrg}>
-              @{c.githubOrg}
-            </div>
+            {/* A git-less class has no organization to name. */}
+            {c.provider !== 'NATIVE' && (
+              <div className="text-sm text-ink-3 mt-0.5 truncate" title={c.githubOrg}>
+                @{c.githubOrg}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -185,14 +188,16 @@ export function ClassroomCard({
               Unpublished
             </span>
           )}
-          {/* Where the class lives. */}
-          <span
-            className="ml-auto inline-flex text-gray-900 dark:text-gray-100"
-            title={c.provider === 'GITLAB' ? 'Gitlab classroom' : 'Github classroom'}
-            aria-label={c.provider === 'GITLAB' ? 'Gitlab classroom' : 'Github classroom'}
-          >
-            {c.provider === 'GITLAB' ? <GitlabLogo size={18} /> : <IconGithub size={18} />}
-          </span>
+          {/* Where the class lives (a git-less class: no git host to show). */}
+          {c.provider !== 'NATIVE' && (
+            <span
+              className="ml-auto inline-flex text-gray-900 dark:text-gray-100"
+              title={c.provider === 'GITLAB' ? 'Gitlab classroom' : 'Github classroom'}
+              aria-label={c.provider === 'GITLAB' ? 'Gitlab classroom' : 'Github classroom'}
+            >
+              {c.provider === 'GITLAB' ? <GitlabLogo size={18} /> : <IconGithub size={18} />}
+            </span>
+          )}
         </div>
       </div>
     </div>

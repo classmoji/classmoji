@@ -65,6 +65,8 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
   // Github org or GitLab group: the username is on the classroom's provider.
   const web = useGitWeb();
   const platform = web.label;
+  // A git-less classroom adds an existing Classmoji account by its email.
+  const native = web.isNative;
   const { fetcher, notify } = useGlobalFetcher();
   const [form] = Form.useForm();
   const [role, setRole] = useState<StaffRole>(initialRole);
@@ -78,7 +80,7 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
     // Only the login, the role and the instructor's optional overrides.
     // Everything the membership is keyed to — the provider id above all — is
     // the server's to decide from the login it resolves.
-    const login = values.login.replace('@', '').trim();
+    const login = native ? values.login.trim() : values.login.replace('@', '').trim();
 
     // A touched-then-cleared field hands back '' rather than undefined, and an
     // empty string is not nullish — posting one would write an empty email onto
@@ -88,7 +90,9 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
     notify(ActionTypes.SAVE_USER, 'Adding new staff member...');
 
     fetcher!.submit(
-      { login, role, name: optional(values.name), email: optional(values.email) },
+      native
+        ? { login, role }
+        : { login, role, name: optional(values.name), email: optional(values.email) },
       {
         method: 'post',
         action: '?/createStaff',
@@ -102,7 +106,9 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
   const onFinishFailed = () => {
     callout.show({
       variant: 'error',
-      title: `Enter the ${platform} username of the person to add`,
+      title: native
+        ? 'Enter the email address of the person to add'
+        : `Enter the ${platform} username of the person to add`,
     });
   };
 
@@ -160,47 +166,68 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
             That includes changing every setting, managing the whole teaching staff, and deleting
             the classroom and everything in it.
           </p>
-          <p className="mt-1">
-            {web.isGitLab
-              ? 'Co-owner is a Classmoji role, not a Gitlab group owner. Anything that runs with the requester’s own Gitlab credentials, such as the Gitlab cleanup offered when a classroom is deleted, will fail for a co-owner who is not an owner of the Gitlab group.'
-              : 'Co-owner is a Classmoji role, not a GitHub organization admin. Anything that runs with the requester’s own GitHub credentials — such as the GitHub cleanup offered when a classroom is deleted — will fail for a co-owner who is not an admin of the GitHub organization.'}
-          </p>
+          {!native && (
+            <p className="mt-1">
+              {web.isGitLab
+                ? 'Co-owner is a Classmoji role, not a Gitlab group owner. Anything that runs with the requester’s own Gitlab credentials, such as the Gitlab cleanup offered when a classroom is deleted, will fail for a co-owner who is not an owner of the Gitlab group.'
+                : 'Co-owner is a Classmoji role, not a GitHub organization admin. Anything that runs with the requester’s own GitHub credentials — such as the GitHub cleanup offered when a classroom is deleted — will fail for a co-owner who is not an admin of the GitHub organization.'}
+            </p>
+          )}
         </div>
       )}
 
       {/* The username is the whole input: everything else about the person is
           resolved from their git profile, so the other two fields stay empty
           unless the instructor wants to override what GitHub says. */}
-      <Form.Item
-        label={`${platform} Username`}
-        name="login"
-        rules={[
-          { required: true, message: `Please enter ${platform} username` },
-          {
-            // GitLab usernames also allow `.` and `_`.
-            pattern: web.isGitLab
-              ? /^[a-zA-Z0-9_]([a-zA-Z0-9_.-])*$/
-              : /^[a-zA-Z0-9]([a-zA-Z0-9]|-)*[a-zA-Z0-9]$/,
-            message: `Invalid ${platform} username format`,
-          },
-        ]}
-        extra={
-          <Text type="secondary" className="text-xs">
-            Enter the {platform} username (without @)
-          </Text>
-        }
-      >
-        <Input
-          placeholder={web.isGitLab ? 'gitlab-username' : 'github-username'}
-          prefix={
-            web.isGitLab ? (
-              <GitlabLogo size={16} />
-            ) : (
-              <IconBrandGithubCopilot size={16} className="text-gray-900 dark:text-gray-100" />
-            )
+      {native ? (
+        <Form.Item
+          label="Email"
+          name="login"
+          rules={[
+            { required: true, message: 'Please enter their email address' },
+            { type: 'email', message: 'Please enter a valid email address' },
+          ]}
+          extra={
+            <Text type="secondary" className="text-xs">
+              The address of their Classmoji account. They join the class the next time they open
+              Classmoji.
+            </Text>
           }
-        />
-      </Form.Item>
+        >
+          <Input placeholder="name@school.edu" prefix={<IconMail size={16} />} />
+        </Form.Item>
+      ) : (
+        <Form.Item
+          label={`${platform} Username`}
+          name="login"
+          rules={[
+            { required: true, message: `Please enter ${platform} username` },
+            {
+              // GitLab usernames also allow `.` and `_`.
+              pattern: web.isGitLab
+                ? /^[a-zA-Z0-9_]([a-zA-Z0-9_.-])*$/
+                : /^[a-zA-Z0-9]([a-zA-Z0-9]|-)*[a-zA-Z0-9]$/,
+              message: `Invalid ${platform} username format`,
+            },
+          ]}
+          extra={
+            <Text type="secondary" className="text-xs">
+              Enter the {platform} username (without @)
+            </Text>
+          }
+        >
+          <Input
+            placeholder={web.isGitLab ? 'gitlab-username' : 'github-username'}
+            prefix={
+              web.isGitLab ? (
+                <GitlabLogo size={16} />
+              ) : (
+                <IconBrandGithubCopilot size={16} className="text-gray-900 dark:text-gray-100" />
+              )
+            }
+          />
+        </Form.Item>
+      )}
 
       {/* OPTIONAL OVERRIDES. These were required back when the form filled them
           in itself from a client-side GitHub lookup; that lookup is gone (the
@@ -208,23 +235,27 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
           the git profile's name and email), so demanding them only stopped an
           instructor inviting someone whose real name they did not have to
           hand. */}
-      <Form.Item label="Name (optional)" name="name">
-        <Input
-          placeholder={`Defaults to their ${web.isGitLab ? 'Gitlab' : 'GitHub'} name`}
-          prefix={<IconUser size={16} />}
-        />
-      </Form.Item>
+      {!native && (
+        <>
+          <Form.Item label="Name (optional)" name="name">
+            <Input
+              placeholder={`Defaults to their ${web.isGitLab ? 'Gitlab' : 'GitHub'} name`}
+              prefix={<IconUser size={16} />}
+            />
+          </Form.Item>
 
-      <Form.Item
-        label="Email (optional)"
-        name="email"
-        rules={[{ type: 'email', message: 'Please enter a valid email address' }]}
-      >
-        <Input
-          placeholder={`Defaults to their ${web.isGitLab ? 'Gitlab' : 'GitHub'} email`}
-          prefix={<IconMail size={16} />}
-        />
-      </Form.Item>
+          <Form.Item
+            label="Email (optional)"
+            name="email"
+            rules={[{ type: 'email', message: 'Please enter a valid email address' }]}
+          >
+            <Input
+              placeholder={`Defaults to their ${web.isGitLab ? 'Gitlab' : 'GitHub'} email`}
+              prefix={<IconMail size={16} />}
+            />
+          </Form.Item>
+        </>
+      )}
 
       <Form.Item className="mb-0 mt-6">
         <Space className="w-full justify-end">
@@ -239,11 +270,13 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
                     staff, and deleting the classroom and everything in it. There is no undo for
                     what they delete.
                   </p>
-                  <p className="mt-2">
-                    {web.isGitLab
-                      ? 'Co-owner is a Classmoji role, not a Gitlab group owner. Operations that use the requester’s own Gitlab credentials, such as the Gitlab cleanup offered when a classroom is deleted, will fail for a co-owner who is not an owner of the Gitlab group.'
-                      : 'Co-owner is a Classmoji role, not a GitHub organization admin. Operations that use the requester’s own GitHub credentials — such as the GitHub cleanup offered when a classroom is deleted — will fail for a co-owner who is not an admin of the GitHub organization.'}
-                  </p>
+                  {!native && (
+                    <p className="mt-2">
+                      {web.isGitLab
+                        ? 'Co-owner is a Classmoji role, not a Gitlab group owner. Operations that use the requester’s own Gitlab credentials, such as the Gitlab cleanup offered when a classroom is deleted, will fail for a co-owner who is not an owner of the Gitlab group.'
+                        : 'Co-owner is a Classmoji role, not a GitHub organization admin. Operations that use the requester’s own GitHub credentials — such as the GitHub cleanup offered when a classroom is deleted — will fail for a co-owner who is not an admin of the GitHub organization.'}
+                    </p>
+                  )}
                 </div>
               }
               onConfirm={() => form.submit()}

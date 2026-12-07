@@ -1,5 +1,5 @@
 import getPrisma from '@classmoji/database';
-import { parseGitlabId } from '@classmoji/utils';
+import { isNativeClassroom, parseGitlabId } from '@classmoji/utils';
 import { normalizeEmail } from '@classmoji/utils/email';
 import { appUrl, escapeVars, inviteLandingUrl } from '../emails/escape.ts';
 import * as classroomService from './classroom.service.ts';
@@ -20,7 +20,7 @@ export interface RosterEmail {
   payload: {
     to: string;
     template: {
-      id: 'roster-added' | 'roster-invited';
+      id: 'roster-added' | 'roster-invited' | 'roster-invited-email';
       variables: Record<string, string | number>;
     };
   };
@@ -233,19 +233,27 @@ export const addStudents = async ({
     });
   }
 
-  // Unknown emails were invited above (claimed when they register).
+  // Unknown emails were invited above (claimed when they register). A
+  // git-less classroom's invitees sign in with their email, so they get the
+  // template that says so, with no provider to name.
+  const native = isNativeClassroom(classroom);
   for (const student of toInvite) {
     emailsOut.push({
       payload: {
         to: student.email,
         template: {
-          id: 'roster-invited',
+          id: native ? 'roster-invited-email' : 'roster-invited',
           // `student.name` is optional and teacher-typed: it previously
           // rendered "Hi undefined!" when omitted, and was never escaped.
           variables: escapeVars({
             STUDENT_NAME: student.name || 'there',
             CLASSROOM_NAME: classroom.name,
-            PROVIDER_LABEL: classroom.git_organization?.provider === 'GITLAB' ? 'Gitlab' : 'Github',
+            ...(native
+              ? {}
+              : {
+                  PROVIDER_LABEL:
+                    classroom.git_organization?.provider === 'GITLAB' ? 'Gitlab' : 'Github',
+                }),
             // Carries a signed token for the invited address, which sign-up
             // accepts as proof of it: the link used to be the same for
             // everyone, and students retyping a different address at

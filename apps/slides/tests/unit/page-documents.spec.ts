@@ -249,7 +249,7 @@ test.describe('the content proxy applies it', () => {
     expect(at).toBeGreaterThan(-1);
     expect(at).toBeLessThan(source.indexOf('deckDocumentDecision({'));
     expect(at).toBeLessThan(source.indexOf('fetchProxyText(matched'));
-    expect(at).toBeLessThan(source.indexOf('await fetchContent({ org, repo, path, binary'));
+    expect(at).toBeLessThan(source.indexOf('? await fetchContent({'));
   });
 
   test('holds the path to its repo-root spelling before anything else', () => {

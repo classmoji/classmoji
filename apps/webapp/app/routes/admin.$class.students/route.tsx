@@ -169,6 +169,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
   const { students, classroom, invitations, isOwner, canManage, joinLink } = loaderData;
   const [inviteLinkOpen, setInviteLinkOpen] = useState(false);
   const isGitLab = classroom.git_organization?.provider === 'GITLAB';
+  const isNative = classroom.git_organization?.provider === 'NATIVE';
   const { class: classSlug } = useParams();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
@@ -185,13 +186,13 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
       school_id: null,
       login: 'pending-invite',
       has_accepted_invite: false,
-      // No account yet. Github classes show Github's mark; a Gitlab class
-      // shows the person's initial instead (see UserThumbnailView).
-      avatar_url: isGitLab ? null : 'https://github.com/github.png?size=460',
+      // No account yet. Github classes show Github's mark; a Gitlab or
+      // git-less class shows the person's initial instead (see UserThumbnailView).
+      avatar_url: isGitLab || isNative ? null : 'https://github.com/github.png?size=460',
       _isInvite: true,
     }));
     return [...students, ...inviteList];
-  }, [students, invitations, isGitLab]);
+  }, [students, invitations, isGitLab, isNative]);
 
   // Search over the fields the row actually carries. Name and login are always
   // present; the contact fields exist only in an OWNER's payload, so they widen
@@ -254,6 +255,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
           onClose={() => setInviteLinkOpen(false)}
           joinLink={joinLink}
           isGitLab={isGitLab}
+          isNative={isNative}
         />
       )}
 

@@ -15,8 +15,8 @@ export interface LandingClass {
   slug: string;
   /** GitHub organization login (shown under the class name). */
   githubOrg: string;
-  /** Where the class lives; its logo sits in the card's bottom-right corner. */
-  provider: 'GITHUB' | 'GITLAB';
+  /** Where the class lives; its logo sits in the card's bottom-right corner. NATIVE: no git host (no logo). */
+  provider: 'GITHUB' | 'GITLAB' | 'NATIVE';
   role: LandingRole;
   hue: number;
   /** Organization avatar URL (GitHub org image); falls back to the ClassMark when absent. */

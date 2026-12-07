@@ -9,6 +9,7 @@ import { rememberImpersonationReturn } from '~/utils/impersonationReturn';
 import { ButtonNew, UserThumbnailView, SearchInput, TableActionButtons } from '~/components';
 import { ClassmojiService, type UngradedChoice as UngradedChoiceValue } from '@classmoji/services';
 import { useCallout } from '@classmoji/ui-components';
+import { memberPathKey } from '@classmoji/utils';
 export { action } from './action';
 import FormStaff from './FormStaff';
 import UngradedChoice from './UngradedChoice';
@@ -181,7 +182,8 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
   const callout = useCallout();
 
   const handleImpersonate = async (member: StaffMember) => {
-    if (!member.login) {
+    // A git-less classroom's staff have no username: accepted is what counts.
+    if (!member.login && !member.has_accepted_invite) {
       callout.show({ variant: 'error', title: 'This staff member has not accepted their invite.' });
       return;
     }
@@ -222,7 +224,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
     notify(ActionTypes.SAVE_USER, 'Updating staff member...');
 
     fetcher!.submit(
-      { login: member.login, role: member.role, isGrader },
+      { login: memberPathKey(member), role: member.role, isGrader },
       {
         method: 'put',
         action: '?/updateStaff',
@@ -237,7 +239,8 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
     notify(ActionTypes.REMOVE_USER, 'Removing staff member...');
     fetcher!.submit(
       {
-        login: member.login,
+        // The username, else (a git-less classroom) the user id.
+        login: memberPathKey(member),
         role: member.role,
         ...(ungradedSubmissions ? { ungradedSubmissions } : {}),
       },
@@ -361,8 +364,8 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
                     member.role === 'OWNER'
                       ? undefined
                       : () => {
-                          if (member.login) {
-                            navigate(`/admin/${classSlug}/staff/${member.login}`);
+                          if (member.login || member.has_accepted_invite) {
+                            navigate(`/admin/${classSlug}/staff/${memberPathKey(member)}`);
                           } else {
                             callout.show({
                               variant: 'error',

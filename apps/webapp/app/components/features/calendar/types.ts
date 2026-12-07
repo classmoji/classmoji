@@ -100,7 +100,7 @@ export interface CalendarLinkedAssignment {
      * so an assistant is shown it without a link. Optional because nothing is
      * hidden by its absence; an assignment without it draws a link as before.
      */
-    type?: 'REPO' | 'QUIZ' | 'FORM';
+    type?: 'REPO' | 'QUIZ' | 'FORM' | 'SUBMISSION';
   };
   repository?: {
     slug?: string | null;

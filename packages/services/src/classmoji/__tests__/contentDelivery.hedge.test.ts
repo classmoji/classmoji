@@ -26,7 +26,9 @@ const ensureContentAssetsOutcome = vi.fn();
 const lookupContentAsset = vi.fn();
 const getContent = vi.fn();
 
-vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
+vi.mock('@classmoji/database', () => ({
+  default: () => ({ classroom: { findUnique: async () => null } }),
+}));
 vi.mock('../contentAssets.service.ts', () => ({
   ensureContentAssetsOutcome: (...args: unknown[]) => ensureContentAssetsOutcome(...args),
   lookupContentAsset: (...args: unknown[]) => lookupContentAsset(...args),

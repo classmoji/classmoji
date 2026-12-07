@@ -16,11 +16,14 @@ const InviteLinkModal = ({
   onClose,
   joinLink,
   isGitLab,
+  isNative = false,
 }: {
   open: boolean;
   onClose: () => void;
   joinLink: JoinLinkState;
   isGitLab: boolean;
+  /** A git-less classroom: students sign in with their email, not a git account. */
+  isNative?: boolean;
 }) => {
   // Its own fetcher: the global one would toast every response.
   const fetcher = useFetcher<{ joinLink?: JoinLinkState; error?: string }>();
@@ -59,7 +62,9 @@ const InviteLinkModal = ({
   return (
     <Modal open={open} onCancel={onClose} footer={null} title="Invite link" width={480}>
       <p className="text-sm text-gray-600 dark:text-gray-400">
-        Share this link with your class. Students sign in with {platform} and join right away.
+        {isNative
+          ? 'Share this link with your class. Students sign in, or sign up, with their email and join right away.'
+          : `Share this link with your class. Students sign in with ${platform} and join right away.`}
       </p>
 
       <label className="mt-5 flex items-center justify-between gap-3">

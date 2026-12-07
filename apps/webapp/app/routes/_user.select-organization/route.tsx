@@ -489,7 +489,12 @@ function buildLandingClasses(memberships: LandingMembership[]): LandingClass[] {
         subtitle: '',
         slug: `@${gitLogin}/${orgLogin}`,
         githubOrg: gitLogin,
-        provider: org.git_organization?.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB',
+        provider:
+          org.git_organization?.provider === 'GITLAB'
+            ? 'GITLAB'
+            : org.git_organization?.provider === 'NATIVE'
+              ? 'NATIVE'
+              : 'GITHUB',
         role: deriveRole(m.role, m.has_accepted_invite),
         hue: hashHue(org.id),
         avatar:
@@ -710,10 +715,13 @@ const SelectOrganization = ({
 
   const providerOf = (organization: MembershipOrganization | null | undefined) =>
     organization?.git_organization?.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB';
+  // A git-less class needs no git account at all.
+  const isNativeOrgOf = (organization: MembershipOrganization | null | undefined) =>
+    organization?.git_organization?.provider === 'NATIVE';
   // The username a class needs is the one on its own provider: a Github-only
   // account invited to a Gitlab class still has to connect Gitlab to join.
   const hasLoginFor = (organization: MembershipOrganization | null | undefined) =>
-    !!user?.logins?.[providerOf(organization)];
+    isNativeOrgOf(organization) || !!user?.logins?.[providerOf(organization)];
 
   const connectFor = async (organization: MembershipOrganization | null | undefined) => {
     setConnecting(true);
@@ -852,13 +860,14 @@ const SelectOrganization = ({
     ) : null;
 
   const acceptInvite = (organization: MembershipOrganization | null) => {
-    if (!organization || !user.login) return;
+    // A git-less class takes an email-only account (no login) too.
+    if (!organization || (!user.login && !isNativeOrgOf(organization))) return;
     setJoinFailure(null);
     joinClassName.current = organization.name || organization.login;
     joinCalloutId.current = callout.show({
       variant: 'progress',
       title:
-        organization.git_organization?.provider === 'GITLAB'
+        organization.git_organization?.provider === 'GITLAB' || isNativeOrgOf(organization)
           ? 'Joining the class...'
           : 'Sending you Github invite...',
       persistent: true,
@@ -956,11 +965,13 @@ const SelectOrganization = ({
             {(pendingClassroom ?? classroom)?.name || (pendingClassroom ?? classroom)?.login}
           </span>
           .{' '}
-          {modalNeedsConnect
-            ? `This class runs on ${modalPlatform}. Connect your ${modalPlatform} account first, then come back here to accept.`
-            : modalPlatform === 'Gitlab'
-              ? 'Once you accept, you will get your Gitlab repositories right away.'
-              : 'Once you accept, Github opens your invitation to join the organization.'}
+          {isNativeOrgOf(modalClassroom)
+            ? 'Once you accept, you can open the class right away.'
+            : modalNeedsConnect
+              ? `This class runs on ${modalPlatform}. Connect your ${modalPlatform} account first, then come back here to accept.`
+              : modalPlatform === 'Gitlab'
+                ? 'Once you accept, you will get your Gitlab repositories right away.'
+                : 'Once you accept, Github opens your invitation to join the organization.'}
         </p>
         {connectError && (
           <p className="mt-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm px-3 py-2">
@@ -988,7 +999,8 @@ const SelectOrganization = ({
             // The Github invite went out on its own (loader): one click to Github.
             const acceptUrl = acceptUrls?.[c.classroomId];
             if (acceptUrl) return { ...c, acceptUrl };
-            if (user.logins?.[c.provider]) return c;
+            // A git-less class needs no git account: never "No access yet".
+            if (c.provider === 'NATIVE' || user.logins?.[c.provider]) return c;
             // Gitlab has no invite to accept: connecting Gitlab is what lets
             // them in, so the card shows their real role, not "Pending invite".
             return c.provider === 'GITLAB'
