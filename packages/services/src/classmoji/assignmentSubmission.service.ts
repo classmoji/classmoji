@@ -42,6 +42,7 @@ import {
   HANDIN_MAX_FILES,
   HANDIN_TEXT_MAX_CHARS,
   SUBMISSION_FEEDBACK_MAX_CHARS,
+  effectiveDeadline,
   handInGradeItem,
   handInLateHours,
   normalizeHandInText,
@@ -617,6 +618,11 @@ export interface StaffHandInRow {
   student: { id: string; name: string | null; image: string | null };
   /** The viewer is this student (a staff member also enrolled). */
   isOwn: boolean;
+  /**
+   * This student's due date: the deadline plus the hours they bought, as the
+   * grade counts a missing hand-in (`handInGradeItem`). Null with no deadline.
+   */
+  dueAt: Date | null;
   submission: {
     id: string;
     submittedAt: Date;
@@ -695,6 +701,7 @@ export const listForStaff = async ({
       isOwnSubmission: isOwn,
       gradesReleased: assignment.grades_released,
     });
+    const extensionHours = Math.max(0, hours.get(user.id)?.get(assignmentId) ?? 0);
     out.push({
       student: {
         id: user.id,
@@ -702,6 +709,7 @@ export const listForStaff = async ({
         image: user.image ?? null,
       },
       isOwn,
+      dueAt: effectiveDeadline(assignment.student_deadline, extensionHours),
       submission: row
         ? {
             id: row.id,
@@ -710,7 +718,7 @@ export const listForStaff = async ({
             lateHours: handInLateHours({
               submittedAt: row.submitted_at,
               deadline: assignment.student_deadline,
-              extensionHours: Math.max(0, hours.get(user.id)?.get(assignmentId) ?? 0),
+              extensionHours,
               isLateOverride: row.is_late_override,
             }),
             isLateOverride: row.is_late_override,

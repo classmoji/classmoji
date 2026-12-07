@@ -3158,6 +3158,10 @@ model NativeContentBlob {
   bytes        Bytes
   size         Int
   created_at   DateTime @default(now())
+  /// When the last file naming this blob stopped naming it (null while a file
+  /// names it). The orphan TTL and byte cap are counted from here, so a blob
+  /// unchanged for days is still kept for a day after it is orphaned.
+  orphaned_at  DateTime? @db.Timestamptz(3)
 
   classroom Classroom @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
 

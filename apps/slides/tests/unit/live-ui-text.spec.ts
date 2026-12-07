@@ -1,6 +1,6 @@
 /**
  * Text the live editor's chrome shows from data, under jsdom: the short
- * reason behind "Not saved to GitHub yet" (never the worker's raw text), and
+ * reason behind "Not saved to Github yet" (never the worker's raw text), and
  * slide titles for an ordering listed without previews.
  */
 import { test, expect } from '@playwright/test';
@@ -27,9 +27,9 @@ test.describe('checkpoint reasons', () => {
       'schema-mismatch: deck schema 3 is newer than the converter',
       "The deck couldn't be written as a file",
     ],
-    ['outside-edit-pending: slides/x/deck.json changed on main', 'The file changed on GitHub'],
+    ['outside-edit-pending: slides/x/deck.json changed on main', 'The file changed on Github'],
     ['path-conflict: slides/x exists', "The deck's file path isn't usable"],
-    ['skipped: converter unavailable', 'Saving to GitHub is unavailable'],
+    ['skipped: converter unavailable', 'Saving to Github is unavailable'],
     ['doc-missing: deck row not found in this classroom', 'The deck was not found'],
     ['failed: push failed: getaddrinfo ENOTFOUND github.com', DEFAULT_CHECKPOINT_REASON],
     ['something new', DEFAULT_CHECKPOINT_REASON],
@@ -39,6 +39,26 @@ test.describe('checkpoint reasons', () => {
       expect(checkpointErrorReason(error)).toBe(reason);
     });
   }
+});
+
+test.describe('checkpoint reasons name the classroom host', () => {
+  test('a Gitlab classroom names Gitlab', () => {
+    expect(checkpointErrorReason('outside-edit-pending: x', 'Gitlab')).toBe(
+      'The file changed on Gitlab'
+    );
+    expect(checkpointErrorReason('something new', 'Gitlab')).toBe("Couldn't save to Gitlab");
+  });
+
+  test('a git-less classroom names no host', () => {
+    expect(checkpointErrorReason('something new', null)).toBe("Couldn't save");
+    expect(checkpointErrorReason('skipped: converter unavailable', null)).toBe(
+      'Saving is unavailable'
+    );
+    expect(checkpointErrorReason('outside-edit-pending: x', null)).toBe(
+      'The file changed outside this editor'
+    );
+    expect(checkpointErrorReason('failed: 403', null)).toBe('No write access to this class');
+  });
 });
 
 test.describe('slide titles from the deck on screen', () => {

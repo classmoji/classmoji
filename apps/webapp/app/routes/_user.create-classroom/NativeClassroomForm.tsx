@@ -11,8 +11,8 @@ import { slugify } from './utils';
 
 /**
  * Create a classroom with no git host: a name, and the classroom is made with
- * modules, quizzes, forms, the calendar and the gradebook, and no
- * repositories (`classroomCreate.createNative`).
+ * modules, pages, slides, hand-ins, quizzes, forms, the calendar and the
+ * gradebook, and no repositories (`classroomCreate.createNative`).
  */
 const NativeClassroomForm = ({ providerSwitch }: { providerSwitch: React.ReactNode }) => {
   const navigate = useNavigate();
@@ -61,9 +61,9 @@ const NativeClassroomForm = ({ providerSwitch }: { providerSwitch: React.ReactNo
 
       <Card>
         <p className="text-sm text-ink-3 mb-5">
-          A classroom without Github or Gitlab: modules, quizzes, forms, the calendar and the
-          gradebook. Students join with their email, no git account needed. Repository
-          assignments are not available.
+          A classroom without Github or Gitlab: modules, pages, slides, hand-ins, quizzes, forms,
+          the calendar and the gradebook. Students join with their email, no git account needed.
+          Repository assignments are not available.
         </p>
         <Form layout="vertical" component="div">
           <Form.Item

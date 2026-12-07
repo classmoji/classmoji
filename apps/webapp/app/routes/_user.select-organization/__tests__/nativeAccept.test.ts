@@ -9,9 +9,11 @@
  *     accepted changes nothing and writes no audit row;
  *   - refused under View as, and in a class that is not ACTIVE or is archived,
  *     each with a sentence, writing nothing;
- *   - an OWNER row accepted may claim the plan (`onOwnerAccepted`).
+ *   - an OWNER row accepted may claim the plan (`claimPlan`).
  *
  * `joinGitOrganization` runs for real; the database and services are stubbed.
+ * The conditional write, the plan claim and the row are
+ * `classroomMembership.acceptPendingInvite`'s, tested in the services package.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,8 +23,8 @@ const mocks = vi.hoisted(() => ({
   findById: vi.fn(),
   membershipFindFirst: vi.fn(),
   membershipFindMany: vi.fn(),
-  updateManyAndReturn: vi.fn(),
-  onOwnerAccepted: vi.fn(),
+  acceptPendingInvite: vi.fn(),
+  recordRefusal: vi.fn(),
   auditRecord: vi.fn(),
   addClassroomAuditLog: vi.fn(),
   autoSendGithubInvites: vi.fn(),
@@ -33,6 +35,9 @@ vi.mock('@classmoji/auth/server', () => ({
   clearRevokedToken: vi.fn(),
 }));
 vi.mock('@classmoji/auth/client', () => ({ authClient: {} }));
+vi.mock('@classmoji/auth/refusal-audit', () => ({
+  recordRefusal: (...a: unknown[]) => mocks.recordRefusal(...a),
+}));
 vi.mock('@classmoji/auth/invite-token', () => ({ verifyInviteToken: vi.fn(() => null) }));
 vi.mock('~/utils/helpers', () => ({
   // The real wrapper's shape: the session read, handed on as `user`.
@@ -64,8 +69,8 @@ vi.mock('@classmoji/services', () => ({
       updateById: vi.fn(async () => {
         throw new Error('a git-less accept must not write unconditionally');
       }),
+      acceptPendingInvite: (...a: unknown[]) => mocks.acceptPendingInvite(...a),
     },
-    planOwner: { onOwnerAccepted: (...a: unknown[]) => mocks.onOwnerAccepted(...a) },
     audit: { record: (...a: unknown[]) => mocks.auditRecord(...a) },
   },
   GitHubProvider: { getUserOctokit: vi.fn() },
@@ -83,7 +88,9 @@ vi.mock('@classmoji/database', () => ({
     classroomMembership: {
       findFirst: (...a: unknown[]) => mocks.membershipFindFirst(...a),
       findMany: (...a: unknown[]) => mocks.membershipFindMany(...a),
-      updateManyAndReturn: (...a: unknown[]) => mocks.updateManyAndReturn(...a),
+      updateManyAndReturn: vi.fn(async () => {
+        throw new Error('the accept goes through acceptPendingInvite');
+      }),
     },
   }),
 }));
@@ -150,7 +157,7 @@ beforeEach(() => {
     classroom: NATIVE_CLASSROOM,
   });
   mocks.membershipFindMany.mockResolvedValue([{ id: 'mem-s', role: 'STUDENT' }]);
-  mocks.updateManyAndReturn.mockResolvedValue([{ id: 'mem-s', role: 'STUDENT' }]);
+  mocks.acceptPendingInvite.mockResolvedValue({ accepted: true });
   mocks.auditRecord.mockResolvedValue({ written: true });
   mocks.autoSendGithubInvites.mockResolvedValue({});
 });
@@ -165,7 +172,7 @@ describe('the picker page load', () => {
       JSON.stringify(query).includes('NATIVE')
     );
     expect(nativeReads).toEqual([]);
-    expect(mocks.updateManyAndReturn).not.toHaveBeenCalled();
+    expect(mocks.acceptPendingInvite).not.toHaveBeenCalled();
     expect(mocks.auditRecord).not.toHaveBeenCalled();
   });
 });
@@ -173,36 +180,21 @@ describe('the picker page load', () => {
 describe('Accept on a git-less class', () => {
   it("accepts the person's own pending row, conditionally, and records it", async () => {
     expect(await accept()).toMatchObject({ success: "You're in.", invitationUrl: null });
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
 
     expect(mocks.membershipFindMany).toHaveBeenCalledWith({
       where: { classroom_id: 'class-n', user_id: 'user-1', has_accepted_invite: false },
       select: { id: true, role: true },
     });
-    expect(mocks.updateManyAndReturn).toHaveBeenCalledExactlyOnceWith({
-      where: {
-        id: 'mem-s',
-        user_id: 'user-1',
-        classroom_id: 'class-n',
-        has_accepted_invite: false,
+    expect(mocks.acceptPendingInvite).toHaveBeenCalledExactlyOnceWith(
+      'mem-s',
+      {
+        source: 'select-organization',
+        actor: { userId: 'user-1', role: 'STUDENT', tool: 'select-organization' },
+        data: { outcome: 'joined', provider: 'NATIVE' },
       },
-      data: { has_accepted_invite: true },
-      select: { id: true, role: true },
-    });
-    expect(mocks.auditRecord).toHaveBeenCalledExactlyOnceWith({
-      user_id: 'user-1',
-      classroom_id: 'class-n',
-      role: 'STUDENT',
-      action: 'UPDATE',
-      resource_type: 'CLASSROOM_MEMBERSHIP',
-      resource_id: 'user-1',
-      data: {
-        tool: 'select-organization',
-        membership_id: 'mem-s',
-        outcome: 'joined',
-        provider: 'NATIVE',
-      },
-    });
-    expect(mocks.onOwnerAccepted).not.toHaveBeenCalled();
+      { scope: { userId: 'user-1', classroomId: 'class-n' }, claimPlan: true }
+    );
   });
 
   it('accepts every pending role, and an owner row may claim the plan', async () => {
@@ -210,26 +202,34 @@ describe('Accept on a git-less class', () => {
       { id: 'mem-s', role: 'STUDENT' },
       { id: 'mem-o', role: 'OWNER' },
     ]);
-    mocks.updateManyAndReturn
-      .mockResolvedValueOnce([{ id: 'mem-s', role: 'STUDENT' }])
-      .mockResolvedValueOnce([{ id: 'mem-o', role: 'OWNER' }]);
+    mocks.acceptPendingInvite
+      .mockResolvedValueOnce({ accepted: true })
+      .mockResolvedValueOnce({ accepted: true });
 
     expect(await accept()).toMatchObject({ success: "You're in." });
-    expect(mocks.updateManyAndReturn).toHaveBeenCalledTimes(2);
-    expect(mocks.auditRecord).toHaveBeenCalledTimes(2);
-    expect(mocks.onOwnerAccepted).toHaveBeenCalledExactlyOnceWith('user-1');
+    expect(mocks.acceptPendingInvite).toHaveBeenCalledTimes(2);
+    expect(
+      mocks.acceptPendingInvite.mock.calls.map(([id, audit, opts]) => [
+        id,
+        audit.actor.role,
+        opts.claimPlan,
+      ])
+    ).toEqual([
+      ['mem-s', 'STUDENT', true],
+      ['mem-o', 'OWNER', true],
+    ]);
   });
 
   it('an accepted membership changes nothing and writes no row', async () => {
     // Already accepted when the request came: nothing pending.
     mocks.membershipFindMany.mockResolvedValue([]);
     expect(await accept()).toMatchObject({ success: "You're already in this class." });
-    expect(mocks.updateManyAndReturn).not.toHaveBeenCalled();
+    expect(mocks.acceptPendingInvite).not.toHaveBeenCalled();
     expect(mocks.auditRecord).not.toHaveBeenCalled();
 
     // Accepted by a racing request between the read and the write.
     mocks.membershipFindMany.mockResolvedValue([{ id: 'mem-s', role: 'STUDENT' }]);
-    mocks.updateManyAndReturn.mockResolvedValue([]);
+    mocks.acceptPendingInvite.mockResolvedValue({ accepted: false });
     expect(await accept()).toMatchObject({ success: "You're already in this class." });
     expect(mocks.auditRecord).not.toHaveBeenCalled();
   });
@@ -238,30 +238,53 @@ describe('Accept on a git-less class', () => {
     mocks.getAuthSession.mockResolvedValue(session('admin-1'));
     const result = await accept();
     expect(result.error).toMatch(/Only the person invited can accept/);
+    expect(mocks.recordRefusal).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Request),
+      {
+        userId: 'user-1',
+        classroom: expect.objectContaining({ id: 'class-n' }),
+        role: 'STUDENT',
+        impersonatedBy: 'admin-1',
+      },
+      { tool: 'web:select-organization.accept', reason: 'impersonating' }
+    );
     expect(mocks.membershipFindMany).not.toHaveBeenCalled();
-    expect(mocks.updateManyAndReturn).not.toHaveBeenCalled();
+    expect(mocks.acceptPendingInvite).not.toHaveBeenCalled();
     expect(mocks.auditRecord).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['archived', { is_archived: true }],
-    ['locked', { status: 'LOCKED' }],
-    ['unpublished', { status: 'UNPUBLISHED' }],
-  ])('is refused in a class that is %s, writing nothing', async (_label, change) => {
-    mocks.membershipFindFirst.mockResolvedValue({
-      id: 'mem-s',
-      role: 'STUDENT',
-      has_accepted_invite: false,
-      classroom: { ...NATIVE_CLASSROOM, ...change },
-    });
-    expect((await accept()).error).toBe('This class is not active. Ask your instructor.');
-    expect(mocks.updateManyAndReturn).not.toHaveBeenCalled();
-    expect(mocks.auditRecord).not.toHaveBeenCalled();
-  });
+    ['archived', { is_archived: true }, 'classroom_locked'],
+    ['locked', { status: 'LOCKED' }, 'classroom_locked'],
+    ['unpublished', { status: 'UNPUBLISHED' }, 'classroom_unpublished'],
+  ])(
+    'is refused in a class that is %s, recording only the refusal',
+    async (_label, change, reason) => {
+      mocks.membershipFindFirst.mockResolvedValue({
+        id: 'mem-s',
+        role: 'STUDENT',
+        has_accepted_invite: false,
+        classroom: { ...NATIVE_CLASSROOM, ...change },
+      });
+      expect((await accept()).error).toBe('This class is not active. Ask your instructor.');
+      expect(mocks.acceptPendingInvite).not.toHaveBeenCalled();
+      expect(mocks.auditRecord).not.toHaveBeenCalled();
+      expect(mocks.recordRefusal).toHaveBeenCalledExactlyOnceWith(
+        expect.any(Request),
+        {
+          userId: 'user-1',
+          classroom: expect.objectContaining({ id: 'class-n' }),
+          role: 'STUDENT',
+          impersonatedBy: null,
+        },
+        { tool: 'web:select-organization.accept', reason }
+      );
+    }
+  );
 
   it('answers a class the person has no membership in as not found', async () => {
     mocks.membershipFindFirst.mockResolvedValue(null);
     expect(await accept()).toEqual({ error: 'Classroom not found' });
-    expect(mocks.updateManyAndReturn).not.toHaveBeenCalled();
+    expect(mocks.acceptPendingInvite).not.toHaveBeenCalled();
   });
 });

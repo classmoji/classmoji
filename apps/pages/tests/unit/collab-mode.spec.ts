@@ -25,6 +25,8 @@ import {
   LIVE_CONNECT_GRACE_MS,
   offerCopyUnsaved,
   SAVE_VERSION_MESSAGES,
+  saveVersionMessages,
+  saveHostFor,
   SAVE_VERSION_WAIT_MS,
   applyPageMeta,
   isSaveVersionRequestId,
@@ -572,7 +574,7 @@ test.describe('messages from the room', () => {
   });
 });
 
-test.describe('saved to GitHub', () => {
+test.describe('saved to Github', () => {
   const now = Date.parse('2026-10-03T12:00:00Z');
 
   test('relative times', () => {
@@ -590,28 +592,28 @@ test.describe('saved to GitHub', () => {
     );
     expect(status).toEqual({
       tone: 'saved',
-      label: 'Saved to GitHub 5 minutes ago',
+      label: 'Saved to Github 5 minutes ago',
       title: expect.stringContaining('Commit 0123456'),
       editsSince: false,
     });
-    expect(status?.title).toMatch(/committed to GitHub/);
+    expect(status?.title).toMatch(/committed to Github/);
   });
 
   test('edits since the checkpoint are said, and announced without the time', () => {
     const status = savedToGitHubStatus({ at: '2026-10-03T11:55:00Z' }, now, true);
-    expect(status?.label).toBe('Saved to GitHub 5 minutes ago · edits since');
+    expect(status?.label).toBe('Saved to Github 5 minutes ago · edits since');
     expect(status?.editsSince).toBe(true);
-    expect(savedToGitHubAnnouncement(status)).toBe('Edits since the last save to GitHub');
+    expect(savedToGitHubAnnouncement(status)).toBe('Edits since the last save to Github');
     const clean = savedToGitHubStatus({ at: '2026-10-03T11:55:00Z' }, now);
     const later = savedToGitHubStatus({ at: '2026-10-03T11:55:00Z' }, now + 30 * 60_000);
     // The visible line follows the clock; the announcement does not.
     expect(clean?.label).not.toBe(later?.label);
     expect(savedToGitHubAnnouncement(clean)).toBe(savedToGitHubAnnouncement(later));
-    expect(savedToGitHubAnnouncement(clean)).toBe('Saved to GitHub');
+    expect(savedToGitHubAnnouncement(clean)).toBe('Saved to Github');
     // A failed run is never "saved with edits since".
     const failed = savedToGitHubStatus({ at: '2026-10-03T11:55:00Z', error: 'refused' }, now, true);
     expect(failed?.editsSince).toBe(false);
-    expect(savedToGitHubAnnouncement(failed)).toBe('Not saved to GitHub yet');
+    expect(savedToGitHubAnnouncement(failed)).toBe('Not saved to Github yet');
     expect(savedToGitHubAnnouncement(null)).toBe('');
   });
 
@@ -621,13 +623,35 @@ test.describe('saved to GitHub', () => {
       now
     );
     expect(status?.tone).toBe('unsaved');
-    expect(status?.label).toBe('Not saved to GitHub yet');
-    expect(status?.title).toMatch(/committed to GitHub/);
+    expect(status?.label).toBe('Not saved to Github yet');
+    expect(status?.title).toMatch(/committed to Github/);
     expect(status?.title).toContain('…');
     // The reason itself stays bounded even though the explainer prefix does not.
     const reasonPart = status!.title.split('The last attempt failed: ')[1];
     expect(reasonPart.length).toBeLessThanOrEqual(120);
     expect(savedToGitHubStatus(null, now)).toBeNull();
+  });
+
+  test('names the classroom host, and none in a git-less classroom', () => {
+    const at = '2026-10-03T11:55:00Z';
+    expect(savedToGitHubStatus({ at }, now, false, 'Gitlab')?.label).toBe(
+      'Saved to Gitlab 5 minutes ago'
+    );
+    const native = savedToGitHubStatus({ at, commit: '0123456789abcdef' }, now, false, null);
+    expect(native?.label).toBe('Saved 5 minutes ago');
+    // No host, so no commit and no git in the tooltip.
+    expect(native?.title).toBe('Live edits are saved periodically as a version.');
+    expect(savedToGitHubAnnouncement(native, null)).toBe('Saved');
+    const failed = savedToGitHubStatus({ at, error: 'refused' }, now, false, null);
+    expect(failed?.label).toBe('Not saved yet');
+    expect(savedToGitHubAnnouncement(failed, null)).toBe('Not saved yet');
+    expect(saveVersionMessages(null).failed).toBe('The version could not be saved. Try again.');
+    expect(saveVersionMessages('Gitlab').failed).toBe(
+      'The version could not be saved to Gitlab. Try again.'
+    );
+    expect(saveHostFor('NATIVE')).toBeNull();
+    expect(saveHostFor('GITLAB')).toBe('Gitlab');
+    expect(saveHostFor('GITHUB')).toBe('Github');
   });
 
   test('Save version is answered by the message naming its request, not by time', () => {
@@ -759,7 +783,7 @@ test.describe('Save version note', () => {
   });
 });
 
-test.describe('saved to GitHub before checkpoint times were recorded', () => {
+test.describe('saved to Github before checkpoint times were recorded', () => {
   const row = (over: Partial<Parameters<typeof initialCheckpoint>[0]['row'] & object> = {}) => ({
     version: 4,
     pushed_version: 4,
@@ -768,7 +792,7 @@ test.describe('saved to GitHub before checkpoint times were recorded', () => {
     ...over,
   });
 
-  test('a clean page in git reads "Saved to GitHub" with no time', () => {
+  test('a clean page in git reads "Saved to Github" with no time', () => {
     const checkpoint = initialCheckpoint({
       lastCheckpointAt: null,
       lastCheckpointError: null,
@@ -777,7 +801,7 @@ test.describe('saved to GitHub before checkpoint times were recorded', () => {
     expect(checkpoint).toEqual({ at: null, commit: 'abcdef1234567' });
     expect(savedToGitHubStatus(checkpoint, Date.now())).toEqual({
       tone: 'saved',
-      label: 'Saved to GitHub',
+      label: 'Saved to Github',
       title: expect.stringContaining('Commit abcdef1'),
       editsSince: false,
     });
@@ -790,7 +814,7 @@ test.describe('saved to GitHub before checkpoint times were recorded', () => {
     });
     expect(savedToGitHubStatus(seeded, Date.now())).toEqual({
       tone: 'saved',
-      label: 'Saved to GitHub',
+      label: 'Saved to Github',
       title: expect.not.stringContaining('Commit'),
       editsSince: false,
     });

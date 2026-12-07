@@ -279,8 +279,6 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
     else next.delete('s');
     setSearchParams(next, { preventScrollReset: true });
   };
-  const deadlinePassed =
-    assignment.studentDeadline != null && dayjs().isAfter(dayjs(assignment.studentDeadline));
   const handedIn = rows.filter(r => r.submission).length;
   const graded = rows.filter(r => r.submission?.gradeEmoji).length;
   const message = fetcher.data ?? releaseFetcher.data;
@@ -341,8 +339,11 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
             <tbody>
               {rows.map(row => {
                 const s = row.submission;
+                // Missing once this student's own due date (the deadline plus
+                // the hours they bought) has passed, as their grade counts it.
+                const pastDue = row.dueAt != null && dayjs().isAfter(dayjs(row.dueAt));
                 const status = !s ? (
-                  deadlinePassed ? (
+                  pastDue ? (
                     <span className={CHIP.red}>Missing</span>
                   ) : (
                     <span className={CHIP.grey}>Not handed in</span>

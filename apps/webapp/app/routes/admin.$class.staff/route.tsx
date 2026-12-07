@@ -9,7 +9,7 @@ import { rememberImpersonationReturn } from '~/utils/impersonationReturn';
 import { ButtonNew, UserThumbnailView, SearchInput, TableActionButtons } from '~/components';
 import { ClassmojiService, type UngradedChoice as UngradedChoiceValue } from '@classmoji/services';
 import { useCallout } from '@classmoji/ui-components';
-import { memberPathKey } from '@classmoji/utils';
+import { DEFAULT_AVATAR_URL, memberDisplayIdentity, memberPathKey } from '@classmoji/utils';
 export { action } from './action';
 import FormStaff from './FormStaff';
 import UngradedChoice from './UngradedChoice';
@@ -101,19 +101,29 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const staffByRole = await Promise.all(
     STAFF_ROLES.map(async role =>
       (await ClassmojiService.classroomMembership.findUsersByRole(classroom.id, role)).map(
-        (user): StaffMember => ({
-          id: user.id,
-          name: user.name,
-          login: user.login,
-          // The cast is the price of the result extension: packages/database
-          // re-casts the `$extends` client back to a plain PrismaClient, so the
-          // computed fields it adds are invisible to the static type. The field
-          // is there at runtime for every User row.
-          avatar_url: (user as typeof user & { avatar_url: string }).avatar_url,
-          role,
-          is_grader: user.is_grader,
-          has_accepted_invite: user.has_accepted_invite,
-        })
+        (user): StaffMember => {
+          // A pending member of a git-less class is shown by the address the
+          // owner typed (to the owner only), never the account's name or
+          // avatar: the owner learns whose account it is once they accept.
+          const shown = memberDisplayIdentity(classroom, user, {
+            showEmail: isOwner,
+          });
+          return {
+            id: user.id,
+            name: shown.name,
+            login: user.login,
+            // The cast is the price of the result extension: packages/database
+            // re-casts the `$extends` client back to a plain PrismaClient, so the
+            // computed fields it adds are invisible to the static type. The field
+            // is there at runtime for every User row.
+            avatar_url: shown.withheld
+              ? DEFAULT_AVATAR_URL
+              : (user as typeof user & { avatar_url: string }).avatar_url,
+            role,
+            is_grader: user.is_grader,
+            has_accepted_invite: user.has_accepted_invite,
+          };
+        }
       )
     )
   );

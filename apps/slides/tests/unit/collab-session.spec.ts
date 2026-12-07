@@ -16,6 +16,7 @@ import {
   normalizeRejectReason,
   parseStatelessMessage,
   savedToGitHubStatus,
+  saveHostFor,
   peerLabel,
   peersFromAwareness,
   rejectionNotice,
@@ -166,14 +167,14 @@ test.describe('refusals and closes', () => {
     const now = Date.parse('2026-10-04T03:02:00Z');
     expect(savedToGitHubStatus({ at: '2026-10-04T03:00:00Z', commit: 'abcdef1234' }, now)).toEqual({
       tone: 'saved',
-      label: 'Saved to GitHub 2 minutes ago',
+      label: 'Saved to Github 2 minutes ago',
       title: 'Commit abcdef1',
     });
     expect(
       savedToGitHubStatus({ at: '2026-10-04T03:00:00Z', error: 'push refused' }, now)
     ).toMatchObject({
       tone: 'unsaved',
-      label: 'Not saved to GitHub yet',
+      label: 'Not saved to Github yet',
       title: 'push refused',
     });
     expect(
@@ -191,19 +192,39 @@ test.describe('refusals and closes', () => {
   });
 });
 
-test.describe('saved to GitHub before runs were recorded', () => {
+test.describe('saved to Github before runs were recorded', () => {
   test('clean with no recorded run: saved, no time; the commit in the tooltip when known', () => {
     expect(savedToGitHubStatus({ at: '', commit: 'c972c0c5aa' }, Date.now())).toEqual({
       tone: 'saved',
-      label: 'Saved to GitHub',
+      label: 'Saved to Github',
       title: 'Commit c972c0c',
     });
     expect(savedToGitHubStatus({ at: '' }, Date.now())).toEqual({
       tone: 'saved',
-      label: 'Saved to GitHub',
+      label: 'Saved to Github',
       title: undefined,
     });
     // It answers no pending Save version (only a real run does).
+  });
+
+  test('names the classroom host, and none in a git-less classroom', () => {
+    const now = Date.parse('2026-10-04T03:02:00Z');
+    const saved = { at: '2026-10-04T03:00:00Z', commit: 'abcdef1234' };
+    expect(savedToGitHubStatus(saved, now, false, 'Gitlab')?.label).toBe(
+      'Saved to Gitlab 2 minutes ago'
+    );
+    expect(savedToGitHubStatus(saved, now, false, null)).toEqual({
+      tone: 'saved',
+      label: 'Saved 2 minutes ago',
+      title: undefined,
+    });
+    expect(savedToGitHubStatus({ at: '', error: 'x' }, now, false, null)?.label).toBe(
+      'Not saved yet'
+    );
+    expect(saveHostFor('NATIVE')).toBeNull();
+    expect(saveHostFor('GITLAB')).toBe('Gitlab');
+    expect(saveHostFor('GITHUB')).toBe('Github');
+    expect(saveHostFor(undefined)).toBe('Github');
   });
 
   test('which rows read as saved', () => {

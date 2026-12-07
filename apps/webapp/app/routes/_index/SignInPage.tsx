@@ -558,8 +558,7 @@ const SignInPage = ({
                           {busy ? 'Creating account' : 'Create account'}
                         </button>
                         <p className="text-xs leading-relaxed text-ink-3">
-                          You will connect your Github or Gitlab account before creating or joining
-                          a classroom.
+                          Coding classes use Github or Gitlab; you can connect an account later.
                         </p>
                       </form>
                     )}

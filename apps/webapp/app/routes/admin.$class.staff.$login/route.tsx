@@ -13,7 +13,7 @@ import { resolveHighestMembership } from '@classmoji/auth/server';
 import { addAuditLog } from '~/utils/helpers';
 import { authClient } from '@classmoji/auth/client';
 import { rememberImpersonationReturn } from '~/utils/impersonationReturn';
-import { isNativeClassroom } from '@classmoji/utils';
+import { isNativeClassroom, memberDisplayIdentity } from '@classmoji/utils';
 import type { Route } from './+types/route';
 
 interface AssignmentSummary {
@@ -125,12 +125,19 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // record (email, school_id, stripe_customer_id, the ban
   // fields) and the membership include carries a nested user + classroom. The
   // drawer needs an identity and two flags, so that is all it is handed.
+  // Pending in a git-less class: the address the owner typed, not the account.
+  const shown = memberDisplayIdentity(
+    classroom,
+    { ...staffUser, has_accepted_invite: membership.has_accepted_invite },
+    { showEmail: true }
+  );
+
   return {
     staffMember: {
       id: staffUser.id,
-      name: staffUser.name,
+      name: shown.name,
       login: staffUser.login,
-      avatar_url: staffUser.image,
+      avatar_url: shown.image,
     },
     membership: {
       role: membership.role,

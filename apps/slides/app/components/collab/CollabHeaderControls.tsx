@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Tooltip } from 'antd';
 import {
   IconBrandGithub,
+  IconBrandGitlab,
   IconCloudCheck,
   IconCloudOff,
   IconLoader2,
@@ -17,7 +18,9 @@ import {
   initialsOf,
   peerLabel,
   savedToGitHubStatus,
+  toSaveHost,
   type LiveCheckpoint,
+  type SaveHost,
   type CollabPeer,
   type SyncStatus,
 } from '~/utils/collab/collab';
@@ -103,7 +106,8 @@ export function PeerAvatar({
  */
 function useSavedAnnouncement(
   checkpoint: LiveCheckpoint | null,
-  tone: 'saved' | 'unsaved' | null
+  tone: 'saved' | 'unsaved' | null,
+  host: SaveHost
 ): string {
   const key = checkpoint
     ? `${checkpoint.at}|${checkpoint.commit ?? ''}|${checkpoint.error ?? ''}`
@@ -120,9 +124,9 @@ function useSavedAnnouncement(
     }
     if (lastKey.current === key) return;
     lastKey.current = key;
-    const text = tone === 'saved' ? 'Saved to GitHub' : 'Not saved to GitHub yet';
+    const text = tone === 'saved' ? `Saved${toSaveHost(host)}` : `Not saved${toSaveHost(host)} yet`;
     setAnnouncement(current => ({ text, count: current.count + 1 }));
-  }, [key, tone]);
+  }, [key, tone, host]);
   return announcement.text + (announcement.count % 2 === 1 ? '\u00a0' : '');
 }
 
@@ -137,6 +141,7 @@ export default function CollabHeaderControls({
   onSaveVersion,
   savingVersion,
   editsSince = false,
+  saveHost = 'Github',
 }: {
   peers: CollabPeer[];
   /** `connecting` while the first connection is being made (nothing is wrong yet). */
@@ -148,11 +153,21 @@ export default function CollabHeaderControls({
   savingVersion: boolean;
   /** The deck changed since that checkpoint ("· edits since"). */
   editsSince?: boolean;
+  /** Where checkpoints save: the git host, or null in a git-less classroom. */
+  saveHost?: SaveHost;
 }) {
   const now = useNow(30_000);
-  const saved = savedToGitHubStatus(checkpoint, now, editsSince);
-  const savedTitle = checkpoint?.error ? checkpointErrorReason(checkpoint.error) : saved?.title;
-  const savedAnnouncement = useSavedAnnouncement(checkpoint, saved?.tone ?? null);
+  const saved = savedToGitHubStatus(checkpoint, now, editsSince, saveHost);
+  const savedTitle = checkpoint?.error
+    ? checkpointErrorReason(checkpoint.error, saveHost)
+    : saved?.title;
+  const savedAnnouncement = useSavedAnnouncement(checkpoint, saved?.tone ?? null, saveHost);
+  const SavedIcon =
+    saveHost === 'Github'
+      ? IconBrandGithub
+      : saveHost === 'Gitlab'
+        ? IconBrandGitlab
+        : IconCloudCheck;
   // Debounced for display only: a keystroke's round trip never flashes it.
   // The first connection shows as it is, never as offline.
   const debounced = useDisplayedSyncStatus(syncStatus === 'connecting' ? 'syncing' : syncStatus);
@@ -211,7 +226,7 @@ export default function CollabHeaderControls({
                 : 'text-amber-600 dark:text-amber-400'
             }`}
           >
-            <IconBrandGithub size={14} aria-hidden />
+            <SavedIcon size={14} aria-hidden />
             <span className="sr-only md:not-sr-only">{saved.label}</span>
             {savedTitle && <span className="sr-only">{`: ${savedTitle}`}</span>}
           </span>

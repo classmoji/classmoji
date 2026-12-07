@@ -586,15 +586,26 @@ describe.skipIf(!RUN)('git-less classroom content store, against the database', 
     const MB = 1024 * 1024;
     const hex = () => randomUUID().replace(/-/g, '').padEnd(40, '0').slice(0, 40);
 
-    /** A blob row standing for `sizeMb` stored megabytes (its size column), `ageHours` old. */
+    /**
+     * A blob row standing for `sizeMb` stored megabytes (its size column),
+     * orphaned `ageHours` ago (made then too).
+     */
     const blob = async (classroomId: string, sizeMb: number, ageHours: number) => {
       const sha = hex();
       await prisma.$executeRaw`
-        INSERT INTO native_content_blobs (classroom_id, sha, bytes, size, created_at)
+        INSERT INTO native_content_blobs (classroom_id, sha, bytes, size, created_at, orphaned_at)
         VALUES (${classroomId}, ${sha}, ${Buffer.from('x')}, ${sizeMb * MB},
+                now() - make_interval(hours => ${ageHours}),
                 now() - make_interval(hours => ${ageHours}))`;
       return sha;
     };
+    const orphanedAt = async (classroomId: string, sha: string) =>
+      (
+        await prisma.nativeContentBlob.findUnique({
+          where: { classroom_id_sha: { classroom_id: classroomId, sha } },
+          select: { orphaned_at: true },
+        })
+      )?.orphaned_at;
     const shas = async (classroomId: string) =>
       (
         await prisma.nativeContentBlob.findMany({
@@ -639,6 +650,46 @@ describe.skipIf(!RUN)('git-less classroom content store, against the database', 
       const [total] = await prisma.$queryRaw<{ bytes: bigint }[]>`
         SELECT SUM(size)::bigint AS bytes FROM native_content_blobs WHERE classroom_id = ${Z.id}`;
       expect(Number(total!.bytes)).toBeLessThanOrEqual(native.NATIVE_CONTENT_MAX_BYTES);
+    });
+
+    it('counts the TTL from when a blob was orphaned, not when it was made', async () => {
+      const Z = await makeClassroom('orphans-late');
+      const first = await native.putFile(Z.id, 'pages/p/content.json', Buffer.from('old'));
+      // Unchanged for two days while a file named it.
+      await prisma.$executeRaw`
+        UPDATE native_content_blobs SET created_at = now() - interval '2 days'
+        WHERE classroom_id = ${Z.id} AND sha = ${first.sha}`;
+      expect(await orphanedAt(Z.id, first.sha)).toBeNull();
+
+      // This write orphans it; the next write must not prune it.
+      await native.putFile(Z.id, 'pages/p/content.json', Buffer.from('new'));
+      expect(await orphanedAt(Z.id, first.sha)).toBeInstanceOf(Date);
+      await native.putFile(Z.id, 'notes/other.txt', Buffer.from('other'));
+
+      expect((await native.getBlob(Z.id, first.sha))?.toString()).toBe('old');
+    });
+
+    it('takes a blob out of the orphans when a file names it again', async () => {
+      const Z = await makeClassroom('orphans-renamed');
+      const first = await native.putFile(Z.id, 'a.txt', Buffer.from('same'));
+      await native.deleteFile(Z.id, 'a.txt');
+      expect(await orphanedAt(Z.id, first.sha)).toBeInstanceOf(Date);
+
+      await native.putFile(Z.id, 'b.txt', Buffer.from('same'));
+      expect(await orphanedAt(Z.id, first.sha)).toBeNull();
+
+      // A copy naming an orphaned blob takes it back too.
+      await native.deleteFile(Z.id, 'b.txt');
+      await prisma.nativeContentFile.create({
+        data: {
+          classroom_id: Z.id,
+          path: 'src/c.txt',
+          sha: first.sha,
+          size: 4,
+        },
+      });
+      await native.copyFolder(Z.id, 'src', 'dst');
+      expect(await orphanedAt(Z.id, first.sha)).toBeNull();
     });
 
     it('rewriting one path keeps the superseded blob, readable by sha, until it is pruned', async () => {

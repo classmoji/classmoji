@@ -600,12 +600,16 @@ export interface ClassGradeSummary {
  * Mean/median of every current student's course grade, using the same
  * `calculateStudentFinalGrade` engine as the gradebook, not the lighter
  * aggregate `assignmentHealth` above computes. Null when no current student
- * has a computable grade.
+ * has a computable grade. `viewerId` (the staff member reading it): their own
+ * hand-ins count only once released, as the gradebook counts them.
  */
-export async function classGradeSummary(classroom: {
-  id: string;
-  slug: string;
-}): Promise<ClassGradeSummary | null> {
+export async function classGradeSummary(
+  classroom: {
+    id: string;
+    slug: string;
+  },
+  { viewerId }: { viewerId?: string } = {}
+): Promise<ClassGradeSummary | null> {
   const quizzesVisible = await quizzesVisibleOrThrow(classroom.id);
   const [students, emojiMappings, letterGradeMappings, memberships, settingsRow, quizItems] =
     await Promise.all([
@@ -615,7 +619,7 @@ export async function classGradeSummary(classroom: {
       findMembershipsByClassroomId(classroom.id, 'STUDENT'),
       getClassroomSettingsForServer(classroom.id),
       // Quiz and hand-in grade items, as the gradebook counts them.
-      loadGradeItems({ classroomId: classroom.id, quizzesVisible }),
+      loadGradeItems({ classroomId: classroom.id, quizzesVisible, viewerId }),
     ]);
 
   const settings: OrganizationSettings = {

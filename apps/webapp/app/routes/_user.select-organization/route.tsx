@@ -27,6 +27,7 @@ import { isNativeOrg } from '@classmoji/utils';
 import { autoSendGithubInvites } from './autoGithubInvites.server';
 import type { Route } from './+types/route';
 import { sessionImpersonator } from '@classmoji/auth/request-impersonator';
+import { recordRefusal } from '@classmoji/auth/refusal-audit';
 import type { AppUser, MembershipOrganization, MembershipWithOrganization } from '~/types';
 import {
   ClassroomsLandingScreen,
@@ -1000,14 +1001,30 @@ export const action = checkAuth(
     // roles), and only in a class that takes members, as the invite link.
     if (isNativeOrg(membership.classroom.git_organization)) {
       const impersonatedBy = sessionImpersonator(user);
+      const { classroom } = membership;
+      // A member refused: one ACCESS_DENIED row, as every web refusal.
+      const refused = {
+        userId: user.userId,
+        classroom,
+        role: membership.role,
+        impersonatedBy: impersonatedBy ?? null,
+      };
       if (impersonatedBy) {
+        await recordRefusal(request, refused, {
+          tool: 'web:select-organization.accept',
+          reason: 'impersonating',
+        });
         return {
           error: 'Only the person invited can accept this class. Stop viewing as them first.',
           action: ActionTypes.SEND_INVITATION,
         };
       }
-      const { classroom } = membership;
       if (classroom.status !== 'ACTIVE' || classroom.is_archived) {
+        // An archived class is read-only, as a locked one is: the closest reason.
+        await recordRefusal(request, refused, {
+          tool: 'web:select-organization.accept',
+          reason: classroom.status === 'UNPUBLISHED' ? 'classroom_unpublished' : 'classroom_locked',
+        });
         return {
           error: 'This class is not active. Ask your instructor.',
           action: ActionTypes.SEND_INVITATION,

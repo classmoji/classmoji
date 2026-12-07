@@ -24,7 +24,7 @@ import ImportProgressBanner, {
 import type { loader as rootLoader } from '~/root';
 import { usePagesFromParam } from '~/components/features/pages/usePagesFromParam';
 import { navFromItem } from '~/utils/navFrom';
-import { isNativeClassroom } from '@classmoji/utils';
+import { isNativeClassroom, isPlaceholderAvatar } from '@classmoji/utils';
 
 /**
  * What a git-less classroom has no use for: repositories and their grading
@@ -562,7 +562,9 @@ const CommonLayout = ({
               className={`flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors text-left min-w-0 ${collapsed ? 'justify-center' : 'flex-1'}`}
             >
               <Avatar
-                src={user?.avatar_url}
+                // The default avatar is Github's mark: someone with no picture
+                // (an email-only account) gets their initial instead.
+                src={isPlaceholderAvatar(user?.avatar_url) ? undefined : user?.avatar_url}
                 size={32}
                 className="bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-300 shrink-0 font-semibold"
               >
@@ -695,10 +697,10 @@ const CommonLayout = ({
               !pathname.endsWith('/assignments') &&
               !isPageEditorPath(pathname) &&
               !pathname.includes('/grading') && (
-              <div className="hidden sm:flex justify-end -mt-1 mb-1">
-                <RecentViewers viewers={recentViewers} groupByRole={groupViewersByRole} />
-              </div>
-            )}
+                <div className="hidden sm:flex justify-end -mt-1 mb-1">
+                  <RecentViewers viewers={recentViewers} groupByRole={groupViewersByRole} />
+                </div>
+              )}
             <RecentViewersContext.Provider
               value={{ viewers: recentViewers, groupByRole: groupViewersByRole }}
             >

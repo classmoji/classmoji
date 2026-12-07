@@ -143,6 +143,8 @@ import {
   SAVE_VERSION_WAIT_MS,
   isCollabMode,
   newSaveVersionRequestId,
+  saveHostFor,
+  toSaveHost,
   saveVersionAnswer,
   whenLocalEditsSent,
   liveLeaveRisk,
@@ -726,6 +728,8 @@ export const loader = async ({
     // Live editing (flagged classroom + edit access); null keeps the git editor.
     collab,
     liveCheckpoint,
+    // Where the header says checkpoints save: the git host, or none (git-less).
+    saveHost: saveHostFor(slide.classroom.git_organization?.provider),
     // Live classrooms: slides the pending preview changes (outlined in the preview view).
     previewChangedIds,
     // Preview state is staff-only; students/anonymous always get null.
@@ -2642,6 +2646,7 @@ export default function SlideViewer() {
     noticeAutoMerged,
     collab,
     liveCheckpoint,
+    saveHost,
     previewChangedIds,
     askMojiEnabled,
     askMojiOrigin,
@@ -3638,13 +3643,18 @@ export default function SlideViewer() {
   // SAVE_VERSION_WAIT_MS with no answer, the person is told to try again.
   const versionRequestRef = useRef<string | null>(null);
   const [versionPending, setVersionPending] = useState(false);
-  const settleVersion = useCallback((answer: 'saved' | 'already-saved' | 'error' | 'timeout') => {
-    versionRequestRef.current = null;
-    setVersionPending(false);
-    if (answer === 'error') toastRef.current.error("Couldn't save this version to GitHub.");
-    else if (answer === 'timeout') toastRef.current.error('Version not confirmed. Try again.');
-    else toastRef.current.success(answer === 'already-saved' ? 'Already saved.' : 'Version saved.');
-  }, []);
+  const settleVersion = useCallback(
+    (answer: 'saved' | 'already-saved' | 'error' | 'timeout') => {
+      versionRequestRef.current = null;
+      setVersionPending(false);
+      if (answer === 'error')
+        toastRef.current.error(`Couldn't save this version${toSaveHost(saveHost)}.`);
+      else if (answer === 'timeout') toastRef.current.error('Version not confirmed. Try again.');
+      else
+        toastRef.current.success(answer === 'already-saved' ? 'Already saved.' : 'Version saved.');
+    },
+    [saveHost]
+  );
   useEffect(() => {
     const data = versionFetcher.data;
     if (!data || data.intent !== 'collab-save-version' || !versionRequestRef.current) return;
@@ -4278,6 +4288,7 @@ export default function SlideViewer() {
                 }
                 savingVersion={versionFetcher.state !== 'idle' || versionPending}
                 checkpoint={collabState.lastCheckpoint ?? liveCheckpoint}
+                saveHost={saveHost}
                 // Changed since: what this session saw, else what the loader knew.
                 editsSince={
                   collabState.editedSinceCheckpoint ||

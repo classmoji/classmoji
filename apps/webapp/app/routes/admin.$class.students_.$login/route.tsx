@@ -15,6 +15,7 @@ import {
   isLetterOverrideAllowed,
   isReleased,
   STAFF_NOTE_MAX_CHARS,
+  memberDisplayIdentity,
   memberPathKey,
   quizAttemptGrade,
   quizItemEmoji,
@@ -240,6 +241,17 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     metadata: { tool: 'web:student.view' },
   });
 
+  // Pending in a git-less class: not the account's name or avatar (the roster
+  // shows an owner the address they invited).
+  const shownStudent = memberDisplayIdentity(
+    classroom,
+    {
+      ...enrollment.user,
+      has_accepted_invite: enrollment.has_accepted_invite === true,
+    },
+    { showEmail: false }
+  );
+
   return {
     rolePrefix: new URL(request.url).pathname.split('/')[1] || 'admin',
     isOwner: viewer!.role === 'OWNER',
@@ -250,10 +262,10 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     },
     student: {
       id: studentId,
-      name: enrollment.user.name,
+      name: shownStudent.name,
       login: enrollment.user.login,
       school_id: enrollment.user.school_id,
-      image: enrollment.user.image,
+      image: shownStudent.image,
     },
     // Staff who are also enrolled, on their own report: the note about them
     // and their override (staff-only until release) are not theirs to read or

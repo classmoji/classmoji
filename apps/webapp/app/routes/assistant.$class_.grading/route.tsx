@@ -77,7 +77,9 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
             ClassmojiService.dashboard.assignmentHealth(classroom.id),
             ClassmojiService.dashboard.taOps(classroom.id),
             ClassmojiService.gitRepoAssignmentGrader.findGradersProgress(classroom.id),
-            ClassmojiService.dashboard.classGradeSummary(classroom),
+            ClassmojiService.dashboard.classGradeSummary(classroom, {
+              viewerId: userId,
+            }),
             // The dashboard's own Late tile, same source and formula.
             ClassmojiService.gitRepoAssignment.getLateCount(classSlug!),
           ]);

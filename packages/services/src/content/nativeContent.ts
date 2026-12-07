@@ -15,8 +15,9 @@
  *
  * Writes are serialized per classroom (a transaction-scoped advisory lock), so
  * a compare-and-swap is a plain read, compare and write inside the lock. A
- * blob no file names any more (an orphan) is kept for a day (a stale editor's
- * merge base, read by sha) and then pruned, at every write. Orphans are also
+ * blob no file names any more (an orphan) is kept for a day from the moment it
+ * was orphaned (`orphaned_at`: a stale editor's merge base, read by sha) and
+ * then pruned, at every write. Orphans are also
  * bounded in bytes: every write keeps only the newest ones that fit both
  * `NATIVE_ORPHAN_MAX_BYTES` and what the quota leaves beside the live files,
  * so every stored blob, orphan or not, stays within `NATIVE_CONTENT_MAX_BYTES`.
@@ -287,14 +288,15 @@ function assertWithinQuota(current: number, adding: number) {
 }
 
 /**
- * Store a blob (or re-date one already stored, so the pruner cannot take it
- * between here and the file row naming it).
+ * Store a blob, or take one already stored out of the orphans (it is about to
+ * be named again). `created_at` is re-dated too, for a pruner of the previous
+ * release still running mid-deploy, which counts from it.
  */
 async function storeBlob(tx: Tx, classroomId: string, sha: string, bytes: Buffer): Promise<void> {
   await tx.$executeRaw`
     INSERT INTO native_content_blobs (classroom_id, sha, bytes, size, created_at)
     VALUES (${classroomId}, ${sha}, ${bytes}, ${bytes.length}, now())
-    ON CONFLICT (classroom_id, sha) DO UPDATE SET created_at = now()`;
+    ON CONFLICT (classroom_id, sha) DO UPDATE SET created_at = now(), orphaned_at = NULL`;
 }
 
 async function setFile(tx: Tx, classroomId: string, path: string, sha: string, size: number) {
@@ -305,20 +307,35 @@ async function setFile(tx: Tx, classroomId: string, path: string, sha: string, s
 }
 
 /**
- * Drop the blobs no file names that are older than the TTL, then the oldest
- * of the rest until those left fit `NATIVE_ORPHAN_MAX_BYTES` and, beside the
- * blobs files name, `NATIVE_CONTENT_MAX_BYTES`. Inside the lock, after the
- * write's files are set (so its own blobs are named and never taken).
+ * Mark the orphans: a blob a file names again loses its `orphaned_at`, and one
+ * no file names any more gets it now. Then drop the orphans marked longer ago
+ * than the TTL, then the longest-orphaned of the rest until those left fit
+ * `NATIVE_ORPHAN_MAX_BYTES` and, beside the blobs files name,
+ * `NATIVE_CONTENT_MAX_BYTES`. Inside the lock, after the write's files are set
+ * or deleted (so its own blobs are named and never taken, and a blob it just
+ * orphaned is marked at this write).
  */
 async function pruneOrphanBlobs(tx: Tx, classroomId: string): Promise<void> {
   await tx.$executeRaw`
-    DELETE FROM native_content_blobs b
+    UPDATE native_content_blobs b SET orphaned_at = NULL
     WHERE b.classroom_id = ${classroomId}
-      AND b.created_at < now() - make_interval(hours => ${ORPHAN_BLOB_TTL_HOURS})
+      AND b.orphaned_at IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM native_content_files f
+        WHERE f.classroom_id = b.classroom_id AND f.sha = b.sha
+      )`;
+  await tx.$executeRaw`
+    UPDATE native_content_blobs b SET orphaned_at = now()
+    WHERE b.classroom_id = ${classroomId}
+      AND b.orphaned_at IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM native_content_files f
         WHERE f.classroom_id = b.classroom_id AND f.sha = b.sha
       )`;
+  await tx.$executeRaw`
+    DELETE FROM native_content_blobs b
+    WHERE b.classroom_id = ${classroomId}
+      AND b.orphaned_at < now() - make_interval(hours => ${ORPHAN_BLOB_TTL_HOURS})`;
   const [live] = await tx.$queryRaw<{ bytes: bigint | null }[]>`
     SELECT SUM(b.size)::bigint AS bytes FROM native_content_blobs b
     WHERE b.classroom_id = ${classroomId}
@@ -334,13 +351,10 @@ async function pruneOrphanBlobs(tx: Tx, classroomId: string): Promise<void> {
     DELETE FROM native_content_blobs d
     USING (
       SELECT b.sha,
-             SUM(b.size) OVER (ORDER BY b.created_at DESC, b.sha) AS newer_bytes
+             SUM(b.size) OVER (ORDER BY b.orphaned_at DESC, b.sha) AS newer_bytes
       FROM native_content_blobs b
       WHERE b.classroom_id = ${classroomId}
-        AND NOT EXISTS (
-          SELECT 1 FROM native_content_files f
-          WHERE f.classroom_id = b.classroom_id AND f.sha = b.sha
-        )
+        AND b.orphaned_at IS NOT NULL
     ) o
     WHERE d.classroom_id = ${classroomId} AND d.sha = o.sha AND o.newer_bytes > ${keep}`;
 }

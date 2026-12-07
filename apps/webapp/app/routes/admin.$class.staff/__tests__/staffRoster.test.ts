@@ -434,3 +434,60 @@ describe('staff route — the assistant and teacher prefixes', () => {
     expect(typeof adminRoute.action).toBe('function');
   });
 });
+
+// ─── A git-less classroom's pending staff ────────────────────────────────────
+
+describe('staff loader — pending staff in a git-less classroom', () => {
+  const NATIVE_CLASSROOM = {
+    ...CLASSROOM,
+    git_organization: { provider: 'NATIVE' },
+  };
+  const PENDING = { ...RAW_STAFF_ROW, login: null, has_accepted_invite: false };
+
+  it('shows an owner the address they typed, never the account name or avatar', async () => {
+    mocks.requireClassroomTeachingTeam.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: NATIVE_CLASSROOM,
+      membership: { id: 'm-1', role: 'OWNER' },
+    });
+    mocks.findUsersByRole.mockResolvedValue([PENDING]);
+
+    const data = await adminRoute.loader(loaderArgs(`/admin/${CLASS_SLUG}/staff`));
+    const serialized = JSON.stringify(data);
+
+    expect(data.staff[0].name).toBe('ada@school.test');
+    expect(serialized).not.toContain('Ada Lovelace');
+    expect(serialized).not.toContain('avatars.githubusercontent.com');
+    expect(serialized).not.toContain('example.test/ada.png');
+  });
+
+  it('shows other staff neither the name nor the address', async () => {
+    mocks.requireClassroomTeachingTeam.mockResolvedValue({
+      userId: 'ta-1',
+      classroom: NATIVE_CLASSROOM,
+      membership: { id: 'm-1', role: 'ASSISTANT' },
+    });
+    mocks.findUsersByRole.mockResolvedValue([PENDING]);
+
+    const serialized = JSON.stringify(
+      await adminRoute.loader(loaderArgs(`/assistant/${CLASS_SLUG}/staff`))
+    );
+
+    expect(serialized).not.toContain('Ada Lovelace');
+    expect(serialized).not.toContain('ada@school.test');
+  });
+
+  it('shows the account once they accept', async () => {
+    mocks.requireClassroomTeachingTeam.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: NATIVE_CLASSROOM,
+      membership: { id: 'm-1', role: 'OWNER' },
+    });
+    mocks.findUsersByRole.mockResolvedValue([{ ...PENDING, has_accepted_invite: true }]);
+
+    const data = await adminRoute.loader(loaderArgs(`/admin/${CLASS_SLUG}/staff`));
+
+    expect(data.staff[0].name).toBe('Ada Lovelace');
+    expect(JSON.stringify(data)).not.toContain('ada@school.test');
+  });
+});

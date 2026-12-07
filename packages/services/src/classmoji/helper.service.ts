@@ -195,8 +195,13 @@ export const findClassroomGradingProgressPerAssignment = async (classroomId: str
  * (`quizzesVisibleOrThrow`), resolved here so every caller (owner dashboard,
  * MCP leaderboard resource and tool) agrees with the gradebook. A failed
  * visibility lookup throws rather than dropping quizzes from the totals.
+ * `viewerId` (the staff member reading it): their own hand-ins count only
+ * once released, as the gradebook counts them (`withholdsOwnFeedback`).
  */
-export const calculateClassLeaderboard = async (classroomSlug: string) => {
+export const calculateClassLeaderboard = async (
+  classroomSlug: string,
+  { viewerId }: { viewerId?: string } = {}
+) => {
   const classroom = await classroomService.findBySlug(classroomSlug);
 
   if (!classroom) {
@@ -212,7 +217,7 @@ export const calculateClassLeaderboard = async (classroomSlug: string) => {
   const quizzesVisible = await quizzesVisibleOrThrow(classroom.id);
   const [quizItems, handInItems] = await Promise.all([
     loadQuizGradeItems({ classroomId: classroom.id, quizzesVisible }),
-    loadHandInGradeItems({ classroomId: classroom.id }),
+    loadHandInGradeItems({ classroomId: classroom.id, viewerId }),
   ]);
 
   const grades: Array<{

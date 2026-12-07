@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { IconCheck } from '@tabler/icons-react';
-import { SAVED_EXPLAINER } from '~/utils/collab.ts';
+import { savedExplainer, type SaveHost } from '~/utils/collab.ts';
 import { Tooltip } from '~/components/ui/Tooltip.tsx';
 
 /** The longest note a version may carry (it becomes part of the commit message). */
@@ -21,6 +21,7 @@ export default function SaveVersionPopover({
   compact = false,
   openDirection,
   saved = false,
+  saveHost = 'Github',
 }: {
   onSave: (message: string) => void;
   saving: boolean;
@@ -43,6 +44,8 @@ export default function SaveVersionPopover({
    * known yet, so the button keeps saying "Save version".
    */
   saved?: boolean;
+  /** Where versions save: the git host, or null in a git-less classroom (the tooltip). */
+  saveHost?: SaveHost;
 }) {
   const direction = openDirection ?? (compact ? 'up' : 'down');
   const [open, setOpen] = useState(false);
@@ -92,7 +95,7 @@ export default function SaveVersionPopover({
   return (
     <div className="relative">
       {flat ? (
-        <Tooltip label={SAVED_EXPLAINER} align="end">
+        <Tooltip label={savedExplainer(saveHost)} align="end">
           <span className="flex cursor-default items-center gap-1 rounded-md px-1 py-0.5 text-sm font-medium text-green-600 dark:text-green-400">
             <IconCheck size={14} aria-hidden /> Saved
           </span>

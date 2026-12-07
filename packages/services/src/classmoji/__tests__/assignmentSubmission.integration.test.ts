@@ -730,6 +730,37 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     ).toMatchObject({ ok: true, changed: true });
   });
 
+  it('gives each roster row its own due date, the hours it bought included', async () => {
+    const deadline = new Date(Date.now() - 2 * HOUR);
+    const due = await makeAssignment(ids.x, 'Bought hours', {
+      student_deadline: deadline,
+    });
+    await prisma.tokenTransaction.create({
+      data: {
+        classroom_id: ids.x,
+        student_id: ids.b,
+        assignment_id: due,
+        amount: -4,
+        type: 'PURCHASE',
+        hours_purchased: 4,
+        balance_after: 0,
+      },
+    });
+
+    const list = await svc.listForStaff({
+      classroomId: ids.x,
+      assignmentId: due,
+      viewerId: ids.owner,
+    });
+    const rowOf = (id: string) => list!.rows.find(r => r.student.id === id)!;
+
+    // A bought nothing: due at the deadline, so Missing now.
+    expect(rowOf(ids.a).dueAt?.getTime()).toBe(deadline.getTime());
+    // B bought 4 hours: due 2 hours from now, so not Missing yet.
+    expect(rowOf(ids.b).dueAt?.getTime()).toBe(deadline.getTime() + 4 * HOUR);
+    expect(rowOf(ids.b).dueAt!.getTime()).toBeGreaterThan(Date.now());
+  });
+
   it("refuses a file that would take the classroom's hand-in files past their cap", async () => {
     const { HANDIN_CLASSROOM_MAX_BYTES } = await import('@classmoji/utils');
     const out = await svc.submitOwn({

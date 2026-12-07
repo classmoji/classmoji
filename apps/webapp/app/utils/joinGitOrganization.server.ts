@@ -1,5 +1,5 @@
 import { tasks } from '@trigger.dev/sdk';
-import type { Prisma } from '@classmoji/database/client';
+import type { Prisma, Role } from '@classmoji/database/client';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { ClassmojiService, getGitProvider, ensureClassroomTeam } from '@classmoji/services';
 import { gitAccountId, gitUsername, isNativeOrg } from '@classmoji/utils';
@@ -91,35 +91,20 @@ export const joinGitOrganization = async ({
         message: 'Only the person invited can accept this class. Stop viewing as them first.',
       };
     }
-    const [accepted] = await getPrisma().classroomMembership.updateManyAndReturn({
-      where: {
-        id: membership.id,
-        user_id: userId,
-        classroom_id: classroom.id,
-        has_accepted_invite: false,
+    // The shared accept: the conditional write, the plan claim for an owner
+    // row and the row (for the person themselves, with this membership's role).
+    const { accepted } = await ClassmojiService.classroomMembership.acceptPendingInvite(
+      membership.id,
+      {
+        source: tool,
+        actor: { userId, role: membership.role as Role, tool },
+        data: { outcome: 'joined', provider: 'NATIVE' },
       },
-      data: { has_accepted_invite: true },
-      select: { id: true, role: true },
-    });
+      { scope: { userId, classroomId: classroom.id }, claimPlan: true }
+    );
     if (!accepted) {
       return { ok: true, outcome: 'already_joined', message: "You're already in this class." };
     }
-    // An owner invitation may fill a classroom with no plan owner.
-    if (accepted.role === 'OWNER') await ClassmojiService.planOwner.onOwnerAccepted(userId);
-    await ClassmojiService.audit.record({
-      user_id: userId,
-      classroom_id: classroom.id,
-      role: accepted.role,
-      action: 'UPDATE',
-      resource_type: 'CLASSROOM_MEMBERSHIP',
-      resource_id: userId,
-      data: {
-        tool,
-        membership_id: accepted.id,
-        outcome: 'joined',
-        provider: 'NATIVE',
-      } as Parameters<typeof ClassmojiService.audit.record>[0]['data'],
-    });
     return { ok: true, outcome: 'joined', message: "You're in." };
   }
 

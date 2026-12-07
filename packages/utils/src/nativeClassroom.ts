@@ -70,3 +70,37 @@ export const nativeClassroomRefusal = (error: unknown): string | null =>
   error instanceof Error && (error as { code?: unknown }).code === 'native_classroom'
     ? error.message
     : null;
+
+/** What staff see for a pending member of a git-less class when no address is shown. */
+export const PENDING_MEMBER_LABEL = 'Invite not accepted yet';
+
+/**
+ * Who a member is shown as on staff screens (staff list, roster, their
+ * detail pages). In a git-less classroom an owner adds staff, and invites
+ * students, by the email of an existing account; until that person accepts,
+ * showing the account's name or avatar would tell the owner whose account the
+ * address is before its holder agreed to anything. So a pending member of a
+ * git-less class is shown by the address alone (`showEmail`: the viewer may
+ * see contact fields, i.e. an owner, who typed it), else by
+ * `PENDING_MEMBER_LABEL`, and never with an image. Git classrooms are
+ * unchanged: there the owner added a public git username.
+ */
+export const memberDisplayIdentity = (
+  classroom: Parameters<typeof isNativeClassroom>[0],
+  member: {
+    name: string | null;
+    email?: string | null;
+    image?: string | null;
+    has_accepted_invite: boolean;
+  },
+  { showEmail }: { showEmail: boolean }
+): { name: string | null; image: string | null; withheld: boolean } => {
+  if (!isNativeClassroom(classroom) || member.has_accepted_invite) {
+    return { name: member.name, image: member.image ?? null, withheld: false };
+  }
+  return {
+    name: (showEmail && member.email) || PENDING_MEMBER_LABEL,
+    image: null,
+    withheld: true,
+  };
+};
