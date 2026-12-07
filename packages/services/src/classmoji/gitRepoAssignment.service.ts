@@ -18,6 +18,7 @@ import {
   withLogins,
 } from '@classmoji/utils';
 import { findClassroomGitProvider } from './classroomGitProvider.ts';
+import { onRosterRepoWhere } from './gitRepo.service.ts';
 import type { GitProvider, IssueStatus, Prisma } from '@classmoji/database/client';
 import { getGitProvider } from '../git/index.ts';
 import {
@@ -29,6 +30,9 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { auditLabel, auditSender } from './auditLabel.ts';
+
+// The roster rule lives with the repos; re-exported for the callers that had it here.
+export { onRosterRepoWhere };
 
 /** The Prisma client, or an interactive transaction's client. */
 type Db = Prisma.TransactionClient;
@@ -216,31 +220,11 @@ export const findFirst = async (query: Prisma.GitRepoAssignmentWhereInput) => {
 };
 
 /**
- * Find all GitRepoAssignments for a classroom
+ * Find all GitRepoAssignments for a classroom, removed students' left out
+ * (onRosterRepoWhere).
  * @param {string} classroomId - UUID of the Classroom
  * @returns {Promise<Object[]>}
  */
-/**
- * A classroom's repos whose submissions count: every team repo, and an
- * individual repo only while its student is still on the roster (holds a
- * STUDENT membership here). Removing a student deletes that membership but
- * leaves their repos and submission rows in place, so without this a removed
- * student kept showing in submission lists and counts and was handed a grader
- * by bulk assignment (#927). Their rows are kept, not deleted: re-adding the
- * student brings them back.
- */
-export const onRosterRepoWhere = (classroomId: string): Prisma.GitRepoWhereInput => ({
-  classroom_id: classroomId,
-  OR: [
-    { student_id: null },
-    {
-      student: {
-        classroom_memberships: { some: { classroom_id: classroomId, role: 'STUDENT' } },
-      },
-    },
-  ],
-});
-
 export const findByClassroomId = async (classroomId: string) => {
   return withLogins(
     await getPrisma().gitRepoAssignment.findMany({

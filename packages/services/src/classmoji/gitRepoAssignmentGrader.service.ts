@@ -16,6 +16,7 @@ import { findClassroomGitProvider } from './classroomGitProvider.ts';
 import * as classroomService from './classroom.service.ts';
 import * as classroomMembershipService from './classroomMembership.service.ts';
 import * as gitRepoAssignmentService from './gitRepoAssignment.service.ts';
+import { onRosterRepoWhere } from './gitRepo.service.ts';
 import * as notificationService from './notification.service.ts';
 import { planGraderReassignment } from './graderReassignPlan.ts';
 import {
@@ -546,7 +547,7 @@ export const gradingReport = async ({
         ...graderFilter,
         git_repo_assignment: {
           ...assignmentFilter,
-          git_repo: { classroom_id: classroomId },
+          git_repo: onRosterRepoWhere(classroomId),
         },
       },
       select: {
@@ -566,7 +567,7 @@ export const gradingReport = async ({
         ...(graderId ? { grader_id: graderId } : { grader_id: { not: null } }),
         git_repo_assignment: {
           ...assignmentFilter,
-          git_repo: { classroom_id: classroomId },
+          git_repo: onRosterRepoWhere(classroomId),
         },
       },
       select: {
@@ -661,7 +662,7 @@ export const gradingReport = async ({
 const ungradedSlotWhere = (classroomId: string, graderId: string) => ({
   grader_id: graderId,
   git_repo_assignment: {
-    git_repo: { classroom_id: classroomId },
+    git_repo: onRosterRepoWhere(classroomId),
     grades: { none: {} },
   },
 });
@@ -715,7 +716,7 @@ export const countUngradedSlotsByGrader = async (
     by: ['grader_id'],
     where: {
       git_repo_assignment: {
-        git_repo: { classroom_id: classroomId },
+        git_repo: onRosterRepoWhere(classroomId),
         grades: { none: {} },
       },
     },
@@ -756,7 +757,7 @@ export const planUngradedReassignment = async ({
       : await getPrisma().gitRepoAssignmentGrader.findMany({
           where: {
             grader_id: { in: candidates.map(c => c.id) },
-            git_repo_assignment: { git_repo: { classroom_id: classroomId } },
+            git_repo_assignment: { git_repo: onRosterRepoWhere(classroomId) },
           },
           select: {
             grader_id: true,
