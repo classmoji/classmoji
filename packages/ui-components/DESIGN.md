@@ -121,8 +121,7 @@ real, repeated styling pattern found across the app, not a component to import:
   header); where a custom header is used, this is its look (`SupportModal.tsx`,
   `MediaUploadDialog.tsx`).
 - **Section header** (inside a panel/card) — same look as a modal title, sentence case. Ad hoc per
-  component, no shared element — e.g. `CalendarShell.tsx`, `SurveyPrompt.tsx`. `.panel-head`
-  (`components.css`) defines a header/body split but has zero real call sites — dead CSS.
+  component, no shared element — e.g. `CalendarShell.tsx`, `SurveyPrompt.tsx`.
 - **Table column header** — antd's own default styling, unstyled by this design system, Title
   Case. Plain strings passed to antd `Table`'s `columns[].title` (e.g. `'Assignment'`, `'Last
   push'`, `'Grade'`) — no custom CSS override exists for `.ant-table-thead`.
@@ -155,7 +154,7 @@ form labels) stays Title Case or sentence case; there is no other legitimate ALL
   `border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-800`.
   `apps/webapp/app/components/shared/stats/StatsCard.tsx` wraps antd's `<Card>` with
   `border-gray-100` and `primary`-token hover/accent utilities. None of the three re-theme correctly
-  if `--panel`/`--line-cool` ever change; use `Card` (or `.card`/`.panel`) for any new surface.
+  if `--panel`/`--line-cool` ever change; use `Card` (or `.card`) for any new surface.
   Separately, `apps/webapp/app/components/ui/display/StatCard.tsx` (singular — a different file)
   renders `.stat-card`/`-value`/`-label`, none of which are defined anywhere in
   the repo's CSS; it appears unstyled, confirm before reusing it.
@@ -248,10 +247,6 @@ form labels) stays Title Case or sentence case; there is no other legitimate ALL
 
 ## Plain CSS classes with no React wrapper
 
-- `.panel` / `.panel-body` — composable layout primitive; `.card` is a same-look alias kept for
-  existing callers. Prefer the `Card` component for new code. `.panel-head` is also defined (a
-  header/body split `Card` doesn't model) but has zero real call sites — dead CSS; a section header
-  inside a panel today is just ad hoc text (see Headers & labels above), not this class.
 - `.evt` + `.evt-{lect,quiz,asgn,proj,oh}` — calendar/dashboard week-strip event chips. All five
   variants currently render identically (accent-soft fill) — the per-type classes exist for when
   that stops being true; don't assume they're visually distinct today.
