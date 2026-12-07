@@ -14,7 +14,7 @@ const { onRosterRepoWhere, realRosterRepoWhere } = await import('../gitRepo.serv
 describe('creatorMembershipRows', () => {
   it('gives the creator every staff role and one test student, all accepted, none a grader', () => {
     const rows = creatorMembershipRows('class-x', 'user-a');
-    expect(rows.map(r => r.role)).toEqual(['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT']);
+    expect(rows.map(r => r.role)).toEqual(['OWNER', 'ASSISTANT', 'STUDENT']);
     for (const r of rows) {
       expect(r).toMatchObject({
         classroom_id: 'class-x',

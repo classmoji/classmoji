@@ -53,12 +53,13 @@ export const realStudentMembership = (classroomId: string) => ({
 });
 
 /**
- * The memberships a classroom's creator gets: OWNER, TEACHER and ASSISTANT
- * (accepted, not graders) plus their test student. Written inside each create
+ * The memberships a classroom's creator gets: OWNER and ASSISTANT (accepted,
+ * not graders; OWNER already passes every teacher check, so no TEACHER row)
+ * plus their test student. Written inside each create
  * path's transaction, and by the backfill for existing classes.
  */
 export const creatorMembershipRows = (classroomId: string, userId: string) => [
-  ...TEACHING_TEAM_ROLES.map(role => ({
+  ...(['OWNER', 'ASSISTANT'] as Role[]).map(role => ({
     classroom_id: classroomId,
     user_id: userId,
     role,
@@ -75,4 +76,4 @@ export const creatorMembershipRows = (classroomId: string, userId: string) => [
 ];
 
 /** Comma-separated roles of `creatorMembershipRows`, for audit rows (scalars only). */
-export const CREATOR_ROLES_AUDIT = 'OWNER,TEACHER,ASSISTANT,STUDENT(test)';
+export const CREATOR_ROLES_AUDIT = 'OWNER,ASSISTANT,STUDENT(test)';

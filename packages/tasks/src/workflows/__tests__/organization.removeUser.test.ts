@@ -42,7 +42,7 @@ vi.mock('@classmoji/services', () => ({
       shouldRemoveFromGitOrg: (...a: unknown[]) => mocks.shouldRemoveFromGitOrg(...a),
       remove: (...a: unknown[]) => mocks.removeMembership(...a),
       rolesLeavingWith: (role: string) =>
-        role === 'OWNER' ? ['OWNER', 'TEACHER', 'ASSISTANT'] : [role],
+        role === 'OWNER' ? ['OWNER', 'ASSISTANT'] : [role],
     },
     user: { currentGithubLogin: (...a: unknown[]) => mocks.currentGithubLogin(...a) },
   },
@@ -203,13 +203,13 @@ describe('remove_user_from_organization — the shared staff team', () => {
     expect(mocks.removeFromOrganization).toHaveBeenCalledWith('dev-org', 'ada');
   });
 
-  it('removing OWNER takes their TEACHER and ASSISTANT access too: they leave the staff team', async () => {
-    mocks.hasRole.mockResolvedValue(true);
+  it('removing OWNER takes their ASSISTANT access too: only a TEACHER role keeps the staff team', async () => {
+    mocks.hasRole.mockResolvedValue(false);
 
     await run({ role: 'OWNER' });
 
-    // Only the student team shares nothing with staff, so nothing keeps them in.
-    expect(mocks.hasRole).not.toHaveBeenCalled();
+    const [, , roles] = mocks.hasRole.mock.calls[0];
+    expect(roles).toEqual(['TEACHER']);
     expect(mocks.removeTeamMember).toHaveBeenCalled();
   });
 

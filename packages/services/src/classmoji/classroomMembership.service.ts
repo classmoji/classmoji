@@ -590,14 +590,14 @@ export const isTestStudent = async (
     where: { classroom_id: classroomId, user_id: userId, role: 'STUDENT', is_test_student: true },
   })) > 0;
 
-/** The rows that leave with a person's OWNER row: their TEACHER and ASSISTANT rows and test student. */
+/** The rows that leave with a person's OWNER row: their ASSISTANT row and test student (a creator's). */
 export const OWNER_COMPANION_ROWS: Prisma.ClassroomMembershipWhereInput = {
-  OR: [{ role: { in: ['TEACHER', 'ASSISTANT'] } }, { role: 'STUDENT', is_test_student: true }],
+  OR: [{ role: 'ASSISTANT' }, { role: 'STUDENT', is_test_student: true }],
 };
 
-/** Removing `role`, these roles of the same person leave with it (OWNER takes the other staff roles). */
+/** Removing `role`, these roles of the same person leave with it (OWNER takes ASSISTANT). */
 export const rolesLeavingWith = (role: Role): Role[] =>
-  role === 'OWNER' ? ['OWNER', 'TEACHER', 'ASSISTANT'] : [role];
+  role === 'OWNER' ? ['OWNER', 'ASSISTANT'] : [role];
 
 export const remove = async (
   classroomId: string,
@@ -605,7 +605,7 @@ export const remove = async (
   role?: Role,
   actor: MembershipRemovalActor = {}
 ) => {
-  // Ownership takes the person's other staff roles and test student with it,
+  // Ownership takes the person's ASSISTANT row and test student with it,
   // so removing an owner ends their access as it did before creators held
   // every role. A real STUDENT row stays.
   let otherRowsRemoved = 0;

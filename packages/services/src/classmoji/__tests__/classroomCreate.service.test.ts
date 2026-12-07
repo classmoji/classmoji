@@ -406,7 +406,7 @@ describe('the CREATE row', () => {
         provider: 'GITHUB',
         git_organization_id: 'org-1',
         status: 'ACTIVE',
-        creator_roles: 'OWNER,TEACHER,ASSISTANT,STUDENT(test)',
+        creator_roles: 'OWNER,ASSISTANT,STUDENT(test)',
       },
     });
   });
@@ -509,7 +509,7 @@ describe('the CREATE row', () => {
         provider: 'GITLAB',
         git_organization_id: 'gl-org-1',
         status: 'ACTIVE',
-        creator_roles: 'OWNER,TEACHER,ASSISTANT,STUDENT(test)',
+        creator_roles: 'OWNER,ASSISTANT,STUDENT(test)',
       },
     });
   });
@@ -564,7 +564,7 @@ describe('the CREATE row', () => {
         provider: 'GITHUB',
         git_organization_id: 'org-1',
         status: 'ACTIVE',
-        creator_roles: 'OWNER,TEACHER,ASSISTANT,STUDENT(test)',
+        creator_roles: 'OWNER,ASSISTANT,STUDENT(test)',
         impersonated_by: 'admin-1',
       },
     });
@@ -655,13 +655,6 @@ describe('the import', () => {
         classroom_id: 'class-new',
         user_id: 'user-1',
         role: 'OWNER',
-          has_accepted_invite: true,
-          is_test_student: false,
-        },
-        {
-          classroom_id: 'class-new',
-          user_id: 'user-1',
-          role: 'TEACHER',
           has_accepted_invite: true,
           is_test_student: false,
         },

@@ -3,7 +3,7 @@
  * `classrooms.created_by`, else the class's only accepted owner; co-owners
  * are left alone) what a new class's creator
  * gets (packages/services classroomStudents.ts `creatorMembershipRows`):
- * TEACHER and ASSISTANT rows, and a test STUDENT row (`is_test_student`, their
+ * an ASSISTANT row and a test STUDENT row (`is_test_student`, their
  * "Student view"), all accepted, none a grader.
  *
  *   DATABASE_URL='postgresql://…' node packages/database/scripts/backfillCreatorRoles.ts          # dry run
@@ -63,7 +63,7 @@ async function main() {
       is_test_student: boolean;
     }[] = [];
     for (const { classroom_id, user_id } of owners) {
-      for (const role of ['TEACHER', 'ASSISTANT', 'STUDENT'] as const) {
+      for (const role of ['ASSISTANT', 'STUDENT'] as const) {
         if (has.has(`${classroom_id}:${user_id}:${role}`)) continue;
         rows.push({
           classroom_id,
@@ -78,7 +78,6 @@ async function main() {
     const counts = {
       owners: owners.length,
       classrooms: new Set(owners.map(o => o.classroom_id)).size,
-      teacher_rows: rows.filter(r => r.role === 'TEACHER').length,
       assistant_rows: rows.filter(r => r.role === 'ASSISTANT').length,
       test_student_rows: rows.filter(r => r.role === 'STUDENT').length,
     };

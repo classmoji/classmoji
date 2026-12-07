@@ -183,7 +183,7 @@ describe('remove', () => {
     expect(ownerDeletes).toHaveLength(1);
   });
 
-  it("removing an owner also removes their other staff roles and test student, never a real STUDENT row", async () => {
+  it("removing an owner also removes their assistant role and test student, never a real STUDENT row", async () => {
     findFirstMock.mockResolvedValue({ id: 'm1', role: 'OWNER' });
     countMock.mockResolvedValue(2);
     deleteManyMock.mockResolvedValue({ count: 1 });
@@ -195,7 +195,7 @@ describe('remove', () => {
       {
         classroom_id: 'c1',
         user_id: 'u1',
-        OR: [{ role: { in: ['TEACHER', 'ASSISTANT'] } }, { role: 'STUDENT', is_test_student: true }],
+        OR: [{ role: 'ASSISTANT' }, { role: 'STUDENT', is_test_student: true }],
       },
     ]);
   });
