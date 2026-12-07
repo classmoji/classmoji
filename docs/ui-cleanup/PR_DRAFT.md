@@ -27,9 +27,8 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
 - The extension-hours "Purchase" button (`TokenExtensionPopover.tsx`) had no `type="primary"`, so it
   rendered as antd's plain gray default button instead of the green call-to-action every other
   confirm action uses, and instead of what the Design Language doc already described it as. Made it
-  `type="primary"` (no screenshot: couldn't reproduce the popover's trigger condition in the dev
-  seed data; verified by the same global-theme mechanism already confirmed live for every other
-  `type="primary"` button on this branch, portaled or not).
+  `type="primary"` (see Screenshots — confirmed live in both light and dark by temporarily seeding a
+  past-deadline, unsubmitted assignment with a nonzero token price and balance).
 - `StatsCard.tsx`'s hover border referenced `primary-200`/`primary-900`, two Tailwind steps
   `theme.css` never defines (only 50/100/500/600/700 exist) — confirmed via the live stylesheet that
   Tailwind generated no CSS for them at all, so hovering a stats card never actually changed its
@@ -82,6 +81,16 @@ dismisses normally on an outside click.
 **Dark mode:**
 
 <!-- not captured yet -->
+
+### Extension-hours Purchase button rendered as a plain gray default button
+
+No `type="primary"`, so it used antd's default styling instead of the green CTA every other confirm
+action in the app uses. Confirmed live by temporarily seeding a past-deadline, unsubmitted
+assignment with a nonzero token price and a nonzero balance (reverted after).
+
+| Before | After (light) | After (dark) |
+| --- | --- | --- |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/token-extension-popover/before-light.png" width="300"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/token-extension-popover/after-light.png" width="300"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/token-extension-popover/after-dark.png" width="300"> |
 
 ## How to test
 
