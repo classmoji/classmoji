@@ -1,6 +1,6 @@
 /**
- * The "Add Students" action: the roster service records each add (CLAUDE.md
- * rule 2) for the owner the gate resolved (with the admin viewing as them),
+ * The "Add Students" action: the roster service records each add (AGENTS.md
+ * audit rule) for the owner the gate resolved (with the admin viewing as them),
  * bound to the classroom the caller was authorized for, before the route sends
  * the emails; the route writes no row of its own. And a message that counts
  * students already in the class apart from the ones just added (#372). The

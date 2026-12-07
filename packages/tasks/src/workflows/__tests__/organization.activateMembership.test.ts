@@ -483,6 +483,28 @@ describe('the invite acceptance a webhook makes', () => {
     expect(order).toEqual(['accept', 'update']);
   });
 
+  it("member_added accepts a co-owner's membership like any other", async () => {
+    mocks.findMembershipsByUserId.mockResolvedValue([
+      {
+        id: 'm-owner',
+        classroom_id: 'class-1',
+        role: 'OWNER',
+        classroom: { git_org_id: GIT_ORG_ID, slug: CLASSROOM_SLUG },
+      },
+    ]);
+
+    await runMemberAdded(memberAdded);
+
+    expect(mocks.acceptPendingInvite).toHaveBeenCalledExactlyOnceWith('m-owner', {
+      source: 'webhook-member_added_handler',
+      sender: 'org-admin',
+    });
+    expect(mocks.updateMembershipById).toHaveBeenCalledExactlyOnceWith('m-owner', {
+      has_accepted_invite: true,
+    });
+    expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+  });
+
   it('an org with no matching membership accepts nothing', async () => {
     mocks.findMembershipsByUserId.mockResolvedValue([]);
     await runMemberAdded(memberAdded);

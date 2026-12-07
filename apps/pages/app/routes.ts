@@ -99,6 +99,16 @@ export default [
     // Static `forms` outranks `:pageSlug`, and `forms` is in
     // RESERVED_PAGE_SLUGS so no page can hold the segment either.
     route('forms/*', 'site/forms.ts'),
+    // The same bridge for `/forms/{formSlug}/{subpath}`, which `forms/*` alone
+    // would lose to the web app's page address below
+    // (`:classroomSlug/pages/:pageId`) on `/forms/pages/{x}`: `pages` is a
+    // legal form slug, so `/forms/pages/verify` is a real bridged address. The
+    // two score the same and this entry is declared first, which is what React
+    // Router breaks that tie by. Both segments are params, so the slug keeps
+    // its case (a static `pages` would match `PAGES` too), and `site/forms.ts`
+    // rebuilds them into the splat they stand in for. Asserted in
+    // `tests/unit/site-routes.spec.ts` and `site-page-path.spec.ts`.
+    route('forms/:formSlug/:formSubpath', 'site/forms.ts', { id: 'site/forms-subpath' }),
 
     layout('site/layout.tsx', [
       index('site/home.tsx'),
@@ -106,6 +116,14 @@ export default [
       route('schedule', 'site/schedule.tsx'),
       route('app', 'site/app.tsx'),
       route(':pageSlug', 'site/page.tsx'),
+      // The web app's address for a page, `/{classroomSlug}/pages/{pageId}`,
+      // sent on to the page's site address when this site serves it (its slug
+      // for a visitor who may read it, else its id); the site's 404 otherwise.
+      // Inside the layout for that 404's branded page. Only a
+      // three-segment address can match it, so it takes nothing from the routes
+      // above; from the splat it takes exactly this shape (the bridge's
+      // `forms/:formSlug/:formSubpath`, declared earlier, keeps `/forms/pages/…`).
+      route(':classroomSlug/pages/:pageId', 'site/pagePath.tsx'),
 
       // Everything else on a course site. Inside the layout ON PURPOSE: the
       // shell's ErrorBoundary is the only thing that renders a branded 404, and
@@ -118,4 +136,17 @@ export default [
       route('*', 'site/not-found.tsx'),
     ]),
   ]),
+
+  // The web app's address for a page, `/{classroomSlug}/pages/{pageId}`,
+  // redirected to this app's `/{classroomSlug}/{pageId}`: a link written that
+  // way without a host is opened against this host from a page here. A resource
+  // route (no component), outside `app/routes/` so it takes no layout.
+  //
+  // Declared LAST on purpose. `/_site/pages/{pageSlug}` scores the same against
+  // this pattern as against the site's page route, and React Router breaks a
+  // tie between routes that are not siblings by declaration order: the site
+  // tree must keep that address. `api/pages/:classroomSlug` has one more static
+  // segment and outranks this wherever it is declared. Both are asserted in
+  // `tests/unit/site-routes.spec.ts`.
+  route(':classroomSlug/pages/:pageId', 'alias/pagePath.ts'),
 ] satisfies RouteConfig;

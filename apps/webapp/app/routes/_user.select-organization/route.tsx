@@ -285,16 +285,18 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     }
 
     // Github classes this person was added to as a student (roster, or an
-    // invite link they did not finish) or as staff: send the org invite without
-    // a click, or find the one Github
-    // still holds, so each card can link straight to Github's accept page.
-    // Github is asked each load (no stored flag), which also re-sends an
-    // invitation that expired. Not during impersonation, like the Gitlab step.
-    const acceptUrls = await autoSendGithubInvites(
-      typedUser.id,
-      !!(authData.session as { session?: { impersonatedBy?: string | null } } | undefined)?.session
-        ?.impersonatedBy
-    );
+    // invite link they did not finish) or as staff, owners included: send the
+    // org invite without a click, or find the one Github still holds, so each
+    // card can link straight to Github's accept page; someone already in the
+    // organization is accepted. Github is asked each load (no stored flag),
+    // which also re-sends an invitation that expired. Not during impersonation
+    // nor for a HEAD request, like the Gitlab step.
+    const acceptUrls = await autoSendGithubInvites(typedUser.id, {
+      impersonating: !!(
+        authData.session as { session?: { impersonatedBy?: string | null } } | undefined
+      )?.session?.impersonatedBy,
+      headRequest: request.method === 'HEAD',
+    });
 
     // Runs after the invite claim above so a freshly-claimed student membership
     // counts toward the audience filter. Never asked during impersonation: a

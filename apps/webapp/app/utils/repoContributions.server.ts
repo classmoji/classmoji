@@ -100,7 +100,7 @@ export async function withContributions<R extends WithContributionColumns>(args:
     }
   }
 
-  // Staff reading who did what in students' repos (CLAUDE.md rule 2).
+  // Staff reading who did what in students' repos (AGENTS.md audit rule).
   if (repos.some(r => r.contribution_stats)) {
     await addClassroomAuditLog({
       request: args.request,

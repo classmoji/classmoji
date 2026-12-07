@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   rewriteContentUrls: vi.fn((...a: unknown[]) => a[0]),
   pageFindMany: vi.fn(),
   pageCreate: vi.fn(),
+  pageFindUnique: vi.fn(),
 }));
 
 // `task()` normally returns a wrapped trigger handle; return the config itself,
@@ -46,8 +47,13 @@ vi.mock('@classmoji/services', async () => {
   const actual = await vi.importActual<
     typeof import('../../../../services/src/classmoji/planLimits.ts')
   >('../../../../services/src/classmoji/planLimits.ts');
+  // The real uuid v5, so the planned ids are the ones the task derives.
+  const { uuidV5 } = await vi.importActual<
+    typeof import('../../../../services/src/media/uuidV5.ts')
+  >('../../../../services/src/media/uuidV5.ts');
   return {
     ClassmojiService: {
+      media: { uuidV5 },
       page: {
         createWithUniquePageSlug: (...a: unknown[]) => mocks.createWithUniquePageSlug(...a),
         // A minimal but FAITHFUL stand-in: the point of the guard is that it is
@@ -78,7 +84,8 @@ vi.mock('@classmoji/services', async () => {
 
 vi.mock('../../helpers/cloneContentRepo.ts', () => ({ cloneContentRepo: vi.fn() }));
 
-const { importPageRows } = await import('../classroomImport.ts');
+const { importPageRows, planPageRows } = await import('../classroomImport.ts');
+const { importedContentId } = await import('../../helpers/importContentPlan.ts');
 
 type Args = Parameters<typeof importPageRows>[0];
 
@@ -122,6 +129,7 @@ const prisma = {
   page: {
     findMany: (...a: unknown[]) => mocks.pageFindMany(...a),
     create: (...a: unknown[]) => mocks.pageCreate(...a),
+    findUnique: (...a: unknown[]) => mocks.pageFindUnique(...a),
   },
 };
 
@@ -155,6 +163,8 @@ beforeEach(() => {
       write(title.toLowerCase().replace(/ /g, '-'))
   );
   mocks.pageCreate.mockImplementation(async () => ({ id: 'new-page' }));
+  // Default: no row holds a planned id, so a unique violation is never adopted.
+  mocks.pageFindUnique.mockResolvedValue(null);
 });
 
 describe('importPageRows', () => {
@@ -164,17 +174,19 @@ describe('importPageRows', () => {
     expect(writer.warnings).toEqual([]);
   });
 
-  it("stops at a free target's page limit, oldest first, and warns once", async () => {
+  it("copies every page into a class past the Free plan's page limit, warning nothing (#1127)", async () => {
+    // A Free target with room for one more: both pages still come across. The
+    // limit refuses only what is created afterwards; the finished import says
+    // so (FREE_PLAN_COPY_NOTE, `freePlanNoteDue`).
     mocks.contentAllowance.mockResolvedValue({ limit: 10, used: 9, remaining: 1 });
     const writer = makeWriter();
 
-    await expect(run(writer)).resolves.toBe(1);
+    await expect(run(writer)).resolves.toBe(2);
 
-    expect(mocks.contentAllowance).toHaveBeenCalledWith('target-class', 'pages');
-    expect(writer.idMaps).toEqual({ 'src-1': 'new-page' });
-    expect(writer.warnings).toEqual([
-      'pages: skipped 1 page. Free classes can have up to 10 pages. Upgrade to Pro for unlimited pages.',
-    ]);
+    // The plan reads no allowance at all.
+    expect(mocks.contentAllowance).not.toHaveBeenCalled();
+    expect(Object.keys(writer.idMaps)).toEqual(['src-1', 'src-2']);
+    expect(writer.warnings).toEqual([]);
   });
 
   it('rethrows a slug P2002 rather than warning the page away', async () => {
@@ -353,5 +365,209 @@ describe('importPageRows: a media cover', () => {
     expect(order).toEqual(['prepare', 'create']);
     expect(media.prepare).toHaveBeenCalledWith([`media://${OLD}`]);
     expect(mocks.pageCreate.mock.calls[0][0].data.header_image_url).toBe(`media://${NEW}`);
+  });
+});
+
+/**
+ * The ids are decided before the clone (so the pushed content can link to
+ * them) by ONE planner, and the row loop creates exactly those rows with
+ * exactly those ids.
+ */
+describe('importPageRows: planned ids', () => {
+  const planned = (sourceId: string) => importedContentId('job-1', 'page', sourceId);
+  /** The `data` every `page.create` was called with, in order. */
+  const createdRows = () =>
+    mocks.pageCreate.mock.calls.map(([args]) => (args as { data: Record<string, unknown> }).data);
+
+  beforeEach(() => {
+    // The row echoes the id it was created with, as Postgres does.
+    mocks.pageCreate.mockImplementation(async ({ data }: { data: { id: string } }) => ({
+      id: data.id,
+    }));
+  });
+
+  it('derives a stable id per job and source page', () => {
+    expect(planned('src-1')).toBe(importedContentId('job-1', 'page', 'src-1'));
+    expect(planned('src-1')).not.toBe(planned('src-2'));
+    expect(planned('src-1')).not.toBe(importedContentId('job-2', 'page', 'src-1'));
+    expect(planned('src-1')).not.toBe(importedContentId('job-1', 'slide', 'src-1'));
+    expect(planned('src-1')).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    );
+  });
+
+  it('creates each row with its planned id and records that pair', async () => {
+    const writer = makeWriter();
+    await expect(run(writer)).resolves.toBe(2);
+    expect(createdRows().map(row => row.id)).toEqual([planned('src-1'), planned('src-2')]);
+    expect(writer.idMaps).toEqual({ 'src-1': planned('src-1'), 'src-2': planned('src-2') });
+  });
+
+  it('the plan and the rows agree: every page is planned, whatever the plan', async () => {
+    mocks.contentAllowance.mockResolvedValue({ limit: 10, used: 9, remaining: 1 });
+    const writer = makeWriter();
+
+    const plan = await planPageRows(
+      prisma as unknown as Args['prisma'],
+      job,
+      writer.progress as never
+    );
+    expect([...plan.ids]).toEqual([
+      ['src-1', planned('src-1')],
+      ['src-2', planned('src-2')],
+    ]);
+    expect(plan.overLimit).toBe(0);
+
+    // Handed the plan, the loop re-plans nothing and creates exactly it.
+    mocks.pageFindMany.mockClear();
+    mocks.contentAllowance.mockClear();
+    await expect(
+      importPageRows({
+        prisma: prisma as unknown as Args['prisma'],
+        job: job as unknown as Args['job'],
+        writer: writer as unknown as Args['writer'],
+        source: REPO,
+        target: REPO,
+        plan,
+      })
+    ).resolves.toBe(2);
+    expect(mocks.pageFindMany).not.toHaveBeenCalled();
+    expect(mocks.contentAllowance).not.toHaveBeenCalled();
+    expect(Object.entries(writer.idMaps)).toEqual([...plan.ids]);
+    expect(writer.warnings).toEqual([]);
+
+    // Without a plan it plans the same way itself.
+    const fresh = makeWriter();
+    mocks.pageCreate.mockClear();
+    await expect(run(fresh)).resolves.toBe(2);
+    expect(Object.entries(fresh.idMaps)).toEqual([...plan.ids]);
+  });
+
+  it('an id an earlier attempt recorded wins over the derived one', async () => {
+    const writer = makeWriter();
+    writer.progress.id_maps = { pages: { 'src-1': 'recorded-id' } } as never;
+
+    const plan = await planPageRows(
+      prisma as unknown as Args['prisma'],
+      job,
+      writer.progress as never
+    );
+    expect(plan.ids.get('src-1')).toBe('recorded-id');
+    expect(plan.ids.get('src-2')).toBe(planned('src-2'));
+
+    await expect(run(writer)).resolves.toBe(1);
+    expect(createdRows().map(row => row.id)).toEqual([planned('src-2')]);
+  });
+
+  describe('a unique violation on the planned id (an earlier attempt’s row)', () => {
+    const pkey = () =>
+      Object.assign(new Error('Unique constraint failed'), {
+        code: 'P2002',
+        meta: { driverAdapterError: { cause: { constraint: { index: 'pages_pkey' } } } },
+      });
+
+    it('adopts the row when it is in the target classroom at the same content path', async () => {
+      mocks.pageCreate.mockImplementationOnce(() => Promise.reject(pkey()));
+      mocks.pageFindUnique.mockResolvedValueOnce({
+        classroom_id: 'target-class',
+        content_path: 'pages/lab-1',
+      });
+      const writer = makeWriter();
+
+      await expect(run(writer)).resolves.toBe(2);
+      expect(mocks.pageFindUnique).toHaveBeenCalledWith({
+        where: { id: planned('src-1') },
+        select: { classroom_id: true, content_path: true },
+      });
+      expect(writer.idMaps).toEqual({ 'src-1': planned('src-1'), 'src-2': planned('src-2') });
+      expect(writer.warnings).toEqual([]);
+    });
+
+    it.each([
+      ['another classroom', { classroom_id: 'other-class', content_path: 'pages/lab-1' }],
+      ['another content path', { classroom_id: 'target-class', content_path: 'pages/lab-9' }],
+      ['no row at that id (a title clash)', null],
+    ])('fails like any insert when the row is in %s', async (_label, existing) => {
+      mocks.pageCreate.mockImplementationOnce(() => Promise.reject(pkey()));
+      mocks.pageFindUnique.mockResolvedValueOnce(existing);
+      const writer = makeWriter();
+
+      await expect(run(writer)).resolves.toBe(1);
+      expect(writer.idMaps).toEqual({ 'src-2': planned('src-2') });
+      expect(writer.warnings).toEqual([
+        'pages: DB row failed for "Lab 1": Unique constraint failed',
+      ]);
+    });
+
+    it('never adopts on an error that is not a unique violation', async () => {
+      mocks.pageCreate.mockImplementationOnce(() => Promise.reject(new Error('connection reset')));
+      mocks.pageFindUnique.mockResolvedValue({
+        classroom_id: 'target-class',
+        content_path: 'pages/lab-1',
+      });
+      const writer = makeWriter();
+
+      await expect(run(writer)).resolves.toBe(1);
+      expect(mocks.pageFindUnique).not.toHaveBeenCalled();
+      expect(writer.warnings).toEqual(['pages: DB row failed for "Lab 1": connection reset']);
+    });
+  });
+});
+
+/**
+ * A retry after a crash that came before the id pairs were saved: the rows
+ * exist but `id_maps` does not name them. They must be found and recorded, not
+ * planned again (a second insert under the same derived id).
+ */
+describe('importPageRows: a retry after a crash before id_maps was saved', () => {
+  const planned = (sourceId: string) => importedContentId('job-1', 'page', sourceId);
+  const eight = Array.from({ length: 8 }, (_, i) => sourcePage(`src-${i + 1}`, `Lab ${i + 1}`));
+
+  it('records all 8 earlier rows, creates nothing and warns about nothing (even on Free, 2 left)', async () => {
+    mocks.contentAllowance.mockResolvedValue({ limit: 10, used: 8, remaining: 2 });
+    mocks.pageFindMany.mockImplementation(async (args: { where: { id?: { in: string[] } } }) => {
+      if (!args.where.id) return eight;
+      // The target's rows at those ids, at the copy's content paths.
+      return eight
+        .filter(page => args.where.id!.in.includes(planned(page.id)))
+        .map(page => ({ id: planned(page.id), content_path: page.content_path }));
+    });
+    const writer = makeWriter();
+
+    const plan = await planPageRows(
+      prisma as unknown as Args['prisma'],
+      job,
+      writer.progress as never
+    );
+    expect(plan.recovered.size).toBe(8);
+    expect(plan.planned.size).toBe(0);
+    expect(plan.overLimit).toBe(0);
+    expect([...plan.ids.values()]).toEqual(eight.map(page => planned(page.id)));
+    // The lookup is scoped to the TARGET classroom.
+    expect(mocks.pageFindMany).toHaveBeenCalledWith({
+      where: { classroom_id: 'target-class', id: { in: eight.map(page => planned(page.id)) } },
+      select: { id: true, content_path: true },
+    });
+
+    await expect(run(writer)).resolves.toBe(8);
+    expect(mocks.pageCreate).not.toHaveBeenCalled();
+    expect(writer.idMaps).toEqual(Object.fromEntries(eight.map(p => [p.id, planned(p.id)])));
+    expect(writer.warnings).toEqual([]);
+  });
+
+  it('does not take a row at another content path', async () => {
+    mocks.pageFindMany.mockImplementation(async (args: { where: { id?: { in: string[] } } }) =>
+      args.where.id
+        ? [{ id: planned('src-1'), content_path: 'pages/somewhere-else' }]
+        : [sourcePage('src-1', 'Lab 1')]
+    );
+    const writer = makeWriter();
+    const plan = await planPageRows(
+      prisma as unknown as Args['prisma'],
+      job,
+      writer.progress as never
+    );
+    expect(plan.recovered.size).toBe(0);
+    expect(plan.planned.get('src-1')).toBe(planned('src-1'));
   });
 });

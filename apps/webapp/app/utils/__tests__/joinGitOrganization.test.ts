@@ -70,13 +70,20 @@ const classroom = (provider: 'GITHUB' | 'GITLAB') => ({
   git_organization: { id: 'org-1', provider, login: 'cs10-org' } as never,
 });
 
-const run = (provider: 'GITHUB' | 'GITLAB' = 'GITHUB', role = 'STUDENT') =>
+const run = (
+  provider: 'GITHUB' | 'GITLAB' = 'GITHUB',
+  role = 'STUDENT',
+  tool = 'web:roster.join_link'
+) =>
   joinGitOrganization({
     userId: 'user-a',
     membership: { id: 'mem-a', role },
     classroom: classroom(provider),
-    tool: 'web:roster.join_link',
+    tool,
   });
+
+/** The class picker's own join, which it makes on a page load. */
+const PICKER_TOOL = 'select-organization:auto';
 
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
@@ -155,6 +162,89 @@ describe('joinGitOrganization', () => {
       { has_accepted_invite: true },
       { actorUserId: 'user-a', impersonatedBy: 'admin-1' }
     );
+  });
+
+  it("sends a co-owner's invite with the staff team and leaves the row pending", async () => {
+    mocks.userFindUnique.mockResolvedValue(githubIdentity);
+    mocks.membershipState.mockResolvedValue('none');
+    mocks.getTeam.mockResolvedValue({ id: 9, slug: 'cs10-assistants' });
+
+    const result = await run('GITHUB', 'OWNER', PICKER_TOOL);
+
+    // The team of the membership's own role: every staff role shares one.
+    expect(mocks.getTeam).toHaveBeenCalledWith(
+      expect.anything(),
+      'cs10-org',
+      expect.objectContaining({ id: 'class-x' }),
+      'OWNER'
+    );
+    expect(mocks.inviteToOrganization).toHaveBeenCalledWith('cs10-org', '42', [9]);
+    // Accepted later, when Github says they joined.
+    expect(mocks.membershipUpdateById).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: true,
+      outcome: 'invited',
+      invitationUrl: 'https://github.com/orgs/cs10-org/invitation',
+    });
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      user_id: 'user-a',
+      classroom_id: 'class-x',
+      role: 'OWNER',
+      resource_id: 'user-a',
+      data: { tool: PICKER_TOOL, membership_id: 'mem-a', outcome: 'invited' },
+    });
+  });
+
+  it("accepts a co-owner who is already in the organization, from the picker's load", async () => {
+    mocks.userFindUnique.mockResolvedValue(githubIdentity);
+    mocks.membershipState.mockResolvedValue('active');
+    mocks.getTeam.mockResolvedValue({ id: 9, slug: 'cs10-assistants' });
+
+    const result = await run('GITHUB', 'OWNER', PICKER_TOOL);
+
+    expect(mocks.getTeam).toHaveBeenCalledWith(
+      expect.anything(),
+      'cs10-org',
+      expect.objectContaining({ id: 'class-x' }),
+      'OWNER'
+    );
+    expect(mocks.addTeamMember).toHaveBeenCalledExactlyOnceWith(
+      'cs10-org',
+      'cs10-assistants',
+      'ada'
+    );
+    expect(mocks.inviteToOrganization).not.toHaveBeenCalled();
+    expect(mocks.taskTrigger).toHaveBeenCalledExactlyOnceWith('activate_membership', {
+      login: 'ada',
+      githubUserId: '42',
+      gitOrganizationId: 'org-1',
+    });
+    // Accepted as the person themselves: `updateById` runs the owner hand-off
+    // for an OWNER row it accepts (classroomMembership.service.test.ts).
+    expect(mocks.membershipUpdateById).toHaveBeenCalledExactlyOnceWith(
+      'mem-a',
+      { has_accepted_invite: true },
+      { actorUserId: 'user-a', impersonatedBy: null }
+    );
+    expect(result).toMatchObject({ ok: true, outcome: 'added_to_team' });
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      user_id: 'user-a',
+      classroom_id: 'class-x',
+      role: 'OWNER',
+      action: 'UPDATE',
+      resource_type: 'CLASSROOM_MEMBERSHIP',
+      resource_id: 'user-a',
+    });
+    expect(mocks.auditCreate.mock.calls[0][0].data).toEqual({
+      tool: PICKER_TOOL,
+      membership_id: 'mem-a',
+      outcome: 'added_to_team',
+      provider: 'GITHUB',
+      organization: 'cs10-org',
+      login: 'ada',
+    });
   });
 
   it('leaves the membership pending when the activation cannot be queued', async () => {

@@ -6,7 +6,8 @@
     ".": "./src/index.ts",
     "./constants": "./src/constants.ts",
     "./server": "./src/server.ts",
-    "./sections": "./src/sections.ts"
+    "./sections": "./src/sections.ts",
+    "./references": "./src/references.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

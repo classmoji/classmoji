@@ -106,6 +106,30 @@ test.describe('heading ids: the reader matches the class site', () => {
     });
   }
 
+  test('a heading is anchored at the level it is drawn at, whatever level is stored', () => {
+    const stored = (level: unknown, value: string) => ({ ...heading(1, value), props: { level } });
+    const editor = BlockNoteEditor.create({
+      schema: createPageSchema(),
+      initialContent: [
+        stored(7, 'Seven'),
+        stored('x', 'Letter'),
+        stored(null, 'Null'),
+        stored([2], 'Array'),
+        stored('2 ', 'Spaced two'),
+        stored('4', 'Four'),
+      ] as never,
+    });
+    expect(
+      headingAnchorTargets(editor.prosemirrorState.doc).map(({ level, id }) => [id, level])
+    ).toEqual([
+      ['seven', 1],
+      ['letter', 1],
+      ['null', 1],
+      ['array', 1],
+      ['spaced-two', 2],
+    ]);
+  });
+
   test('the rule itself: one slug, the -2 numbering, empty headings use nothing up', () => {
     expect(slugifyHeading('!!!')).toBe('section');
     expect(slugifyHeading('  Hello   World  ')).toBe('hello-world');

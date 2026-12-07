@@ -22,6 +22,7 @@
  */
 
 import { ClassmojiService } from '@classmoji/services';
+import { ASK_MOJI_CLIENT_ID } from '@classmoji/auth/mcp-token';
 import { slideService } from '@classmoji/services/slides';
 import { z } from 'zod';
 import { ToolError } from '../mcp/errors.ts';
@@ -171,6 +172,38 @@ export function assertRowInClassroom<T>(
 ): asserts record is T {
   if (!record) throw scopedNotFound(what);
   assertBelongsToClassroom(recordClassroomId, ctx, what);
+}
+
+/**
+ * Refuse a call made by Ask Moji, or by a token minted while a platform admin
+ * views as the user. For tools that act for the person themselves on their
+ * account as a whole (creating a classroom, its import): never something a
+ * course assistant does, nor something done in someone else's name. The
+ * registry already hides these tools from Ask Moji (`ASK_MOJI_HIDDEN_TOOLS`);
+ * this is the same rule in the handler. A refusal in a classroom is recorded
+ * there (`not_allowed`, `impersonating`); without one it writes nothing.
+ */
+export function refuseAgentOrViewAs(ctx: ToolContext): void {
+  if (ctx.viewer.clientId === ASK_MOJI_CLIENT_ID) {
+    throw new ToolError(
+      'forbidden',
+      'This tool is not available to Ask Moji.',
+      'NOT_ALLOWED',
+      undefined,
+      {
+        refusal: 'not_allowed',
+      }
+    );
+  }
+  if (ctx.viewer.impersonatedBy) {
+    throw new ToolError(
+      'forbidden',
+      'This tool is not available while a platform admin views as you.',
+      'IMPERSONATED',
+      undefined,
+      { refusal: 'impersonating' }
+    );
+  }
 }
 
 // ─── Audit (plan §5.1 — EVERY mutation writes an audit row) ─────────────────

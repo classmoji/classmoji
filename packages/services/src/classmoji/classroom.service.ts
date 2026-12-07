@@ -48,7 +48,8 @@ export class ClassroomSettingsEntitlementError extends Error {
 export type ClassroomSettingsValidationCode =
   | 'TIMEZONE_INVALID'
   | 'INSTRUCTIONS_INVALID'
-  | 'INSTRUCTIONS_TOO_LONG';
+  | 'INSTRUCTIONS_TOO_LONG'
+  | 'START_PAGE_INVALID';
 
 export class ClassroomSettingsValidationError extends Error {
   readonly code: ClassroomSettingsValidationCode;
@@ -1135,7 +1136,9 @@ export const updateClassroomSettings = async (
   //
   // NOT the only writer: `classroomConfigImport` and the classroom-creation
   // paths write `classroomSettings` directly. Those are handled at their own
-  // sites (config import gates the field in; creation paths default it false).
+  // sites (config import copies the field as the source stores it, on any plan,
+  // decided for #1127; creation paths default it false). A stored `true` on a
+  // Free classroom turns nothing on: `askMojiAvailable` still asks for Pro.
   // Any NEW raw writer has to account for this itself.
   //
   // Tested against anything other than `false`/absent rather than `=== true`,
@@ -1180,6 +1183,18 @@ export const updateClassroomSettings = async (
     updates = {
       ...updates,
       syllabus_bot_instructions: normalizeInstructionsSetting(updates.syllabus_bot_instructions),
+    };
+  }
+
+  // The student start page: one of the fixed values, or a page of THIS
+  // classroom (the one the caller's gate authorized), never another's.
+  if (updates?.default_student_page !== undefined) {
+    updates = {
+      ...updates,
+      default_student_page: await resolveStartPageSetting(
+        updates.default_student_page,
+        classroomId
+      ),
     };
   }
 
@@ -1271,6 +1286,38 @@ export const updateSettings = async (
   );
   return { settings: settings!, audit };
 };
+
+/** The fixed `default_student_page` values: the dashboard, and a legacy one. */
+export const START_PAGE_FIXED_VALUES = ['dashboard', 'repositories'] as const;
+
+/**
+ * A `default_student_page` value as stored: one of the fixed values, or
+ * `page:<id>` for a page of `classroomId` (read in that classroom). Anything
+ * else, another classroom's page included, is a ClassroomSettingsValidationError
+ * and nothing is written. The one rule for every writer of the setting: the
+ * settings save applies it, so the web route and the MCP tool both do.
+ */
+export async function resolveStartPageSetting(
+  value: unknown,
+  classroomId: string
+): Promise<string> {
+  const refuse = () =>
+    new ClassroomSettingsValidationError(
+      'START_PAGE_INVALID',
+      "The start page must be the dashboard or one of this class's pages."
+    );
+  if (typeof value !== 'string') throw refuse();
+  if ((START_PAGE_FIXED_VALUES as readonly string[]).includes(value)) return value;
+  if (!value.startsWith('page:')) throw refuse();
+  const pageId = value.slice('page:'.length);
+  if (pageId === '') throw refuse();
+  const page = await getPrisma().page.findFirst({
+    where: { id: pageId, classroom_id: classroomId },
+    select: { id: true },
+  });
+  if (!page) throw refuse();
+  return `page:${page.id}`;
+}
 
 /**
  * Submitted Ask Moji instructions as they should be stored: null for a clear

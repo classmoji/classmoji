@@ -1,6 +1,7 @@
 import { createExtension } from '@blocknote/core';
 import { Plugin, PluginKey, type EditorState } from 'prosemirror-state';
 import { Decoration, DecorationSet } from 'prosemirror-view';
+import { headingLevelValue } from '@classmoji/page-schema/sections';
 
 import { ANCHORED_HEADING_LEVELS, createHeadingIdAllocator } from '~/utils/headingAnchors.ts';
 
@@ -37,7 +38,8 @@ export function headingAnchorTargets(doc: PMNode): HeadingAnchorTarget[] {
   const out: HeadingAnchorTarget[] = [];
   doc.descendants((node, pos) => {
     if (node.type.name !== 'heading') return true;
-    const level = Number(node.attrs.level);
+    // The level the heading is drawn at, whatever is stored.
+    const level = headingLevelValue(node.attrs.level);
     if (ANCHORED_HEADING_LEVELS.has(level)) {
       const text = node.textContent.trim();
       const id = nextId(text);

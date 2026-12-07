@@ -61,7 +61,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   const sides = { github: hasGithubAccount, gitlab: gitlab.enabled };
   if (gitMode === 'GITLAB') {
     // GitLab classrooms import from any class this user owns or teaches,
-    // Github or GitLab. Quiz import follows the same rule as below.
+    // Github or GitLab. Quiz import and the plan follow the same rules as below.
     const [importableClassrooms, subscription] = await Promise.all([
       loadImportableClassrooms(authData.userId),
       ClassmojiService.subscription.getCurrent(authData.userId),
@@ -72,8 +72,8 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       gitlab,
       sides,
       importableClassrooms,
-      quizzesVisible:
-        ClassmojiService.entitlement.isQuizRuntimeConfigured() &&
+      quizzesOffered: ClassmojiService.entitlement.isQuizRuntimeConfigured(),
+      onPro:
         subscription.tier === 'PRO' &&
         ClassmojiService.subscription.isSubscriptionActive(subscription),
     };
@@ -201,15 +201,16 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     ClassmojiService.subscription.getCurrent(user.id),
   ]);
 
-  // The new classroom is Pro exactly when its creator is (they are its only
-  // owner), so quiz import is offered to Pro creators alone, and only where the
-  // quiz runtime is configured (as `loadQuizzesVisible` requires). Same Pro test
-  // the classroom resolver applies to each owner's subscription; the action
-  // re-decides on the created classroom.
-  const quizzesVisible =
-    ClassmojiService.entitlement.isQuizRuntimeConfigured() &&
-    subscription.tier === 'PRO' &&
-    ClassmojiService.subscription.isSubscriptionActive(subscription);
+  // Quiz import is offered wherever the quiz runtime is configured, on any
+  // plan: an import copies quizzes into a class on the Free plan too, where
+  // they stay hidden until it is on Pro (decided for #1127). The new classroom
+  // is Pro exactly when its creator is (they are its only owner): `onPro` is
+  // the same test the classroom resolver applies to each owner's subscription,
+  // and off it the wizard says what needs Pro. The action re-decides the quiz
+  // copy on the created classroom (`classroomImport.quizzesCopyable`).
+  const quizzesOffered = ClassmojiService.entitlement.isQuizRuntimeConfigured();
+  const onPro =
+    subscription.tier === 'PRO' && ClassmojiService.subscription.isSubscriptionActive(subscription);
 
   // Enrich gitOrgs with avatar URLs from GitHub. Each org leaves as exactly
   // what the picker reads (GitOrganizationOption).
@@ -229,7 +230,8 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     gitOrgs: gitOrgsWithAvatars,
     importableClassrooms,
     githubAppName: process.env.GITHUB_APP_NAME,
-    quizzesVisible,
+    quizzesOffered,
+    onPro,
   };
 };
 
@@ -307,7 +309,8 @@ const CreateClassroom = ({ loaderData }: Route.ComponentProps) => {
         importableClassrooms={
           ('importableClassrooms' in loaderData ? loaderData.importableClassrooms : null) ?? []
         }
-        quizzesVisible={'quizzesVisible' in loaderData ? Boolean(loaderData.quizzesVisible) : false}
+        quizzesOffered={'quizzesOffered' in loaderData ? Boolean(loaderData.quizzesOffered) : false}
+        onPro={'onPro' in loaderData ? Boolean(loaderData.onPro) : false}
         providerSwitch={providerSwitch}
       />
     );
@@ -327,7 +330,7 @@ const CreateClassroomForm = ({
   loaderData: CreateClassroomData;
   providerSwitch: React.ReactNode;
 }) => {
-  const { gitOrgs, importableClassrooms, githubAppName, quizzesVisible } = loaderData;
+  const { gitOrgs, importableClassrooms, githubAppName, quizzesOffered, onPro } = loaderData;
   const navigate = useNavigate();
   const { fetcher, notify } = useGlobalFetcher();
   const { message } = App.useApp();
@@ -417,6 +420,7 @@ const CreateClassroomForm = ({
     pages: true,
     slides: true,
     modules: true,
+    forms: true,
     duplicateTemplates: true,
   });
 
@@ -520,7 +524,7 @@ const CreateClassroomForm = ({
     let importConfig = null;
     const anySelection = selectedModules.size > 0 || Object.values(importSelections).some(Boolean);
     if (importEnabled && sourceClassroomId && anySelection) {
-      const { pages, slides, modules, duplicateTemplates, ...config } = importSelections;
+      const { pages, slides, modules, forms, duplicateTemplates, ...config } = importSelections;
       importConfig = {
         sourceClassroomId,
         repositories: Array.from(selectedModules.entries()).map(([id, cfg]) => ({
@@ -528,7 +532,7 @@ const CreateClassroomForm = ({
           includeQuizzes: cfg.includeQuizzes || false,
         })),
         config,
-        content: { pages, slides, modules, duplicateTemplates },
+        content: { pages, slides, modules, forms, duplicateTemplates },
       };
     }
 
@@ -622,7 +626,8 @@ const CreateClassroomForm = ({
                 setSelectedModules={setSelectedModules}
                 importSelections={importSelections}
                 setImportSelections={setImportSelections}
-                quizzesVisible={quizzesVisible}
+                quizzesOffered={quizzesOffered}
+                onPro={onPro}
               />
             )}
 
@@ -636,7 +641,8 @@ const CreateClassroomForm = ({
                 sourceClassroom={sourceClassroom}
                 selectedModules={selectedModules}
                 importSelections={importSelections}
-                quizzesVisible={quizzesVisible}
+                quizzesOffered={quizzesOffered}
+                onPro={onPro}
               />
             )}
 

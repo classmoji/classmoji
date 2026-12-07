@@ -47,7 +47,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   if (typeof assignmentId !== 'string' || !assignmentId) return { error: 'Invalid request.' };
 
   // One audit row per repository action that changed something or queued work
-  // (CLAUDE.md rule 2), named like the MCP repo tools' rows, and written on the
+  // (AGENTS.md audit rule), named like the MCP repo tools' rows, and written on the
   // same rule, so both surfaces read together.
   const auditRepository = (
     action: 'UPDATE' | 'DELETE',

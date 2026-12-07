@@ -491,6 +491,7 @@ describe('SENSITIVE_PATHS against every app route', () => {
     '$classroomSlug.forms.$formSlug.teams.$setSlug.status',
     '$classroomSlug.forms.$formSlug.verify',
     '$classroomSlug.forms.$formSlug.runs.$runNumber.compare.$otherNumber',
+    '$classroomSlug.pages.$pageId',
     '$pageSlug.schedule',
     '$pageSlug.sign-in',
     'robots[.txt]',

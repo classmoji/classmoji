@@ -631,6 +631,40 @@ describe('page_content_apply', () => {
     expect(payload.blocks[0].props).toEqual({ language: 'ts', collapsible: true });
   });
 
+  it('a heading’s step prop goes in through apply and comes back from get', async () => {
+    mocks.pageFindById.mockResolvedValue(DRAFT_PAGE);
+    const block = {
+      id: 'step1',
+      type: 'heading',
+      props: { level: 2, step: true, checkable: true },
+      content: [{ type: 'text', text: 'Run it' }],
+    };
+    await pageContentApplyTool.handler(
+      {
+        classroom: 'org/x',
+        page_id: PAGE_ID,
+        expected_sha: 'sha-1',
+        ops: [{ op: 'insert', blocks: [block], position: { at: 'end' } }],
+      },
+      CTX
+    );
+    const saved = mocks.savePageContent.mock.calls[0][1] as Array<{ id: string; props?: unknown }>;
+    expect(saved.find(b => b.id === 'step1')?.props).toEqual({
+      level: 2,
+      step: true,
+      checkable: true,
+    });
+
+    mocks.loadPageContent.mockResolvedValue(jsonContent([...DOC(), block]));
+    const payload = parse(
+      await pageContentGetTool.handler(
+        { classroom: 'org/x', page_id: PAGE_ID, block_ids: ['step1'] },
+        CTX
+      )
+    );
+    expect(payload.blocks[0].props).toEqual({ level: 2, step: true, checkable: true });
+  });
+
   it("explicit commit overrides both defaults ('direct' on published, 'preview' on draft)", async () => {
     // Published + direct → main.
     let payload = parse(
@@ -1099,6 +1133,21 @@ describe('page_content_apply refuses content the page editor cannot open', () =>
         text: 'useFetcher',
       },
     ]);
+  });
+
+  it('a heading whose level is not 1 to 6, naming the level it has', async () => {
+    const error = await refused({
+      ops: [
+        {
+          op: 'update',
+          id: 'h1',
+          block: { type: 'heading', props: { level: '2 ' }, content: [run('Setup')] },
+        },
+      ],
+    });
+    expect(error.message).toContain(
+      `block 'h1' (heading, "Setup"): heading level must be 1, 2, 3, 4, 5 or 6 (it is "2 ")`
+    );
   });
 
   it('inserted blocks: code inside a link, and a link stored as a text style', async () => {
