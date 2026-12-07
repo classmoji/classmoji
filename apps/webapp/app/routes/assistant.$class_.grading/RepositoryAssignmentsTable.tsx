@@ -1013,7 +1013,7 @@ const RepositoryAssignmentsTable = ({
   return (
     <div className="flex flex-col">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4 sm:min-h-8">
-        <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Grading</h1>
+        <h1 className="text-lg font-semibold text-ink-1 shrink-0">Grading</h1>
         {(role === 'OWNER' || role === 'TEACHER') && (
           <Button icon={<IconChartBar size={15} />} onClick={() => setStatsDrawerOpen(true)}>
             View all stats
