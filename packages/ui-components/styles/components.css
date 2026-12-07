@@ -5,25 +5,7 @@
    Card -> .card, Chip -> .chip). Import this wherever those are used or
    they render unstyled. Depends on ./tokens.css. */
 
-/* Panel — composable layout primitive */
-.panel {
-  background: var(--panel);
-  border: 1px solid var(--line-cool);
-  border-radius: var(--r-xl);
-  box-shadow: var(--shadow-card);
-}
-.panel-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--line-cool);
-}
-.panel-body {
-  padding: 16px 18px;
-}
-
-/* Card — alias to panel look so existing callers keep working */
+/* Card — the one real card/panel look */
 .card {
   background: var(--panel);
   border: 1px solid var(--line-cool);
