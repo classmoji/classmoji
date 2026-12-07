@@ -441,7 +441,10 @@ export function CommentsHost({ editor, bridge, container }: CommentsHostProps) {
             // Keep the selection while the button is pressed.
             onMouseDown={event => event.preventDefault()}
             onClick={startFromSelection}
-            className="fixed z-[60] -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-gray-900 px-3 py-1.5 text-xs font-medium text-white shadow-lg ring-1 ring-black/10 hover:bg-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-white dark:text-gray-900 dark:ring-white/20 dark:hover:bg-gray-200"
+            // Below 20: BlockNote's own floating UI (the drag-handle menu, the
+            // slash menu, formatting toolbars) all portal in at that z-index,
+            // and must stay clickable over this bubble whenever both show.
+            className="fixed z-10 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-gray-900 px-3 py-1.5 text-xs font-medium text-white shadow-lg ring-1 ring-black/10 hover:bg-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-white dark:text-gray-900 dark:ring-white/20 dark:hover:bg-gray-200"
             style={{ left: selection.x, top: selection.y }}
             aria-label="Comment on the selected text"
           >
