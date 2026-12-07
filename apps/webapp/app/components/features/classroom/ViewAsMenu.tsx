@@ -132,8 +132,7 @@ export function StudentViewBar({
       className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-bord bg-amber-bg px-3.5 py-2.5 text-sm text-amber-ink"
     >
       <span>
-        <strong className="font-semibold">You&apos;re in student view.</strong> Your test student
-        has its own repositories and shows in the gradebook, but not in stats, the roster or emails.
+        <strong className="font-semibold">You&apos;re in student view.</strong>
       </span>
       {staff && (
         <button
