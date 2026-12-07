@@ -65,11 +65,19 @@ token/class/utility, never the literal hex, so dark mode comes free.
   `--line`/`--line-cool`/`--line-strong` to read neutral gray instead of the shared palette's blue
   tint — same tokens, intentionally different values there, not drift.
 - **Other literal (non-token) colors still in real use**, exposed as Tailwind utilities in
-  `theme.css` but not derived from any token: `bg-lightGray`/`text-lightGray` (`#f9f9f9`) backs
-  three standalone auth-adjacent page backgrounds (`join.$code`, `oauth.consent`, `site-return`) —
-  flat gray outside the `--paper`/`--bg-page` system entirely. `text-mist` (`#656d76`) has exactly
-  one real call site (`UserThumbnailView.tsx`). `border-iron` (`#d0d7de`) has **zero** real call
-  sites — only a dead dark-mode override rule in `global.css` for a class nothing applies.
+  `theme.css` but not derived from any token: `bg-lightGray` (`#f9f9f9`) backs three standalone
+  auth-adjacent page backgrounds (`join.$code`, `oauth.consent`, `site-return`) — flat gray outside
+  the `--paper`/`--bg-page` system entirely, and near-identical to (but not sourced from) `--bg-page`
+  itself. **Open drift, bigger than it looks**: live-tested, `body`'s computed background does *not*
+  reliably track `--bg-page` — in light mode it does (`#fafaf9`), but forcing `.dark` on `<html>`
+  (bypassing `root.tsx`'s own `isDarkMode` state, so its literal `bg-gray-900`/`bg-white` className
+  never changes) still renders a *third* value, `#111827`, matching neither `--bg-page`'s dark value
+  (`#0a0d17`, confirmed via `getPropertyValue`) nor the static className. A real `body {
+  background-color: white; }` reset rule also exists (likely Tailwind preflight) and loses to the
+  token rule in light mode only, for a reason not yet found. Migrating `bg-lightGray` to `--bg-page`
+  should wait until this is understood — don't reuse `--bg-page` as a drop-in fix without re-checking
+  dark mode live first. `text-mist` (`#656d76`) has exactly one real call site
+  (`UserThumbnailView.tsx`), not affected by the above.
 - **Progress bars**: `.bar`/`.bar .fill`/`.fill.done`; `--bar-track` is the track. `.fill` is
   `--accent`. **Open drift**: `.fill.done` is a literal, untokenized `#2f9b55` (light) / `#4fd47d`
   (dark) — a fourth green, distinct from both `--accent` and `--mint-ink` (`#1a6b3e`); should reuse
