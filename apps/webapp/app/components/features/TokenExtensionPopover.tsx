@@ -177,6 +177,7 @@ const TokenExtensionPopover = ({
             <Space.Addon>hour(s)</Space.Addon>
           </Space.Compact>
           <Button
+            type="primary"
             className="w-full mt-4"
             onClick={() => onPurchaseExtensionHours(hours)}
             disabled={hasInsufficientBalance || tokensPerHour <= 0}
