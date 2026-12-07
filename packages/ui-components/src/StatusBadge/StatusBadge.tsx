@@ -19,7 +19,7 @@ export function StatusBadge({ state, emoji, pct }: StatusBadgeProps) {
           gap: 6,
           padding: '3px 8px 3px 4px',
           borderRadius: 99,
-          background: 'white',
+          background: 'var(--panel)',
           border: '1px solid var(--line)',
           fontSize: 12,
           fontWeight: 600,
