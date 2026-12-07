@@ -1,5 +1,7 @@
 /**
- * Gives every classroom owner of an existing class what a new class's creator
+ * Gives the creator of an existing class (an accepted OWNER who is
+ * `classrooms.created_by`, else the class's only accepted owner; co-owners
+ * are left alone) what a new class's creator
  * gets (packages/services classroomStudents.ts `creatorMembershipRows`):
  * TEACHER and ASSISTANT rows, and a test STUDENT row (`is_test_student`, their
  * "Student view"), all accepted, none a grader.
@@ -29,8 +31,20 @@ async function main() {
 
   try {
     const owners = await prisma.classroomMembership.findMany({
-      where: { role: 'OWNER', classroom: { is_example: false } },
-      select: { classroom_id: true, user_id: true },
+      where: { role: 'OWNER', has_accepted_invite: true, classroom: { is_example: false } },
+      select: { classroom_id: true, user_id: true, classroom: { select: { created_by: true } } },
+    }).then(rows => {
+      // The class creator only: a co-owner added later never asked for the
+      // other roles, and removing their ownership must still end their access.
+      // A class from before `created_by` was recorded counts its creator as its
+      // only accepted owner; one with several such owners is skipped.
+      const ownersOf = new Map<string, number>();
+      for (const r of rows) ownersOf.set(r.classroom_id, (ownersOf.get(r.classroom_id) ?? 0) + 1);
+      return rows.filter(r =>
+        r.classroom.created_by
+          ? r.classroom.created_by === r.user_id
+          : ownersOf.get(r.classroom_id) === 1
+      );
     });
     const held = await prisma.classroomMembership.findMany({
       where: {

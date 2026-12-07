@@ -64,8 +64,6 @@ export function ViewAsMenu({
       trigger={['click']}
       placement="bottomRight"
       menu={{
-        selectable: true,
-        selectedKeys: [String(current.id)],
         items: [
           {
             type: 'group',
@@ -131,7 +129,7 @@ export function StudentViewBar({
   return (
     <div
       role="status"
-      className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#ead8b1] bg-[#fbf1dc] px-3.5 py-2.5 text-sm text-[#8a5a12] dark:border-amber-800/40 dark:bg-amber-950/30 dark:text-amber-200"
+      className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-bord bg-amber-bg px-3.5 py-2.5 text-sm text-amber-ink"
     >
       <span>
         <strong className="font-semibold">You&apos;re in student view.</strong> Your test student

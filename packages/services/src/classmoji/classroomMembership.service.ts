@@ -581,10 +581,27 @@ export const remove = async (
   role?: Role,
   actor: MembershipRemovalActor = {}
 ) => {
-  const deleteRows = (db: Prisma.TransactionClient) =>
-    db.classroomMembership.deleteMany({
+  // Their test student ("Student view") goes with their ownership: it is part
+  // of being the class creator, and no roster lists it to remove by hand.
+  let testStudentRemoved = 0;
+  const deleteRows = async (db: Prisma.TransactionClient) => {
+    const deleted = await db.classroomMembership.deleteMany({
       where: { classroom_id: classroomId, user_id: userId, ...(role ? { role } : {}) },
     });
+    if (role === 'OWNER' && deleted.count > 0) {
+      testStudentRemoved = (
+        await db.classroomMembership.deleteMany({
+          where: {
+            classroom_id: classroomId,
+            user_id: userId,
+            role: 'STUDENT',
+            is_test_student: true,
+          },
+        })
+      ).count;
+    }
+    return deleted;
+  };
 
   const deleted = await (async () => {
     // Removing a named non-owner role cannot change the owners, so it takes
@@ -619,6 +636,7 @@ export const remove = async (
               ? { had_accepted_invite: actor.hadAcceptedInvite }
               : {}),
             removal: 'completed',
+            ...(testStudentRemoved > 0 ? { test_student_removed: true } : {}),
           },
         })
       : NO_SERVICE_AUDIT;

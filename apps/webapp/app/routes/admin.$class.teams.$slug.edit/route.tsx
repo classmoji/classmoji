@@ -23,10 +23,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   });
   const { classroom } = gate;
 
-  const students = await ClassmojiService.classroomMembership.findUsersByRole(
-    classroom.id,
-    'STUDENT'
-  );
+  const students = await ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT', {
+    // Not the class creator's test student ("Student view").
+    is_test_student: false,
+  });
   const studentsObjects = _.keyBy(students, 'login');
 
   const team = await ClassmojiService.team.findBySlugAndClassroomId(slug, classroom.id);

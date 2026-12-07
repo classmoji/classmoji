@@ -420,19 +420,18 @@ function formatUpdated(d: Date | string | null | undefined): string {
 }
 
 function buildLandingClasses(allMemberships: LandingMembership[]): LandingClass[] {
-  // One card per class, at the highest role (a class creator holds every role
-  // plus a test student). A pin set on any of the class's rows keeps the card pinned.
+  // One card per class for the roles accepted there, at the highest of them (a
+  // class creator holds every role plus a test student). A pending invite keeps
+  // its own card: it is where the person accepts it. Pinning acts on the card's
+  // own row, so its pin is that row's.
   const classIdOf = (m: LandingMembership) => String(m.organization.id);
-  const pinOf = new Map<string, number>();
-  for (const m of allMemberships) {
-    if (m.pin_order == null) continue;
-    const prev = pinOf.get(classIdOf(m));
-    if (prev == null || m.pin_order < prev) pinOf.set(classIdOf(m), m.pin_order);
-  }
-  const memberships = onePerClass(allMemberships, classIdOf).map(m => ({
-    ...m,
-    pin_order: pinOf.get(classIdOf(m)) ?? null,
-  }));
+  const memberships = [
+    ...onePerClass(
+      allMemberships.filter(m => m.has_accepted_invite),
+      classIdOf
+    ),
+    ...allMemberships.filter(m => !m.has_accepted_invite),
+  ];
   const items = memberships.map(m => {
     const org = m.organization as LandingMembership['organization'] & {
       updated_at?: Date | string | null;
