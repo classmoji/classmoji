@@ -734,23 +734,23 @@ export function ErrorBoundary() {
             {
               token: isDarkMode
                 ? {
-                    colorPrimary: '#1f883d',
+                    colorPrimary: '#21883d',
                     colorText: '#e5e7eb',
                     colorBgContainer: '#1f2937',
                   }
                 : {
-                    colorPrimary: '#1f883d',
+                    colorPrimary: '#21883d',
                     colorText: '#374151',
                   },
               components: {
                 Button: isDarkMode
                   ? {
-                      colorBgContainer: '#1f883d',
+                      colorBgContainer: '#21883d',
                       colorText: '#ffffff',
                       colorBgContainerHover: '#1a7f37',
                     }
                   : {
-                      colorBgContainer: '#1f883d',
+                      colorBgContainer: '#21883d',
                       colorText: '#ffffff',
                       colorBgContainerHover: '#1a7f37',
                     },
