@@ -1,0 +1,65 @@
+<!--
+Running PR description draft for chore/ui-cleanup, filled in per-fix as we go
+(not collected at the end). Follows .github/PULL_REQUEST_TEMPLATE.md. When the
+PR is opened, copy this whole body in as-is — the screenshots already live on
+the fork's pr-screenshots branch (raw.githubusercontent.com links below), so
+nothing needs re-uploading.
+
+Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
+  - commit new PNGs to the `pr-screenshots` branch on the fork (ksalesin/classmoji),
+    under ui-cleanup/<fix-slug>/{before,after}[-light|-dark].png, then push:
+    `git push fork pr-screenshots`
+  - reference them with
+    <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/<fix-slug>/<file>.png" width="480">
+  - do NOT commit screenshots to this branch itself.
+-->
+
+## What changed?
+
+<!-- One bullet per fix, added as each lands. -->
+
+- Comment bubble no longer blocks the block drag-handle menu (see Screenshots).
+
+## Why?
+
+<!-- One line per fix, or a shared rationale if they're all the same kind of cleanup. -->
+
+Small UI bugs and polish items, each independent of the others.
+
+## Related Issue
+
+Fixes #
+
+## Screenshots (if UI changes)
+
+### Comment bubble blocked the block menu's "Step" item
+
+Selecting a heading's text raised the "Comment" bubble; opening that same block's drag-handle
+menu (the six dots) then rendered the menu partly underneath the bubble, with no way to click
+"Step" (or whatever else fell under it). The bubble's `z-[60]` (`z-[60]` fixed + portal on this
+branch's current code) outranked BlockNote's own floating UI, which reserves `z-index: 20` for its
+menus/toolbars. Lowered it to `z-10`, below that floor, so BlockNote's menu always stays on top and
+dismisses normally on an outside click.
+
+**Light mode:**
+
+| Before | After |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/comment-bubble-step-menu/before.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/comment-bubble-step-menu/after.png" width="480"> |
+
+**Dark mode:**
+
+<!-- not captured yet -->
+
+## How to test
+
+1.
+2.
+3.
+
+## Checklist
+
+- [ ] Tests added/updated (if applicable)
+- [ ] Dark mode support added (if UI changes)
+- [ ] Documentation updated (if needed)
+- [ ] Ready for review
