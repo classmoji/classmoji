@@ -146,11 +146,8 @@ form labels) stays Title Case or sentence case; there is no other legitimate ALL
   `var(--shadow-card)`. `apps/webapp/app/components/ui/cards/CardContainer.tsx` uses
   `border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-800`.
   `apps/webapp/app/components/shared/stats/StatsCard.tsx` wraps antd's `<Card>` with
-  `border-gray-100` mixed with `primary-50`/`-200`/`-900` utilities — only `primary-50` (and
-  `-100`/`-500`/`-600`/`-700`) is actually accent-token-backed (`theme.css`); `-200` and `-900`
-  aren't defined there, so they silently fall back to Tailwind's raw default indigo. None of the
-  three re-theme correctly if `--panel`/`--line-cool` ever change; use `Card` (or `.card`/`.panel`)
-  for any new surface. Separately, `apps/webapp/app/components/ui/display/StatCard.tsx` (singular —
+  `border-gray-100` and `primary`-token hover/accent utilities. None of the three re-theme correctly
+  if `--panel`/`--line-cool` ever change; use `Card` (or `.card`/`.panel`) for any new surface. Separately, `apps/webapp/app/components/ui/display/StatCard.tsx` (singular —
   a different file) renders `.stat-card`/`-value`/`-label`, none of which are defined anywhere in
   the repo's CSS; it appears unstyled, confirm before reusing it.
 - **`Chip`** — small uppercase content-type/status label. `variant`: `quiz`\|`asgn`\|`mod`\|`lab`\|
