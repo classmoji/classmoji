@@ -14,7 +14,7 @@
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { displayUsername } from '@classmoji/utils';
 import { emojiToGrade, computeGradeMedian } from './dashboard.service.ts';
-import { onRosterRepoWhere } from './gitRepo.service.ts';
+import { realRosterRepoWhere } from './gitRepo.service.ts';
 
 // Pure helpers (unit-tested)
 
@@ -176,7 +176,7 @@ export async function overdueQueue(
       grader_id: userId,
       git_repo_assignment: {
         // Work to do: a removed student's submission is not (#927).
-        git_repo: onRosterRepoWhere(classroomId),
+        git_repo: realRosterRepoWhere(classroomId),
         status: 'OPEN',
       },
     },
@@ -288,7 +288,7 @@ export async function personalDailyTotals(
         grader_id: userId,
         git_repo_assignment: {
           // Work to do: a removed student's submission is not (#927).
-          git_repo: onRosterRepoWhere(classroomId),
+          git_repo: realRosterRepoWhere(classroomId),
           grades: { none: {} },
         },
       },

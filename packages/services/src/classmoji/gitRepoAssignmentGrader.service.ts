@@ -16,7 +16,7 @@ import { findClassroomGitProvider } from './classroomGitProvider.ts';
 import * as classroomService from './classroom.service.ts';
 import * as classroomMembershipService from './classroomMembership.service.ts';
 import * as gitRepoAssignmentService from './gitRepoAssignment.service.ts';
-import { onRosterRepoWhere } from './gitRepo.service.ts';
+import { onRosterRepoWhere, realRosterRepoWhere } from './gitRepo.service.ts';
 import * as notificationService from './notification.service.ts';
 import { planGraderReassignment } from './graderReassignPlan.ts';
 import {
@@ -67,7 +67,7 @@ interface GraderProgress {
 export const findGradersProgress = async (classroomId: string) => {
   const assignmentGraders = await getPrisma().gitRepoAssignmentGrader.findMany({
     // Removed students' submissions are no one's work (#927).
-    where: { git_repo_assignment: { git_repo: onRosterRepoWhere(classroomId) } },
+    where: { git_repo_assignment: { git_repo: realRosterRepoWhere(classroomId) } },
     include: {
       grader: { include: GIT_IDENTITY },
       git_repo_assignment: {
@@ -387,7 +387,9 @@ export const assignGradersToAssignment = async ({
     assignmentId,
     classroomSlug,
     classroom.id,
-    { onRosterOnly: true }
+    // The test student's repo gets no grader by bulk assignment: the owner
+    // grades their own test work from the assignment page.
+    { onRosterOnly: true, realOnly: true }
   );
 
   let graderLoginList: GraderInfo[] = [];
@@ -542,7 +544,7 @@ export const gradingReport = async ({
         ...graderFilter,
         git_repo_assignment: {
           ...assignmentFilter,
-          git_repo: onRosterRepoWhere(classroomId),
+          git_repo: realRosterRepoWhere(classroomId),
         },
       },
       select: {
@@ -562,7 +564,7 @@ export const gradingReport = async ({
         ...(graderId ? { grader_id: graderId } : { grader_id: { not: null } }),
         git_repo_assignment: {
           ...assignmentFilter,
-          git_repo: onRosterRepoWhere(classroomId),
+          git_repo: realRosterRepoWhere(classroomId),
         },
       },
       select: {

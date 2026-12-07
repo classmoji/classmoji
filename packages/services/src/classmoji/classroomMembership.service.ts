@@ -101,6 +101,14 @@ const acceptsInvite = (updates: Prisma.ClassroomMembershipUpdateInput): boolean 
   return typeof value === 'object' && value !== null && 'set' in value && value.set === true;
 };
 
+/** Higher is more privileged: `@classmoji/auth`'s ROLE_PRIORITY (auth depends on this package). */
+const ROLE_PRIORITY: Record<Role, number> = {
+  OWNER: 4,
+  TEACHER: 3,
+  ASSISTANT: 2,
+  STUDENT: 1,
+};
+
 /**
  * Find a membership by classroom and user
  * @param {string} classroomId - UUID of the Classroom
@@ -113,8 +121,9 @@ export const findByClassroomAndUser = async (
   roles: Role | Role[] | null = null
 ) => {
   const rolesFilter = roles ? { role: { in: Array.isArray(roles) ? roles : [roles] } } : {};
-  return withLogins(
-    await getPrisma().classroomMembership.findFirst({
+  // A person may hold several rows here (a class creator holds every role):
+  // answer the highest-role one, never whichever row the database returns first.
+  const rows = await getPrisma().classroomMembership.findMany({
       where: {
         classroom_id: classroomId,
         user_id: userId,
@@ -124,8 +133,13 @@ export const findByClassroomAndUser = async (
         user: { include: GIT_IDENTITY },
         classroom: true,
       },
-    })
+  });
+  const highest = rows.reduce<(typeof rows)[number] | null>(
+    (best, row) =>
+      best === null || ROLE_PRIORITY[row.role] > ROLE_PRIORITY[best.role] ? row : best,
+    null
   );
+  return withLogins(highest);
 };
 
 /**
@@ -708,13 +722,18 @@ export const findUsersByRole = async (
     },
   });
 
-  return memberships.map(({ user, is_grader, has_accepted_invite, letter_grade, comment }) => ({
+  return memberships.map(
+    ({ user, is_grader, has_accepted_invite, letter_grade, comment, is_test_student }) => ({
     ...withLogin(user, provider),
     is_grader,
     has_accepted_invite,
     letter_grade,
-    comment,
-  }));
+      comment,
+      // The class creator's own "Student view" row: enrolled, but callers that
+      // count or list real students drop it, and the UI tags it.
+      is_test_student,
+    })
+  );
 };
 
 /**
@@ -758,12 +777,13 @@ export const findUsersByRoles = async (
       seen.add(user_id);
       return true;
     })
-    .map(({ user, is_grader, has_accepted_invite, letter_grade, comment }) => ({
+    .map(({ user, is_grader, has_accepted_invite, letter_grade, comment, is_test_student }) => ({
       ...withLogin(user, provider),
       is_grader,
       has_accepted_invite,
       letter_grade,
       comment,
+      is_test_student,
     }));
 };
 

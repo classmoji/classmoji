@@ -149,8 +149,10 @@ async function activateMembership(
       has_accepted_invite: true,
     });
 
-    // Only students get assignment repos
-    if (membership.role !== 'STUDENT' || !username) {
+    // Only students get assignment repos. The class creator's test student
+    // ("Student view") gets its repos from the normal create/release flow; joining
+    // the git organization is not what admits it.
+    if (membership.role !== 'STUDENT' || membership.is_test_student || !username) {
       continue;
     }
 

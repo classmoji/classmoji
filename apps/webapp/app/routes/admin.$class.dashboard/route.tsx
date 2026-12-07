@@ -71,7 +71,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const lateCountPromise = ClassmojiService.gitRepoAssignment.getLateCount(classSlug!);
 
   const dataPromise = Promise.all([
-    ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT'),
+    ClassmojiService.classroomMembership
+      .findUsersByRole(classroom.id, 'STUDENT')
+      // Real students only: the test student is not counted.
+      .then(rows => rows.filter(s => !s.is_test_student)),
     ClassmojiService.helper.calculateClassLeaderboard(classSlug!),
     ClassmojiService.gitRepoAssignment.getGradingProgress(classSlug!),
     ClassmojiService.gitRepoAssignment.getCompletionProgress(classSlug!),

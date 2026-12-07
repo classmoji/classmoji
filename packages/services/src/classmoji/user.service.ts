@@ -174,7 +174,11 @@ export const update = async (
   return user;
 };
 
-export const findRepositoriesPerStudent = async (classroom: StudentRepositoryClassroomContext) => {
+export const findRepositoriesPerStudent = async (
+  classroom: StudentRepositoryClassroomContext,
+  /** Leave out the test student ("Student view"): stats, leaderboard, export. */
+  { realOnly = false }: { realOnly?: boolean } = {}
+) => {
   const includeRepos = {
     git_repos: {
       // Scope to THIS classroom. A user's `git_repos` relation spans every
@@ -210,7 +214,11 @@ export const findRepositoriesPerStudent = async (classroom: StudentRepositoryCla
   const studentWithRepos = await getPrisma().user.findMany({
     where: {
       classroom_memberships: {
-        some: { classroom_id: classroom.id, role: 'STUDENT' },
+        some: {
+          classroom_id: classroom.id,
+          role: 'STUDENT',
+          ...(realOnly ? { is_test_student: false } : {}),
+        },
       },
     },
     include: { ...includeRepos, ...GIT_IDENTITY },

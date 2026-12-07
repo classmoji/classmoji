@@ -162,6 +162,8 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
           // whose own row takes no override or note (the action refuses it).
           comment: m.user_id === viewerId ? null : m.comment,
           ...(m.user_id === viewerId ? { is_viewer: true } : {}),
+          // The creator's own Student view: listed, tagged "Test student".
+          ...(m.is_test_student ? { is_test_student: true } : {}),
         }))
       ),
     // The columns: every published assignment, grouped under its module in the

@@ -1,4 +1,5 @@
 import { App, Alert, Button, Checkbox, Popover, Skeleton, Table, Tooltip } from 'antd';
+import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
@@ -79,6 +80,8 @@ export interface SubmissionRow {
 }
 
 export interface SubmissionsRepo {
+  /** The class creator's own Student view: tagged, like any student otherwise. */
+  is_test_student?: boolean;
   last_push_at?: string | Date | null;
   id: string;
   name: string;
@@ -412,7 +415,10 @@ const SubmissionsTable = ({
       render: (_: unknown, repo) =>
         isIndividual ? (
           repo.student ? (
-            <UserThumbnailView user={repo.student} truncate />
+            <div className="flex items-center gap-1.5 min-w-0">
+              <UserThumbnailView user={repo.student} truncate />
+              {repo.is_test_student && <TestStudentTag />}
+            </div>
           ) : (
             <span className="text-sm text-ink-3">No student</span>
           )

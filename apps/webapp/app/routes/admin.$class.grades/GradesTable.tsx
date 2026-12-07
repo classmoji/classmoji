@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { ConfigProvider, Input, Popover, Segmented, Select, Table, Tooltip } from 'antd';
 import type { TableProps } from 'antd';
 import {
@@ -98,6 +99,8 @@ interface Membership {
   comment?: string | null;
   /** The viewer's own row (staff who are also enrolled): no note, no override control. */
   is_viewer?: boolean;
+  /** The class creator's test student ("Student view"): tagged, never counted. */
+  is_test_student?: boolean;
 }
 
 /** A published assignment: one column, under its module's group header. */
@@ -937,6 +940,7 @@ const GradesTable = (props: GradesTableProps) => {
                 >
                   <UserThumbnailView user={student} truncate />
                 </Link>
+                {studentMembership?.is_test_student && <TestStudentTag />}
                 {studentMembership && !studentMembership.is_viewer && (
                   <StaffNoteButton
                     student={student}

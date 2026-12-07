@@ -59,6 +59,7 @@ import {
   slugify,
 } from './classroomSlug.ts';
 import { canCreateActive } from './classroomLifecycle.service.ts';
+import { creatorMembershipRows } from './classroomStudents.ts';
 
 // ---------------------------------------------------------------------------
 // Input shape (structural subset of the webapp parser's ParsedClassroom).
@@ -821,21 +822,11 @@ async function importClassroomAttempt(args: {
         });
       }
 
-      await tx.classroomMembership.upsert({
-        where: {
-          classroom_id_user_id_role: {
-            classroom_id: classroom.id,
-            user_id: ownerUserId,
-            role: 'OWNER',
-          },
-        },
-        create: {
-          classroom_id: classroom.id,
-          user_id: ownerUserId,
-          role: 'OWNER',
-          has_accepted_invite: true,
-        },
-        update: {},
+      // Every role, plus their test student ("Student view"). A re-import adds
+      // only what is missing and changes no row that exists.
+      await tx.classroomMembership.createMany({
+        data: creatorMembershipRows(classroom.id, ownerUserId),
+        skipDuplicates: true,
       });
 
       // Every repository lives in a module. An import lands everything in one

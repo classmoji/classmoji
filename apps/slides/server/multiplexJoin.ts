@@ -86,9 +86,11 @@ export function createJoinHandler(deps: JoinDeps): (payload: unknown) => Promise
         data.canBroadcast = false;
       } else if (data.user) {
         // Authenticated user - verify classroom membership
-        const membership = data.user.classroom_memberships.find(
+        // Every row the user holds here: one person may hold several roles.
+        const rows = data.user.classroom_memberships.filter(
           m => String(m.classroom?.id) === String(slide.classroom_id)
         );
+        const membership = rows[0];
 
         if (!membership) {
           console.log(
@@ -98,7 +100,7 @@ export function createJoinHandler(deps: JoinDeps): (payload: unknown) => Promise
           return;
         }
 
-        data.canBroadcast = membership.role === 'OWNER' || membership.role === 'TEACHER';
+        data.canBroadcast = rows.some(m => m.role === 'OWNER' || m.role === 'TEACHER');
       } else {
         // No auth at all
         socket.emit('join_error', { reason: 'unauthenticated' });

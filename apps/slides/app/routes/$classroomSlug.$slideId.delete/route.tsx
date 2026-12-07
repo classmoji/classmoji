@@ -224,13 +224,12 @@ export default function DeleteSlidePage() {
   // Check if user has permission using classroom memberships
   // OWNER, TEACHER, and ASSISTANT can delete (ASSISTANT can delete their own slides or when team_edit is enabled)
   // Server-side auth in loader/action handles the detailed permission check
-  const membership = user?.classroom_memberships?.find(
-    (m: { classroom?: { slug: string } }) => m.classroom?.slug === classroomSlug
+  // Every row the user holds here: one person may hold several roles.
+  const canDelete = (user?.classroom_memberships ?? []).some(
+    (m: { role?: string; classroom?: { slug: string } }) =>
+      m.classroom?.slug === classroomSlug &&
+      (m.role === 'OWNER' || m.role === 'TEACHER' || m.role === 'ASSISTANT')
   );
-  const canDelete =
-    membership?.role === 'OWNER' ||
-    membership?.role === 'TEACHER' ||
-    membership?.role === 'ASSISTANT';
 
   if (!canDelete) {
     return (
