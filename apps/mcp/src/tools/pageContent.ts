@@ -27,6 +27,7 @@
  * classroom_id before touching GitHub (loadPageWithRepoInClassroom).
  */
 
+import { auditResolutions } from '@classmoji/services/audit-label';
 import { ClassmojiService, ContentService, validateFile } from '@classmoji/services';
 import type { SnapshotResponse } from '@classmoji/collab';
 import {
@@ -52,7 +53,6 @@ import {
   repoFileTooLargeMessage,
 } from '@classmoji/utils/repo-limits';
 import { MCP_BODY_LIMIT_BYTES } from '../bodyLimit.ts';
-import type { Prisma } from '@classmoji/database/client';
 import { z } from 'zod';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
@@ -66,8 +66,10 @@ import {
 import {
   loadPageWithRepoInClassroom,
   mapSemanticMergeError,
+  noteServiceAudit,
   ok,
   OWNER_TEACHER,
+  serviceActor,
   writeAudit,
   type PageWithRepoRecord,
 } from './shared.ts';
@@ -713,12 +715,12 @@ async function applyLive(
       ops: applied,
       ...(args.expected_sha ? { expected_sha: args.expected_sha } : {}),
       new_sha: liveSha(epoch, version),
-      // Distinct per write: two applies inside the audit's 5 s window both stay.
+      // Distinct per write: the version this apply produced.
       value: liveSha(epoch, version),
       committed_to: 'live',
       ...(hasDestructiveOps ? { prior_block_count: countBlocks(priorBlocks) } : {}),
       ...(structureRepairs.length > 0 ? { structure_repairs: structureRepairs } : {}),
-    } as Prisma.InputJsonValue,
+    },
   });
 
   return ok({
@@ -758,7 +760,8 @@ export const pageContentApplyTool: ToolDefinition<PageContentApplyArgs> = {
     "and expected_sha must come from a read at: 'preview' (main's sha will conflict). " +
     'render: true also returns images of the page around the changed blocks (see page_render). ' +
     'Inline code takes no other formatting and cannot sit inside a link; content the page ' +
-    'editor cannot open is refused (INVALID_CONTENT, nothing written).',
+    'editor cannot open is refused (INVALID_CONTENT, nothing written). Step numbers in page ' +
+    'text ("3. Run it") are generated, not part of the heading: never write them into it.',
   scope: 'write',
   roles: OWNER_TEACHER,
   inputSchema: {
@@ -964,7 +967,8 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
       // mode with no pending edits. Best-effort.
       if (createdPreviewBranch) {
         try {
-          await ClassmojiService.pageContent.discardPreview(page);
+          // The branch this failed apply made: nothing the caller asked for.
+          await ClassmojiService.pageContent.discardPreview(page, { actor: null });
         } catch (cleanupError: unknown) {
           console.warn(
             '[page_content_apply] Failed to clean up the freshly created preview branch:',
@@ -998,13 +1002,13 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
       ops: applied,
       expected_sha: args.expected_sha,
       new_sha: saved.sha,
-      // Distinct per write: two applies inside the audit's 5 s window both stay.
+      // Distinct per write: the version this apply produced.
       value: saved.commit ?? saved.sha,
       commit_sha: saved.commit,
       committed_to: committedTo,
       ...(hasDestructiveOps ? { prior_block_count: priorCount } : {}),
       ...(structureRepairs.length > 0 ? { structure_repairs: structureRepairs } : {}),
-    } as Prisma.InputJsonValue,
+    },
   });
 
   // Open live editors refresh their pending-preview banner.
@@ -1170,19 +1174,8 @@ async function acceptPreviewLive(
   }
 
   if (!outcome.applied) {
+    // A conflict applied nothing, so it writes no UPDATE row.
     const ids = outcome.conflicts.map(unit => String(unit.id));
-    await writeAudit(ctx, {
-      resource_type: 'PAGES',
-      resource_id: page.id,
-      action: 'UPDATE',
-      data: {
-        tool: 'page_preview_accept',
-        outcome: 'conflict',
-        committed_to: 'live',
-        conflict_unit_ids: ids,
-        theirs_sha: theirs.sha,
-      } as Prisma.InputJsonValue,
-    });
     return ok({
       conflict: true,
       units: outcome.conflicts,
@@ -1213,7 +1206,8 @@ async function acceptPreviewLive(
         'The preview is merged into the live page, but new edits landed on it during the ' +
         'accept, so it was kept with them — review it and accept again, or discard it.';
     } else if (nowAt) {
-      await pageContent.discardPreview(page);
+      // The accept's own row (below) records it.
+      await pageContent.discardPreview(page, { actor: null });
     }
   } catch (error) {
     console.warn('[page_preview_accept] Merged live but could not delete the preview:', error);
@@ -1233,11 +1227,9 @@ async function acceptPreviewLive(
       committed_to: 'live',
       semantic: true,
       new_version: outcome.version,
-      ...(args.resolutions?.length
-        ? { resolutions: args.resolutions.map(({ id, choose }) => ({ id, choose })) }
-        : {}),
+      ...(args.resolutions?.length ? auditResolutions(args.resolutions) : {}),
       ...(previewKept ? { preview_kept: true } : {}),
-    } as unknown as Prisma.InputJsonValue,
+    },
   });
   return ok({
     success: true,
@@ -1331,30 +1323,19 @@ export const pagePreviewAcceptTool: ToolDefinition<PagePreviewAcceptArgs> = {
     if (args.resolutions?.length) {
       let result;
       try {
+        // The service records the resolved merge for this caller.
         result = await ClassmojiService.pageContent.resolvePreviewConflicts(page, {
           resolutions: args.resolutions,
           ...(args.expected_ours_sha ? { expectedOursSha: args.expected_ours_sha } : {}),
           ...(args.expected_theirs_sha ? { expectedTheirsSha: args.expected_theirs_sha } : {}),
+          actor: serviceActor(ctx, 'page_preview_accept'),
         });
       } catch (error: unknown) {
         throw mapSemanticMergeError(error, 'page_preview_accept');
       }
+      noteServiceAudit(ctx, result.audit);
       await notifyPreviewChanged(page.classroom, 'page', page.id);
 
-      await writeAudit(ctx, {
-        resource_type: 'PAGES',
-        resource_id: page.id,
-        action: 'UPDATE',
-        data: {
-          tool: 'page_preview_accept',
-          outcome: 'merged',
-          semantic: true,
-          resolutions: args.resolutions.map(({ id, choose }) => ({ id, choose })),
-          auto_merged: result.auto_merged,
-          new_sha: result.sha,
-          ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
-        } as unknown as Prisma.InputJsonValue,
-      });
       return ok({
         success: true,
         merged: true,
@@ -1368,26 +1349,19 @@ export const pagePreviewAcceptTool: ToolDefinition<PagePreviewAcceptArgs> = {
 
     let result;
     try {
-      result = await ClassmojiService.pageContent.acceptPreview(page);
+      // The service records a merge for this caller; a conflict merged
+      // nothing and writes no row.
+      result = await ClassmojiService.pageContent.acceptPreview(page, {
+        actor: serviceActor(ctx, 'page_preview_accept'),
+      });
     } catch (error: unknown) {
       throw mapSemanticMergeError(error, 'page_preview_accept');
     }
+    noteServiceAudit(ctx, result.audit);
 
     if (result.merged) {
       await notifyPreviewChanged(page.classroom, 'page', page.id);
 
-      await writeAudit(ctx, {
-        resource_type: 'PAGES',
-        resource_id: page.id,
-        action: 'UPDATE',
-        data: {
-          tool: 'page_preview_accept',
-          outcome: 'merged',
-          new_sha: result.sha,
-          ...(result.semantic ? { semantic: true, auto_merged: result.auto_merged } : {}),
-          ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
-        } as Prisma.InputJsonValue,
-      });
       return ok({
         success: true,
         merged: true,
@@ -1405,20 +1379,7 @@ export const pagePreviewAcceptTool: ToolDefinition<PagePreviewAcceptArgs> = {
       });
     }
 
-    await writeAudit(ctx, {
-      resource_type: 'PAGES',
-      resource_id: page.id,
-      action: 'UPDATE',
-      data: {
-        tool: 'page_preview_accept',
-        outcome: 'conflict',
-        conflict_unit_ids: result.units.map(unit => unit.id),
-        auto_merged: result.auto_merged,
-        ours_sha: result.ours_sha,
-        theirs_sha: result.theirs_sha,
-      } as Prisma.InputJsonValue,
-    });
-
+    // A conflict merged nothing, so it writes no UPDATE row.
     return ok({
       conflict: true,
       units: result.units,
@@ -1455,18 +1416,13 @@ export const pagePreviewDiscardTool: ToolDefinition<PagePreviewArgs> = {
   handler: async (args, ctx) => {
     const page = await loadPageWithRepoInClassroom(args.page_id, ctx);
 
-    const result = await ClassmojiService.pageContent.discardPreview(page);
-    await notifyPreviewChanged(page.classroom, 'page', page.id);
-
-    await writeAudit(ctx, {
-      resource_type: 'PAGES',
-      resource_id: page.id,
-      action: 'DELETE',
-      data: {
-        tool: 'page_preview_discard',
-        existed: result.existed,
-      } as Prisma.InputJsonValue,
+    // The service records the deleted branch for this caller; a preview that
+    // was already gone deleted nothing and writes no DELETE row.
+    const result = await ClassmojiService.pageContent.discardPreview(page, {
+      actor: serviceActor(ctx, 'page_preview_discard'),
     });
+    noteServiceAudit(ctx, result.audit);
+    await notifyPreviewChanged(page.classroom, 'page', page.id);
 
     return ok({
       success: true,
@@ -1616,7 +1572,10 @@ export const pageAssetUploadTool: ToolDefinition<PageAssetUploadArgs> = {
 
     let uploaded: Awaited<ReturnType<typeof ClassmojiService.pageContent.uploadPageAsset>>;
     try {
-      uploaded = await ClassmojiService.pageContent.uploadPageAsset(page, buffer, args.filename);
+      // The service records the committed file for this caller.
+      uploaded = await ClassmojiService.pageContent.uploadPageAsset(page, buffer, args.filename, {
+        actor: serviceActor(ctx, 'page_asset_upload'),
+      });
     } catch (error) {
       // The storage router sends this file to media (a Pro video, or a file
       // over the repository's cap): not a commit this tool can make. Say which
@@ -1631,17 +1590,7 @@ export const pageAssetUploadTool: ToolDefinition<PageAssetUploadArgs> = {
       throw error;
     }
 
-    await writeAudit(ctx, {
-      resource_type: 'PAGES',
-      resource_id: page.id,
-      action: 'UPDATE',
-      data: {
-        tool: 'page_asset_upload',
-        path: uploaded.path,
-        sha: uploaded.sha,
-        size: buffer.length,
-      } as Prisma.InputJsonValue,
-    });
+    noteServiceAudit(ctx, uploaded.audit);
 
     return ok({
       success: true,
@@ -1826,10 +1775,10 @@ async function setCoverLive(
       ...(nextCover ? { url: nextCover.url, position: nextCover.position } : { removed: true }),
       ...(current ? { prior_url: current.url, prior_position: current.position } : {}),
       new_sha: liveSha(epoch, version),
-      // Distinct per write: two cover sets inside the audit's 5 s window both stay.
+      // Distinct per write: the version this cover set produced.
       value: liveSha(epoch, version),
       committed_to: 'live',
-    } as Prisma.InputJsonValue,
+    },
   });
 
   await ClassmojiService.page.quickUpdate(page.id, { updated_at: new Date() });
@@ -1966,10 +1915,10 @@ export const pageCoverSetTool: ToolDefinition<PageCoverSetArgs> = {
           : { removed: true }),
         ...(current ? { prior_url: current.url, prior_position: current.position } : {}),
         new_sha: saved.sha,
-        // Distinct per write: two cover sets inside the audit's 5 s window both stay.
+        // Distinct per write: the version this cover set produced.
         value: saved.commit ?? saved.sha,
         commit_sha: saved.commit,
-      } as Prisma.InputJsonValue,
+      },
     });
 
     // The page row itself is untouched by a content commit, so the list views

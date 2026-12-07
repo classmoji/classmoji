@@ -97,7 +97,13 @@ vi.mock('@classmoji/services', async () => {
         resolvePageAssetUrl: (...a: unknown[]) => mocks.resolvePageAssetUrl(...a),
         canonicalizePageCoverRef: (...a: unknown[]) => mocks.canonicalizePageCoverRef(...a),
       },
-      audit: { create: (...a: unknown[]) => mocks.auditCreate(...a) },
+      audit: {
+        create: (...a: unknown[]) => mocks.auditCreate(...a),
+        record: (row: unknown) =>
+          import('../../__tests__/support/auditRecord.ts').then(m =>
+            m.recordThrough(r => mocks.auditCreate(r))(row)
+          ),
+      },
     },
   };
 });
@@ -241,7 +247,7 @@ beforeEach(() => {
   mocks.canonicalizePageCoverRef.mockImplementation(async (_page, url: string) => url);
   mocks.auditCreate.mockResolvedValue(undefined);
   mocks.pageQuickUpdate.mockResolvedValue(undefined);
-  mocks.discardPreview.mockResolvedValue({ existed: true });
+  mocks.discardPreview.mockResolvedValue({ existed: true, audit: { written: 1, missed: 0 } });
   route('GET', 'snapshot', snapshotResponder());
   route('POST', 'ops', () => ({ status: 200, body: { version: 8 } }));
   route('POST', 'cover', () => ({ status: 200, body: { version: 9 } }));
@@ -288,7 +294,11 @@ describe('unflagged classroom', () => {
     expect(mocks.savePageContent).toHaveBeenCalledTimes(2);
 
     mocks.getPreviewStatus.mockResolvedValue({ exists: true });
-    mocks.acceptPreview.mockResolvedValue({ merged: true, sha: 'merged-sha' });
+    mocks.acceptPreview.mockResolvedValue({
+      merged: true,
+      sha: 'merged-sha',
+      audit: { written: 1, missed: 0 },
+    });
     await pagePreviewAcceptTool.handler({ classroom: 'org/x', page_id: PAGE_ID }, CTX);
     expect(mocks.acceptPreview).toHaveBeenCalledTimes(1);
 
@@ -475,7 +485,6 @@ describe('live apply', () => {
     expect(mocks.auditCreate.mock.calls[0][0].data).toMatchObject({
       committed_to: 'live',
       new_sha: 'live:1.8',
-      // Distinct per write, so the audit's 5 s dedupe never merges two applies.
       value: 'live:1.8',
     });
   });
@@ -1150,6 +1159,8 @@ describe('live preview accept', () => {
     });
     expect(result.message).toMatch(/resolutions/);
     expect(mocks.discardPreview).not.toHaveBeenCalled();
+    // Nothing was applied, so no UPDATE row.
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('passes resolutions through and refuses a preview that moved since the report', async () => {
@@ -1166,6 +1177,16 @@ describe('live preview accept', () => {
     expect(calls.find(call => call.method === 'POST')?.body).toMatchObject({
       resolutions: [{ id: 'p1', choose: 'theirs' }],
     });
+    // The row lists the picks (at most 100, ids bounded) and counts them.
+    expect(mocks.auditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          tool: 'page_preview_accept',
+          resolutions: [{ id: 'p1', choose: 'theirs' }],
+          resolutions_count: 1,
+        }),
+      })
+    );
 
     calls = [];
     await expect(

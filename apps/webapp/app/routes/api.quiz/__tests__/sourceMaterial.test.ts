@@ -34,13 +34,15 @@ vi.mock('@classmoji/services', () => ({
       deleteAttempt: (...a: unknown[]) => deleteAttemptMock(...a),
     },
     quizSourceMaterial: { countStartable: (...a: unknown[]) => countStartableMock(...a) },
-    audit: { create: vi.fn() },
+    audit: { create: vi.fn(), record: vi.fn(async () => ({ written: true })) },
   },
   QuizAttemptNotFoundError: class QuizAttemptNotFoundError extends Error {},
 }));
 
 vi.mock('~/utils/helpers', () => ({
   assertClassroomAccess: (...a: unknown[]) => assertAccessMock(...a),
+  // A new attempt's row has its own tests (attemptAudit.test.ts).
+  addClassroomAuditLog: async () => {},
 }));
 vi.mock('~/utils/classroomProFlag.server', () => ({
   quizzesVisibleOrThrow: (...a: unknown[]) => quizzesVisibleMock(...a),

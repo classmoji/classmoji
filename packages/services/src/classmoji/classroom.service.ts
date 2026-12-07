@@ -7,6 +7,19 @@ import {
 import { INSTRUCTIONS_MAX_CHARS } from '@classmoji/utils/ask-moji/limits';
 import { GitHubProvider } from '../git/index.ts';
 import * as entitlementService from './entitlement.service.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  type AuditActor,
+  type AuditResourceType,
+  type ServiceAudit,
+} from './audit.service.ts';
+import {
+  describeSettingsChange,
+  mergeSettingsChanges,
+  settingsChangeData,
+  settingsValues,
+} from './settingsAudit.ts';
 // The barrel, whose write half (and the S3 client behind it) loads only when a
 // classroom is actually deleted.
 import { purgeClassroomMedia } from '../media/index.ts';
@@ -35,7 +48,8 @@ export class ClassroomSettingsEntitlementError extends Error {
 export type ClassroomSettingsValidationCode =
   | 'TIMEZONE_INVALID'
   | 'INSTRUCTIONS_INVALID'
-  | 'INSTRUCTIONS_TOO_LONG';
+  | 'INSTRUCTIONS_TOO_LONG'
+  | 'START_PAGE_INVALID';
 
 export class ClassroomSettingsValidationError extends Error {
   readonly code: ClassroomSettingsValidationCode;
@@ -263,6 +277,27 @@ export const update = async (id: string, updates: Prisma.ClassroomUpdateInput) =
 };
 
 /**
+ * Options for a transaction that deletes whole classrooms (`deleteById`, each
+ * chunk of the sandbox sweep). The delete cascades through every row of the
+ * classroom, and a large one takes far longer than Prisma's 5 s default: each
+ * deleted submission, for one, scans the grades that reference it, so a class
+ * with thousands of submissions needs tens of seconds or more. Up to 10 s to
+ * get a pooled connection, and up to 10 minutes for the transaction, so a
+ * large classroom can still be deleted. Without a limit this long, every retry
+ * would fail the same way, after its media is already gone.
+ */
+export const CLASSROOM_DELETE_TX = {
+  maxWait: 10_000,
+  timeout: 10 * 60_000,
+};
+
+/** Who is deleting a classroom (`deleteById`), and why when it is not their choice. */
+export interface ClassroomDeleteActor {
+  actorId: string;
+  reason?: 'create_rollback';
+}
+
+/**
  * Delete a Classroom by ID.
  *
  * The classroom's media objects in R2 go FIRST. Its `media_objects` rows
@@ -273,14 +308,70 @@ export const update = async (id: string, updates: Prisma.ClassroomUpdateInput) =
  * store skips it, and so does a classroom that has never had a media row, so
  * an R2 outage cannot block deleting a classroom with nothing in the bucket.
  *
+ * The delete cascades through the classroom's rows, its `audit_logs` among
+ * them. What is left of it is one `platform_audit_logs` row, `classroom.delete`:
+ * who deleted it (`by.actorId`), its slug, name, git organization and
+ * provider, and how many audit rows, memberships and assignments it had
+ * (counted just before the delete). `by.reason` marks a delete that is not a
+ * person's choice (`create_rollback`: a create that did not finish).
+ *
+ * All or nothing: the delete and that row are saved in one transaction, like
+ * the admin app's content-delivery switches. A row that cannot be written
+ * fails the delete, which throws, and the classroom stays (its media, purged
+ * first, is not put back; the purge is idempotent, so the delete can simply be
+ * retried). An unknown id throws as `classroom.delete` does, and writes no row.
+ * The transaction may run as long as a large classroom's delete takes
+ * (`CLASSROOM_DELETE_TX`).
+ *
  * @param {string} id - UUID of the Classroom
+ * @param by - who is deleting it, and why when it is not their choice
  * @returns {Promise<Object>}
  */
-export const deleteById = async (id: string) => {
+export const deleteById = async (id: string, by: ClassroomDeleteActor) => {
   await purgeClassroomMedia(id);
-  return getPrisma().classroom.delete({
-    where: { id },
-  });
+  const prisma = getPrisma();
+  const [facts, assignments] = await Promise.all([
+    prisma.classroom.findUnique({
+      where: { id },
+      select: {
+        slug: true,
+        name: true,
+        git_organization: { select: { login: true, provider: true } },
+        _count: { select: { audit_logs: true, memberships: true } },
+      },
+    }),
+    prisma.assignment.count({ where: { module: { classroom_id: id } } }),
+  ]);
+  // Nothing to record: the delete answers (throws) as it always has.
+  if (!facts) return prisma.classroom.delete({ where: { id } });
+  const [deleted] = await prisma.$transaction(
+    [
+      prisma.classroom.delete({ where: { id } }),
+      prisma.platformAuditLog.create({
+        data: {
+          actor_id: by.actorId,
+          action: 'classroom.delete',
+          target_type: 'classroom',
+          target_id: id,
+          classroom_id: id,
+          data: {
+            slug: facts.slug,
+            name: facts.name,
+            git_organization: facts.git_organization?.login ?? null,
+            provider: facts.git_organization?.provider ?? null,
+            counts: {
+              audit_rows: facts._count.audit_logs,
+              members: facts._count.memberships,
+              assignments,
+            },
+            ...(by.reason ? { reason: by.reason } : {}),
+          },
+        },
+      }),
+    ],
+    CLASSROOM_DELETE_TX
+  );
+  return deleted;
 };
 
 /** One GitHub artifact the optional delete-cleanup will remove. */
@@ -985,16 +1076,58 @@ export const getClassroomSettingsForServer = async (classroomId: string) => {
   });
 };
 
+/** What `updateClassroomSettings` writes: settings columns and the classroom's display name. */
+export interface ClassroomSettingsSave {
+  /** Columns of `classroom_settings`, upserted; omit to leave the row alone. */
+  settings?: Prisma.ClassroomSettingsUncheckedCreateWithoutClassroomInput;
+  /** The classroom row's own columns a settings save may write: its name only. */
+  classroom?: { name?: string };
+}
+
+/** How the row of one settings save is filed, for a surface that keeps its own. */
+export interface ClassroomSettingsAuditOptions {
+  /** Default SETTINGS; the gradebook's release keeps GRADES. */
+  resourceType?: AuditResourceType;
+  /**
+   * Saved settings columns the row also carries at its top level, as the
+   * surface's rows did before (the release's `final_grades_released`). Each
+   * goes through the allow-list like `values`: only a safe column's value,
+   * in its shape, is added.
+   */
+  topLevelFields?: readonly (keyof Prisma.ClassroomSettingsUncheckedCreateWithoutClassroomInput)[];
+}
+
 /**
- * Update Classroom settings
- * @param {string} classroomId - Classroom UUID
- * @param {Object} updates - Settings to update
- * @returns {Promise<Object>}
+ * Save classroom settings and/or the classroom's name, and record the save.
+ *
+ * The settings half is an upsert of exactly the columns in `save.settings`
+ * (the callers pick them; see the gates below), the name half an update of
+ * `name` alone. Settings go first: a refused Pro-only field throws before the
+ * name is written.
+ *
+ * Recorded for `actor` after both writes, as ONE row (`resourceType`, default
+ * SETTINGS, on the classroom, action UPDATE) and only when a column actually
+ * changed: `fields` (the changed columns), `values` / `previous` (new and old
+ * values of the columns `settingsAudit.ts` allows), `<key>_set` /
+ * `<key>_cleared` for a key, and `instructions_length` for the Ask Moji
+ * instructions, after the saved values of `topLevelFields` (allow-listed the
+ * same way). Nothing else goes into the row. `actor: null` records nothing.
+ * The previous values are read
+ * in the transaction that writes, under a lock on the classroom row, so two
+ * overlapping saves are recorded one after the other, each against what the
+ * other left. The row is written after the commit.
+ *
+ * Answers the saved settings row (API keys included: never hand it to a
+ * client), the classroom's `id` and `name` when the name was saved (nothing
+ * else of the classroom row), and the audit outcome.
  */
-export const updateSettings = async (
+export const updateClassroomSettings = async (
   classroomId: string,
-  updates: Prisma.ClassroomSettingsUncheckedCreateWithoutClassroomInput
+  save: ClassroomSettingsSave,
+  actor: AuditActor | null,
+  { resourceType = 'SETTINGS', topLevelFields = [] }: ClassroomSettingsAuditOptions = {}
 ) => {
+  let updates = save.settings;
   // Turning the syllabus bot ON is Pro-only. Enforced here rather than in the
   // callers because this upsert is the write path shared by the web settings
   // actions and the MCP classroom_settings_update tool. Turning it OFF is
@@ -1003,13 +1136,15 @@ export const updateSettings = async (
   //
   // NOT the only writer: `classroomConfigImport` and the classroom-creation
   // paths write `classroomSettings` directly. Those are handled at their own
-  // sites (config import gates the field in; creation paths default it false).
+  // sites (config import copies the field as the source stores it, on any plan,
+  // decided for #1127; creation paths default it false). A stored `true` on a
+  // Free classroom turns nothing on: `askMojiAvailable` still asks for Pro.
   // Any NEW raw writer has to account for this itself.
   //
   // Tested against anything other than `false`/absent rather than `=== true`,
   // so a JSON body carrying the string "true" cannot slip past a strict
   // comparison into Prisma.
-  if (updates.syllabus_bot_enabled !== undefined && updates.syllabus_bot_enabled !== false) {
+  if (updates?.syllabus_bot_enabled !== undefined && updates.syllabus_bot_enabled !== false) {
     const entitlement = await entitlementService.canUseSyllabusBot(classroomId);
     if (!entitlement.allowed) {
       throw new ClassroomSettingsEntitlementError('Ask Moji requires a Pro subscription.');
@@ -1026,7 +1161,7 @@ export const updateSettings = async (
   // `assertProTier` on the quiz routes, not this flag. Config import needs no
   // gate of its own: its only caller copies onto a newly created classroom,
   // which is already `true`, so copying `true` changes nothing.
-  if (updates.quizzes_enabled !== undefined && updates.quizzes_enabled !== false) {
+  if (updates?.quizzes_enabled !== undefined && updates.quizzes_enabled !== false) {
     const entitlement = await entitlementService.canUseQuizzes(classroomId);
     if (!entitlement.allowed) {
       throw new ClassroomSettingsEntitlementError('AI Quizzes requires a Pro subscription.');
@@ -1037,29 +1172,152 @@ export const updateSettings = async (
   // BEFORE the write so a refused zone costs nothing, and here rather than in
   // the callers because the web Settings page, classroom creation/import and the
   // MCP tool all write through this upsert.
-  if (updates.timezone !== undefined) {
+  if (updates?.timezone !== undefined) {
     updates = { ...updates, timezone: normalizeTimeZoneSetting(updates.timezone) };
   }
 
   // The owner's Ask Moji instructions: trimmed, blank = cleared, at most
   // INSTRUCTIONS_MAX_CHARS. Owner-only to read and write (the callers gate
   // it); never in SAFE_SETTINGS_FIELDS, never copied by an import.
-  if (updates.syllabus_bot_instructions !== undefined) {
+  if (updates?.syllabus_bot_instructions !== undefined) {
     updates = {
       ...updates,
       syllabus_bot_instructions: normalizeInstructionsSetting(updates.syllabus_bot_instructions),
     };
   }
 
-  return getPrisma().classroomSettings.upsert({
-    where: { classroom_id: classroomId },
-    create: {
-      classroom_id: classroomId,
+  // The student start page: one of the fixed values, or a page of THIS
+  // classroom (the one the caller's gate authorized), never another's.
+  if (updates?.default_student_page !== undefined) {
+    updates = {
       ...updates,
-    },
-    update: updates,
+      default_student_page: await resolveStartPageSetting(
+        updates.default_student_page,
+        classroomId
+      ),
+    };
+  }
+
+  const name = save.classroom?.name;
+  const settingsUpdates = updates;
+  // The read of the values before the save and the writes are one
+  // transaction under a lock on the classroom row, so `previous` is exactly
+  // what this save replaced: a save that overlaps another waits for it, then
+  // reads what it wrote. FOR NO KEY UPDATE, not FOR UPDATE: it waits for
+  // another settings save (and for an update of the classroom row) but not for
+  // an insert of a row that references the classroom.
+  const { before, settings, classroom } = await getPrisma().$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${classroomId} FOR NO KEY UPDATE`;
+    // The values before the save, only when the save is recorded.
+    const before = actor
+      ? await tx.classroom.findUnique({
+          where: { id: classroomId },
+          select: { name: true, settings: true },
+        })
+      : null;
+
+    const settings = settingsUpdates
+      ? await tx.classroomSettings.upsert({
+          where: { classroom_id: classroomId },
+          create: {
+            classroom_id: classroomId,
+            ...settingsUpdates,
+          },
+          update: settingsUpdates,
+        })
+      : null;
+
+    const classroom =
+      name !== undefined
+        ? await tx.classroom.update({
+            where: { id: classroomId },
+            data: { name },
+            select: { id: true, name: true },
+          })
+        : null;
+    return { before, settings, classroom };
   });
+
+  let audit: ServiceAudit = NO_SERVICE_AUDIT;
+  if (actor) {
+    const change = mergeSettingsChanges(
+      settings && updates
+        ? describeSettingsChange(
+            'ClassroomSettings',
+            before?.settings ?? null,
+            settings,
+            Object.keys(updates)
+          )
+        : null,
+      classroom ? describeSettingsChange('Classroom', before, classroom, ['name']) : null
+    );
+    if (change) {
+      audit = await recordForActor(actor, {
+        classroomId,
+        resourceType,
+        resourceId: classroomId,
+        action: 'UPDATE',
+        data: {
+          ...(settings ? settingsValues('ClassroomSettings', settings, topLevelFields) : {}),
+          ...settingsChangeData(change),
+        },
+      });
+    }
+  }
+  return { settings, classroom, audit };
 };
+
+/**
+ * Save classroom settings (`updateClassroomSettings` with no name), recorded
+ * for `actor` as one row when a column changed. Answers the saved row (API
+ * keys included: never hand it to a client) and the audit outcome.
+ */
+export const updateSettings = async (
+  classroomId: string,
+  updates: Prisma.ClassroomSettingsUncheckedCreateWithoutClassroomInput,
+  actor: AuditActor | null,
+  options?: ClassroomSettingsAuditOptions
+) => {
+  const { settings, audit } = await updateClassroomSettings(
+    classroomId,
+    { settings: updates },
+    actor,
+    options
+  );
+  return { settings: settings!, audit };
+};
+
+/** The fixed `default_student_page` values: the dashboard, and a legacy one. */
+export const START_PAGE_FIXED_VALUES = ['dashboard', 'repositories'] as const;
+
+/**
+ * A `default_student_page` value as stored: one of the fixed values, or
+ * `page:<id>` for a page of `classroomId` (read in that classroom). Anything
+ * else, another classroom's page included, is a ClassroomSettingsValidationError
+ * and nothing is written. The one rule for every writer of the setting: the
+ * settings save applies it, so the web route and the MCP tool both do.
+ */
+export async function resolveStartPageSetting(
+  value: unknown,
+  classroomId: string
+): Promise<string> {
+  const refuse = () =>
+    new ClassroomSettingsValidationError(
+      'START_PAGE_INVALID',
+      "The start page must be the dashboard or one of this class's pages."
+    );
+  if (typeof value !== 'string') throw refuse();
+  if ((START_PAGE_FIXED_VALUES as readonly string[]).includes(value)) return value;
+  if (!value.startsWith('page:')) throw refuse();
+  const pageId = value.slice('page:'.length);
+  if (pageId === '') throw refuse();
+  const page = await getPrisma().page.findFirst({
+    where: { id: pageId, classroom_id: classroomId },
+    select: { id: true },
+  });
+  if (!page) throw refuse();
+  return `page:${page.id}`;
+}
 
 /**
  * Submitted Ask Moji instructions as they should be stored: null for a clear

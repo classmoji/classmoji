@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useFetcher, useLoaderData, type SubmitTarget } from 'react-router';
 import {
@@ -23,6 +24,7 @@ import {
 } from '@classmoji/services/form-contract';
 
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
+import { recordAudit } from '~/utils/audit.server.ts';
 import { assertFormAdmin, formMutationBlocked } from '~/utils/formAuth.server.ts';
 import FormPreview from '~/components/forms/FormPreview.tsx';
 import { FormHeader } from '~/components/forms/FormCanvas.tsx';
@@ -223,14 +225,20 @@ export const action = async ({
   url: URL;
 }) => {
   const classroomSlug = params.classroomSlug!;
-  const { classroom, userId, membership } = await assertFormAdmin(
+  const { classroom, userId, membership, impersonatedBy } = await assertFormAdmin(
     classroomSlug,
     { request, url },
     {
       action: 'edit_form',
+      writeTool: 'forms.edit',
     }
   );
 
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership.role, impersonatedBy },
+    'forms.edit'
+  );
   const blocked = formMutationBlocked(classroom, membership.role);
   if (blocked) return blocked;
 
@@ -252,16 +260,21 @@ export const action = async ({
   const form = await ClassmojiService.form.findBySlug(classroom.id, params.formSlug!);
   if (!form) throw new Response('Form not found', { status: 404 });
 
+  // Written after each saved change: a failed write is reported (`audit_miss`)
+  // and the save is answered as saved.
   const audit = (action: 'UPDATE', tool: string, data: Record<string, unknown> = {}) =>
-    ClassmojiService.audit.create({
-      user_id: userId,
-      classroom_id: classroom.id,
-      role: membership.role,
-      resource_type: 'FORMS',
-      resource_id: form.id,
-      action,
-      data: { tool, slug: form.slug, ...data },
-    });
+    recordAudit(
+      {
+        user_id: userId,
+        classroom_id: classroom.id,
+        role: membership.role,
+        resource_type: 'FORMS',
+        resource_id: form.id,
+        action,
+        data: { tool, slug: form.slug, ...data },
+      },
+      { impersonatedBy }
+    );
 
   try {
     switch (body.intent) {

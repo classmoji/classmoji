@@ -1,4 +1,9 @@
 import {
+  recordMemberOrNonMemberRefusal,
+  recordMutationRefusal,
+  recordRefusal,
+} from '@classmoji/auth/refusal-audit';
+import {
   useLoaderData,
   useRouteLoaderData,
   redirect,
@@ -23,6 +28,10 @@ import {
 import { publishViewportSlice } from '~/components/embedViewport.ts';
 
 import { ClassmojiService, getAuthSession } from '~/utils/db.server.ts';
+import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
+import { reportError } from '@classmoji/utils/error-report';
+import { recordAudit } from '~/utils/audit.server.ts';
+import { impersonatorOf } from '~/utils/pageSections.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
 import { applyRoleCeiling, parseRoleCeiling } from '~/utils/roleCeiling.ts';
 import { pageMutationBlocked } from '~/utils/auth.server.ts';
@@ -74,12 +83,7 @@ export const loader = async ({
   };
 
   // Try to get auth (nullable for public access)
-  let authData = null;
-  try {
-    authData = await getAuthSession(request);
-  } catch {
-    // Not authenticated
-  }
+  const authData = await getAuthSession(request).catch(sessionReadFailed);
 
   let view = 'public';
   let membership: { role: string } | null = null;
@@ -264,18 +268,24 @@ export const action = async ({
   const role = await findClassroomRole({ userId: authData.userId, classroomId: classroom.id });
 
   if (!role || !['OWNER', 'TEACHER'].includes(role)) {
+    await recordMemberOrNonMemberRefusal(
+      request,
+      { userId: authData.userId, classroom, role },
+      { tool: 'pages.list', reason: 'role' }
+    );
     return Response.json({ error: 'Unauthorized' }, { status: 403 });
   }
 
   // Every intent here writes: in a LOCKED or UNPUBLISHED classroom only the
   // owner may (the rule the single-page action applies).
+  await recordMutationRefusal(request, { userId: authData.userId, classroom, role }, 'pages.list');
   const blocked = pageMutationBlocked(classroom, role);
   if (blocked) return blocked;
 
   /**
    * One audit row per change, naming the page by id (and title or new value
-   * where known). Written after the change; a failure to write it is logged,
-   * never reported as a failed change.
+   * where known). Written after the change; a failure to write it is reported
+   * (`audit_miss`), never as a failed change.
    */
   const audit = async (
     action: 'CREATE' | 'UPDATE' | 'DELETE',
@@ -283,22 +293,18 @@ export const action = async ({
     tool: string,
     detail: Record<string, unknown> = {}
   ) => {
-    try {
-      await ClassmojiService.audit.create(
-        {
-          user_id: authData.userId,
-          classroom_id: classroom.id,
-          role,
-          action,
-          resource_type: 'PAGES',
-          resource_id: pageId,
-          data: { tool, ...detail },
-        },
-        { dedupe: false }
-      );
-    } catch (error: unknown) {
-      console.error('[pages] audit row not written:', error);
-    }
+    await recordAudit(
+      {
+        user_id: authData.userId,
+        classroom_id: classroom.id,
+        role,
+        action,
+        resource_type: 'PAGES',
+        resource_id: pageId,
+        data: { tool, ...detail },
+      },
+      { impersonatedBy: impersonatorOf(authData) }
+    );
   };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- form/JSON data has dynamic shape
@@ -357,8 +363,14 @@ export const action = async ({
       return redirect(`/${classroomSlug}/${page.id}`);
     } catch (error: unknown) {
       if (ClassmojiService.planLimits.isContentLimitError(error)) {
+        await recordRefusal(
+          request,
+          { userId: authData.userId, classroom, role },
+          { tool: 'pages.list.create', reason: 'plan' }
+        );
         return Response.json({ error: error.message }, { status: 403 });
       }
+      reportError(error, { surface: 'pages.list_action', tags: { intent: 'create' } });
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }
@@ -399,6 +411,7 @@ export const action = async ({
       // Return redirect instead of JSON response
       return redirect(`/${classroomSlug}`);
     } catch (error: unknown) {
+      reportError(error, { surface: 'pages.list_action', tags: { intent: 'delete' } });
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }
@@ -421,6 +434,7 @@ export const action = async ({
       });
       return Response.json({ success: true });
     } catch (error: unknown) {
+      reportError(error, { surface: 'pages.list_action', tags: { intent: 'toggle-menu' } });
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }
@@ -448,6 +462,7 @@ export const action = async ({
       });
       return Response.json({ success: true });
     } catch (error: unknown) {
+      reportError(error, { surface: 'pages.list_action', tags: { intent: 'update-status' } });
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }

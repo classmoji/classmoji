@@ -20,6 +20,7 @@ import {
   IMPORT_PHASE_LABELS,
   IMPORT_PHASE_ORDER,
   COUNTED_PHASE_KEYS,
+  isImportNote,
   type CountedPhaseProgress,
   type ImportPhaseKey,
   type ImportPhaseStatus,
@@ -42,7 +43,9 @@ const COARSE_PHASE_LABELS: Record<string, string> = {
   repositories: 'repositories',
   templates: 'template repositories',
   content: 'content',
+  media: 'media files',
   modules: 'modules',
+  links: 'linked materials',
 };
 
 const isCounted = (key: ImportPhaseKey): boolean =>
@@ -149,6 +152,7 @@ const ImportProgressBanner = ({ job: initialJob, sourceName }: ImportProgressBan
   // A completed-with-warnings import does NOT tidy itself away. Something the
   // user asked for was not imported, and collapsing that after 8 seconds is how
   // an empty classroom goes unnoticed until the term starts. They dismiss it.
+  // A note (the Free plan's, say) keeps it up the same way: it is read once.
   useEffect(() => {
     if (job.status !== 'COMPLETED' || job.warnings?.length > 0) return;
     autoHideRef.current = setTimeout(() => setCollapsed(true), COMPLETED_AUTOHIDE_MS);
@@ -160,6 +164,11 @@ const ImportProgressBanner = ({ job: initialJob, sourceName }: ImportProgressBan
   if (dismissed) return null;
 
   const progress = (job.progress ?? { phases: {} }) as ImportProgress;
+  // A note (`isImportNote`: the API keys not copied, the Free plan) says what
+  // to expect; it is not an item that was skipped, so it is shown apart and
+  // not counted as one.
+  const notes = (job.warnings ?? []).filter(isImportNote);
+  const skipped = (job.warnings ?? []).filter(warning => !isImportNote(warning));
   const percent = progress.phases ? overallPercent(progress) : 0;
   const age = Date.now() - new Date(job.updated_at).getTime();
 
@@ -279,10 +288,18 @@ const ImportProgressBanner = ({ job: initialJob, sourceName }: ImportProgressBan
         </div>
       )}
 
-      {job.warnings?.length > 0 && (
+      {notes.length > 0 && (
+        <ul className="mt-2 space-y-1 text-xs text-gray-600 dark:text-gray-300">
+          {notes.map(note => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+
+      {skipped.length > 0 && (
         <div className="mt-2">
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            {job.warnings.length} item{job.warnings.length === 1 ? '' : 's'} skipped.
+            {skipped.length} item{skipped.length === 1 ? '' : 's'} skipped.
           </p>
           {/*
             The count alone is not actionable: a whole content phase can copy
@@ -291,13 +308,13 @@ const ImportProgressBanner = ({ job: initialJob, sourceName }: ImportProgressBan
             warnings on a large course can run to dozens.
           */}
           <ul className="ml-5 mt-1 list-disc text-xs text-amber-600 dark:text-amber-400">
-            {job.warnings.slice(0, 6).map((warning, i) => (
+            {skipped.slice(0, 6).map((warning, i) => (
               <li key={i}>{warning}</li>
             ))}
           </ul>
-          {job.warnings.length > 6 && (
+          {skipped.length > 6 && (
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              …and {job.warnings.length - 6} more.
+              …and {skipped.length - 6} more.
             </p>
           )}
         </div>

@@ -51,6 +51,7 @@ const prisma = {
     findMany: vi.fn(),
     findUnique: vi.fn(),
     findFirst: vi.fn(),
+    count: vi.fn(),
     create: vi.fn(),
     updateMany: vi.fn(),
     deleteMany: vi.fn(),
@@ -78,6 +79,8 @@ const {
   collectMediaRefs,
   createMediaImportCopier,
   importCopyId,
+  LibraryFailures,
+  LIBRARY_REASONS_MAX,
   rewriteMediaRefs,
   skippedSummary,
   uuidV5,
@@ -142,10 +145,18 @@ function unconfigure(): void {
   resetR2Client();
 }
 
+/** The destination's live rows the quota sum adds up (`database`). */
+let targetLiveRows: ReturnType<typeof row>[] = [];
+
+/** `billedBytes`, as the reservation's SQL sum bills each row. */
+const billed = (r: ReturnType<typeof row>) =>
+  r.original_deleted_at !== null && r.rendition_bytes !== null
+    ? Number(r.rendition_bytes)
+    : Number(r.size_bytes);
+
 /**
  * The source lookup answers with `sourceRows` (filtered by the ids asked for,
- * as the SQL would); the destination's live-rows read answers with
- * `targetLive`. Told apart by the classroom in the WHERE clause.
+ * as the SQL would); the destination's quota sum adds up `targetLive`.
  */
 function database({
   sourceRows = [row()],
@@ -154,6 +165,7 @@ function database({
   sourceRows?: ReturnType<typeof row>[];
   targetLive?: ReturnType<typeof row>[];
 } = {}) {
+  targetLiveRows = targetLive;
   prisma.mediaObject.findMany.mockImplementation(
     async ({ where }: { where: { classroom_id: string; id?: { in: string[] } } }) => {
       order.push(`findMany:${where.classroom_id === SOURCE ? 'source' : 'target'}`);
@@ -178,6 +190,7 @@ beforeEach(() => {
   configure();
   uploadCapabilityFor.mockResolvedValue({
     isPro: true,
+    repoFileTypes: 'any',
     media: { perFileMaxBytes: 1, remainingBytes: 1 },
   });
   sendImpl.mockImplementation(async (name: string) => {
@@ -192,7 +205,13 @@ beforeEach(() => {
       txDepth -= 1;
     }
   });
-  prisma.$queryRaw.mockImplementation(async () => {
+  targetLiveRows = [];
+  // The lock, or the quota sum (`usedBytesInDatabase`), told apart by the SQL.
+  prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+    if (strings.join('?').includes('SUM(')) {
+      order.push(`sum:${txDepth}`);
+      return [{ used: String(targetLiveRows.reduce((total, r) => total + billed(r), 0)) }];
+    }
     order.push(`lock:${txDepth}`);
     return [];
   });
@@ -357,7 +376,7 @@ describe('createMediaImportCopier: success', () => {
     expect(order).toEqual([
       'findMany:source',
       'lock:1',
-      'findMany:target',
+      'sum:1',
       'create:1',
       'CopyObject',
       'CopyObject',
@@ -487,8 +506,10 @@ describe('createMediaImportCopier: what is not copied', () => {
     expect(list.join('\n')).not.toContain('sig=');
   });
 
-  it('a Free destination copies nothing and leaves the file unchanged, named', async () => {
-    uploadCapabilityFor.mockResolvedValue({ isPro: false, media: null });
+  it('a Free destination gets its media copied as a Pro one does (#1127)', async () => {
+    // Uploading stays Pro-only (`media: null`); an import copies onto any
+    // plan whose class can serve media, against the same quota as Pro.
+    uploadCapabilityFor.mockResolvedValue({ isPro: false, repoFileTypes: 'any', media: null });
     const { list, warn } = warnings();
     const copier = createMediaImportCopier({
       sourceClassroomId: SOURCE,
@@ -499,16 +520,19 @@ describe('createMediaImportCopier: what is not copied', () => {
 
     await copier.prepare([text]);
 
-    expect(sent).toEqual([]);
-    expect(prisma.$transaction).not.toHaveBeenCalled();
-    expect(copier.rewrite(text)).toBe(text);
-    expect(list).toEqual([
-      'Skipped video "lecture.mp4": the destination class has no media storage (Pro)',
-    ]);
+    expect(list).toEqual([]);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(prisma.mediaObject.create).toHaveBeenCalledTimes(1);
+    expect(prisma.mediaObject.create.mock.calls[0][0].data).toMatchObject({
+      classroom_id: TARGET,
+    });
+    const rewritten = copier.rewrite(text);
+    expect(rewritten).not.toBe(text);
+    expect(rewritten).toMatch(/^\{"src":"media:\/\/[0-9a-f-]{36}"\}$/);
   });
 
   it('collapses many skipped objects into ONE warning with a count', async () => {
-    uploadCapabilityFor.mockResolvedValue({ isPro: false, media: null });
+    uploadCapabilityFor.mockResolvedValue({ isPro: true, repoFileTypes: 'allowlist', media: null });
     const ids = Array.from({ length: 7 }, (_, i) => `7777777${i}-8888-4999-8aaa-bbbbbbbbbbbb`);
     database({
       sourceRows: ids.map((id, i) => row({ id, filename: `lecture-${i}.mp4` })),
@@ -527,7 +551,7 @@ describe('createMediaImportCopier: what is not copied', () => {
     expect(list[0]).toMatch(/^Skipped 7 media files \(video "lecture-0\.mp4", /);
     expect(list[0]).toContain('video "lecture-4.mp4", and 2 more');
     expect(list[0]).not.toContain('lecture-5.mp4');
-    expect(list[0]).toMatch(/: the destination class has no media storage \(Pro\)$/);
+    expect(list[0]).toMatch(/: the destination class cannot serve media/);
   });
 
   it('skippedSummary: one object reads as before', () => {
@@ -551,8 +575,12 @@ describe('createMediaImportCopier: what is not copied', () => {
     ]);
   });
 
-  it('names a destination that cannot serve media', async () => {
-    uploadCapabilityFor.mockResolvedValue({ isPro: true, media: null });
+  it('names a destination that cannot serve media, on any plan', async () => {
+    uploadCapabilityFor.mockResolvedValue({
+      isPro: false,
+      repoFileTypes: 'allowlist',
+      media: null,
+    });
     const { list, warn } = warnings();
     const copier = createMediaImportCopier({
       sourceClassroomId: SOURCE,
@@ -1085,9 +1113,11 @@ describe('createMediaImportCopier: copy ids derived from the import', () => {
       }) => {
         if (where.classroom_id === SOURCE) return [row()].filter(r => where.id?.in.includes(r.id));
         if (where.status === 'READY') return [];
-        return [row({ id: PDF, classroom_id: TARGET, size_bytes: BigInt(PRO_QUOTA_BYTES) })];
+        return [];
       }
     );
+    // The destination is full: the quota sum adds this up.
+    targetLiveRows = [row({ id: PDF, classroom_id: TARGET, size_bytes: BigInt(PRO_QUOTA_BYTES) })];
     const { list, warn } = warnings();
     const copier = createMediaImportCopier({
       sourceClassroomId: SOURCE,
@@ -1156,6 +1186,8 @@ describe('createMediaImportCopier: two attempts writing one derived id', () => {
     row({ id: derived(), classroom_id: TARGET, status: 'UPLOADING', created_at: OTHER_MARKER });
 
   function destination({ live = [] as ReturnType<typeof row>[] } = {}) {
+    // The quota sum adds these up.
+    targetLiveRows = live;
     prisma.mediaObject.findMany.mockImplementation(
       async ({
         where,
@@ -1773,5 +1805,347 @@ describe('createMediaImportCopier: video processing state', () => {
     await c.prepare([`media://${VIDEO}`]);
     expect(c.copiedIdFor(VIDEO)).not.toBeNull();
     expect(list).toEqual([]);
+  });
+});
+
+describe('copyLibrary: the media library pass (no database)', () => {
+  const IMAGE = '0a0a0a0a-0b0b-4c0c-8d0d-0e0e0e0e0e0e';
+  const DOC = '1a1a1a1a-1b1b-4c1c-8d1d-1e1e1e1e1e1e';
+  const GONE = '2a2a2a2a-2b2b-4c2c-8d2d-2e2e2e2e2e2e';
+
+  /**
+   * The source's rows, answered as the library's SQL would: READY, not
+   * deleted, ids after `gt`, by id, `take` at a time; and the re-check of one
+   * row before its reservation, by the same rule.
+   */
+  function library(rows: (ReturnType<typeof row> & { deleted_at?: Date | null })[]) {
+    const matches = (
+      r: ReturnType<typeof row> & { deleted_at?: Date | null },
+      where: { status?: string; deleted_at?: null; id?: string | { gt?: string; in?: string[] } }
+    ) =>
+      r.status === 'READY' &&
+      (where.deleted_at !== null || !r.deleted_at) &&
+      (typeof where.id === 'string' ? r.id === where.id : true) &&
+      (typeof where.id === 'object' && where.id?.gt ? r.id > where.id.gt : true) &&
+      (typeof where.id === 'object' && where.id?.in ? where.id.in.includes(r.id) : true);
+    prisma.mediaObject.count.mockImplementation(
+      async ({ where }: { where: Parameters<typeof matches>[1] }) =>
+        rows.filter(r => matches(r, where)).length
+    );
+    prisma.mediaObject.findMany.mockImplementation(
+      async ({
+        where,
+        take,
+      }: {
+        where: Parameters<typeof matches>[1] & { classroom_id: string };
+        take?: number;
+      }) => {
+        if (where.classroom_id !== SOURCE) return [];
+        // Copies: a page holds the rows as they were when it was read.
+        return rows
+          .filter(r => matches(r, where))
+          .sort((a, b) => (a.id < b.id ? -1 : 1))
+          .slice(0, take ?? rows.length)
+          .map(r => ({ ...r }));
+      }
+    );
+    prisma.mediaObject.findFirst.mockImplementation(
+      async ({ where }: { where: Parameters<typeof matches>[1] & { classroom_id: string } }) =>
+        where.classroom_id === SOURCE ? (rows.find(r => matches(r, where)) ?? null) : null
+    );
+  }
+
+  const createdRows = () =>
+    prisma.mediaObject.create.mock.calls.map(
+      call => (call[0] as { data: Record<string, unknown> }).data
+    );
+
+  it('copies each READY file once, with the copy row a reservation always has', async () => {
+    library([
+      row({ id: IMAGE, kind: 'IMAGE', filename: 'chart.png', ext: 'png', optimise: false }),
+      row({
+        id: DOC,
+        kind: 'DOCUMENT',
+        filename: 'notes.pdf',
+        ext: 'pdf',
+        optimise: false,
+        allow_download: true,
+        keep_original: true,
+        uploaded_by: 'author-1',
+      }),
+    ]);
+    const onCopied = vi.fn();
+    const copier = createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      importedBy: 'importer-1',
+      warn: () => {},
+      onCopied,
+    });
+
+    const result = await copier.copyLibrary();
+
+    expect(result).toEqual({ total: 2, inPlace: 2, stopped: false, warnings: [] });
+    expect(onCopied).toHaveBeenCalledTimes(2);
+    const doc = createdRows().find(data => data.filename === 'notes.pdf')!;
+    expect(doc).toMatchObject({
+      classroom_id: TARGET,
+      kind: 'DOCUMENT',
+      ext: 'pdf',
+      status: 'UPLOADING',
+      uploaded_by: 'importer-1',
+      optimise: false,
+      keep_original: true,
+      allow_download: true,
+      rendition_key: null,
+      poster_key: null,
+    });
+    // Every copy writes the TARGET's keys from the source's.
+    for (const call of sent.filter(c => c.name === 'CopyObject')) {
+      expect(String(call.input.CopySource)).toContain(`/m/${SOURCE}/`);
+      expect(String(call.input.Key)).toMatch(new RegExp(`^m/${TARGET}/`));
+    }
+    // A document and an image queue no optimising.
+    expect(onMediaReady).not.toHaveBeenCalled();
+  });
+
+  it('a finished video carries its rendition and poster under the TARGET, processing DONE', async () => {
+    library([
+      row({
+        processing: 'DONE',
+        rendition_key: `m/${SOURCE}/${VIDEO}/web-0123456789ab.mp4`,
+        rendition_bytes: BigInt(400),
+        poster_key: `m/${SOURCE}/${VIDEO}/poster-0123456789ab.jpg`,
+      }),
+    ]);
+    const copier = createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      warn: () => {},
+    });
+    await copier.copyLibrary();
+    const [data] = createdRows();
+    const copyId = copier.copiedIdFor(VIDEO)!;
+    expect(data.rendition_key).toBe(`m/${TARGET}/${copyId}/web-0123456789ab.mp4`);
+    expect(data.poster_key).toBe(`m/${TARGET}/${copyId}/poster-0123456789ab.jpg`);
+    expect(prisma.mediaObject.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ processing: 'DONE' }) })
+    );
+    expect(onMediaReady).not.toHaveBeenCalled();
+  });
+
+  it('a library video without a rendition gets its own optimising job', async () => {
+    library([row({ processing: 'NONE', optimise: true })]);
+    const copier = createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      warn: () => {},
+    });
+    await copier.copyLibrary();
+    expect(onMediaReady).toHaveBeenCalledTimes(1);
+    expect(onMediaReady.mock.calls[0][0]).toMatchObject({
+      id: copier.copiedIdFor(VIDEO),
+      classroomId: TARGET,
+    });
+  });
+
+  it('a READY row that carries a deletion is not part of the library', async () => {
+    library([
+      row({ id: DOC, kind: 'DOCUMENT', filename: 'kept.pdf', ext: 'pdf' }),
+      {
+        ...row({ id: GONE, kind: 'DOCUMENT', filename: 'gone.pdf', ext: 'pdf' }),
+        deleted_at: new Date(),
+      },
+    ]);
+    const copier = createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      warn: () => {},
+    });
+    const result = await copier.copyLibrary();
+    expect(result).toMatchObject({ total: 1, inPlace: 1 });
+    expect(copier.copiedIdFor(GONE)).toBeNull();
+    expect(prisma.mediaObject.count).toHaveBeenCalledWith({
+      where: { classroom_id: SOURCE, status: 'READY', deleted_at: null },
+    });
+  });
+
+  it('a file that leaves the library before its reservation is skipped without a word', async () => {
+    const rows = [
+      row({ id: DOC, kind: 'DOCUMENT', filename: 'first.pdf', ext: 'pdf' }),
+      row({ id: GONE, kind: 'DOCUMENT', filename: 'later.pdf', ext: 'pdf' }),
+    ];
+    library(rows);
+    // Read in the page with the first; deleted while the first is copied.
+    sendImpl.mockImplementation(async (name: string) => {
+      if (name === 'CopyObject') rows[1].status = 'DELETED';
+      return {};
+    });
+    const copier = createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      warn: () => {},
+    });
+    const result = await copier.copyLibrary();
+    expect(result).toEqual({ total: 1, inPlace: 1, stopped: false, warnings: [] });
+    expect(copier.copiedIdFor(GONE)).toBeNull();
+  });
+
+  it('copies a file as it is when its turn comes, not as its page read it', async () => {
+    const rows = [
+      row({ id: DOC, kind: 'DOCUMENT', filename: 'first.pdf', ext: 'pdf', optimise: false }),
+      row({ processing: 'NONE', optimise: true }),
+    ];
+    library(rows);
+    // While the first file copies, the video job finishes the second: its
+    // original is dropped and a rendition and poster replace it.
+    sendImpl.mockImplementation(async (name: string, input: Record<string, unknown>) => {
+      if (name === 'CopyObject' && String(input.CopySource).includes(DOC)) {
+        Object.assign(rows[1], {
+          processing: 'DONE',
+          original_deleted_at: new Date(),
+          rendition_key: `m/${SOURCE}/${VIDEO}/web-0123456789ab.mp4`,
+          rendition_bytes: BigInt(400),
+          poster_key: `m/${SOURCE}/${VIDEO}/poster-0123456789ab.jpg`,
+        });
+      }
+      return {};
+    });
+    const copier = createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      warn: () => {},
+    });
+
+    await expect(copier.copyLibrary()).resolves.toMatchObject({ inPlace: 2, warnings: [] });
+
+    const videoSources = sent
+      .filter(c => c.name === 'CopyObject' && String(c.input.CopySource).includes(VIDEO))
+      .map(c => String(c.input.CopySource));
+    // The rendition and poster, never the original that is gone.
+    expect(videoSources).toEqual([
+      `media-bucket/m/${SOURCE}/${VIDEO}/web-0123456789ab.mp4`,
+      `media-bucket/m/${SOURCE}/${VIDEO}/poster-0123456789ab.jpg`,
+    ]);
+    const video = createdRows().find(data => data.kind === 'VIDEO')!;
+    expect(video).toMatchObject({ rendition_bytes: BigInt(400) });
+    expect(video.original_deleted_at).toBeInstanceOf(Date);
+    // A finished rendition came along: no optimising job for the copy.
+    expect(onMediaReady).not.toHaveBeenCalled();
+  });
+
+  it('progress counts files in place: a refused library reads 0 done', async () => {
+    library([row({ id: DOC, kind: 'DOCUMENT', filename: 'a.pdf', ext: 'pdf' })]);
+    uploadCapabilityFor.mockResolvedValue({
+      isPro: false,
+      repoFileTypes: 'allowlist',
+      media: null,
+    });
+    const ticks: { done: number; total: number }[] = [];
+    const copier = createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      warn: () => {},
+    });
+    const result = await copier.copyLibrary({ onProgress: tick => ticks.push(tick) });
+    expect(result.inPlace).toBe(0);
+    expect(ticks.every(tick => tick.done === 0)).toBe(true);
+    expect(result.warnings).toEqual([
+      'document "a.pdf" not copied: the destination class cannot serve media ' +
+        '(content delivery is not available for it)',
+    ]);
+  });
+
+  it('a destination lookup that throws fails the pass; a later pass in the same run copies', async () => {
+    library([row({ id: DOC, kind: 'DOCUMENT', filename: 'a.pdf', ext: 'pdf' })]);
+    uploadCapabilityFor.mockRejectedValueOnce(new Error('database went away'));
+    const onCopied = vi.fn();
+    const copier = createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      warn: () => {},
+      knownCopies: {},
+      onCopied,
+    });
+    await expect(copier.copyLibrary()).rejects.toThrow('database went away');
+    expect(onCopied).not.toHaveBeenCalled();
+    // Nothing was settled by the failure: the retry copies the file.
+    await expect(copier.copyLibrary()).resolves.toMatchObject({ inPlace: 1 });
+    expect(onCopied).toHaveBeenCalledTimes(1);
+  });
+
+  it('per-file failures become one summary per reason, naming a few files', async () => {
+    const rows = Array.from({ length: 60 }, (_, i) =>
+      row({
+        id: `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`,
+        kind: 'DOCUMENT',
+        filename: `f${i}.pdf`,
+        ext: 'pdf',
+      })
+    );
+    library(rows);
+    sendImpl.mockImplementation(async (name: string) => {
+      if (name === 'CopyObject') throw new Error('storage refused the copy');
+      return {};
+    });
+    const warned: string[] = [];
+    const copier = createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      warn: detail => warned.push(detail),
+    });
+    const result = await copier.copyLibrary();
+    expect(warned).toEqual([]);
+    expect(result.inPlace).toBe(0);
+    expect(result.warnings).toEqual([
+      '60 files (document "f0.pdf", document "f1.pdf", document "f2.pdf", document "f3.pdf", ' +
+        'document "f4.pdf", and 55 more) not copied: storage refused the copy',
+    ]);
+  });
+
+  it('file names in a warning: no control characters, bounded', async () => {
+    const long = 'a'.repeat(1000) + '.pdf';
+    const failures = new LibraryFailures();
+    failures.add(row({ kind: 'DOCUMENT', filename: long }) as never, 'full');
+    failures.add(row({ kind: 'DOCUMENT', filename: 'two\nlines\r\u0007.pdf' }) as never, 'full');
+    const [line] = failures.summaries();
+    expect(line).toBe(
+      `2 files (document "${'a'.repeat(200)}", document "twolines.pdf") not copied: full`
+    );
+    expect(line).not.toMatch(/\p{Cc}/u);
+
+    // The content's own warnings name files the same way.
+    expect(skippedSummary([row({ filename: 'x\ny.mp4' }) as never], 'full')).toBe(
+      'Skipped video "xy.mp4": full'
+    );
+    expect(skippedSummary([row({ filename: long }) as never], 'full')).toBe(
+      `Skipped video "${'a'.repeat(200)}": full`
+    );
+    database({ sourceRows: [row({ filename: 'bad\nname.mp4' })] });
+    uploadCapabilityFor.mockResolvedValue({
+      isPro: false,
+      repoFileTypes: 'allowlist',
+      media: null,
+    });
+    const { list, warn } = warnings();
+    await createMediaImportCopier({
+      sourceClassroomId: SOURCE,
+      targetClassroomId: TARGET,
+      warn,
+    }).prepare([`media://${VIDEO}`]);
+    expect(list[0]).toMatch(/^Skipped video "badname\.mp4": /);
+  });
+
+  it('LibraryFailures: at most a few reasons one by one, the rest together, long reasons cut', () => {
+    const failures = new LibraryFailures();
+    for (let i = 0; i < LIBRARY_REASONS_MAX + 3; i += 1) {
+      failures.add(row({ filename: `f${i}.mp4` }) as never, `reason ${i} ${'x'.repeat(300)}`);
+    }
+    const lines = failures.summaries();
+    expect(lines).toHaveLength(LIBRARY_REASONS_MAX + 1);
+    expect(lines[LIBRARY_REASONS_MAX]).toBe(
+      '3 files (video "f5.mp4", video "f6.mp4", video "f7.mp4") not copied, for other reasons'
+    );
+    for (const line of lines) expect(line.length).toBeLessThan(400);
   });
 });

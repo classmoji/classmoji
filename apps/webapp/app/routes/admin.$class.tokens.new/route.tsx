@@ -10,7 +10,9 @@ import { ClassmojiService } from '@classmoji/services';
 import { useGlobalFetcher, useRouteDrawer } from '~/hooks';
 import Tasks from '@classmoji/tasks';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
+import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 const InlineRow = ({
   icon: Icon,
@@ -107,10 +109,10 @@ const AdminTokensNew = ({ loaderData }: Route.ComponentProps) => {
       width={560}
       centered
       closable={false}
-      maskClosable
-      destroyOnClose
+      mask={{ closable: true }}
+      destroyOnHidden
       styles={{
-        content: { padding: 0, borderRadius: 16, overflow: 'hidden', maxWidth: '90vw' },
+        container: { padding: 0, borderRadius: 16, overflow: 'hidden', maxWidth: '90vw' },
         body: { padding: 0 },
         header: { display: 'none' },
         footer: { display: 'none' },
@@ -154,12 +156,16 @@ const AdminTokensNew = ({ loaderData }: Route.ComponentProps) => {
             ]}
             className="!mb-3"
           >
+            {/* Starting focus: antd 6's modal would otherwise focus its Close button. */}
             <InputNumber
+              autoFocus
               data-tour="tokens-new-amount"
               min={1}
               variant="borderless"
               placeholder="Number of tokens"
-              className="!text-lg !font-semibold !px-0"
+              // No padding override: antd 6 pads this root, where antd 5 padded the
+              // inner input (and `!px-0` on the root did nothing).
+              className="!text-lg !font-semibold"
               style={{ width: '100%' }}
             />
           </Form.Item>
@@ -195,7 +201,13 @@ const AdminTokensNew = ({ loaderData }: Route.ComponentProps) => {
                   data-tour="tokens-new-students"
                   mode="multiple"
                   placeholder="Search and select students…"
-                  showSearch
+                  showSearch={{
+                    filterOption: (input, option) => {
+                      return (option as { label: string })!.label
+                        .toLowerCase()
+                        .includes(input.toLowerCase());
+                    },
+                  }}
                   allowClear
                   maxTagCount="responsive"
                   className="w-full"
@@ -203,11 +215,6 @@ const AdminTokensNew = ({ loaderData }: Route.ComponentProps) => {
                     label: student.name,
                     value: JSON.stringify(student),
                   }))}
-                  filterOption={(input, option) => {
-                    return (option as { label: string })!.label
-                      .toLowerCase()
-                      .includes(input.toLowerCase());
-                  }}
                 />
               </Form.Item>
             )}
@@ -264,14 +271,16 @@ const studentIdOf = (selection: unknown): string | null => {
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const { class: classSlug } = params;
 
-  const {
-    classroom,
-    userId: _userId,
-    membership,
-  } = await requireClassroomAdmin(request, classSlug!, {
+  const gate = await requireClassroomAdmin(request, classSlug!, {
     resourceType: 'TOKEN_GRANT',
     action: 'assign_tokens_bulk',
   });
+  const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.tokens.new'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();
@@ -304,6 +313,10 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         throw new Error('No students of this class were selected for token assignment');
       }
 
+      // Each run records its grant for the owner who sent the form (one
+      // TOKEN_GRANT row per student, written by token.grantTokens); built
+      // before any run is queued.
+      const actor = await auditActor(request, gate, 'web:tokens.grant');
       const payloads = recipients.map(student => ({
         payload: {
           student,
@@ -311,6 +324,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           amount: parseInt(num_tokens, 10),
           // Omit when blank; sending null breaks the non-nullable description column.
           description: description || undefined,
+          auditActor: actor,
         },
         options: {
           tags: [`session_${sessionId}`],

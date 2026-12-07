@@ -1,3 +1,7 @@
+import {
+  recordMemberOrNonMemberRefusal,
+  recordMutationRefusal,
+} from '@classmoji/auth/refusal-audit';
 import { redirect } from 'react-router';
 import { gitWeb } from '@classmoji/utils';
 import type { PageCoverImage } from '@classmoji/page-schema';
@@ -23,6 +27,14 @@ import {
 import { OPS_MALFORMED_ANSWER, readCanonicalSaveOps } from '~/utils/saveOps.server.ts';
 import { uploadRefusalStatus } from '@classmoji/services';
 import { ClassmojiService, getAuthSession } from '~/utils/db.server.ts';
+import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
+import { parseClientJson } from '~/utils/clientJson.server.ts';
+import { markReported, reportError } from '@classmoji/utils/error-report';
+import { recordAudit } from '~/utils/audit.server.ts';
+import { auditActor } from '@classmoji/auth/audit-actor';
+import { auditResolutions } from '@classmoji/services/audit-label';
+import { coverChangeData } from '~/utils/pageEditAudit.ts';
+import { resolutionList } from '~/utils/collabAccept.server.ts';
 import { pageMutationBlocked } from '~/utils/auth.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
 import { parseRoleCeiling } from '~/utils/roleCeiling.ts';
@@ -204,7 +216,7 @@ export const loader = async ({
   }
 
   // Check user auth and membership
-  const authData = await getAuthSession(request).catch(() => null);
+  const authData = await getAuthSession(request).catch(sessionReadFailed);
 
   // ── Who this reader is (page sections included) ──────────────────────────
   // ONE membership read, the reader rule every surface shares
@@ -247,6 +259,12 @@ export const loader = async ({
 
   // For non-public pages, check if user is enrolled in the classroom
   if (!page.is_public && !userRole) {
+    // A signed-in caller with no role here: the day's non-member row.
+    await recordMemberOrNonMemberRefusal(
+      request,
+      { userId: authData?.userId ?? null, classroom: { id: page.classroom.id }, role: null },
+      { tool: 'pages.view', reason: 'role' }
+    );
     throw new Response('Page is not public', { status: 403 });
   }
 
@@ -656,28 +674,22 @@ export const loader = async ({
   // member). One VIEW row per load that got this far (a document load, and
   // each revalidation, which loads the state again), as `/api/page-reader`
   // writes on the class site; a user loading their own page writes nothing.
-  // A HEAD shows no one anything. A failed log line must not fail the page.
+  // A HEAD shows no one anything. A failed log line must not fail the page:
+  // it is reported (`audit_miss`) and the page loads.
   const viewingAsUserId = isImpersonatedSession(authData) ? authData?.userId : null;
   if (viewingAsUserId && readerSections.member && request.method !== 'HEAD') {
-    const impersonatedBy = impersonatorOf(authData);
-    try {
-      await ClassmojiService.audit.create({
+    await recordAudit(
+      {
         user_id: viewingAsUserId,
         classroom_id: page.classroom.id,
         role: sectionViewer.acceptedRole as string,
         resource_type: 'PAGES',
         resource_id: page.id,
         action: 'VIEW',
-        data: {
-          tool: 'page_reader',
-          via: 'web',
-          page_id: page.id,
-          ...(impersonatedBy ? { impersonated_by: impersonatedBy } : {}),
-        },
-      });
-    } catch (error) {
-      console.warn('[pages] view-as audit failed:', error);
-    }
+        data: { tool: 'page_reader', via: 'web', page_id: page.id },
+      },
+      { impersonatedBy: impersonatorOf(authData) }
+    );
   }
 
   return {
@@ -812,6 +824,17 @@ export const action = async (args: PageActionArgs) => {
   }
 };
 
+/**
+ * Report an editor action that failed for a reason the editor cannot fix (the
+ * generic 5xx below each intent), beside its log line. `intent` is one of the
+ * names this action handles, never the posted value.
+ */
+/** A git object id (sha-1 or sha-256): what a row records of a client-sent token. */
+const GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+const reportActionFailure = (error: unknown, intent: string, pageId: string) =>
+  reportError(error, { surface: 'pages.page_action', tags: { intent, page_id: pageId } });
+
 async function pageAction({ params, request }: PageActionArgs, slot: { held: boolean }) {
   const pageId = params.pageId!;
 
@@ -834,7 +857,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
   );
 
   // Check if user can edit
-  const authData = await getAuthSession(request).catch(() => null);
+  const authData = await getAuthSession(request).catch(sessionReadFailed);
   if (!authData?.userId) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -846,14 +869,44 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
   });
 
   if (!role || !['OWNER', 'TEACHER'].includes(role)) {
+    await recordMemberOrNonMemberRefusal(
+      request,
+      { userId: authData.userId, classroom: { id: page.classroom.id }, role },
+      { tool: 'pages.edit', reason: 'role' }
+    );
     return Response.json({ error: 'Unauthorized' }, { status: 403 });
   }
 
   // SEC4: every intent this action handles mutates (GitHub content, preview
   // branches, or page rows) — enforce the platform-wide classroom status gate
   // (owners always may mutate; LOCKED/UNPUBLISHED are read-only for others).
+  await recordMutationRefusal(
+    request,
+    { userId: authData.userId, classroom: page.classroom, role },
+    'pages.edit'
+  );
   const blocked = pageMutationBlocked(page.classroom, role);
   if (blocked) return blocked;
+
+  /**
+   * One audit row per change an intent below makes itself (PAGES, this page),
+   * written after it; a failed write is reported (`audit_miss`), never thrown.
+   * The changes a shared service makes (a merge into main, a discarded branch,
+   * an uploaded file) are recorded by the service, for the actor it is given.
+   */
+  const audit = (tool: string, detail: Record<string, unknown> = {}) =>
+    recordAudit(
+      {
+        user_id: authData.userId,
+        classroom_id: page.classroom.id,
+        role,
+        resource_type: 'PAGES',
+        resource_id: page.id,
+        action: 'UPDATE',
+        data: { tool, ...detail },
+      },
+      { impersonatedBy: impersonatorOf(authData) }
+    );
 
   // Support both JSON and multipart form data (for file uploads). The media
   // type is read the way `readLimitedFormData` reads it, so the upload limit
@@ -891,6 +944,9 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       if (error instanceof UploadTooLargeError) {
         return Response.json({ error: PAGE_TOO_LARGE_MESSAGE, tooLarge: true }, { status: 413 });
       }
+      // A body that is not JSON is the client's, not a fault (and its message
+      // quotes what was sent): thrown as before, never reported.
+      if (error instanceof SyntaxError) markReported(error);
       throw error;
     }
   }
@@ -914,13 +970,23 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
     try {
       const name = await readEditorName(authData.userId, authData.userLogin);
       const requestId = isSaveVersionRequestId(data.requestId) ? data.requestId : undefined;
+      const note = versionNote(data.message);
       const answer = await requestCheckpoint(
         liveEnv,
         pageId,
         { userId: authData.userId, name },
-        versionNote(data.message),
+        note,
         requestId
       );
+      // A version asked for while nothing was unsaved changed nothing. The
+      // commit itself is recorded by the checkpoint run; this row records the
+      // request (the note by its length only).
+      if (answer?.alreadySaved !== true) {
+        await audit('pages:page.save_version', {
+          ...(typeof answer?.version === 'number' ? { version: answer.version } : {}),
+          ...(note ? { note_length: note.length } : {}),
+        });
+      }
       // Only the id this browser sent is echoed: the page settles the request
       // on the checkpoint message naming it.
       const echoed = requestId && answer?.requestId === requestId ? requestId : undefined;
@@ -932,6 +998,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       });
     } catch (error: unknown) {
       console.error('[pages] Save version failed:', error);
+      reportActionFailure(error, 'save-version', page.id);
       return Response.json(
         { error: 'The version could not be saved. Try again.' },
         { status: 502 }
@@ -966,6 +1033,15 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       if (result.merged) {
         // Every other open editor drops its "pending preview" banner.
         await notifyPreviewChanged(liveEnv, pageId);
+        // As MCP `page_preview_accept` records a live merge.
+        await audit('pages:page.preview_accept', {
+          outcome: 'merged',
+          committed_to: 'live',
+          semantic: true,
+          ...(result.version !== undefined ? { new_version: result.version } : {}),
+          ...(result.resolutions.length > 0 ? auditResolutions(result.resolutions) : {}),
+          ...(result.previewKept ? { preview_kept: true } : {}),
+        });
         const keptParam = result.previewKept ? '&preview_kept=1' : '';
         return redirect(`/${page.classroom.slug}/${pageId}?notice=preview-accepted${keptParam}`);
       }
@@ -985,6 +1061,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       return Response.json({ error: result.error }, { status: result.status });
     } catch (error: unknown) {
       console.error('[pages] Live preview accept failed:', error);
+      reportActionFailure(error, 'preview-accept', page.id);
       return Response.json(
         { error: 'The preview could not be merged into the live page. Try again.' },
         { status: 502 }
@@ -1059,6 +1136,12 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         );
 
       let sha: string;
+      // The commit the save made, and the token it was made against (both
+      // for the save's row).
+      let commit: string | undefined;
+      let savedAgainst: string | null = expectedSha;
+      // The chooser's picks, when a merge applied them.
+      let appliedResolutions: typeof saveResolutions = null;
       let mergedWithConcurrent = 0;
       // The merged blocks as committed. The editor must adopt this document —
       // its local copy lacks the folded-in concurrent changes, and a fresh
@@ -1097,6 +1180,9 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         });
         if (!mergeResult.merged) return mergeReport(mergeResult);
         sha = mergeResult.sha;
+        commit = mergeResult.commit;
+        savedAgainst = baseSha;
+        appliedResolutions = saveResolutions;
         mergedWithConcurrent = mergeResult.concurrent;
         mergedDocument = mergeResult.document;
       } else {
@@ -1110,7 +1196,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         }
         const blocks = await canonicalizeDocumentAssets(
           actionAssetCtx,
-          JSON.parse(data.content as string)
+          parseClientJson(data.content as string)
         );
 
         if (!expectedSha) {
@@ -1154,6 +1240,8 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
           const mergeResult = await runMergeSave();
           if (!mergeResult.merged) return mergeReport(mergeResult);
           sha = mergeResult.sha;
+          commit = mergeResult.commit;
+          appliedResolutions = saveResolutions;
           mergedWithConcurrent = mergeResult.concurrent;
           mergedDocument = mergeResult.document;
         } else {
@@ -1162,17 +1250,32 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
               ...(expectedSha ? { expectedSha } : {}),
             });
             sha = saved.sha;
+            commit = saved.commit;
           } catch (error: unknown) {
             if ((error as { status?: number } | null)?.status !== 409 || !expectedSha) throw error;
             // Stale token → the semantic 3-way merge instead of a blank refusal.
             const mergeResult = await runMergeSave();
             if (!mergeResult.merged) return mergeReport(mergeResult);
             sha = mergeResult.sha;
+            commit = mergeResult.commit;
+            appliedResolutions = saveResolutions;
             mergedWithConcurrent = mergeResult.concurrent;
             mergedDocument = mergeResult.document;
           }
         }
       }
+
+      // The commit is made: its row, before anything else can fail (as MCP
+      // `page_content_apply` records a git apply; the document by field name).
+      await audit('pages:page.save', {
+        fields: ['content'],
+        ...(savedAgainst && GIT_SHA.test(savedAgainst) ? { expected_sha: savedAgainst } : {}),
+        new_sha: sha,
+        ...(commit ? { commit_sha: commit } : {}),
+        committed_to: 'main',
+        ...(mergedWithConcurrent > 0 ? { concurrent: mergedWithConcurrent } : {}),
+        ...(appliedResolutions ? auditResolutions(resolutionList(appliedResolutions)) : {}),
+      });
 
       await ClassmojiService.page.quickUpdate(pageId, {
         updated_at: new Date(),
@@ -1231,6 +1334,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         );
       }
       console.error('Failed to save page:', error);
+      reportActionFailure(error, 'save', page.id);
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }
@@ -1276,13 +1380,21 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       typeof data.theirs_sha === 'string' && data.theirs_sha ? data.theirs_sha : undefined;
 
     try {
+      // The service records a merge for this editor; a conflict merged
+      // nothing and writes no row.
+      const actor = await auditActor(
+        request,
+        { userId: authData.userId, membership: { role } },
+        'pages:page.preview_accept'
+      );
       const result = resolutions
         ? await ClassmojiService.pageContent.resolvePreviewConflicts(actionPage, {
             resolutions,
             ...(expectedOursSha ? { expectedOursSha } : {}),
             ...(expectedTheirsSha ? { expectedTheirsSha } : {}),
+            actor,
           })
-        : await ClassmojiService.pageContent.acceptPreview(actionPage);
+        : await ClassmojiService.pageContent.acceptPreview(actionPage, { actor });
       if (result.merged) {
         // Settle guard: GitHub's Contents API lags a merge by ~1-2s, so an
         // immediate redirect can render pre-accept content under an
@@ -1300,6 +1412,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
               // long to wait before redirecting. A repo we cannot read here
               // must not turn an accept that SUCCEEDED into an error response.
               console.error('[pages] Settle check failed after preview accept:', err);
+              reportError(err, { surface: 'pages.preview_settle', tags: { page_id: page.id } });
               break;
             }
             if (fresh.sha === result.sha) break;
@@ -1351,6 +1464,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         );
       }
       console.error('Failed to accept preview:', error);
+      reportActionFailure(error, 'preview-accept', page.id);
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }
@@ -1360,11 +1474,19 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
 
   if (intent === 'preview-discard') {
     try {
-      await ClassmojiService.pageContent.discardPreview(actionPage);
+      // The service records the deleted branch; one already gone writes none.
+      await ClassmojiService.pageContent.discardPreview(actionPage, {
+        actor: await auditActor(
+          request,
+          { userId: authData.userId, membership: { role } },
+          'pages:page.preview_discard'
+        ),
+      });
       if (liveEnv) await notifyPreviewChanged(liveEnv, pageId);
       return redirect(`/${page.classroom.slug}/${pageId}?notice=preview-discarded`);
     } catch (error: unknown) {
       console.error('Failed to discard preview:', error);
+      reportActionFailure(error, 'preview-discard', page.id);
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }
@@ -1378,9 +1500,12 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         title: data.title as string,
         updated_at: new Date(),
       });
+      // As MCP `page_update` records it: the field, never the title.
+      if (data.title !== page.title) await audit('pages:page.title', { fields: ['title'] });
       if (liveEnv) await notifyPageMeta(liveEnv, pageId, { title: data.title as string });
       return Response.json({ success: true });
     } catch (error: unknown) {
+      reportActionFailure(error, 'update-title', page.id);
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }
@@ -1394,9 +1519,13 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         width: data.width as number,
         updated_at: new Date(),
       });
+      if (data.width !== page.width) {
+        await audit('pages:page.width', { fields: ['width'], width: data.width });
+      }
       if (liveEnv) await notifyPageMeta(liveEnv, pageId, { width: data.width as number });
       return Response.json({ success: true });
     } catch (error: unknown) {
+      reportActionFailure(error, 'update-width', page.id);
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }
@@ -1425,7 +1554,10 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
             ...(coverStyle ? { style: coverStyle } : {}),
           }
         : null;
-      const { sha } = await savePageCoverImage(actionPage, coverImage);
+      const { sha, previous } = await savePageCoverImage(actionPage, coverImage);
+      // As MCP `page_cover_set` records it; none when nothing changed.
+      const coverChange = coverChangeData(coverImage, previous, sha);
+      if (coverChange) await audit('pages:page.cover_set', coverChange);
       await ClassmojiService.page.quickUpdate(pageId, {
         updated_at: new Date(),
       });
@@ -1442,6 +1574,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
           { status: 409 }
         );
       }
+      reportActionFailure(error, 'set-header-image', page.id);
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }
@@ -1465,8 +1598,19 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       }
       // `url` is the repo path (what gets stored); `displayUrl` is the signed
       // URL for showing it right now — the two are never the same string.
-      const { url, displayUrl } = await uploadPageAsset(actionPage, file);
-      const { sha } = await savePageCoverImage(actionPage, { url, position: 50 });
+      // The service records the committed file; this action the cover.
+      const { url, displayUrl } = await uploadPageAsset(
+        actionPage,
+        file,
+        await auditActor(
+          request,
+          { userId: authData.userId, membership: { role } },
+          'pages:page.cover_upload'
+        )
+      );
+      const { sha, previous } = await savePageCoverImage(actionPage, { url, position: 50 });
+      const coverChange = coverChangeData({ url, position: 50 }, previous, sha);
+      if (coverChange) await audit('pages:page.cover_set', coverChange);
       await ClassmojiService.page.quickUpdate(pageId, {
         updated_at: new Date(),
       });
@@ -1496,6 +1640,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         );
       }
       console.error('Failed to upload header image:', error);
+      reportActionFailure(error, 'upload-header-image', page.id);
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }

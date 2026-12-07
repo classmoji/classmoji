@@ -13,6 +13,7 @@
  * like collab/pageSchema.ts, so tools that never write pages never load it.
  */
 
+import { HEADING_LEVEL_PROBLEM } from '@classmoji/page-schema/sections';
 import type { PageContentProblem } from '@classmoji/page-schema/server';
 import { ToolError } from '../mcp/errors.ts';
 
@@ -34,7 +35,9 @@ async function validator(): Promise<Validate> {
     throw new ToolError(
       'internal',
       'Nothing was written: the page content check is unavailable right now. Retry shortly.',
-      'CONTENT_CHECK_UNAVAILABLE'
+      'CONTENT_CHECK_UNAVAILABLE',
+      undefined,
+      { cause: error }
     );
   }
 }
@@ -139,14 +142,21 @@ function hints(problems: PageContentProblem[]): string[] {
   return out;
 }
 
-/** INVALID_CONTENT naming the problems; `fix` says what to do next. */
+/**
+ * INVALID_CONTENT naming the problems; `fix` says what to do next. A refusal
+ * for heading levels alone says so: such a page still opens, but a write
+ * stores only levels 1 to 6.
+ */
 export function invalidContentError(problems: PageContentProblem[], fix: string): ToolError {
   const named = problems.slice(0, MESSAGE_PROBLEMS).map(describe);
   const more = problems.length - named.length;
+  const levelsOnly = problems.every(p => p.problem.startsWith(HEADING_LEVEL_PROBLEM));
   return new ToolError(
     'invalid_params',
     [
-      "Nothing was written: the page editor can't open this content. " +
+      (levelsOnly
+        ? "Nothing was written: a heading's level must be a number from 1 to 6. "
+        : "Nothing was written: the page editor can't open this content. ") +
         `${named.join('; ')}${more > 0 ? `; and ${more} more` : ''}.`,
       ...hints(problems),
       fix,

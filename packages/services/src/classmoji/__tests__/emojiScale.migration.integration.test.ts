@@ -6,6 +6,13 @@
  * end: the statement reads every classroom, so nothing it writes for other
  * classrooms in the database may survive.
  *
+ * Other test files create and delete classrooms while this one runs. A
+ * classroom another file deletes after the statement read it fails the
+ * statement's foreign key: the whole transaction is then tried again (up to
+ * 20 times, pausing a little longer each time; it holds no lock, so it never
+ * waits on another file or makes one wait). The second run is judged on this file's classrooms only, row for
+ * row (another file may remove a classroom's scale meanwhile).
+ *
  *   - a classroom with no rows gets exactly the rows `ensureDefaultScale`
  *     gives a new classroom (SCORE_EMOJI_MAPPINGS);
  *   - a classroom with any row is left exactly as it is;
@@ -35,6 +42,24 @@ const MIGRATION = fileURLToPath(
 );
 
 class Rollback extends Error {}
+
+/** The foreign-key failure of a row whose classroom was deleted meanwhile. */
+const isForeignKeyFailure = (error: unknown) => {
+  const e = error as { code?: string; meta?: { code?: string }; message?: string };
+  return (
+    e?.code === 'P2003' ||
+    e?.meta?.code === '23503' ||
+    /\b23503\b|foreign key constraint/.test(e?.message ?? '')
+  );
+};
+
+/**
+ * Tries of the transaction, for that failure only, with a pause that grows
+ * (50 ms more each time): the full suite deletes classrooms in bursts, and an
+ * immediate retry lands in the same burst.
+ */
+const TRIES = 20;
+const pause = (tries: number) => new Promise(resolve => setTimeout(resolve, 50 * tries));
 
 describe.skipIf(!RUN)('seed_empty_emoji_scales migration (integration)', () => {
   const suite = randomUUID().slice(0, 8);
@@ -83,8 +108,8 @@ describe.skipIf(!RUN)('seed_empty_emoji_scales migration (integration)', () => {
       });
 
     let checked = false;
-    await prisma
-      .$transaction(async tx => {
+    const attempt = () =>
+      prisma.$transaction(async tx => {
         await tx.$executeRawUnsafe(sql);
         const seeded = await rowsOf(tx as typeof prisma, empty);
         expect(seeded).toEqual(
@@ -99,17 +124,31 @@ describe.skipIf(!RUN)('seed_empty_emoji_scales migration (integration)', () => {
           { emoji: 'star', grade: 95, extra_tokens: 0, description: 'mine' },
         ]);
 
-        // Again: nothing more.
-        expect(await tx.$executeRawUnsafe(sql)).toBe(0);
+        // Again: nothing more for either classroom, row for row.
+        const before = [
+          await rowsOf(tx as typeof prisma, empty),
+          await rowsOf(tx as typeof prisma, scaled),
+        ];
+        await tx.$executeRawUnsafe(sql);
+        expect([
+          await rowsOf(tx as typeof prisma, empty),
+          await rowsOf(tx as typeof prisma, scaled),
+        ]).toEqual(before);
         expect(await rowsOf(tx as typeof prisma, empty)).toHaveLength(SCORE_EMOJI_MAPPINGS.length);
         checked = true;
         throw new Rollback();
-      })
-      .catch(error => {
-        if (!(error instanceof Rollback)) throw error;
       });
+    for (let tries = 1; !checked; tries++) {
+      try {
+        await attempt();
+      } catch (error) {
+        if (error instanceof Rollback) break;
+        if (!isForeignKeyFailure(error) || tries >= TRIES) throw error;
+        await pause(tries);
+      }
+    }
     expect(checked).toBe(true);
     // Rolled back: the fixture is as it was made.
     expect(await prisma.emojiMapping.count({ where: { classroom_id: empty } })).toBe(0);
-  });
+  }, 30_000);
 });

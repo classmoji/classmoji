@@ -92,7 +92,7 @@ describe.skipIf(!RUN)('class invite link (integration)', () => {
     await joinLink.updateJoinLink(classY, { enabled: true });
     const a = await makeUser('a');
 
-    const result = await joinLink.joinByCode({ userId: a, code: codeX! });
+    const result = await joinLink.joinByCode({ userId: a, code: codeX!, inviteClaim: null });
     expect(result.status).toBe('joined');
     expect(result.status === 'joined' && result.classroom.id).toBe(classX);
     expect(await rolesIn(classX, a)).toEqual(['STUDENT:false']);
@@ -102,8 +102,10 @@ describe.skipIf(!RUN)('class invite link (integration)', () => {
   it("does not let user B's join touch user A, and a second join writes nothing", async () => {
     const { code } = await joinLink.getJoinLink(classX);
     const b = await makeUser('b');
-    expect((await joinLink.joinByCode({ userId: b, code: code! })).status).toBe('joined');
-    const again = await joinLink.joinByCode({ userId: b, code: code! });
+    expect((await joinLink.joinByCode({ userId: b, code: code!, inviteClaim: null })).status).toBe(
+      'joined'
+    );
+    const again = await joinLink.joinByCode({ userId: b, code: code!, inviteClaim: null });
     expect(again.status).toBe('already_member');
     expect(await rolesIn(classX, b)).toEqual(['STUDENT:false']);
     const members = await prisma.classroomMembership.count({ where: { classroom_id: classX } });
@@ -116,7 +118,7 @@ describe.skipIf(!RUN)('class invite link (integration)', () => {
     await prisma.classroomMembership.create({
       data: { classroom_id: classX, user_id: teacher, role: 'TEACHER', has_accepted_invite: true },
     });
-    const result = await joinLink.joinByCode({ userId: teacher, code: code! });
+    const result = await joinLink.joinByCode({ userId: teacher, code: code!, inviteClaim: null });
     expect(result.status).toBe('already_member');
     expect(await rolesIn(classX, teacher)).toEqual(['TEACHER:true']);
   });
@@ -124,9 +126,9 @@ describe.skipIf(!RUN)('class invite link (integration)', () => {
   it('sends an account without a verified email to registration', async () => {
     const { code } = await joinLink.getJoinLink(classX);
     const unverified = await makeUser('unverified', { verified: false });
-    expect((await joinLink.joinByCode({ userId: unverified, code: code! })).status).toBe(
-      'needs_email'
-    );
+    expect(
+      (await joinLink.joinByCode({ userId: unverified, code: code!, inviteClaim: null })).status
+    ).toBe('needs_email');
     expect(await rolesIn(classX, unverified)).toEqual([]);
   });
 
@@ -140,10 +142,35 @@ describe.skipIf(!RUN)('class invite link (integration)', () => {
         student_name: 'Rostered',
       },
     });
-    const result = await joinLink.joinByCode({ userId: rostered, code: code! });
+    const result = await joinLink.joinByCode({ userId: rostered, code: code!, inviteClaim: null });
     expect(result.status === 'joined' && result.matchedRosterInvite).toBe(true);
     expect(await rolesIn(classY, rostered)).toEqual(['STUDENT:false']);
     expect(await prisma.classroomInvite.count({ where: { classroom_id: classY } })).toBe(0);
+  });
+
+  it('says whether the write changed anything, from the state it replaced', async () => {
+    const z = await makeClassroom('changed');
+    // Off already: saving off again changes nothing.
+    expect(await joinLink.updateJoinLink(z, { enabled: false })).toEqual({
+      enabled: false,
+      code: null,
+      changed: false,
+    });
+    const on = await joinLink.updateJoinLink(z, { enabled: true });
+    expect(on).toMatchObject({ enabled: true, changed: true });
+    expect(await joinLink.updateJoinLink(z, { enabled: true })).toEqual({ ...on, changed: false });
+    // A reset always replaces the code.
+    const reset = await joinLink.updateJoinLink(z, { reset: true });
+    expect(reset.changed).toBe(true);
+    expect(reset.code).not.toBe(on.code);
+    // Two owners turning it off at once: exactly one of the writes changed it.
+    const both = await Promise.all([
+      joinLink.updateJoinLink(z, { enabled: false }),
+      joinLink.updateJoinLink(z, { enabled: false }),
+    ]);
+    expect(both.map(result => result.changed).sort()).toEqual([false, true]);
+    // Classroom X is untouched by Z's writes.
+    expect((await joinLink.getJoinLink(classX)).enabled).toBe(true);
   });
 
   it('stops the old code on reset, and lets nobody in while off', async () => {
@@ -151,14 +178,20 @@ describe.skipIf(!RUN)('class invite link (integration)', () => {
     const reset = await joinLink.updateJoinLink(classX, { reset: true });
     expect(reset.code).not.toBe(oldCode);
     const c = await makeUser('c');
-    expect((await joinLink.joinByCode({ userId: c, code: oldCode! })).status).toBe('inactive');
+    expect(
+      (await joinLink.joinByCode({ userId: c, code: oldCode!, inviteClaim: null })).status
+    ).toBe('inactive');
 
     await joinLink.updateJoinLink(classX, { enabled: false });
-    expect((await joinLink.joinByCode({ userId: c, code: reset.code! })).status).toBe('inactive');
+    expect(
+      (await joinLink.joinByCode({ userId: c, code: reset.code!, inviteClaim: null })).status
+    ).toBe('inactive');
     // Off keeps the code: back on, the same link works again.
     const back = await joinLink.updateJoinLink(classX, { enabled: true });
     expect(back.code).toBe(reset.code);
-    expect((await joinLink.joinByCode({ userId: c, code: reset.code! })).status).toBe('joined');
+    expect(
+      (await joinLink.joinByCode({ userId: c, code: reset.code!, inviteClaim: null })).status
+    ).toBe('joined');
   });
 
   it.each([
@@ -170,15 +203,67 @@ describe.skipIf(!RUN)('class invite link (integration)', () => {
     const { code } = await joinLink.updateJoinLink(classroomId, { enabled: true });
     await prisma.classroom.update({ where: { id: classroomId }, data: change });
     const d = await makeUser(`closed-${randomUUID().slice(0, 4)}`);
-    expect((await joinLink.joinByCode({ userId: d, code: code! })).status).toBe('inactive');
+    expect((await joinLink.joinByCode({ userId: d, code: code!, inviteClaim: null })).status).toBe(
+      'inactive'
+    );
     expect(await rolesIn(classroomId, d)).toEqual([]);
   });
+
+  it(
+    'a toggle does not wait behind an open insert referencing the classroom',
+    { timeout: 20_000 },
+    async () => {
+      const classroomId = await makeClassroom(`lock-${randomUUID().slice(0, 4)}`);
+      // The code exists first: toggling the switch then writes no key column.
+      await joinLink.updateJoinLink(classroomId, { enabled: true });
+
+      // A transaction that inserts a row referencing the classroom (as a
+      // team-set run or a form response does) holds a key-share lock on the
+      // classroom row until it ends. Kept open until released (at most 4 s).
+      let release!: () => void;
+      const released = new Promise<void>(resolve => (release = resolve));
+      let ready!: () => void;
+      const started = new Promise<void>(resolve => (ready = resolve));
+      const holder = prisma.$transaction(
+        async tx => {
+          await tx.module.create({ data: { classroom_id: classroomId, title: `held ${suite}` } });
+          ready();
+          await released;
+        },
+        { maxWait: 10_000, timeout: 30_000 }
+      );
+      await Promise.race([started, holder]);
+      const bound = setTimeout(release, 4_000);
+      try {
+        // The holder really holds a lock FOR UPDATE would wait behind.
+        await expect(
+          prisma.$transaction(async tx => {
+            await tx.$executeRaw`SET LOCAL lock_timeout = '300ms'`;
+            await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${classroomId} FOR UPDATE`;
+          })
+        ).rejects.toThrow();
+
+        const start = performance.now();
+        const off = await joinLink.updateJoinLink(classroomId, { enabled: false });
+        const ms = performance.now() - start;
+        expect(off).toMatchObject({ enabled: false, changed: true });
+        // Done while the holder is still open, without waiting for it.
+        expect(ms).toBeLessThan(2_000);
+      } finally {
+        clearTimeout(bound);
+        release();
+        await holder;
+      }
+    }
+  );
 
   it('refuses malformed and unknown codes alike', async () => {
     const e = await makeUser('e');
     for (const code of ['', 'short', '../../etc', 'A'.repeat(65), 'ZZZZZZZZZZZZZZZZ']) {
       expect((await joinLink.findJoinableClassroom(code)).ok).toBe(false);
-      expect((await joinLink.joinByCode({ userId: e, code })).status).toBe('inactive');
+      expect((await joinLink.joinByCode({ userId: e, code, inviteClaim: null })).status).toBe(
+        'inactive'
+      );
     }
   });
 });

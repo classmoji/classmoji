@@ -29,11 +29,19 @@ vi.mock('@classmoji/services', () => ({
     quizAttempt: { findById: (...a: unknown[]) => attemptFindByIdMock(...a) },
     quizChat: { readRuntimeState: (...a: unknown[]) => readRuntimeStateMock(...a) },
     quizGrading: { closeExpiredAttempt: (...a: unknown[]) => closeExpiredMock(...a) },
-    audit: { create: (...a: unknown[]) => auditCreateMock(...a) },
+    audit: {
+      create: (...a: unknown[]) => auditCreateMock(...a),
+      record: (row: unknown) =>
+        import('../../../__tests__/support/auditRecord.ts').then(m =>
+          m.recordThrough(r => auditCreateMock(r))(row)
+        ),
+    },
   },
 }));
 
-vi.mock('~/utils/helpers', () => ({
+// The real audit funnel (it reads the session for who is viewing as the user).
+vi.mock('~/utils/helpers', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/utils/helpers')>()),
   assertClassroomAccess: (...a: unknown[]) => assertAccessMock(...a),
 }));
 
@@ -47,6 +55,13 @@ vi.mock('~/utils/classroomProFlag.server', () => ({
 
 vi.mock('@classmoji/auth/server', () => ({
   getAuthSession: (...a: unknown[]) => getAuthSessionMock(...a),
+  // Re-exported by ~/utils/helpers; unused here.
+  resolveHighestMembership: vi.fn(),
+  assertClassroomAccess: vi.fn(),
+  assertClassroomMutationAllowed: vi.fn(),
+  formMutationBlocked: vi.fn(),
+  requireStudentAccess: vi.fn(),
+  assertProTier: vi.fn(),
 }));
 
 // The real shared Trigger rule: each test sets the env it runs under.
@@ -405,6 +420,20 @@ describe('api.quiz-chat.session — refusals', () => {
     }
   });
 
+  it("refuses another member's attempt with the 403 even when its audit row cannot be written", async () => {
+    signInAs(OTHER, { role: 'TEACHER' });
+    attemptFindByIdMock.mockResolvedValue(attemptRow());
+    auditCreateMock.mockRejectedValue(new Error('audit down'));
+    quizzesVisibleMock.mockResolvedValue(true);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await post({ attemptId: ATTEMPT_ID });
+
+    expect(response.status).toBe(403);
+    expect(auditCreateMock).toHaveBeenCalledTimes(2);
+    expectNothingStarted();
+  });
+
   it('refuses a "View As" session on an attempt the viewed student does not own', async () => {
     signInAs(OTHER, { impersonatedBy: 'admin-1' });
 
@@ -455,6 +484,7 @@ describe('api.quiz-chat.session — refusals', () => {
       userId: STUDENT,
       role: 'STUDENT',
       surface: 'session',
+      impersonatedBy: null,
     });
     expectNothingStarted();
   });

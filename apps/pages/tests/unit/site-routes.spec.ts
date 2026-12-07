@@ -121,6 +121,143 @@ test.describe('the class-site route tree', () => {
   });
 });
 
+test.describe("the web app's page address, `/{classroomSlug}/pages/{pageId}`", () => {
+  const ALIAS = 'alias/pagePath.ts';
+  const PAGE_ID = '3b8f2c1e-7a4d-4e5b-9c6f-1d2e3f4a5b6c';
+
+  test('reaches the alias route, alone', () => {
+    // Alone: it must not sit under the `$classroomSlug` layout, whose loader
+    // would run on a client navigation.
+    expect(chainFor(`/cs52-26f/pages/${PAGE_ID}`)).toEqual([ALIAS]);
+    expect(leafFor(`/cs52-26f/pages/${PAGE_ID}/`)).toBe(ALIAS);
+  });
+
+  test('takes nothing from the routes around it', () => {
+    // One more static segment: the page list API keeps its address.
+    expect(leafFor('/api/pages/cs52-26f')).not.toBe(ALIAS);
+    expect(leafFor('/api/pages/cs52-26f')).toContain('api.pages.$classroomSlug');
+    // A page view, a page whose id is the word, and the forms tree.
+    expect(leafFor(`/cs52-26f/${PAGE_ID}`)).toContain('$classroomSlug.$pageId');
+    expect(leafFor('/cs52-26f/pages')).toContain('$classroomSlug.$pageId');
+    expect(leafFor('/cs52-26f/forms/waitlist')).toBe('forms/fill/fill.tsx');
+    expect(leafFor(`/_render/page/${PAGE_ID}`)).toBe('render/page.tsx');
+  });
+
+  test('never takes an address of the class-site tree', () => {
+    // `/_site/pages/{pageSlug}` scores the SAME against the alias as against the
+    // site's page route. Declaration order decides, which is why the alias is
+    // declared last in `app/routes.ts`.
+    expect(leafFor('/_site/pages/syllabus')).toBe('site/page.tsx');
+    expect(leafFor(`${SITE}/pages`)).toBe('site/page.tsx');
+    expect(leafFor(`${SITE}/pages/${PAGE_ID}`)).toBe('site/not-found.tsx');
+    // The same shape on a class site is the site tree's own route for it.
+    expect(leafFor(`${SITE}/cs52-26f/pages/${PAGE_ID}`)).toBe('site/pagePath.tsx');
+  });
+
+  test('redirects on this host, with the params React Router decodes from the path', async () => {
+    // The params are taken from the real match, so this covers the decoding a
+    // hand-built `params` would skip: `%2F` (and `%252F`, decoded twice) reach
+    // the loader as `/`.
+    const { loader } = await import('../../app/alias/pagePath.ts');
+    const origin = 'https://pages.classmoji.test';
+    const cases: Array<[path: string, location: string]> = [
+      [`/cs52-26f/pages/${PAGE_ID}`, `/cs52-26f/${PAGE_ID}`],
+      ['/%2Fevil.example/pages/x', '/%2Fevil.example/x'],
+      ['/%252F%252Fevil.example/pages/x', '/%2F%2Fevil.example/x'],
+      ['/%5Cevil.example/pages/x', '/%5Cevil.example/x'],
+      ['/cs52/pages/%2F%2Fevil.example', '/cs52/%2F%2Fevil.example'],
+    ];
+    for (const [pathname, location] of cases) {
+      const match = matchRoutes(routes, pathname)?.at(-1);
+      expect(match?.route.id, pathname).toBe(ALIAS);
+      const response = (loader as unknown as (args: unknown) => Response)({
+        request: new Request(`${origin}${pathname}`),
+        url: new URL(`${origin}${pathname}`),
+        params: match!.params,
+      });
+      expect(response.status, pathname).toBe(302);
+      expect(response.headers.get('Location'), pathname).toBe(location);
+      expect(new URL(location, origin).origin, pathname).toBe(origin);
+    }
+    // A path that already names a host is not this route's at all.
+    expect(matchRoutes(routes, '//evil.example/pages/x')?.at(-1)?.route.id).not.toBe(ALIAS);
+  });
+});
+
+test.describe("the web app's page address on a class site, `/{classroomSlug}/pages/{pageId}`", () => {
+  const PAGE_PATH = 'site/pagePath.tsx';
+  const PAGE_ID = '3b8f2c1e-7a4d-4e5b-9c6f-1d2e3f4a5b6c';
+
+  test('reaches its route, inside the site layout', () => {
+    // Inside the layout: its 404 is the layout boundary's branded not-found.
+    const chain = chainFor(`${SITE}/dartmouth-cs52-26f/pages/${PAGE_ID}`);
+    expect(chain.at(-1)).toBe(PAGE_PATH);
+    expect(chain).toContain('site/layout.tsx');
+    expect(leafFor(`${SITE}/dartmouth-cs52-26f/pages/${PAGE_ID}/`)).toBe(PAGE_PATH);
+    // `pages` matches in any case, as every static segment does.
+    expect(leafFor(`${SITE}/dartmouth-cs52-26f/PAGES/${PAGE_ID}`)).toBe(PAGE_PATH);
+  });
+
+  test('every other site address keeps its module', () => {
+    expect(leafFor(`${SITE}`)).toBe('site/home.tsx');
+    expect(leafFor(`${SITE}/syllabus`)).toBe('site/page.tsx');
+    expect(leafFor(`${SITE}/pages`)).toBe('site/page.tsx');
+    expect(leafFor(`${SITE}/sign-in`)).toBe('site/sign-in.tsx');
+    expect(leafFor(`${SITE}/schedule`)).toBe('site/schedule.tsx');
+    expect(leafFor(`${SITE}/app`)).toBe('site/app.tsx');
+    expect(leafFor(`${SITE}/robots.txt`)).toBe('site/robots.ts');
+    // One segment short, one too many, or no `pages`: still the splat.
+    for (const pathname of [
+      `${SITE}/pages/${PAGE_ID}`,
+      `${SITE}/dartmouth-cs52-26f/pages`,
+      `${SITE}/dartmouth-cs52-26f/pages/${PAGE_ID}/more`,
+      `${SITE}/dartmouth-cs52-26f/page/${PAGE_ID}`,
+      `${SITE}/dartmouth-cs52-26f/forms/cs52-waitlist`,
+      `${SITE}/a/b`,
+      // A `%2F` stays inside its segment while React Router matches.
+      `${SITE}/dartmouth-cs52-26f%2Fpages/${PAGE_ID}`,
+    ]) {
+      expect(leafFor(pathname), pathname).toBe('site/not-found.tsx');
+    }
+  });
+
+  test('the forms bridge keeps `/forms/pages/…`, a form slugged `pages`', () => {
+    // `forms/*` scores below this route, so `forms/pages/{x}` would be taken
+    // from the bridge without its two-segment entry
+    // (`forms/:formSlug/:formSubpath`), which ties with this route and wins by
+    // being declared first.
+    for (const pathname of [
+      `${SITE}/forms/pages`,
+      `${SITE}/forms/pages/verify`,
+      `${SITE}/forms/pages/delivery`,
+      `${SITE}/forms/pages/${PAGE_ID}`,
+      `${SITE}/forms/pages/verify/`,
+      `${SITE}/forms/PAGES/verify`,
+      `${SITE}/forms/pages/a/b`,
+      `${SITE}/Forms/pages/verify`,
+      `${SITE}/forms/cs52-waitlist/verify`,
+    ]) {
+      expect(leafFor(pathname), pathname).toBe('site/forms.ts');
+    }
+    // That entry names both segments, the slug in the case it was sent.
+    const entry = matchRoutes(routes, `${SITE}/forms/PAGES/verify`)!.at(-1)!;
+    expect(entry.params).toMatchObject({
+      subdomain: 'cs52',
+      formSlug: 'PAGES',
+      formSubpath: 'verify',
+    });
+    // One or three segments: still the splat.
+    expect(matchRoutes(routes, `${SITE}/forms/pages`)!.at(-1)!.params['*']).toBe('pages');
+    expect(matchRoutes(routes, `${SITE}/forms/pages/a/b`)!.at(-1)!.params['*']).toBe('pages/a/b');
+  });
+
+  test('the top-level alias never takes a site address, and this route no top-level one', () => {
+    expect(leafFor('/_site/pages/syllabus')).toBe('site/page.tsx');
+    expect(leafFor(`/cs52-26f/pages/${PAGE_ID}`)).toBe('alias/pagePath.ts');
+    expect(leafFor(`/_site/cs52/pages/${PAGE_ID}`)).toBe('site/not-found.tsx');
+  });
+});
+
 test.describe('the not-found route module', () => {
   test('its loader throws a 404 carrying the site headers', async () => {
     const { loader } = await import('../../app/site/not-found.tsx');

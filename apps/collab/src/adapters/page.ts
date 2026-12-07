@@ -24,6 +24,7 @@ import { pageContentToYDoc, yDocToBlocks } from '@classmoji/page-schema/server';
 import type { PageSnapshotContent } from '@classmoji/collab';
 import { itemHash, pageView } from '@classmoji/collab/hash';
 import { AGENT_TOUCHED_MAX } from '@classmoji/collab';
+import { reportError } from '@classmoji/utils/error-report';
 
 import {
   CollabHttpError,
@@ -298,8 +299,9 @@ export function createPageAdapter(
       const page = await deps.findPage(docId);
       if (!page) return { ok: false, reason: 'not-found' };
       const role = await deps.findRole(userId, page.classroom_id);
-      // A member's refusal is audited (classroomId + role); a non-member's isn't.
-      const member = role ? { classroomId: page.classroom_id, role } : {};
+      // A refusal is audited in the page's classroom: a member's with their
+      // role, someone who holds none there as the classroom's non-member row.
+      const member = { classroomId: page.classroom_id, role: role ?? null };
       if (!page.classroom.collab_enabled)
         return { ok: false, reason: 'collab-disabled', ...member };
       if (!canEditPages(role)) return { ok: false, reason: 'forbidden', ...member };
@@ -498,10 +500,16 @@ export function createPageAdapter(
         console.error(
           `[collab] OUTSIDE PUSH NOT MERGED: page ${page.id} has no readable merge base (before=${before ?? '-'}, source_sha=${baseSha ?? '-'}); live doc kept`
         );
-        throw new CollabHttpError(409, {
+        const refusal = new CollabHttpError(409, {
           error: 'no-merge-base',
           message: 'No readable merge base for the outside push; the live page was kept',
         });
+        // The outside change stays out of the live page until someone acts.
+        reportError(refusal, {
+          surface: 'collab.external_merge',
+          tags: { kind: 'page', doc_id: page.id },
+        });
+        throw refusal;
       }
 
       const base = throughSchema(baseRaw.blocks, normalize, 'merge base');

@@ -689,6 +689,12 @@ jobs:
               "CLASSMOJI_EGRESS_IPS",
               // Gitlab approval emails are queued as a Trigger.dev task.
               "TRIGGER_SECRET_KEY",
+              // Server and browser error tracking (Sentry); off without it.
+              "SENTRY_DSN",
+              // The browser relay (apps/errors). Unset: browsers report to
+              // Sentry directly. A deploy never deletes a secret, so turning it
+              // off means `wrangler secret delete SENTRY_TUNNEL_URL` too.
+              "SENTRY_TUNNEL_URL",
             ];
             const allowed = [...required, ...optional];
 

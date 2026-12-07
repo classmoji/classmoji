@@ -4,15 +4,23 @@ import { Skeleton } from 'antd';
 
 import GradesTable from './GradesTable';
 import { ClassmojiService } from '@classmoji/services';
-import { quizAttemptGrade, quizStanding, type GradedItem } from '@classmoji/utils';
+import {
+  STAFF_NOTE_MAX_CHARS,
+  isLetterOverrideAllowed,
+  quizAttemptGrade,
+  quizStanding,
+  type GradedItem,
+} from '@classmoji/utils';
 import { addAuditLog, addClassroomAuditLog } from '~/utils/helpers';
 import { pickOwnerOnlyContactFields } from '~/utils/studentFields.server';
+import { auditActor } from '~/utils/auditActor.server';
 import {
   requireClassroomAdmin,
   requireClassroomStaff,
   assertClassroomMutationAllowed,
 } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 /** A grade item as the table reads it, and nothing more. */
 const projectGradedItem = (item: GradedItem): GradedItem => ({
@@ -40,7 +48,11 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   // OWNER and TEACHER. Letter grades are a teaching-staff surface rather than
   // an owner-only one, and this route is served under both the /admin and
   // /teacher prefixes.
-  const { classroom, membership } = await requireClassroomStaff(request, classSlug!, {
+  const {
+    userId: viewerId,
+    classroom,
+    membership,
+  } = await requireClassroomStaff(request, classSlug!, {
     resourceType: 'GRADES',
     action: 'view_grades',
   });
@@ -142,7 +154,14 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
         memberships.map(m => ({
           id: m.id,
           user_id: m.user_id,
-          letter_grade: m.letter_grade,
+          // Neither for the viewer's own row (below): staff-only until release.
+          letter_grade: m.user_id === viewerId ? null : m.letter_grade,
+          // The private staff note (row's note button). Owner and teacher, the
+          // same two roles as this page and the student report that also shows
+          // it; never the note about the viewer (staff who are also enrolled),
+          // whose own row takes no override or note (the action refuses it).
+          comment: m.user_id === viewerId ? null : m.comment,
+          ...(m.user_id === viewerId ? { is_viewer: true } : {}),
         }))
       ),
     // The columns: every published assignment, grouped under its module in the
@@ -262,11 +281,12 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     return { quiz, form };
   });
 
-  addAuditLog({
+  await addAuditLog({
     request,
     params,
     action: 'VIEW',
     resourceType: 'CLASS_GRADES_SCREEN',
+    metadata: { tool: 'web:grades.view' },
   });
 
   return {
@@ -282,19 +302,33 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
 const gradebookBase = (pathname: string) =>
   /^(\/[^/]+\/[^/]+\/grades)(?:\/submissions\/[^/]+)?\/?$/.exec(pathname)?.[1] ?? null;
 
+/** A save of a submission's feedback (api.gitRepoAssignment `saveFeedback`). */
+const isFeedbackSave = (formAction: string | undefined) => {
+  if (!formAction) return false;
+  const url = new URL(formAction, 'http://localhost');
+  return (
+    url.pathname.startsWith('/api/gitRepoAssignment/') &&
+    url.searchParams.get('action') === 'saveFeedback'
+  );
+};
+
 /**
  * Opening, walking and closing the submission panel is a path change under
  * the gradebook with the same search params: the gradebook's data has not
- * changed, so its (heavy) loader is skipped. Anything else keeps the default:
- * a submission (a grade, a regrade resolution) or a revalidation still
- * reloads it.
+ * changed, so its (heavy) loader is skipped. So is a feedback save from the
+ * panel: the gradebook shows no feedback, and each reload would record
+ * another view of it (the panel's own loader still runs). Anything else
+ * keeps the default: a submission (a grade, a regrade resolution) or a
+ * revalidation still reloads it.
  */
 export const shouldRevalidate = ({
   currentUrl,
   nextUrl,
   formMethod,
+  formAction,
   defaultShouldRevalidate,
 }: ShouldRevalidateFunctionArgs) => {
+  if (formMethod && isFeedbackSave(formAction)) return false;
   const from = gradebookBase(currentUrl.pathname);
   if (
     !formMethod &&
@@ -385,11 +419,19 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'GRADES',
     action: 'update_grades',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.grades'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();
   if (data?.intent === 'set-final-grades-released') {
     return setFinalGradesReleased(request, classSlug!, data.final_grades_released);
+  }
+  if (data?.intent === 'update-comment') {
+    return updateStaffNote(request, { userId, classroom, role: membership!.role }, data);
   }
 
   const membershipId = typeof data?.membership_id === 'string' ? data.membership_id : null;
@@ -400,6 +442,25 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   if (!membershipId || !letterGradeIsValid) {
     return { error: 'Invalid request.' };
   }
+  // An override is one of the classroom's own letters; the Override column
+  // offers only those, and a hand-made request cannot store another.
+  if (
+    rawLetterGrade &&
+    !isLetterOverrideAllowed(
+      rawLetterGrade,
+      await ClassmojiService.letterGradeMapping.findByClassroomId(classroom.id)
+    )
+  ) {
+    return { error: 'That letter is not on this classroom’s scale.' };
+  }
+
+  const target = await studentOfRow(
+    request,
+    { userId, classroom, role: membership!.role },
+    membershipId
+  );
+  if ('refused' in target) return target.refused;
+  const studentId = target.studentId;
 
   // Authorization binds to `params.class`, but the membership id arrives in the
   // JSON body — so the write is bound to `{ id, classroom_id }` and only counts
@@ -409,7 +470,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   const updated = await ClassmojiService.classroomMembership.updateInClassroom(
     membershipId,
     classroom.id,
-    { letter_grade: rawLetterGrade ? rawLetterGrade : null }
+    { letter_grade: rawLetterGrade ? rawLetterGrade : null },
+    { role: 'STUDENT' }
   );
 
   if (!updated) {
@@ -421,14 +483,16 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   // mutations follow. The loader logs a VIEW; this is the surface's only write,
   // and it now has a second role that can reach it.
   await addClassroomAuditLog({
+    request,
     classroomId: classroom.id,
     userId,
     role: membership!.role,
     action: 'UPDATE',
     resourceType: 'GRADES',
-    resourceId: membershipId,
+    resourceId: studentId,
     metadata: {
       tool: 'web:grades.update_letter_grade',
+      membership_id: membershipId,
       letter_grade: rawLetterGrade ? rawLetterGrade : null,
     },
   });
@@ -439,13 +503,82 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 };
 
 /**
+ * The student a body's membership id names, read bound to this classroom (a
+ * row about a student names them by user id). Nobody sets their own letter or
+ * the note about themselves (someone who is both staff and a student here),
+ * as nobody waives their own late penalty: that refusal is recorded.
+ */
+const studentOfRow = async (
+  request: Request,
+  caller: { userId: string; classroom: { id: string }; role: string },
+  membershipId: string
+): Promise<{ studentId: string | null } | { refused: { error: string } }> => {
+  const studentId = await ClassmojiService.classroomMembership.findUserIdInClassroom(
+    membershipId,
+    caller.classroom.id
+  );
+  if (studentId !== null && studentId === caller.userId) {
+    await recordRefusal(request, caller, { tool: 'web:admin.grades', reason: 'self' });
+    return { refused: { error: 'You cannot set your own letter or note.' } };
+  }
+  return { studentId };
+};
+
+/**
+ * The private staff note on one student (the row's note button), the same
+ * note the student report edits. Owner and teacher: this action's gate. The
+ * membership id arrives in the body, so the write is bound to this classroom
+ * and counts only when it matched a row; an empty note clears it.
+ */
+const updateStaffNote = async (
+  request: Request,
+  caller: { userId: string; classroom: { id: string }; role: string },
+  data: { membership_id?: unknown; comment?: unknown }
+) => {
+  const membershipId = typeof data.membership_id === 'string' ? data.membership_id : null;
+  // An empty note is legitimate (it clears it), so the type is checked, not truthiness.
+  if (!membershipId || typeof data.comment !== 'string') return { error: 'Invalid request.' };
+  if (data.comment.length > STAFF_NOTE_MAX_CHARS) {
+    return {
+      error: `A note can be at most ${STAFF_NOTE_MAX_CHARS.toLocaleString('en-US')} characters.`,
+    };
+  }
+  const comment = data.comment;
+  const target = await studentOfRow(request, caller, membershipId);
+  if ('refused' in target) return target.refused;
+
+  const updated = await ClassmojiService.classroomMembership.updateInClassroom(
+    membershipId,
+    caller.classroom.id,
+    { comment },
+    { role: 'STUDENT' }
+  );
+  if (!updated) return { error: 'Student not found.' };
+  // The note's text is private: the row says who changed it and when, never what it says.
+  await addClassroomAuditLog({
+    request,
+    classroomId: caller.classroom.id,
+    userId: caller.userId,
+    role: caller.role,
+    action: 'UPDATE',
+    resourceType: 'GRADES',
+    resourceId: target.studentId,
+    metadata: {
+      tool: 'web:grades.update_comment',
+      membership_id: membershipId,
+      cleared: comment === '',
+    },
+  });
+  return { success: true, intent: 'update-comment' };
+};
+
+/**
  * Release (or hide) every student's final grade at once: the gradebook's
- * Letter column, letter overrides included, which students otherwise never
- * see. OWNER only: the gradebook admits teachers, so this intent carries its
+ * Override where set, else its Letter, which students otherwise never see. OWNER only: the gradebook admits teachers, so this intent carries its
  * own owner gate (a refused attempt is audited by the gate).
  */
 const setFinalGradesReleased = async (request: Request, classSlug: string, released: unknown) => {
-  const { userId, classroom, membership } = await requireClassroomAdmin(request, classSlug, {
+  const gate = await requireClassroomAdmin(request, classSlug, {
     resourceType: 'GRADES',
     action: 'release_final_grades',
   });
@@ -453,22 +586,18 @@ const setFinalGradesReleased = async (request: Request, classSlug: string, relea
     return { error: 'Invalid request.' };
   }
 
-  await ClassmojiService.classroom.updateSettings(classroom.id, {
-    final_grades_released: released,
-  });
-
-  await addClassroomAuditLog({
-    classroomId: classroom.id,
-    userId,
-    role: membership!.role,
-    action: 'UPDATE',
-    resourceType: 'GRADES',
-    resourceId: classroom.id,
-    metadata: {
-      tool: released ? 'web:grades.release_final_grades' : 'web:grades.hide_final_grades',
-      final_grades_released: released,
-    },
-  });
+  // The settings service records the change on the GRADES row this intent
+  // always wrote (none when the setting already had that value).
+  await ClassmojiService.classroom.updateSettings(
+    gate.classroom.id,
+    { final_grades_released: released },
+    await auditActor(
+      request,
+      gate,
+      released ? 'web:grades.release_final_grades' : 'web:grades.hide_final_grades'
+    ),
+    { resourceType: 'GRADES', topLevelFields: ['final_grades_released'] }
+  );
 
   return { success: true, final_grades_released: released };
 };

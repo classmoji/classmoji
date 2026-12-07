@@ -17,6 +17,7 @@ import {
   isImpersonatingSession,
 } from '~/utils/impersonationSession';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 // DB-only read: the exact cleanup plan the action would execute, so the modal
 // can show it before the user confirms. No GitHub calls — same plan, one source.
@@ -254,6 +255,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     resourceType: 'SETTINGS',
     action: 'delete_classroom',
   });
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.settings.danger-zone'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   // namedAction consumes the request body for the action name lookup only when
@@ -362,9 +368,12 @@ const removeClassroomHandler = async (
   // `deleteById` removes the classroom's stored media first and refuses to
   // delete the classroom when that fails: with the rows gone nothing would name
   // the files any more. Same answer as a failed GitHub cleanup — nothing
-  // deleted from the classroom, try again.
+  // deleted from the classroom, try again. The delete cascades the classroom's
+  // audit rows with it; `deleteById` records the deletion itself, with the
+  // requester as its actor, in the platform audit log, in the same
+  // transaction: if that row cannot be written, nothing is deleted.
   try {
-    await ClassmojiService.classroom.deleteById(classroom.id);
+    await ClassmojiService.classroom.deleteById(classroom.id, { actorId: requesterUserId });
   } catch (error: unknown) {
     console.error('Classroom delete failed:', error);
     return {

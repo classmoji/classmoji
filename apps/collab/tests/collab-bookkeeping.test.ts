@@ -273,25 +273,126 @@ describe('audit', () => {
       // The same resource type the MCP page tools and checkpoints write.
       resourceType: 'PAGES',
       resourceId: PAGE,
+      data: { tool: 'collab' },
     });
     a.destroy();
     await waitFor(() => server.audit.entries.some(e => e.action === 'COLLAB_LEAVE'), 3000, 'leave');
   });
 
-  it('records ACCESS_DENIED for a refused member, nothing for a non-member', async () => {
+  it('records ACCESS_DENIED for a refused member with their role', async () => {
     const student = open(ROOM, { userId: 'student-1' });
     await waitFor(() => student.authFailures.length > 0, 3000, 'refusal');
-    const stranger = open(ROOM, { userId: 'stranger' });
-    await waitFor(() => stranger.authFailures.length > 0, 3000, 'refusal');
     await waitFor(() => server.audit.entries.length > 0, 3000, 'audit');
     expect(server.audit.entries).toEqual([
-      expect.objectContaining({
+      {
         action: 'ACCESS_DENIED',
         userId: 'student-1',
+        classroomId: CLASSROOM_ID,
         role: 'STUDENT',
-        data: { reason: 'forbidden' },
-      }),
+        // The joins' own name for the doc, not a collab-only one.
+        resourceType: 'PAGES',
+        resourceId: PAGE,
+        data: { tool: 'collab', reason: 'forbidden' },
+      },
     ]);
+    expect(server.audit.nonMemberRefusals).toEqual([]);
+  });
+
+  it('names the admin viewing as the user on JOIN and LEAVE, and only then', async () => {
+    server.sessions.viewedAs.set('teacher-1', 'admin-1');
+    const a = open();
+    await a.synced;
+    await waitFor(() => server.audit.entries.length > 0, 3000, 'join');
+    a.destroy();
+    await waitFor(() => server.audit.entries.some(e => e.action === 'COLLAB_LEAVE'), 3000, 'leave');
+    for (const action of ['COLLAB_JOIN', 'COLLAB_LEAVE']) {
+      expect(server.audit.entries.find(e => e.action === action)).toEqual({
+        action,
+        userId: 'teacher-1',
+        classroomId: CLASSROOM_ID,
+        role: 'TEACHER',
+        resourceType: 'PAGES',
+        resourceId: PAGE,
+        data: { tool: 'collab' },
+        impersonatedBy: 'admin-1',
+      });
+    }
+
+    server.audit.entries.length = 0;
+    server.sessions.viewedAs.clear();
+    const own = open();
+    await own.synced;
+    await waitFor(() => server.audit.entries.length > 0, 3000, 'own join');
+    expect(server.audit.entries[0]).toEqual({
+      action: 'COLLAB_JOIN',
+      userId: 'teacher-1',
+      classroomId: CLASSROOM_ID,
+      role: 'TEACHER',
+      resourceType: 'PAGES',
+      resourceId: PAGE,
+      data: { tool: 'collab' },
+    });
+    expect(server.audit.entries[0].impersonatedBy).toBeUndefined();
+    own.destroy();
+  });
+
+  it('names the admin viewing as a refused member, and hands a non-member refusal the admin', async () => {
+    server.sessions.viewedAs.set('student-1', 'admin-1');
+    server.sessions.viewedAs.set('stranger', 'admin-1');
+    const student = open(ROOM, { userId: 'student-1' });
+    await waitFor(() => server.audit.entries.length > 0, 3000, 'member refusal');
+    expect(server.audit.entries).toEqual([
+      {
+        action: 'ACCESS_DENIED',
+        userId: 'student-1',
+        classroomId: CLASSROOM_ID,
+        role: 'STUDENT',
+        resourceType: 'PAGES',
+        resourceId: PAGE,
+        data: { tool: 'collab', reason: 'forbidden' },
+        impersonatedBy: 'admin-1',
+      },
+    ]);
+    const stranger = open(ROOM, { userId: 'stranger' });
+    await waitFor(() => server.audit.nonMemberRefusals.length > 0, 3000, 'non-member refusal');
+    expect(server.audit.nonMemberRefusals).toEqual([
+      [{ userId: 'stranger', classroomId: CLASSROOM_ID, impersonatedBy: 'admin-1' }],
+    ]);
+    student.destroy();
+    stranger.destroy();
+  });
+
+  it("records a refused non-member as the classroom's non-member refusal, with only who and where", async () => {
+    const stranger = open(ROOM, { userId: 'stranger' });
+    await waitFor(() => stranger.authFailures.length > 0, 3000, 'refusal');
+    await waitFor(() => server.audit.nonMemberRefusals.length > 0, 3000, 'audit');
+    expect(server.audit.nonMemberRefusals).toEqual([
+      [{ userId: 'stranger', classroomId: CLASSROOM_ID }],
+    ]);
+    expect(server.audit.entries).toEqual([]);
+  });
+
+  it('refuses a non-member the same when the refusal cannot be recorded', async () => {
+    server.audit.failNonMemberRefusals = true;
+    const stranger = open(ROOM, { userId: 'stranger' });
+    await waitFor(() => stranger.authFailures.length > 0, 3000, 'refusal');
+    expect(server.audit.nonMemberRefusals).toEqual([
+      [{ userId: 'stranger', classroomId: CLASSROOM_ID }],
+    ]);
+    expect(stranger.authFailures[0]).toMatch(/forbidden/i);
+  });
+
+  it('records nothing for a connection with no session or for a doc that does not exist', async () => {
+    const anonymous = open(ROOM, { userId: null });
+    await waitFor(() => anonymous.authFailures.length > 0, 3000, 'refusal');
+    const missing = open(roomName('page', 'no-such-page', 1), { userId: 'stranger' });
+    await waitFor(() => missing.authFailures.length > 0, 3000, 'refusal');
+    // A refusal that is recorded is called before its connection is refused.
+    const member = open(ROOM, { userId: 'student-1' });
+    await waitFor(() => member.authFailures.length > 0, 3000, 'refusal');
+    await waitFor(() => server.audit.entries.length > 0, 3000, 'audit');
+    expect(server.audit.entries.map(e => e.userId)).toEqual(['student-1']);
+    expect(server.audit.nonMemberRefusals).toEqual([]);
   });
 });
 

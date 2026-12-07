@@ -220,6 +220,12 @@ export interface SaveDeckArgs {
   branch?: string;
   /** Caller-resolved URLs for shared:/custom: themes (getThemeUrls output). */
   themeUrls?: DeckThemeUrls;
+  /**
+   * Called once the commit is made, with its shas, before the save records it
+   * (`recordDeckCommit`): a caller that owes a row for the commit learns it
+   * stands even when a step after it throws.
+   */
+  onCommitted?: (committed: { sha: string; commit: string }) => void;
 }
 
 export interface SaveDeckResult {
@@ -475,6 +481,7 @@ export async function saveDeck({
   message,
   branch,
   themeUrls,
+  onCommitted,
 }: SaveDeckArgs): Promise<SaveDeckResult> {
   // PREPARE — the kind gate, canonicalization, the runtime-attr strip and
   // the generated index.html (see `prepareDeckForSave`).
@@ -599,6 +606,7 @@ export async function saveDeck({
   if (!newDeckSha) {
     throw new Error('uploadBatch did not return a sha for deck.json');
   }
+  onCommitted?.({ sha: newDeckSha, commit: result.commit });
 
   // Write-through: the map learns this commit's shas NOW rather than when the
   // push webhook arrives, which is what makes `/present` fresh the instant a

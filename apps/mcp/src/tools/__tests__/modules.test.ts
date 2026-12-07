@@ -67,6 +67,12 @@ vi.mock('@classmoji/services', () => ({
       QUIZ_ITEM_REFUSAL: 'A quiz is placed in a module from the quiz form',
       findById: (...a: unknown[]) => mocks.moduleFindById(...a),
       deleteById: (...a: unknown[]) => mocks.moduleDeleteById(...a),
+      // The service's own line and predicate (module.service.ts).
+      MODULE_HIDDEN_QUIZZES_MESSAGE:
+        "This module holds quizzes, which this class doesn't show right now, so it wasn't deleted.",
+      isHiddenQuizzesRefusal: (error: unknown) =>
+        error instanceof Error &&
+        (error as { code?: unknown }).code === 'MODULE_HAS_HIDDEN_QUIZZES',
       listModuleContentsForClassroom: (...a: unknown[]) => mocks.moduleListContents(...a),
       reorderModules: (...a: unknown[]) => mocks.moduleReorderModules(...a),
       reorderItems: (...a: unknown[]) => mocks.moduleReorderItems(...a),
@@ -74,7 +80,13 @@ vi.mock('@classmoji/services', () => ({
     assignment: {
       reorderInModule: (...a: unknown[]) => mocks.assignmentReorderInModule(...a),
     },
-    audit: { create: (...a: unknown[]) => mocks.auditCreate(...a) },
+    audit: {
+      create: (...a: unknown[]) => mocks.auditCreate(...a),
+      record: (row: unknown) =>
+        import('../../__tests__/support/auditRecord.ts').then(m =>
+          m.recordThrough(r => mocks.auditCreate(r))(row)
+        ),
+    },
     entitlement: { quizzesVisible: (...a: unknown[]) => mocks.quizzesVisible(...a) },
   },
 }));
@@ -125,6 +137,19 @@ const MODULE_ROW = {
 
 const ITEM_ROW = { id: 'item-1', item_type: 'FORM', position: 3 };
 
+/** What a service answers about its row: written, or owed and not written. */
+const WRITTEN = { written: 1, missed: 0 };
+
+/** The actor `serviceActor` builds for CTX: the module service records each change for it. */
+const actorFor = (tool: string) => ({
+  userId: 'owner-1',
+  role: 'OWNER',
+  tool,
+  impersonatedBy: null,
+  clientId: 'c',
+  via: 'mcp',
+});
+
 /** The generic Error `module.service.assertTargetInClassroom` throws (S1). */
 const foreignTarget = () => new Error('Module item target not found in classroom');
 
@@ -140,11 +165,17 @@ beforeEach(() => {
   mocks.assertProTier.mockResolvedValue(undefined);
   mocks.quizzesVisible.mockResolvedValue(true);
   mocks.auditCreate.mockResolvedValue(undefined);
-  mocks.moduleCreate.mockResolvedValue(MODULE_ROW);
-  mocks.moduleUpdateForClassroom.mockResolvedValue(MODULE_ROW);
-  mocks.moduleSetPublished.mockResolvedValue({ ...MODULE_ROW, is_published: true });
-  mocks.moduleAddItem.mockResolvedValue(ITEM_ROW);
+  mocks.moduleCreate.mockResolvedValue({ module: MODULE_ROW, audit: WRITTEN });
+  mocks.moduleUpdateForClassroom.mockResolvedValue({ module: MODULE_ROW, audit: WRITTEN });
+  mocks.moduleSetPublished.mockResolvedValue({
+    module: { ...MODULE_ROW, is_published: true },
+    audit: WRITTEN,
+  });
+  mocks.moduleAddItem.mockResolvedValue({ item: ITEM_ROW, audit: WRITTEN });
   mocks.moduleFindOtherModulesHolding.mockResolvedValue([]);
+  mocks.moduleReorderModules.mockResolvedValue({ audit: WRITTEN });
+  mocks.moduleReorderItems.mockResolvedValue({ audit: WRITTEN });
+  mocks.assignmentReorderInModule.mockResolvedValue({ audit: WRITTEN });
 });
 
 // ─── Definition-level guarantees (the registry enforces these pre-handler) ───
@@ -262,23 +293,21 @@ describe('module_item_remove', () => {
 
   beforeEach(() => {
     mocks.moduleRemoveItem.mockResolvedValue({
-      id: 'item-1',
-      module_id: 'mod-1',
-      item_type: 'PAGE',
+      item: { id: 'item-1', module_id: 'mod-1', item_type: 'PAGE' },
+      audit: WRITTEN,
     });
   });
 
-  it('removes the item inside the AUTHORIZED classroom and audits the delete', async () => {
+  it('removes the item inside the AUTHORIZED classroom; the service records the delete', async () => {
     const payload = parse(await moduleItemRemoveTool.handler(ARGS as never, CTX));
 
-    expect(mocks.moduleRemoveItem).toHaveBeenCalledWith('item-1', 'class-1');
+    expect(mocks.moduleRemoveItem).toHaveBeenCalledWith(
+      'item-1',
+      'class-1',
+      actorFor('module_item_remove')
+    );
     expect(payload).toEqual({ success: true, removed: { id: 'item-1', module_id: 'mod-1' } });
-    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
-      action: 'DELETE',
-      resource_type: 'MODULE_ITEM',
-      resource_id: 'item-1',
-      data: { tool: 'module_item_remove', module_id: 'mod-1', item_type: 'PAGE' },
-    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('answers an item of another classroom like a missing one', async () => {
@@ -306,29 +335,27 @@ describe('module_item_move', () => {
 
   beforeEach(() => {
     mocks.moduleMoveItemToModuleEnd.mockResolvedValue({
-      id: 'item-1',
-      item_type: 'PAGE',
-      position: 4,
-      from_module_id: 'mod-1',
+      item: { id: 'item-1', item_type: 'PAGE', position: 4, from_module_id: 'mod-1' },
+      audit: WRITTEN,
     });
   });
 
   it('moves within the AUTHORIZED classroom and reports where it came from', async () => {
     const payload = parse(await moduleItemMoveTool.handler(ARGS as never, CTX));
 
-    expect(mocks.moduleMoveItemToModuleEnd).toHaveBeenCalledWith('item-1', 'mod-2', 'class-1');
+    expect(mocks.moduleMoveItemToModuleEnd).toHaveBeenCalledWith(
+      'item-1',
+      'mod-2',
+      'class-1',
+      actorFor('module_item_move')
+    );
     expect(payload).toEqual({
       success: true,
       item: { id: 'item-1', item_type: 'PAGE', position: 4 },
       module_id: 'mod-2',
       moved_from_module_id: 'mod-1',
     });
-    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
-      action: 'UPDATE',
-      resource_type: 'MODULE_ITEM',
-      resource_id: 'item-1',
-      data: { tool: 'module_item_move', module_id: 'mod-2', from_module_id: 'mod-1' },
-    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -361,7 +388,13 @@ describe('module_item_add with a FORM target', () => {
   it('passes FORM, the form id and the AUTHORIZED classroom id to the service', async () => {
     const payload = parse(await moduleItemAddTool.handler(ARGS as never, CTX));
 
-    expect(mocks.moduleAddItem).toHaveBeenCalledWith('mod-1', 'FORM', 'form-1', 'class-1');
+    expect(mocks.moduleAddItem).toHaveBeenCalledWith(
+      'mod-1',
+      'FORM',
+      'form-1',
+      'class-1',
+      actorFor('module_item_add')
+    );
     expect(payload).toEqual({
       success: true,
       item: { id: 'item-1', item_type: 'FORM', position: 3 },
@@ -373,32 +406,11 @@ describe('module_item_add with a FORM target', () => {
     expect(mocks.moduleAddItem.mock.calls[0][3]).toBe('class-1');
   });
 
-  it('writes the MODULE_ITEM audit row with the item type and target', async () => {
+  it('writes no MODULE_ITEM row of its own: the module service records the add', async () => {
     await moduleItemAddTool.handler(ARGS as never, CTX);
 
-    const audit = mocks.auditCreate.mock.calls[0][0] as {
-      action: string;
-      user_id: string;
-      classroom_id: string;
-      role: string;
-      resource_type: string;
-      resource_id: string;
-      data: { tool: string; module_id: string; item_type: string; target_id: string };
-    };
-    expect(audit).toMatchObject({
-      action: 'CREATE',
-      user_id: 'owner-1',
-      classroom_id: 'class-1',
-      role: 'OWNER',
-      resource_type: 'MODULE_ITEM',
-      resource_id: 'item-1',
-    });
-    expect(audit.data).toEqual({
-      tool: 'module_item_add',
-      module_id: 'mod-1',
-      item_type: 'FORM',
-      target_id: 'form-1',
-    });
+    expect(mocks.moduleAddItem.mock.calls[0][4]).toEqual(actorFor('module_item_add'));
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('reports a second identical add as a duplicate, not a silent success', async () => {
@@ -579,7 +591,7 @@ describe('Pro gating of FORM items', () => {
     for (const item_type of ['PAGE', 'SLIDE']) {
       mocks.moduleAddItem.mockClear();
       mocks.assertProTier.mockClear();
-      mocks.moduleAddItem.mockResolvedValue({ ...ITEM_ROW, item_type });
+      mocks.moduleAddItem.mockResolvedValue({ item: { ...ITEM_ROW, item_type }, audit: WRITTEN });
 
       const payload = parse(
         await moduleItemAddTool.handler(
@@ -589,7 +601,13 @@ describe('Pro gating of FORM items', () => {
       );
 
       expect(payload.success, item_type).toBe(true);
-      expect(mocks.moduleAddItem).toHaveBeenCalledWith('mod-1', item_type, 'target-1', 'class-1');
+      expect(mocks.moduleAddItem).toHaveBeenCalledWith(
+        'mod-1',
+        item_type,
+        'target-1',
+        'class-1',
+        actorFor('module_item_add')
+      );
       // The branch is what proves the gates are scoped: a page or slide never
       // even asks either of them.
       expect(mocks.assertProTier, item_type).not.toHaveBeenCalled();
@@ -652,6 +670,8 @@ describe('module_item_add and quizzes', () => {
 // ─── module_delete ──────────────────────────────────────────────────────────
 
 describe('module_delete', () => {
+  const HIDDEN_QUIZZES_LINE =
+    "This module holds quizzes, which this class doesn't show right now, so it wasn't deleted.";
   const ARGS = { classroom: 'org/w26', module_id: 'mod-1' };
   const lab = { id: 'asg-lab', title: 'Lab 1', type: 'REPO' };
   const quizAssignment = { id: 'asg-quiz', title: 'Midterm quiz', type: 'QUIZ' };
@@ -669,7 +689,7 @@ describe('module_delete', () => {
 
   beforeEach(() => {
     mocks.moduleFindById.mockResolvedValue(owning([]));
-    mocks.moduleDeleteById.mockResolvedValue({ id: 'mod-1', deleted_quiz_assignment_ids: [] });
+    mocks.moduleDeleteById.mockResolvedValue({ module: { id: 'mod-1' }, audit: WRITTEN });
   });
 
   it('is destructive, closed-world, and says what goes and what stays', () => {
@@ -682,6 +702,7 @@ describe('module_delete', () => {
     const text = moduleDeleteTool.description;
     expect(text).toMatch(/owns no assignments/);
     expect(text).toMatch(/assignment_update with module_id/);
+    expect(text).toMatch(/MODULE_HAS_HIDDEN_QUIZZES/);
     expect(text).toMatch(/CANNOT BE UNDONE/);
     expect(text).toMatch(/themselves are untouched/);
     expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(1500);
@@ -694,9 +715,12 @@ describe('module_delete', () => {
     const payload = parse(await run());
 
     expect(mocks.moduleFindById).toHaveBeenCalledWith('mod-1');
-    expect(mocks.moduleDeleteById).toHaveBeenCalledWith('mod-1', 'class-1', {
-      quizzesHidden: false,
-    });
+    expect(mocks.moduleDeleteById).toHaveBeenCalledWith(
+      'mod-1',
+      'class-1',
+      { quizzesHidden: false },
+      actorFor('module_delete')
+    );
     expect(payload).toEqual({
       success: true,
       deleted_module_id: 'mod-1',
@@ -716,24 +740,13 @@ describe('module_delete', () => {
     expect(mocks.moduleDeleteById).toHaveBeenCalledTimes(1);
   });
 
-  it('audits the delete with what the module was', async () => {
+  it('leaves the delete row to the module service, for its actor', async () => {
     mocks.moduleFindById.mockResolvedValue({ ...owning([], [pageItem]), is_published: true });
 
     await run();
 
-    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
-    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
-      resource_type: 'MODULES',
-      resource_id: 'mod-1',
-      action: 'DELETE',
-      data: {
-        tool: 'module_delete',
-        title: 'starterpack',
-        slug: 'starterpack',
-        was_published: true,
-        items_removed: 1,
-      },
-    });
+    expect(mocks.moduleDeleteById.mock.calls[0][3]).toEqual(actorFor('module_delete'));
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('refuses a module that still owns assignments, names them, and deletes nothing', async () => {
@@ -781,46 +794,60 @@ describe('module_delete', () => {
       mocks.quizzesVisible.mockResolvedValue(false);
     });
 
-    it('deletes a module held back by quiz assignments alone, with them, saying nothing of them', async () => {
-      // The owner cannot see them: as on the web, they go with the module (the
-      // quizzes and attempts stay, in no module) and only the audit row names
-      // them.
+    it('refuses a module held back by quiz assignments alone, saying why, and deletes nothing', async () => {
+      // The owner cannot see them, so the module looks empty: the refusal is
+      // the module service's line, which names and counts no quiz.
       mocks.moduleFindById.mockResolvedValue(owning([quizAssignment], [pageItem]));
-      mocks.moduleDeleteById.mockResolvedValue({
-        id: 'mod-1',
-        deleted_quiz_assignment_ids: ['asg-quiz'],
-      });
 
-      const payload = parse(await run());
+      const error = await refusal();
 
-      expect(mocks.moduleDeleteById).toHaveBeenCalledWith('mod-1', 'class-1', {
-        quizzesHidden: true,
+      expect(error).toMatchObject({
+        kind: 'invalid_params',
+        code: 'MODULE_HAS_HIDDEN_QUIZZES',
+        message: HIDDEN_QUIZZES_LINE,
       });
-      expect(payload).toEqual({
-        success: true,
-        deleted_module_id: 'mod-1',
-        title: 'starterpack',
-        items_removed: 1,
+      expect(error.data).toBeUndefined();
+      expect(error.message).not.toMatch(/Midterm|asg-quiz|\d/);
+      expect(mocks.quizzesVisible).toHaveBeenCalledWith('class-1');
+      expect(mocks.moduleDeleteById).not.toHaveBeenCalled();
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+    });
+
+    it('gives the same refusal when the service finds only hidden quiz ones under its lock', async () => {
+      // The read saw a listed assignment; it was moved out before the delete
+      // ran, leaving the hidden quiz one holding the module.
+      mocks.moduleFindById.mockResolvedValue(owning([]));
+      mocks.moduleDeleteById.mockRejectedValue(
+        Object.assign(new Error(HIDDEN_QUIZZES_LINE), { code: 'MODULE_HAS_HIDDEN_QUIZZES' })
+      );
+
+      expect(await refusal()).toMatchObject({
+        kind: 'invalid_params',
+        code: 'MODULE_HAS_HIDDEN_QUIZZES',
+        message: HIDDEN_QUIZZES_LINE,
       });
-      expect(JSON.stringify(payload)).not.toMatch(/quiz/i);
-      expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
-        data: { tool: 'module_delete', quiz_assignment_ids: ['asg-quiz'] },
-      });
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
     });
 
     it('refuses a module that also owns a listed assignment, naming only that one', async () => {
-      // Moving the listed assignment is all it takes: the hidden quiz one then
-      // goes with the module. Nothing here may say a quiz exists.
+      // Only the listed one is named and counted. The line also says that
+      // moving it is not enough (the service's hidden-quizzes line), so a
+      // client does not retry into the other refusal; no quiz is named or
+      // counted.
       mocks.moduleFindById.mockResolvedValue(owning([lab, quizAssignment]));
 
       const error = await refusal();
 
       expect(error).toMatchObject({ kind: 'invalid_params', code: 'MODULE_HAS_ASSIGNMENTS' });
       expect(error.message).toMatch(/still owns 1 assignment\(s\)/);
+      expect(error.message).toContain(`Moving them is not enough: ${HIDDEN_QUIZZES_LINE}`);
+      expect(error.message).not.toMatch(/then retry/);
       expect(error.data).toEqual({
         assignments: [{ id: 'asg-lab', title: 'Lab 1', type: 'REPO' }],
       });
-      expect(JSON.stringify({ m: error.message, d: error.data })).not.toMatch(/quiz|hidden/i);
+      expect(JSON.stringify({ m: error.message, d: error.data })).not.toMatch(
+        /Midterm quiz|asg-quiz/
+      );
       expect(mocks.quizzesVisible).toHaveBeenCalledWith('class-1');
       expect(mocks.moduleDeleteById).not.toHaveBeenCalled();
       expect(mocks.auditCreate).not.toHaveBeenCalled();
@@ -839,17 +866,15 @@ describe('module_delete', () => {
     expect(mocks.moduleDeleteById).not.toHaveBeenCalled();
   });
 
-  it('leaves a legacy QUIZ item out of the count it reports, not out of the audit row', async () => {
+  it('leaves a legacy QUIZ item out of the count it reports', async () => {
     // A quiz is in a module through its assignment; the old item is listed
-    // for nobody, whether or not the classroom shows quizzes.
+    // for nobody, whether or not the classroom shows quizzes. (The service's
+    // row counts every item row that went.)
     mocks.moduleFindById.mockResolvedValue(owning([], [pageItem, quizItem]));
 
     const payload = parse(await run());
 
     expect(payload.items_removed).toBe(1);
-    expect(
-      (mocks.auditCreate.mock.calls[0][0] as { data: { items_removed: number } }).data.items_removed
-    ).toBe(2);
   });
 
   it('names a quiz assignment where quizzes are visible', async () => {
@@ -997,7 +1022,8 @@ describe('module_reorder', () => {
       expect(mocks.assignmentReorderInModule).toHaveBeenCalledWith(
         MODULE_ID,
         [C, B, Q, A],
-        'class-1'
+        'class-1',
+        actorFor('module_reorder')
       );
       expect(mocks.moduleReorderItems).not.toHaveBeenCalled();
       expect(payload).toEqual({
@@ -1013,21 +1039,11 @@ describe('module_reorder', () => {
       });
     });
 
-    it('audits the new order', async () => {
+    it('leaves the row of the new order to the service, for its actor', async () => {
       await run(args([C, B, Q, A]));
 
-      expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
-      expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
-        resource_type: 'MODULES',
-        resource_id: MODULE_ID,
-        action: 'UPDATE',
-        data: {
-          tool: 'module_reorder',
-          kind: 'ASSIGNMENTS',
-          ordered_ids: [C, B, Q, A],
-          value: `ASSIGNMENTS:${[C, B, Q, A].join(',')}`,
-        },
-      });
+      expect(mocks.assignmentReorderInModule.mock.calls[0][3]).toEqual(actorFor('module_reorder'));
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
     });
 
     it('refuses a partial list, names what was left out, and reorders nothing', async () => {
@@ -1090,20 +1106,13 @@ describe('module_reorder', () => {
         expect(mocks.assignmentReorderInModule).toHaveBeenCalledWith(
           MODULE_ID,
           [C, A, Q, B],
-          'class-1'
+          'class-1',
+          actorFor('module_reorder')
         );
-        // Neither the response nor the audit row names the hidden row, by
-        // title or by id.
+        // The response does not name the hidden row, by title or by id.
         expect(payload.order.map((row: { id: string }) => row.id)).toEqual([C, A, B]);
-        const audit = mocks.auditCreate.mock.calls[0][0] as {
-          data: { ordered_ids: string[]; value: string };
-        };
-        expect(audit.data.ordered_ids).toEqual([C, A, B]);
-        expect(audit.data.value).toBe(`ASSIGNMENTS:${[C, A, B].join(',')}`);
-        for (const text of [JSON.stringify(payload), JSON.stringify(audit.data)]) {
-          expect(text.toLowerCase()).not.toContain('quiz');
-          expect(text).not.toContain(Q);
-        }
+        expect(JSON.stringify(payload).toLowerCase()).not.toContain('quiz');
+        expect(JSON.stringify(payload)).not.toContain(Q);
         expect(mocks.quizzesVisible).toHaveBeenCalledWith('class-1');
         expect(mocks.moduleFindById).toHaveBeenCalledWith(MODULE_ID);
       });
@@ -1163,7 +1172,7 @@ describe('module_reorder', () => {
         'a batch Postgres aborted (P2034)',
         Object.assign(new Error('write conflict or deadlock'), { code: 'P2034' }),
       ],
-    ])('reports %s as a retry, with no audit row', async (_label, thrown) => {
+    ])('reports %s as a retry', async (_label, thrown) => {
       mocks.assignmentReorderInModule.mockRejectedValue(thrown);
 
       const error = await refusal(args([C, B, Q, A]));
@@ -1198,7 +1207,12 @@ describe('module_reorder', () => {
 
       // The service orders the content items around the legacy REPOSITORY and
       // QUIZ rows (a quiz sits in a module through its assignment).
-      expect(mocks.moduleReorderItems).toHaveBeenCalledWith(MODULE_ID, [C, B, A], 'class-1');
+      expect(mocks.moduleReorderItems).toHaveBeenCalledWith(
+        MODULE_ID,
+        [C, B, A],
+        'class-1',
+        actorFor('module_reorder')
+      );
       expect(mocks.assignmentReorderInModule).not.toHaveBeenCalled();
       expect(payload.order).toEqual([
         { id: C, title: 'Survey' },
@@ -1241,7 +1255,12 @@ describe('module_reorder', () => {
       const payload = parse(await run(args([C, A])));
 
       // B goes back after A, the row it follows now.
-      expect(mocks.moduleReorderItems).toHaveBeenCalledWith(MODULE_ID, [C, A, B], 'class-1');
+      expect(mocks.moduleReorderItems).toHaveBeenCalledWith(
+        MODULE_ID,
+        [C, A, B],
+        'class-1',
+        actorFor('module_reorder')
+      );
       expect(JSON.stringify(payload)).not.toContain('Foreign deck');
       const error = await refusal(args([C]));
       expect(JSON.stringify(error.data)).not.toContain('Foreign deck');
@@ -1275,7 +1294,11 @@ describe('module_reorder', () => {
       const payload = parse(await run(args([C, A, B])));
 
       expect(mocks.moduleListContents).toHaveBeenCalledWith('class-1');
-      expect(mocks.moduleReorderModules).toHaveBeenCalledWith('class-1', [C, A, B]);
+      expect(mocks.moduleReorderModules).toHaveBeenCalledWith(
+        'class-1',
+        [C, A, B],
+        actorFor('module_reorder')
+      );
       expect(mocks.moduleFindById).not.toHaveBeenCalled();
       expect(payload).toEqual({
         success: true,
@@ -1286,9 +1309,7 @@ describe('module_reorder', () => {
           { id: B, title: 'Week 2' },
         ],
       });
-      expect(
-        (mocks.auditCreate.mock.calls[0][0] as { resource_id: string | null }).resource_id
-      ).toBeNull();
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
     });
 
     it('refuses a list that leaves a module out, or names one from elsewhere', async () => {

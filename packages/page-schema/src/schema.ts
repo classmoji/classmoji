@@ -19,7 +19,7 @@ import {
 } from '@blocknote/core';
 import { codeBlockOptions } from '@blocknote/code-block';
 import { ColumnBlock, ColumnListBlock } from '@blocknote/xl-multi-column';
-import type { EditorState } from 'prosemirror-state';
+import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state';
 
 import { customBlockConfigs, type CustomBlockType } from './configs.ts';
 import {
@@ -30,6 +30,7 @@ import {
   type CodeCollapseNodeView,
 } from './codeCollapse.ts';
 import { createCopyButton, createCopyToggle, isCopyable } from './copyControl.ts';
+import { headingLevelValue, STEP_MAX_LEVEL } from './sections.ts';
 
 /**
  * Default BlockNote blocks the pages app REPLACES with its own spec of the
@@ -71,7 +72,8 @@ export interface PageHeadingOptions {
 
 /**
  * The heading every page schema uses: BlockNote's, plus a `checkable` prop
- * (a "checkable section": readers tick the heading and its section fades).
+ * (a "checkable section": readers tick the heading and its section fades) and
+ * a `step` prop (a numbered step, H1 and H2 only).
  *
  * `checkable` has NO default (`default: undefined`, like BlockNote's own
  * `numberedListItem.start`): a heading that never had it stays without it
@@ -91,7 +93,8 @@ export interface PageHeadingOptions {
  * Enter is BlockNote's (the text after the cursor moves to a new paragraph
  * below), except at the very start of a non-empty checkable heading
  * (`checkableHeadingEnter`): the heading keeps its id (readers' ticks are
- * keyed by it) and the blank line above is a heading. BlockNote up to 0.55
+ * keyed by it) and the blank line above is a heading (a paragraph when the
+ * heading is also a step). BlockNote up to 0.55
  * left the id on an empty copy above and moved the text to a new block;
  * since 0.56 it keeps the id too, with an empty paragraph above.
  *
@@ -113,6 +116,14 @@ export function createPageHeadingBlockSpec({ toggledState }: PageHeadingOptions 
       ...base.config.propSchema,
       /** Readers can tick this heading's section (set from the block menu). */
       checkable: { default: undefined, type: 'boolean' as const },
+      /**
+       * The heading is a numbered step: a circle with its number and a line to
+       * the next step (set from the block menu or the slash menu). Only H1 and
+       * H2 are steps; the prop on any other level is ignored by
+       * `isStepHeading` (`@classmoji/page-schema/sections`). Like `checkable`
+       * it has no default, so a heading that never had it stays without it.
+       */
+      step: { default: undefined, type: 'boolean' as const },
     },
   };
   return createBlockSpec<typeof config.type, typeof config.propSchema, typeof config.content>(
@@ -120,8 +131,19 @@ export function createPageHeadingBlockSpec({ toggledState }: PageHeadingOptions 
     {
       ...implementation,
       render: block => {
-        const dom = document.createElement(`h${block.props.level}`);
-        return { dom, contentDOM: dom };
+        const level = headingLevelValue(block.props.level);
+        const dom = document.createElement(`h${level}`);
+        drawLevelAttribute(dom, block.props.level, level);
+        return {
+          dom,
+          contentDOM: dom,
+          // What `drawLevelAttribute` changes is drawing only: ProseMirror
+          // must not read it back into the document.
+          ignoreMutation: (mutation: MutationRecord | { type: 'selection' }) =>
+            mutation.type === 'attributes' &&
+            DRAWING_ATTRIBUTES.has((mutation as MutationRecord).attributeName ?? '') &&
+            (mutation as MutationRecord).target === dom.closest('.bn-block-content'),
+        };
       },
       // A toggle heading's chevron (and "Add block" while it is open and
       // empty), around its text and children; a plain heading has no frame.
@@ -135,7 +157,7 @@ export function createPageHeadingBlockSpec({ toggledState }: PageHeadingOptions 
         };
       },
       toExternalHTML: block => {
-        const dom = document.createElement(`h${block.props.level}`);
+        const dom = document.createElement(`h${headingLevelValue(block.props.level)}`);
         addDefaultPropsExternalHTML(block.props, dom);
         if (block.props.isToggleable) {
           const details = document.createElement('details');
@@ -148,8 +170,40 @@ export function createPageHeadingBlockSpec({ toggledState }: PageHeadingOptions 
         return { dom, contentDOM: dom };
       },
     },
-    [...(base.extensions ?? []), checkableHeadingEnterExtension]
+    [...(base.extensions ?? []), checkableHeadingEnterExtension, stepLevelExtension]
   )();
+}
+
+/** The attribute BlockNote writes a heading's level to, read by the page CSS. */
+const LEVEL_ATTRIBUTE = 'data-level';
+/** The block attributes `drawLevelAttribute` may change. */
+const DRAWING_ATTRIBUTES = new Set([LEVEL_ATTRIBUTE, 'style']);
+
+/**
+ * BlockNote writes a heading's STORED level into its block's `data-level`,
+ * which the page CSS sizes and spaces headings by, so a level stored as
+ * `"2 "` or `"x"` matched no rule. Once BlockNote has put `dom` (the heading
+ * element) in its block, the block gets the level the heading is drawn at
+ * (`level`), with no size transition; the stored prop is not touched. Nothing
+ * happens for a level stored as BlockNote itself writes it.
+ */
+function drawLevelAttribute(dom: HTMLElement, stored: unknown, level: number): void {
+  // What BlockNote writes: nothing for the default level 1, else the value.
+  const written = stored === undefined || stored === 1 ? null : String(stored);
+  const wanted = level === 1 ? null : String(level);
+  if (written === wanted || (wanted === null && written === '1')) return;
+  queueMicrotask(() => {
+    const block = dom.closest<HTMLElement>('.bn-block-content');
+    if (!block) return;
+    const style = block.getAttribute('style');
+    // BlockNote animates `font-size`: the size is set, not animated to.
+    block.style.transition = 'none';
+    if (wanted === null) block.removeAttribute(LEVEL_ATTRIBUTE);
+    else block.setAttribute(LEVEL_ATTRIBUTE, wanted);
+    void block.offsetHeight;
+    if (style === null) block.removeAttribute('style');
+    else block.setAttribute('style', style);
+  });
 }
 
 /** The check list item's extension key in BlockNote 0.55 (replaced, never doubled). */
@@ -224,16 +278,24 @@ function enterAtStartAddsLineAbove(
 }
 
 /**
- * Enter at the start of a non-empty checkable heading: an empty heading
- * above (`enterAtStartAddsLineAbove`), the heading keeps its id and text.
- * The new line is what BlockNote's split leaves above today, the same type
- * and props (level, toggle, colours, alignment), minus `checkable`: it is a
- * blank line the author is about to write into, and a blank heading with a
- * reader tick box would be a section with nothing to tick.
+ * Enter at the start of a non-empty checkable heading: an empty line above
+ * (`enterAtStartAddsLineAbove`), the heading keeps its id and text.
+ *
+ * - Not a step: the new line is what BlockNote's split leaves above today, a
+ *   heading with the same props (level, toggle, colours, alignment) minus
+ *   `checkable`: a blank heading with a reader tick box would be a section
+ *   with nothing to tick.
+ * - Also a step: an empty paragraph. A blank heading of the step's level
+ *   would end its run of steps (`stepLayout`), so the step would be numbered
+ *   1 again and lose the line from the step above.
+ *
+ * A step that is not checkable is left to BlockNote, whose Enter keeps the
+ * heading's id and adds an empty paragraph above.
  */
 function checkableHeadingEnter(editor: AnyEditor): boolean {
   return enterAtStartAddsLineAbove(editor, content => {
     if (content.type.name !== 'heading' || content.attrs.checkable !== true) return null;
+    if (content.attrs.step === true) return { type: 'paragraph', attrs: {} };
     const { checkable: _checkable, ...attrs } = content.attrs;
     return { type: 'heading', attrs };
   });
@@ -244,6 +306,128 @@ const checkableHeadingEnterExtension = createExtension({
   keyboardShortcuts: {
     Enter: ({ editor }: { editor: AnyEditor }) => checkableHeadingEnter(editor),
   },
+});
+
+/**
+ * The meta keys of y-prosemirror's sync plugin (`ySyncPluginKey`: a remote
+ * change, or a Yjs undo/redo) and of prosemirror-history (an undo/redo).
+ */
+const Y_SYNC_META = 'y-sync$';
+const HISTORY_META = 'history$';
+
+type StepHeadings = Map<string | null, { stepLevel: boolean; step: boolean }>;
+
+/**
+ * Transaction meta: this change sets `step` on purpose (the slash menu's
+ * "Step heading" turning a deeper heading into a step), so the level plugin
+ * keeps it. `editor.transact(tr => { tr.setMeta(STEP_SET_META, true); ... })`.
+ */
+export const STEP_SET_META = 'page-step-set';
+
+/** A step can be drawn at this heading level (`headingLevelValue`: H1 or H2). */
+function isStepLevel(level: unknown): boolean {
+  return headingLevelValue(level) <= STEP_MAX_LEVEL;
+}
+
+/** Every heading in `doc` that has `step`: its position, block id and whether its level can be a step. */
+function stepHeadings(doc: PMNode): Array<{ pos: number; id: string | null; stepLevel: boolean }> {
+  const found: Array<{ pos: number; id: string | null; stepLevel: boolean }> = [];
+  doc.descendants((node, pos, parent) => {
+    if (node.type.name === 'heading') {
+      if (node.attrs.step === true) {
+        const id = parent?.attrs.id;
+        found.push({
+          pos,
+          id: typeof id === 'string' ? id : null,
+          stepLevel: isStepLevel(node.attrs.level),
+        });
+      }
+      return false;
+    }
+    // Block containers and groups hold blocks; text never holds one.
+    return !node.isTextblock;
+  });
+  return found;
+}
+
+/** Whether each heading's level can be a step, and its step flag, by block id. */
+function headingsById(doc: PMNode): StepHeadings {
+  const headings: StepHeadings = new Map();
+  doc.descendants((node, _pos, parent) => {
+    if (node.type.name === 'heading') {
+      const id = parent?.attrs.id;
+      if (typeof id === 'string') {
+        headings.set(id, {
+          stepLevel: isStepLevel(node.attrs.level),
+          step: node.attrs.step === true,
+        });
+      }
+      return false;
+    }
+    return !node.isTextblock;
+  });
+  return headings;
+}
+
+/**
+ * `step` only lives on an H1 or H2 the author made a step there:
+ *
+ * - A step heading whose level goes past H2 stops being a step: `step` is
+ *   cleared (to `undefined`, as the Step switch's off does). BlockNote merges
+ *   props on every level change (the block menu, the slash menu, Mod-Alt-3,
+ *   Markdown shortcuts), and the switch is hidden past H2, so otherwise
+ *   H2 → H3 → H2 brings the step back without a word.
+ * - A heading deeper than H2 can still carry `step` (two people in a live
+ *   room: one moves an H2 step to H3 while the other turns Step on; or a
+ *   document written elsewhere). When a change moves it back to H1 or H2, the
+ *   `step` it carried while deep is dropped too, unless the change sets the
+ *   step on purpose (`STEP_SET_META`, the slash menu's "Step heading").
+ *
+ * Only this editor's own changes are fixed, and only a heading this change
+ * moved across H2 (or created past it): a remote change in a live room (each
+ * peer fixes its own) and an undo/redo are left alone, and a stored H3 that
+ * already carried the prop is not rewritten while it stays deep. The fix is
+ * appended to the same change, so one undo takes both back; a change that
+ * needs no fix appends nothing. The whole document is read on each change:
+ * the comparison is by block id, which a changed range does not give.
+ */
+const stepLevelPlugin = new Plugin({
+  key: new PluginKey('page-step-heading-level'),
+  appendTransaction(transactions: readonly Transaction[], oldState, newState) {
+    if (!transactions.some(tr => tr.docChanged)) return null;
+    if (
+      transactions.some(tr => {
+        const sync = tr.getMeta(Y_SYNC_META) as { isChangeOrigin?: boolean } | undefined;
+        return Boolean(sync?.isChangeOrigin) || Boolean(tr.getMeta(HISTORY_META));
+      })
+    ) {
+      return null;
+    }
+    const found = stepHeadings(newState.doc);
+    if (found.length === 0) return null;
+    const explicit = transactions.some(tr => Boolean(tr.getMeta(STEP_SET_META)));
+    const before = headingsById(oldState.doc);
+    const tr = newState.tr;
+    for (const { pos, id, stepLevel } of found) {
+      const old = id === null ? undefined : before.get(id);
+      if (stepLevel) {
+        // Back at H1/H2 with the `step` it carried while deep: drop it.
+        if (!old || old.stepLevel || !old.step || explicit) continue;
+      } else {
+        // Already a step past H2 before this change: not this change's doing.
+        if (old && old.step && !old.stepLevel) continue;
+      }
+      const node = tr.doc.nodeAt(pos);
+      if (!node) continue;
+      tr.setNodeMarkup(pos, undefined, { ...node.attrs, step: undefined });
+    }
+    return tr.docChanged ? tr : null;
+  },
+});
+
+const stepLevelExtension = createExtension({
+  key: 'step-heading-level',
+  prosemirrorPlugins: [stepLevelPlugin],
 });
 
 /**

@@ -235,7 +235,12 @@ async function handlePush(data: PushEventPayload): Promise<void> {
     });
     if (gitRepo) {
       await Tasks.repositoryPushHandlerTask.trigger(
-        { gitRepoId: gitRepo.id, pushedAt: serverPushTime(data.repository?.pushed_at) },
+        {
+          gitRepoId: gitRepo.id,
+          pushedAt: serverPushTime(data.repository?.pushed_at),
+          // Who pushed, on Github's side: the submission's system row names them.
+          sender: typeof data.sender?.login === 'string' ? data.sender.login : null,
+        },
         // One submission update per student repo at a time, in delivery order.
         { concurrencyKey: gitRepo.id }
       );

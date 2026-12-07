@@ -28,8 +28,18 @@
  * may enter the index, which content search, Ask Moji and quiz material read
  * for every role.
  *
- * Imports nothing. Takes JSON in, returns text out.
+ * A step heading (`props.step`, H1 and H2) starts with its number as the
+ * reader draws it, `3. Run it` (an empty one gives nothing, though it keeps
+ * its number): `stepLayout` (`@classmoji/page-schema/sections`, pure and
+ * DOM-free) of the very blocks this walks, the document with every locked
+ * body removed (`redactLockedSections`, revealing none), so nothing inside a
+ * locked body can change a number in the text, and the text of a whole
+ * document is the text of its redacted tree.
+ *
+ * Imports only those two. Takes JSON in, returns text out.
  */
+
+import { redactLockedSections, stepLayout } from '@classmoji/page-schema/sections';
 
 // ─── navGrid entries ─────────────────────────────────────────────────────────
 //
@@ -210,6 +220,8 @@ interface BlockNode {
 interface Sink {
   text: string[];
   refs: ContentReference[];
+  /** Each step heading's drawn number, by block id. */
+  steps: ReadonlyMap<string, { number: number }>;
 }
 
 /**
@@ -298,7 +310,8 @@ function collectBlock(block: unknown, sink: Sink): void {
       inline = parts.join('');
     }
     const trimmed = inline.trim();
-    if (trimmed) sink.text.push(trimmed);
+    const step = type === 'heading' && typeof node.id === 'string' ? sink.steps.get(node.id) : null;
+    if (trimmed) sink.text.push(step ? `${step.number}. ${trimmed}` : trimmed);
   }
 
   // 2. prop-carried text — the whole point; `collectText` never even received
@@ -387,7 +400,10 @@ export function extractBlockNoteText(json: unknown): BlockNoteText {
       error: 'page content could not be parsed: not a BlockNote document',
     };
   }
-  const sink: Sink = { text: [], refs: [] };
-  collectBlock(blocks, sink);
+  // Locked bodies never reach the text, so the walk and the step numbers both
+  // read the document without them.
+  const visible = redactLockedSections(blocks, () => false);
+  const sink: Sink = { text: [], refs: [], steps: stepLayout(visible) };
+  collectBlock(visible, sink);
   return { text: sink.text.join('\n'), references: dedupe(sink.refs) };
 }

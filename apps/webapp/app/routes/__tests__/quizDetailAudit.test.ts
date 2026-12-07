@@ -19,6 +19,11 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { sameObject } from '../../__tests__/support/sameObject.ts';
+
+/** The request the route under test was last called with. */
+let routeRequest: Request;
+
 const mocks = vi.hoisted(() => ({
   assertClassroomAccess: vi.fn(),
   assertClassroomMutationAllowed: vi.fn(),
@@ -65,15 +70,19 @@ vi.mock('~/utils/quizUtils', () => ({
   formatDuration: () => '',
   checkForCompletion: () => null,
 }));
+// What the route imports from antd. Dialogs come from App.useApp(); Modal is
+// only rendered as a component.
 vi.mock('antd', () => ({
+  App: Object.assign(() => null, {
+    useApp: () => ({ modal: { confirm: vi.fn(), error: vi.fn() } }),
+  }),
   Table: () => null,
   Button: () => null,
   Tag: () => null,
   Tooltip: () => null,
   Badge: () => null,
   Space: () => null,
-  Modal: { confirm: vi.fn() },
-  message: { success: vi.fn(), error: vi.fn() },
+  Modal: () => null,
   Select: () => null,
   Spin: () => null,
 }));
@@ -108,11 +117,14 @@ const CLASSROOM = { id: 'class-1', slug: CLASS_SLUG, status: 'ACTIVE' };
 const submit = (body: Record<string, unknown>) =>
   route.action({
     params: { class: CLASS_SLUG, quizId: QUIZ_ID },
-    request: new Request(`http://localhost/admin/${CLASS_SLUG}/quizzes/${QUIZ_ID}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }),
+    request: (routeRequest = new Request(
+      `http://localhost/admin/${CLASS_SLUG}/quizzes/${QUIZ_ID}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    )),
   } as unknown as Parameters<typeof route.action>[0]);
 
 beforeEach(() => {
@@ -123,7 +135,7 @@ beforeEach(() => {
     membership: { id: 'm-1', role: 'ASSISTANT' },
   });
   mocks.quizzesVisibleOrThrow.mockResolvedValue(true);
-  mocks.clearForUserAndQuiz.mockResolvedValue(undefined);
+  mocks.clearForUserAndQuiz.mockResolvedValue({ success: true, deletedCount: 2 });
 });
 
 describe('quiz detail action — clearMyAttempts audit row', () => {
@@ -131,14 +143,24 @@ describe('quiz detail action — clearMyAttempts audit row', () => {
     await submit({ _action: 'clearMyAttempts' });
 
     expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith({
+      request: sameObject(routeRequest),
       classroomId: 'class-1',
       userId: 'ta-1',
       role: 'ASSISTANT',
       action: 'DELETE',
       resourceType: 'QUIZ',
       resourceId: QUIZ_ID,
-      metadata: { tool: 'web:quiz.clear_my_attempts', scope: 'quiz' },
+      metadata: { tool: 'web:quiz.clear_my_attempts', scope: 'quiz', deleted_count: 2 },
     });
+  });
+
+  it('writes no DELETE row when there was nothing to clear', async () => {
+    mocks.clearForUserAndQuiz.mockResolvedValue({ success: true, deletedCount: 0 });
+
+    const response = (await submit({ _action: 'clearMyAttempts' })) as Response;
+
+    expect(response.status).toBe(200);
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 
   it('clears only the calling user own attempts for this quiz', async () => {
@@ -226,7 +248,9 @@ describe('quiz detail — hidden quizzes', () => {
     const thrown = await route
       .loader({
         params: { class: CLASS_SLUG, quizId: QUIZ_ID },
-        request: new Request(`http://localhost/admin/${CLASS_SLUG}/quizzes/${QUIZ_ID}`),
+        request: (routeRequest = new Request(
+          `http://localhost/admin/${CLASS_SLUG}/quizzes/${QUIZ_ID}`
+        )),
       } as unknown as Parameters<typeof route.loader>[0])
       .catch((e: unknown) => e);
 

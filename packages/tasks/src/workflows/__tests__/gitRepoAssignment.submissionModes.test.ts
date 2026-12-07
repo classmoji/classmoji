@@ -32,7 +32,6 @@ vi.mock('@trigger.dev/sdk', () => ({
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     assignment: {
-      findForReleaseByRepository: vi.fn(),
       findReadyForRelease: vi.fn(),
       update: vi.fn(),
     },
@@ -105,7 +104,10 @@ describe('gh-create_git_repo_assignment in REPO mode', () => {
       organization: ORG,
     });
 
-    expect(mocks.recordExistingPush).toHaveBeenCalledWith('ra-new');
+    // Recorded as the task's own system row: its runs name no person.
+    expect(mocks.recordExistingPush).toHaveBeenCalledWith('ra-new', {
+      source: 'gh-create_git_repo_assignment',
+    });
   });
 
   it('a history read failure leaves the row for the next push instead of failing the release', async () => {
@@ -224,17 +226,17 @@ describe('retry on database blips', () => {
     { name: 'PrismaClientInitializationError', errorCode: 'P1001' }
   );
 
-  it.each([
-    ['webhook-git_repo_push_handler', workflows.repositoryPushHandlerTask],
-    ['cf-create_git_repo_assignment', workflows.createDatabaseRepositoryAssignmentTask],
-  ])('%s retries a blip and nothing else', async (_id, t) => {
-    const config = t as unknown as RetryingTask;
-    expect(config.retry?.maxAttempts).toBeGreaterThan(1);
-    await expect(config.catchError?.({ error: neonBlip })).resolves.toBeUndefined();
-    await expect(config.catchError?.({ error: new Error('boom') })).resolves.toEqual({
-      skipRetrying: true,
-    });
-  });
+  it.each([['webhook-git_repo_push_handler', workflows.repositoryPushHandlerTask]])(
+    '%s retries a blip and nothing else',
+    async (_id, t) => {
+      const config = t as unknown as RetryingTask;
+      expect(config.retry?.maxAttempts).toBeGreaterThan(1);
+      await expect(config.catchError?.({ error: neonBlip })).resolves.toBeUndefined();
+      await expect(config.catchError?.({ error: new Error('boom') })).resolves.toEqual({
+        skipRetrying: true,
+      });
+    }
+  );
 
   // A retry cannot open a second issue: an attempt first adopts an unclaimed
   // issue with the assignment's title, which is what a failed attempt leaves.
@@ -251,9 +253,13 @@ describe('retry on database blips', () => {
   });
 });
 
-describe('cf-create_git_repo_assignment', () => {
+/** The submission row the Github issue task writes for each repo, called as it calls it. */
+const createRow = (payload: unknown) =>
+  workflows.createDatabaseRepositoryAssignment(payload as never);
+
+describe('createDatabaseRepositoryAssignment', () => {
   it('writes null issue fields and no id for a REPO-mode row', async () => {
-    await runTask(workflows.createDatabaseRepositoryAssignmentTask, {
+    await createRow({
       assignment: { id: 'a-1', title: 'Lab 1', submission_mode: 'REPO' },
       studentRepo: STUDENT_REPO,
     });
@@ -277,7 +283,7 @@ describe('cf-create_git_repo_assignment', () => {
     );
 
     await expect(
-      runTask(workflows.createDatabaseRepositoryAssignmentTask, {
+      createRow({
         assignment: { id: 'a-gone', title: 'Lab 1', submission_mode: 'REPO' },
         studentRepo: STUDENT_REPO,
       })
@@ -295,7 +301,7 @@ describe('cf-create_git_repo_assignment', () => {
     );
 
     await expect(
-      runTask(workflows.createDatabaseRepositoryAssignmentTask, {
+      createRow({
         assignment: { id: 'a-1', title: 'Lab 1', submission_mode: 'REPO' },
         studentRepo: STUDENT_REPO,
       })
@@ -303,7 +309,7 @@ describe('cf-create_git_repo_assignment', () => {
   });
 
   it('keys an ISSUE-mode row on the issue id as before', async () => {
-    await runTask(workflows.createDatabaseRepositoryAssignmentTask, {
+    await createRow({
       assignment: { id: 'a-1', title: 'Lab 1' },
       studentRepo: STUDENT_REPO,
       id: 'issue-9',
@@ -328,11 +334,15 @@ describe('webhook-git_repo_push_handler', () => {
     const result = await runTask(workflows.repositoryPushHandlerTask, {
       gitRepoId: 'gitrepo-1',
       pushedAt: '2026-09-20T12:00:00.000Z',
+      sender: 'octo-student',
     });
 
+    // The service writes a system row for each submission it changed, under
+    // this task's id and with the Github sender.
     expect(mocks.recordPush).toHaveBeenCalledWith(
       'gitrepo-1',
-      new Date('2026-09-20T12:00:00.000Z')
+      new Date('2026-09-20T12:00:00.000Z'),
+      { source: 'webhook-git_repo_push_handler', sender: 'octo-student' }
     );
     // One analytics run for the repo, however many rows hang off it \u2014 the
     // snapshot is identical for all of them.

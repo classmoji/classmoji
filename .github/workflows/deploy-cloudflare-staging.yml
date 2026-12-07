@@ -7,6 +7,10 @@ on:
     paths:
       - 'apps/content/**'
       - 'packages/content-signing/**'
+      # The Worker bundles @classmoji/utils (error reporting, Sentry options).
+      - 'packages/utils/**'
+      # The browsers' Sentry relay (it imports nothing from packages/).
+      - 'apps/errors/**'
       - '.github/workflows/deploy-cloudflare-staging.yml'
   workflow_dispatch:
 
@@ -139,7 +143,8 @@ jobs:
             // Present only while a signing key is being rotated: the Worker
             // verifies against it as a fallback so URLs minted under the old
             // key survive the change. Allowed, never required.
-            const optional = ["CONTENT_SIGNING_SECRET_PREVIOUS"];
+            // SENTRY_DSN: error reporting, off while unset.
+            const optional = ["CONTENT_SIGNING_SECRET_PREVIOUS", "SENTRY_DSN"];
             const allowed = [...required, ...optional];
 
             const text = readFileSync(raw, "utf8");
@@ -220,3 +225,160 @@ jobs:
           ' "$RAW_SECRETS" "$BULK_SECRETS"
 
           npx wrangler secret bulk "$BULK_SECRETS" --env staging
+
+  # The browsers' Sentry relay (apps/errors) at errors.staging.classmoji.io. Its one secret is
+  # SENTRY_DSN from the ROOT of Infisical `sta`, the key the apps hand their
+  # browsers, so nothing extra lives in Infisical for it. The secret goes up
+  # WITH the code (`wrangler deploy --secrets-file`, as deploy-admin-worker
+  # does), so the deploy makes ONE version and the smoke check can wait for
+  # exactly that version. A Worker without the DSN answers 503 to everything.
+  #
+  # Runs on every run of this workflow, beside the content Worker and
+  # independent of it (no `needs`): a per-Worker path gate would skip a deploy
+  # whenever this workflow's concurrency group cancels an older pending run,
+  # since the newer run's diff need not include the older push's files.
+  deploy-errors-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Read-only token: the job talks to Cloudflare and Infisical with their
+    # own credentials and never writes back to the repo.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      # One npm everywhere, the packageManager one (10.9.9), as above.
+      - name: Use npm 10.9
+        run: npm install -g npm@10.9.9 && npm --version
+
+      - name: Heal package-lock.json against submodule workspaces
+        run: npm install --package-lock-only --no-audit --no-fund --legacy-peer-deps
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Typecheck and test the errors relay
+        run: |
+          npm run typecheck -w apps/errors
+          npm run test -w apps/errors
+
+      # The version the content Worker's job pins, moved on together.
+      - name: Install Infisical CLI
+        run: npm install -g @infisical/cli@0.44.9
+
+      - name: Deploy the errors relay with its DSN from Infisical
+        id: deploy
+        working-directory: apps/errors
+        env:
+          INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
+          INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
+          INFISICAL_PROJECT_ID: e9a6487c-350e-41e7-8bba-2d95ca5934a6
+          INFISICAL_HOST: https://app.infisical.com
+          INFISICAL_DISABLE_UPDATE_CHECK: 'true'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+
+          RAW_SECRETS="$(mktemp)"
+          BULK_SECRETS="$(mktemp)"
+          trap 'rm -f "$RAW_SECRETS" "$BULK_SECRETS"' EXIT
+
+          INFISICAL_TOKEN="$(infisical login \
+            --method=universal-auth \
+            --client-id="$INFISICAL_CLIENT_ID" \
+            --client-secret="$INFISICAL_CLIENT_SECRET" \
+            --silent --plain)"
+          export INFISICAL_TOKEN
+
+          EXPORT_STDERR="$(mktemp)"
+          infisical export \
+            --env=sta \
+            --path=/ \
+            --projectId="$INFISICAL_PROJECT_ID" \
+            --format=json --silent > "$RAW_SECRETS" 2> "$EXPORT_STDERR" || {
+              echo "::error::infisical export failed:"; cat "$EXPORT_STDERR"; exit 1; }
+          [ -s "$EXPORT_STDERR" ] && { echo "infisical export stderr:"; cat "$EXPORT_STDERR"; }
+          rm -f "$EXPORT_STDERR"
+
+          node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            const [raw, out] = process.argv.slice(1);
+            const text = readFileSync(raw, "utf8");
+            const start = Math.min(...["[", "{"].map(c => text.indexOf(c)).filter(i => i >= 0));
+            let parsed;
+            try {
+              if (!Number.isFinite(start)) throw new Error("no JSON opener");
+              parsed = JSON.parse(text.slice(start));
+            } catch (error) {
+              const head = text.split("\n")[0].slice(0, 80).replace(/\S{12,}/g, "<redacted>");
+              console.error(`::error::Infisical export was not valid JSON (${text.length} bytes, ${error.message}). First line: ${JSON.stringify(head)}`);
+              process.exit(1);
+            }
+            const secrets = Array.isArray(parsed)
+              ? Object.fromEntries(parsed.map(entry => [entry.key, entry.value]))
+              : parsed;
+            // Only SENTRY_DSN, out of the shared root that holds every
+            // service s secrets. Names only in logs, never values.
+            const dsn = typeof secrets.SENTRY_DSN === "string" ? secrets.SENTRY_DSN.trim() : "";
+            const fail = message => { console.error(`::error::Infisical / (sta) SENTRY_DSN ${message}`); process.exit(1); };
+            if (!dsn) fail("is missing or blank. The relay would answer 503 to everything.");
+            if (/\$\{/.test(dsn)) fail("is an unexpanded reference.");
+            let url;
+            try { url = new URL(dsn); } catch { fail("is not a URL."); }
+            // The shape the Worker accepts (src/dsn.ts): https, a public key,
+            // a numeric project id. Anything else would be a 503.
+            if (url.protocol !== "https:" || !url.username || url.password || !/\/\d+$/.test(url.pathname)) {
+              fail("is not an https DSN with a public key and a project id.");
+            }
+            writeFileSync(out, JSON.stringify({ SENTRY_DSN: secrets.SENTRY_DSN }));
+            console.log("Verified SENTRY_DSN from Infisical.");
+          ' "$RAW_SECRETS" "$BULK_SECRETS"
+
+          npx wrangler deploy --env staging --secrets-file "$BULK_SECRETS" | tee deploy.log
+          VERSION_ID="$(grep -oE 'Current Version ID: [0-9a-f-]{36}' deploy.log | awk '{print $4}')"
+          [ -n "$VERSION_ID" ] || { echo "::error::no version id in the wrangler deploy output"; exit 1; }
+          echo "version_id=$VERSION_ID" >> "$GITHUB_OUTPUT"
+
+      # Safe against the live Worker: nothing here reaches Sentry. A GET is a
+      # 404, a preflight a 204, and an envelope naming a DSN that is not ours
+      # is refused (403) before anything is forwarded. The 403 also proves the
+      # DSN secret landed (without it every answer is a 503). The first deploy
+      # waits for the custom domain's certificate, hence the long retry.
+      - name: Smoke check errors.staging.classmoji.io
+        env:
+          EXPECTED: ${{ steps.deploy.outputs.version_id }}
+        run: |
+          set -uo pipefail
+          BASE="https://errors.staging.classmoji.io"
+          WRONG_DSN='{"dsn":"https://0000smoke0000@o0.ingest.sentry.io/0"}'
+          for attempt in $(seq 1 30); do
+            HEADERS="$(curl -sS -o /dev/null -D - --max-time 15 "$BASE/" || true)"
+            STATUS="$(printf '%s' "$HEADERS" | head -1 | awk '{print $2}')"
+            SERVED="$(printf '%s' "$HEADERS" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-worker-version" {print $2}')"
+            if [ "$STATUS" = "404" ] && [ "$SERVED" = "$EXPECTED" ]; then
+              PREFLIGHT="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 -X OPTIONS \
+                -H 'Origin: https://smoke.invalid' -H 'Access-Control-Request-Method: POST' "$BASE/e" || true)"
+              REFUSED="$(printf '%s\n{"type":"client_report"}\n{}' "$WRONG_DSN" | curl -sS -o /dev/null -w '%{http_code}' \
+                --max-time 15 -X POST -H 'Content-Type: text/plain;charset=UTF-8' --data-binary @- "$BASE/e" || true)"
+              if [ "$PREFLIGHT" = "204" ] && [ "$REFUSED" = "403" ]; then
+                echo "errors.staging.classmoji.io: version $SERVED, GET 404, preflight 204, wrong DSN 403"
+                exit 0
+              fi
+              echo "attempt $attempt: preflight ${PREFLIGHT:-none} (want 204), wrong DSN ${REFUSED:-none} (want 403; 503 means no SENTRY_DSN)"
+            else
+              echo "attempt $attempt: status ${STATUS:-none}, version ${SERVED:-none} (want 404 from $EXPECTED)"
+            fi
+            sleep 10
+          done
+          echo "::error::errors.staging.classmoji.io is not serving version $EXPECTED correctly"
+          exit 1

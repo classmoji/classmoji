@@ -10,10 +10,8 @@
  * identities are distinct single-role users (modeled on
  * apps/webapp/tests/auth.setup.ts:122-149).
  *
- * Audit: each successful write is asserted against audit_logs. The audit
- * service dedups same-shape rows ((user, classroom, role, type, id, action))
- * within 5s — sequences below either vary one of those fields or space the
- * writes past the window.
+ * Audit: each successful write is asserted against audit_logs (every write is
+ * its own row).
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -737,6 +735,224 @@ describe('submission_late_override', () => {
   });
 });
 
+// ─── submission_feedback_update (TEACHING_TEAM — the grading tier) ──────────
+
+describe('submission_feedback_update and the feedback reads', () => {
+  // The two fixture submissions' assignments are put In Classmoji and
+  // unreleased for this block and the three fixture submissions' texts
+  // cleared; afterAll puts every one of them back as it found it, before later
+  // blocks read these rows.
+  const TEXT = 'MCP-S4 feedback: the loop never ends on an empty list.';
+  const TEAM_TEXT = 'MCP-S4 team feedback: split the parser out.';
+  let before: Array<{ id: string; grades_released: boolean; feedback_place: string }> = [];
+  let textsBefore: Array<{
+    git_repo_assignment_id: string;
+    body: string;
+    author_id: string | null;
+    created_at: Date;
+    updated_at: Date;
+  }> = [];
+  let teamAssignmentId = '';
+
+  const feedbackIds = () => [fx.student1Gra.id, fx.teamGra.id, fx.foreignGra.id];
+
+  beforeAll(async () => {
+    teamAssignmentId = (
+      await prisma.gitRepoAssignment.findUniqueOrThrow({
+        where: { id: fx.teamGra.id },
+        select: { assignment_id: true },
+      })
+    ).assignment_id;
+    before = await prisma.assignment.findMany({
+      where: { id: { in: [fx.releasedAssignment.id, teamAssignmentId] } },
+      select: { id: true, grades_released: true, feedback_place: true },
+    });
+    await prisma.assignment.updateMany({
+      where: { id: { in: before.map(a => a.id) } },
+      data: { grades_released: false, feedback_place: 'IN_APP' },
+    });
+    textsBefore = await prisma.submissionFeedback.findMany({
+      where: { git_repo_assignment_id: { in: feedbackIds() } },
+      select: {
+        git_repo_assignment_id: true,
+        body: true,
+        author_id: true,
+        created_at: true,
+        updated_at: true,
+      },
+    });
+    await prisma.submissionFeedback.deleteMany({
+      where: { git_repo_assignment_id: { in: feedbackIds() } },
+    });
+  });
+
+  afterAll(async () => {
+    await prisma.submissionFeedback.deleteMany({
+      where: { git_repo_assignment_id: { in: feedbackIds() } },
+    });
+    if (textsBefore.length > 0) {
+      await prisma.submissionFeedback.createMany({ data: textsBefore });
+    }
+    await prisma.$transaction(
+      before.map(a =>
+        prisma.assignment.update({
+          where: { id: a.id },
+          data: {
+            grades_released: a.grades_released,
+            feedback_place: a.feedback_place as 'IN_APP' | 'ISSUE' | 'PULL_REQUEST',
+          },
+        })
+      )
+    );
+  });
+
+  const storedText = async (id: string) =>
+    (
+      await prisma.submissionFeedback.findUnique({
+        where: { git_repo_assignment_id: id },
+        select: { body: true },
+      })
+    )?.body ?? null;
+
+  const myGrades = async (token: string) =>
+    (await callTool(token, 'my_grades', { classroom: DEV_REF })).payload as {
+      grades: Array<{ id: string; feedback: unknown }>;
+    };
+
+  it('the teaching team writes, a student cannot, a foreign id is not found; audited', async () => {
+    expectForbidden(
+      await callTool(student1, 'submission_feedback_update', {
+        classroom: DEV_REF,
+        git_repo_assignment_id: fx.student1Gra.id,
+        feedback: TEXT,
+      }),
+      'submission_feedback_update as student',
+      'INSUFFICIENT_ROLE'
+    );
+    expect(await storedText(fx.student1Gra.id)).toBeNull();
+
+    const set = await callTool(ta, 'submission_feedback_update', {
+      classroom: DEV_REF,
+      git_repo_assignment_id: fx.student1Gra.id,
+      feedback: TEXT,
+    });
+    expect(set.isError).toBe(false);
+    expect(set.payload).toMatchObject({
+      submission_id: fx.student1Gra.id,
+      feedback_set: true,
+      length: TEXT.length,
+      changed: true,
+    });
+    expect(JSON.stringify(set.payload)).not.toContain(TEXT);
+    expect(await storedText(fx.student1Gra.id)).toBe(TEXT);
+    await expectAuditRow({
+      userId: taMint.user_id,
+      classroomId: fx.dev.id,
+      role: 'ASSISTANT',
+      resourceType: 'GIT_REPO_ASSIGNMENT',
+      action: 'UPDATE',
+      resourceId: fx.student1Gra.id,
+      tool: 'submission_feedback_update',
+      since: suiteStart,
+    });
+
+    // The same text again: unchanged, no second row.
+    const again = await callTool(ta, 'submission_feedback_update', {
+      classroom: DEV_REF,
+      git_repo_assignment_id: fx.student1Gra.id,
+      feedback: TEXT,
+    });
+    expect(again.payload).toMatchObject({ feedback_set: true, changed: false });
+    expect(
+      await prisma.auditLog.count({
+        where: {
+          user_id: taMint.user_id,
+          resource_id: fx.student1Gra.id,
+          timestamp: { gte: suiteStart },
+          data: { path: ['tool'], equals: 'submission_feedback_update' },
+        },
+      })
+    ).toBe(1);
+
+    expectScopedNotFound(
+      await callTool(teacher, 'submission_feedback_update', {
+        classroom: DEV_REF,
+        git_repo_assignment_id: fx.foreignGra.id,
+        feedback: TEXT,
+      }),
+      'submission_feedback_update on a foreign submission'
+    );
+    expect(await storedText(fx.foreignGra.id)).toBeNull();
+  });
+
+  it('staff read the text in get_submission and the marker in list_submissions', async () => {
+    const detail = await callTool(teacher, 'get_submission', {
+      classroom: DEV_REF,
+      submission_id: fx.student1Gra.id,
+    });
+    expect(detail.isError).toBe(false);
+    expect(detail.payload).toMatchObject({
+      feedback_place: 'IN_APP',
+      feedback_url: null,
+      feedback_set: true,
+      feedback: { text: TEXT, author: { id: taMint.user_id } },
+    });
+
+    const list = await callTool(teacher, 'list_submissions', {
+      classroom: DEV_REF,
+      assignment_id: fx.releasedAssignment.id,
+    });
+    const rows = (list.payload as { submissions: Array<{ id: string; feedback_set: boolean }> })
+      .submissions;
+    expect(rows.find(r => r.id === fx.student1Gra.id)?.feedback_set).toBe(true);
+    expect(rows.filter(r => r.id !== fx.student1Gra.id).every(r => !r.feedback_set)).toBe(true);
+    expect(JSON.stringify(list.payload)).not.toContain(TEXT);
+  });
+
+  it('a student reads it only once grades are released; another student never does', async () => {
+    const unreleased = await myGrades(student1);
+    expect(JSON.stringify(unreleased)).not.toContain(TEXT);
+
+    await prisma.assignment.update({
+      where: { id: fx.releasedAssignment.id },
+      data: { grades_released: true },
+    });
+    const released = await myGrades(student1);
+    expect(released.grades.find(g => g.id === fx.student1Gra.id)?.feedback).toMatchObject({
+      place: 'IN_APP',
+      text: TEXT,
+    });
+    expect(JSON.stringify(await myGrades(student2))).not.toContain(TEXT);
+  });
+
+  it("a team's feedback reaches every member once released, and clears", async () => {
+    const set = await callTool(teacher, 'submission_feedback_update', {
+      classroom: DEV_REF,
+      git_repo_assignment_id: fx.teamGra.id,
+      feedback: TEAM_TEXT,
+    });
+    expect(set.isError).toBe(false);
+    expect(JSON.stringify(await myGrades(student2))).not.toContain(TEAM_TEXT);
+
+    await prisma.assignment.update({
+      where: { id: teamAssignmentId },
+      data: { grades_released: true },
+    });
+    for (const token of [student1, student2]) {
+      const team = (await myGrades(token)).grades.find(g => g.id === fx.teamGra.id);
+      expect(team?.feedback).toMatchObject({ place: 'IN_APP', text: TEAM_TEXT });
+    }
+
+    const cleared = await callTool(teacher, 'submission_feedback_update', {
+      classroom: DEV_REF,
+      git_repo_assignment_id: fx.teamGra.id,
+      feedback: '',
+    });
+    expect(cleared.payload).toMatchObject({ feedback_set: false, changed: true });
+    expect(await storedText(fx.teamGra.id)).toBeNull();
+  });
+});
+
 // ─── assignment_update per-field tiering (OWNER_TEACHER + in-handler gate) ──
 
 describe('assignment_update per-field tiering', () => {
@@ -1075,9 +1291,8 @@ describe('module tools', () => {
       since: suiteStart,
     });
 
-    // module_publish audits (MODULES, id, UPDATE) — the SAME dedup shape as
-    // module_update above, so wait out the 5s window to prove the row lands.
-    await new Promise(r => setTimeout(r, 5_200));
+    // module_publish audits (MODULES, id, UPDATE), the same shape as
+    // module_update above: its own row all the same.
     const publishedAt = new Date();
     const published = await callTool(owner, 'module_publish', {
       classroom: DEV_REF,
