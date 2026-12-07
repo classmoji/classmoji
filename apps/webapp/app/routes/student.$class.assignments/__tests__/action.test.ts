@@ -30,8 +30,8 @@ vi.mock('~/utils/helpers', () => ({
   assertClassroomMutationAllowed: (...a: unknown[]) => mutationAllowedMock(...a),
 }));
 vi.mock('~/utils/classroomProFlag.server', () => ({ loadQuizzesVisible: vi.fn() }));
-vi.mock('../ProgressSummaryCard', () => ({ default: () => null }));
-vi.mock('../AssignmentsTabsCard', () => ({ default: () => null }));
+vi.mock('../ProgressStatsRow', () => ({ default: () => null }));
+vi.mock('~/components/features/assignments/AssignmentsTabsCard', () => ({ default: () => null }));
 
 const { action, MAX_EXTENSION_HOURS } = await import('../route.tsx');
 

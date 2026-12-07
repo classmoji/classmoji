@@ -69,7 +69,7 @@ export const StatItem = ({
     <div className="min-w-0">
       <div className="text-xs font-medium text-ink-3">{label}</div>
       <div
-        className="mt-1 text-2xl sm:text-3xl font-semibold tracking-tight leading-tight"
+        className="mt-1 text-2xl sm:text-3xl font-semibold tracking-tight leading-tight text-ink-0"
         style={valueColor ? { color: valueColor } : undefined}
         data-testid={statKey ? `stat-value-${statKey}` : undefined}
       >

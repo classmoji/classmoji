@@ -2,7 +2,6 @@ import { Switch, Table, Skeleton, Alert, Popover, Checkbox, Tooltip, Button } fr
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { Link, useLocation, useParams } from 'react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
 import { useGlobalFetcher } from '~/hooks';
 import { ActionTypes } from '~/constants';
 import {
@@ -21,6 +20,13 @@ import {
 } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import { CenteredCell } from '~/components/ui/display/CenteredCell';
+import { withNavFrom } from '~/utils/navFrom';
+import {
+  IssueFeedbackIcon,
+  SubmissionFeedbackButton,
+} from '~/components/features/assignments/SubmissionFeedback';
+import type { StaffFeedbackView } from '~/utils/submissionFeedback';
 import {
   GitHubStatsPanel,
   hasAnomalies,
@@ -51,6 +57,7 @@ interface AssignmentInfo {
   title: string;
   grader_deadline: string | Date | null;
   submission_mode?: string;
+  feedback_place?: string | null;
 }
 
 interface StudentOrTeam {
@@ -107,6 +114,7 @@ interface RepoAssignment {
     last_commit_at: string | Date | null;
     fetched_at: string | Date;
   } | null;
+  staff_feedback?: StaffFeedbackView | null;
 }
 
 interface GradingProgressItem {
@@ -125,8 +133,6 @@ interface RepositoryAssignmentsTableProps {
     | { emoji: string; grade: number; [key: string]: unknown }[];
   /** Points docked per hour late, shown beside a grade when the penalty applies. */
   latePenaltyPointsPerHour: number;
-  /** Each assignment's first linked page, keyed by assignment id. */
-  instructionPages?: Record<string, { id: string; title: string }>;
   gradingProgress: GradingProgressItem[];
   assignmentHealth: AssignmentHealthRow[];
   taOpsRows: TaOpsRow[];
@@ -135,6 +141,8 @@ interface RepositoryAssignmentsTableProps {
   lateRepoAssignments: number;
   /** Empty for an assistant, who gets the read-only name (or dash) instead of the picker. */
   graderPool: EligibleGrader[];
+  /** Same mutation rule as the per-assignment roster: a LOCKED/UNPUBLISHED classroom is read-only for non-owners, and View as never writes. */
+  canWriteFeedback?: boolean;
 }
 
 /**
@@ -223,20 +231,6 @@ const textActionClass =
 /** Same, at the smaller size "See distribution" (the grade popover trigger) uses. */
 const smallTextActionClass =
   'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
-const mainRowClass = 'flex items-center';
-const extraRowClass = 'mt-0.5';
-
-// Renders the second line twice, once as an invisible mirror above the main entry, so the main entry stays centered whether or not this row's second line exists.
-const Centered = ({ main, extra }: { main: ReactNode; extra?: ReactNode }) => (
-  <div>
-    <div aria-hidden="true" className={`invisible ${extraRowClass}`}>
-      {extra}
-    </div>
-    <div className={mainRowClass}>{main}</div>
-    <div className={extraRowClass}>{extra}</div>
-  </div>
-);
-
 // A row dropped by the active tab's filter lingers then fades, instead of
 // vanishing the instant the data refetches.
 const FADE_LINGER_MS = 1000;
@@ -247,7 +241,6 @@ const RepositoryAssignmentsTable = ({
   repositoryAssignments,
   emojiMappings,
   latePenaltyPointsPerHour,
-  instructionPages = {},
   gradingProgress,
   assignmentHealth,
   taOpsRows,
@@ -255,6 +248,7 @@ const RepositoryAssignmentsTable = ({
   lateSubmissionsPercent,
   lateRepoAssignments,
   graderPool,
+  canWriteFeedback = false,
 }: RepositoryAssignmentsTableProps) => {
   const web = useGitWeb();
   const { classroom, role } = useStore();
@@ -611,7 +605,7 @@ const RepositoryAssignmentsTable = ({
         const user = resolveOwner(repo);
         return (
           <div data-testid="grading-owner-cell">
-            <Centered main={<UserThumbnailView user={user} truncate />} />
+            <CenteredCell main={<UserThumbnailView user={user} truncate />} />
           </div>
         );
       },
@@ -673,7 +667,7 @@ const RepositoryAssignmentsTable = ({
         );
         return (
           <div className="min-w-0 overflow-hidden">
-            <Centered main={main} extra={extra} />
+            <CenteredCell main={main} extra={extra} />
           </div>
         );
       },
@@ -683,7 +677,7 @@ const RepositoryAssignmentsTable = ({
       key: 'issue',
       width: 80,
       render: (_: unknown, record: RepoAssignment) => (
-        <Centered
+        <CenteredCell
           main={
             record.provider_issue_number == null ? (
               <span className="text-ink-3">—</span>
@@ -727,7 +721,7 @@ const RepositoryAssignmentsTable = ({
             )}
           </Tooltip>
         );
-        return <Centered main={main} />;
+        return <CenteredCell main={main} />;
       },
     },
     {
@@ -777,7 +771,7 @@ const RepositoryAssignmentsTable = ({
             {extensionHours} extension hour{extensionHours !== 1 ? 's' : ''}
           </p>
         );
-        return <Centered main={main} extra={extra} />;
+        return <CenteredCell main={main} extra={extra} />;
       },
     },
     {
@@ -817,26 +811,48 @@ const RepositoryAssignmentsTable = ({
           finalGrade !== null
             ? gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)
             : null;
+        const owner = resolveOwner(record.git_repo);
+        const name = owner?.name || owner?.login || record.git_repo.name;
+        // Same In Classmoji/on-the-issue split as the per-assignment roster's
+        // Grade column: an icon only, beside the grade, no second column.
+        const feedback =
+          record.assignment.feedback_place === 'IN_APP' && record.staff_feedback ? (
+            <SubmissionFeedbackButton
+              submissionId={record.id}
+              name={name}
+              feedback={record.staff_feedback}
+              editable={canWriteFeedback}
+            />
+          ) : record.assignment.feedback_place === 'ISSUE' &&
+            record.provider_issue_number != null ? (
+            <IssueFeedbackIcon
+              href={web.issue(record.git_repo.name, record.provider_issue_number)}
+              ariaLabel={`Feedback on ${web.terms.issue} #${record.provider_issue_number}`}
+            />
+          ) : null;
         // Graded: the badges themselves are the re-grade trigger.
         const main = (
-          <div className="flex items-center gap-1.5">
-            {!isGraded ? (
-              <EmojiGrader
-                repositoryAssignment={grader}
-                emojiMappings={emojiMappings as Record<string, unknown>}
-              />
-            ) : (
-              <GradeBadges
-                grades={grades}
-                emojiMappings={emojiMappings as Record<string, unknown>}
-                showGraderTooltip={false}
-                repositoryAssignment={grader}
-              />
-            )}
-            {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
+          <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
+              {!isGraded ? (
+                <EmojiGrader
+                  repositoryAssignment={grader}
+                  emojiMappings={emojiMappings as Record<string, unknown>}
+                />
+              ) : (
+                <GradeBadges
+                  grades={grades}
+                  emojiMappings={emojiMappings as Record<string, unknown>}
+                  showGraderTooltip={false}
+                  repositoryAssignment={grader}
+                />
+              )}
+              {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
+            </div>
+            {feedback && <span className="inline-flex shrink-0">{feedback}</span>}
           </div>
         );
-        return <Centered main={main} />;
+        return <CenteredCell main={main} />;
       },
     },
     {
@@ -847,11 +863,10 @@ const RepositoryAssignmentsTable = ({
         const deadline = record.assignment.grader_deadline;
         const isOverdue = Boolean(deadline) && dayjs().isAfter(dayjs(deadline));
         const isGraded = (record.grades?.length ?? 0) > 0;
-        const overdueNotice = isOverdue && !isGraded && (
-          <p className="flex items-center gap-1 text-xs font-semibold text-red-600 whitespace-nowrap">
-            <IconAlertTriangle size={13} className="shrink-0" />
-            Grading overdue
-          </p>
+        const overdueIcon = isOverdue && !isGraded && (
+          <Tooltip title="Grading overdue">
+            <IconAlertTriangle size={14} className="text-red-600 shrink-0" />
+          </Tooltip>
         );
         const assigned = record.graders ?? [];
         const names =
@@ -881,7 +896,16 @@ const RepositoryAssignmentsTable = ({
           );
 
         if (!canAssignGrader) {
-          return <Centered main={names} extra={overdueNotice} />;
+          return (
+            <CenteredCell
+              main={
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {names}
+                  {overdueIcon}
+                </div>
+              }
+            />
+          );
         }
 
         // Keeps a grader listed and checked even once they've left the grader pool, so they can still be unassigned.
@@ -924,19 +948,22 @@ const RepositoryAssignmentsTable = ({
         );
 
         const main = (
-          <Popover trigger="click" placement="bottomLeft" content={picker}>
-            {assigned.length === 0 ? (
-              <button type="button" className={textActionClass}>
-                Assign
-              </button>
-            ) : (
-              <button type="button" className="cursor-pointer text-left">
-                {names}
-              </button>
-            )}
-          </Popover>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Popover trigger="click" placement="bottomLeft" content={picker}>
+              {assigned.length === 0 ? (
+                <button type="button" className={textActionClass}>
+                  Assign
+                </button>
+              ) : (
+                <button type="button" className="cursor-pointer text-left">
+                  {names}
+                </button>
+              )}
+            </Popover>
+            {overdueIcon}
+          </div>
         );
-        return <Centered main={main} extra={overdueNotice} />;
+        return <CenteredCell main={main} />;
       },
     },
   ];
@@ -1088,7 +1115,6 @@ const RepositoryAssignmentsTable = ({
           <div className="flex flex-col gap-3">
             {groups.map(group => {
               const isCollapsed = collapsedGroups.has(group.assignmentId);
-              const page = instructionPages[group.assignmentId];
               // A team assignment's repos carry a team, not a student — the
               // column says which this group's rows actually are.
               const ownerLabel = group.rows.some(r => r.git_repo?.team) ? 'Team' : 'Student';
@@ -1108,18 +1134,27 @@ const RepositoryAssignmentsTable = ({
                     <span className="self-center text-ink-3">
                       {isCollapsed ? <IconChevronRight size={18} /> : <IconChevronDown size={18} />}
                     </span>
-                    {page && classSlug ? (
-                      <Link
-                        to={`/${rolePrefix}/${classSlug}/pages/${page.id}`}
-                        onClick={e => e.stopPropagation()}
-                        className="min-w-0 flex-1 truncate font-semibold text-ink-1 hover:underline"
-                      >
-                        {group.title}
-                      </Link>
-                    ) : (
-                      <span className="min-w-0 flex-1 truncate font-semibold text-ink-1">
-                        {group.title}
-                      </span>
+                    {/* Plain text, not a link: this row's own click already
+                        toggles the group, so the title can't double as a
+                        navigation target. "View assignment" carries that
+                        instead. */}
+                    <span className="min-w-0 flex-1 truncate font-semibold text-ink-1">
+                      {group.title}
+                    </span>
+                    {classSlug && (
+                      <>
+                        <Link
+                          to={withNavFrom(
+                            `/${rolePrefix}/${classSlug}/assignments/${group.assignmentId}`,
+                            'grading'
+                          )}
+                          onClick={e => e.stopPropagation()}
+                          className={`${smallTextActionClass} shrink-0`}
+                        >
+                          View assignment
+                        </Link>
+                        <span className="text-ink-3">·</span>
+                      </>
                     )}
                     <span className="text-xs text-ink-3 whitespace-nowrap">
                       {group.deadline
@@ -1129,8 +1164,8 @@ const RepositoryAssignmentsTable = ({
                   </div>
                   {!isCollapsed && (
                     <div
-                      // align-middle lets Centered's mirror trick center each column; the measure-row rule keeps antd's hidden sizing row at zero height (py-1.5 would otherwise leave a gap there too).
-                      className="pl-9 sm:pl-10 pr-4 sm:pr-5 pt-3 pb-3 overflow-x-auto [&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-1.5 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0"
+                      // align-middle lets CenteredCell center each column's main+caption block; the measure-row rule keeps antd's hidden sizing row at zero height (py-3 would otherwise leave a gap there too).
+                      className="pl-9 sm:pl-10 pr-4 sm:pr-5 pt-3 pb-3 overflow-x-auto [&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-3 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0"
                     >
                       <Table
                         columns={groupColumns}

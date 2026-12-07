@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   updateOptions: vi.fn(),
   recordGradesReleased: vi.fn(),
   assignmentMoveToModuleEnd: vi.fn(),
+  pinInstructionsPage: vi.fn(),
   quizzesVisible: vi.fn(),
   membershipFindByClassroomAndUser: vi.fn(),
   auditCreate: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock('@classmoji/services', () => ({
       },
       recordGradesReleased: (...a: unknown[]) => mocks.recordGradesReleased(...a),
       moveToModuleEnd: (...a: unknown[]) => mocks.assignmentMoveToModuleEnd(...a),
+      pinInstructionsPage: (...a: unknown[]) => mocks.pinInstructionsPage(...a),
     },
     entitlement: { quizzesVisible: (...a: unknown[]) => mocks.quizzesVisible(...a) },
     classroomMembership: {
@@ -2198,5 +2200,106 @@ describe('feedback_place (where a repo assignment’s feedback reaches the stude
     expect(assignmentCreateTool.description).toContain('feedback_place');
     expect(new TextEncoder().encode(assignmentUpdateTool.description).length).toBeLessThan(1500);
     expect(new TextEncoder().encode(assignmentCreateTool.description).length).toBeLessThan(1500);
+  });
+});
+
+describe('instructions_page_id (which linked page is the instructions page students see)', () => {
+  const UPDATE_ARGS = { classroom: 'org/winter-2025', assignment_id: 'asg-1' };
+  const ROW = {
+    id: 'asg-1',
+    title: 'Lab 3',
+    module_id: 'mod-1',
+    module: { id: 'mod-1', title: 'Week 1', classroom_id: 'class-1' },
+    student_deadline: null,
+    weight: 100,
+    grades_released: false,
+    grader_deadline: null,
+    release_at: null,
+    tokens_per_hour: null,
+  };
+  const REPO_ROW = {
+    ...ROW,
+    type: 'REPO',
+    submission_mode: 'ISSUE',
+    feedback_place: 'IN_APP',
+    repository: { classroom_id: 'class-1' },
+  };
+  const QUIZ_ROW = { ...ROW, type: 'QUIZ', feedback_place: 'IN_APP', repository: null };
+
+  /** The ASSIGNMENT rows the tool wrote. */
+  const assignmentRows = () =>
+    mocks.auditCreate.mock.calls
+      .map(([r]) => r as { resource_type: string; action: string; data: Record<string, unknown> })
+      .filter(r => r.resource_type === 'ASSIGNMENT');
+
+  it('pins it (owner, repo assignment) and records the row', async () => {
+    mocks.assignmentFindById.mockResolvedValue(REPO_ROW);
+
+    const payload = parse(
+      await assignmentUpdateTool.handler(
+        { ...UPDATE_ARGS, instructions_page_id: 'page-b' },
+        CTX
+      )
+    );
+
+    expect(payload.success).toBe(true);
+    expect(mocks.pinInstructionsPage).toHaveBeenCalledWith('asg-1', 'page-b');
+    expect(assignmentRows()[0]).toMatchObject({
+      action: 'UPDATE',
+      data: { tool: 'assignment_update', fields: ['instructions_page_id'] },
+    });
+    // Not a column write: the generic update path is never asked to touch it.
+    expect(mocks.assignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('clears it with null', async () => {
+    mocks.assignmentFindById.mockResolvedValue(REPO_ROW);
+
+    await assignmentUpdateTool.handler({ ...UPDATE_ARGS, instructions_page_id: null }, CTX);
+
+    expect(mocks.pinInstructionsPage).toHaveBeenCalledWith('asg-1', null);
+  });
+
+  it('refuses it on a non-repo assignment, before pinning', async () => {
+    mocks.assignmentFindById.mockResolvedValue(QUIZ_ROW);
+    mocks.quizzesVisible.mockResolvedValue(true);
+
+    await expect(
+      assignmentUpdateTool.handler({ ...UPDATE_ARGS, instructions_page_id: 'page-b' }, CTX)
+    ).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message: expect.stringMatching(/instructions_page_id is for repo assignments/),
+    });
+    expect(mocks.pinInstructionsPage).not.toHaveBeenCalled();
+  });
+
+  it('refuses a TEACHER: the pin is the owner’s', async () => {
+    mocks.assignmentFindById.mockResolvedValue(REPO_ROW);
+
+    await expect(
+      assignmentUpdateTool.handler(
+        { ...UPDATE_ARGS, instructions_page_id: 'page-b' },
+        TEACHER_CTX
+      )
+    ).rejects.toMatchObject({
+      kind: 'forbidden',
+      message: expect.stringMatching(/Only the classroom owner can update: instructions_page_id/),
+    });
+    expect(mocks.pinInstructionsPage).not.toHaveBeenCalled();
+  });
+
+  it("maps the service's validation Error (not one of the assignment's linked pages) to invalid_params", async () => {
+    mocks.assignmentFindById.mockResolvedValue(REPO_ROW);
+    mocks.pinInstructionsPage.mockRejectedValue(
+      new Error("The instructions page must be one of the assignment's linked pages")
+    );
+
+    await expect(
+      assignmentUpdateTool.handler({ ...UPDATE_ARGS, instructions_page_id: 'page-x' }, CTX)
+    ).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message: expect.stringMatching(/must be one of the assignment's linked pages/),
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 });

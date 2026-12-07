@@ -23,6 +23,7 @@ import ImportProgressBanner, {
 } from '../../features/import/ImportProgressBanner';
 import type { loader as rootLoader } from '~/root';
 import { usePagesFromParam } from '~/components/features/pages/usePagesFromParam';
+import { navFromItem } from '~/utils/navFrom';
 
 interface Viewer {
   user: { id: string; name?: string | null; login?: string | null; avatar_url?: string | null };
@@ -117,6 +118,11 @@ const CommonLayout = ({
   // can bring them back here.
   usePagesFromParam(pagesUrl);
   const { pathname } = location;
+  // A page reachable from more than one nav section (the assignment page
+  // from Modules, the flat Assignments list, Grading, Repositories, or
+  // Calendar) names which one it was linked from; when present, that section
+  // lights up instead of whichever this URL's own pathname happens to match.
+  const navFrom = navFromItem(location.search);
 
   // The page content scrolls inside an inner overflow-auto div, so the
   // window-level <ScrollRestoration/> never resets it and scroll positions
@@ -212,9 +218,13 @@ const CommonLayout = ({
     // (`/staff/ada` is the staff screen), which is why the trailing slash is a
     // match too.
     const onSegment = pathname.includes(`${item.link}/`) || pathname.endsWith(item.link);
-    const active =
-      (onSegment && !pathname.includes('settings')) ||
-      (item.link.includes('setting') && pathname.includes('settings'));
+    // `navFrom` always wins when set: it is the one signal that actually
+    // knows which section a multi-entry-point page was reached from, where
+    // the URL itself only ever matches its own section.
+    const active = navFrom
+      ? item.link === navFrom.link
+      : (onSegment && !pathname.includes('settings')) ||
+        (item.link.includes('setting') && pathname.includes('settings'));
 
     const isDemoClassroom = Number(classroom?.id) === DEMO_ORG_ID;
 
@@ -663,8 +673,13 @@ const CommonLayout = ({
             )}
             {/* Recently-viewed: route-specific, so it lives with the content
                 (not the left nav). Rendered in-flow at the top-right above the
-                page so it never overlaps a page's header action buttons. */}
+                page so it never overlaps a page's header action buttons.
+                Left off the Assignments list: its own header now has a
+                top-right action button of its own. Left off a page editor
+                path: its own windowed header already shows viewers. Left off
+                the grading tab: its own header shows viewers too. */}
             {recentViewers?.length >= 2 &&
+              !pathname.endsWith('/assignments') &&
               !isPageEditorPath(pathname) &&
               !pathname.includes('/grading') && (
               <div className="hidden sm:flex justify-end -mt-1 mb-1">

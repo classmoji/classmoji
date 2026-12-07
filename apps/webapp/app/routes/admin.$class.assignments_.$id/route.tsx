@@ -1,8 +1,8 @@
-import { Button, Dropdown, Tag } from 'antd';
+import { Button, Dropdown, Tag, Tooltip } from 'antd';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconDotsVertical, IconRobot } from '@tabler/icons-react';
+import { IconChevronLeft, IconDotsVertical, IconEyeOff, IconRobot } from '@tabler/icons-react';
 import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
 
@@ -30,6 +30,8 @@ import { recordView } from '~/utils/viewAudit.server';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { canMutate } from '~/utils/mutationRefusal.server';
 import { staffFeedbackView } from '~/utils/submissionFeedback';
+import { navFromItem } from '~/utils/navFrom';
+import { withPagesBackLink } from '~/utils/pagesBackLink';
 
 /**
  * The assignment page: one REPO assignment, every student (or team) copy of
@@ -54,14 +56,25 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const assignment = await ClassmojiService.assignment.findByIdInClassroom(id!, classroom.id);
   if (!assignment) throw new Response('Assignment not found', { status: 404 });
 
-  const rolePrefix = new URL(request.url).pathname.split('/')[1] || 'admin';
+  const url = new URL(request.url);
+  const rolePrefix = url.pathname.split('/')[1] || 'admin';
+  // Whichever screen linked here (its link carries `?from=<section>`) — same
+  // lookup the breadcrumb below uses, so a redirect out of this page (to the
+  // quiz or form it actually manages) can still say where to go back to.
+  const navFrom = navFromItem(url.search);
+  const backLabel = navFrom?.label ?? 'Modules';
+  const backTo = navFrom
+    ? `/${rolePrefix}/${classSlug}${navFrom.link}`
+    : `/${rolePrefix}/${classSlug}/modules`;
   if (assignment.type === 'QUIZ') {
     // Where quizzes are hidden, a quiz assignment answers as a missing one does.
     if (!(await quizzesVisibleOrThrow(classroom.id))) {
       throw new Response('Assignment not found', { status: 404 });
     }
     if (assignment.quiz) {
-      throw redirect(`/${rolePrefix}/${classSlug}/quizzes/${assignment.quiz.id}`);
+      // Forward `from` as-is: the quiz page is in this same app, so it reads
+      // the search string with the same navFromItem lookup.
+      throw redirect(`/${rolePrefix}/${classSlug}/quizzes/${assignment.quiz.id}${url.search}`);
     }
   }
   if (assignment.type === 'FORM') {
@@ -69,7 +82,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // is no /assistant forms route to send an assistant on to.
     if (rolePrefix === 'assistant') throw new Response('Assignment not found', { status: 404 });
     const slug = assignment.form?.slug ? `/${encodeURIComponent(assignment.form.slug)}` : '';
-    throw redirect(`/${rolePrefix}/${classSlug}/forms${slug}`);
+    // The forms screen lives in a separate app/origin, so it can't resolve
+    // `from=<section>` itself — hand it the label and a (still-relative; the
+    // forms splat route below makes it absolute) URL back instead.
+    throw redirect(withPagesBackLink(`/${rolePrefix}/${classSlug}/forms${slug}`, backLabel, backTo));
   }
   if (!assignment.repository) throw new Response('Assignment has no repository', { status: 404 });
 
@@ -145,7 +161,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   );
 
   // What the assignment modal needs to edit this assignment.
-  const [allAssignments, modules, repositories, candidates, students, quizzesVisible] =
+  const [allAssignments, modules, repositories, candidates, students, quizzesVisible, primaryPages] =
     await Promise.all([
       ClassmojiService.assignment.listForClassroom(classroom.id),
       ClassmojiService.module.findByClassroomSlug(classSlug!),
@@ -153,7 +169,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       ClassmojiService.module.getCandidateContent(classroom.id),
       ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['STUDENT']),
       loadQuizzesVisible(classroom.id),
+      // Draft-inclusive, unlike the student instructions screen: an owner or
+      // teacher editing a not-yet-published instructions page still needs to
+      // reach it from here.
+      ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
+        classroomId: classroom.id,
+      }),
     ]);
+  const instructionsPage = primaryPages[assignment.id] ?? null;
 
   return {
     assignment,
@@ -184,6 +207,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // modal binds no quiz: a quiz's assignment is made in the quiz form.)
     candidates: quizzesVisible ? candidates : { ...candidates, quizzes: [] },
     boundFormIds: allAssignments.map(a => a.form_id).filter(Boolean) as string[],
+    instructionsPage,
   };
 };
 
@@ -218,6 +242,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     candidates,
     boundFormIds,
     canWriteFeedback,
+    instructionsPage,
   } = loaderData;
   const classSlug = classroom.slug;
   useAskMojiViewing({ kind: 'assignment', id: params.id, title: assignment.title });
@@ -238,6 +263,11 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
   const isIndividual = repository.type === 'INDIVIDUAL';
   const isAdmin = rolePrefix === 'admin';
   const canManage = isAdmin || rolePrefix === 'teacher';
+  // Assistants have no page-editor route to land on, but they do have a
+  // read-only reader (`assistant.$class_.pages_.$pageId`, re-exporting the
+  // student route's reader, whose `canViewDrafts` already admits ASSISTANT):
+  // they see the same "Instructions" fact, just linked to that instead.
+  const canViewInstructions = canManage || rolePrefix === 'assistant';
   const gitOrgLogin = classroom.git_organization?.login;
   const rows = repos as unknown as SubmissionsRepo[];
 
@@ -368,6 +398,17 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     ? dayjs(assignment.grader_deadline).format('ddd MMM D, h:mm A')
     : null;
 
+  // This page is reached from several screens (the module card, Repositories,
+  // Calendar, the flat Assignments list, Grading); the breadcrumb leads back
+  // to whichever one linked here (its link carries `?from=<section>`, read
+  // the same way the sidebar reads it to light up that section instead of
+  // Assignments), Modules by default where none did.
+  const navFrom = navFromItem(searchParams.toString());
+  const backTo = navFrom
+    ? `/${rolePrefix}/${classSlug}${navFrom.link}`
+    : `/${rolePrefix}/${classSlug}/modules`;
+  const backLabel = navFrom?.label ?? 'Modules';
+
   return (
     <div className="min-h-full relative">
       {/* Breadcrumb */}
@@ -377,18 +418,25 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
       >
         <button
           type="button"
-          onClick={() => navigate(`/${rolePrefix}/${classSlug}/modules`)}
+          onClick={() => navigate(backTo)}
           className="hover:text-ink-1"
-          aria-label="Back to modules"
+          aria-label={`Back to ${backLabel.toLowerCase()}`}
         >
           <IconChevronLeft size={18} />
         </button>
-        <Link to={`/${rolePrefix}/${classSlug}/modules`} className="hover:text-ink-1">
-          Modules
+        <Link to={backTo} className="hover:text-ink-1">
+          {backLabel}
         </Link>
         <span className="text-ink-3">/</span>
-        <span className="truncate max-w-[16rem]">{assignment.module.title}</span>
-        <span className="text-ink-3">/</span>
+        {/* Only the module this assignment is reached FROM is worth a crumb:
+            show it when navFrom is unset (Modules is this page's own default)
+            or explicitly 'modules', never when it names another section. */}
+        {(!navFrom || navFrom.section === 'modules') && (
+          <>
+            <span className="truncate max-w-[16rem]">{assignment.module.title}</span>
+            <span className="text-ink-3">/</span>
+          </>
+        )}
         <span className="font-semibold text-ink-1">{assignment.title}</span>
         <Tag color={assignment.is_published ? 'green' : 'orange'} className="m-0 ml-1 font-medium">
           {assignment.is_published ? 'Published' : 'Draft'}
@@ -417,6 +465,28 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
                 {repository.title}
               </a>
             </span>
+            {canViewInstructions && (
+              <span className="inline-flex items-center gap-1">
+                Instructions{' '}
+                {instructionsPage ? (
+                  <>
+                    <Link
+                      to={`/${rolePrefix}/${classSlug}/pages/${instructionsPage.id}?assignmentId=${assignment.id}${navFrom ? `&from=${navFrom.section}` : ''}`}
+                      className="text-ink-1 font-medium hover:underline underline-offset-2"
+                    >
+                      {instructionsPage.title}
+                    </Link>
+                    {instructionsPage.is_draft && (
+                      <Tooltip title="Draft — not visible to students yet">
+                        <IconEyeOff size={14} className="text-ink-4 shrink-0" />
+                      </Tooltip>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-ink-1 font-medium">No instructions yet</span>
+                )}
+              </span>
+            )}
             <span>
               Due <span className="text-ink-1 font-medium">{due ?? 'No deadline'}</span>
             </span>

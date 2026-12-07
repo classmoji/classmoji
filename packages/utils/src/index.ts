@@ -39,6 +39,7 @@ export * from './repoLimits.ts';
 export * from './gitIdentity.ts';
 export * from './hiddenRows.ts';
 export * from './assignmentVisibility.ts';
+export * from './repoAssignmentHref.ts';
 export * from './quizAssignment.ts';
 export * from './submissionFeedback.ts';
 export * from './quizScore.ts';

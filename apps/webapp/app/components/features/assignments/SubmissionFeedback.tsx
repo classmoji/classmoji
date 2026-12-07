@@ -17,8 +17,9 @@
  * text is plain: it is never rendered as HTML or markdown.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Button, Input, Modal } from 'antd';
+import { Button, Input, Modal, Tooltip } from 'antd';
 import {
+  IconArrowUpRight,
   IconCircleDot,
   IconExternalLink,
   IconMessage,
@@ -503,7 +504,9 @@ export const IssueFeedbackLink = ({
  * linked), so a second #N beside the grade would only repeat it. The same
  * message-bubble glyph `SubmissionFeedbackButton` uses for its "goes In
  * Classmoji" case, in the same size box, opening the issue in a new tab
- * instead of the in-app editor.
+ * instead of the in-app editor. The hover tooltip reads the same as the
+ * student's own issue-feedback bubble (`StudentFeedbackLine`); `ariaLabel`
+ * stays the fuller, submission-specific text for screen readers.
  */
 export const IssueFeedbackIcon = ({
   href,
@@ -512,21 +515,25 @@ export const IssueFeedbackIcon = ({
   href: string;
   /** There's no visible label here, so this carries the full context. */
   ariaLabel: string;
-}) => (
-  <span className="inline-flex shrink-0 items-center gap-0.5" data-testid="issue-feedback-icon">
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      aria-label={ariaLabel}
-      title={ariaLabel}
-      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-4! transition-colors hover:bg-stone-100! hover:text-ink-1! dark:hover:bg-neutral-800!"
-    >
-      <IconMessage size={17} />
-    </a>
-    <IconExternalLink size={12} className="shrink-0 text-ink-4" />
-  </span>
-);
+}) => {
+  const { terms } = useGitWeb();
+  return (
+    <span className="inline-flex shrink-0 items-center" data-testid="issue-feedback-icon">
+      <Tooltip title={`Give feedback on the ${terms.issue}`}>
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={ariaLabel}
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-4! transition-colors hover:bg-stone-100! hover:text-ink-1! dark:hover:bg-neutral-800!"
+        >
+          <IconMessage size={17} />
+        </a>
+      </Tooltip>
+      <IconArrowUpRight size={12} className="shrink-0 -ml-1 text-ink-4" />
+    </span>
+  );
+};
 
 // ---------------------------------------------------------------------------
 // Staff: the per-assignment grading page
@@ -577,19 +584,20 @@ export const SubmissionFeedbackButton = ({
 
   return (
     <>
-      <button
-        type="button"
-        onClick={openEditor}
-        aria-label={has ? `Feedback for ${name}` : `Add feedback for ${name}`}
-        title={has ? 'Feedback' : 'Add feedback'}
-        data-testid="submission-feedback-button"
-        data-has-feedback={has ? 'true' : 'false'}
-        className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-stone-100 dark:hover:bg-neutral-800 ${
-          has ? 'text-(--accent)' : 'text-ink-4 hover:text-ink-1'
-        }`}
-      >
-        <Icon size={17} />
-      </button>
+      <Tooltip title={has ? 'View feedback' : 'Give feedback'}>
+        <button
+          type="button"
+          onClick={openEditor}
+          aria-label={has ? `Feedback for ${name}` : `Add feedback for ${name}`}
+          data-testid="submission-feedback-button"
+          data-has-feedback={has ? 'true' : 'false'}
+          className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-stone-100 dark:hover:bg-neutral-800 ${
+            has ? 'text-(--accent)' : 'text-ink-4 hover:text-ink-1'
+          }`}
+        >
+          <Icon size={17} />
+        </button>
+      </Tooltip>
       <Modal
         title={`Feedback for ${name}`}
         open={open}
@@ -665,18 +673,57 @@ export const SubmissionFeedbackButton = ({
  * Under a released assignment's repository: the in-app feedback, opened in a
  * reader, or the link to the issue it was written on.
  */
+// The `!` forces: a plain utility loses to antd's own anchor colour when this
+// lands on an `<a>` (the issue-feedback link below), so without it the link's
+// hover looked different from the button's (see `LINK`'s own comment above).
+const compactIconClass =
+  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-green-600! dark:text-green-400! transition-colors hover:bg-stone-100! dark:hover:bg-neutral-800!';
+
 export const StudentFeedbackLine = ({
   feedback,
   title,
+  compact = false,
 }: {
   feedback: StudentFeedbackView;
   /** The assignment's title, for the reader's heading. */
   title: string;
+  /**
+   * Icon only, its byline and "Read feedback"/issue copy moved into a hover
+   * tooltip (the full text still shows once the popup opens) — for a spot
+   * tight on room beside the grade (the Assignments table's Grade column, the
+   * instructions page's header line).
+   */
+  compact?: boolean;
 }) => {
   const { terms } = useGitWeb();
   const [open, setOpen] = useState(false);
 
   if (feedback.place === 'ISSUE') {
+    const label = `Feedback on the ${terms.issue}`;
+    if (compact) {
+      // "Read feedback on the issue": parallel to the in-app tooltip's "Read
+      // feedback" below, since both are the same affordance (an icon whose
+      // tooltip names the action a click takes) — the plain `label` below is
+      // a statement on the row itself, which needs no "Read" verb.
+      const tooltipLabel = `Read feedback on the ${terms.issue}`;
+      return (
+        <span className="inline-flex shrink-0 items-center">
+          <Tooltip title={tooltipLabel}>
+            <a
+              href={feedback.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={tooltipLabel}
+              className={compactIconClass}
+              data-testid="student-feedback-issue-icon"
+            >
+              <IconMessage size={15} />
+            </a>
+          </Tooltip>
+          <IconArrowUpRight size={12} className="shrink-0 -ml-1 text-ink-4" />
+        </span>
+      );
+    }
     return (
       <span className="mt-1 inline-flex min-w-0 items-center gap-1.5 text-xs">
         <IconCircleDot size={15} className="shrink-0 text-green-600 dark:text-green-400" />
@@ -687,7 +734,7 @@ export const StudentFeedbackLine = ({
           className={`${LINK} whitespace-nowrap`}
           data-testid="student-feedback-issue"
         >
-          Feedback on the {terms.issue}
+          {label}
         </a>
         <IconExternalLink size={12} className="shrink-0 text-ink-4" />
       </span>
@@ -695,20 +742,35 @@ export const StudentFeedbackLine = ({
   }
 
   const meta = byline(feedback.authorName, feedback.updatedAt);
+  const trigger = compact ? (
+    <Tooltip title="Read feedback">
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label="Read feedback"
+        className={`cursor-pointer ${compactIconClass}`}
+        data-testid="student-feedback-open-icon"
+      >
+        <IconMessage size={15} />
+      </button>
+    </Tooltip>
+  ) : (
+    <span className="mt-1 inline-flex min-w-0 items-center gap-1.5 text-xs">
+      <IconMessage size={15} className="shrink-0 text-green-600 dark:text-green-400" />
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className={`cursor-pointer ${LINK}`}
+        data-testid="student-feedback-open"
+      >
+        Read feedback
+      </button>
+      {meta && <span className="shrink-0 text-ink-3">{meta}</span>}
+    </span>
+  );
   return (
     <>
-      <span className="mt-1 inline-flex min-w-0 items-center gap-1.5 text-xs">
-        <IconMessage size={15} className="shrink-0 text-green-600 dark:text-green-400" />
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className={`cursor-pointer ${LINK}`}
-          data-testid="student-feedback-open"
-        >
-          Read feedback
-        </button>
-        {meta && <span className="shrink-0 text-ink-3">{meta}</span>}
-      </span>
+      {trigger}
       <Modal
         title={`Feedback on ${title}`}
         open={open}

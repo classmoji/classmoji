@@ -43,7 +43,7 @@ describe('page.findFirstLinkedByAssignmentIds', () => {
     expect(pageLinkFindManyMock).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { assignment_id: { in: ['a1', 'a2', 'a3'] } },
-        orderBy: [{ order: 'asc' }, { created_at: 'asc' }],
+        orderBy: [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }],
       })
     );
   });

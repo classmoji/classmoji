@@ -51,11 +51,8 @@ vi.mock('@classmoji/services', () => ({
   buildRemoveUserPayload: vi.fn(),
   TeamServiceError: class extends Error {},
   ClassmojiService: {
-    // The late-penalty setting the grading screens read (the one number they send).
-    classroom: { getClassroomSettingsForServer: vi.fn(async () => null) },
     classroomMembership: {
       findUsersByRole: vi.fn(async () => STUDENTS),
-      // The Grading tab's grader pool (owner and teacher only).
       findUsersByRoles: vi.fn(async () => []),
       findStudents: vi.fn(async () => STUDENTS.map(user => ({ user }))),
     },
@@ -78,10 +75,14 @@ vi.mock('@classmoji/services', () => ({
     },
     repository: { findByClassroomSlug: vi.fn(async () => []) },
     gitRepoAssignment: {
-      findByClassroomId: vi.fn(async () => [{ id: 'sub-1', assignment_id: 'a-1' }]),
-      getLateCount: vi.fn(async () => ({ total: 0, late: 0 })),
+      findByClassroomId: vi.fn(async () => [
+        { id: 'sub-1', assignment_id: 'a-1', assignment: { feedback_place: null } },
+      ]),
+      getLateCount: vi.fn(async () => ({ late: 0, total: 0 })),
       latePercentage: vi.fn(() => 0),
     },
+    submissionFeedback: { findManyForStaff: vi.fn(async () => new Map()) },
+    classroom: { getClassroomSettingsForServer: vi.fn(async () => ({})) },
     emojiMapping: { findByClassroomId: vi.fn(async () => []) },
     page: { findFirstLinkedByAssignmentIds: vi.fn(async () => new Map()) },
     helper: { findClassroomGradingProgressPerAssignment: vi.fn(async () => []) },

@@ -2,8 +2,8 @@
  * The class-level Assignments page and quizzes.
  *
  *   - Where quizzes are hidden (not Pro, or switched off) the loader sends no
- *     quiz assignment. It never sends quizzes to bind: a quiz and its
- *     assignment are made together in the quiz form, so this page binds none.
+ *     quiz row. It never sends quizzes to bind: a quiz and its assignment are
+ *     made together in the quiz form, so this page binds none.
  *   - The create action refuses a QUIZ assignment, with or without quizzes,
  *     and writes nothing. REPO and FORM assignments are untouched.
  *   - Deleting a quiz's assignment is refused by the service (it goes with the
@@ -15,24 +15,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireClassroomAdmin: vi.fn(),
+  requireClassroomStaff: vi.fn(),
   assertClassroomMutationAllowed: vi.fn(),
   loadQuizzesVisible: vi.fn(),
   quizzesVisibleOrThrow: vi.fn(),
   findByIdInClassroom: vi.fn(),
   listForClassroom: vi.fn(),
-  findModules: vi.fn(),
-  findRepositories: vi.fn(),
-  getCandidateContent: vi.fn(),
-  findTags: vi.fn(),
+  linkedMaterials: vi.fn(),
   createInClassroom: vi.fn(),
   updateInClassroom: vi.fn(),
   deleteInClassroom: vi.fn(),
   addClassroomAuditLog: vi.fn(),
   findRepositoryById: vi.fn(),
+  findModulesByClassroomSlug: vi.fn(),
+  findRepositoriesByClassroomId: vi.fn(),
+  getCandidateContent: vi.fn(),
+  findTagsByClassroomId: vi.fn(),
 }));
 
 vi.mock('~/utils/routeAuth.server', () => ({
   requireClassroomAdmin: (...a: unknown[]) => mocks.requireClassroomAdmin(...a),
+  requireClassroomStaff: (...a: unknown[]) => mocks.requireClassroomStaff(...a),
   assertClassroomMutationAllowed: (...a: unknown[]) => mocks.assertClassroomMutationAllowed(...a),
 }));
 
@@ -52,13 +55,18 @@ vi.mock('@classmoji/services', () => ({
     },
     repository: {
       findById: (...a: unknown[]) => mocks.findRepositoryById(...a),
-      findByClassroomSlug: (...a: unknown[]) => mocks.findRepositories(...a),
+      findByClassroomId: (...a: unknown[]) => mocks.findRepositoriesByClassroomId(...a),
+    },
+    studentCoursework: {
+      linkedMaterials: (...a: unknown[]) => mocks.linkedMaterials(...a),
     },
     module: {
-      findByClassroomSlug: (...a: unknown[]) => mocks.findModules(...a),
+      findByClassroomSlug: (...a: unknown[]) => mocks.findModulesByClassroomSlug(...a),
       getCandidateContent: (...a: unknown[]) => mocks.getCandidateContent(...a),
     },
-    organizationTag: { findByClassroomId: (...a: unknown[]) => mocks.findTags(...a) },
+    organizationTag: {
+      findByClassroomId: (...a: unknown[]) => mocks.findTagsByClassroomId(...a),
+    },
   },
 }));
 
@@ -67,27 +75,76 @@ vi.mock('@classmoji/services', () => ({
 vi.mock('~/utils/helpers', () => ({
   addClassroomAuditLog: (...a: unknown[]) => mocks.addClassroomAuditLog(...a),
 }));
-vi.mock('~/components', () => ({ SearchInput: () => null }));
-vi.mock('~/components/features/assignments/AssignmentsTable', () => ({ default: () => null }));
+vi.mock('~/components', () => ({
+  ButtonNew: () => null,
+  RequireRole: ({ children }: { children: unknown }) => children,
+}));
 vi.mock('~/components/features/assignments/AssignmentFormModal', () => ({ default: () => null }));
+vi.mock('~/components/features/assignments/AssignmentsStatsRow', () => ({
+  default: () => null,
+}));
+vi.mock('~/components/features/assignments/AssignmentsTabsCard', () => ({ default: () => null }));
 
 const route = await import('../route.tsx');
 
 const CLASS_SLUG = 'cs52-26f';
 const CLASSROOM = { id: 'class-1', slug: CLASS_SLUG, status: 'ACTIVE', name: 'CS 52' };
 
-const ASSIGNMENTS = [
-  { id: 'a-repo', title: 'Lab 1', type: 'REPO' },
-  { id: 'a-quiz', title: 'Recursion check', type: 'QUIZ', quiz: { id: 'q-1', name: 'Recursion' } },
-  { id: 'a-form', title: 'Survey', type: 'FORM', form: { id: 'f-1', title: 'Survey' } },
-];
+const MODULE = { id: 'm-1', title: 'Week 1' };
 
-const CANDIDATES = {
-  quizzes: [{ id: 'q-2', name: 'Pointers', status: 'DRAFT' }],
-  forms: [{ id: 'f-2', title: 'Exit ticket', status: 'PUBLISHED' }],
-  pages: [],
-  slides: [],
-};
+const ASSIGNMENTS = [
+  {
+    id: 'a-repo',
+    type: 'REPO',
+    title: 'Lab 1',
+    is_published: true,
+    is_extra_credit: false,
+    grades_released: false,
+    release_at: null,
+    student_deadline: null,
+    closes_at: null,
+    tokens_per_hour: 0,
+    quiz_id: null,
+    form_id: null,
+    module: MODULE,
+    repository: { is_published: true, type: 'INDIVIDUAL', slug: 'lab-1', team_formation_mode: null },
+    form: null,
+  },
+  {
+    id: 'a-quiz',
+    type: 'QUIZ',
+    title: 'Recursion check',
+    is_published: true,
+    is_extra_credit: false,
+    grades_released: false,
+    release_at: null,
+    student_deadline: null,
+    closes_at: null,
+    tokens_per_hour: 0,
+    quiz_id: 'q-1',
+    form_id: null,
+    module: MODULE,
+    repository: null,
+    form: null,
+  },
+  {
+    id: 'a-form',
+    type: 'FORM',
+    title: 'Survey',
+    is_published: true,
+    is_extra_credit: false,
+    grades_released: false,
+    release_at: null,
+    student_deadline: null,
+    closes_at: null,
+    tokens_per_hour: 0,
+    quiz_id: null,
+    form_id: 'f-1',
+    module: MODULE,
+    repository: null,
+    form: { status: 'PUBLISHED' },
+  },
+];
 
 /** What the service says when asked to delete a quiz's assignment on its own. */
 const DELETE_REFUSAL = 'Delete the quiz, or move it to another module';
@@ -119,19 +176,25 @@ beforeEach(() => {
     classroom: CLASSROOM,
     membership: { role: 'OWNER' },
   });
+  // The loader (unlike the action) reads at the staff tier: OWNER and TEACHER
+  // get the exact same view.
+  mocks.requireClassroomStaff.mockResolvedValue({
+    userId: 'owner-1',
+    classroom: CLASSROOM,
+    membership: { role: 'OWNER' },
+  });
   mocks.loadQuizzesVisible.mockResolvedValue(true);
   mocks.listForClassroom.mockResolvedValue(ASSIGNMENTS);
-  mocks.findModules.mockResolvedValue([
-    { id: 'm-1', title: 'Week 1', slug: 'week-1', position: 0 },
-  ]);
-  mocks.findRepositories.mockResolvedValue([]);
-  mocks.getCandidateContent.mockResolvedValue(CANDIDATES);
-  mocks.findTags.mockResolvedValue([]);
+  mocks.linkedMaterials.mockResolvedValue(new Map());
   mocks.createInClassroom.mockImplementation(async (_c: string, input: { title: string }) => ({
     id: 'new',
     title: input.title,
   }));
   mocks.deleteInClassroom.mockResolvedValue(undefined);
+  mocks.findModulesByClassroomSlug.mockResolvedValue([]);
+  mocks.findRepositoriesByClassroomId.mockResolvedValue([]);
+  mocks.getCandidateContent.mockResolvedValue({ pages: [], slides: [], quizzes: [], forms: [] });
+  mocks.findTagsByClassroomId.mockResolvedValue([]);
   consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -140,26 +203,20 @@ afterEach(() => {
 });
 
 describe('assignments loader — quiz visibility', () => {
-  it('sends quiz assignments when quizzes are visible, and no quizzes to bind', async () => {
+  it('includes a row for every published assignment when quizzes are visible', async () => {
     const data = await route.loader(loaderArgs());
 
-    expect(data.assignments.map(a => a.id)).toEqual(['a-repo', 'a-quiz', 'a-form']);
-    expect(data).not.toHaveProperty('quizzes');
-    expect(JSON.stringify(data)).not.toContain('Pointers');
-    expect(data.quizzesVisible).toBe(true);
+    expect(data.rows.map(r => r.assignmentId)).toEqual(['a-repo', 'a-quiz', 'a-form']);
     expect(mocks.loadQuizzesVisible).toHaveBeenCalledWith('class-1');
   });
 
-  it('sends no quiz assignment when quizzes are hidden, and leaves the other kinds alone', async () => {
+  it('leaves out the quiz row when quizzes are hidden, and leaves the other kinds alone', async () => {
     mocks.loadQuizzesVisible.mockResolvedValue(false);
 
     const data = await route.loader(loaderArgs());
 
-    expect(data.assignments.map(a => a.id)).toEqual(['a-repo', 'a-form']);
-    expect(data).not.toHaveProperty('quizzes');
-    expect(data.forms).toEqual(CANDIDATES.forms);
-    expect(data.quizzesVisible).toBe(false);
-    expect(JSON.stringify(data)).not.toMatch(/"QUIZ"|Recursion|Pointers/);
+    expect(data.rows.map(r => r.assignmentId)).toEqual(['a-repo', 'a-form']);
+    expect(JSON.stringify(data)).not.toMatch(/"QUIZ"|Recursion/);
   });
 });
 

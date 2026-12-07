@@ -290,6 +290,7 @@ interface AssignmentUpdateArgs {
   description?: string;
   module_id?: string;
   feedback_place?: OfferedFeedbackPlace;
+  instructions_page_id?: string | null;
 }
 
 /**
@@ -319,8 +320,8 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
   description:
     'Updates an assignment (a due-dated, gradeable unit of a module): title, is_published, ' +
     'student_deadline, weight, grades_released, grader_deadline, release_at, closes_at, ' +
-    'tokens_per_hour, feedback_place, description and/or module_id. Owners can update all ' +
-    'fields; teachers only ' +
+    'tokens_per_hour, feedback_place, description, instructions_page_id or module_id. ' +
+    'Owners can update all; teachers only ' +
     'grades_released and student_deadline, and on a quiz assignment student_deadline, weight, ' +
     'release_at, closes_at, tokens_per_hour and is_published. title is unique per repository. ' +
     'Publishing a repo assignment, or moving its release_at, adds it to existing student ' +
@@ -331,7 +332,7 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     'release_at: when a repo assignment opens in ' +
     'student repos (checked hourly) or a published quiz opens. ' +
     'closes_at (quiz only) stops new attempts. grades_released is refused on a quiz (its ' +
-    'score shows at once). Pass null to clear grader_deadline, release_at or closes_at.\n' +
+    'score shows at once); null clears grader_deadline, release_at or closes_at.\n' +
     'module_id MOVES the assignment to the end of another module (see list_modules; ' +
     'module_reorder sets the order): an assignment belongs to exactly one module. A quiz ' +
     'moves with quiz_update module_id. Only the module changes; weight, deadlines, grades and ' +
@@ -416,6 +417,13 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       .describe(
         "Repo assignments only: where students read feedback once grades are released. IN_APP: the teaching team's text in Classmoji (submission_feedback_update). ISSUE: the submission's issue, only when submission_mode is ISSUE. Owner only"
       ),
+    instructions_page_id: uuidString()
+      .nullable()
+      .optional()
+      .describe(
+        "Repo assignments only: pins a linked page (must already be linked) as this assignment's " +
+          'instructions page. null clears the pin, falling back to the first linked page. Owner only'
+      ),
   },
   handler: async (args, ctx) => {
     const updates: Prisma.AssignmentUpdateInput = {};
@@ -460,18 +468,19 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     }
 
     // What the caller asked to change, for the empty check and the role tier.
-    // module_id is not a column write (see the header), so it is counted here
-    // beside `updates` rather than inside it.
+    // module_id and instructions_page_id are not column writes (see the
+    // header), so they are counted here beside `updates` rather than inside it.
     const requested = [
       ...Object.keys(updates),
       ...(args.module_id !== undefined ? ['module_id'] : []),
+      ...(args.instructions_page_id !== undefined ? ['instructions_page_id'] : []),
     ];
     if (requested.length === 0) {
       throw new ToolError(
         'invalid_params',
         'Provide at least one of: title, is_published, student_deadline, weight, ' +
           'grades_released, grader_deadline, release_at, closes_at, tokens_per_hour, module_id, ' +
-          'feedback_place, description'
+          'feedback_place, description, instructions_page_id'
       );
     }
 
@@ -508,6 +517,13 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     // Only a repo assignment has a feedback place.
     if (assignment.type !== 'REPO' && args.feedback_place !== undefined) {
       throw new ToolError('invalid_params', feedbackPlaceMessage('not_repo'));
+    }
+    // Only a repo assignment has an instructions page (student.$class.assignments_.$id is REPO only).
+    if (assignment.type !== 'REPO' && args.instructions_page_id !== undefined) {
+      throw new ToolError(
+        'invalid_params',
+        'instructions_page_id is for repo assignments only'
+      );
     }
 
     // Per-field tier: OWNER-only fields for this type need an OWNER membership
@@ -578,6 +594,32 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
           },
         });
       }
+    }
+
+    // Pinned independently of the generic column write below (not a column
+    // itself — see the header): which already-linked page is this repo
+    // assignment's instructions page. `pinInstructionsPage` validates
+    // membership itself (must be one of the assignment's own linked pages).
+    if (args.instructions_page_id !== undefined) {
+      try {
+        await ClassmojiService.assignment.pinInstructionsPage(
+          assignment.id,
+          args.instructions_page_id
+        );
+      } catch (error) {
+        throw new ToolError('invalid_params', error instanceof Error ? error.message : String(error));
+      }
+      await writeAudit(ctx, {
+        resource_type: 'ASSIGNMENT',
+        resource_id: assignment.id,
+        action: 'UPDATE',
+        data: {
+          tool: 'assignment_update',
+          fields: ['instructions_page_id'],
+          values: { instructions_page_id: args.instructions_page_id },
+          value: JSON.stringify({ instructions_page_id: args.instructions_page_id }),
+        },
+      });
     }
 
     // One write for every field, grades_released included, so the update is

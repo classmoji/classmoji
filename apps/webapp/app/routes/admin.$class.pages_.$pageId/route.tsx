@@ -1,18 +1,10 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import {
-  IconBrandGithub,
-  IconChevronLeft,
-  IconEyeOff,
-  IconLock,
-  IconWorld,
-} from '@tabler/icons-react';
+import { IconChevronDown, IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
-import { Select, Switch, Tag } from 'antd';
+import { Dropdown, Select, Switch, Tag } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/helpers';
-import { gitContextFor, gitWeb } from '~/utils/gitWeb';
-import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useDarkMode } from '~/hooks';
 import { RecentViewers } from '~/components';
 import { RecentViewersContext } from '~/components/layout/navigation/CommonLayout';
@@ -62,35 +54,36 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   }
 
   // What the header row says about the page: its status, author, last change,
-  // whether students see it in their menu, and what it is linked to.
-  const linkedTo = [
-    ...new Set(
-      // `includeLinks` adds the linked rows; the service's return type does not say so.
-      (
-        (page.links ?? []) as Array<{
-          repository?: { title: string } | null;
-          assignment?: { title: string } | null;
-        }>
-      )
-        .map(link => link.repository?.title ?? link.assignment?.title)
-        .filter((title): title is string => Boolean(title))
-    ),
-  ];
+  // whether students see it in their menu, and what it is linked to. Each
+  // target carries enough to navigate there (id, title, which kind of row),
+  // deduped by that id/kind pair rather than by title alone.
+  const linkedTo = (() => {
+    // `includeLinks` adds the linked rows; the service's return type does not say so.
+    const links = (page.links ?? []) as Array<{
+      repository?: { id: string; title: string } | null;
+      assignment?: { id: string; title: string } | null;
+    }>;
+    const seen = new Set<string>();
+    const targets: Array<{ id: string; title: string; type: 'repository' | 'assignment' }> = [];
+    for (const link of links) {
+      const target = link.repository
+        ? { id: link.repository.id, title: link.repository.title, type: 'repository' as const }
+        : link.assignment
+          ? { id: link.assignment.id, title: link.assignment.title, type: 'assignment' as const }
+          : null;
+      if (!target) continue;
+      const key = `${target.type}:${target.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      targets.push(target);
+    }
+    return targets;
+  })();
   const status: 'draft' | 'public' | 'private' = page.is_draft
     ? 'draft'
     : page.is_public
       ? 'public'
       : 'private';
-
-  // The page's source file on its provider — the same link the standalone
-  // pages app's own header shows, lost when that header is hidden for the
-  // embed (`?embed=true`). Owners and teachers only, as there.
-  const web = gitWeb(gitContextFor(classroom));
-  const repoName =
-    classroom.content_repo && classroom.git_organization?.login ? classroom.content_repo : null;
-  const sourceUrl = repoName
-    ? web.contentFile(repoName, 'main', `${page.content_path}/content.json`)
-    : null;
 
   // Arriving from the Modules tree (ModuleCard) names the module it was
   // opened from, so the breadcrumb can show the real trail ("Modules /
@@ -98,12 +91,37 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // check in student.$class.pages_.$pageId's loader. Loaded, not trusted
   // blindly: a hand-edited id for another classroom's module, or an
   // unpublished one, answers with no module here, same as sending none.
-  const moduleId = new URL(request.url).searchParams.get('moduleId');
+  const url = new URL(request.url);
+  const moduleId = url.searchParams.get('moduleId');
   const trailModule = moduleId ? await ClassmojiService.module.findById(moduleId) : null;
   const module =
     trailModule && trailModule.classroom_id === classroom.id && trailModule.is_published
       ? { id: trailModule.id, title: trailModule.title }
       : null;
+
+  // Arriving from the "Instructions" link on an assignment's own page (the
+  // assignment detail route's `instructionsPage` link) names that assignment,
+  // so the breadcrumb leads back to it directly instead of the generic Pages
+  // list — the one place a teacher actually clicked from. Takes priority over
+  // `module` (the two never co-occur in practice: each link sets only its own
+  // param), same validate-don't-trust shape as the module lookup above; a
+  // draft assignment still counts, unlike a draft module, since OWNER/TEACHER
+  // routinely open a REPO assignment's instructions page before publishing it.
+  const assignmentId = url.searchParams.get('assignmentId');
+  const trailAssignment = assignmentId
+    ? await ClassmojiService.assignment.findByIdInClassroom(assignmentId, classroom.id)
+    : null;
+  // The assignment page's own breadcrumb (`navFromItem`) only reads `from`
+  // off ITS OWN url, so without carrying it through here too, going
+  // Grading -> assignment -> Instructions -> back lands on a bare assignment
+  // url and that breadcrumb silently resets to its Modules default. Passed
+  // through raw: `navFromItem` on the far end re-validates it against the
+  // real nav items, so a stale or hand-edited value is no riskier than having
+  // none at all.
+  const assignmentFrom = assignmentId ? url.searchParams.get('from') : null;
+  const assignment = trailAssignment
+    ? { id: trailAssignment.id, title: trailAssignment.title, from: assignmentFrom }
+    : null;
 
   return {
     page: {
@@ -114,12 +132,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       updatedAt: new Date(page.updated_at).toISOString(),
       createdBy: page.creator?.name ?? null,
       linkedTo,
-      sourceUrl,
     },
-    isGitLab: web.isGitLab,
-    platform: web.label,
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
-    module,
+    module: assignment ? null : module,
+    assignment,
   };
 };
 
@@ -130,17 +146,21 @@ const STATUS_TAG = {
 } as const;
 
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
-  const { page, pagesUrl, isGitLab, platform, module } = loaderData;
+  const { page, pagesUrl, module, assignment } = loaderData;
   const classSlug = params.class!;
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const rolePrefix = pathname.split('/')[1];
   const listPath = `/${rolePrefix}/${classSlug}/pages`;
   const modulesPath = `/${rolePrefix}/${classSlug}/modules`;
-  // Arrived from a module: the breadcrumb's first crumb and the back arrow
-  // both lead back to Modules instead of Pages — "back to where you clicked
-  // from", matching the student/assistant reader's same breadcrumb.
-  const crumbPath = module ? modulesPath : listPath;
+  const assignmentPath = assignment
+    ? `/${rolePrefix}/${classSlug}/assignments/${assignment.id}${assignment.from ? `?from=${assignment.from}` : ''}`
+    : null;
+  // Arrived from a module or an assignment's own "Instructions" link: the
+  // breadcrumb's first crumb and the back arrow both lead back there instead
+  // of Pages — "back to where you clicked from", matching the
+  // student/assistant reader's same breadcrumb.
+  const crumbPath = assignmentPath ?? (module ? modulesPath : listPath);
 
   // Status and the student menu change through the Pages list's own action: the
   // same gate (owner and teacher, writable classroom), the same classroom-bound
@@ -416,14 +436,16 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
                 type="button"
                 onClick={() => navigate(crumbPath)}
                 className="hover:text-ink-1"
-                aria-label={module ? 'Back to Modules' : 'Back to Pages'}
+                aria-label={
+                  assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'
+                }
               >
                 <IconChevronLeft size={18} />
               </button>
-              <Link to={crumbPath} className="hover:text-ink-1">
-                {module ? 'Modules' : 'Pages'}
+              <Link to={crumbPath} className="hover:text-ink-1 truncate max-w-[16rem]">
+                {assignment ? assignment.title : module ? 'Modules' : 'Pages'}
               </Link>
-              {module && (
+              {!assignment && module && (
                 <>
                   <span className="text-ink-3">/</span>
                   <span className="truncate max-w-[16rem]">{module.title}</span>
@@ -507,26 +529,33 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               />
             </span>
             {page.linkedTo.length > 0 && (
-              <span>
-                Linked to <span className="text-ink-1 font-medium">{page.linkedTo.join(', ')}</span>
-              </span>
-            )}
-            {page.sourceUrl && (
-              <a
-                href={page.sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-1 transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
+              <Dropdown
+                trigger={['click']}
+                placement="bottomLeft"
+                menu={{
+                  items: page.linkedTo.map(target => ({
+                    key: `${target.type}:${target.id}`,
+                    label: target.title,
+                  })),
+                  onClick: ({ key }) => {
+                    const target = page.linkedTo.find(t => `${t.type}:${t.id}` === key);
+                    if (!target) return;
+                    const href =
+                      target.type === 'repository'
+                        ? `/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(target.title)}`
+                        : `/${rolePrefix}/${classSlug}/assignments/${target.id}`;
+                    navigate(href);
+                  },
+                }}
               >
-                {isGitLab ? (
-                  <GitlabLogo size={16} />
-                ) : (
-                  <IconBrandGithub size={16} className="text-ink-3" />
-                )}
-                {/* antd's unlayered `a` color reset beats a Tailwind color class on the anchor
-                    itself (see the icon above): pin the text's color on a child span instead. */}
-                <span className="text-green-600 dark:text-green-400">View on {platform}</span>
-              </a>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+                >
+                  Linked to
+                  <IconChevronDown size={13} className="shrink-0" />
+                </button>
+              </Dropdown>
             )}
           </div>
         </div>

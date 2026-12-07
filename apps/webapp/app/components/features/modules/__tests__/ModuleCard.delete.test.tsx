@@ -316,6 +316,8 @@ describe('ModuleCard — form links', () => {
     );
     act(() => row!.click());
 
-    expect(router.navigate).toHaveBeenCalledWith('/teacher/cs52/forms/survey');
+    expect(router.navigate).toHaveBeenCalledWith(
+      '/teacher/cs52/forms/survey?fromLabel=Modules&fromUrl=%2Fteacher%2Fcs52%2Fmodules'
+    );
   });
 });

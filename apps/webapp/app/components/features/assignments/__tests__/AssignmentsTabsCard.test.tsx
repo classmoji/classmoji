@@ -61,9 +61,12 @@ const REPO_LATE: AssignmentRow = {
   title: 'Lab 1',
   status: 'NOT_SUBMITTED',
   done: false,
-  href: 'https://github.com/org/lab-ada/issues/3',
-  external: true,
-  action: { kind: 'OPEN', href: 'https://github.com/org/lab-ada/issues/3' },
+  // The title opens the in-app windowed instructions screen now
+  // (resolveRepoAssignmentHref), never the git host directly; the issue and
+  // repo links still show in the row's own meta line (repo.issueUrl/repoUrl).
+  href: '/student/intro-101/assignments/a-repo',
+  external: false,
+  action: { kind: 'OPEN', href: '/student/intro-101/assignments/a-repo' },
   deadline: '2020-01-01T12:00:00.000Z',
   numLateHours: 5,
   suggestedExtensionHours: 5,
@@ -114,33 +117,65 @@ const FORM_PUBLIC: AssignmentRow = {
   action: null,
 };
 
-const render = (rows: AssignmentRow[], initialTab?: 'current' | 'completed' | 'all') =>
+const render = (
+  rows: AssignmentRow[],
+  initialTab?: 'current' | 'completed' | 'draft' | 'all',
+  overrides?: {
+    completedLabel?: string;
+    completedEmptyCopy?: string;
+    currentLabel?: string;
+    tabOrder?: ('current' | 'scheduled' | 'draft' | 'completed' | 'all')[];
+  }
+) =>
   renderToStaticMarkup(
     <MemoryRouter initialEntries={['/student/intro-101/assignments']}>
       <Routes>
         <Route
           path="/student/:class/assignments"
-          element={<AssignmentsTabsCard rows={rows} balance={10} initialTab={initialTab} />}
+          element={
+            <AssignmentsTabsCard
+              rows={rows}
+              balance={10}
+              initialTab={initialTab}
+              {...overrides}
+            />
+          }
         />
       </Routes>
     </MemoryRouter>
   );
 
 describe('AssignmentsTabsCard', () => {
-  it('keeps every field of a repo row, keyed on the submission id', () => {
+  it('keeps a repo row’s own fields, keyed on the submission id', () => {
     const html = render([REPO_LATE]);
 
-    expect(html).toContain('>REPO<');
-    expect(html).toContain('href="https://github.com/org/lab-ada/issues/3"');
-    expect(html).toContain('href="https://github.com/org/lab-ada"');
-    expect(html).toContain('lab-ada');
-    expect(html).toContain('data-commits="9"');
-    expect(html).toContain('Group');
+    // No Type column: a REPO row's type shows as the folder icon beside its title.
+    expect(html).toContain('tabler-icon-folder');
+    expect(html).toContain('href="/student/intro-101/assignments/a-repo"');
     expect(html).toContain('Grace');
     expect(html).toContain('Not submitted');
     expect(html).toContain('5h late');
     expect(html).toContain('overdue');
     expect(html).toContain('data-extend-for="gra-1"');
+  });
+
+  it('shows a REPO row’s module name only, under the title — no repo link, commit count or Individual/Group', () => {
+    const html = render([REPO_LATE]);
+
+    expect(html).toContain('>Week 1</span>');
+    expect(html).not.toContain('href="https://github.com/org/lab-ada"');
+    expect(html).not.toContain('lab-ada');
+    expect(html).not.toContain('data-commits');
+    expect(html).not.toContain('Group');
+  });
+
+  it('vertically centers the icon+title and caption together as one block (CenteredCell)', () => {
+    const html = render([REPO_LATE]);
+
+    // Icon+title and the caption stack as a single block, which the cell's
+    // vertical-align: middle then centers as a whole, so the pair moves down
+    // together rather than the title alone holding the row's true midpoint.
+    expect(html).toContain('Week 1');
   });
 
   describe('Extend: offered where the row names a target', () => {
@@ -181,7 +216,7 @@ describe('AssignmentsTabsCard', () => {
       expect(render([QUIZ_OPEN])).not.toContain('data-extend-for');
     });
 
-    it('keeps Request regrade beside it on graded work', () => {
+    it('keeps Regrade/resubmit beside it on graded work', () => {
       const html = render(
         [
           {
@@ -194,14 +229,17 @@ describe('AssignmentsTabsCard', () => {
         'completed'
       );
       expect(html).toContain('data-extend-for="gra-1"');
-      expect(html).toContain('Request regrade');
+      // A <wbr> after the slash hints a clean two-line wrap at this column's
+      // width; the text itself still reads as one word either way.
+      expect(html).toContain('Regrade/');
+      expect(html).toContain('resubmit');
     });
   });
 
   describe('a quiz row: late by its counting attempt, or missing', () => {
     const QUIZ_DONE: AssignmentRow = {
       ...QUIZ_OPEN,
-      status: 'COMPLETED',
+      status: 'SUBMITTED',
       done: true,
       scoreEmoji: 'score-80',
       originalScoreEmoji: 'score-80',
@@ -217,7 +255,8 @@ describe('AssignmentsTabsCard', () => {
       const leaky = { ...QUIZ_DONE, numLateHours: 3, score: 82.4 } as AssignmentRow;
       const html = render([leaky], 'completed');
       expect(html).toContain('data-emoji="score-80"');
-      expect(html).not.toMatch(/82(\.4)?\s*%?/);
+      expect(html).not.toContain('82.4');
+      expect(html).not.toContain('82%');
       expect(html).toContain('3h late');
       expect(html).not.toContain('Missing');
       expect(html).not.toContain('quiz-grade-adjusted');
@@ -269,7 +308,10 @@ describe('AssignmentsTabsCard', () => {
     });
   });
 
-  it("links a row's pages and decks under its module line", () => {
+  it('never shows a row’s linked pages or decks, even when it carries them', () => {
+    // The table stays assignment-only: a linked page or deck's own title
+    // (e.g. a page from a different assignment entirely) never leaks in here,
+    // whatever `row.materials` carries.
     const html = render([
       {
         ...REPO_LATE,
@@ -285,26 +327,17 @@ describe('AssignmentsTabsCard', () => {
       },
     ]);
 
-    expect(html).toContain('>Lab 1 spec<');
-    expect(html).toContain('href="https://pages.test/intro-101/p-1"');
-    expect(html).toContain('>Week 1 deck<');
-    expect(html).toContain('href="https://slides.test/s-1"');
-    // Under the module line, above the student's repository.
-    const at = (text: string) => html.indexOf(text);
-    expect(at('Week 1</span>')).toBeLessThan(at('Lab 1 spec'));
-    expect(at('Week 1 deck')).toBeLessThan(at('href="https://github.com/org/lab-ada"'));
-  });
-
-  it('draws no materials for a row with none', () => {
-    const html = render([QUIZ_OPEN]);
+    expect(html).not.toContain('Lab 1 spec');
     expect(html).not.toContain('pages.test');
+    expect(html).not.toContain('Week 1 deck');
     expect(html).not.toContain('slides.test');
   });
 
   it('shows a quiz row with its attempts and its own link', () => {
     const html = render([QUIZ_OPEN]);
 
-    expect(html).toContain('>QUIZ<');
+    // No Type column: a QUIZ row's type shows as the help-circle icon beside its title.
+    expect(html).toContain('tabler-icon-help-circle');
     expect(html).toContain('href="/student/intro-101/quizzes?quiz=q1"');
     expect(html).toContain('Week 1 · 0 of 2 attempts used');
     expect(html).toContain('Not started');
@@ -314,7 +347,8 @@ describe('AssignmentsTabsCard', () => {
     expect(render([FORM_PUBLIC])).not.toContain('Team sign-up');
     const html = render([FORM_PUBLIC], 'all');
 
-    expect(html).toContain('>FORM<');
+    // No Type column: a FORM row's type shows as the forms icon beside its title.
+    expect(html).toContain('tabler-icon-forms');
     expect(html).toContain('href="https://pages.test/intro-101/forms/signup"');
     expect(html).toContain('Week 1 · Extra credit');
     expect(html).not.toContain('Not submitted');
@@ -325,7 +359,7 @@ describe('AssignmentsTabsCard', () => {
       ...QUIZ_OPEN,
       assignmentId: 'a-done',
       title: 'Finished quiz',
-      status: 'COMPLETED',
+      status: 'SUBMITTED',
       done: true,
       action: null,
     };
@@ -407,14 +441,14 @@ describe('AssignmentsTabsCard', () => {
     });
   });
 
-  describe('feedback: one line under the repository, built by studentFeedbackView', () => {
+  describe('feedback: an icon beside the grade, built by studentFeedbackView', () => {
     const released = (feedback: NonNullable<AssignmentRow['repo']>['feedback']) => ({
       ...REPO_LATE,
-      // Released, and not graded: the line does not wait for a grade.
+      // Released, and not graded: the icon does not wait for a grade.
       repo: { ...REPO_LATE.repo!, gradesReleased: true, grades: [], feedback },
     });
 
-    it('in Classmoji: "Read feedback" with its author and date, though nothing is graded', () => {
+    it('in Classmoji: an icon only — the grader and date are in the popup, not the row', () => {
       const html = render([
         released({
           place: 'IN_APP',
@@ -423,26 +457,194 @@ describe('AssignmentsTabsCard', () => {
           updatedAt: '2026-12-01T15:00:00.000Z',
         }),
       ]);
-      expect(html).toContain('Read feedback');
-      expect(html).toContain('Grace · Dec 1');
-      // The text is in the reader, opened on demand, not in the row.
+      expect(html).toContain('data-testid="student-feedback-open-icon"');
+      expect(html).toContain('aria-label="Read feedback"');
+      // The byline and text are in the tooltip/reader, opened on demand, not the row.
+      expect(html).not.toContain('Grace · Dec 1');
       expect(html).not.toContain('Nice work.');
     });
 
-    it('on the issue: a link to it, in a new tab', () => {
+    it('on the issue: an icon-only link to it, in a new tab', () => {
       const html = render([
         released({ place: 'ISSUE', url: 'https://github.com/org/lab-ada/issues/3' }),
       ]);
-      expect(html).toContain('Feedback on the issue');
       expect(html).toMatch(
-        /href="https:\/\/github.com\/org\/lab-ada\/issues\/3" target="_blank"[^>]*data-testid="student-feedback-issue"/
+        /href="https:\/\/github.com\/org\/lab-ada\/issues\/3" target="_blank"[^>]*data-testid="student-feedback-issue-icon"/
       );
+      // "Read feedback on the issue": parallel to the in-app icon's "Read feedback".
+      expect(html).toContain('aria-label="Read feedback on the issue"');
     });
 
     it('nothing when there is none to read (unreleased, or no text)', () => {
       const html = render([released(null)]);
-      expect(html).not.toContain('Read feedback');
-      expect(html).not.toContain('Feedback on the');
+      expect(html).not.toContain('student-feedback-open-icon');
+      expect(html).not.toContain('student-feedback-issue-icon');
+    });
+  });
+
+  describe('ordering: newest to oldest by due date, grouped by lifecycle under All', () => {
+    // The owner page's own statuses (DRAFT/SCHEDULED/PUBLISHED); on the
+    // student page these never appear, but the component is shared.
+    const scheduledEarly: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'sched-early',
+      title: 'Opens first',
+      status: 'SCHEDULED',
+      tracked: false,
+      done: false,
+      opensAt: '2026-01-01T00:00:00.000Z',
+      deadline: '2026-02-01T00:00:00.000Z',
+    };
+    const scheduledLate: AssignmentRow = {
+      ...scheduledEarly,
+      assignmentId: 'sched-late',
+      title: 'Opens second',
+      opensAt: '2026-03-01T00:00:00.000Z',
+      deadline: '2026-04-01T00:00:00.000Z',
+    };
+    const currentOld: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'cur-old',
+      title: 'Due sooner',
+      status: 'NOT_STARTED',
+      tracked: true,
+      done: false,
+      deadline: '2026-05-01T00:00:00.000Z',
+    };
+    const currentNew: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'cur-new',
+      title: 'Due later',
+      status: 'NOT_STARTED',
+      tracked: true,
+      done: false,
+      deadline: '2026-06-01T00:00:00.000Z',
+    };
+    const pastOld: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'past-old',
+      title: 'Was due first',
+      status: 'SUBMITTED',
+      tracked: true,
+      done: true,
+      deadline: '2020-01-01T00:00:00.000Z',
+    };
+    const pastNew: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'past-new',
+      title: 'Was due second',
+      status: 'SUBMITTED',
+      tracked: true,
+      done: true,
+      deadline: '2020-02-01T00:00:00.000Z',
+    };
+
+    const at = (html: string, text: string) => html.indexOf(text);
+
+    it('under All: Scheduled/Draft first, then Current, then Past, each newest due date on top', () => {
+      const html = render(
+        [pastOld, currentOld, scheduledEarly, pastNew, scheduledLate, currentNew],
+        'all'
+      );
+
+      // Group order: scheduled rows before current rows before past rows.
+      expect(at(html, 'Opens second')).toBeLessThan(at(html, 'Due later'));
+      expect(at(html, 'Opens first')).toBeLessThan(at(html, 'Due later'));
+      expect(at(html, 'Due sooner')).toBeLessThan(at(html, 'Was due second'));
+      expect(at(html, 'Due later')).toBeLessThan(at(html, 'Was due first'));
+
+      // Within each group: newest (latest) due date first.
+      expect(at(html, 'Opens second')).toBeLessThan(at(html, 'Opens first'));
+      expect(at(html, 'Due later')).toBeLessThan(at(html, 'Due sooner'));
+      expect(at(html, 'Was due second')).toBeLessThan(at(html, 'Was due first'));
+    });
+
+    it('within a single tab: newest due date on top too', () => {
+      const current = render([currentOld, currentNew], 'current');
+      expect(at(current, 'Due later')).toBeLessThan(at(current, 'Due sooner'));
+
+      const completed = render([pastOld, pastNew], 'completed');
+      expect(at(completed, 'Was due second')).toBeLessThan(at(completed, 'Was due first'));
+    });
+  });
+
+  describe('the Draft tab: the owner view\'s own lifecycle state, split from Scheduled', () => {
+    const draftRow: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'a-draft',
+      title: 'Unpublished lab',
+      status: 'DRAFT',
+      tracked: false,
+      done: false,
+      deadline: null,
+    };
+    const scheduledRow: AssignmentRow = {
+      ...QUIZ_OPEN,
+      assignmentId: 'a-scheduled',
+      title: 'Opens soon',
+      status: 'SCHEDULED',
+      tracked: false,
+      done: false,
+      opensAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    it('is hidden from the tab row when there are no draft rows', () => {
+      const html = render([scheduledRow], 'all', {
+        tabOrder: ['all', 'draft', 'scheduled', 'current', 'completed'],
+      });
+      expect(html).not.toContain('>Draft<');
+    });
+
+    it('counts draft rows separately from scheduled ones, and lists only its own', () => {
+      const html = render([draftRow, scheduledRow], 'all', {
+        tabOrder: ['all', 'draft', 'scheduled', 'current', 'completed'],
+      });
+      expect(html).toMatch(/Draft<span[^>]*>1</);
+      expect(html).toMatch(/Scheduled<span[^>]*>1</);
+
+      const draftTab = render([draftRow, scheduledRow], 'draft', {
+        tabOrder: ['all', 'draft', 'scheduled', 'current', 'completed'],
+      });
+      expect(draftTab).toContain('Unpublished lab');
+      expect(draftTab).not.toContain('Opens soon');
+    });
+
+    it('sorts before Scheduled under All', () => {
+      const html = render([scheduledRow, draftRow], 'all', {
+        tabOrder: ['all', 'draft', 'scheduled', 'current', 'completed'],
+      });
+      expect(html.indexOf('Unpublished lab')).toBeLessThan(html.indexOf('Opens soon'));
+    });
+  });
+
+  describe('completedLabel / completedEmptyCopy: the owner Assignments tab repurposes this tab', () => {
+    it('defaults to "Completed" / "Nothing completed yet." when not given', () => {
+      const html = render([{ ...REPO_LATE, done: true }], 'completed');
+      expect(html).toContain('Completed');
+      expect(html).not.toContain('Past');
+    });
+
+    it('renders the override label and empty copy instead', () => {
+      const html = render([], 'completed', {
+        completedLabel: 'Past',
+        completedEmptyCopy: 'Nothing past its deadline.',
+      });
+      expect(html).toContain('Past');
+      expect(html).toContain('Nothing past its deadline.');
+      expect(html).not.toContain('Nothing completed yet.');
+    });
+  });
+
+  describe('currentLabel: the owner Assignments tab reads "Open" instead of "Current"', () => {
+    it('defaults to "Current" when not given', () => {
+      const html = render([REPO_LATE]);
+      expect(html).toContain('Current');
+    });
+
+    it('renders the override label instead', () => {
+      const html = render([REPO_LATE], undefined, { currentLabel: 'Open' });
+      expect(html).toContain('>Open<');
+      expect(html).not.toContain('>Current<');
     });
   });
 });

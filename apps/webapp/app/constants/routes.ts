@@ -3,7 +3,7 @@
  */
 
 import {
-  IconFileText,
+  IconFolder,
   IconUsers,
   IconUserCheck,
   IconSettings,
@@ -29,9 +29,11 @@ import { IconCalendar, IconLayoutDashboard } from '~/components/ui/display/table
 export const routeCategories = {
   content: {
     label: 'Content',
-    // Pages is LAST on purpose: it is the class's reading surface (its front
-    // page, docked), not a task list, so it sits after the coursework entries.
-    items: ['modules', 'assignments', 'repositories', 'slides', 'quizzes', 'forms', 'pages'],
+    // Assignments, Repositories, Quizzes and Forms are grouped together
+    // (coursework); Slides sits just above Pages, which is LAST on purpose:
+    // it is the class's reading surface (its front page, docked), not a
+    // task list, so it sits after everything else.
+    items: ['modules', 'assignments', 'repositories', 'quizzes', 'forms', 'slides', 'pages'],
   },
   assessment: {
     label: 'Assessment',
@@ -80,13 +82,16 @@ export const routes = {
     link: '/assignments',
     label: 'Assignments',
     icon: IconClipboardList,
-    roles: ['STUDENT'],
+    // OWNER and TEACHER get the exact same read-only, classroom-wide view
+    // (requireClassroomStaff gates the shared loader; teacher.$class_.assignments
+    // re-exports it). Assistant parity is a later step.
+    roles: ['OWNER', 'TEACHER', 'STUDENT'],
     category: 'content',
   },
   repositories: {
     link: '/repos',
     label: 'Repositories',
-    icon: IconFileText,
+    icon: IconFolder,
     // Students see their own (and their teams') repositories here, including
     // ones handed out without an assignment.
     roles: ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'],
