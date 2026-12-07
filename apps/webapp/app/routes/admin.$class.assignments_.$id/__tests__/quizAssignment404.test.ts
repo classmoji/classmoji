@@ -36,6 +36,8 @@ vi.mock('~/utils/classroomProFlag.server', () => ({
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
+    // The late-penalty setting the grading screens read (the one number they send).
+    classroom: { getClassroomSettingsForServer: vi.fn(async () => null) },
     assignment: {
       findByIdInClassroom: (...a: unknown[]) => mocks.findByIdInClassroom(...a),
       listForClassroom: (...a: unknown[]) => mocks.listForClassroom(...a),

@@ -416,6 +416,98 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       };
     },
 
+    async addGrader() {
+      const gate = await assertClassroomAccess({
+        request,
+        classroomSlug: classSlug,
+        allowedRoles: ['OWNER', 'TEACHER'],
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        attemptedAction: 'add_grader',
+        metadata: { git_repo_assignment_id: data.gitRepoAssignmentId },
+      });
+      const { classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId: gate.userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
+      assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
+
+      const result = await HelperService.addGraderInClassroom({
+        classroomId: classroom.id,
+        gitOrganization: classroom.git_organization,
+        gitRepoAssignmentId: data.gitRepoAssignmentId,
+        graderId: data.graderId,
+        actor: await auditActor(request, gate, 'web:graders.add'),
+      });
+      if (result.status === 'submission_not_found') {
+        return errorResponse(
+          { action: ActionTypes.ADD_GRADER, error: 'Submission not found for this classroom.' },
+          { status: 404 }
+        );
+      }
+      if (result.status === 'grader_not_eligible') {
+        return errorResponse(
+          {
+            action: ActionTypes.ADD_GRADER,
+            error: 'That person is not a grader in this classroom.',
+          },
+          { status: 400 }
+        );
+      }
+
+      return {
+        action: ActionTypes.ADD_GRADER,
+        success: result.status === 'already_assigned' ? 'Already assigned' : 'Grader added',
+      };
+    },
+
+    async removeGrader() {
+      const gate = await assertClassroomAccess({
+        request,
+        classroomSlug: classSlug,
+        allowedRoles: ['OWNER', 'TEACHER'],
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        attemptedAction: 'remove_grader',
+        metadata: { git_repo_assignment_id: data.gitRepoAssignmentId },
+      });
+      const { classroom, membership } = gate;
+      await recordMutationRefusal(
+        request,
+        { userId: gate.userId, classroom, role: membership?.role },
+        'web:api.gitRepoAssignment'
+      );
+      assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
+
+      const result = await HelperService.removeGraderInClassroom({
+        classroomId: classroom.id,
+        gitOrganization: classroom.git_organization,
+        gitRepoAssignmentId: data.gitRepoAssignmentId,
+        graderId: data.graderId,
+        actor: await auditActor(request, gate, 'web:graders.remove'),
+      });
+      if (result.status === 'submission_not_found') {
+        return errorResponse(
+          { action: ActionTypes.REMOVE_GRADER, error: 'Submission not found for this classroom.' },
+          { status: 404 }
+        );
+      }
+      if (result.status === 'grader_not_assigned') {
+        return errorResponse(
+          {
+            action: ActionTypes.REMOVE_GRADER,
+            error: 'That grader is not assigned to this submission.',
+          },
+          { status: 400 }
+        );
+      }
+
+      return {
+        action: ActionTypes.REMOVE_GRADER,
+        success: 'Grader removed',
+      };
+    },
+
     async updateLateOverride() {
       const gate = await assertClassroomAccess({
         request,

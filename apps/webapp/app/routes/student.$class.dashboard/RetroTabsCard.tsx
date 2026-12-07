@@ -203,7 +203,8 @@ const FeedbackPanel = ({
             >
               <div className="flex items-center gap-1 shrink-0">
                 {isQuiz ? (
-                  <>
+                  // Own gap-1.5, matching CountedEmoji's internal arrow gap.
+                  <span className="inline-flex items-center gap-1.5">
                     <QuizGradeEmoji
                       emoji={item.scoreEmoji ?? null}
                       originalEmoji={item.originalScoreEmoji ?? null}
@@ -211,8 +212,8 @@ const FeedbackPanel = ({
                       lateHours={item.lateHours ?? 0}
                       size="md"
                     />
-                    <CountedEmoji emoji={item.countedScoreEmoji} />
-                  </>
+                    <CountedEmoji emoji={item.countedScoreEmoji} size={20} />
+                  </span>
                 ) : (
                   item.grades
                     .slice(0, 3)

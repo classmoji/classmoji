@@ -245,3 +245,10 @@ describe('grader_assign_bulk — S1 assignment scoping', () => {
     expect(mocks.assignGraders).not.toHaveBeenCalled();
   });
 });
+
+describe('grader_assign_bulk definition', () => {
+  it('admits OWNER and TEACHER, as the web bulk-assign route (requireClassroomStaff) does', () => {
+    expect(graderAssignBulkTool.scope).toBe('write');
+    expect(graderAssignBulkTool.roles).toEqual(['OWNER', 'TEACHER']);
+  });
+});

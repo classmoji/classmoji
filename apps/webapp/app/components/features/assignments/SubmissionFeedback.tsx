@@ -8,6 +8,8 @@
  *   - `SubmissionFeedbackButton`: the per-assignment grading page's button
  *     and editor modal.
  *   - `IssueFeedbackLink`: the issue link, when feedback goes on the issue.
+ *   - `IssueFeedbackIcon`: the same, icon only, for a roster with its own
+ *     Issue column (the assignment page's), so the number isn't repeated.
  *   - `StudentFeedbackLine`: the student's line under a released assignment.
  *
  * Saves post to `api.gitRepoAssignment.$class` `saveFeedback`; the page's
@@ -490,6 +492,37 @@ export const IssueFeedbackLink = ({
       className={`${LINK} whitespace-nowrap`}
     >
       {label}
+    </a>
+    <IconExternalLink size={12} className="shrink-0 text-ink-4" />
+  </span>
+);
+
+/**
+ * Same destination as `IssueFeedbackLink`, icon only: for a roster that
+ * already has its own "Issue" column naming the submission's issue (#N,
+ * linked), so a second #N beside the grade would only repeat it. The same
+ * message-bubble glyph `SubmissionFeedbackButton` uses for its "goes In
+ * Classmoji" case, in the same size box, opening the issue in a new tab
+ * instead of the in-app editor.
+ */
+export const IssueFeedbackIcon = ({
+  href,
+  ariaLabel,
+}: {
+  href: string;
+  /** There's no visible label here, so this carries the full context. */
+  ariaLabel: string;
+}) => (
+  <span className="inline-flex shrink-0 items-center gap-0.5" data-testid="issue-feedback-icon">
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={ariaLabel}
+      title={ariaLabel}
+      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-4! transition-colors hover:bg-stone-100! hover:text-ink-1! dark:hover:bg-neutral-800!"
+    >
+      <IconMessage size={17} />
     </a>
     <IconExternalLink size={12} className="shrink-0 text-ink-4" />
   </span>

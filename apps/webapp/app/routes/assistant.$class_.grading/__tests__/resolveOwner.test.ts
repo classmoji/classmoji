@@ -12,9 +12,18 @@ vi.mock('antd', () => ({
   Tooltip: () => null,
   Skeleton: () => null,
   Alert: () => null,
+  Popover: () => null,
+  Checkbox: () => null,
 }));
-vi.mock('~/components/features/analytics', () => ({ GitHubStatsPanel: () => null }));
+vi.mock('~/components/features/analytics', () => ({
+  GitHubStatsPanel: () => null,
+  CommitCount: () => null,
+}));
+vi.mock('~/components/ui/display/GitlabLogo', () => ({ GitlabLogo: () => null }));
+vi.mock('~/components/features/repositories/ContributionsCell', () => ({ default: () => null }));
 vi.mock('~/utils/helpers.client', () => ({ openRepositoryAssignmentInGithub: () => {} }));
+vi.mock('~/hooks', () => ({ useGlobalFetcher: () => ({ fetcher: null, notify: () => {} }) }));
+vi.mock('~/constants', () => ({ ActionTypes: {} }));
 vi.mock('~/store', () => ({ default: () => ({ classroom: null }) }));
 vi.mock('~/components', () => ({
   EmojiGrader: () => null,
@@ -35,17 +44,19 @@ describe('RepositoryAssignmentsTable resolveOwner — git_repo null-safety', () 
   });
 
   it('returns undefined when the repo has neither student nor team', () => {
-    expect(resolveOwner({ name: 'r', repository: { title: 'R' } })).toBeUndefined();
+    expect(resolveOwner({ id: 'gr1', name: 'r', repository: { title: 'R' } })).toBeUndefined();
   });
 
   it('prefers the student over the team when both are present', () => {
     const student = { name: 'Stu', login: 'stu' };
     const team = { name: 'Team', slug: 'team' };
-    expect(resolveOwner({ name: 'r', student, team, repository: { title: 'R' } })).toBe(student);
+    expect(
+      resolveOwner({ id: 'gr1', name: 'r', student, team, repository: { title: 'R' } })
+    ).toBe(student);
   });
 
   it('falls back to the team when there is no student', () => {
     const team = { name: 'Team', slug: 'team' };
-    expect(resolveOwner({ name: 'r', team, repository: { title: 'R' } })).toBe(team);
+    expect(resolveOwner({ id: 'gr1', name: 'r', team, repository: { title: 'R' } })).toBe(team);
   });
 });
