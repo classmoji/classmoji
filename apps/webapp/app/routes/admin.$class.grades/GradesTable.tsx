@@ -1332,7 +1332,7 @@ const GradesTable = (props: GradesTableProps) => {
       )}
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <div className="flex items-center gap-3 shrink-0">
-          <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Gradebook</h1>
+          <h1 className="text-lg font-semibold text-ink-1">Gradebook</h1>
           {(searchQuery || rowFilter !== 'all') && (
             <span className="text-xs text-ink-3 bg-nav-hover px-2.5 py-1 rounded-full">
               {rows.length} of {viewRows.length}
