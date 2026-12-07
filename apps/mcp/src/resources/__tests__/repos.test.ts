@@ -154,6 +154,40 @@ describe('repos resource', () => {
     expect(assignment.description).toBe('Demo in class on Tuesday.');
   });
 
+  it('never shows a student the description', async () => {
+    const row = {
+      ...REPO_ROW,
+      assignments: [
+        {
+          id: 'a-1',
+          title: 'Final Demos',
+          weight: 10,
+          is_published: true,
+          grades_released: false,
+          tokens_per_hour: null,
+          student_deadline: DEADLINE,
+          description: 'Demo in class on Tuesday.',
+        },
+      ],
+    };
+    findPublished.mockResolvedValue([row]);
+    findForUser.mockResolvedValue([
+      {
+        id: 'sub-1',
+        status: 'OPEN',
+        assignment: { id: 'a-1' },
+        git_repo: { repository_id: 'repo-1', name: 'workshop-team-a' },
+        grades: [],
+        graders: [],
+      },
+    ]);
+    const student = (await reposResource.handler(VARS, ctxFor('STUDENT'), URI)) as ReposPayload;
+    const assignments = student.repositories[0].assignments as Array<Record<string, unknown>>;
+    expect(assignments).toHaveLength(1);
+    expect(assignments[0]).not.toHaveProperty('description');
+    expect(JSON.stringify(student)).not.toContain('Tuesday');
+  });
+
   it('tells staff which module each assignment belongs to, and not students', async () => {
     const ASSIGNMENT = {
       id: 'a-1',

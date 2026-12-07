@@ -297,7 +297,7 @@ export const reposResource: ResourceDefinition = {
             feedback_place: a.feedback_place ?? null,
             ...price(a.tokens_per_hour),
             // What assignment_update description edits: the issue body in
-            // ISSUE mode, the instructions in REPO mode.
+            // ISSUE mode (REPO mode opens no issue).
             description: a.description ?? null,
           })),
         })),

@@ -1557,21 +1557,59 @@ describe('assignment_update: description (the issue body) (#968)', () => {
       })
     );
     mocks.membershipFindByClassroomAndUser.mockResolvedValue(null);
+    // The values the write replaced, read under the row's lock.
+    mocks.assignmentPrevious.mockResolvedValue({
+      ...BEFORE,
+      description: 'Assignment here: https://notion.so/old-term',
+    });
   });
 
-  it('OWNER replaces it, gets it back, and the audit row records only its length', async () => {
+  it('OWNER replaces it, gets it back, and the audit row records only lengths', async () => {
     const text = 'Demo your project in class on Tuesday.';
     const payload = parse(await assignmentUpdateTool.handler({ ...ARGS, description: text }, CTX));
 
     expect(mocks.assignmentUpdate).toHaveBeenCalledWith('asg-1', { description: text });
     expect(payload.assignment.description).toBe(text);
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
     const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
     expect(audit.data).toMatchObject({
       tool: 'assignment_update',
       fields: ['description'],
       values: { description_length: text.length },
+      previous: { description_length: 'Assignment here: https://notion.so/old-term'.length },
     });
+    // Neither text, the new one nor the one it replaced.
     expect(JSON.stringify(audit)).not.toContain('Tuesday');
+    expect(JSON.stringify(audit)).not.toContain('notion.so');
+  });
+
+  it('writes no row when the text is the same', async () => {
+    await assignmentUpdateTool.handler(
+      { ...ARGS, description: 'Assignment here: https://notion.so/old-term' },
+      CTX
+    );
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('records a clear as length 0, beside the length it replaced', async () => {
+    await assignmentUpdateTool.handler({ ...ARGS, description: '' }, CTX);
+    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(audit.data).toMatchObject({
+      fields: ['description'],
+      values: { description_length: 0 },
+      previous: { description_length: 'Assignment here: https://notion.so/old-term'.length },
+    });
+  });
+
+  it('records the description beside another field, each its own way', async () => {
+    await assignmentUpdateTool.handler({ ...ARGS, title: 'Demos', description: 'New' }, CTX);
+    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(audit.data).toMatchObject({
+      fields: ['title', 'description'],
+      values: { title: 'Demos', description_length: 3 },
+    });
+    expect(audit.data.values).not.toHaveProperty('description');
+    expect(audit.data.previous).not.toHaveProperty('description');
   });
 
   it('clears it with an empty string', async () => {
@@ -1600,7 +1638,7 @@ describe('assignment_update: description (the issue body) (#968)', () => {
   it('says that open issues keep their old body', () => {
     const field = assignmentUpdateTool.inputSchema.description as z.ZodTypeAny;
     expect(field.description).toMatch(/never ones already open/);
-    expect(assignmentUpdateTool.description).toMatch(/description: future issues only/);
+    expect(field.description).toMatch(/REPO mode opens no issue/);
   });
 });
 

@@ -163,7 +163,8 @@ type AssignmentUpdateField =
   | 'release_at'
   | 'closes_at'
   | 'tokens_per_hour'
-  | 'feedback_place';
+  | 'feedback_place'
+  | 'description';
 
 /** A stored value as an audit row records it: dates as ISO strings, absent as null. */
 const recordedValue = (value: unknown): string | number | boolean | null =>
@@ -330,8 +331,7 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     'release_at: when a repo assignment opens in ' +
     'student repos (checked hourly) or a published quiz opens. ' +
     'closes_at (quiz only) stops new attempts. grades_released is refused on a quiz (its ' +
-    'score shows at once). Pass null to clear grader_deadline, release_at or closes_at. ' +
-    'description: future issues only.\n' +
+    'score shows at once). Pass null to clear grader_deadline, release_at or closes_at.\n' +
     'module_id MOVES the assignment to the end of another module (see list_modules; ' +
     'module_reorder sets the order): an assignment belongs to exactly one module. A quiz ' +
     'moves with quiz_update module_id. Only the module changes; weight, deadlines, grades and ' +
@@ -401,8 +401,9 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       .max(10000)
       .optional()
       .describe(
-        'Issue body (ISSUE mode) or instructions (REPO mode); empty string clears it. Reaches ' +
-          'issues opened from then on, never ones already open; list_repos shows it. Owner only'
+        'The issue body in ISSUE mode (REPO mode opens no issue); empty string clears it. ' +
+          'Reaches issues opened from then on, never ones already open; list_repos shows it. ' +
+          'Owner only'
       ),
     module_id: uuidString()
       .optional()
@@ -444,11 +445,8 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     if (args.tokens_per_hour !== undefined) {
       updates.tokens_per_hour = values.tokens_per_hour = args.tokens_per_hour;
     }
-    // The text can run to 10,000 characters: the audit row records its length.
-    if (args.description !== undefined) {
-      updates.description = args.description;
-      values.description_length = args.description.length;
-    }
+    // Up to 10,000 characters: the audit row records lengths, never the text.
+    if (args.description !== undefined) updates.description = args.description;
     if (args.feedback_place !== undefined) {
       updates.feedback_place = values.feedback_place = args.feedback_place;
     }
@@ -588,7 +586,9 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     // values: the row the web's release writes. The other fields are this
     // tool's row.
     const columns = Object.keys(updates).filter(
-      (field): field is AssignmentUpdateField => field !== 'grades_released'
+      // The description is compared on its own below: its row records lengths, never the text.
+      (field): field is AssignmentUpdateField =>
+        field !== 'grades_released' && field !== 'description'
     );
     let updated: Pick<
       typeof assignment,
@@ -650,6 +650,13 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
           (previous as Record<string, unknown> | null)?.[field]
         );
       }
+      // The description, up to 10,000 characters of an owner's text: the row
+      // says it changed and records both lengths, never either text.
+      if (args.description !== undefined && previous?.description !== updated.description) {
+        fields.push('description');
+        values.description_length = updated.description?.length ?? 0;
+        previousValues.description_length = previous?.description?.length ?? null;
+      }
       // Published, or the release date moved: put it into the student repos
       // that exist (see the header). Never on an unpublish: a past release_at
       // would re-open and re-publish it at once.
@@ -674,7 +681,13 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
           }
         }
       }
-      const changedValues = Object.fromEntries(fields.map(field => [field, values[field] ?? null]));
+      const changedValues = Object.fromEntries(
+        fields.map(field =>
+          field === 'description'
+            ? ['description_length', values.description_length ?? null]
+            : [field, values[field] ?? null]
+        )
+      );
       // Only a write that changed something, or queued the assignment into
       // repos, is a row: the same values again change nothing.
       if (fields.length > 0 || (release?.opened_in_repos ?? 0) > 0) {
