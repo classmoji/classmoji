@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { getAuthSession } from '@classmoji/auth/server';
 import { ClassmojiService } from '@classmoji/services';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { gitUsername } from '@classmoji/utils';
+import { gitUsername, isNativeOrg } from '@classmoji/utils';
 import { Button, IconGithub } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { connectGithub, connectGitlabAt } from '~/utils/connectGitAccount';
@@ -39,11 +39,15 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   if (!lookup.ok) return data({ state: 'inactive' as const }, { status: 404, headers: NO_STORE });
 
   const { classroom } = lookup;
-  const provider: 'GITHUB' | 'GITLAB' =
-    classroom.git_organization.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB';
+  const provider: 'GITHUB' | 'GITLAB' | 'NATIVE' = isNativeOrg(classroom.git_organization)
+    ? 'NATIVE'
+    : classroom.git_organization.provider === 'GITLAB'
+      ? 'GITLAB'
+      : 'GITHUB';
   const shown = {
     name: classroom.name,
-    organization: classroom.git_organization.login,
+    // A git-less classroom's organization is only its own row: nothing to show.
+    organization: provider === 'NATIVE' ? null : classroom.git_organization.login,
     provider,
     gitlabHost: provider === 'GITLAB' ? (classroom.git_organization.base_url ?? null) : null,
   };
@@ -77,7 +81,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       state: 'ready' as const,
       classroom: shown,
       pending: memberships.length > 0,
-      needsConnect: !gitUsername(identity, provider),
+      needsConnect: provider !== 'NATIVE' && !gitUsername(identity, provider),
       impersonating: isImpersonating(authData),
     },
     { headers: NO_STORE }
@@ -192,7 +196,11 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
   const { classroom } = loaderData;
   const platform = classroom.provider === 'GITLAB' ? 'Gitlab' : 'Github';
   const PlatformIcon = () =>
-    classroom.provider === 'GITLAB' ? <GitlabLogo size={18} /> : <IconGithub size={18} />;
+    classroom.provider === 'NATIVE' ? null : classroom.provider === 'GITLAB' ? (
+      <GitlabLogo size={18} />
+    ) : (
+      <IconGithub size={18} />
+    );
   const error = connectError ?? actionData?.error ?? null;
   const submitting = navigation.state !== 'idle';
 
@@ -216,10 +224,12 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
       <h1 className="mt-1 text-lg font-semibold text-gray-900 dark:text-gray-100">
         {classroom.name}
       </h1>
-      <p className="mt-1 flex items-center justify-center gap-1.5 text-sm text-gray-500 dark:text-gray-400">
-        <PlatformIcon />
-        {classroom.organization}
-      </p>
+      {classroom.organization && (
+        <p className="mt-1 flex items-center justify-center gap-1.5 text-sm text-gray-500 dark:text-gray-400">
+          <PlatformIcon />
+          {classroom.organization}
+        </p>
+      )}
 
       <div className="mt-6">
         {loaderData.state === 'signed_out' ? (
@@ -251,7 +261,7 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
             >
               {submitting
                 ? 'Joining...'
-                : loaderData.pending
+                : loaderData.pending && classroom.provider !== 'NATIVE'
                   ? `Continue to ${platform}`
                   : 'Join class'}
             </Button>
@@ -269,8 +279,10 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
       )}
 
       <p className="mt-6 text-xs text-gray-500 dark:text-gray-400">
-        {classroom.provider === 'GITLAB'
-          ? 'Your Gitlab repositories are created as soon as you join.'
+        {classroom.provider === 'NATIVE'
+          ? 'You can open the class as soon as you join.'
+          : classroom.provider === 'GITLAB'
+            ? 'Your Gitlab repositories are created as soon as you join.'
           : 'After joining, Github asks you to accept the class organization. Accept it there and come back.'}
       </p>
     </Shell>

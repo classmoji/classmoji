@@ -150,7 +150,7 @@ export const findByClassroomAndUser = async (
  * as a 404 rather than dereferencing.
  *
  * @param {string} classroomId - UUID of the Classroom
- * @param {string} login - The student's git provider login
+ * @param {string} login - The student's git provider login, or their user id
  * @returns {Promise<Object|null>}
  */
 export const findStudentByLoginInClassroom = async (classroomId: string, login: string) => {
@@ -160,7 +160,10 @@ export const findStudentByLoginInClassroom = async (classroomId: string, login: 
     where: {
       classroom_id: classroomId,
       role: 'STUDENT',
-      user: whereGitUsername(login, scope),
+      // Their git username in this classroom, or their user id: a student
+      // with no username here (any student of a git-less classroom) is
+      // addressed by id (`memberPathKey` in @classmoji/utils).
+      user: { OR: [whereGitUsername(login, scope), { id: login }] },
     },
     select: {
       id: true,

@@ -26,6 +26,7 @@ import {
   type FeedbackPlace,
 } from '@classmoji/utils';
 import useStore from '~/store';
+import { isNativeClassroom } from '@classmoji/utils';
 
 import { type AssignmentRowData } from './AssignmentsTable';
 import { groupTemplateOptions, type TemplateRepository } from '~/utils/templateSearch';
@@ -241,6 +242,7 @@ const AssignmentFormModal = ({
   const classroomTokensPerHour = useStore(
     state => state.classroom?.settings?.default_tokens_per_hour ?? 0
   );
+  const isNative = useStore(state => isNativeClassroom(state.classroom));
   const [kind, setKind] = useState<AssignmentKind>('REPO');
   const [mode, setMode] = useState<SubmissionMode>('REPO');
   // Where feedback goes (REPO only). Null while editing an assignment whose
@@ -345,7 +347,9 @@ const AssignmentFormModal = ({
   // Reset the form each time the modal opens for a different target.
   useEffect(() => {
     if (!open) return;
-    const nextKind = (assignment?.type as AssignmentKind) ?? presetKind ?? 'REPO';
+    // A git-less classroom has no repositories: a new assignment is a form.
+    const nextKind =
+      (assignment?.type as AssignmentKind) ?? presetKind ?? (isNative ? 'FORM' : 'REPO');
     setKind(nextKind);
     // New assignments default to "a push is the submission"; existing ones
     // keep whatever they were created with.
@@ -391,7 +395,7 @@ const AssignmentFormModal = ({
       // assignment.service's pinInstructionsPage. At most one.
       instructions_page_id: assignment?.pages?.find(l => l.order < 0)?.page.id,
     });
-  }, [open, assignment, moduleId, form, presetKind, presetRepositoryId]);
+  }, [open, assignment, moduleId, form, presetKind, presetRepositoryId, isNative]);
 
   // Seed the repository name from the title while it is untouched, so the
   // common case needs no typing but the two can still diverge.

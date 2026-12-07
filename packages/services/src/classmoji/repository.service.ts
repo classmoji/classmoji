@@ -1,5 +1,11 @@
 import getPrisma from '@classmoji/database';
-import { gitTerms, resolveTemplateRef, titleToIdentifier } from '@classmoji/utils';
+import {
+  gitTerms,
+  isNativeClassroom,
+  NativeClassroomError,
+  resolveTemplateRef,
+  titleToIdentifier,
+} from '@classmoji/utils';
 import type { RepositoryType, Prisma } from '@classmoji/database/client';
 import { getGitProvider } from '../git/index.ts';
 import * as notificationService from './notification.service.ts';
@@ -244,6 +250,13 @@ export const findPublished = async (classroomId: string) => {
  *   new repository, with its `title` and `type` (`null`: no row)
  */
 export const create = async (data: RepositoryCreateInput, actor: AuditActor | null) => {
+  // A git-less classroom has nowhere to make student repositories.
+  const owner = await getPrisma().classroom.findUnique({
+    where: { id: data.classroom_id },
+    select: { git_organization: { select: { provider: true } } },
+  });
+  if (isNativeClassroom(owner)) throw new NativeClassroomError();
+
   // Generate slug from title (set once, never updated)
   const slug = titleToIdentifier(data.title);
 

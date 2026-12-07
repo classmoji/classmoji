@@ -50,6 +50,21 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
     archiveAndContinue: 'web:classroom.create_archive_and_continue',
   };
 
+  // A classroom with no git host: name, slug and time zone only.
+  if (body?.intent === 'create-native') {
+    return createResponse(
+      await ClassmojiService.classroomCreate.createNative({
+        userId: authData.userId,
+        name: body.name,
+        slug: body.slug,
+        timezone: body.timezone,
+        archiveClassroomId: body.archiveClassroomId,
+        actor,
+        tools,
+      })
+    );
+  }
+
   // A GitLab classroom: its own lean path (connection + group + subgroup).
   if (body?.intent === 'create-gitlab') {
     return createResponse(

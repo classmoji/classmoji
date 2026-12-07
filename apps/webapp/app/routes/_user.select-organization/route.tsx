@@ -284,6 +284,51 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       console.error('Failed to activate Gitlab course memberships:', error);
     }
 
+    // Git-less classes have no invite to accept anywhere else: a pending
+    // membership (a roster invite claimed, a staff add) is accepted on the
+    // person's own page load, as a Gitlab one is once Gitlab is connected.
+    // Not during impersonation nor for a HEAD request, like the Gitlab step.
+    try {
+      const impersonatingNow = !!(
+        authData.session as { session?: { impersonatedBy?: string | null } } | undefined
+      )?.session?.impersonatedBy;
+      const pendingNative =
+        impersonatingNow || request.method === 'HEAD'
+          ? []
+          : await getPrisma().classroomMembership.findMany({
+              where: {
+                user_id: typedUser.id,
+                has_accepted_invite: false,
+                classroom: {
+                  status: 'ACTIVE',
+                  is_archived: false,
+                  git_organization: { provider: 'NATIVE' },
+                },
+              },
+              select: { id: true, role: true, classroom: { include: { git_organization: true } } },
+            });
+      for (const m of pendingNative) {
+        await joinGitOrganization({
+          userId: typedUser.id,
+          membership: { id: m.id, role: m.role },
+          classroom: m.classroom,
+          tool: 'web:roster.native_accept',
+        });
+      }
+      if (pendingNative.length > 0) {
+        const refreshedUser = await ClassmojiService.user.findById(typedUser.id, {
+          includeMemberships: true,
+        });
+        if (refreshedUser) {
+          user = refreshedUser;
+          typedUser = user as AppUser;
+          typedUser.memberships = (typedUser.memberships ?? []) as SelectOrganizationMembership[];
+        }
+      }
+    } catch (error) {
+      console.error('Failed to accept git-less class memberships:', error);
+    }
+
     // Github classes this person was added to as a student (roster, or an
     // invite link they did not finish) or as staff, owners included: send the
     // org invite without a click, or find the one Github still holds, so each
@@ -498,8 +543,8 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
           Connect your Github account
         </h1>
         <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
-          Classmoji classrooms run on Github or Gitlab, where course repositories and assignments
-          live. Connect your account to create or join a classroom.
+          Coding classrooms run on Github or Gitlab, where course repositories and assignments
+          live. Connect your account to create or join one.
         </p>
         {error && (
           <div className="w-full mb-4 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm px-3 py-2">
@@ -519,6 +564,12 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
           className="mt-3 text-sm text-gray-600 dark:text-gray-400 hover:underline"
         >
           Use Gitlab instead
+        </a>
+        <a
+          href="/create-classroom?provider=none"
+          className="mt-2 text-sm text-gray-600 dark:text-gray-400 hover:underline"
+        >
+          Create a classroom without git
         </a>
       </div>
     </div>

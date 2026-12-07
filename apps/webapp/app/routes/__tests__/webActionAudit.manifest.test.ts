@@ -77,6 +77,7 @@ const ACTIONS: Record<string, Entry> = {
   // (`classroomImport.run` and the `classroom-import` run) and the archive
   // swap its own, under the tools the route names (SERVICE_TOOLS below).
   '_user.create-classroom#create-gitlab': 'service:classroomCreate.createGitlab',
+  '_user.create-classroom#create-native': 'service:classroomCreate.createNative',
   '_user.create-classroom#*': 'service:classroomCreate.createGithub',
   '_user.import-classroom#*': 'route:web:github_classroom.import',
   '_user.select-organization#*': 'route:select-organization',
@@ -389,6 +390,11 @@ const SERVICE_TOOLS: Record<string, string[]> = {
     'web:classroom.create_archive_and_continue',
   ],
   '_user.create-classroom#create-gitlab': [
+    'web:classroom.create',
+    'web:classroom.import',
+    'web:classroom.create_archive_and_continue',
+  ],
+  '_user.create-classroom#create-native': [
     'web:classroom.create',
     'web:classroom.import',
     'web:classroom.create_archive_and_continue',

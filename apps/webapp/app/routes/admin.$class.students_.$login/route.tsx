@@ -15,6 +15,7 @@ import {
   isLetterOverrideAllowed,
   isReleased,
   STAFF_NOTE_MAX_CHARS,
+  memberPathKey,
   quizAttemptGrade,
   quizItemEmoji,
   quizPercentageEmoji,
@@ -1012,16 +1013,12 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                     {team.teammates.map((mate, j) => (
                       <span key={mate.id}>
                         {j > 0 && ', '}
-                        {mate.login ? (
-                          <Link
-                            to={`${base}/students/${mate.login}`}
-                            className="!text-ink-2 hover:!text-ink-1 hover:underline"
-                          >
-                            {mate.name ?? mate.login}
-                          </Link>
-                        ) : (
-                          (mate.name ?? 'Unnamed')
-                        )}
+                        <Link
+                          to={`${base}/students/${memberPathKey(mate)}`}
+                          className="!text-ink-2 hover:!text-ink-1 hover:underline"
+                        >
+                          {mate.name ?? mate.login ?? 'Unnamed'}
+                        </Link>
                       </span>
                     ))}
                   </div>

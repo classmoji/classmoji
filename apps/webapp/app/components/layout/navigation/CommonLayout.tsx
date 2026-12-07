@@ -24,6 +24,14 @@ import ImportProgressBanner, {
 import type { loader as rootLoader } from '~/root';
 import { usePagesFromParam } from '~/components/features/pages/usePagesFromParam';
 import { navFromItem } from '~/utils/navFrom';
+import { isNativeClassroom } from '@classmoji/utils';
+
+/**
+ * What a git-less classroom has no use for: repositories and their grading
+ * queue need git, pages and slides are stored in a git content repository,
+ * and teams are made on the git host (git-less teams come later).
+ */
+const NATIVE_HIDDEN_LINKS = ['/repos', '/grading', '/pages', '/slides', '/teams'];
 
 interface Viewer {
   user: { id: string; name?: string | null; login?: string | null; avatar_url?: string | null };
@@ -110,6 +118,7 @@ const CommonLayout = ({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const { classroom } = useStore();
+  const isNative = isNativeClassroom(classroom);
   const params = useParams();
 
   const location = useLocation();
@@ -279,6 +288,7 @@ const CommonLayout = ({
     // one handed out without an assignment.
     if (item.link === '/repos' && role === 'STUDENT' && !hasStandaloneRepos) return null;
     if (item.link === '/ask-moji' && !askMojiAvailable) return null;
+    if (isNative && NATIVE_HIDDEN_LINKS.includes(item.link)) return null;
 
     // Gitlab calls repositories projects.
     const displayLabel =
@@ -344,6 +354,7 @@ const CommonLayout = ({
     if (item.link === '/assignments' && role === 'STUDENT' && !hasAssignments) return false;
     if (item.link === '/repos' && role === 'STUDENT' && !hasStandaloneRepos) return false;
     if (item.link === '/ask-moji' && !askMojiAvailable) return false;
+    if (isNative && NATIVE_HIDDEN_LINKS.includes(item.link)) return false;
 
     return true;
   };
@@ -570,7 +581,7 @@ const CommonLayout = ({
               )}
             </button>
           </ProfileDropdown>
-          {classroom?.git_organization?.login && (
+          {classroom?.git_organization?.login && !isNative && (
             <Tooltip title={`View on ${gitWeb(gitContextFor(classroom)).label}`}>
               <button
                 type="button"

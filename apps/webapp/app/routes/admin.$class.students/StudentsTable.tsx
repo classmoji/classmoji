@@ -4,8 +4,8 @@ import { IconTrash } from '@tabler/icons-react';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher } from '~/hooks';
-import { useCallout } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
+import { memberPathKey } from '@classmoji/utils';
 
 interface Student {
   id: string;
@@ -50,7 +50,6 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { fetcher, notify } = useGlobalFetcher();
-  const callout = useCallout();
 
   const removeStudent = async (student: Student) => {
     if (student._isInvite) {
@@ -201,11 +200,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
 
         return (
           <TableActionButtons
-            onView={() => {
-              if (student.login) {
-                navigate(`${pathname}/${student.login}`);
-              } else callout.show({ variant: 'error', title: 'Student has not accepted invite.' });
-            }}
+            onView={() => navigate(`${pathname}/${memberPathKey(student)}`)}
           >
             <Popconfirm
               title="Remove Student"

@@ -1,0 +1,52 @@
+/**
+ * Git-less ("native") classrooms. A native classroom keeps the
+ * `Classroom.git_org_id` every classroom has, but its GitOrganization row is
+ * its own, of provider NATIVE, with no Github installation and no Gitlab
+ * connection: `getGitProvider` refuses it, so a git call that slips through
+ * fails instead of reaching a real organization.
+ *
+ * Every surface that offers something only git can do (repositories, the
+ * grading queue, autograding, Github invites, git teams) asks this first.
+ */
+
+/** The provider value of a native classroom's GitOrganization. */
+export const NATIVE_PROVIDER = 'NATIVE' as const;
+
+/** Whether this GitOrganization (or its provider) is a native classroom's. */
+export const isNativeOrg = (
+  org: { provider?: string | null } | string | null | undefined
+): boolean => (typeof org === 'string' ? org : org?.provider) === NATIVE_PROVIDER;
+
+/** Whether this classroom runs without git (its organization is NATIVE). */
+export const isNativeClassroom = (
+  classroom: { git_organization?: { provider?: string | null } | null } | null | undefined
+): boolean => isNativeOrg(classroom?.git_organization);
+
+/**
+ * The provider id of a native classroom's own organization row. The
+ * `(provider, provider_id)` pair is unique, so each native classroom's row
+ * carries its classroom's id.
+ */
+export const nativeOrgProviderId = (classroomId: string) => `native:${classroomId}`;
+
+/**
+ * The path segment that names a member on a people page
+ * (`/admin/:class/students/:login`): their git username in the classroom,
+ * else their user id, which the lookups accept too. In a git-less classroom
+ * nobody has a username, so it is always the id.
+ */
+export const memberPathKey = (member: { id: string; login?: string | null }) =>
+  member.login || member.id;
+
+/** What a git-less classroom refuses: anything that needs a git host. */
+export const NATIVE_CLASSROOM_REFUSAL =
+  'This classroom has no Github or Gitlab, so it has no repositories.';
+
+/** Thrown by a service asked for something only git can do in a git-less classroom. */
+export class NativeClassroomError extends Error {
+  readonly code = 'native_classroom' as const;
+  constructor(message: string = NATIVE_CLASSROOM_REFUSAL) {
+    super(message);
+    this.name = 'NativeClassroomError';
+  }
+}

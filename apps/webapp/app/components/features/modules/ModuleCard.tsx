@@ -34,6 +34,8 @@ import AssignmentFormModal, {
   type AssignmentKind,
 } from '~/components/features/assignments/AssignmentFormModal';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import useStore from '~/store';
+import { isNativeClassroom } from '@classmoji/utils';
 import {
   ASSIGNMENT_TYPE_META,
   assignmentTarget,
@@ -324,6 +326,9 @@ const ModuleCard = ({
   const navigate = useNavigate();
   const web = useGitWeb();
   const terms = web.terms;
+  // A git-less classroom has no repositories, and no content repository for
+  // pages and slides.
+  const isNative = useStore(state => isNativeClassroom(state.classroom));
   // Every link below stays inside the section the viewer is already in, so an
   // assistant is never sent to an /admin route their loader would refuse.
   const rolePrefix = useLocation().pathname.split('/')[1] || 'admin';
@@ -495,11 +500,15 @@ const ModuleCard = ({
       type: 'group',
       label: 'Assignment',
       children: [
-        {
-          key: 'ASSIGNMENT_REPO',
-          icon: <IconFolder size={15} />,
-          label: terms.Repo,
-        },
+        ...(isNative
+          ? []
+          : [
+              {
+                key: 'ASSIGNMENT_REPO',
+                icon: <IconFolder size={15} />,
+                label: terms.Repo,
+              },
+            ]),
         ...(quizzesVisible
           ? [
               {
@@ -512,14 +521,18 @@ const ModuleCard = ({
         { key: 'ASSIGNMENT_FORM', icon: <IconForms size={15} />, label: 'Form' },
       ],
     },
-    {
-      type: 'group',
-      label: 'Content',
-      children: [
-        { key: 'PAGE', icon: <IconFileText size={15} />, label: 'Page' },
-        { key: 'SLIDE', icon: <IconPresentation size={15} />, label: 'Slides' },
-      ],
-    },
+    ...(isNative
+      ? []
+      : [
+          {
+            type: 'group' as const,
+            label: 'Content',
+            children: [
+              { key: 'PAGE', icon: <IconFileText size={15} />, label: 'Page' },
+              { key: 'SLIDE', icon: <IconPresentation size={15} />, label: 'Slides' },
+            ],
+          },
+        ]),
   ];
   // The quiz form, under the owner's quiz screens.
   const quizFormHref = (query: string) => `/admin/${classSlug}/quizzes/form?${query}`;

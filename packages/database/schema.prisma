@@ -42,6 +42,10 @@ enum GitProvider {
   GITLAB
   BITBUCKET
   GITEA
+  // A classroom with no git host: its GitOrganization row is its own, made
+  // with it, and has no installation or connection, so every git call on it
+  // refuses (`getGitProvider` throws). `isNativeOrg` in @classmoji/utils.
+  NATIVE
 }
 
 enum Role {

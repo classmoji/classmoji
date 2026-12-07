@@ -2,7 +2,7 @@ import { tasks } from '@trigger.dev/sdk';
 import type { Prisma } from '@classmoji/database/client';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { ClassmojiService, getGitProvider, ensureClassroomTeam } from '@classmoji/services';
-import { gitAccountId, gitUsername } from '@classmoji/utils';
+import { gitAccountId, gitUsername, isNativeOrg } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import { describeInviteFailure } from '~/routes/_user.select-organization/inviteError.server';
 
@@ -75,6 +75,35 @@ export const joinGitOrganization = async ({
   impersonatedBy?: string | null;
 }): Promise<GitJoinResult> => {
   const org = classroom.git_organization;
+
+  // A git-less classroom has no organization to join: the membership is
+  // accepted here, with nothing asked of any git host.
+  if (isNativeOrg(org)) {
+    await ClassmojiService.classroomMembership.updateById(
+      membership.id,
+      { has_accepted_invite: true },
+      // The user accepts their own invite: a classroom an owner claims on the
+      // way is audited as them, naming any admin viewing as them.
+      { actorUserId: userId, impersonatedBy }
+    );
+    await ClassmojiService.audit.record({
+      user_id: userId,
+      classroom_id: classroom.id,
+      role: membership.role,
+      action: 'UPDATE',
+      resource_type: 'CLASSROOM_MEMBERSHIP',
+      resource_id: userId,
+      data: {
+        tool,
+        membership_id: membership.id,
+        outcome: 'joined',
+        provider: 'NATIVE',
+        ...(impersonatedBy ? { impersonated_by: impersonatedBy } : {}),
+      } as Parameters<typeof ClassmojiService.audit.record>[0]['data'],
+    });
+    return { ok: true, outcome: 'joined', message: "You're in." };
+  }
+
   const courseProvider = org.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB';
   const identity = await getPrisma().user.findUnique({
     where: { id: userId },
