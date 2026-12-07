@@ -27,6 +27,7 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { reorderAuditData } from './orderAudit.ts';
+import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 import {
   QUIZ_ASSIGNMENT_CREATE_REFUSAL,
   QUIZ_ASSIGNMENT_DELETE_REFUSAL,
@@ -158,7 +159,7 @@ const LIST_INCLUDE = {
   // students already see, never an arbitrary database order.
   pages: {
     select: { page: { select: { id: true } }, order: true },
-    orderBy: [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }],
+    orderBy: LINKED_RESOURCE_ORDER_BY,
   },
   slides: { select: { slide: { select: { id: true } } } },
   module: { select: { id: true, title: true, slug: true, position: true } },

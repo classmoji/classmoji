@@ -1,6 +1,7 @@
 import getPrisma from '@classmoji/database';
 import { openToStudents, scheduledForStudents, titleToIdentifier } from '@classmoji/utils';
 import { uniqueViolationTarget } from './uniqueViolation.ts';
+import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 import { ModuleItemType, type Prisma } from '@classmoji/database/client';
 import {
   NO_SERVICE_AUDIT,
@@ -75,11 +76,11 @@ const ASSIGNMENT_INCLUDE = {
   // repeat reads from reordering an unpinned tie.
   pages: {
     include: { page: true },
-    orderBy: [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }],
+    orderBy: LINKED_RESOURCE_ORDER_BY,
   },
   slides: {
     include: { slide: true },
-    orderBy: [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }],
+    orderBy: LINKED_RESOURCE_ORDER_BY,
   },
   _count: { select: { git_repo_assignments: true } },
 } satisfies Prisma.AssignmentInclude;

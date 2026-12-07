@@ -57,6 +57,7 @@ import {
 } from '@classmoji/utils';
 import { appUrl, pagesUrl } from '../emails/escape.ts';
 import * as formResponseService from './formResponse.service.ts';
+import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 import * as helperService from './helper.service.ts';
 import * as submissionFeedbackService from './submissionFeedback.service.ts';
 import * as teamService from './team.service.ts';
@@ -957,14 +958,6 @@ export const linkedMaterials = async (
   const byAssignment = new Map<string, LinkedMaterial[]>();
   if (assignmentIds.length === 0) return byAssignment;
 
-  // `id` only keeps a `created_at` tie (several links from one save share a
-  // `createMany` statement's `now()`) from reordering between reads — it
-  // carries no meaning of its own.
-  const order = [
-    { order: 'asc' as const },
-    { created_at: 'asc' as const },
-    { id: 'asc' as const },
-  ];
   const [pageLinks, slideLinks] = await Promise.all([
     getPrisma().pageLink.findMany({
       where: {
@@ -972,7 +965,7 @@ export const linkedMaterials = async (
         page: { is_draft: false, classroom_id: classroomId },
       },
       select: { assignment_id: true, page: { select: { id: true, title: true } } },
-      orderBy: order,
+      orderBy: LINKED_RESOURCE_ORDER_BY,
     }),
     getPrisma().slideLink.findMany({
       where: {
@@ -980,7 +973,7 @@ export const linkedMaterials = async (
         slide: { is_draft: false, classroom_id: classroomId },
       },
       select: { assignment_id: true, slide: { select: { id: true, title: true } } },
-      orderBy: order,
+      orderBy: LINKED_RESOURCE_ORDER_BY,
     }),
   ]);
 

@@ -50,6 +50,28 @@ export interface CanvasTheme {
   darkBackground: string;
 }
 
+/** Longer than any real back-link URL; a giant value is an attack, not a link. */
+const FROM_URL_MAX_LENGTH = 2048;
+
+/**
+ * `fromUrl` is reader-controlled (anyone can open this page with any query
+ * string, not only a link the webapp actually built), so it is rendered as an
+ * `href` only once it parses as an absolute `http(s)` URL — never a
+ * `javascript:`/`data:`/`vbscript:` or other scheme a browser would execute
+ * or otherwise treat specially, and never something `new URL` rejects.
+ */
+export function safeFormBackUrl(raw: string): string | null {
+  if (raw.length === 0 || raw.length > FROM_URL_MAX_LENGTH) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  return parsed.toString();
+}
+
 /**
  * A link clicked from the webapp (Modules, Assignments, …) carries where to
  * go back to as two plain query params — `fromLabel`/`fromUrl` — rather than
@@ -57,14 +79,16 @@ export interface CanvasTheme {
  * origin and cannot resolve that against the webapp's own nav registry. Read
  * here, the one chrome every public forms surface shares, so every state (the
  * form itself, "check your email", closed, the sign-in interstitial) gets the
- * same back-link. Absent either param, nothing renders — a bookmark, a
- * notification, or a stale tab keeps today's plain canvas.
+ * same back-link. Absent either param, or an unsafe `fromUrl` (see
+ * `safeFormBackUrl`), nothing renders — a bookmark, a notification, or a
+ * stale tab keeps today's plain canvas.
  */
 function FormBackLink() {
   const location = useLocation();
   const params = new URLSearchParams(location.search);
   const label = params.get('fromLabel');
-  const url = params.get('fromUrl');
+  const rawUrl = params.get('fromUrl');
+  const url = rawUrl ? safeFormBackUrl(rawUrl) : null;
   if (!label || !url) return null;
   return (
     <a

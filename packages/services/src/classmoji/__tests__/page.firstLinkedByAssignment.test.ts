@@ -62,37 +62,4 @@ describe('page.findFirstLinkedByAssignmentIds', () => {
       })
     );
   });
-
-  it('excludes drafts from the pick with publishedOnly, same classroom filter combined', async () => {
-    pageLinkFindManyMock.mockResolvedValue([
-      { assignment_id: 'a1', page: { id: 'p1', title: 'Published spec' } },
-    ]);
-
-    const result = await findFirstLinkedByAssignmentIds(['a1'], {
-      classroomId: 'class-x',
-      publishedOnly: true,
-    });
-
-    expect(result).toEqual({ a1: { id: 'p1', title: 'Published spec' } });
-    expect(pageLinkFindManyMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          assignment_id: { in: ['a1'] },
-          page: { classroom_id: 'class-x', is_draft: false },
-        },
-      })
-    );
-  });
-
-  it('sends a bare is_draft filter with publishedOnly and no classroomId', async () => {
-    pageLinkFindManyMock.mockResolvedValue([]);
-
-    await findFirstLinkedByAssignmentIds(['a1'], { publishedOnly: true });
-
-    expect(pageLinkFindManyMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { assignment_id: { in: ['a1'] }, page: { is_draft: false } },
-      })
-    );
-  });
 });

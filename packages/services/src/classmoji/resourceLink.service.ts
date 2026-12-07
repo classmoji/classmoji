@@ -56,6 +56,7 @@ import getPrisma from '@classmoji/database';
 
 import * as contentManifestService from './contentManifest.service.ts';
 import { pinInstructionsPage } from './assignment.service.ts';
+import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 
 /** Which kind of content is being linked. */
 export type ResourceLinkResourceType = 'page' | 'slide';
@@ -314,7 +315,7 @@ async function maintainInstructionsPin(classroomId: string, assignmentId: string
 
   const first = await db.pageLink.findFirst({
     where: { assignment_id: assignmentId },
-    orderBy: [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }],
+    orderBy: LINKED_RESOURCE_ORDER_BY,
     select: { page_id: true },
   });
   if (!first) return;
