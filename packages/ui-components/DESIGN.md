@@ -147,8 +147,9 @@ form labels) stays Title Case or sentence case; there is no other legitimate ALL
   `border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-800`.
   `apps/webapp/app/components/shared/stats/StatsCard.tsx` wraps antd's `<Card>` with
   `border-gray-100` and `primary`-token hover/accent utilities. None of the three re-theme correctly
-  if `--panel`/`--line-cool` ever change; use `Card` (or `.card`/`.panel`) for any new surface. Separately, `apps/webapp/app/components/ui/display/StatCard.tsx` (singular —
-  a different file) renders `.stat-card`/`-value`/`-label`, none of which are defined anywhere in
+  if `--panel`/`--line-cool` ever change; use `Card` (or `.card`/`.panel`) for any new surface.
+  Separately, `apps/webapp/app/components/ui/display/StatCard.tsx` (singular — a different file)
+  renders `.stat-card`/`-value`/`-label`, none of which are defined anywhere in
   the repo's CSS; it appears unstyled, confirm before reusing it.
 - **`Chip`** — small uppercase content-type/status label. `variant`: `quiz`\|`asgn`\|`mod`\|`lab`\|
   `late`\|`ghost`. **Open drift**: the `Chip` component itself has zero real call sites anywhere —
