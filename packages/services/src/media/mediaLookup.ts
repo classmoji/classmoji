@@ -217,6 +217,40 @@ export async function usedBytesFor(classroomId: string): Promise<number> {
 }
 
 /**
+ * `usedBytesFor` as ONE aggregate in the database, on the client given (a
+ * transaction's, holding the classroom's lock): the same rows
+ * (`liveRowsWhere`), each billed as `billedBytes` bills it, summed in SQL
+ * rather than loaded and summed here. For a reservation, which runs once per
+ * file and should not read every row the classroom holds to do it.
+ *
+ * The cutoff is passed as a UTC instant and compared in UTC, the way Prisma
+ * stores `created_at` (a `timestamp` without zone holding UTC), so the answer
+ * does not depend on the session's time zone.
+ */
+export async function usedBytesInDatabase(
+  client: Pick<ReturnType<typeof getPrisma>, '$queryRaw'>,
+  classroomId: string
+): Promise<number> {
+  const cutoff = reservationCutoff().toISOString();
+  const [row] = (await client.$queryRaw`
+    SELECT COALESCE(SUM(
+      CASE WHEN original_deleted_at IS NOT NULL AND rendition_bytes IS NOT NULL
+        THEN rendition_bytes ELSE size_bytes END
+    ), 0)::text AS used
+    FROM media_objects
+    WHERE classroom_id = ${classroomId}
+      AND (
+        status = 'READY'
+        OR (
+          status IN ('UPLOADING', 'STAGING')
+          AND created_at >= (${cutoff}::timestamptz AT TIME ZONE 'UTC')
+        )
+      )
+  `) as { used: string }[];
+  return Number(row?.used ?? 0);
+}
+
+/**
  * The cutoff a reservation (an UPLOADING or STAGING row) must be newer than to
  * count, and to be listed.
  */
@@ -261,6 +295,25 @@ export function liveRowsWhere(classroomId: string) {
       },
     ],
   };
+}
+
+/**
+ * A classroom's media library: the files its media page lists and its content
+ * can reference — what an import copies from it (`copyLibrary` in
+ * `mediaImportCopy.ts`). Scoped to the classroom and to READY in the query,
+ * like every other media read.
+ *
+ * READY is the whole rule. A browser upload is READY once complete; an agent
+ * upload whose destination was the media store is READY once placed (a library
+ * file like any other, its `placed_ref` its own `media://` ref); one committed
+ * to the content repo is tombstoned (DELETED) as it is committed, so its bytes
+ * travel with the repository, not here. UPLOADING and STAGING rows are files
+ * still arriving, DELETED rows are gone. `deleted_at: null` says the same thing
+ * twice (a tombstone sets both), so a row with one and not the other is never
+ * taken for a live file.
+ */
+export function libraryRowsWhere(classroomId: string) {
+  return { classroom_id: classroomId, status: 'READY' as const, deleted_at: null };
 }
 
 /**

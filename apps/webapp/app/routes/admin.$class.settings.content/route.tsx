@@ -1,5 +1,5 @@
 import { useParams } from 'react-router';
-import { Button, Form, Modal, Switch } from 'antd';
+import { App, Button, Form, Switch } from 'antd';
 import { IconExternalLink } from '@tabler/icons-react';
 
 import { namedAction } from '~/utils/namedAction.server';
@@ -20,7 +20,9 @@ import { collabServerEnv, notifyCollabFlag } from '~/utils/collab.server';
 import { pickSettings } from '~/utils/pickSettings';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { setLiveEditing } from './liveEditing.server';
+import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
@@ -47,6 +49,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 const SettingsContent = ({ loaderData }: Route.ComponentProps) => {
   const { organization, liveEditingAvailable } = loaderData;
   const { class: classSlug } = useParams();
+  const { modal } = App.useApp();
 
   const { fetcher } = useGlobalFetcher();
   const web = useGitWeb();
@@ -106,7 +109,7 @@ const SettingsContent = ({ loaderData }: Route.ComponentProps) => {
   // — every asset URL in the classroom changes at once — even though it is a
   // safe one, and the confirm is where "safe" gets said out loud.
   const handleResetContentCache = () => {
-    Modal.confirm({
+    modal.confirm({
       title: 'Reset content cache',
       content:
         'Every image and file gets a new URL and is fetched fresh. Nothing is deleted, and links you have already shared keep working.',
@@ -258,13 +261,19 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   const classSlug = params.class!;
 
   // Authorize: only OWNER can modify content settings
-  const { userId, classroom, membership } = await assertClassroomAccess({
+  const gate = await assertClassroomAccess({
     request,
     classroomSlug: classSlug,
     allowedRoles: ['OWNER'],
     resourceType: 'CONTENT_SETTINGS',
     attemptedAction: 'modify',
   });
+  const { userId, classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.settings.content'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();
@@ -277,9 +286,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   return namedAction(formData, {
     async saveContentRepo() {
       const { content_repo_name } = data;
-      await ClassmojiService.classroom.updateSettings(classroom.id, {
-        content_repo_name: content_repo_name || null,
-      });
+      await ClassmojiService.classroom.updateSettings(
+        classroom.id,
+        { content_repo_name: content_repo_name || null },
+        await auditActor(request, gate, 'web:settings.content.repo')
+      );
       return {
         success: 'Content repository updated',
         action: ActionTypes.SAVE_CONTENT_SETTINGS,
@@ -294,7 +305,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     // authorized.
     async resetContentCache() {
       const { content_key_version } = await ClassmojiService.contentDelivery.bumpContentKeyVersion(
-        classroom.id
+        classroom.id,
+        await auditActor(request, gate, 'web:settings.content.reset_cache')
       );
       return {
         success: 'Content cache reset',
@@ -318,7 +330,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
               select: { id: true },
             }),
           notifyCollab: (classroomId, enabled) => notifyCollabFlag(classroomId, enabled),
-          audit: entry => addClassroomAuditLog(entry),
+          audit: entry => addClassroomAuditLog({ request, ...entry }),
         }
       );
     },
@@ -328,9 +340,18 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       // updateSettings is the hard gate; catching here only turns the refusal
       // into a readable message instead of a 500.
       try {
-        await ClassmojiService.classroom.updateSettings(classroom.id, updateData);
+        await ClassmojiService.classroom.updateSettings(
+          classroom.id,
+          updateData,
+          await auditActor(request, gate, 'web:settings.content.features')
+        );
       } catch (error: unknown) {
         if (error instanceof ClassroomSettingsEntitlementError) {
+          await recordRefusal(
+            request,
+            { userId, classroom, role: membership?.role },
+            { tool: 'web:settings.content.features', reason: 'plan' }
+          );
           return {
             error: error.message,
             action: ActionTypes.SAVE_CONTENT_SETTINGS,

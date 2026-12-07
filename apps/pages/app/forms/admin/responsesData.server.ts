@@ -4,7 +4,9 @@ import { withoutAnswers, type FormField } from '@classmoji/services/form-contrac
 import { GIT_IDENTITY } from '@classmoji/database';
 import { displayUsername } from '@classmoji/utils';
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
+import { createAudit, recordAudit } from '~/utils/audit.server.ts';
 import { assertFormAdmin, type FormAdminContext } from '~/utils/formAuth.server.ts';
+import type { AuditResourceType } from '@classmoji/services/audit-resource-types';
 
 /**
  * The staff responses surface's shared server half — used by the responses
@@ -33,7 +35,7 @@ import { assertFormAdmin, type FormAdminContext } from '~/utils/formAuth.server.
  * team sets use too.
  */
 
-export const FORMS_RESOURCE = 'FORMS';
+export const FORMS_RESOURCE = 'FORMS' as const satisfies AuditResourceType;
 
 /** The columns the staff table and the exports read. Staff columns included. */
 export interface ResponseRow {
@@ -135,9 +137,11 @@ export async function requireFormForResponses(
   classroomSlug: string,
   formSlug: string,
   args: { request: Request; url: URL },
-  action: string
+  action: string,
+  /** For a write: the tool a plan refusal is recorded under (see assertFormAdmin). */
+  writeTool?: string
 ): Promise<ResponsesContext> {
-  const access = await assertFormAdmin(classroomSlug, args, { action });
+  const access = await assertFormAdmin(classroomSlug, args, { action, writeTool });
 
   const form = await ClassmojiService.form.findBySlug(access.classroom.id, formSlug);
   if (!form) {
@@ -342,31 +346,50 @@ export function toResponseRow(
   };
 }
 
+interface ResponsesAuditEntry {
+  context: ResponsesContext;
+  tool: string;
+  responseId?: string;
+  data?: Record<string, unknown>;
+}
+
 /**
- * Audit one act on response data.
+ * Audit one READ of response data: the list, a reveal of identity answers, an
+ * export.
  *
- * Every read, export, triage edit and delete on this surface goes through here.
  * The AuditLog action enum is closed (CREATE/UPDATE/DELETE/ACCESS_DENIED/VIEW),
  * so the specific act is carried in `data.tool` — the same discriminator the
- * phase-2 list actions use, and the same one `audit.service`'s 5-second dedup
- * window keys on. That window is also the answer to "how often should a view be
- * logged": once per loader hit, coalesced by the service, with no session
- * bookkeeping of our own to get wrong.
+ * phase-2 list actions use. A view is logged once per loader hit; the audit
+ * service counts an identical repeat within seconds on the same row, with no
+ * session bookkeeping of our own to get wrong.
+ *
+ * Written BEFORE the data is handed over, through `create`: a failed write
+ * fails the read, so no one's answers leave unrecorded.
  */
-export async function auditResponses({
+export async function auditResponses(entry: ResponsesAuditEntry & { action: 'VIEW' }) {
+  return createAudit(responsesRow(entry), entry.context);
+}
+
+/**
+ * Audit one CHANGE to response data (a triage edit, a delete), written after
+ * it. The change is saved: a failed write is reported (`audit_miss`), the
+ * action answers as it would have, and a bulk edit goes on to the next
+ * response.
+ */
+export async function auditResponsesChange(
+  entry: ResponsesAuditEntry & { action: 'UPDATE' | 'DELETE' }
+) {
+  return recordAudit(responsesRow(entry), entry.context);
+}
+
+function responsesRow({
   context,
   tool,
   action,
   responseId,
   data,
-}: {
-  context: ResponsesContext;
-  tool: string;
-  action: 'VIEW' | 'UPDATE' | 'DELETE';
-  responseId?: string;
-  data?: Record<string, unknown>;
-}) {
-  return ClassmojiService.audit.create({
+}: ResponsesAuditEntry & { action: 'VIEW' | 'UPDATE' | 'DELETE' }) {
+  return {
     user_id: context.userId,
     classroom_id: context.classroom.id,
     role: context.membership.role,
@@ -374,7 +397,7 @@ export async function auditResponses({
     resource_id: responseId ?? context.form.id,
     action,
     data: { tool, form_id: context.form.id, form_slug: context.form.slug, ...(data ?? {}) },
-  });
+  };
 }
 
 /**
@@ -392,8 +415,8 @@ export function responsesGateAction(
 /**
  * An export's audit `value`: the sheet and what it covered — `wide:all`, or
  * the sheet and a short fingerprint of the chosen response ids — so two
- * different exports inside the audit dedup window are two rows, and the same
- * export twice is one.
+ * different exports are two rows, and the same export twice within seconds
+ * is one row counted twice.
  */
 export function exportAuditValue(
   kind: 'wide' | 'long',

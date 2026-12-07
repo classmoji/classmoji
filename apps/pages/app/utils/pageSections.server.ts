@@ -46,6 +46,7 @@ import {
 import { canEnterClassroom } from '@classmoji/auth/predicates';
 import type { ClassroomStatus, Role } from '@classmoji/database/client';
 
+import { reportError } from '@classmoji/utils/error-report';
 import { checkOrigin, readCappedBody } from './originCheck.server.ts';
 
 // ── Shared shapes ──────────────────────────────────────────────────────────
@@ -480,14 +481,14 @@ export interface PageSectionsDeps<P extends SectionsPage = SectionsPage> {
  *     `{ tool: 'page_section_unlock', via: 'web', page_id, block_id }`;
  *   - check → CREATE, uncheck → DELETE
  *     `{ tool: 'page_section_check', via: 'web', page_id, block_id, checked }`
- *     (only when the state actually changed, and with `dedupe: false`: each
- *     row is a distinct event, so check → uncheck → check in 5 s is 3 rows);
+ *     (only when the state actually changed; check → uncheck → check is
+ *     3 rows);
  *   - the staff lists → VIEW
  *     `{ tool: 'page_section_unlocks' | 'page_section_checks', via: 'web',
  *     page_id, block_id }`, plus `impersonated_by` when an admin is viewing as
  *     the staff member.
- * `role` is the actor's highest ACCEPTED role (the audit service skips rows
- * without a valid one).
+ * `role` is the actor's highest ACCEPTED role (the audit service refuses a
+ * row without a valid one).
  */
 export interface SectionAuditEntry {
   userId: string;
@@ -503,23 +504,19 @@ export interface SectionAuditEntry {
     block_id: string;
     [key: string]: string | boolean;
   };
-  /** false: skip the audit service's 5-second dedup window. */
-  dedupe?: boolean;
 }
 
 /**
  * Write an audit row without letting a logging failure undo or fail what the
- * user just did (the write has already happened; the list is theirs to see).
+ * user just did (the write has already happened; the list is theirs to see):
+ * `deps.audit` is the audit service's `record`, which reports a failed write
+ * (`audit_miss`) instead of throwing.
  */
 async function auditQuietly(
   deps: Pick<PageSectionsDeps, 'audit'>,
   entry: SectionAuditEntry
 ): Promise<void> {
-  try {
-    await deps.audit(entry);
-  } catch (error) {
-    console.warn(`[page-sections] audit (${entry.data.tool}) failed:`, error);
-  }
+  await deps.audit(entry);
 }
 
 /** The biggest POST this route reads. The real body is ~150 bytes. */
@@ -548,6 +545,7 @@ async function guarded(label: string, run: () => Promise<Response>): Promise<Res
     return await run();
   } catch (error) {
     console.error(`[page-sections] ${label} failed:`, error);
+    reportError(error, { surface: 'pages.page_sections', tags: { op: label } });
     return fail(500, 'Something went wrong');
   }
 }
@@ -681,7 +679,6 @@ async function sectionsPost<P extends SectionsPage>(
           block_id: body.blockId,
           checked,
         },
-        dedupe: false,
       });
     }
     return json({ ok: true, checked });

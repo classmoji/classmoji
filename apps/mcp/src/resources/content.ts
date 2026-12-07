@@ -696,7 +696,13 @@ export const quizzesResource: ResourceDefinition = {
     // then the quiz runtime (below, per branch).
     await assertProTier(ctx);
     if (sanitizedSettings(ctx).quizzes_enabled === false) {
-      throw new ToolError('forbidden', 'Quizzes are currently disabled for this classroom');
+      throw new ToolError(
+        'forbidden',
+        'Quizzes are currently disabled for this classroom',
+        undefined,
+        undefined,
+        { refusal: 'feature_off' }
+      );
     }
 
     // Where a quiz sits and when (module, status, published, Opens, due and
@@ -710,7 +716,13 @@ export const quizzesResource: ResourceDefinition = {
       // predicate extension_purchase and my_grades use (Pro, switched on, and
       // the quiz runtime configured). A failed lookup fails the read.
       if (!(await ClassmojiService.entitlement.quizzesVisibleOrThrow(classroomId))) {
-        throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+        throw new ToolError(
+          'forbidden',
+          'Quizzes are not available in this classroom',
+          undefined,
+          undefined,
+          { refusal: 'feature_off' }
+        );
       }
       // Closed quizzes too, as the web list shows them: a student keeps the
       // quiz they finished and its score, and a closed one reads as CLOSED.
@@ -741,7 +753,13 @@ export const quizzesResource: ResourceDefinition = {
     // it the web's staff quiz screens 404, so this read refuses as the student
     // branch does, before any quiz is read.
     if (!ClassmojiService.entitlement.isQuizRuntimeConfigured()) {
-      throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+      throw new ToolError(
+        'forbidden',
+        'Quizzes are not available in this classroom',
+        undefined,
+        undefined,
+        { refusal: 'feature_off' }
+      );
     }
 
     const [quizzes, scale] = await Promise.all([
@@ -802,10 +820,22 @@ export const quizResource: ResourceDefinition = {
     const { classroomId, membership } = classroomCtx(ctx);
     await assertProTier(ctx);
     if (sanitizedSettings(ctx).quizzes_enabled === false) {
-      throw new ToolError('forbidden', 'Quizzes are currently disabled for this classroom');
+      throw new ToolError(
+        'forbidden',
+        'Quizzes are currently disabled for this classroom',
+        undefined,
+        undefined,
+        { refusal: 'feature_off' }
+      );
     }
     if (!ClassmojiService.entitlement.isQuizRuntimeConfigured()) {
-      throw new ToolError('forbidden', 'Quizzes are not available in this classroom');
+      throw new ToolError(
+        'forbidden',
+        'Quizzes are not available in this classroom',
+        undefined,
+        undefined,
+        { refusal: 'feature_off' }
+      );
     }
     // This quiz only, scoped to the authorized classroom in the query: only its
     // own attempts are loaded, and another classroom's id finds nothing.

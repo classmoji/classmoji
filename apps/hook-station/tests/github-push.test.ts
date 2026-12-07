@@ -152,6 +152,19 @@ describe('a push to a student repo is a submission', () => {
     expect(new Date(payload.pushedAt).getTime()).toBe(pushedAtSeconds * 1000);
   });
 
+  it("passes the push's Github sender login (and nothing else of it) on to the handler", async () => {
+    gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
+
+    await post(app, pushBody(STUDENT));
+
+    const [payload] = pushHandler.mock.calls[0] as [Record<string, unknown>];
+    expect(payload).toEqual({
+      gitRepoId: 'gitrepo-1',
+      pushedAt: expect.any(String),
+      sender: 'someone',
+    });
+  });
+
   it('ignores a pushed_at in the future and uses the delivery time', async () => {
     gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
     const before = Date.now();

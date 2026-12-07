@@ -6,7 +6,9 @@ import {
   FileTextOutlined,
   QuestionCircleOutlined,
 } from '@ant-design/icons';
+import FreePlanCopyNotice from './FreePlanCopyNotice';
 import ModuleSelectionDrawer from './ModuleSelectionDrawer';
+import { quizzesToImport } from './utils';
 import type { ClassroomModule, ImportSelections, ImportableClassroom } from './types';
 
 interface ModuleConfig {
@@ -25,8 +27,13 @@ interface StepImportModulesProps {
   setImportSelections: (selections: ImportSelections) => void;
   /** Gitlab wording (projects, the group's templates subgroup). */
   isGitLab?: boolean;
-  /** Quiz import is offered to Pro creators only; otherwise quizzes go unmentioned. */
-  quizzesVisible: boolean;
+  /**
+   * Quiz import is offered wherever the quiz runtime is configured, on any
+   * plan; without it quizzes go unmentioned.
+   */
+  quizzesOffered: boolean;
+  /** The creator is on Pro (so is the new class). Off: the Free-plan notice shows. */
+  onPro: boolean;
 }
 
 /** One "Also copy" toggle row: key, label, sublabel, and an item count that
@@ -49,7 +56,8 @@ const StepImportModules = ({
   importSelections,
   setImportSelections,
   isGitLab = false,
-  quizzesVisible,
+  quizzesOffered,
+  onPro,
 }: StepImportModulesProps) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -106,18 +114,33 @@ const StepImportModules = ({
 
   // Calculate totals for summary
   let totalAssignments = 0;
-  let totalQuizzes = 0;
   if (sourceClassroom && selectedModules.size > 0) {
     sourceClassroom.repositories?.forEach((m: ClassroomModule) => {
       if (selectedModules.has(m.id)) {
         totalAssignments += m._count?.assignments || 0;
-        const config = selectedModules.get(m.id);
-        if (config?.includeQuizzes) {
-          totalQuizzes += m._count?.quizzes || 0;
-        }
       }
     });
   }
+  // Every combination, a repository picked or not: the modules alone bring
+  // quizzes too.
+  const totalQuizzes = quizzesToImport({
+    source: sourceClassroom,
+    selectedModules,
+    quizzesOffered,
+    modulesSelected: importSelections.modules,
+    featuresSelected: importSelections.features,
+  });
+
+  const quizTag =
+    totalQuizzes > 0 ? (
+      <Tag
+        icon={<QuestionCircleOutlined />}
+        color="purple"
+        style={{ minWidth: 100, textAlign: 'center' }}
+      >
+        {totalQuizzes} quiz{totalQuizzes !== 1 ? 'zes' : ''}
+      </Tag>
+    ) : null;
 
   return (
     <div className="space-y-6">
@@ -147,16 +170,11 @@ const StepImportModules = ({
                   value={sourceClassroomId}
                   onChange={handleSourceChange}
                   className="w-full"
-                  showSearch
-                  optionFilterProp="children"
-                  filterOption={(input, option) =>
-                    (option as unknown as { children: string })!.children
-                      .toLowerCase()
-                      .includes(input.toLowerCase())
-                  }
+                  // Search the class name: an option's children are markup, not text.
+                  showSearch={{ optionFilterProp: 'label' }}
                 >
                   {importableClassrooms.map(classroom => (
-                    <Select.Option key={classroom.id} value={classroom.id}>
+                    <Select.Option key={classroom.id} value={classroom.id} label={classroom.name}>
                       <div className="flex items-center gap-2">
                         {(classroom.git_organization as { avatar_url?: string } | null)
                           ?.avatar_url && (
@@ -174,6 +192,10 @@ const StepImportModules = ({
                   ))}
                 </Select>
               </div>
+
+              {sourceClassroomId && !onPro && (
+                <FreePlanCopyNotice quizzesOffered={quizzesOffered} />
+              )}
 
               {sourceClassroomId && (
                 <div className="p-4 border border-gray-200 dark:border-neutral-700 rounded-lg">
@@ -205,33 +227,29 @@ const StepImportModules = ({
                       >
                         {totalAssignments} assignment{totalAssignments !== 1 ? 's' : ''}
                       </Tag>
-                      {totalQuizzes > 0 && (
-                        <Tag
-                          icon={<QuestionCircleOutlined />}
-                          color="purple"
-                          style={{ minWidth: 100, textAlign: 'center' }}
-                        >
-                          {totalQuizzes} quiz{totalQuizzes !== 1 ? 'zes' : ''}
-                        </Tag>
-                      )}
+                      {quizTag}
                     </div>
                   ) : (
-                    <div className="text-gray-500 text-sm">
-                      No repositories selected.{' '}
-                      <button
-                        type="button"
-                        onClick={() => setDrawerOpen(true)}
-                        className="text-blue-500 hover:underline"
-                      >
-                        Select repositories
-                      </button>
-                    </div>
+                    <>
+                      <div className="text-gray-500 text-sm">
+                        No repositories selected.{' '}
+                        <button
+                          type="button"
+                          onClick={() => setDrawerOpen(true)}
+                          className="text-blue-500 hover:underline"
+                        >
+                          Select repositories
+                        </button>
+                      </div>
+                      {/* The modules bring quizzes without any repository. */}
+                      {quizTag && <div className="mt-2 flex flex-wrap gap-2">{quizTag}</div>}
+                    </>
                   )}
 
                   {selectedModules.size > 0 && (
                     <div className="mt-3 text-xs text-gray-500">
                       Deadlines will be removed.{' '}
-                      {quizzesVisible ? 'Repositories and quizzes' : 'Repositories'} will start
+                      {quizzesOffered ? 'Repositories and quizzes' : 'Repositories'} will start
                       unpublished.
                     </div>
                   )}
@@ -243,7 +261,7 @@ const StepImportModules = ({
                   <div className="font-medium mb-1">Also copy</div>
                   <div className="text-sm text-gray-500 mb-3">
                     Settings and content to bring over from{' '}
-                    {sourceClassroom?.name ?? 'the source classroom'}. Pages, slide decks, and
+                    {sourceClassroom?.name ?? 'the source classroom'}. Pages, slide decks, forms and
                     modules arrive as drafts.
                   </div>
                   <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2">
@@ -274,7 +292,7 @@ const StepImportModules = ({
                         },
                         {
                           key: 'aiConfig',
-                          label: quizzesVisible ? 'AI & quiz config' : 'AI config',
+                          label: quizzesOffered ? 'AI & quiz config' : 'AI config',
                           sublabel: 'models, reasoning effort, Ask Moji',
                         },
                         // Owners only. A teacher may copy a class they teach but
@@ -305,11 +323,17 @@ const StepImportModules = ({
                           key: 'modules',
                           label: 'Modules',
                           count: sourceClassroom?._count?.modules ?? 0,
-                          // A module brings the quizzes placed in it, where the
-                          // new classroom shows quizzes.
-                          sublabel: quizzesVisible
+                          // A module brings the quizzes placed in it, wherever
+                          // quiz import is offered.
+                          sublabel: quizzesOffered
                             ? 'with their quizzes; other items link only to content you import'
                             : 'items link only to content you import',
+                        },
+                        {
+                          key: 'forms',
+                          label: 'Forms',
+                          count: sourceClassroom?._count?.forms ?? 0,
+                          sublabel: 'questions and assignments, without responses',
                         },
                         {
                           key: 'duplicateTemplates',
@@ -363,7 +387,7 @@ const StepImportModules = ({
                 selectedModules={selectedModules}
                 onModuleToggle={handleModuleToggle}
                 onQuizToggle={handleQuizToggle}
-                quizzesVisible={quizzesVisible}
+                quizzesOffered={quizzesOffered}
                 onSelectAll={handleSelectAll}
                 onDeselectAll={handleDeselectAll}
               />

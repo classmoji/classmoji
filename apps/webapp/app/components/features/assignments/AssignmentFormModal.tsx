@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import { FeedbackPlacePicker } from './SubmissionFeedback';
 import { useFetcher } from 'react-router';
 import {
   Button,
@@ -13,10 +14,17 @@ import {
   Spin,
   Tag,
 } from 'antd';
+import WithAddon from '~/components/ui/inputs/WithAddon';
 import { IconArrowRight } from '@tabler/icons-react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useDebounce } from '@uidotdev/usehooks';
-import { titleToIdentifier } from '@classmoji/utils';
+import {
+  DEFAULT_FEEDBACK_PLACE,
+  isFeedbackPlace,
+  isOfferedFeedbackPlace,
+  titleToIdentifier,
+  type FeedbackPlace,
+} from '@classmoji/utils';
 import useStore from '~/store';
 
 import { type AssignmentRowData } from './AssignmentsTable';
@@ -224,6 +232,13 @@ const AssignmentFormModal = ({
   );
   const [kind, setKind] = useState<AssignmentKind>('REPO');
   const [mode, setMode] = useState<SubmissionMode>('REPO');
+  // Where feedback goes (REPO only). Null while editing an assignment whose
+  // place this screen was not given: nothing is selected, and nothing is sent
+  // unless one is picked.
+  const [feedbackPlace, setFeedbackPlace] = useState<FeedbackPlace | null>(DEFAULT_FEEDBACK_PLACE);
+  const initialFeedbackPlace = isFeedbackPlace(assignment?.feedback_place)
+    ? assignment.feedback_place
+    : null;
   const isEdit = !!assignment;
   // The mode is frozen once any student has a submission row: flipping it
   // would strand issues already opened, or rows that expect none.
@@ -246,8 +261,6 @@ const AssignmentFormModal = ({
   const isTeam = Form.useWatch('is_team', form) ?? false;
   const teamFormation = (Form.useWatch('team_formation_mode', form) ??
     'INSTRUCTOR') as TeamFormation;
-  // Section numbers shift: "Who submits" and "What counts as submitting" only
-  // exist for a new REPO assignment.
   // Tags the classroom already had, plus any made here without leaving the form.
   const allTags = useMemo(
     () => [...tags, ...createdTags.filter(c => !tags.some(t => t.id === c.id))],
@@ -281,6 +294,9 @@ const AssignmentFormModal = ({
       </code>
     </div>
   ) : undefined;
+  // Sections in order. A new REPO assignment: who submits, what counts as
+  // submitting, where the code lives, grading, where feedback goes, content.
+  // Editing one drops "who submits"; a form has its source, grading, content.
   const gradingStep = isRepoCreate ? 4 : kind === 'REPO' ? 3 : 2;
   // Opened from a module card, so the module is already settled: it rides in
   // the header as context instead of taking a field.
@@ -315,6 +331,13 @@ const AssignmentFormModal = ({
     // keep whatever they were created with.
     const nextMode: SubmissionMode = assignment?.submission_mode === 'ISSUE' ? 'ISSUE' : 'REPO';
     setMode(assignment ? nextMode : 'REPO');
+    setFeedbackPlace(
+      assignment
+        ? isFeedbackPlace(assignment.feedback_place)
+          ? assignment.feedback_place
+          : null
+        : DEFAULT_FEEDBACK_PLACE
+    );
     // Opened from a repository row: that repository is the target.
     const nextSource: RepoSource = presetRepositoryId ? 'existing' : 'new';
     setRepoSource(nextSource);
@@ -433,8 +456,18 @@ const AssignmentFormModal = ({
     if (isEdit) {
       payload.id = assignment!.id;
       if (kind === 'REPO' && !modeLocked) payload.submission_mode = mode;
+      // A place this form cannot offer (one set elsewhere) is kept by not
+      // sending it back unchanged.
+      if (
+        kind === 'REPO' &&
+        feedbackPlace !== null &&
+        (feedbackPlace !== initialFeedbackPlace || isOfferedFeedbackPlace(feedbackPlace))
+      ) {
+        payload.feedback_place = feedbackPlace;
+      }
     } else {
       payload.submission_mode = kind === 'REPO' ? mode : 'ISSUE';
+      if (kind === 'REPO' && feedbackPlace !== null) payload.feedback_place = feedbackPlace;
       // validateFields only returns rendered fields; when the module picker
       // is hidden the module comes from the page that opened the modal.
       payload.module_id = values.module_id ?? moduleId;
@@ -466,9 +499,9 @@ const AssignmentFormModal = ({
       open={open}
       onClose={onClose}
       placement="right"
-      width="min(100vw, 720px)"
+      size="min(100vw, 720px)"
       destroyOnHidden
-      maskClosable={!busy}
+      mask={{ closable: !busy }}
       title={
         <span className="flex items-center gap-2.5">
           <span>{isEdit ? `Edit assignment: ${assignment?.title}` : 'New assignment'}</span>
@@ -503,8 +536,7 @@ const AssignmentFormModal = ({
             rules={[{ required: true, message: 'Choose a module' }]}
           >
             <Select
-              showSearch
-              optionFilterProp="label"
+              showSearch={{ optionFilterProp: 'label' }}
               placeholder="Choose a module"
               disabled={isEdit}
               options={modules.map(m => ({ value: m.id, label: m.title }))}
@@ -568,8 +600,7 @@ const AssignmentFormModal = ({
                     extra={`Every team carrying this tag gets one ${terms.repo}.`}
                   >
                     <Select
-                      showSearch
-                      optionFilterProp="label"
+                      showSearch={{ optionFilterProp: 'label' }}
                       placeholder="Choose a team tag…"
                       options={allTags.map(t => ({ value: t.id, label: t.name }))}
                       notFoundContent={
@@ -626,7 +657,9 @@ const AssignmentFormModal = ({
           </>
         )}
 
-        {kind === 'REPO' && <Section n={2} title="What counts as submitting" className="mt-2" />}
+        {kind === 'REPO' && (
+          <Section n={isEdit ? 1 : 2} title="What counts as submitting" className="mt-2" />
+        )}
 
         {kind === 'REPO' && (
           <Form.Item
@@ -640,7 +673,12 @@ const AssignmentFormModal = ({
           >
             <Radio.Group
               disabled={modeLocked}
-              onChange={e => setMode(e.target.value as SubmissionMode)}
+              onChange={e => {
+                const next = e.target.value as SubmissionMode;
+                setMode(next);
+                // Feedback on the issue needs an issue to submit by.
+                if (next !== 'ISSUE' && feedbackPlace === 'ISSUE') setFeedbackPlace('IN_APP');
+              }}
               className="flex flex-col gap-1"
             >
               <Radio value="REPO">
@@ -658,7 +696,7 @@ const AssignmentFormModal = ({
         )}
 
         <Section
-          n={kind === 'REPO' && !isEdit ? 3 : 1}
+          n={kind === 'REPO' ? (isEdit ? 2 : 3) : 1}
           title={kind === 'REPO' ? 'Where the code lives' : 'Source'}
           className="mt-2"
         />
@@ -716,11 +754,9 @@ const AssignmentFormModal = ({
               }
             >
               <Select
-                showSearch
-                filterOption={false}
+                showSearch={{ filterOption: false, onSearch: setTemplateQuery }}
                 placeholder="Leave empty for a blank template, or search…"
                 loading={templateLoading}
-                onSearch={setTemplateQuery}
                 notFoundContent={
                   templateLoading ? (
                     <span className="text-sm text-ink-3">
@@ -765,8 +801,7 @@ const AssignmentFormModal = ({
             rules={[{ required: true, message: 'Pick a target' }]}
           >
             <Select
-              showSearch
-              optionFilterProp="label"
+              showSearch={{ optionFilterProp: 'label' }}
               disabled={isEdit}
               placeholder={`Select a ${kind.toLowerCase()}…`}
               options={targetOptions}
@@ -783,7 +818,10 @@ const AssignmentFormModal = ({
             label="Weight"
             rules={[{ required: true, message: 'Enter a weight' }]}
           >
-            <InputNumber addonAfter="%" min={0} className="w-full" />
+            <WithAddon after="%" block>
+              {/* Inline: antd's own width rule outranks a Tailwind utility. */}
+              <InputNumber min={0} style={{ width: '100%', minWidth: 0 }} />
+            </WithAddon>
           </Form.Item>
           <Form.Item
             name="tokens_per_hour"
@@ -811,7 +849,18 @@ const AssignmentFormModal = ({
           </Form.Item>
         </div>
 
-        <Section n={gradingStep + 1} title="Content" className="mt-2" />
+        {kind === 'REPO' && (
+          <>
+            <Section n={gradingStep + 1} title="Where feedback goes" className="mt-2" />
+            <FeedbackPlacePicker
+              value={feedbackPlace}
+              onChange={setFeedbackPlace}
+              issueAvailable={mode === 'ISSUE'}
+            />
+          </>
+        )}
+
+        <Section n={gradingStep + (kind === 'REPO' ? 2 : 1)} title="Content" className="mt-2" />
 
         {kind === 'REPO' && (
           <Form.Item
@@ -831,8 +880,7 @@ const AssignmentFormModal = ({
           <Form.Item name="page_ids" label="Linked pages">
             <Select
               mode="multiple"
-              showSearch
-              optionFilterProp="label"
+              showSearch={{ optionFilterProp: 'label' }}
               placeholder="Pages students should read"
               options={pages.map(p => ({ value: p.id, label: p.title || 'Untitled' }))}
             />
@@ -840,8 +888,7 @@ const AssignmentFormModal = ({
           <Form.Item name="slide_ids" label="Linked slides">
             <Select
               mode="multiple"
-              showSearch
-              optionFilterProp="label"
+              showSearch={{ optionFilterProp: 'label' }}
               placeholder="Slide decks for this assignment"
               options={slides.map(d => ({ value: d.id, label: d.title || 'Untitled' }))}
             />

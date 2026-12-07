@@ -3,6 +3,13 @@ import { gitTerms, resolveTemplateRef, titleToIdentifier } from '@classmoji/util
 import type { RepositoryType, Prisma } from '@classmoji/database/client';
 import { getGitProvider } from '../git/index.ts';
 import * as notificationService from './notification.service.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  type AuditActor,
+  type ServiceAudit,
+} from './audit.service.ts';
+import { auditLabel } from './auditLabel.ts';
 
 interface RepositoryQueryOptions {
   includeAssignments?: boolean;
@@ -233,16 +240,135 @@ export const findPublished = async (classroomId: string) => {
  * @param {string} data.template - Template repo name
  * @param {string} data.type - INDIVIDUAL or GROUP
  * @param {string} [data.tag_id] - Tag UUID
- * @returns {Promise<Object>}
+ * @param actor - who the create is recorded for: REPOSITORIES / CREATE on the
+ *   new repository, with its `title` and `type` (`null`: no row)
  */
-export const create = async (data: RepositoryCreateInput) => {
+export const create = async (data: RepositoryCreateInput, actor: AuditActor | null) => {
   // Generate slug from title (set once, never updated)
   const slug = titleToIdentifier(data.title);
 
-  return getPrisma().repository.create({
+  const repository = await getPrisma().repository.create({
     data: { ...data, slug },
     include: { assignments: true, tag: true },
   });
+  const audit = await recordForActor(actor, {
+    classroomId: repository.classroom_id,
+    resourceType: 'REPOSITORIES',
+    resourceId: repository.id,
+    action: 'CREATE',
+    data: { title: repository.title, type: repository.type },
+  });
+  return { repository, audit };
+};
+
+/**
+ * The columns of a repository an edit's audit row compares: the form's
+ * columns, the MCP's patch fields and the tag. `description` is owner text:
+ * the row names it and gives its length, never its value.
+ */
+const RECORDED_REPOSITORY_FIELDS = [
+  'title',
+  'type',
+  'template',
+  'description',
+  'tag_id',
+  'team_formation_mode',
+  'team_formation_deadline',
+  'max_team_size',
+  'project_template_id',
+  'project_template_title',
+] as const;
+
+const recordedValue = (value: unknown): string | number | boolean | null =>
+  value instanceof Date
+    ? value.toISOString()
+    : typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+      ? value
+      : null;
+
+/**
+ * An edit's audit `data`, or null when no recorded column changed: `fields`
+ * (the changed columns), `values` / `previous` (their new and old values,
+ * dates as ISO strings, the description left out) and `value` (a digest of
+ * `values`, as repo_update wrote it); `description_length` when the
+ * description changed.
+ */
+const repositoryChange = (
+  before: Record<string, unknown>,
+  after: Record<string, unknown>
+): Record<string, unknown> | null => {
+  const fields = RECORDED_REPOSITORY_FIELDS.filter(
+    field => recordedValue(before[field]) !== recordedValue(after[field])
+  );
+  if (fields.length === 0) return null;
+  const values: Record<string, unknown> = {};
+  const previous: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (field === 'description') continue;
+    values[field] = recordedValue(after[field]);
+    previous[field] = recordedValue(before[field]);
+  }
+  const description = after.description;
+  return {
+    fields,
+    values,
+    previous,
+    value: JSON.stringify(values),
+    ...(fields.includes('description')
+      ? { description_length: typeof description === 'string' ? description.length : null }
+      : {}),
+  };
+};
+
+/** The recorded columns of a repository, for `repositoryChange`. */
+const RECORDED_SELECT = Object.fromEntries(
+  RECORDED_REPOSITORY_FIELDS.map(field => [field, true])
+) as Record<(typeof RECORDED_REPOSITORY_FIELDS)[number], true>;
+
+/**
+ * Write a repository edit in one transaction that locks the row and reads the
+ * values it replaces first, so the audit row compares against exactly what
+ * this write replaced. Answers the row as it is after the write.
+ */
+const updateRecorded = async (
+  id: string,
+  classroomId: string,
+  data: Prisma.RepositoryUncheckedUpdateManyInput,
+  actor: AuditActor | null
+) => {
+  const { before, after } = await getPrisma().$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM repositories WHERE id = ${id} AND classroom_id = ${classroomId} FOR UPDATE`;
+    const before = await tx.repository.findFirst({
+      where: { id, classroom_id: classroomId },
+      select: RECORDED_SELECT,
+    });
+    const { count } = await tx.repository.updateMany({
+      where: { id, classroom_id: classroomId },
+      data,
+    });
+    if (count !== 1) throw new Error('Repository not found in classroom');
+    const after = await tx.repository.findFirst({
+      where: { id, classroom_id: classroomId },
+      select: RECORDED_SELECT,
+    });
+    return { before, after };
+  });
+  const change = before && after ? repositoryChange(before, after) : null;
+  const audit = change
+    ? await recordForActor(actor, {
+        classroomId,
+        resourceType: 'REPOSITORIES',
+        resourceId: id,
+        action: 'UPDATE',
+        data: change,
+      })
+    : NO_SERVICE_AUDIT;
+  // Read after the commit, as before: a delete landing in between answers null.
+  const repository = await getPrisma().repository.findFirst({
+    where: { id, classroom_id: classroomId },
+    include: { assignments: true, tag: true },
+  });
+  return { repository, audit };
 };
 
 /**
@@ -269,10 +395,14 @@ const IMMUTABLE_REPOSITORY_FIELDS = ['id', 'classroom_id', 'slug', 'title'] as c
  *
  * `classroomId` is REQUIRED and scopes the write — see `deleteById` below.
  *
+ * Recorded for `actor` when a column changed: REPOSITORIES / UPDATE with the
+ * changed `fields`, their `values` and `previous` values (the description by
+ * name and `description_length`), and `value`, a digest of `values`. A write
+ * that changes nothing, or `actor: null`: no row.
+ *
  * @param {string} id - UUID of the Repository
  * @param {Object} updates - Fields to update
  * @param {string} classroomId - UUID of the authorized Classroom
- * @returns {Promise<Object>}
  */
 export const update = async (
   id: string,
@@ -281,7 +411,8 @@ export const update = async (
     Prisma.RepositoryUncheckedUpdateManyInput,
     (typeof IMMUTABLE_REPOSITORY_FIELDS)[number]
   >,
-  classroomId: string
+  classroomId: string,
+  actor: AuditActor | null
 ) => {
   assertScopedIds(id, classroomId);
 
@@ -291,19 +422,7 @@ export const update = async (
   const data: Record<string, unknown> = { ...updates };
   for (const field of IMMUTABLE_REPOSITORY_FIELDS) delete data[field];
 
-  const { count } = await getPrisma().repository.updateMany({
-    where: { id, classroom_id: classroomId },
-    data: data as Prisma.RepositoryUncheckedUpdateManyInput,
-  });
-  if (count !== 1) throw new Error('Repository not found in classroom');
-
-  return getPrisma().repository.findFirst({
-    where: { id, classroom_id: classroomId },
-    include: {
-      assignments: true,
-      tag: true,
-    },
-  });
+  return updateRecorded(id, classroomId, data as Prisma.RepositoryUncheckedUpdateManyInput, actor);
 };
 
 /**
@@ -375,11 +494,17 @@ export const createFromFormData = (
  * is applied only to a GROUP repository, and only when one is given; it must
  * be a tag of this classroom ('Tag not found in classroom' otherwise).
  *
+ * Recorded for `actor` as `update` records an edit (only when a column
+ * changed).
+ *
  * @param {Object} values - The form body: id, the form fields, and tag
  * @param {string} classroomId - UUID of the authorized Classroom
- * @returns {Promise<Object>} The updated repository with assignments and tag
  */
-export const updateFromForm = async (values: RepositoryUpdateValues, classroomId: string) => {
+export const updateFromForm = async (
+  values: RepositoryUpdateValues,
+  classroomId: string,
+  actor: AuditActor | null
+) => {
   const { id, tag } = values;
   assertScopedIds(id, classroomId);
 
@@ -397,20 +522,32 @@ export const updateFromForm = async (values: RepositoryUpdateValues, classroomId
     ...(applyTag ? { tag_id: String(tag) } : {}),
   } as Prisma.RepositoryUncheckedUpdateManyInput;
 
-  const { count } = await getPrisma().repository.updateMany({
-    where: { id, classroom_id: classroomId },
-    data,
-  });
-  if (count !== 1) throw new Error('Repository not found in classroom');
+  return updateRecorded(id, classroomId, data, actor);
+};
 
-  return getPrisma().repository.findFirst({
-    where: { id, classroom_id: classroomId },
-    include: { assignments: true, tag: true },
-  });
+/** The longest repository title an audit row records. */
+const AUDIT_TITLE_MAX = 200;
+
+/**
+ * Options for `deleteById`'s transaction, the classroom delete's limits
+ * (`CLASSROOM_DELETE_TX`): read committed, which lock-then-read relies on; up
+ * to 10 s to get a pooled connection; up to 10 minutes for the transaction.
+ * The delete cascades through every assignment, student and team repository,
+ * submission and grade of the repository, and each deleted submission scans
+ * the grades that reference it, so a large repository takes far longer than
+ * Prisma's 5 s default, which would leave it undeletable on every retry.
+ */
+export const REPOSITORY_DELETE_TX = {
+  isolationLevel: 'ReadCommitted' as Prisma.TransactionIsolationLevel,
+  maxWait: 10_000,
+  timeout: 10 * 60_000,
 };
 
 /**
- * Delete a Repository.
+ * Delete a Repository with everything under it in Classmoji: its assignments,
+ * its student and team repositories' rows, their submissions, grades, grader
+ * assignments, regrade requests and token transactions (onDelete: Cascade).
+ * Nothing on the git provider is touched.
  *
  * `classroomId` is REQUIRED and is part of the write itself rather than a check
  * performed beforehand: `delete({ where: { id } })` would destroy any repository
@@ -419,22 +556,94 @@ export const updateFromForm = async (values: RepositoryUpdateValues, classroomId
  *
  * `assertScopedIds` runs FIRST because the compound only narrows the write while
  * both halves are real strings — see its docblock. Past that guard `id` is the
- * primary key, so the compound matches at most one row: a count other than 1
- * means zero rows matched, the id did not belong to the authorized classroom,
- * and nothing was written — which throws rather than passing as a silent no-op.
+ * primary key, so the compound matches at most one row: anything else means
+ * the id did not belong to the authorized classroom, and nothing was written —
+ * which throws rather than passing as a silent no-op.
+ *
+ * Recorded for `actor` after the commit: REPOSITORIES / DELETE on the
+ * repository, with its `title`, whether it was `published`, and how many of
+ * each row the delete removed (`assignments`, `student_repositories`, of them
+ * `team_repositories`, `submissions`, `grades`, `grader_assignments`,
+ * `regrade_requests`, `token_transactions`, `submission_feedback`). They are counted in the delete's
+ * own transaction under locks on the repository row, its git repos and their
+ * submissions (in id order, as `gitRepo.deleteInClassroomWithSnapshot` locks),
+ * so no git repo, submission or grade lands between the count and the delete.
+ * `actor: null`: no row.
  *
  * @param {string} id - UUID of the Repository
  * @param {string} classroomId - UUID of the authorized Classroom
- * @returns {Promise<Object>}
+ * @param actor - who the delete is recorded for (`null`: no row)
  */
-export const deleteById = async (id: string, classroomId: string) => {
+export const deleteById = async (
+  id: string,
+  classroomId: string,
+  actor: AuditActor | null
+): Promise<{ id: string; audit: ServiceAudit }> => {
   assertScopedIds(id, classroomId);
 
-  const { count } = await getPrisma().repository.deleteMany({
-    where: { id, classroom_id: classroomId },
+  const removed = await getPrisma().$transaction(async tx => {
+    const [locked] = await tx.$queryRaw<{ title: string; is_published: boolean }[]>`
+      SELECT title, is_published FROM repositories
+      WHERE id = ${id} AND classroom_id = ${classroomId} FOR UPDATE`;
+    if (!locked) throw new Error('Repository not found in classroom');
+    await tx.$queryRaw`
+      SELECT id FROM git_repos WHERE repository_id = ${id} ORDER BY id FOR UPDATE`;
+    // Assignments before their submissions: the order an assignment delete
+    // takes them in, so the two deletes queue instead of crossing.
+    await tx.$queryRaw`
+      SELECT id FROM assignments WHERE repository_id = ${id} ORDER BY id FOR UPDATE`;
+    await tx.$queryRaw`
+      SELECT id FROM git_repo_assignments
+      WHERE git_repo_id IN (SELECT id FROM git_repos WHERE repository_id = ${id})
+         OR assignment_id IN (SELECT id FROM assignments WHERE repository_id = ${id})
+      ORDER BY id FOR UPDATE`;
+
+    // A submission goes with its git repo or with its assignment (both cascade).
+    const submission: Prisma.GitRepoAssignmentWhereInput = {
+      OR: [{ git_repo: { repository_id: id } }, { assignment: { repository_id: id } }],
+    };
+    const removed = {
+      title: auditLabel(locked.title, AUDIT_TITLE_MAX),
+      published: locked.is_published,
+      assignments: await tx.assignment.count({ where: { repository_id: id } }),
+      student_repositories: await tx.gitRepo.count({ where: { repository_id: id } }),
+      team_repositories: await tx.gitRepo.count({
+        where: { repository_id: id, team_id: { not: null } },
+      }),
+      submissions: await tx.gitRepoAssignment.count({ where: submission }),
+      grades: await tx.assignmentGrade.count({ where: { git_repo_assignment: submission } }),
+      grader_assignments: await tx.gitRepoAssignmentGrader.count({
+        where: { git_repo_assignment: submission },
+      }),
+      regrade_requests: await tx.regradeRequest.count({
+        where: { git_repo_assignment: submission },
+      }),
+      // Only those of a submission go: one tied to an assignment alone is kept
+      // (its assignment link is set null).
+      token_transactions: await tx.tokenTransaction.count({
+        where: { git_repo_assignment: submission },
+      }),
+      // The submissions' in-app feedback texts (counted, never read).
+      submission_feedback: await tx.submissionFeedback.count({
+        where: { git_repo_assignment: submission },
+      }),
+    };
+
+    const { count } = await tx.repository.deleteMany({
+      where: { id, classroom_id: classroomId },
+    });
+    if (count !== 1) throw new Error('Repository not found in classroom');
+    return removed;
+  }, REPOSITORY_DELETE_TX);
+
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'REPOSITORIES',
+    resourceId: id,
+    action: 'DELETE',
+    data: removed,
   });
-  if (count !== 1) throw new Error('Repository not found in classroom');
-  return { id };
+  return { id, audit };
 };
 
 /**
@@ -449,39 +658,93 @@ export const deleteById = async (id: string, classroomId: string) => {
  *   - `not_found`   — no such repository in this classroom (any more);
  *   - `published`   — it is published;
  *   - `provisioned` — student/team git repos exist (`gitRepos` of them).
+ *
+ * A delete is recorded for `actor` after the commit, as repo_delete recorded
+ * it: REPOSITORIES / DELETE with the `title`, `slug`, the
+ * `assignments_deleted` (id and title) and the counts of what the cascade
+ * took, read under a lock on the row in the delete's own transaction. A
+ * refused delete, or `actor: null`: no row.
  */
 export const deleteIfUnprovisioned = async (
   id: string,
-  classroomId: string
+  classroomId: string,
+  actor: AuditActor | null
 ): Promise<
-  { status: 'deleted' | 'not_found' | 'published' } | { status: 'provisioned'; gitRepos: number }
+  (
+    | { status: 'deleted' | 'not_found' | 'published' }
+    | { status: 'provisioned'; gitRepos: number }
+  ) & { audit: ServiceAudit }
 > => {
   assertScopedIds(id, classroomId);
 
-  const { count } = await getPrisma().repository.deleteMany({
-    where: { id, classroom_id: classroomId, is_published: false, git_repos: { none: {} } },
+  const { count, doomed } = await getPrisma().$transaction(async tx => {
+    // The row lock waits for a publish or a provisioned GitRepo (which takes a
+    // key-share lock on the row) in flight, so what is read here is what the
+    // delete takes.
+    await tx.$queryRaw`SELECT id FROM repositories WHERE id = ${id} AND classroom_id = ${classroomId} FOR UPDATE`;
+    const doomed = await tx.repository.findFirst({
+      where: { id, classroom_id: classroomId },
+      select: {
+        title: true,
+        slug: true,
+        assignments: {
+          select: {
+            id: true,
+            title: true,
+            _count: { select: { pages: true, slides: true, calendarEventLinks: true } },
+          },
+          orderBy: { title: 'asc' },
+        },
+        _count: {
+          select: {
+            module_items: true,
+            pages: true,
+            slides: true,
+            quizzes: true,
+            autograding_tests: true,
+          },
+        },
+      },
+    });
+    const { count } = await tx.repository.deleteMany({
+      where: { id, classroom_id: classroomId, is_published: false, git_repos: { none: {} } },
+    });
+    return { count, doomed };
   });
-  if (count === 1) return { status: 'deleted' };
+  if (count === 1) {
+    const sumOver = (key: 'pages' | 'slides' | 'calendarEventLinks') =>
+      (doomed?.assignments ?? []).reduce((total, a) => total + a._count[key], 0);
+    const audit = await recordForActor(actor, {
+      classroomId,
+      resourceType: 'REPOSITORIES',
+      resourceId: id,
+      action: 'DELETE',
+      data: {
+        title: doomed?.title ?? null,
+        slug: doomed?.slug ?? null,
+        assignments_deleted: (doomed?.assignments ?? []).map(a => ({ id: a.id, title: a.title })),
+        module_items_removed: doomed?._count.module_items ?? 0,
+        page_links_removed: doomed?._count.pages ?? 0,
+        slide_links_removed: doomed?._count.slides ?? 0,
+        assignment_page_links_removed: sumOver('pages'),
+        assignment_slide_links_removed: sumOver('slides'),
+        calendar_event_links_removed: sumOver('calendarEventLinks'),
+        autograding_tests_deleted: doomed?._count.autograding_tests ?? 0,
+        quizzes_unlinked: doomed?._count.quizzes ?? 0,
+      },
+    });
+    return { status: 'deleted', audit };
+  }
 
   const row = await getPrisma().repository.findFirst({
     where: { id, classroom_id: classroomId },
     select: { is_published: true, _count: { select: { git_repos: true } } },
   });
-  if (!row) return { status: 'not_found' };
-  if (row.is_published) return { status: 'published' };
-  return { status: 'provisioned', gitRepos: row._count.git_repos };
+  if (!row) return { status: 'not_found', audit: NO_SERVICE_AUDIT };
+  if (row.is_published) return { status: 'published', audit: NO_SERVICE_AUDIT };
+  return { status: 'provisioned', gitRepos: row._count.git_repos, audit: NO_SERVICE_AUDIT };
 };
 
-/**
- * Publish or unpublish a Repository.
- *
- * `classroomId` is REQUIRED and scopes the write — see `deleteById` above.
- *
- * @param {string} id - UUID of the Repository
- * @param {boolean} isPublished - Whether to publish
- * @param {string} classroomId - UUID of the authorized Classroom
- * @returns {Promise<Object>}
- */
 /**
  * Whether the classroom has a published repository that no published
  * assignment submits through: one handed out as it is. Its copies appear on no
@@ -497,22 +760,44 @@ export const hasStandalonePublished = async (classroomId: string) =>
     },
   })) > 0;
 
+/**
+ * Options for `setPublished`'s transaction, the house values (GRADE_TX in
+ * helper/index.ts): read committed, which lock-then-read relies on; up to 5 s
+ * to get a pooled connection; up to 15 s for the transaction.
+ */
+const SET_PUBLISHED_TX = {
+  isolationLevel: 'ReadCommitted' as Prisma.TransactionIsolationLevel,
+  maxWait: 5_000,
+  timeout: 15_000,
+};
+
+/**
+ * Publish or unpublish a repository of the classroom, and notify its students
+ * when the flag flipped. Answers the repository row with `changed`: whether
+ * this write flipped the flag, from the value it replaced, read under the
+ * row's lock in the write's own transaction. A repository not in this
+ * classroom throws.
+ *
+ * `classroomId` is REQUIRED and scopes the write — see `deleteById` above.
+ */
 export const setPublished = async (id: string, isPublished: boolean, classroomId: string) => {
-  // Before the read as well as the write: an unusable id would make the lookup
-  // below return an arbitrary repository in the classroom, and the notification
-  // would then be decided by one row while another was flipped.
+  // Before the writes: an unusable id must never reach a filter that could
+  // match an arbitrary repository in the classroom.
   assertScopedIds(id, classroomId);
 
-  const previous = await getPrisma().repository.findFirst({
-    where: { id, classroom_id: classroomId },
-    select: { is_published: true },
-  });
-
-  const { count } = await getPrisma().repository.updateMany({
-    where: { id, classroom_id: classroomId },
-    data: { is_published: isPublished },
-  });
-  if (count !== 1) throw new Error('Repository not found in classroom');
+  // FOR NO KEY UPDATE, the lock the UPDATE takes: it waits for another write
+  // of the row, not for an open insert of a row that references it.
+  const changed = await getPrisma().$transaction(async tx => {
+    const [before] = await tx.$queryRaw<{ is_published: boolean }[]>`
+      SELECT is_published FROM repositories
+      WHERE id = ${id} AND classroom_id = ${classroomId} FOR NO KEY UPDATE`;
+    const { count } = await tx.repository.updateMany({
+      where: { id, classroom_id: classroomId },
+      data: { is_published: isPublished },
+    });
+    if (count !== 1 || !before) throw new Error('Repository not found in classroom');
+    return before.is_published !== isPublished;
+  }, SET_PUBLISHED_TX);
 
   // `updateMany` returns a count, not the row, and the notification below needs
   // the record. The scoped write above has already proven it exists.
@@ -520,7 +805,7 @@ export const setPublished = async (id: string, isPublished: boolean, classroomId
     where: { id },
   });
 
-  if (previous && previous.is_published !== isPublished) {
+  if (changed) {
     await notificationService.runSafely('repository publish notification', async () => {
       const studentIds = await notificationService.getStudentsInClassroom(mod.classroom_id);
       // "Project" on Gitlab, "Repository" on Github (also the email subject).
@@ -554,7 +839,7 @@ export const setPublished = async (id: string, isPublished: boolean, classroomId
     });
   }
 
-  return mod;
+  return { ...mod, changed };
 };
 
 /**

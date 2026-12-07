@@ -1,3 +1,4 @@
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -31,6 +32,7 @@ import { formsListUrl } from './adminLinks.server.ts';
 import {
   NO_STORE,
   auditResponses,
+  auditResponsesChange,
   identityAudit,
   loadIdentityAnswers,
   loadResponseRows,
@@ -225,8 +227,7 @@ async function revealIdentity(
     tool: 'forms.responses.view',
     action: 'VIEW',
     responseId: id,
-    // The response id as the value keeps reveals of different responses apart
-    // in the audit service's dedup window.
+    // The response id as the value: which response was revealed.
     data: { value: id, response_id: id, ...identityAudit(context, true) },
   });
 
@@ -261,7 +262,8 @@ export const action = async ({
     params.classroomSlug!,
     params.formSlug!,
     { request, url },
-    responsesGateAction(body.intent)
+    responsesGateAction(body.intent),
+    'forms.responses'
   );
 
   if (body.intent === REVEAL_INTENT) return revealIdentity(context, body.responseId);
@@ -269,6 +271,16 @@ export const action = async ({
   // Same classroom-status gate the phase-2 form mutations use: a LOCKED or
   // UNPUBLISHED classroom is read-only for everyone but its owner, and a triage
   // label is classroom data like any other.
+  await recordMutationRefusal(
+    request,
+    {
+      userId: context.userId,
+      classroom: context.classroom,
+      role: context.membership.role,
+      impersonatedBy: context.impersonatedBy,
+    },
+    'forms.responses'
+  );
   const blocked = formMutationBlocked(context.classroom, context.membership.role);
   if (blocked) return blocked;
   const requested = Array.isArray(body.responseIds) ? body.responseIds.slice(0, MAX_BULK) : [];
@@ -285,7 +297,7 @@ export const action = async ({
 
     for (const responseId of ids) {
       await ClassmojiService.formResponse.updateStaff({ responseId, ...patch });
-      await auditResponses({
+      await auditResponsesChange({
         context,
         tool: 'forms.responses.staff_update',
         action: 'UPDATE',
@@ -301,7 +313,7 @@ export const action = async ({
       await ClassmojiService.formResponse.deleteResponse(responseId);
       // The one act here that destroys collected PII. The audit row is the only
       // record that it happened.
-      await auditResponses({
+      await auditResponsesChange({
         context,
         tool: 'forms.responses.delete',
         action: 'DELETE',

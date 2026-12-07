@@ -32,9 +32,17 @@ vi.mock('../planOwner.service.ts', () => ({
 vi.mock('../subscription.service.ts', () => ({
   getProStateForClassroomId: (...a: unknown[]) => mocks.getProState(...a),
 }));
-vi.mock('../audit.service.ts', () => ({
-  create: (...a: unknown[]) => mocks.auditCreate(...a),
-}));
+vi.mock('../audit.service.ts', async importOriginal => {
+  const { recordWith, withImpersonator, NO_SERVICE_AUDIT, addServiceAudit } =
+    await importOriginal<typeof import('../audit.service.ts')>();
+  return {
+    withImpersonator,
+    NO_SERVICE_AUDIT,
+    addServiceAudit,
+    create: (...a: unknown[]) => mocks.auditCreate(...a),
+    record: (row: unknown) => recordWith(r => mocks.auditCreate(r), row),
+  };
+});
 
 // The rule is tested switched on (a limit of 1); the shipped constant is
 // unlimited, which planLimits.test.ts pins.
@@ -73,6 +81,8 @@ beforeEach(() => {
     is_archived: data.is_archived,
   }));
   mocks.membershipFindFirst.mockResolvedValue({ id: 'm-owner' });
+  mocks.auditPlanOwnerChange.mockResolvedValue({ written: 1, missed: 0 });
+  mocks.auditCreate.mockResolvedValue({ id: 'row' });
 });
 
 const activate = (actorUserId = 'alice') =>
@@ -105,8 +115,34 @@ describe('setLifecycle', () => {
           from: { status: 'LOCKED', is_archived: true },
           to: { status: 'ACTIVE', is_archived: false },
         },
-      }),
-      { dedupe: false }
+      })
+    );
+  });
+
+  it('names the admin viewing as the actor on the row, and on the repair', async () => {
+    rows(row('cs52', 'LOCKED', 'deleted-user'));
+
+    await lifecycle.setLifecycle({
+      classroomId: 'cs52',
+      status: 'ACTIVE',
+      isArchived: false,
+      actorUserId: 'alice',
+      tool: 'web:classroom.status',
+      impersonatedBy: 'admin-1',
+    });
+
+    expect(mocks.auditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user_id: 'alice',
+        data: expect.objectContaining({
+          tool: 'web:classroom.status',
+          impersonated_by: 'admin-1',
+        }),
+      })
+    );
+    expect(mocks.auditPlanOwnerChange).toHaveBeenCalledWith(
+      { classroomId: 'cs52', from: 'deleted-user', to: 'alice' },
+      expect.objectContaining({ actorUserId: 'alice', impersonatedBy: 'admin-1' })
     );
   });
 
@@ -189,6 +225,27 @@ describe('setLifecycle', () => {
     );
   });
 
+  it('answers the saved change when its audit row cannot be written', async () => {
+    rows(row('cs52', 'LOCKED'));
+    // A database error on the write and on its one retry.
+    mocks.auditCreate
+      .mockRejectedValueOnce(new Error('connection lost'))
+      .mockRejectedValueOnce(new Error('connection lost'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(activate()).resolves.toEqual({ status: 'ACTIVE', is_archived: false });
+
+    expect(mocks.classroomUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'cs52' },
+        data: { status: 'ACTIVE', is_archived: false },
+      })
+    );
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(2);
+    expect(error.mock.calls.filter(c => c[0] === 'audit_miss')).toHaveLength(1);
+    error.mockRestore();
+  });
+
   it('locks the row, then the plan owner, then counts', async () => {
     rows(row('cs52', 'LOCKED'));
 
@@ -234,6 +291,81 @@ describe('swapActive', () => {
     expect(mocks.classroomUpdate.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.listActiveFreeClassrooms.mock.invocationCallOrder[0]
     );
+  });
+
+  it('names the admin viewing as the actor on both rows, and on the repair', async () => {
+    rows(row('new', 'LOCKED', 'deleted-user'), row('old', 'ACTIVE'));
+    const tool = 'web:classroom.create_archive_and_continue';
+
+    await lifecycle.swapActive({
+      activateClassroomId: 'new',
+      archiveClassroomId: 'old',
+      actorUserId: 'alice',
+      tool,
+      impersonatedBy: 'admin-1',
+    });
+
+    const lifecycleRow = (classroomId: string, from: object, to: object) => ({
+      user_id: 'alice',
+      classroom_id: classroomId,
+      role: 'OWNER',
+      resource_type: 'CLASSROOM',
+      resource_id: classroomId,
+      action: 'UPDATE',
+      data: { tool, from, to, impersonated_by: 'admin-1' },
+    });
+    expect(mocks.auditCreate.mock.calls).toEqual([
+      [
+        lifecycleRow(
+          'old',
+          { status: 'ACTIVE', is_archived: false },
+          { status: 'LOCKED', is_archived: true }
+        ),
+      ],
+      [
+        lifecycleRow(
+          'new',
+          { status: 'LOCKED', is_archived: true },
+          { status: 'ACTIVE', is_archived: false }
+        ),
+      ],
+    ]);
+    expect(mocks.auditPlanOwnerChange).toHaveBeenCalledExactlyOnceWith(
+      { classroomId: 'new', from: 'deleted-user', to: 'alice' },
+      expect.objectContaining({ actorUserId: 'alice', impersonatedBy: 'admin-1' })
+    );
+  });
+
+  it("puts a caller's surface marks on both rows and answers the rows it owed", async () => {
+    rows(row('new', 'LOCKED', 'deleted-user'), row('old', 'ACTIVE'));
+
+    const audit = await lifecycle.swapActive({
+      activateClassroomId: 'new',
+      archiveClassroomId: 'old',
+      actorUserId: 'alice',
+      tool: 'classroom_create',
+      via: 'mcp',
+      clientId: 'client-1',
+    });
+
+    for (const [written] of mocks.auditCreate.mock.calls) {
+      expect((written as { data: object }).data).toMatchObject({
+        tool: 'classroom_create',
+        via: 'mcp',
+        client_id: 'client-1',
+      });
+    }
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(2);
+    // The repair's row and the two lifecycle rows.
+    expect(audit).toEqual({ written: 3, missed: 0 });
+  });
+
+  it('counts a lifecycle row it could not write as missed', async () => {
+    rows(row('new', 'LOCKED'), row('old', 'ACTIVE'));
+    mocks.auditCreate.mockRejectedValue(new Error('database down'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(await swap()).toEqual({ written: 0, missed: 2 });
   });
 
   it('locks both rows in one statement, in id order', async () => {

@@ -73,8 +73,8 @@ import {
 import type { SnapshotResponse } from '@classmoji/collab';
 import { COOKIE_DOMAIN } from '@classmoji/auth/secret';
 import { appFrameHosts } from '@classmoji/services/slides/frame-refs';
+import { auditResolutions } from '@classmoji/services/audit-label';
 import { ClassmojiService, ContentService } from '@classmoji/services';
-import type { Prisma } from '@classmoji/database/client';
 import { z } from 'zod';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import {
@@ -103,7 +103,9 @@ import {
   assertSlideEditable,
   loadSlideInClassroom,
   mapSemanticMergeError,
+  noteServiceAudit,
   ok,
+  serviceActor,
   TEACHING_TEAM,
   writeAudit,
   type SlideWithRepoRecord,
@@ -742,11 +744,11 @@ async function applyDeckLive(
       ops: applied,
       ...(args.expected_sha ? { expected_sha: args.expected_sha } : {}),
       new_sha: liveSha(epoch, version),
-      // Distinct per write: two applies inside the audit's 5 s window both stay.
+      // Distinct per write: the version this apply produced.
       value: liveSha(epoch, version),
       committed_to: 'live',
       ...(hasDestructiveOps ? { prior_slide_count: countSlides(snapshot.content.slides) } : {}),
-    } as Prisma.InputJsonValue,
+    },
   });
 
   return ok({
@@ -1023,7 +1025,8 @@ async function applyDeckEdits(args: DeckApplyArgs, ctx: ToolContext): Promise<To
                 'failed save.'
             );
           } else {
-            await discardDeckPreview(slide);
+            // The branch this failed apply made: nothing the caller asked for.
+            await discardDeckPreview(slide, { actor: null });
           }
         } catch (cleanupError: unknown) {
           console.warn(
@@ -1050,12 +1053,12 @@ async function applyDeckEdits(args: DeckApplyArgs, ctx: ToolContext): Promise<To
       ops: applied,
       expected_sha: args.expected_sha,
       new_sha: saved.sha,
-      // Distinct per write: two applies inside the audit's 5 s window both stay.
+      // Distinct per write: the version this apply produced.
       value: saved.sha,
       commit_sha: saved.commit,
       committed_to: committedTo,
       ...(hasDestructiveOps ? { prior_slide_count: priorSlideCount } : {}),
-    } as Prisma.InputJsonValue,
+    },
   });
 
   // Open live editors refresh their pending-preview banner.
@@ -1156,19 +1159,7 @@ async function acceptDeckPreviewLive(
     const { units, orderConflict } = splitDeckConflicts(
       outcome.conflicts as unknown as Parameters<typeof splitDeckConflicts>[0]
     );
-    await writeAudit(ctx, {
-      resource_type: 'SLIDES',
-      resource_id: slide.id,
-      action: 'UPDATE',
-      data: {
-        tool: 'deck_preview_accept',
-        outcome: 'conflict',
-        committed_to: 'live',
-        conflict_unit_ids: units.map(unit => unit.id),
-        ...(orderConflict ? { order_conflict: true } : {}),
-        theirs_sha: theirs.sha,
-      } as Prisma.InputJsonValue,
-    });
+    // A conflict applied nothing, so it writes no UPDATE row.
     const conflictCount = units.length + (orderConflict ? 1 : 0);
     return ok({
       conflict: true,
@@ -1201,7 +1192,8 @@ async function acceptDeckPreviewLive(
         'The preview is merged into the live deck, but new edits landed on it during the ' +
         'accept, so it was kept with them — review it and accept again, or discard it.';
     } else if (nowAt) {
-      await discardDeckPreview(slide);
+      // The accept's own row (below) records it.
+      await discardDeckPreview(slide, { actor: null });
     }
   } catch (error) {
     console.warn('[deck_preview_accept] Merged live but could not delete the preview:', error);
@@ -1221,11 +1213,9 @@ async function acceptDeckPreviewLive(
       committed_to: 'live',
       semantic: true,
       new_version: outcome.version,
-      ...(args.resolutions?.length
-        ? { resolutions: args.resolutions.map(({ id, choose }) => ({ id, choose })) }
-        : {}),
+      ...(args.resolutions?.length ? auditResolutions(args.resolutions) : {}),
       ...(previewKept ? { preview_kept: true } : {}),
-    } as unknown as Prisma.InputJsonValue,
+    },
   });
   return ok({
     success: true,
@@ -1318,32 +1308,20 @@ export const deckPreviewAcceptTool: ToolDefinition<DeckPreviewAcceptArgs> = {
     if (args.resolutions?.length) {
       let result;
       try {
+        // The service records the resolved merge for this caller.
         result = await resolveDeckPreviewConflicts(slide, {
           resolutions: args.resolutions,
           resolveThemeUrls: deck => resolveSharedThemeUrls(slide, deck),
           ...(args.expected_ours_sha ? { expectedOursSha: args.expected_ours_sha } : {}),
           ...(args.expected_theirs_sha ? { expectedTheirsSha: args.expected_theirs_sha } : {}),
+          actor: serviceActor(ctx, 'deck_preview_accept'),
         });
       } catch (error: unknown) {
         throw mapSemanticMergeError(error, 'deck_preview_accept');
       }
+      noteServiceAudit(ctx, result.audit);
       await notifyPreviewChanged(slide.classroom, 'deck', slide.id);
 
-      await writeAudit(ctx, {
-        resource_type: 'SLIDES',
-        resource_id: slide.id,
-        action: 'UPDATE',
-        data: {
-          tool: 'deck_preview_accept',
-          outcome: 'merged',
-          semantic: true,
-          resolutions: args.resolutions.map(({ id, choose }) => ({ id, choose })),
-          auto_merged: result.auto_merged,
-          new_sha: result.sha,
-          html_regenerated: result.html_regenerated,
-          ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
-        } as unknown as Prisma.InputJsonValue,
-      });
       return ok({
         success: true,
         merged: true,
@@ -1358,29 +1336,20 @@ export const deckPreviewAcceptTool: ToolDefinition<DeckPreviewAcceptArgs> = {
 
     let result;
     try {
+      // The service records a merge for this caller; a conflict merged
+      // nothing and writes no row.
       result = await acceptDeckPreview(slide, {
         resolveThemeUrls: deck => resolveSharedThemeUrls(slide, deck),
+        actor: serviceActor(ctx, 'deck_preview_accept'),
       });
     } catch (error: unknown) {
       throw mapSemanticMergeError(error, 'deck_preview_accept');
     }
+    noteServiceAudit(ctx, result.audit);
 
     if (result.merged) {
       await notifyPreviewChanged(slide.classroom, 'deck', slide.id);
 
-      await writeAudit(ctx, {
-        resource_type: 'SLIDES',
-        resource_id: slide.id,
-        action: 'UPDATE',
-        data: {
-          tool: 'deck_preview_accept',
-          outcome: 'merged',
-          new_sha: result.sha,
-          html_regenerated: result.html_regenerated,
-          ...(result.semantic ? { semantic: true, auto_merged: result.auto_merged } : {}),
-          ...(result.preview_kept ? { preview_kept: true, reason: result.reason } : {}),
-        } as Prisma.InputJsonValue,
-      });
       return ok({
         success: true,
         merged: true,
@@ -1399,21 +1368,7 @@ export const deckPreviewAcceptTool: ToolDefinition<DeckPreviewAcceptArgs> = {
       });
     }
 
-    await writeAudit(ctx, {
-      resource_type: 'SLIDES',
-      resource_id: slide.id,
-      action: 'UPDATE',
-      data: {
-        tool: 'deck_preview_accept',
-        outcome: 'conflict',
-        conflict_unit_ids: result.units.map(unit => unit.id),
-        ...(result.order_conflict ? { order_conflict: true } : {}),
-        auto_merged: result.auto_merged,
-        ours_sha: result.ours_sha,
-        theirs_sha: result.theirs_sha,
-      } as Prisma.InputJsonValue,
-    });
-
+    // A conflict merged nothing, so it writes no UPDATE row.
     const conflictCount = result.units.length + (result.order_conflict ? 1 : 0);
     return ok({
       conflict: true,
@@ -1453,18 +1408,13 @@ export const deckPreviewDiscardTool: ToolDefinition<DeckPreviewArgs> = {
     const slide = await loadSlideInClassroom(args.slide_id, ctx);
     await assertSlideEditable(slide, ctx);
 
-    const result = await discardDeckPreview(slide);
-    await notifyPreviewChanged(slide.classroom, 'deck', slide.id);
-
-    await writeAudit(ctx, {
-      resource_type: 'SLIDES',
-      resource_id: slide.id,
-      action: 'DELETE',
-      data: {
-        tool: 'deck_preview_discard',
-        existed: result.existed,
-      } as Prisma.InputJsonValue,
+    // The service records the deleted branch for this caller; a preview that
+    // was already gone deleted nothing and writes no DELETE row.
+    const result = await discardDeckPreview(slide, {
+      actor: serviceActor(ctx, 'deck_preview_discard'),
     });
+    noteServiceAudit(ctx, result.audit);
+    await notifyPreviewChanged(slide.classroom, 'deck', slide.id);
 
     return ok({
       success: true,

@@ -3,7 +3,7 @@ import { useFetcher, useNavigate, useParams } from 'react-router';
 import { Button, Select } from 'antd';
 import { IconPlus } from '@tabler/icons-react';
 import { namedAction } from '~/utils/namedAction.server';
-import { titleToIdentifier } from '@classmoji/utils';
+import { feedbackPlaceRefusal, titleToIdentifier } from '@classmoji/utils';
 
 import { SearchInput } from '~/components';
 import AssignmentsTable, {
@@ -12,6 +12,7 @@ import AssignmentsTable, {
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
+import { auditActor } from '~/utils/auditActor.server';
 import { addClassroomAuditLog } from '~/utils/helpers';
 import {
   useOrphanedRepositoryPrompt,
@@ -21,12 +22,20 @@ import { gitTerms } from '~/utils/gitWeb';
 import { loadQuizzesVisible, quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import { editMayRelease, openInExistingRepos } from '~/utils/assignmentRelease.server';
 import type { Route } from './+types/route';
+import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { feedbackPlaceRefusalMessage } from '~/utils/submissionFeedback';
+
+/** A `FeedbackPlaceError` from the assignment service, else null. */
+const feedbackPlaceError = (error: unknown) =>
+  (error as { name?: unknown } | null)?.name === 'FeedbackPlaceError'
+    ? ((error as { reason: Parameters<typeof feedbackPlaceRefusalMessage>[0] }).reason ?? null)
+    : null;
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
 
   const { classroom } = await requireClassroomAdmin(request, classSlug!, {
-    resourceType: 'ASSIGNMENTS',
+    resourceType: 'ASSIGNMENT',
     action: 'view_assignments',
   });
 
@@ -68,26 +77,74 @@ const findOrphanedRepository = async (repositoryId: string, classroomId: string)
   return { id: repository.id, title: repository.title };
 };
 
+/**
+ * The assignment fields each action writes: what the assignment form sends
+ * (AssignmentFormModal), plus `is_published`. Anything else in the body is
+ * left out, so grades are released only through the "Grades released"
+ * control (`api.gitRepoAssignment` updateGradeRelease) or MCP
+ * assignment_update, and a quiz's close date only through the quiz.
+ */
+const FORM_FIELDS = [
+  'title',
+  'weight',
+  'is_extra_credit',
+  'is_published',
+  'description',
+  'student_deadline',
+  'grader_deadline',
+  'release_at',
+  'tokens_per_hour',
+  'submission_mode',
+  'feedback_place',
+  'page_ids',
+  'slide_ids',
+] as const;
+const CREATE_FIELDS = [
+  ...FORM_FIELDS,
+  'module_id',
+  'type',
+  'repository_id',
+  'quiz_id',
+  'form_id',
+] as const;
+const UPDATE_FIELDS = FORM_FIELDS;
+
+const pickFields = (
+  body: Record<string, unknown>,
+  fields: readonly string[]
+): Record<string, unknown> =>
+  Object.fromEntries(fields.filter(field => body[field] !== undefined).map(f => [f, body[f]]));
+
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const { class: classSlug } = params;
 
-  const { classroom, membership, userId } = await requireClassroomAdmin(request, classSlug!, {
-    resourceType: 'ASSIGNMENTS',
+  const gate = await requireClassroomAdmin(request, classSlug!, {
+    resourceType: 'ASSIGNMENT',
     action: 'manage_assignments',
   });
+  const { classroom, membership, userId } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId, classroom, role: membership?.role },
+    'web:admin.assignments'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const terms = gitTerms(classroom.git_organization?.provider === 'GITLAB');
 
   const data = await request.json();
 
   return namedAction(request, {
-    // Tags are made where they are needed. Upsert, so re-entering a name that
-    // exists simply hands back that tag instead of erroring.
+    // Tags are made where they are needed. A name that exists simply hands
+    // back that tag instead of erroring; the tag service records a new one.
     async createTag() {
       const name = typeof data.name === 'string' ? data.name.trim() : '';
       if (!name) return { error: 'Enter a tag name.' };
       try {
-        const tag = await ClassmojiService.organizationTag.upsert(classroom.id, name);
+        const { tag } = await ClassmojiService.organizationTag.findOrCreate(
+          classroom.id,
+          name,
+          await auditActor(request, gate, 'web:assignments.create_tag')
+        );
         return { tag: { id: tag.id, name: tag.name } };
       } catch (error: unknown) {
         console.error('[admin.assignments] Tag create error:', error);
@@ -96,20 +153,26 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     },
     async create() {
       try {
-        const {
-          template,
-          repo_name,
-          repository_type,
-          team_formation_mode,
-          max_team_size,
-          tag_id,
-          ...assignmentData
-        } = data;
+        const { template, repo_name, repository_type, team_formation_mode, max_team_size, tag_id } =
+          data;
+        const assignmentData = pickFields(data, CREATE_FIELDS);
         // A quiz and its assignment are made together in the quiz form; the
         // service refuses a QUIZ assignment on its own too. Type is fixed at
         // creation, so update needs no matching check.
         if (assignmentData.type === 'QUIZ') {
           return { error: 'Add a quiz from the quiz form.' };
+        }
+        // A feedback place the assignment cannot have is refused before
+        // anything is made: a template or repository created below would
+        // otherwise be left without its assignment. The service checks the
+        // same rule again (with the same mode default).
+        if (assignmentData.feedback_place !== undefined) {
+          const reason = feedbackPlaceRefusal({
+            type: String(assignmentData.type ?? ''),
+            submissionMode: (assignmentData.submission_mode as string | undefined) ?? 'ISSUE',
+            place: assignmentData.feedback_place,
+          });
+          if (reason) return { error: feedbackPlaceRefusalMessage(reason, terms) };
         }
         // A REPO assignment may bring its own repository: created here from
         // the template, named after the assignment, so each student's copy is
@@ -163,22 +226,31 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           if (isTeam && team_formation_mode === 'INSTRUCTOR' && !tag_id) {
             return { error: `Pick the team tag whose teams each get a ${terms.repo}.` };
           }
-          const repository = await ClassmojiService.repository.create({
-            title: repoTitle,
-            template: templateRef,
-            type: isTeam ? 'GROUP' : 'INDIVIDUAL',
-            classroom_id: classroom.id,
-            ...(isTeam && {
-              team_formation_mode: team_formation_mode ?? 'INSTRUCTOR',
-              max_team_size: max_team_size ?? null,
-              tag_id: tag_id ?? null,
-            }),
-          });
+          // The repository service records the repository it made; the
+          // assignment's own row below names it (repository_id).
+          const { repository } = await ClassmojiService.repository.create(
+            {
+              title: repoTitle,
+              template: templateRef,
+              type: isTeam ? 'GROUP' : 'INDIVIDUAL',
+              classroom_id: classroom.id,
+              ...(isTeam && {
+                team_formation_mode: team_formation_mode ?? 'INSTRUCTOR',
+                max_team_size: max_team_size ?? null,
+                tag_id: tag_id ?? null,
+              }),
+            },
+            await auditActor(request, gate, 'web:assignments.create')
+          );
           assignmentData.repository_id = repository.id;
         }
+        // The service checks the values; this only keeps out fields the form
+        // never sends.
         const created = await ClassmojiService.assignment.createInClassroom(
           classroom.id,
-          assignmentData
+          assignmentData as unknown as Parameters<
+            typeof ClassmojiService.assignment.createInClassroom
+          >[1]
         );
         // Created published into a published repository: put it into the
         // student repos that already exist, as the module card's Publish does.
@@ -187,16 +259,18 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
             ? await openInExistingRepos(classroom.id, created.id, terms.repos)
             : null;
         await addClassroomAuditLog({
+          request,
           classroomId: classroom.id,
           userId,
           role: membership!.role,
           action: 'CREATE',
-          resourceType: 'ASSIGNMENTS',
+          resourceType: 'ASSIGNMENT',
           resourceId: created.id,
           metadata: {
             tool: 'web:assignments.create',
             title: created.title,
             repository_id: created.repository_id ?? null,
+            ...(created.type === 'REPO' ? { feedback_place: created.feedback_place } : {}),
             ...(release ? { opened_in_repos: release.queued } : {}),
           },
         });
@@ -205,13 +279,16 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           ...(release?.note ? { info: release.note } : {}),
         };
       } catch (error: unknown) {
+        const placeRefusal = feedbackPlaceError(error);
+        if (placeRefusal) return { error: feedbackPlaceRefusalMessage(placeRefusal, terms) };
         console.error('[admin.assignments] Assignment create error:', error);
         return { error: 'Failed to create assignment. Please try again.' };
       }
     },
     async update() {
       try {
-        const { id, ...updates } = data;
+        const { id } = data;
+        const updates = pickFields(data, UPDATE_FIELDS);
         // A quiz's assignment is written only where the classroom shows
         // quizzes; elsewhere this page lists none, so there is none to write.
         const target = await ClassmojiService.assignment.findByIdInClassroom(id, classroom.id);
@@ -231,15 +308,21 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
             ? await openInExistingRepos(classroom.id, updated.id, terms.repos)
             : null;
         await addClassroomAuditLog({
+          request,
           classroomId: classroom.id,
           userId,
           role: membership!.role,
           action: 'UPDATE',
-          resourceType: 'ASSIGNMENTS',
+          resourceType: 'ASSIGNMENT',
           resourceId: updated.id,
           metadata: {
             tool: 'web:assignments.update',
-            fields: Object.keys(updates),
+            // A mode moved to push takes an Issue place back to In Classmoji
+            // in the same write, whether or not a place was sent.
+            fields:
+              updated.feedbackPlaceReset && !('feedback_place' in updates)
+                ? [...Object.keys(updates), 'feedback_place']
+                : Object.keys(updates),
             ...(release ? { opened_in_repos: release.queued } : {}),
           },
         });
@@ -248,6 +331,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           ...(release?.note ? { info: release.note } : {}),
         };
       } catch (error: unknown) {
+        const placeRefusal = feedbackPlaceError(error);
+        if (placeRefusal) return { error: feedbackPlaceRefusalMessage(placeRefusal, terms) };
         console.error('[admin.assignments] Assignment update error:', error);
         return { error: 'Failed to update assignment. Please try again.' };
       }
@@ -257,11 +342,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         const target = await ClassmojiService.assignment.findByIdInClassroom(data.id, classroom.id);
         await ClassmojiService.assignment.deleteInClassroom(data.id, classroom.id);
         await addClassroomAuditLog({
+          request,
           classroomId: classroom.id,
           userId,
           role: membership!.role,
           action: 'DELETE',
-          resourceType: 'ASSIGNMENTS',
+          resourceType: 'ASSIGNMENT',
           resourceId: data.id,
           metadata: {
             tool: 'web:assignments.delete',

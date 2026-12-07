@@ -390,8 +390,15 @@ async function readPreviewDecks(slide: SlideTarget) {
   return { theirs: parseDeckFile(theirs?.content), base: parseDeckFile(base?.content) };
 }
 
+/** What a live merge applied: the live deck's version, when collab says, and the picks. */
+export interface LiveDeckMerge {
+  version?: number;
+  /** The chooser's picks the merge applied (empty for a plain accept). */
+  resolutions: MergeResolution[];
+}
+
 export type LiveAcceptResult =
-  | { ok: true }
+  | ({ ok: true } & LiveDeckMerge)
   | { ok: false; conflicts: DeckMergeConflict[] }
   | { ok: false; status: number; error: string };
 
@@ -401,17 +408,23 @@ export type LiveAcceptResult =
  * ours = the live deck, theirs = the preview), so people editing other slides
  * keep their work. Conflicts come back unapplied for the chooser; the chooser
  * re-submits with `resolutions`. The branch is deleted only once applied.
+ *
+ * `onMerged` hears what the merge applied as soon as the live deck has it,
+ * before the branch is deleted: a caller that owes the merge's row still
+ * writes it when that cleanup throws.
  */
 export async function acceptDeckPreviewLive({
   env,
   slide,
   actor,
   resolutions,
+  onMerged,
 }: {
   env: CollabEnv;
   slide: SlideTarget;
   actor: CollabActor;
   resolutions?: MergeResolution[] | null;
+  onMerged?: (merge: LiveDeckMerge) => void;
 }): Promise<LiveAcceptResult> {
   const { theirs, base } = await readPreviewDecks(slide);
   if (!theirs) return { ok: false, status: 404, error: 'No pending preview to accept' };
@@ -423,8 +436,9 @@ export async function acceptDeckPreviewLive({
     };
   }
 
+  let answer: { applied: boolean; version?: unknown } | null = null;
   try {
-    await collabInternalRequest<{ applied: boolean; version: number }>(
+    answer = await collabInternalRequest<{ applied: boolean; version: number }>(
       env,
       'POST',
       deckInternalPath(slide.id, 'merge-preview'),
@@ -455,9 +469,21 @@ export async function acceptDeckPreviewLive({
     }
     throw error;
   }
-  await discardDeckPreview(slide as never);
+  const merge: LiveDeckMerge = {
+    ...(typeof answer?.version === 'number' ? { version: answer.version } : {}),
+    // Only well-formed picks, as the merge applied them.
+    resolutions: (resolutions ?? [])
+      .filter(
+        (pick): pick is MergeResolution =>
+          typeof pick?.id === 'string' && (pick.choose === 'ours' || pick.choose === 'theirs')
+      )
+      .map(({ id, choose }) => ({ id, choose })),
+  };
+  onMerged?.(merge);
+  // The accept's own row records the merge, branch and all.
+  await discardDeckPreview(slide as never, { actor: null });
   await notifyPreviewChanged(env, slide.id);
-  return { ok: true };
+  return { ok: true, ...merge };
 }
 
 /**

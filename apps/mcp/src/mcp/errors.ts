@@ -22,6 +22,42 @@ export type ToolErrorKind =
   | 'rate_limited'
   | 'internal';
 
+/**
+ * Why a member's call was refused, as the audit row records it
+ * (`data.reason` of an ACCESS_DENIED row, mcp/refusalAudit.ts). A closed list
+ * of codes: never the message, never anything from the call.
+ *
+ *   role                 — the caller's role does not allow it
+ *   role_ceiling         — allowed for a role the caller holds, but not in the
+ *                          view the Ask Moji chat was opened in
+ *   classroom_locked     — the classroom is read-only (LOCKED) for non-owners
+ *   classroom_unpublished — the owner has unpublished the classroom
+ *   plan                 — the classroom's plan does not include it
+ *   feature_off          — the feature is switched off or not available in the
+ *                          classroom (quizzes, Ask Moji)
+ *   not_owner            — someone else's record (an event, a comment, a deck)
+ *   other_classroom      — an id of a row in another classroom (answered as
+ *                          not found, like a row that does not exist)
+ *   self                 — an act a person may not take on their own record
+ *   impersonating        — refused while a platform admin views as the user
+ *   not_allowed          — a service refusal whose cause the tool cannot tell
+ */
+export const REFUSAL_REASONS = [
+  'role',
+  'role_ceiling',
+  'classroom_locked',
+  'classroom_unpublished',
+  'plan',
+  'feature_off',
+  'not_owner',
+  'other_classroom',
+  'self',
+  'impersonating',
+  'not_allowed',
+] as const;
+
+export type RefusalReason = (typeof REFUSAL_REASONS)[number];
+
 export class ToolError extends Error {
   kind: ToolErrorKind;
   /** Optional machine-readable code (e.g. CLASSROOM_LOCKED) mirroring the webapp's typed 403s. */
@@ -32,13 +68,34 @@ export class ToolError extends Error {
    * the same machine-readable details the web actions return.
    */
   data?: Record<string, unknown>;
+  /**
+   * The refusal this error is, for the audit row the registry writes
+   * (mcp/refusalAudit.ts). Never part of what the caller is sent. A
+   * `forbidden` error without one is recorded only when its `code` names the
+   * reason (REFUSAL_BY_CODE there); otherwise it writes nothing. Set on a
+   * `not_found` only for a row of another classroom (`other_classroom`).
+   */
+  refusal?: RefusalReason;
 
-  constructor(kind: ToolErrorKind, message: string, code?: string, data?: Record<string, unknown>) {
-    super(message);
+  /**
+   * `options.cause`: the failure an `internal` ToolError stands for. The
+   * registry reports the cause instead of the ToolError (mcp/registry.ts);
+   * it is never part of what the caller is sent. `options.refusal`: see
+   * `refusal`.
+   */
+  constructor(
+    kind: ToolErrorKind,
+    message: string,
+    code?: string,
+    data?: Record<string, unknown>,
+    options?: { cause?: unknown; refusal?: RefusalReason }
+  ) {
+    super(message, options && 'cause' in options ? { cause: options.cause } : undefined);
     this.name = 'ToolError';
     this.kind = kind;
     this.code = code;
     this.data = data;
+    if (options?.refusal) this.refusal = options.refusal;
   }
 }
 

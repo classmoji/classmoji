@@ -49,6 +49,7 @@ export const ActionTypes = {
   UPDATE_LATE_OVERRIDE: 'update-late-override',
   UPDATE_QUIZ_LATE_WAIVER: 'update-quiz-late-waiver',
   UPDATE_GRADE_RELEASE: 'update-grade-release',
+  SAVE_SUBMISSION_FEEDBACK: 'save-submission-feedback',
 
   CREATE_CLASSROOM: 'create-classroom',
   IMPORT_CLASSROOM: 'import-classroom',

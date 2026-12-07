@@ -1,4 +1,4 @@
-import { Button, Dropdown, Switch, Tag, Tooltip } from 'antd';
+import { Button, Dropdown, Tag } from 'antd';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
@@ -10,6 +10,10 @@ import { namedAction } from '~/utils/namedAction.server';
 import { ClassmojiService, HelperService } from '@classmoji/services';
 import { SearchInput } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
+import GradesReleasedControl, {
+  pendingGradeRelease,
+  type GradeReleaseChange,
+} from '~/components/features/grading/GradesReleasedControl';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import { useGlobalFetcher } from '~/hooks';
@@ -26,7 +30,12 @@ import SubmissionsTable, {
 } from './SubmissionsTable';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
+import { auditActor } from '~/utils/auditActor.server';
 import { withContributions } from '~/utils/repoContributions.server';
+import { recordView } from '~/utils/viewAudit.server';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
+import { canMutate } from '~/utils/mutationRefusal.server';
+import { staffFeedbackView } from '~/utils/submissionFeedback';
 
 /**
  * The assignment page: one REPO assignment, every student (or team) copy of
@@ -42,10 +51,10 @@ import { withContributions } from '~/utils/repoContributions.server';
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { class: classSlug, id } = params;
 
-  const { classroom, userId, membership } = await requireClassroomTeachingTeam(
+  const { classroom, userId, membership, impersonatedBy } = await requireClassroomTeachingTeam(
     request,
     classSlug!,
-    { resourceType: 'ASSIGNMENTS', action: 'view_assignment' }
+    { resourceType: 'ASSIGNMENT', action: 'view_assignment' }
   );
 
   const assignment = await ClassmojiService.assignment.findByIdInClassroom(id!, classroom.id);
@@ -89,17 +98,49 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // submission row (null until the assignment is released to that repo).
   // Team repos also carry who wrote what (the last contributions calculation).
   const { repos: withStats, contributors } = await withContributions({
+    request,
     classroom,
     userId,
     role: membership?.role,
     repository: assignment.repository,
     repos: gitRepos,
   });
-  const repos = withStats.map(({ assignments: rows, ...repo }) => ({
+  const withSubmissions = withStats.map(({ assignments: rows, ...repo }) => ({
     ...repo,
     submission: rows.find(ra => ra.assignment_id === assignment.id) ?? null,
     autograding_result: autogradingByRepo.get(repo.id) ?? null,
   }));
+  // The in-app feedback texts, only where feedback goes In Classmoji (a text
+  // left from an earlier place is not read). The viewer's own submission
+  // carries none until its grades are released. Covered by the page's VIEW row below.
+  const feedbackReads =
+    assignment.feedback_place === 'IN_APP'
+      ? await ClassmojiService.submissionFeedback.findManyForStaff({
+          classroomId: classroom.id,
+          gitRepoAssignmentIds: withSubmissions.flatMap(r =>
+            r.submission ? [r.submission.id] : []
+          ),
+          viewerId: userId,
+        })
+      : null;
+  const repos = withSubmissions.map(repo => ({
+    ...repo,
+    staff_feedback: repo.submission
+      ? staffFeedbackView(assignment.feedback_place, feedbackReads?.get(repo.submission.id))
+      : null,
+  }));
+
+  // Every student's submission of this assignment (the MCP's list_submissions
+  // row filtered by assignment_id).
+  await recordView(
+    request,
+    { userId, classroom, membership },
+    {
+      resourceType: 'GIT_REPO_ASSIGNMENT',
+      tool: 'web:assignment.submissions',
+      data: { assignment_id: assignment.id, count: repos.length },
+    }
+  );
 
   // What the assignment modal needs to edit this assignment.
   const [allAssignments, modules, repositories, candidates, students, quizzesVisible] =
@@ -123,6 +164,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     emojiMappings,
     classroom: classroomForClient(classroom),
     rolePrefix,
+    // Feedback is written where the classroom takes changes, never while
+    // viewing as someone (it is shown under its author's name).
+    canWriteFeedback: canMutate(classroom, membership?.role) && !impersonatedBy,
     autogradingTestCount: autogradingTests.length,
     studentCount: students.length,
     modules: modules.map(m => ({ id: m.id, title: m.title })),
@@ -142,17 +186,29 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
 /**
  * Grader changes from the table. Assistants can open the page (they grade
- * here), but only owners and teachers decide who grades what.
+ * here), but only owners and teachers decide who grades what. Each change is
+ * recorded by the helper that makes it, for the gate's user and role.
  */
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
 
-  const { classroom, membership } = await requireClassroomTeachingTeam(request, classSlug, {
-    resourceType: 'ASSIGNMENTS',
+  const gate = await requireClassroomTeachingTeam(request, classSlug, {
+    resourceType: 'ASSIGNMENT',
     action: 'manage_graders',
   });
+  const { classroom, membership } = gate;
+  await recordMutationRefusal(
+    request,
+    { userId: gate.userId, classroom, role: membership?.role },
+    'web:admin.assignments_.$id'
+  );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   if (membership!.role !== 'OWNER' && membership!.role !== 'TEACHER') {
+    await recordRefusal(
+      request,
+      { userId: gate.userId, classroom, role: membership?.role },
+      { tool: 'web:admin.assignments_.$id', reason: 'role' }
+    );
     throw new Response('Only owners and teachers can change graders', { status: 403 });
   }
 
@@ -172,7 +228,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
   return namedAction(request, {
     async addGrader() {
-      const result = await HelperService.addGraderInClassroom(scope);
+      const result = await HelperService.addGraderInClassroom({
+        ...scope,
+        actor: await auditActor(request, gate, 'web:graders.add'),
+      });
       if (result.status === 'submission_not_found') {
         return { action: ActionTypes.ADD_GRADER, error: SUBMISSION_NOT_FOUND };
       }
@@ -189,7 +248,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     },
 
     async removeGrader() {
-      const result = await HelperService.removeGraderInClassroom(scope);
+      const result = await HelperService.removeGraderInClassroom({
+        ...scope,
+        actor: await auditActor(request, gate, 'web:graders.remove'),
+      });
       if (result.status === 'submission_not_found') {
         return { action: ActionTypes.REMOVE_GRADER, error: SUBMISSION_NOT_FOUND };
       }
@@ -233,6 +295,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     repositories,
     candidates,
     boundFormIds,
+    canWriteFeedback,
   } = loaderData;
   const classSlug = classroom.slug;
   useAskMojiViewing({ kind: 'assignment', id: params.id, title: assignment.title });
@@ -298,8 +361,15 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
       encType: 'application/json',
     });
 
-  const handleGradeRelease = (released: boolean) =>
-    postApi('updateGradeRelease', { assignment_id: assignment.id, grades_released: released });
+  const inFlight = pendingGradeRelease(fetcher);
+  const pendingRelease = inFlight?.assignmentId === assignment.id ? inFlight : null;
+
+  const handleGradeRelease = ({ released, emailStudents }: GradeReleaseChange) =>
+    postApi('updateGradeRelease', {
+      assignment_id: assignment.id,
+      grades_released: released,
+      email_students: emailStudents,
+    });
 
   const handleAutograde = () => {
     notify('AUTOGRADE_GIT_REPO_ASSIGNMENT', 'Provisioning autograding…');
@@ -412,7 +482,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             <span>
               Weight <span className="text-ink-1 font-medium">{assignment.weight}%</span>
               {assignment.is_extra_credit && (
-                <Tag color="green" bordered={false} className="text-xs m-0 ml-1">
+                <Tag color="green" variant="filled" className="text-xs m-0 ml-1">
                   EC
                 </Tag>
               )}
@@ -439,16 +509,11 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
 
         {canManage && (
           <div className="flex items-center gap-2 flex-wrap">
-            <Tooltip title="When on, students can see their grades for this assignment.">
-              <label className="flex items-center gap-2 h-8 px-3 rounded-lg ring-1 ring-line bg-panel text-sm text-ink-2 cursor-pointer whitespace-nowrap">
-                <Switch
-                  size="small"
-                  checked={assignment.grades_released}
-                  onChange={handleGradeRelease}
-                />
-                Grades released
-              </label>
-            </Tooltip>
+            <GradesReleasedControl
+              released={assignment.grades_released}
+              pendingReleased={pendingRelease?.released ?? null}
+              onChange={handleGradeRelease}
+            />
             {isAdmin && (
               <Button
                 onClick={() => navigate(`${pathname.replace(/\/$/, '')}/assign-graders`)}
@@ -539,6 +604,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           contributors={contributors}
           canManageGraders={canManage}
           canDeleteSubmissions={canManage}
+          canWriteFeedback={canWriteFeedback}
           total={rows.length}
         />
       </div>

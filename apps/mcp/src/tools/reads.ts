@@ -53,6 +53,7 @@ import { classroomInfoResource } from '../resources/classroomInfo.ts';
 import { rosterResource, teamsResource } from '../resources/roster.ts';
 import { reposResource, gradesMineResource, GRADES_MINE_DESCRIPTION } from '../resources/repos.ts';
 import {
+  feedbackSetIds,
   loadGradingQueueData,
   queueRow,
   leaderboardResource,
@@ -177,8 +178,9 @@ export const getRosterTool = mirrorResourceTool({
   title: 'Get student roster',
   description:
     'Students enrolled in the classroom (teaching team only). OWNER additionally sees contact ' +
-    'fields (email, school_id) and per-student letter_grade/comment overrides; other staff see ' +
-    'identity + grader/invite flags only.',
+    'fields (email, school_id). OWNER and TEACHER also see each letter_grade override and ' +
+    'comment, the private staff note (set with student_grade_update); assistants see identity + ' +
+    'grader/invite flags only.',
 });
 
 export const listTeamsTool = mirrorResourceTool({
@@ -205,9 +207,10 @@ export const listReposTool = mirrorResourceTool({
     'assignment and submission carries its submission_mode (REPO = push, ISSUE = close the issue) ' +
     'and repo_url. Staff see all incl. unpublished, with the template, team settings, tag_id and ' +
     'project template repo_update edits, and each assignment’s module_id (assignment_update ' +
-    'moves it); students see published-only repositories they ' +
-    'have a git repo for, with their own submission status per assignment (grades only after ' +
-    'release) and its availability (OPEN; SCHEDULED, opening at opens_at; or PREPARING, ' +
+    'moves it) and feedback_place; students see published-only repositories they ' +
+    'have a git repo for, with their own submission status per assignment (grades and ' +
+    'feedback only after release: {place:"IN_APP",text,author_name,updated_at}, ' +
+    '{place:"ISSUE",url} or null) and its availability (OPEN; SCHEDULED, opening at opens_at; or PREPARING, ' +
     'released but not in their repository yet). A repository whose assignments are all still ' +
     'scheduled has no student repositories yet, so it is not listed: see list_modules. Each assignment has tokens_per_hour (its own extension price; null = follows the ' +
     "classroom's default) and effective_tokens_per_hour (what one extension hour costs). Any member.",
@@ -233,8 +236,12 @@ export const getSubmissionTool = mirrorResourceTool({
     "(push mode: the student's newest commit by closed_at, else by the deadline plus " +
     'extension_hours); autograding (the run on that commit, else the latest by that time; ' +
     'advisory, never a grade); open_regrade_request (resolve it with regrade_resolve) or ' +
-    'null. Teaching team only. `submission_id` comes from list_submissions; it is also the ' +
-    'id that grade_add, grade_remove, grader_assign, and submission_late_override consume.',
+    'null; feedback_place, feedback_url (the issue, ISSUE place) and feedback ({text, ' +
+    'author, updated_at} or null; IN_APP place only, null on your own submission until ' +
+    'released; write it with submission_feedback_update). Teaching team only. ' +
+    '`submission_id` comes from list_submissions; it is also the id that grade_add, ' +
+    'grade_remove, grader_assign, submission_late_override and submission_feedback_update ' +
+    'consume.',
   extraInput: {
     submission_id: submissionIdSchema().describe('Submission (GitRepoAssignment) id'),
   },
@@ -396,9 +403,10 @@ export const listSubmissionsTool: ToolDefinition<ListSubmissionsArgs> = {
     'refunds) and is_late (past student_deadline plus extension_hours; false when ' +
     'is_late_override). is_late includes unsubmitted rows past that time, unlike the dashboard ' +
     'late count, which counts submitted work only. ' +
+    'feedback_set: it has an in-app feedback text (read it with get_submission). ' +
     'Optional filters: repository_id, assignment_id, grader_id, status (OPEN|CLOSED). ' +
-    'The returned `id` is the submission id that grade_add, grade_remove, grader_assign, and ' +
-    'submission_late_override consume. Teaching team only.',
+    'The returned `id` is the submission id that grade_add, grade_remove, grader_assign, ' +
+    'submission_late_override and submission_feedback_update consume. Teaching team only.',
   scope: 'read',
   roles: TEACHING_TEAM,
   auditRead: {
@@ -454,13 +462,15 @@ export const listSubmissionsTool: ToolDefinition<ListSubmissionsArgs> = {
       LIST_SUBMISSIONS_LIMIT_MAX
     );
     const page = filtered.slice(0, limit);
+    // One read for the page returned: which rows have a feedback text.
+    const feedbackIds = await feedbackSetIds(ctx, page);
 
     return ok({
       count: page.length,
       total_matched: filtered.length,
       truncated: filtered.length > page.length,
       emoji_scale,
-      submissions: page.map(s => queueRow(s, git)),
+      submissions: page.map(s => queueRow(s, git, feedbackIds)),
     });
   },
 };

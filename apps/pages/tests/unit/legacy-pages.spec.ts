@@ -218,7 +218,7 @@ test.describe('the cover save', () => {
         },
       }
     );
-    expect(result).toEqual({ sha: 'j2' });
+    expect(result).toEqual({ sha: 'j2', previous: null });
     expect(calls).toEqual([
       [
         page,

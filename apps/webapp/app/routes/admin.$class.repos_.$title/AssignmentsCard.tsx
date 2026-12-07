@@ -1,10 +1,13 @@
-import { Switch, Tag, Tooltip } from 'antd';
+import { Tag } from 'antd';
 import dayjs from 'dayjs';
 import {
   ASSIGNMENT_TYPE_META,
   type AssignmentRowData,
 } from '~/components/features/assignments/AssignmentsTable';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import GradesReleasedControl, {
+  type GradeReleaseChange,
+} from '~/components/features/grading/GradesReleasedControl';
 
 interface AssignmentsCardProps {
   assignments: AssignmentRowData[];
@@ -12,7 +15,9 @@ interface AssignmentsCardProps {
   submittedById: Record<string, number>;
   totalRepos: number;
   onEdit: (assignment: AssignmentRowData) => void;
-  onToggleGradesReleased: (assignmentId: string, released: boolean) => void;
+  onToggleGradesReleased: (assignmentId: string, change: GradeReleaseChange) => void;
+  /** A release request in flight: its assignment shows the value being set. */
+  pendingRelease?: { assignmentId: string; released: boolean } | null;
   /**
    * False for a read-only viewer (an assistant): the row still reports how many
    * submitted and whether grades are out, but neither can be changed here.
@@ -31,6 +36,7 @@ const AssignmentsCard = ({
   totalRepos,
   onEdit,
   onToggleGradesReleased,
+  pendingRelease = null,
   canEdit = true,
 }: AssignmentsCardProps) => {
   const Icon = ASSIGNMENT_TYPE_META.REPO.icon;
@@ -66,16 +72,14 @@ const AssignmentsCard = ({
               {submittedById[a.id] ?? 0} / {totalRepos} submitted
             </span>
             {canEdit ? (
-              <Tooltip title="When on, students can see their grades for this assignment.">
-                <label className="flex items-center gap-2 text-xs text-ink-2 whitespace-nowrap cursor-pointer">
-                  <Switch
-                    size="small"
-                    checked={a.grades_released}
-                    onChange={checked => onToggleGradesReleased(a.id, checked)}
-                  />
-                  Grades released
-                </label>
-              </Tooltip>
+              <GradesReleasedControl
+                variant="inline"
+                released={a.grades_released}
+                pendingReleased={
+                  pendingRelease?.assignmentId === a.id ? pendingRelease.released : null
+                }
+                onChange={change => onToggleGradesReleased(a.id, change)}
+              />
             ) : (
               a.grades_released && (
                 <span className="text-xs text-ink-2 whitespace-nowrap">Grades released</span>

@@ -219,7 +219,12 @@ export interface CheckpointResultDoc {
 
 export interface CheckpointAuditEntry {
   classroomId: string;
-  userId: string;
+  /**
+   * The checkpoint's editors (user ids), in credit order, possibly none. The
+   * row is written as the first who still holds a role in the classroom, the
+   * others listed on it; with no such editor it is a system row listing them.
+   */
+  editors: string[];
   kind: string;
   docId: string;
   commit: string;
@@ -1062,29 +1067,34 @@ async function checkpointDocs(
     }
 
     if (result.pushed) {
-      const actor =
-        (coAuthorsByDoc.get(key) ?? [])[0]?.userId ??
-        (rowEditors.get(key) ?? [])[0]?.userId ??
-        payload.editors?.find(e => `${e.kind}:${e.docId}` === key)?.editors?.[0]?.userId;
-      if (actor) {
-        try {
-          await deps.audit({
-            classroomId,
-            userId: actor,
-            kind: c.row.kind,
-            docId: c.row.doc_id,
-            commit: result.commit,
-            version: c.row.version,
-            runId: ctx.runId,
-          });
-        } catch (error) {
-          log.warn('content-checkpoint: audit failed', {
-            docId: c.row.doc_id,
-            error: errMessage(error),
-          });
-        }
-      } else {
-        log.info('content-checkpoint: no editor to audit as', { docId: c.row.doc_id });
+      // Who edited this checkpoint: the co-authors and the row's editors (the
+      // payload's only when neither has anyone), in credit order.
+      const editors = credited.length
+        ? credited
+        : [
+            ...new Set(
+              (payload.editors?.find(e => `${e.kind}:${e.docId}` === key)?.editors ?? []).map(
+                e => e.userId
+              )
+            ),
+          ];
+      // One row per pushed doc, editors or not (a merged outside edit's
+      // checkpoint has none): `deps.audit` decides whose row it is.
+      try {
+        await deps.audit({
+          classroomId,
+          editors,
+          kind: c.row.kind,
+          docId: c.row.doc_id,
+          commit: result.commit,
+          version: c.row.version,
+          runId: ctx.runId,
+        });
+      } catch (error) {
+        log.warn('content-checkpoint: audit failed', {
+          docId: c.row.doc_id,
+          error: errMessage(error),
+        });
       }
     }
 

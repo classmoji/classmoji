@@ -46,12 +46,13 @@ export const forStaffList = <
  * items are left out either way: a quiz sits in a module through its
  * assignment now, and the item ordering ignores them.
  *
- * Deleting a module that owns any assignment is refused, except that in a
- * classroom without quizzes a module whose only assignments are quiz ones is
- * deleted with them (the owner cannot see them). `hasUnlistedAssignments`
- * says when the module owns assignments the page does not list besides those
- * — the page then offers no Delete, since moving the listed ones could never
- * unblock it. It says nothing more: not which rows, what they are or how many.
+ * Deleting a module that owns any assignment is refused, hidden quiz ones
+ * included (`module.deleteById`). A module whose only assignments are hidden
+ * quiz ones looks empty here, so Delete is offered and the refusal says why
+ * (`MODULE_HIDDEN_QUIZZES_MESSAGE`). `hasUnlistedAssignments` says when the
+ * module owns hidden ones besides listed ones — the page then offers no
+ * Delete, since moving the listed ones could never unblock it. It says nothing
+ * more: not which rows, what they are or how many.
  */
 export const forStaffPage = <
   M extends { items: Array<{ item_type: string }>; assignments: Array<{ type: string }> },
@@ -86,9 +87,9 @@ export const ownsUnlistedAssignments = async (
 };
 
 /**
- * Whether this classroom hides quizzes, for `module.deleteById`'s quiz-only
- * case, which deletes quiz assignments. Fails closed: a lookup that fails
- * throws, so the delete is refused rather than read as "quizzes hidden".
+ * Whether this classroom hides quizzes, for `module.deleteById`'s refusal of a
+ * module held only by quiz assignments: it picks the line that says why. A
+ * lookup that fails throws, so the delete is refused rather than guessed at.
  */
 export const quizzesHiddenIn = async (classroomId: string): Promise<boolean> =>
   !(await quizzesVisibleOrThrow(classroomId));

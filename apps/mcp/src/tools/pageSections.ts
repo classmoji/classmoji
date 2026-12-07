@@ -256,21 +256,16 @@ export async function pageDraftHiddenFromCaller(
 }
 
 /**
- * The audit row for an act that already happened, as the caller's ACCEPTED
- * role. A failed write is logged and the tool's answer stands (the HTTP
- * surface does the same).
+ * The audit row for an act that already happened (or a status read), as the
+ * caller's ACCEPTED role. A failed write is logged by the audit service and
+ * the tool's answer stands (the HTTP surface does the same).
  */
 async function auditQuietly(
   ctx: ToolContext,
   role: Role,
   entry: Omit<AuditEntry, 'role'>
 ): Promise<void> {
-  try {
-    await writeAudit(ctx, { ...entry, role });
-  } catch (error) {
-    const tool = (entry.data as { tool?: unknown } | undefined)?.tool;
-    console.warn(`[mcp] page sections audit (${String(tool)}) failed:`, error);
-  }
+  await writeAudit(ctx, { ...entry, role });
 }
 
 /** The tree this viewer may see: staff everything, others with closed sections emptied. */
@@ -382,7 +377,12 @@ export function viewerPageBlocks(
               : `[Locked section "${title}"${label}, unlocked]`
           )
         );
-        if (Array.isArray(block.children)) out.push(...mapList(block.children));
+        // The body stays a list of its own, as the reader draws it, so its
+        // steps are numbered within it (the extractor reads the children of
+        // any block; this one has no text of its own).
+        if (Array.isArray(block.children)) {
+          out.push({ type: 'lockedSectionBody', children: mapList(block.children) });
+        }
         out.push(markerBlock(`[End of locked section "${title}"]`));
         continue;
       }
@@ -845,7 +845,6 @@ export const pageSectionCheckTool: ToolDefinition<CheckArgs> = {
     // Never coalesced: check → uncheck → check is three events.
     if (changed) {
       await auditQuietly(ctx, actingRole, {
-        dedupe: false,
         resource_type: 'PAGES',
         resource_id: page.id,
         action: args.checked ? 'CREATE' : 'DELETE',

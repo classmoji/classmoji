@@ -71,6 +71,13 @@ export interface SaveDeckMergeArgs {
   message?: string;
   /** Resolver for shared:/custom: theme URLs, called with the MERGED deck. */
   resolveThemeUrls?: (deck: DeckJson) => Promise<DeckThemeUrls | undefined>;
+  /**
+   * Called once the merged deck is committed, with its shas and the
+   * concurrent count, before the save records the commit (`saveDeck`'s own
+   * `onCommitted`): a caller that owes a row for the commit learns it stands
+   * even when a step after it throws.
+   */
+  onCommitted?: (committed: { sha: string; commit: string; concurrent: number }) => void;
 }
 
 export type SaveDeckMergeResult =
@@ -177,6 +184,7 @@ interface RunDeckMergeSaveArgs {
    * (base == ours). Mirrors the pages twin forcing adoption on any re-mint.
    */
   forceAdoption?: boolean;
+  onCommitted?: SaveDeckMergeArgs['onCommitted'];
 }
 
 /** Compact human summary of applied chooser choices, appended to a merge commit. */
@@ -204,6 +212,7 @@ export async function saveDeckWithMerge({
   expectedOursSha,
   message,
   resolveThemeUrls,
+  onCommitted,
 }: SaveDeckMergeArgs): Promise<SaveDeckMergeResult> {
   assertDeckSlide(slide, 'Saving deck content');
   const ctx = resolveSlideRepoContext(slide);
@@ -231,6 +240,7 @@ export async function saveDeckWithMerge({
     message,
     resolveThemeUrls,
     firstOurs,
+    onCommitted,
   });
 }
 
@@ -252,6 +262,7 @@ async function runDeckMergeSave({
   resolveThemeUrls,
   firstOurs,
   forceAdoption,
+  onCommitted,
 }: RunDeckMergeSaveArgs): Promise<SaveDeckMergeResult> {
   // The editor's document in its STORED form before anything is compared with
   // it. saveDeck canonicalizes on the way to the commit anyway; this is for the
@@ -361,6 +372,9 @@ async function runDeckMergeSave({
         shaSource: 'deck',
         message: commitMessage,
         ...(themeUrls ? { themeUrls } : {}),
+        ...(onCommitted
+          ? { onCommitted: committed => onCommitted({ ...committed, concurrent }) }
+          : {}),
       });
       return {
         merged: true,
@@ -414,6 +428,7 @@ export interface SaveDeckFromOpsArgs {
   message?: string;
   /** Resolver for shared:/custom: theme URLs, called with the MERGED deck. */
   resolveThemeUrls?: (deck: DeckJson) => Promise<DeckThemeUrls | undefined>;
+  onCommitted?: SaveDeckMergeArgs['onCommitted'];
 }
 
 /**
@@ -442,6 +457,7 @@ export async function saveDeckFromOps({
   expectedOursSha,
   message,
   resolveThemeUrls,
+  onCommitted,
 }: SaveDeckFromOpsArgs): Promise<SaveDeckMergeResult> {
   assertDeckSlide(slide, 'Applying deck operations');
   const ctx = resolveSlideRepoContext(slide);
@@ -497,5 +513,6 @@ export async function saveDeckFromOps({
     resolveThemeUrls,
     firstOurs,
     forceAdoption: mintedIds > 0,
+    onCommitted,
   });
 }

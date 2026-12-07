@@ -43,7 +43,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // OWNER-only, deliberately narrower than the list page's loader: this is the
   // detail drawer, and widening the list read must never widen this.
   const { classroom, userId } = await requireClassroomAdmin(request, classSlug!, {
-    resourceType: 'TEACHING_STAFF',
+    resourceType: 'STAFF',
     action: 'view_staff_member',
   });
 
@@ -69,12 +69,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   }
 
   // Audit log for viewing staff details
-  addAuditLog({
+  await addAuditLog({
     request,
     params,
     action: 'VIEW',
-    resourceType: 'TEACHING_STAFF_DETAILS',
+    resourceType: 'STAFF',
     resourceId: String(staffUser.id),
+    metadata: { tool: 'web:staff.view' },
   });
 
   // Get their grading assignments
@@ -263,7 +264,7 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
         }}
         onClose={close}
         open={opened}
-        width={width}
+        size={width}
         closeIcon={<IconX className="text-ink-1" size={18} />}
         footer={
           <div className="flex justify-end py-2">
@@ -322,6 +323,9 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
               percent={Math.round(stats.progress)}
               size={60}
               strokeColor={getProgressColor(stats.progress)}
+              // antd 6's circle is inline-flex on the text baseline, which adds
+              // 6px of line box under it; middle keeps antd 5's card height.
+              style={{ verticalAlign: 'middle' }}
             />
           </Card>
         </div>

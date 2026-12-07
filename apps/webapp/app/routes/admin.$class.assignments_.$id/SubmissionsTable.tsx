@@ -26,6 +26,11 @@ import type { AssignmentRowData } from '~/components/features/assignments/Assign
 import ImportedBadge from './ImportedBadge';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import { CommitCount } from '~/components/features/analytics';
+import {
+  IssueFeedbackLink,
+  SubmissionFeedbackButton,
+} from '~/components/features/assignments/SubmissionFeedback';
+import type { StaffFeedbackView } from '~/utils/submissionFeedback';
 
 /** The sha of the newest commit in a snapshot's list, by timestamp; null when unknown. */
 const latestCommitSha = (commits: unknown): string | null => {
@@ -105,6 +110,11 @@ export interface SubmissionsRepo {
   contribution_stats?: RepoContributions | null;
   contributions_calculated_at?: string | Date | null;
   contributions_error?: string | null;
+  /**
+   * This assignment's in-app feedback on the row's submission, where feedback
+   * goes In Classmoji (null otherwise, and without a submission).
+   */
+  staff_feedback?: StaffFeedbackView | null;
   [key: string]: unknown;
 }
 
@@ -150,6 +160,11 @@ interface SubmissionsTableProps {
    * the classroom. An assistant still opens every submission to grade it.
    */
   canDeleteSubmissions: boolean;
+  /**
+   * Whether the viewer may write feedback here (the classroom takes changes,
+   * and they are not viewing as someone). Otherwise a text is shown read-only.
+   */
+  canWriteFeedback?: boolean;
   /** Unfiltered row count, for the footer. */
   total: number;
 }
@@ -169,6 +184,7 @@ const SubmissionsTable = ({
   contributors = {},
   canManageGraders,
   canDeleteSubmissions,
+  canWriteFeedback = false,
   total,
 }: SubmissionsTableProps) => {
   const { fetcher, notify } = useGlobalFetcher();
@@ -465,9 +481,30 @@ const SubmissionsTable = ({
         s.repository = repo;
         s.studentId = repo.student_id;
         s.teamId = repo.team_id;
+        const name =
+          (isIndividual ? (repo.student?.name ?? repo.student?.login) : repo.team?.name) ||
+          repo.name;
+        // Feedback sits beside the grade, so it widens nothing: the editor
+        // where it goes In Classmoji, the issue where it goes there.
+        const feedback =
+          assignment.feedback_place === 'IN_APP' && repo.staff_feedback ? (
+            <SubmissionFeedbackButton
+              submissionId={s.id}
+              name={name}
+              feedback={repo.staff_feedback}
+              editable={canWriteFeedback}
+            />
+          ) : assignment.feedback_place === 'ISSUE' && s.provider_issue_number != null ? (
+            <IssueFeedbackLink
+              href={web.issue(repo.name, s.provider_issue_number)}
+              label={`#${s.provider_issue_number}`}
+              ariaLabel={`Feedback on ${terms.issue} #${s.provider_issue_number}`}
+            />
+          ) : null;
         return (
           <div className="flex items-center gap-4">
             <GradeBadges grades={s.grades} emojiMappings={emojiMappings} />
+            {feedback && <span className="ml-auto inline-flex shrink-0">{feedback}</span>}
           </div>
         );
       },

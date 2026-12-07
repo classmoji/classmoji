@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import WithAddon from '~/components/ui/inputs/WithAddon';
 import { Button, Form, Input, Spin, Card, Alert, Space } from 'antd';
 import { redirect, useFetcher, useNavigate } from 'react-router';
 import { UserOutlined, MailOutlined, GithubOutlined, CheckCircleFilled } from '@ant-design/icons';
@@ -18,6 +19,7 @@ import {
   consumeEmailVerificationCode,
 } from '~/utils/emailVerification.server';
 import { verifyInviteToken, inviteTokenMatchesEmail } from '@classmoji/auth/invite-token';
+import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import { normalizeEmail, INVALID_EMAIL_MESSAGE } from '~/utils/email';
 import { ACCOUNT_DETAILS_IMPERSONATION_MESSAGE } from '~/utils/impersonationSession';
 
@@ -301,10 +303,10 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
           className="shadow-xs border border-gray-200 dark:border-neutral-800"
           styles={{ body: { padding: '24px' } }}
         >
-          <Spin spinning={isSubmitting} tip="Setting up your account..." fullscreen />
+          <Spin spinning={isSubmitting} description="Setting up your account..." fullscreen />
 
           {actionError && (
-            <Alert message={actionError} type="error" showIcon style={{ marginBottom: 12 }} />
+            <Alert title={actionError} type="error" showIcon style={{ marginBottom: 12 }} />
           )}
 
           <Form
@@ -443,12 +445,13 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                     name="login"
                     className="mb-6"
                   >
-                    <Input
-                      addonBefore="@"
-                      readOnly
-                      className="bg-gray-50"
-                      prefix={<UserOutlined className="text-gray-400" />}
-                    />
+                    {/* WithAddon passes the form's value on to the Input; the
+                        addon greys with the form while it submits. The grey
+                        sits on the wrapper, under the addon and the disabled
+                        field, where antd 5 put an addon input's className. */}
+                    <WithAddon before="@" block disabled={isSubmitting} className="bg-gray-50">
+                      <Input readOnly prefix={<UserOutlined className="text-gray-400" />} />
+                    </WithAddon>
                   </Form.Item>
                 )}
 
@@ -618,7 +621,11 @@ export const action = async ({ request }: Route.ActionArgs) => {
   // for this user. The same call runs on login and on an email change, so a
   // student invited at an address they did not register with is no longer
   // stranded (#307).
-  await ClassmojiService.classroomInvite.claimPendingInvites(user.id);
+  // Each membership the claim creates is recorded for this person.
+  await ClassmojiService.classroomInvite.claimPendingInvites(user.id, {
+    tool: 'web:roster.invite_email',
+    impersonatedBy: await requestImpersonator(request),
+  });
 
   // The "Example Course" sandbox is no longer provisioned here: it is created
   // on demand when someone starts the tour (POST /api/example-classroom).

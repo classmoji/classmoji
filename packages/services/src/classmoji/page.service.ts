@@ -1,3 +1,4 @@
+import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, { USER_PUBLIC_SELECT } from '@classmoji/database';
 import { titleToIdentifier, RESERVED_PAGE_SLUGS, withLogins } from '@classmoji/utils';
 import { uniqueViolationTarget } from './uniqueViolation.ts';
@@ -322,7 +323,12 @@ async function deletePreviewBranchBestEffort({
   }
 }
 
-async function ensureContentRepoExists({ classroom, gitOrgLogin, repoName }: ContentRepoContext) {
+/** Returns whether this call created the repository (false: it was there already). */
+async function ensureContentRepoExists({
+  classroom,
+  gitOrgLogin,
+  repoName,
+}: ContentRepoContext): Promise<boolean> {
   // Where the content project lives: the org on Github, the classroom's own
   // subgroup on GitLab (next to its student projects).
   const contentOwner =
@@ -375,6 +381,7 @@ async function ensureContentRepoExists({ classroom, gitOrgLogin, repoName }: Con
         );
       } catch (error: unknown) {
         console.error('Failed to register the content project push hook:', error);
+        reportError(error, { surface: 'page.gitlab_push_hook' });
       }
     }
   }
@@ -382,16 +389,17 @@ async function ensureContentRepoExists({ classroom, gitOrgLogin, repoName }: Con
   // No GitHub Pages, ever. The delivery layer serves content for gated
   // classrooms, and legacy ones read through raw URLs / the authenticated
   // proxy. GitHub Pages sites on OLD repos are the Phase 4 teardown's business.
+  return !repoExists;
 }
 
 /**
  * Make sure the classroom's shared content repo exists on GitHub (creating it
- * when missing). Idempotent.
+ * when missing). Idempotent. `created` says whether this call made it.
  */
 export async function ensureContentRepo(classroomId: string) {
   const ctx = await resolveContentRepo(classroomId);
-  await ensureContentRepoExists(ctx);
-  return { repoName: ctx.repoName };
+  const created = await ensureContentRepoExists(ctx);
+  return { repoName: ctx.repoName, created };
 }
 
 /**
@@ -1118,6 +1126,87 @@ export async function findByContentPath(
   return withLogins(page);
 }
 
+/** The metadata fields `quickUpdateRecorded` compares with the values they replace. */
+const RECORDED_PAGE_FIELDS = [
+  'title',
+  'width',
+  'is_draft',
+  'is_public',
+  'show_in_student_menu',
+  'menu_order',
+] as const;
+type RecordedPageField = (typeof RECORDED_PAGE_FIELDS)[number];
+
+/**
+ * Options for `quickUpdateRecorded`'s transaction, the house values (GRADE_TX
+ * in helper/index.ts): read committed, which lock-then-read relies on; up to
+ * 5 s to get a pooled connection; up to 15 s for the transaction.
+ */
+const PAGE_UPDATE_TX = {
+  isolationLevel: 'ReadCommitted' as Prisma.TransactionIsolationLevel,
+  maxWait: 5_000,
+  timeout: 15_000,
+};
+
+/**
+ * `quickUpdate` of metadata fields (title, width, draft, public, student
+ * menu), also answering which of them this write changed: the stored values
+ * it replaced, read under the page row's lock in the write's own transaction,
+ * compared with what it wrote. FOR NO KEY UPDATE, the lock a plain UPDATE of
+ * these columns takes: it waits for another write of the page, not for an
+ * open insert of a row that references it (a comment, a section tick). The
+ * publish notification is decided from the same read, after the commit. An
+ * unknown page throws as `quickUpdate` does.
+ */
+export async function quickUpdateRecorded(
+  pageId: string,
+  updates: Partial<Pick<Prisma.PageUncheckedUpdateInput, RecordedPageField>>
+) {
+  const { page, previous } = await getPrisma().$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM pages WHERE id = ${pageId} FOR NO KEY UPDATE`;
+    const previous = await tx.page.findUnique({
+      where: { id: pageId },
+      select: {
+        title: true,
+        width: true,
+        is_draft: true,
+        is_public: true,
+        show_in_student_menu: true,
+        menu_order: true,
+      },
+    });
+    const page = await tx.page.update({
+      where: { id: pageId },
+      data: { ...updates, updated_at: new Date() },
+    });
+    return { page, previous };
+  }, PAGE_UPDATE_TX);
+  const changedFields = RECORDED_PAGE_FIELDS.filter(
+    field => field in updates && previous?.[field] !== page[field]
+  );
+  if (previous && previous.is_draft !== page.is_draft) await notifyPublishChange(page);
+  return { page, changedFields };
+}
+
+/** Tell the class a page was published or unpublished (never throws). */
+const notifyPublishChange = (page: {
+  id: string;
+  classroom_id: string;
+  title: string;
+  is_draft: boolean;
+}) =>
+  notificationService.runSafely('page publish notification', async () => {
+    const studentIds = await notificationService.getStudentsInClassroom(page.classroom_id);
+    await notificationService.createNotifications({
+      type: page.is_draft ? 'PAGE_UNPUBLISHED' : 'PAGE_PUBLISHED',
+      classroomId: page.classroom_id,
+      recipientUserIds: studentIds,
+      resourceType: 'page',
+      resourceId: page.id,
+      title: page.is_draft ? `Page unpublished: ${page.title}` : `Page published: ${page.title}`,
+    });
+  });
+
 /**
  * Quick update for specific fields
  */
@@ -1138,21 +1227,22 @@ export async function quickUpdate(pageId: string, updates: Prisma.PageUncheckedU
     },
   });
 
-  if (previous && previous.is_draft !== page.is_draft) {
-    await notificationService.runSafely('page publish notification', async () => {
-      const studentIds = await notificationService.getStudentsInClassroom(page.classroom_id);
-      await notificationService.createNotifications({
-        type: page.is_draft ? 'PAGE_UNPUBLISHED' : 'PAGE_PUBLISHED',
-        classroomId: page.classroom_id,
-        recipientUserIds: studentIds,
-        resourceType: 'page',
-        resourceId: page.id,
-        title: page.is_draft ? `Page unpublished: ${page.title}` : `Page published: ${page.title}`,
-      });
-    });
-  }
+  if (previous && previous.is_draft !== page.is_draft) await notifyPublishChange(page);
 
   return page;
+}
+
+/**
+ * The page a classroom's student start page names, when students may land on
+ * it: a page OF THAT CLASSROOM, in the student menu and published. Read with
+ * every condition in the query, so another classroom's page is never read.
+ * Null otherwise (the start page then falls back to the dashboard).
+ */
+export async function findStudentStartPage(classroomId: string, pageId: string) {
+  return getPrisma().page.findFirst({
+    where: { id: pageId, classroom_id: classroomId, show_in_student_menu: true, is_draft: false },
+    select: { id: true },
+  });
 }
 
 /**

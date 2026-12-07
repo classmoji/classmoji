@@ -3,6 +3,7 @@ import { GIT_IDENTITY } from '@classmoji/database';
 import { gitUsername } from '@classmoji/utils';
 import { prisma, requirePlatformAdmin } from '~/utils/db.server';
 import { auditView, platformAudit } from '~/utils/audit.server';
+import { auditSystemSource, auditTool, classroomActivityText } from '~/utils/auditRows';
 import { healthOf, loadPlans, loadSignals } from '~/utils/classroomHealth.server';
 import { describeAdminAction } from '~/utils/metrics.server';
 import { safeReturn } from '~/utils/url';
@@ -271,6 +272,7 @@ export async function loadClassroom({ request, params }: LoaderFunctionArgs) {
         resource_type: true,
         timestamp: true,
         data: true,
+        count: true,
         user: { select: { id: true, name: true } },
       },
     }),
@@ -286,31 +288,67 @@ export async function loadClassroom({ request, params }: LoaderFunctionArgs) {
       },
     }),
   ]);
-  const activity = [
-    ...audit.map(r => ({
-      at: r.timestamp.toISOString(),
-      admin: false,
-      actor: r.user,
-      text: `${r.action.toLowerCase().replace('_', ' ')} ${r.resource_type.replace(/_/g, ' ').toLowerCase()}`,
-      tool:
-        r.data && typeof r.data === 'object' && 'tool' in r.data
-          ? String((r.data as { tool?: unknown }).tool)
-          : null,
-    })),
+  const activity = classroomActivity(audit, adminRows);
+  return { ...base, activity };
+}
+
+/** A classroom audit row as the activity tab selects it. */
+interface ActivityAuditRow {
+  action: string;
+  resource_type: string;
+  timestamp: Date;
+  data: unknown;
+  count: number;
+  user: { id: string; name: string | null } | null;
+}
+
+/** A platform audit row about the classroom, as the activity tab selects it. */
+interface ActivityAdminRow {
+  action: string;
+  data: unknown;
+  created_at: Date;
+  actor: { id: string; name: string | null } | null;
+}
+
+/**
+ * The activity tab's lines, newest first: the classroom's audit rows and the
+ * platform rows about it. A row a scheduled job or a webhook wrote has no
+ * user: it carries `system` (its source), never a person, and its source is
+ * not repeated as the tool.
+ */
+export function classroomActivity(audit: ActivityAuditRow[], adminRows: ActivityAdminRow[]) {
+  return [
+    ...audit.map(r => {
+      const system = auditSystemSource(r.data);
+      return {
+        at: r.timestamp.toISOString(),
+        admin: false,
+        actor: system ? null : r.user,
+        system,
+        text: classroomActivityText(r),
+        tool: system ? null : auditTool(r.data),
+        // A repeated read (or a member's refusal) counted on one row, within
+        // seconds; a non-member's refusals counted on one row per UTC day.
+        count: r.count,
+      };
+    }),
     ...adminRows.map(r => ({
       at: r.created_at.toISOString(),
       admin: true,
       actor: r.actor,
+      system: null,
       text: describeAdminAction(r.action, r.data),
       tool: null,
+      count: 1,
     })),
   ].sort((a, b) => b.at.localeCompare(a.at));
-  return { ...base, activity };
 }
 
 /**
  * The classroom's content-delivery switch. Re-runs the admin gate (a layout
- * loader runs after an action, never before) and writes an audit row.
+ * loader runs after an action, never before) and saves the switch and its
+ * platform row in one transaction: both are saved or neither is, so an action
+ * that cannot be recorded does not happen (utils/audit.server.ts).
  */
 export async function classroomAction({ request, params }: ActionFunctionArgs) {
   const { user: admin } = await requirePlatformAdmin(request);
@@ -322,17 +360,34 @@ export async function classroomAction({ request, params }: ActionFunctionArgs) {
     select: { id: true, name: true },
   });
   if (!classroom) return { error: 'That classroom no longer exists.' };
-  await prisma.classroom.update({
-    where: { id: classroom.id },
-    data: { content_delivery_enabled: enabled },
-  });
-  await platformAudit({
-    actorId: admin.id,
-    action: 'delivery.toggle',
-    targetType: 'classroom',
-    targetId: classroom.id,
-    classroomId: classroom.id,
-    data: { enabled, classroomName: classroom.name },
-  });
+  try {
+    await prisma.$transaction([
+      prisma.classroom.update({
+        where: { id: classroom.id },
+        data: { content_delivery_enabled: enabled },
+        select: { id: true },
+      }),
+      platformAudit({
+        actorId: admin.id,
+        action: 'delivery.toggle',
+        targetType: 'classroom',
+        targetId: classroom.id,
+        classroomId: classroom.id,
+        data: { enabled, classroomName: classroom.name },
+      }),
+    ]);
+  } catch (error) {
+    // P2025: the classroom was deleted between the read and the switch.
+    if (isRecordNotFound(error)) return { error: 'That classroom no longer exists.' };
+    console.error('[admin] content-delivery toggle failed:', error);
+    return { error: 'Could not change that classroom. Try again.' };
+  }
   return { ok: true };
+}
+
+/** Prisma's "record not found" for an update/delete, without importing its client. */
+function isRecordNotFound(error: unknown): boolean {
+  return (
+    typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2025'
+  );
 }

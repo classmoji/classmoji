@@ -78,15 +78,18 @@ import {
 } from '@classmoji/tasks/repo-sync';
 import { z } from 'zod';
 import { isoDateTime, uuidString } from '@classmoji/utils/zod-formats';
+import { reportError } from '@classmoji/utils/error-report';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolDefinition, ToolContext } from '../mcp/registry.ts';
 import { orgProvider } from '../resources/shape.ts';
 import {
   loadRepositoryInClassroom,
+  noteServiceAudit,
   ok,
   OWNER_ONLY,
   requireClassroomCtx,
   scopedNotFound,
+  serviceActor,
   writeAudit,
 } from './shared.ts';
 
@@ -159,6 +162,10 @@ function triggerRepoProvisioning(
     )
     .catch((error: unknown) => {
       console.error('[mcp] create_git_repos trigger failed:', error);
+      reportError(error, {
+        surface: 'mcp.trigger.create_git_repos',
+        tags: { repos: logins.length },
+      });
     });
 }
 
@@ -209,14 +216,25 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
         data: { tool: 'repo_publish', ...data },
       });
 
+    // Publish, queuing nothing: a row only when this write flipped the flag
+    // (an already-published repository answers the same, with no row). A
+    // branch that queues provisioning writes its row either way.
+    const publishWithoutProvisioning = async (data: Record<string, unknown>) => {
+      const { changed } = await ClassmojiService.repository.setPublished(
+        repository.id,
+        true,
+        classroom.classroomId
+      );
+      if (changed) await audit({ is_published: true, provisioning_triggered: false, ...data });
+    };
+
     // If repos already exist (re-publish after unpublish), just flip the flag.
     const existingRepos = await ClassmojiService.gitRepo.findByRepository(
       classroomSlug,
       repository.id
     );
     if (existingRepos.length > 0) {
-      await ClassmojiService.repository.setPublished(repository.id, true, classroom.classroomId);
-      await audit({ is_published: true, provisioning_triggered: false, republished: true });
+      await publishWithoutProvisioning({ republished: true });
       return ok({
         success: true,
         is_published: true,
@@ -235,12 +253,7 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
     const waitingForRelease = async () => {
       const assignments = (repository as { assignments?: ReleaseDated[] }).assignments ?? [];
       if (studentReposDue(assignments, new Date())) return null;
-      await ClassmojiService.repository.setPublished(repository.id, true, classroom.classroomId);
-      await audit({
-        is_published: true,
-        provisioning_triggered: false,
-        waiting_for_release: true,
-      });
+      await publishWithoutProvisioning({ waiting_for_release: true });
       const nextRelease = assignments
         .map(assignment => assignment.release_at)
         .filter((date): date is Date => date != null && new Date(date).getTime() > Date.now())
@@ -274,8 +287,7 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
       // Publish still succeeds (route parity): joining students are provisioned
       // on join, and Sync backfills anyone the join path missed.
       if (logins.length === 0) {
-        await ClassmojiService.repository.setPublished(repository.id, true, classroom.classroomId);
-        await audit({ is_published: true, provisioning_triggered: false, repos_to_create: 0 });
+        await publishWithoutProvisioning({ repos_to_create: 0 });
         return ok({
           success: true,
           is_published: true,
@@ -310,8 +322,7 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
     if (repository.team_formation_mode === 'SELF_FORMED') {
       // For self-formed teams, just mark the repository as published — teams
       // and repos are created when students form their teams.
-      await ClassmojiService.repository.setPublished(repository.id, true, classroom.classroomId);
-      await audit({ is_published: true, provisioning_triggered: false });
+      await publishWithoutProvisioning({});
       return ok({
         success: true,
         is_published: true,
@@ -324,8 +335,7 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
 
     // No teams tagged yet — same pre-term staging case as INDIVIDUAL above.
     if (teams.length === 0) {
-      await ClassmojiService.repository.setPublished(repository.id, true, classroom.classroomId);
-      await audit({ is_published: true, provisioning_triggered: false, repos_to_create: 0 });
+      await publishWithoutProvisioning({ repos_to_create: 0 });
       return ok({
         success: true,
         is_published: true,
@@ -378,7 +388,9 @@ interface RepoSyncArgs {
  * still writes the row, `partial: true` with the counts queued so far, and asks
  * for another run, which adds only what is still missing once the student
  * repositories exist. Not idempotent: a second call while repos are still being
- * created queues them again. Every call is its own row (`dedupe: false`).
+ * created queues them again. Every call that queued something is its own row;
+ * one that found everything in sync (nothing queued, nothing published) writes
+ * none.
  */
 export const repoSyncTool: ToolDefinition<RepoSyncArgs> = {
   name: 'repo_sync',
@@ -432,33 +444,39 @@ export const repoSyncTool: ToolDefinition<RepoSyncArgs> = {
             repos_to_create: error.reposToCreate,
             assignments_to_add: error.assignmentsToAdd,
           },
-          dedupe: false,
         });
         throw new ToolError(
           'internal',
           `Sync was only partly queued. Run repo_sync again once the student ${terms.repos} ` +
-            `exist; it adds only what is still missing.`
+            `exist; it adds only what is still missing.`,
+          undefined,
+          undefined,
+          { cause: error }
         );
       }
       throw new ToolError(
         'internal',
-        'Sync could not be queued; nothing was changed. Run repo_sync again.'
+        'Sync could not be queued; nothing was changed. Run repo_sync again.',
+        undefined,
+        undefined,
+        { cause: error }
       );
     }
 
     const { reposToCreate, assignmentsToAdd } = result;
-    // Two syncs a few seconds apart are two actions: never folded into one row.
-    await writeAudit(ctx, {
-      resource_type: 'REPOSITORIES',
-      resource_id: repository.id,
-      action: 'UPDATE',
-      data: {
-        tool: 'repo_sync',
-        repos_to_create: reposToCreate,
-        assignments_to_add: assignmentsToAdd,
-      },
-      dedupe: false,
-    });
+    // Already in sync: nothing was queued or published, so no row.
+    if (reposToCreate > 0 || assignmentsToAdd > 0) {
+      await writeAudit(ctx, {
+        resource_type: 'REPOSITORIES',
+        resource_id: repository.id,
+        action: 'UPDATE',
+        data: {
+          tool: 'repo_sync',
+          repos_to_create: reposToCreate,
+          assignments_to_add: assignmentsToAdd,
+        },
+      });
+    }
 
     const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     return ok({
@@ -498,14 +516,21 @@ export const repoUnpublishTool: ToolDefinition<RepoUnpublishArgs> = {
     const classroom = requireClassroomCtx(ctx);
     const repository = await loadRepositoryInClassroom(args.repository_id, ctx);
 
-    await ClassmojiService.repository.setPublished(repository.id, false, classroom.classroomId);
+    const { changed } = await ClassmojiService.repository.setPublished(
+      repository.id,
+      false,
+      classroom.classroomId
+    );
 
-    await writeAudit(ctx, {
-      resource_type: 'REPOSITORIES',
-      resource_id: repository.id,
-      action: 'UPDATE',
-      data: { tool: 'repo_unpublish', is_published: false },
-    });
+    // Already unpublished: nothing changed, so no row (the answer is the same).
+    if (changed) {
+      await writeAudit(ctx, {
+        resource_type: 'REPOSITORIES',
+        resource_id: repository.id,
+        action: 'UPDATE',
+        data: { tool: 'repo_unpublish', is_published: false },
+      });
+    }
 
     return ok({
       success: true,
@@ -615,31 +640,36 @@ export const repoCreateTool: ToolDefinition<RepoCreateArgs> = {
     await assertUsableTemplate(args.template, classroom.classroomId);
 
     let created;
+    let createAudit;
     try {
-      created = await ClassmojiService.repository.create({
-        // classroom_id is ALWAYS the authorized classroom, never request input.
-        classroom_id: classroom.classroomId,
-        title: args.title,
-        template: args.template,
-        type,
-        ...(args.description !== undefined ? { description: args.description } : {}),
-        ...(args.tag_id !== undefined ? { tag_id: args.tag_id } : {}),
-        ...(type === 'GROUP'
-          ? {
-              team_formation_mode: teamMode,
-              ...(args.team_formation_deadline !== undefined
-                ? { team_formation_deadline: new Date(args.team_formation_deadline) }
-                : {}),
-              ...(args.max_team_size !== undefined ? { max_team_size: args.max_team_size } : {}),
-            }
-          : {}),
-        ...(args.project_template_id !== undefined
-          ? { project_template_id: emptyToNull(args.project_template_id) }
-          : {}),
-        ...(args.project_template_title !== undefined
-          ? { project_template_title: emptyToNull(args.project_template_title) }
-          : {}),
-      });
+      // The repository service records the create (REPOSITORIES / CREATE).
+      ({ repository: created, audit: createAudit } = await ClassmojiService.repository.create(
+        {
+          // classroom_id is ALWAYS the authorized classroom, never request input.
+          classroom_id: classroom.classroomId,
+          title: args.title,
+          template: args.template,
+          type,
+          ...(args.description !== undefined ? { description: args.description } : {}),
+          ...(args.tag_id !== undefined ? { tag_id: args.tag_id } : {}),
+          ...(type === 'GROUP'
+            ? {
+                team_formation_mode: teamMode,
+                ...(args.team_formation_deadline !== undefined
+                  ? { team_formation_deadline: new Date(args.team_formation_deadline) }
+                  : {}),
+                ...(args.max_team_size !== undefined ? { max_team_size: args.max_team_size } : {}),
+              }
+            : {}),
+          ...(args.project_template_id !== undefined
+            ? { project_template_id: emptyToNull(args.project_template_id) }
+            : {}),
+          ...(args.project_template_title !== undefined
+            ? { project_template_title: emptyToNull(args.project_template_title) }
+            : {}),
+        },
+        serviceActor(ctx, 'repo_create')
+      ));
     } catch (error) {
       if (isUniqueTitleViolation(error)) {
         throw new ToolError(
@@ -649,13 +679,7 @@ export const repoCreateTool: ToolDefinition<RepoCreateArgs> = {
       }
       throw error;
     }
-
-    await writeAudit(ctx, {
-      resource_type: 'REPOSITORIES',
-      resource_id: created.id,
-      action: 'CREATE',
-      data: { tool: 'repo_create', title: args.title, type },
-    });
+    noteServiceAudit(ctx, createAudit);
 
     // Mirror the web create flow: refresh the content manifest.
     await refreshManifest(classroom.classroomId);
@@ -924,11 +948,16 @@ export const repoUpdateTool: ToolDefinition<RepoUpdateArgs> = {
     // zod-checked enums/strings/numbers, and the deadline is already a Date.
     let updated;
     try {
-      updated = await ClassmojiService.repository.update(
+      // The repository service records the columns that changed (their old
+      // and new values; a description by name and length).
+      const result = await ClassmojiService.repository.update(
         repository.id,
         patch as Parameters<typeof ClassmojiService.repository.update>[1],
-        classroom.classroomId
+        classroom.classroomId,
+        serviceActor(ctx, 'repo_update')
       );
+      updated = result.repository;
+      noteServiceAudit(ctx, result.audit);
     } catch (error) {
       if (isRepoGone(error)) throw scopedNotFound('Repo');
       throw error;
@@ -936,22 +965,6 @@ export const repoUpdateTool: ToolDefinition<RepoUpdateArgs> = {
     // Reachable: update() re-reads the row after writing it, and a delete can
     // land between the two queries.
     if (!updated) throw scopedNotFound('Repo');
-
-    // Every written key, auto-cleared team fields included, with its new value.
-    const fields = Object.keys(patch);
-    const values: Record<string, string | number | null> = {};
-    for (const [field, value] of Object.entries(patch)) {
-      values[field] = value instanceof Date ? value.toISOString() : (value ?? null);
-    }
-
-    await writeAudit(ctx, {
-      resource_type: 'REPOSITORIES',
-      resource_id: repository.id,
-      action: 'UPDATE',
-      // `value` is what keeps two different edits inside audit's 5s dedup window
-      // from collapsing into one row; an identical re-send still dedups.
-      data: { tool: 'repo_update', fields, values, value: JSON.stringify(values) },
-    });
 
     await refreshManifest(classroom.classroomId);
 
@@ -1033,10 +1046,14 @@ export const repoDeleteTool: ToolDefinition<RepoDeleteArgs> = {
 
     // The DELETE itself carries "unpublished and nothing provisioned", so a
     // publish or a GitRepo landing since the checks above is refused, not lost.
+    // The repository service records the delete with its cascade
+    // (REPOSITORIES / DELETE), read under the delete's own lock.
     const outcome = await ClassmojiService.repository.deleteIfUnprovisioned(
       repository.id,
-      classroom.classroomId
+      classroom.classroomId,
+      serviceActor(ctx, 'repo_delete')
     );
+    noteServiceAudit(ctx, outcome.audit);
     if (outcome.status === 'not_found') throw scopedNotFound('Repo');
     if (outcome.status === 'published') {
       throw new ToolError(
@@ -1062,19 +1079,6 @@ export const repoDeleteTool: ToolDefinition<RepoDeleteArgs> = {
       autograding_tests_deleted: dependents._count.autograding_tests,
       quizzes_unlinked: dependents._count.quizzes,
     };
-
-    await writeAudit(ctx, {
-      resource_type: 'REPOSITORIES',
-      resource_id: repository.id,
-      action: 'DELETE',
-      data: {
-        tool: 'repo_delete',
-        title: repository.title,
-        slug: repository.slug,
-        assignments_deleted: assignmentsDeleted,
-        ...cascade,
-      },
-    });
 
     await refreshManifest(classroom.classroomId);
 
