@@ -3,6 +3,7 @@ import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
 import RepositoryAssignmentsTable from './RepositoryAssignmentsTable';
+import { GRADING_STATS } from './gradingStats';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -73,11 +74,16 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       })()
     : [[], [], [], null, 0, 0];
 
-  // Every submission in the classroom (the MCP's grading-queue row).
+  // Every submission in the classroom (the MCP's grading-queue row), and for an
+  // owner or teacher the other people's data the stat cards read: each TA's
+  // workload and the class's grades.
   await recordView(request, gate, {
     resourceType: 'GIT_REPO_ASSIGNMENT',
     tool: 'web:grading.view',
-    data: { count: allRepositoryAssignments.length },
+    data: {
+      count: allRepositoryAssignments.length,
+      ...(canSeeWidgets ? { stats: GRADING_STATS.join(',') } : {}),
+    },
   });
 
   // Reassigning graders is owner/teacher only; an assistant gets the read-only name the row already shows.
