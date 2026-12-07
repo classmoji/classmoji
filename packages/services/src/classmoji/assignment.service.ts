@@ -541,6 +541,8 @@ export const updateWithPrevious = async (
         type: true,
         submission_mode: true,
         feedback_place: true,
+        // Compared only: a caller records its length, never the text.
+        description: true,
       },
     });
     // The feedback place, checked against the row as locked: a place sent is
