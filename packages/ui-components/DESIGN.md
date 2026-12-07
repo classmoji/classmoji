@@ -60,9 +60,10 @@ token/class/utility, never the literal hex, so dark mode comes free.
   `--ink-0`…`-4` (strongest, body text, to dimmest, still required to meet contrast). Tailwind:
   `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-3`. **`--paper` is not the page
   background** despite the name — it's a lighter content-area tint (`bg-bg-0`; tables, dashboard
-  panels, `SurveyPrompt`). The real `<body>` background is `--bg-page` (flat, no gradient). **Open
-  drift**: `--bg-page` is defined twice, slightly differently — this package's `tokens.css`
-  (`#fafaf9`) vs `apps/admin`'s own `tailwind.css` (`#fafafa`).
+  panels, `SurveyPrompt`). The real `<body>` background is `--bg-page` (flat, no gradient).
+  `apps/admin`'s own `tailwind.css` deliberately re-overrides `--bg-page`/`--paper`/`--nav-hover`/
+  `--line`/`--line-cool`/`--line-strong` to read neutral gray instead of the shared palette's blue
+  tint — same tokens, intentionally different values there, not drift.
 - **Other literal (non-token) colors still in real use**, exposed as Tailwind utilities in
   `theme.css` but not derived from any token: `bg-lightGray`/`text-lightGray` (`#f9f9f9`) backs
   three standalone auth-adjacent page backgrounds (`join.$code`, `oauth.consent`, `site-return`) —
