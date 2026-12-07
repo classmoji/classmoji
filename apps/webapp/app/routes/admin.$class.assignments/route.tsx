@@ -22,7 +22,7 @@ import { editMayRelease, openInExistingRepos } from '~/utils/assignmentRelease.s
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import { ButtonNew, RequireRole } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
-import AssignmentsSummaryCard from '~/components/features/assignments/AssignmentsSummaryCard';
+import AssignmentsStatsRow from '~/components/features/assignments/AssignmentsStatsRow';
 import AssignmentsTabsCard, {
   type AssignmentRow,
 } from '~/components/features/assignments/AssignmentsTabsCard';
@@ -151,12 +151,30 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     materials: courseworkMaterials(materials.get(row.assignmentId), classSlug!),
   }));
 
+  // "Due this week": open work students still owe, soonest deadlines first —
+  // a heads-up for staff on what's coming, never a reading of how any
+  // submission is going (that's the Grading tab's "Late" stat, which looks
+  // backward at deadlines already missed).
+  const weekFromNow = now.getTime() + 7 * 24 * 60 * 60 * 1000;
+  const dueThisWeek = rows.filter(r => {
+    if (r.status !== 'PUBLISHED' || !r.deadline) return false;
+    const due = new Date(r.deadline).getTime();
+    return due >= now.getTime() && due <= weekFromNow;
+  }).length;
+  // Closed (past its deadline) but still Hidden: this assignment's own
+  // release toggle, not any one student's grade or submission (that's the
+  // Grading tab's job) — an action-prompting count of what's sitting ungraded
+  // in the open, not a progress percentage.
+  const needsGradesReleased = rows.filter(
+    r => r.status === 'CLOSED' && r.gradesReleasedState === 'HIDDEN'
+  ).length;
+
   return {
-    classroomTitle: classroom.name ?? 'Class',
-    classroomSubtitle: classroom.git_organization?.login ?? null,
     counts: {
       open: rows.filter(r => r.status === 'PUBLISHED').length,
-      scheduled: rows.filter(r => r.status === 'SCHEDULED' || r.status === 'DRAFT').length,
+      needsGradesReleased,
+      scheduled: rows.filter(r => r.status === 'SCHEDULED').length,
+      dueThisWeek,
     },
     rows,
     // For the "New assignment" drawer (owner only): the same shape ModuleCard
@@ -490,8 +508,6 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
 const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
   const {
-    classroomTitle,
-    classroomSubtitle,
     counts,
     rows,
     modules,
@@ -526,11 +542,7 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
       </div>
 
       <div className="flex flex-col gap-5">
-        <AssignmentsSummaryCard
-          classroomTitle={classroomTitle}
-          classroomSubtitle={classroomSubtitle}
-          counts={counts}
-        />
+        <AssignmentsStatsRow counts={counts} />
         <AssignmentsTabsCard
           rows={rows}
           balance={0}

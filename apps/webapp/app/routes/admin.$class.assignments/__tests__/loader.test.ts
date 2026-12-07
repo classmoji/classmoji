@@ -62,7 +62,7 @@ vi.mock('~/utils/classroomProFlag.server', () => ({
 // The loader doesn't use the child components, but importing route.tsx pulls
 // them in (and their `~/` UI imports). Stub them so the suite tests the
 // loader in isolation.
-vi.mock('~/components/features/assignments/AssignmentsSummaryCard', () => ({
+vi.mock('~/components/features/assignments/AssignmentsStatsRow', () => ({
   default: () => null,
 }));
 vi.mock('~/components/features/assignments/AssignmentsTabsCard', () => ({ default: () => null }));
@@ -120,15 +120,14 @@ afterEach(() => {
 });
 
 describe('admin assignments loader', () => {
-  it('reads every assignment classroom-wide (draft and published), with the classroom name and no quiz binding', async () => {
+  it('reads every assignment classroom-wide (draft and published), with no quiz binding', async () => {
     listForClassroomMock.mockResolvedValue([assignment()]);
 
     const data = await loader(loaderArgs());
 
     expect(listForClassroomMock).toHaveBeenCalledWith('class-1');
     expect(loadQuizzesVisibleMock).toHaveBeenCalledWith('class-1');
-    expect(data.classroomTitle).toBe('Test Class');
-    expect(data.classroomSubtitle).toBe('test-org');
+    expect(data.rows).toHaveLength(1);
   });
 
   it('marks a REPO assignment published once its repository is published, scheduled otherwise', async () => {
@@ -146,7 +145,12 @@ describe('admin assignments loader', () => {
     const scheduled = data.rows.find(r => r.assignmentId === 'unpublished-repo');
     expect(open).toMatchObject({ status: 'PUBLISHED', tracked: true });
     expect(scheduled).toMatchObject({ status: 'SCHEDULED', tracked: false, done: false });
-    expect(data.counts).toEqual({ open: 1, scheduled: 1 });
+    expect(data.counts).toEqual({
+      open: 1,
+      scheduled: 1,
+      dueThisWeek: 0,
+      needsGradesReleased: 0,
+    });
   });
 
   it('marks an unpublished assignment Draft, never past its deadline whatever its configured date', async () => {
@@ -167,7 +171,12 @@ describe('admin assignments loader', () => {
       gradesReleasedState: null,
     });
     expect(data.rows[0]).not.toHaveProperty('opensAt');
-    expect(data.counts).toEqual({ open: 0, scheduled: 1 });
+    expect(data.counts).toEqual({
+      open: 0,
+      scheduled: 0,
+      dueThisWeek: 0,
+      needsGradesReleased: 0,
+    });
   });
 
   it('marks a QUIZ scheduled until its release date, and leaves it out entirely with quizzes hidden', async () => {
@@ -188,7 +197,12 @@ describe('admin assignments loader', () => {
     loadQuizzesVisibleMock.mockResolvedValue(false);
     const hidden = await loader(loaderArgs());
     expect(hidden.rows).toHaveLength(0);
-    expect(hidden.counts).toEqual({ open: 0, scheduled: 0 });
+    expect(hidden.counts).toEqual({
+      open: 0,
+      scheduled: 0,
+      dueThisWeek: 0,
+      needsGradesReleased: 0,
+    });
   });
 
   it('marks a published row past its deadline CLOSED and done, for the repurposed Completed ("Closed") tab', async () => {
@@ -214,8 +228,66 @@ describe('admin assignments loader', () => {
       status: 'PUBLISHED',
       done: false,
     });
-    // A closed row no longer counts toward "open" in the summary card.
-    expect(data.counts).toEqual({ open: 2, scheduled: 0 });
+    // A closed row no longer counts toward "open"; "not-due" is tomorrow, so
+    // it counts toward "due this week" but "no-deadline" never can. "past-due"
+    // is CLOSED with its grades still Hidden (the `assignment()` default), so
+    // it's the one row "needs grades released" counts.
+    expect(data.counts).toEqual({
+      open: 2,
+      scheduled: 0,
+      dueThisWeek: 1,
+      needsGradesReleased: 1,
+    });
+  });
+
+  it('counts a CLOSED row toward "needs grades released" only while its grades are Hidden, never once Released', async () => {
+    listForClassroomMock.mockResolvedValue([
+      assignment({
+        id: 'closed-hidden',
+        grades_released: false,
+        student_deadline: new Date(Date.now() - 86_400_000).toISOString(),
+      }),
+      assignment({
+        id: 'closed-released',
+        grades_released: true,
+        student_deadline: new Date(Date.now() - 86_400_000).toISOString(),
+      }),
+    ]);
+
+    const data = await loader(loaderArgs());
+
+    expect(data.rows.find(r => r.assignmentId === 'closed-hidden')).toMatchObject({
+      status: 'CLOSED',
+      gradesReleasedState: 'HIDDEN',
+    });
+    expect(data.rows.find(r => r.assignmentId === 'closed-released')).toMatchObject({
+      status: 'CLOSED',
+      gradesReleasedState: 'RELEASED',
+    });
+    expect(data.counts.needsGradesReleased).toBe(1);
+  });
+
+  it('counts only open rows due within the next 7 days as "due this week" (a draft row never counts toward anything)', async () => {
+    listForClassroomMock.mockResolvedValue([
+      assignment({ id: 'draft-1', is_published: false }),
+      assignment({
+        id: 'scheduled-1',
+        repository: { is_published: false, type: 'INDIVIDUAL', slug: 'x', team_formation_mode: null },
+      }),
+      assignment({ id: 'due-soon', student_deadline: new Date(Date.now() + 3 * 86_400_000).toISOString() }),
+      assignment({ id: 'due-later', student_deadline: new Date(Date.now() + 10 * 86_400_000).toISOString() }),
+      assignment({ id: 'no-deadline', student_deadline: null }),
+    ]);
+
+    const data = await loader(loaderArgs());
+
+    expect(data.rows.find(r => r.assignmentId === 'draft-1')).toMatchObject({ status: 'DRAFT' });
+    expect(data.counts).toEqual({
+      open: 3,
+      scheduled: 1,
+      dueThisWeek: 1,
+      needsGradesReleased: 0,
+    });
   });
 
   it("reads whether THIS assignment's grades are released, dashed (null) only while it is a draft", async () => {

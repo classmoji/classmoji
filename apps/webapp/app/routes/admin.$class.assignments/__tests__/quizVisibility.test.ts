@@ -80,7 +80,7 @@ vi.mock('~/components', () => ({
   RequireRole: ({ children }: { children: unknown }) => children,
 }));
 vi.mock('~/components/features/assignments/AssignmentFormModal', () => ({ default: () => null }));
-vi.mock('~/components/features/assignments/AssignmentsSummaryCard', () => ({
+vi.mock('~/components/features/assignments/AssignmentsStatsRow', () => ({
   default: () => null,
 }));
 vi.mock('~/components/features/assignments/AssignmentsTabsCard', () => ({ default: () => null }));
