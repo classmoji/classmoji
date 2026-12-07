@@ -15,15 +15,15 @@
 // PRIMARY COLOR - Apple Green 🍏
 // ============================================
 export const PRIMARY_50 = '#e6f4ea';
-export const PRIMARY_100 = '#1f883d';
-export const PRIMARY_200 = '#1f883d';
-export const PRIMARY_300 = '#1f883d';
-export const PRIMARY_400 = '#1f883d';
-export const PRIMARY_500 = '#1f883d';
-export const PRIMARY_600 = '#1f883d';
-export const PRIMARY_700 = '#1f883d';
-export const PRIMARY_800 = '#1f883d';
-export const PRIMARY_900 = '#1f883d';
+export const PRIMARY_100 = '#21883d';
+export const PRIMARY_200 = '#21883d';
+export const PRIMARY_300 = '#21883d';
+export const PRIMARY_400 = '#21883d';
+export const PRIMARY_500 = '#21883d';
+export const PRIMARY_600 = '#21883d';
+export const PRIMARY_700 = '#21883d';
+export const PRIMARY_800 = '#21883d';
+export const PRIMARY_900 = '#21883d';
 
 // ============================================
 // SECONDARY COLOR PALETTE - Apple Red 🍎

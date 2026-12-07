@@ -489,7 +489,6 @@ const AddEventModal = ({
             type="primary"
             loading={loading}
             onClick={handleSubmit}
-            style={{ backgroundColor: '#1f883d', borderColor: '#1f883d' }}
           >
             Save
           </Button>
