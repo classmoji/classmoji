@@ -59,7 +59,21 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
   const pagesUrl = process.env.PAGES_URL || 'http://localhost:7100';
   const rest = sanitizeFormsSplat(params['*']);
-  return redirect(`${pagesUrl}/${classSlug}/forms${rest ? `/${rest}` : ''}`);
+
+  // The pages app is a different origin, so it can't resolve this app's own
+  // `?from=<section>` convention — whatever linked here instead passed a
+  // label and a (still-relative) URL back directly (`withPagesBackLink`);
+  // make that URL absolute now, since this is the one place that knows this
+  // app's own origin for certain, then hand both across as plain params.
+  const url = new URL(request.url);
+  const fromLabel = url.searchParams.get('fromLabel');
+  const fromUrl = url.searchParams.get('fromUrl');
+  const backParams =
+    fromLabel && fromUrl
+      ? `?fromLabel=${encodeURIComponent(fromLabel)}&fromUrl=${encodeURIComponent(`${url.origin}${fromUrl}`)}`
+      : '';
+
+  return redirect(`${pagesUrl}/${classSlug}/forms${rest ? `/${rest}` : ''}${backParams}`);
 };
 
 export default function Component() {

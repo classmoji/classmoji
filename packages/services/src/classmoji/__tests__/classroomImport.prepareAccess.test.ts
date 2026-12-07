@@ -11,10 +11,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * And `run` refuses a state `prepare` checked for another user.
  */
 
-type Membership = { classroom_id: string; user_id: string; role: string };
+type Membership = {
+  classroom_id: string;
+  user_id: string;
+  role: string;
+  /** Absent: accepted. */
+  has_accepted_invite?: boolean;
+};
 
 const db = vi.hoisted(() => ({
   memberships: [] as Membership[],
+  /** More rows the mock returns, of another classroom (none unless a test adds them). */
+  extraRows: [] as Membership[],
   findMany: vi.fn(),
   importJobCreate: vi.fn(),
 }));
@@ -23,20 +31,28 @@ vi.mock('@classmoji/database', () => ({
   default: () => ({
     classroomMembership: {
       findMany: (args: {
-        where: { classroom_id?: string; user_id?: string; role?: { in: string[] } };
+        where: {
+          classroom_id?: string;
+          user_id?: string;
+          role?: { in: string[] };
+          has_accepted_invite?: boolean;
+        };
         select?: unknown;
       }) => {
         db.findMany(args);
-        const { classroom_id, user_id, role } = args.where;
+        const { classroom_id, user_id, role, has_accepted_invite } = args.where;
         return Promise.resolve(
           db.memberships
             .filter(
               m =>
                 m.classroom_id === classroom_id &&
                 m.user_id === user_id &&
-                (!role || role.in.includes(m.role))
+                (!role || role.in.includes(m.role)) &&
+                (has_accepted_invite === undefined ||
+                  (m.has_accepted_invite ?? true) === has_accepted_invite)
             )
-            .map(m => ({ role: m.role }))
+            .concat(db.extraRows)
+            .map(m => ({ role: m.role, classroom_id: m.classroom_id }))
         );
       },
     },
@@ -45,7 +61,10 @@ vi.mock('@classmoji/database', () => ({
 }));
 
 const recordForActor = vi.hoisted(() => vi.fn());
-vi.mock('../audit.service.ts', () => ({ recordForActor }));
+vi.mock('../audit.service.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../audit.service.ts')>()),
+  recordForActor,
+}));
 vi.mock('../../git/index.ts', () => ({
   describeTokenMintError: vi.fn(() => 'mint failed'),
   getGitProvider: vi.fn(),
@@ -59,7 +78,7 @@ const REFUSED = { error: 'You must own or teach the source classroom to import f
 const importFrom = (sourceClassroomId: string) => ({
   sourceClassroomId,
   repositories: [{ id: 'repo-1' }],
-  config: { settings: true },
+  config: { grading: true },
   content: {},
 });
 
@@ -72,6 +91,7 @@ const queried = () => {
 beforeEach(() => {
   vi.clearAllMocks();
   db.memberships = [];
+  db.extraRows = [];
 });
 
 describe('classroomImport.prepare: who may import from a classroom', () => {
@@ -83,8 +103,13 @@ describe('classroomImport.prepare: who may import from a classroom', () => {
 
     await expect(prepare('user-a', importFrom('class-b'))).resolves.toEqual(REFUSED);
     expect(queried()).toEqual({
-      where: { classroom_id: 'class-b', user_id: 'user-a', role: { in: ['OWNER', 'TEACHER'] } },
-      select: { role: true },
+      where: {
+        classroom_id: 'class-b',
+        user_id: 'user-a',
+        role: { in: ['OWNER', 'TEACHER'] },
+        has_accepted_invite: true,
+      },
+      select: { role: true, classroom_id: true },
     });
   });
 
@@ -120,8 +145,20 @@ describe('classroomImport.prepare: who may import from a classroom', () => {
       classroom_id: 'class-src',
       user_id: 'user-a',
       role: { in: ['OWNER', 'TEACHER'] },
+      has_accepted_invite: true,
     });
   });
+
+  it.each(['OWNER', 'TEACHER'])(
+    'refuses a %s of the source whose invite is not accepted',
+    async role => {
+      db.memberships = [
+        { classroom_id: 'class-src', user_id: 'user-a', role, has_accepted_invite: false },
+      ];
+
+      await expect(prepare('user-a', importFrom('class-src'))).resolves.toEqual(REFUSED);
+    }
+  );
 
   it('lets a TEACHER of the source import from it', async () => {
     db.memberships = [{ classroom_id: 'class-src', user_id: 'user-a', role: 'TEACHER' }];
@@ -129,6 +166,28 @@ describe('classroomImport.prepare: who may import from a classroom', () => {
     await expect(prepare('user-a', importFrom('class-src'))).resolves.toMatchObject({
       state: { preparedFor: 'user-a', importRequested: true },
     });
+  });
+
+  it('checks the membership rows read against the source id', async () => {
+    // The mock returns rows for two classrooms.
+    db.memberships = [{ classroom_id: 'class-src', user_id: 'user-a', role: 'OWNER' }];
+    db.extraRows = [{ classroom_id: 'class-other', user_id: 'user-a', role: 'OWNER' }];
+
+    await expect(prepare('user-a', importFrom('class-src'))).resolves.toEqual(REFUSED);
+  });
+
+  it.each([
+    ['an object', { id: 'class-a' }],
+    ['a list', ['class-a']],
+    ['a number', 42],
+    ['empty', ''],
+  ])('refuses a source id that is %s, without asking the database', async (_label, source) => {
+    db.memberships = [{ classroom_id: 'class-a', user_id: 'user-a', role: 'OWNER' }];
+
+    await expect(
+      prepare('user-a', { ...importFrom('class-a'), sourceClassroomId: source })
+    ).resolves.toEqual(REFUSED);
+    expect(db.findMany).not.toHaveBeenCalled();
   });
 
   it('asks nothing when no import is requested, and binds the state to the user', async () => {

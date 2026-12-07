@@ -38,6 +38,8 @@ vi.mock('@classmoji/services', async () => {
       entitlement: { isQuizRuntimeConfigured: entitlement.isQuizRuntimeConfigured },
       user: { findById: vi.fn().mockResolvedValue({ id: 'user-1', login: 'instructor' }) },
       gitOrganization: { syncUserInstallations: vi.fn().mockResolvedValue([]) },
+      // No import sources.
+      classroomCreateOptions: { loadImportableClassrooms: vi.fn().mockResolvedValue([]) },
       subscription: {
         getCurrent: (...a: unknown[]) => mocks.getCurrent(...a),
         isSubscriptionActive: subscription.isSubscriptionActive,

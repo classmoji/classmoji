@@ -1,7 +1,7 @@
 import { Avatar, Tooltip } from 'antd';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
 import { Link, useParams, useLocation, useRouteLoaderData } from 'react-router';
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useEffect, useRef, useState } from 'react';
 import { IconMenu2 } from '@tabler/icons-react';
 import { IconApple } from '~/components/ui/display/tablerIcons';
 import useLocalStorageState from 'use-local-storage-state';
@@ -23,6 +23,7 @@ import ImportProgressBanner, {
 } from '../../features/import/ImportProgressBanner';
 import type { loader as rootLoader } from '~/root';
 import { usePagesFromParam } from '~/components/features/pages/usePagesFromParam';
+import { navFromItem } from '~/utils/navFrom';
 
 interface Viewer {
   user: { id: string; name?: string | null; login?: string | null; avatar_url?: string | null };
@@ -50,6 +51,20 @@ interface NavVisibility {
   /** Whether a repository is handed out without an assignment; else students get no Repositories tab. */
   hasStandaloneRepos?: boolean;
 }
+
+/**
+ * The classroom's recent viewers for the page on screen, for a route that draws
+ * them itself (the page editor window puts them inside its header panel). The
+ * layout skips its own top-right row on that route.
+ */
+export const RecentViewersContext = createContext<{
+  viewers: Viewer[];
+  groupByRole: boolean;
+} | null>(null);
+
+/** A page's editor window: `/admin|teacher/:class/pages/:id`. */
+export const isPageEditorPath = (pathname: string) =>
+  /^\/(admin|teacher)\/[^/]+\/pages\/(?!new$)[^/]+$/.test(pathname);
 
 interface CommonLayoutProps {
   children: React.ReactNode;
@@ -103,6 +118,11 @@ const CommonLayout = ({
   // can bring them back here.
   usePagesFromParam(pagesUrl);
   const { pathname } = location;
+  // A page reachable from more than one nav section (the assignment page
+  // from Modules, the flat Assignments list, Grading, Repositories, or
+  // Calendar) names which one it was linked from; when present, that section
+  // lights up instead of whichever this URL's own pathname happens to match.
+  const navFrom = navFromItem(location.search);
 
   // The page content scrolls inside an inner overflow-auto div, so the
   // window-level <ScrollRestoration/> never resets it and scroll positions
@@ -198,9 +218,13 @@ const CommonLayout = ({
     // (`/staff/ada` is the staff screen), which is why the trailing slash is a
     // match too.
     const onSegment = pathname.includes(`${item.link}/`) || pathname.endsWith(item.link);
-    const active =
-      (onSegment && !pathname.includes('settings')) ||
-      (item.link.includes('setting') && pathname.includes('settings'));
+    // `navFrom` always wins when set: it is the one signal that actually
+    // knows which section a multi-entry-point page was reached from, where
+    // the URL itself only ever matches its own section.
+    const active = navFrom
+      ? item.link === navFrom.link
+      : (onSegment && !pathname.includes('settings')) ||
+        (item.link.includes('setting') && pathname.includes('settings'));
 
     const isDemoClassroom = Number(classroom?.id) === DEMO_ORG_ID;
 
@@ -495,7 +519,7 @@ const CommonLayout = ({
         {/* Class selector */}
         {!collapsed && memberships.length > 0 && (
           <div className="px-3 pb-3 shrink-0">
-            <div className="rounded-md border border-line hover:border-line-2 transition-colors">
+            <div className="cm-org-trigger rounded-md border border-line hover:border-line-2 transition-colors">
               <OrgSelect memberships={memberships} />
             </div>
           </div>
@@ -622,15 +646,19 @@ const CommonLayout = ({
           }`}
         >
           <div
-            className={
-              // Full-bleed for the Pages editor, which both staff prefixes that
-              // carry the page CMS can reach (/admin and /teacher).
-              (pathname.startsWith('/admin') || pathname.startsWith('/teacher')) &&
-              pathname.includes('/pages/') &&
-              !pathname.endsWith('/pages/new')
-                ? 'min-h-full'
-                : 'px-4 pt-14 pb-4 sm:px-6 lg:px-8 lg:pt-6 lg:pb-6 min-h-full'
-            }
+            className={`px-4 pt-14 pb-4 sm:px-6 lg:px-8 lg:pb-6 min-h-full ${
+              // The editor window's header lines up with the top of the left menu.
+              isPageEditorPath(pathname) ? 'lg:pt-5' : 'lg:pt-6'
+            } ${
+              // A page's editor window fills the space under its header, so the
+              // card ends at the bottom of the screen and the page itself never
+              // scrolls a second time.
+              isPageEditorPath(pathname)
+                ? // Banners above the page stay over its cover image (fixed, behind
+                  // the page's own content: see the editor window route).
+                  'flex flex-col [&>*:not(:last-child)]:relative [&>*:not(:last-child)]:z-10'
+                : ''
+            }`}
           >
             {classroom?.status === 'LOCKED' && role !== 'OWNER' && <LockedBanner />}
             <FeedbackLaunchBanner />
@@ -645,13 +673,24 @@ const CommonLayout = ({
             )}
             {/* Recently-viewed: route-specific, so it lives with the content
                 (not the left nav). Rendered in-flow at the top-right above the
-                page so it never overlaps a page's header action buttons. */}
-            {recentViewers?.length >= 2 && (
+                page so it never overlaps a page's header action buttons.
+                Left off the Assignments list: its own header now has a
+                top-right action button of its own. Left off a page editor
+                path: its own windowed header already shows viewers. Left off
+                the grading tab: its own header shows viewers too. */}
+            {recentViewers?.length >= 2 &&
+              !pathname.endsWith('/assignments') &&
+              !isPageEditorPath(pathname) &&
+              !pathname.includes('/grading') && (
               <div className="hidden sm:flex justify-end -mt-1 mb-1">
                 <RecentViewers viewers={recentViewers} groupByRole={groupViewersByRole} />
               </div>
             )}
-            {children}
+            <RecentViewersContext.Provider
+              value={{ viewers: recentViewers, groupByRole: groupViewersByRole }}
+            >
+              {children}
+            </RecentViewersContext.Provider>
           </div>
         </div>
       </div>

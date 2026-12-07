@@ -36,6 +36,7 @@ import type {
 } from './types';
 import DraftPill from './DraftPill';
 import { PageLink, usePagePeek } from '~/components/features/pages';
+import { withNavFrom } from '~/utils/navFrom';
 
 export type ResourceKind = CalendarFeaturedResource['kind'];
 
@@ -155,7 +156,7 @@ export const resourceDestination = (
     to:
       rolePrefix === 'student'
         ? `/student/${classSlug}/assignments`
-        : `/${rolePrefix}/${classSlug}/assignments/${resource.id}`,
+        : withNavFrom(`/${rolePrefix}/${classSlug}/assignments/${resource.id}`, 'calendar'),
   };
 };
 

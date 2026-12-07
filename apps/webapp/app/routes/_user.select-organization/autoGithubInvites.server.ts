@@ -6,21 +6,27 @@ const AUTO_INVITE_RETRY_MS = 10 * 60 * 1000;
 const autoInviteFailedAt = new Map<string, number>();
 
 /**
- * Send or find the Github org invite for each of the user's pending student
- * and staff memberships in an active Github class (owners are never pending
- * on the picker). Returns classroom id → Github's accept
- * page, for the cards. Never throws: the picker must render regardless.
+ * Send or find the Github org invite for each of the user's pending
+ * memberships in an active Github class, or accept the membership when they
+ * are already in the organization. Every role: a co-owner added through Staff
+ * is pending until they join the organization, like the rest of the staff,
+ * though the picker always shows them as an owner. Returns classroom id →
+ * Github's accept page, for the cards and the notice above them. Never
+ * throws: the picker must render regardless. Not while impersonating (an
+ * admin must not join on the user's behalf) nor for a HEAD request (only a
+ * page load changes memberships and writes their rows).
  */
 export async function autoSendGithubInvites(
   userId: string,
-  impersonating: boolean
+  { impersonating, headRequest }: { impersonating: boolean; headRequest: boolean }
 ): Promise<Record<string, string>> {
-  if (impersonating) return {};
+  if (impersonating || headRequest) return {};
   try {
     const pending = await getPrisma().classroomMembership.findMany({
       where: {
         user_id: userId,
-        role: { in: ['STUDENT', 'TEACHER', 'ASSISTANT'] },
+        // Every role, on purpose: owners added through Staff are pending too.
+        role: { in: ['STUDENT', 'TEACHER', 'ASSISTANT', 'OWNER'] },
         has_accepted_invite: false,
         classroom: {
           status: 'ACTIVE',

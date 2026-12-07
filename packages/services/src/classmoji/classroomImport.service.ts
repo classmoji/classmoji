@@ -13,40 +13,70 @@
  */
 import { tasks } from '@trigger.dev/sdk';
 import getPrisma from '@classmoji/database';
+import { importCopiesQuizzes, quizzesToImport } from '@classmoji/utils';
 import { describeTokenMintError, getGitProvider } from '../git/index.ts';
 // Background work needs Trigger.dev; without it the async phases can't run.
 import { isTriggerConfigured } from '../helper/triggerConfig.ts';
 import {
   applyPhaseUpdates,
+  COUNTED_PHASE_KEYS,
+  IMPORT_PHASE_LABELS,
   IMPORT_PHASE_ORDER,
+  overallPercent,
   buildInitialProgress,
   buildSummaryParts,
   FORM_SCOPE_WIDENED_NOTE,
   FREE_PLAN_COPY_NOTE,
+  SOURCE_SETTINGS_MISSING_NOTE,
   importFinishedAuditData,
   isImportNote,
   MODULE_ORDER_WARNING,
   withCounts,
   withIdMaps,
   type ImportPhaseCounts,
+  type ImportPhaseKey,
   type ImportPhaseSelections,
+  type ImportPhaseStatus,
   type ImportProgress,
   type ImportSummaryCounts,
 } from './importProgress.ts';
-import { recordForActor, type AuditActor } from './audit.service.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  type AuditActor,
+  type ServiceAudit,
+} from './audit.service.ts';
+// The read half of the media store only: no AWS SDK in this module.
+import { libraryRowsWhere } from '../media/mediaLookup.ts';
 import {
   CLASSROOM_IMPORT_TASK_ID,
   type ClassroomImportPayload,
 } from './classroomImport.contract.ts';
-import { resolveSourceAccess, SOURCE_ROLES } from './classroomImportSource.ts';
+import { resolveSourceAccess, sourceMembershipWhere } from './classroomImportSource.ts';
+import {
+  CONFIG_SWITCHES,
+  CONTENT_SWITCHES,
+  parseImportRequest,
+  type ImportRepositoryRequest,
+} from './classroomImportRequest.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
+import { loadImportSource } from './classroomCreateOptions.service.ts';
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as entitlementService from './entitlement.service.ts';
 import * as formImportService from './formImport.service.ts';
 import * as importLinksService from './importLinks.service.ts';
 import * as repositoryImportService from './repositoryImport.service.ts';
+import { PLAN_CONTENT_LIMITS } from './planLimits.ts';
+import { userIsPro } from './planOwner.service.ts';
 import { getProStateForClassroomId } from './subscription.service.ts';
 import * as templateImportService from './templateImport.service.ts';
+
+/** The refusal for a source the creator may not use, or a request of the wrong shape. */
+const SOURCE_REFUSAL = 'You must own or teach the source classroom to import from it';
+
+/** The warning when part of an import needs the background service and it is not configured. */
+export const BACKGROUND_UNAVAILABLE_WARNING =
+  'background import service unavailable — import not started';
 
 /** The warning for links this request could not copy and no run will. */
 const LINK_COPY_FAILED = 'link copy failed';
@@ -127,7 +157,7 @@ export interface ImportRequestState {
   configSelections: Record<string, boolean>;
   contentSelections: Record<string, boolean>;
   anyConfigSelected: boolean;
-  requestedRepos: Array<{ id: string; includeQuizzes?: boolean }>;
+  requestedRepos: ImportRepositoryRequest[];
   importRequested: boolean;
   importWarnings: string[];
   unreachableSourceOrg: string | null;
@@ -136,26 +166,29 @@ export interface ImportRequestState {
 
 /**
  * Every import check that can refuse the create; runs BEFORE the classroom is
- * created.
+ * created. `importConfig` is the request's, read by its types first
+ * (`parseImportRequest`): nothing below sees the request itself.
  */
 export async function prepare(
   userId: string,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  importConfig: any
+  importConfig: unknown
 ): Promise<{ error: string } | { state: ImportRequestState }> {
   const user = { id: userId };
   // ALL validation that can refuse creation must run BEFORE the transaction —
   // returning an error after it leaves an orphaned classroom that also blocks
   // a same-slug retry. Source-ownership for imports is part of that gate.
-  const sourceClassroomId: string | undefined = importConfig?.sourceClassroomId;
+  const parsed = parseImportRequest(importConfig);
+  if (!parsed.ok) return { error: SOURCE_REFUSAL };
+  const request = parsed.request;
+  const sourceClassroomId: string | undefined = request.sourceClassroomId ?? undefined;
   // Reassigned below when a non-owner requests the source's API keys — the
   // sanitized object is what reaches both the inline apply and the job row.
-  let configSelections: Record<string, boolean> = importConfig?.config ?? {};
+  let configSelections: Record<string, boolean> = request.config;
   // A COPY of the request's content toggles: the GitHub pre-flight below drops
   // the ones this environment cannot honor, and everything downstream (the
   // `wants*` flags, the phase totals, whether a job is created at all, and the
   // selections persisted on the job for a later retry) reads them from here.
-  const contentSelections: Record<string, boolean> = { ...(importConfig?.content ?? {}) };
+  const contentSelections: Record<string, boolean> = { ...request.content };
   // Two DIFFERENT questions, deliberately not one variable:
   //   `anyConfigRequested` — what the request asked for, used only to decide
   //     whether an import was attempted at all. Must stay pre-strip, so that a
@@ -166,8 +199,7 @@ export async function prepare(
   const anyConfigRequested = Object.values(configSelections).some(Boolean);
   let anyConfigSelected = anyConfigRequested;
   const anyContentSelected = Object.values(contentSelections).some(Boolean);
-  const requestedRepos: Array<{ id: string; includeQuizzes?: boolean }> =
-    importConfig?.repositories ?? [];
+  const requestedRepos = request.repositories;
   const importRequested =
     !!sourceClassroomId && (requestedRepos.length > 0 || anyConfigRequested || anyContentSelected);
 
@@ -178,7 +210,7 @@ export async function prepare(
   /** The one sentence that explains the skipped content to the user. */
   let githubUnavailableNote: string | null = null;
 
-  if (importRequested) {
+  if (importRequested && sourceClassroomId) {
     // The picker only OFFERS classrooms the user owns or teaches, but every id
     // here arrives from the request body — re-verify server-side before copying
     // anything, so content cannot be lifted out of a classroom the requester has
@@ -187,21 +219,24 @@ export async function prepare(
     // findMany, not findFirst: roles are additive (unique per classroom+user+role)
     // and someone may hold OWNER *and* TEACHER here. An unordered findFirst could
     // hand back the TEACHER row and strip API keys from a genuine owner.
+    //
+    // `sourceMembershipWhere`: the rule the picker and the background run
+    // read too (accepted OWNER or TEACHER).
     const sourceMemberships = await getPrisma().classroomMembership.findMany({
-      where: {
-        classroom_id: sourceClassroomId,
-        user_id: user.id,
-        role: { in: [...SOURCE_ROLES] },
-      },
-      select: { role: true },
+      where: { classroom_id: sourceClassroomId, ...sourceMembershipWhere(user.id) },
+      select: { role: true, classroom_id: true },
     });
+    // The source is one classroom.
+    if (sourceMemberships.some(m => m.classroom_id !== sourceClassroomId)) {
+      return { error: SOURCE_REFUSAL };
+    }
 
     const access = resolveSourceAccess(
       sourceMemberships.map(m => m.role),
       configSelections
     );
     if (!access.allowed) {
-      return { error: 'You must own or teach the source classroom to import from it' };
+      return { error: SOURCE_REFUSAL };
     }
 
     // The sanitized selections replace the request's: this is what reaches both
@@ -280,11 +315,289 @@ export async function prepare(
   };
 }
 
+/**
+ * The phases an import hands to the background task, from what it copies:
+ * template copies only when repositories were actually cloned (there is
+ * nothing to duplicate or relink otherwise), pages, decks and modules
+ * whenever they were asked for. The media library's phase has no switch of
+ * its own: it comes with the pages or decks (`run` sizes it from the source's
+ * library), so it never starts a run alone.
+ */
+export const backgroundPhases = (
+  contentSelections: Record<string, boolean>,
+  repositoriesCopied: number
+) => ({
+  templates: !!contentSelections.duplicateTemplates && repositoriesCopied > 0,
+  pages: !!contentSelections.pages,
+  slides: !!contentSelections.slides,
+  modules: !!contentSelections.modules,
+});
+
+/**
+ * How many target modules the request's own copies make: the distinct source
+ * modules holding an assignment they copy (the repository copy places a
+ * picked repository's assignments, and with its quizzes their placed ones;
+ * the form copy places each form's assignment; each in the target module of
+ * that title, `ensureTargetModule`). One read, in the source only.
+ */
+async function modulesMadeInRequest(
+  sourceClassroomId: string,
+  {
+    repositoryIds,
+    quizRepositoryIds,
+    forms,
+  }: { repositoryIds: string[]; quizRepositoryIds: string[]; forms: boolean }
+): Promise<number> {
+  const placed = [
+    ...(repositoryIds.length > 0 ? [{ repository_id: { in: repositoryIds } }] : []),
+    ...(quizRepositoryIds.length > 0
+      ? [{ quiz: { repository_id: { in: quizRepositoryIds } } }]
+      : []),
+    ...(forms ? [{ form: { classroom_id: sourceClassroomId } }] : []),
+  ];
+  if (placed.length === 0) return 0;
+  const rows = await getPrisma().assignment.findMany({
+    where: { module: { classroom_id: sourceClassroomId }, OR: placed },
+    distinct: ['module_id'],
+    select: { module_id: true },
+  });
+  return rows.length;
+}
+
+/** The switches of `names` that `switches` holds, each as a boolean (`=== true`). */
+const knownSwitches = (switches: Record<string, boolean>, names: readonly string[]) =>
+  Object.fromEntries(
+    names.filter(name => Object.hasOwn(switches, name)).map(name => [name, switches[name] === true])
+  );
+
+/** What an import would copy, as a dry run of the create reports it. */
+export interface ImportPlan {
+  source: { id: string; slug: string; name: string; organization: string | null };
+  /** The picked repositories in the source, and whether each one's quizzes come. */
+  repositories: Array<{ id: string; title: string; quizzes: boolean }>;
+  /** Repositories asked for that are not in the source: the import skips them. */
+  repositoriesOutsideSource: number;
+  /**
+   * The settings switches (`CONFIG_SWITCHES` names only, as booleans) that
+   * would be applied: the API keys only for an owner.
+   */
+  settings: Record<string, boolean>;
+  /**
+   * The content switches (`CONTENT_SWITCHES` names only, as booleans), after
+   * the check that the source can be read.
+   */
+  content: Record<string, boolean>;
+  /**
+   * How many of each the import would copy, read from the source now. A kind
+   * the background copies counts none where the background cannot run here
+   * (`backgroundAvailable: false`, said in `warnings`).
+   */
+  counts: {
+    /** The picked repositories of the source, each copied with its assignments. */
+    repositories: number;
+    /**
+     * Those repositories' assignments (each submits through one of them).
+     * Quiz and form assignments come with their quizzes and forms and are
+     * not counted here.
+     */
+    repositoryAssignments: number;
+    /**
+     * The quizzes copied (`quizzesToImport`): in the request, and with the
+     * modules the ones placed in them, in the background.
+     */
+    quizzes: number;
+    /** Every form of the source, its definition and assignment (never responses). */
+    forms: number;
+    /** The source's pages, copied in the background. */
+    pages: number;
+    /** The source's slide decks, copied in the background. */
+    slides: number;
+    /**
+     * The files of the source's media library (`libraryRowsWhere`: READY, not
+     * deleted), which the background's media phase copies after the pages or
+     * decks: none when neither is copied.
+     */
+    mediaFiles: number;
+    /**
+     * The modules the import makes. With the Modules switch on (and the
+     * background available) the source's modules, all copied in the
+     * background. Otherwise the request still makes one for each distinct
+     * source module that holds an assignment it copies (a picked
+     * repository's assignments, the placed quizzes of a repository picked
+     * with its quizzes, the copied forms' assignments): `ensureTargetModule`.
+     */
+    modules: number;
+    /** The source's calendar events (the calendar settings group). */
+    calendarEvents: number;
+    /** The source's emoji and letter grade mappings (the grade scales group). */
+    gradeMappings: number;
+  };
+  /**
+   * The notes `prepare` made (the API keys left out, a source it cannot
+   * read), and the background's unavailability when part of it needs it.
+   */
+  warnings: string[];
+  /** Whether part of the import would run in the background after the create. */
+  runsInBackground: boolean;
+  /** Whether the background service is configured here: without it that part never starts. */
+  backgroundAvailable: boolean;
+}
+
+/**
+ * What the import `prepare` checked would copy, without copying anything:
+ * the source read for the user `prepare` checked (`loadImportSource`, by
+ * their accepted OWNER or TEACHER membership), the repositories `run` would
+ * keep, and the counts by the rules the copiers and the wizard share
+ * (`importCopiesQuizzes`, `quizzesToImport`, `backgroundPhases`, and the
+ * media library's `libraryRowsWhere`, read for every background phase
+ * including Media files). Null when
+ * nothing is imported; the refusal `prepare` gives when the source can no
+ * longer be read.
+ */
+export async function planImport(
+  state: ImportRequestState,
+  userId: string
+): Promise<{ error: string } | { plan: ImportPlan | null }> {
+  // A programmer error, as in `run`: the state's checks were another user's.
+  // The source is read for this user below, so a state naming a classroom
+  // they may not import from is refused, never planned.
+  if (state.preparedFor !== userId) {
+    throw new Error('classroomImport.planImport: the state was prepared for another user');
+  }
+  if (!state.importRequested || !state.sourceClassroomId) return { plan: null };
+  const source = await loadImportSource(userId, state.sourceClassroomId);
+  if (!source) return { error: SOURCE_REFUSAL };
+
+  const { configSelections: settings, contentSelections: content } = state;
+  const sourceRepositories = new Map(source.repositories.map(r => [r.id, r]));
+  // The repositories `run` keeps: those of the source, in the order asked.
+  const picked = state.requestedRepos.flatMap(requested => {
+    const repository = sourceRepositories.get(requested.id);
+    return repository ? [{ repository, includeQuizzes: requested.includeQuizzes === true }] : [];
+  });
+  const quizzesOffered = entitlementService.isQuizRuntimeConfigured();
+  const copiesQuizzes = importCopiesQuizzes({
+    quizzesOffered,
+    featuresSelected: !!settings.features,
+    sourceQuizzesEnabled: source.quizzes_enabled,
+  });
+  const counted = (selected: boolean | undefined, n: number) => (selected ? n : 0);
+  // Pages, decks and modules (and the quizzes placed in modules) are copied
+  // only by the background run: none where it cannot run.
+  const backgroundAvailable = isTriggerConfigured();
+  const inBackground = (selected: boolean | undefined) => backgroundAvailable && !!selected;
+  const runsInBackground = Object.values(backgroundPhases(content, picked.length)).some(Boolean);
+  // The media phase comes with the pages or decks (`run` sizes it so).
+  const mediaFiles =
+    inBackground(content.pages) || inBackground(content.slides)
+      ? await getPrisma().mediaObject.count({ where: libraryRowsWhere(source.id) })
+      : 0;
+  const modules = inBackground(content.modules)
+    ? source._count.modules
+    : await modulesMadeInRequest(source.id, {
+        repositoryIds: picked.map(p => p.repository.id),
+        quizRepositoryIds: picked
+          .filter(p => p.includeQuizzes && copiesQuizzes)
+          .map(p => p.repository.id),
+        forms: !!content.forms,
+      });
+
+  const counts: ImportPlan['counts'] = {
+    repositories: picked.length,
+    repositoryAssignments: picked.reduce((sum, p) => sum + p.repository._count.assignments, 0),
+    quizzes: quizzesToImport({
+      source,
+      selectedModules: new Map(
+        picked.map(p => [p.repository.id, { includeQuizzes: p.includeQuizzes }])
+      ),
+      quizzesOffered,
+      modulesSelected: inBackground(content.modules),
+      featuresSelected: !!settings.features,
+    }),
+    forms: counted(content.forms, source._count.forms),
+    pages: counted(inBackground(content.pages), source._count.pages),
+    slides: counted(inBackground(content.slides), source._count.slides),
+    mediaFiles,
+    modules,
+    calendarEvents: counted(settings.calendar, source._count.calendar_events),
+    gradeMappings: counted(
+      settings.gradeScales,
+      source._count.emoji_mappings + source._count.letter_grade_mappings
+    ),
+  };
+
+  // The Free-plan note the commit's warnings carry, in the cases it adds it:
+  // the request (`run`) for the quizzes and forms it copies and the Ask Moji
+  // switch copied on, the background run (`freePlanNoteDue` in the import
+  // task) for quizzes, forms, media files, and more pages or slide decks than
+  // the Free plan's limits. The new class is Pro exactly when its creator is
+  // (its only owner).
+  // The source's settings row, read when a settings group is asked for: a
+  // source without one has no settings to copy (`importClassroomConfig`).
+  const settingsAsked = classroomConfigImportService.selectedSettingsFields(settings).length > 0;
+  const sourceSettings = settingsAsked
+    ? await getPrisma().classroomSettings.findUnique({
+        where: { classroom_id: source.id },
+        select: { syllabus_bot_enabled: true },
+      })
+    : null;
+  const sourceSettingsMissing = settingsAsked && !sourceSettings;
+  const askMojiCopiedOn = !!settings.features && sourceSettings?.syllabus_bot_enabled === true;
+  const freeLimits = PLAN_CONTENT_LIMITS.FREE;
+  const needsPro =
+    counts.quizzes > 0 ||
+    counts.forms > 0 ||
+    counts.mediaFiles > 0 ||
+    askMojiCopiedOn ||
+    (freeLimits.pages !== null && counts.pages > freeLimits.pages) ||
+    (freeLimits.slides !== null && counts.slides > freeLimits.slides);
+  // A failed plan lookup adds no note, as in `run`.
+  const freePlanNote =
+    needsPro &&
+    !(await userIsPro(getPrisma(), userId).catch((error: unknown) => {
+      console.error('Plan lookup for the import note failed:', error);
+      return true;
+    }));
+
+  return {
+    plan: {
+      source: {
+        id: source.id,
+        slug: source.slug,
+        name: source.name,
+        organization: source.git_organization?.login ?? null,
+      },
+      repositories: picked.map(({ repository, includeQuizzes }) => ({
+        id: repository.id,
+        title: repository.title,
+        quizzes: includeQuizzes && copiesQuizzes,
+      })),
+      repositoriesOutsideSource: state.requestedRepos.length - picked.length,
+      settings: knownSwitches(settings, CONFIG_SWITCHES),
+      content: knownSwitches(content, CONTENT_SWITCHES),
+      counts,
+      warnings: [
+        ...(freePlanNote ? [FREE_PLAN_COPY_NOTE] : []),
+        ...state.importWarnings,
+        ...(sourceSettingsMissing ? [SOURCE_SETTINGS_MISSING_NOTE] : []),
+        ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
+      ],
+      runsInBackground,
+      backgroundAvailable,
+    },
+  };
+}
+
 export interface ImportRunResult {
   successMessage: string;
   importJobId: string | null;
   importWarnings: string[];
   unreachableSourceOrg: string | null;
+  /**
+   * The rows this call wrote: the job's finished row when it ended the job
+   * FAILED itself, else none (the background run writes its own).
+   */
+  audit: ServiceAudit;
 }
 
 /**
@@ -344,7 +657,7 @@ export async function run({
   let importResult = null;
   let configSummary: classroomConfigImportService.ConfigImportSummary | null = null;
   /** Source repositories that survived the ownership filter (drives templates). */
-  let repoConfigs: Array<{ id: string; includeQuizzes?: boolean }> = [];
+  let repoConfigs: ImportRepositoryRequest[] = [];
   /** Whether quizzes may be copied into the new classroom at all (see below). */
   let copyQuizzes = false;
   /** Whether the forms were asked for, and what their copy made. */
@@ -380,26 +693,13 @@ export async function run({
           user.id,
           configSelections
         );
+        if (configSummary.source_settings_missing) {
+          importWarnings.push(SOURCE_SETTINGS_MISSING_NOTE);
+        }
       } catch (error: unknown) {
         console.error('Error importing classroom settings:', error);
         importWarnings.push('settings copy failed');
       }
-    }
-
-    // Quizzes are copied where the quiz runtime is configured and the new
-    // classroom does not switch them off (`quizzesCopyable`), on any plan: a
-    // class on the Free plan gets them too, hidden by the usual gates until it
-    // is on Pro (the Free-plan note below says so). Decided on the classroom
-    // just created, after the settings copy above, so a copied
-    // `quizzes_enabled: false` counts. A failed lookup copies none and the
-    // classroom is still created. Asked only when something would copy a quiz:
-    // a repository with its quizzes, or the modules, which bring the quizzes
-    // placed in them along (with or without a repository).
-    if (requestedRepos.some(r => r.includeQuizzes) || contentSelections.modules) {
-      copyQuizzes = await quizzesCopyable(classroom.id).catch((error: unknown) => {
-        console.error('Quiz copy lookup failed; copying no quizzes:', error);
-        return false;
-      });
     }
 
     if (requestedRepos.length > 0) {
@@ -416,23 +716,42 @@ export async function run({
       if (repoConfigs.length !== requestedRepos.length) {
         importWarnings.push('repositories outside the source classroom were skipped');
       }
+    }
+
+    // Quizzes are copied where the quiz runtime is configured and the new
+    // classroom does not switch them off (`quizzesCopyable`), on any plan: a
+    // class on the Free plan gets them too, hidden by the usual gates until it
+    // is on Pro (the Free-plan note below says so). Decided on the classroom
+    // just created, after the settings copy above, so a copied
+    // `quizzes_enabled: false` counts. A failed lookup copies none and the
+    // classroom is still created. Asked only when something would copy a quiz:
+    // a repository OF THE SOURCE picked with its quizzes (one outside it is
+    // skipped above and asks for nothing), or the modules, which bring the
+    // quizzes placed in them along (with or without a repository). The same
+    // rule the create's dry run counts by (`planImport`).
+    if (repoConfigs.some(r => r.includeQuizzes === true) || contentSelections.modules) {
+      copyQuizzes = await quizzesCopyable(classroom.id).catch((error: unknown) => {
+        console.error('Quiz copy lookup failed; copying no quizzes:', error);
+        return false;
+      });
+    }
+
+    if (repoConfigs.length > 0) {
       // No quizzes where none are copied (decided above). Cleared
       // on `repoConfigs` itself, which the job row also keeps, so nothing later
       // can bring the flag back.
-      if (!copyQuizzes && repoConfigs.some(r => r.includeQuizzes)) {
+      if (!copyQuizzes && repoConfigs.some(r => r.includeQuizzes === true)) {
         repoConfigs = repoConfigs.map(r => ({ ...r, includeQuizzes: false }));
       }
-      if (repoConfigs.length > 0) {
-        try {
-          importResult = await repositoryImportService.cloneModulesWithRelations(
-            classroom.id,
-            repoConfigs,
-            { stripDeadlines: true }
-          );
-        } catch (error: unknown) {
-          console.error('Error importing repositories:', error);
-          importWarnings.push('repository copy failed');
-        }
+      try {
+        importResult = await repositoryImportService.cloneModulesWithRelations(
+          classroom.id,
+          repoConfigs,
+          { stripDeadlines: true }
+        );
+      } catch (error: unknown) {
+        console.error('Error importing repositories:', error);
+        importWarnings.push('repository copy failed');
       }
     }
 
@@ -581,13 +900,12 @@ export async function run({
   await beforeBackground?.();
 
   // ── Hand the GitHub-bound phases to the background task ────────────────────
-  // Templates only matter if repositories were actually cloned — there is
-  // nothing to duplicate or relink otherwise.
-  const wantsTemplates =
-    !!contentSelections.duplicateTemplates && (importResult?.repositories.length ?? 0) > 0;
-  const wantsPages = !!contentSelections.pages;
-  const wantsSlides = !!contentSelections.slides;
-  const wantsModules = !!contentSelections.modules;
+  const {
+    templates: wantsTemplates,
+    pages: wantsPages,
+    slides: wantsSlides,
+    modules: wantsModules,
+  } = backgroundPhases(contentSelections, importResult?.repositories.length ?? 0);
   const hasBackgroundWork =
     importRequested &&
     !!sourceClassroomId &&
@@ -612,16 +930,23 @@ export async function run({
   };
 
   let importJobId: string | null = null;
+  let audit: ServiceAudit = NO_SERVICE_AUDIT;
   if (hasBackgroundWork) {
     // Cheap totals so the bars are sized before the task even starts — an
     // unsized bar is the thing that makes a slow import look broken. The task
     // re-reports the real total when each phase begins.
-    const [sourcePages, sourceSlides, templateRows] = await Promise.all([
+    const [sourcePages, sourceSlides, sourceMedia, templateRows] = await Promise.all([
       wantsPages
         ? getPrisma().page.count({ where: { classroom_id: sourceClassroomId } })
         : Promise.resolve(0),
       wantsSlides
         ? getPrisma().slide.count({ where: { classroom_id: sourceClassroomId } })
+        : Promise.resolve(0),
+      // The source's media library comes with its pages or decks: every file
+      // of it, referenced by them or not, so the new class's library holds
+      // what the source's does. No selection of its own.
+      wantsPages || wantsSlides
+        ? getPrisma().mediaObject.count({ where: libraryRowsWhere(sourceClassroomId) })
         : Promise.resolve(0),
       wantsTemplates
         ? getPrisma().repository.findMany({
@@ -641,6 +966,9 @@ export async function run({
       templates: wantsTemplates,
       pages: wantsPages,
       slides: wantsSlides,
+      // After the content, which copies the files it references; a source with
+      // no library has no chip.
+      media: sourceMedia > 0,
       modules: wantsModules,
       // Last: both ends of a link exist only once pages, decks and modules do.
       links: linksInBackground,
@@ -652,6 +980,7 @@ export async function run({
       templates: templateImportService.groupTemplateRefs(templateRows, gitOrg.login).length,
       pages: sourcePages,
       slides: sourceSlides,
+      media: sourceMedia,
     };
 
     let progress: ImportProgress = buildInitialProgress(phaseSelections, phaseCounts);
@@ -749,7 +1078,7 @@ export async function run({
             error: 'The background job service (Trigger.dev) is not configured here.',
           },
         });
-        importWarnings.push('background import service unavailable — import not started');
+        importWarnings.push(BACKGROUND_UNAVAILABLE_WARNING);
         endedHere = failed;
       } else {
         // The creator is OWNER of the classroom just made: the run records
@@ -778,7 +1107,7 @@ export async function run({
     }
     // After the hand-off's try, so nothing the row's write does is ever taken
     // for a failed hand-off.
-    if (endedHere) await recordImportEndedHere(actor, classroom.id, endedHere);
+    if (endedHere) audit = await recordImportEndedHere(actor, classroom.id, endedHere);
   }
   // A links phase was planned but no job was made: nothing will copy the
   // links this request could not.
@@ -818,7 +1147,7 @@ export async function run({
     successMessage += ` (${countedWarnings.length} item${countedWarnings.length === 1 ? '' : 's'} skipped — see server logs)`;
   }
 
-  return { successMessage, importJobId, importWarnings, unreachableSourceOrg };
+  return { successMessage, importJobId, importWarnings, unreachableSourceOrg, audit };
 }
 
 /**
@@ -830,10 +1159,14 @@ type FinishedJob = Parameters<typeof importFinishedAuditData>[0] & {
   classroom_id: string;
 };
 
-async function recordImportEndedHere(actor: AuditActor, classroomId: string, job: FinishedJob) {
+async function recordImportEndedHere(
+  actor: AuditActor,
+  classroomId: string,
+  job: FinishedJob
+): Promise<ServiceAudit> {
   const data = importFinishedAuditData(job);
-  if (!data || job.classroom_id !== classroomId) return;
-  await recordForActor(actor, {
+  if (!data || job.classroom_id !== classroomId) return NO_SERVICE_AUDIT;
+  return recordForActor(actor, {
     classroomId,
     action: 'UPDATE',
     resourceType: 'IMPORT_JOB',
@@ -911,10 +1244,226 @@ export const isStalled = (job: { status: string; updated_at: Date }, now = Date.
 export const viewOfJob = (job: Omit<ImportJobRow, 'classroom_id'>): ImportJobView =>
   isStalled(job) ? { ...toJobView(job), status: 'FAILED', error: STALLED_ERROR } : toJobView(job);
 
-/** A retry's answer: the HTTP status the caller answers with, and its body. */
+/** One phase of a job as an agent reads it: the web's chip, named. */
+export interface AgentJobPhase {
+  key: ImportPhaseKey;
+  label: string;
+  state: ImportPhaseStatus;
+  /** Counted phases: items copied so far, and of how many. */
+  done?: number;
+  total?: number;
+  /** Summary phases: what the phase copied. */
+  summary?: string;
+  /** A passing note (a Github rate-limit wait, repository pacing). */
+  note?: string;
+}
+
+export const AGENT_JOB_WARNINGS_MAX = 50;
+export const AGENT_JOB_WARNING_MAX_CHARS = 300;
+/** The error, the job's line and each phase's summary and note. */
+export const AGENT_JOB_TEXT_MAX_CHARS = 500;
+/** Labels: the phase column, each phase's label and each part of the final line. */
+export const AGENT_JOB_LABEL_MAX_CHARS = 200;
+/** How many parts of the final line are kept. */
+export const AGENT_JOB_PARTS_MAX = 20;
+
+/**
+ * Characters that reorder or hide text, removed from what an agent reads: the
+ * soft hyphen (U+00AD), the Arabic letter mark (U+061C), the Mongolian vowel
+ * separator (U+180E), zero-width characters and the directional marks
+ * (U+200B-200F), bidi embeddings and overrides (U+202A-202E), the word joiner
+ * and invisible operators (U+2060-2064), bidi isolates (U+2066-2069),
+ * variation selectors (U+FE00-FE0F), the byte order mark (U+FEFF) and the tag
+ * characters (U+E0000-E007F, astral: the `u` flag matches each whole).
+ */
+const INVISIBLE =
+  // oxlint-disable-next-line no-misleading-character-class -- each is removed alone, on purpose
+  /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufe00-\ufe0f\ufeff\u{e0000}-\u{e007f}]/gu;
+
+/** The first `max` code points of `value`: a cut never splits a surrogate pair. */
+const cutCodePoints = (value: string, max: number) => Array.from(value).slice(0, max).join('');
+
+/** How many code points `value` has. */
+const codePoints = (value: string) => Array.from(value).length;
+
+/**
+ * A string from the row (or from a provider) as an agent is handed it:
+ * control characters (line breaks included) become a space, the invisible ones
+ * that reorder or hide text are removed (`INVISIBLE`), and it is cut to `max`
+ * code points.
+ */
+export const agentText = (value: string, max: number) =>
+  cutCodePoints(
+    value
+      // oxlint-disable-next-line no-control-regex -- matching them is the point
+      .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+      .replace(INVISIBLE, '')
+      .trim(),
+    max
+  );
+
+/** The counts an agent is shown (`ImportSummaryCounts`), by name. */
+const AGENT_JOB_COUNT_KEYS = [
+  'repositories',
+  'assignments',
+  'quizzes',
+  'forms',
+  'settings',
+  'grade_mappings',
+  'calendar_events',
+  'pages',
+  'slides',
+  'modules',
+  'media_files',
+  'duplicated_templates',
+  'content_links',
+  'calendar_links',
+] as const satisfies ReadonlyArray<keyof ImportSummaryCounts>;
+
+/**
+ * A job as an agent polling it reads it, built field by field from the row
+ * (an allow-list, nested objects included): never `progress.id_maps`,
+ * `progress.start_page_source_id`, `progress.modules_ordered`, `selections`,
+ * `requested_by` or `source_classroom_id`, nor anything added to `progress`
+ * later. Warnings as the web shows them, bounded.
+ */
+export interface AgentJobView {
+  id: string;
+  /** A stalled job reads FAILED, as on the web (`viewOfJob`). */
+  status: ImportJobStatusValue;
+  phase: string | null;
+  /** Whether `retry` would take it: a failed (or stalled) job. */
+  retryable: boolean;
+  /** The banner's line: what was imported, why it stopped, or how far along it is. */
+  summary: string;
+  /** The phases this import runs, in order (skipped ones left out, as on the web). */
+  phases: AgentJobPhase[];
+  /** The final line's parts, once COMPLETED. */
+  parts: string[];
+  /** What each finished phase copied, by kind. */
+  counts: Partial<Record<(typeof AGENT_JOB_COUNT_KEYS)[number], number | boolean>>;
+  /** At most `AGENT_JOB_WARNINGS_MAX`, each cut to `AGENT_JOB_WARNING_MAX_CHARS`. */
+  warnings: string[];
+  /** How many warnings the job holds, present only when the list above was cut. */
+  warnings_total?: number;
+  error: string | null;
+  updated_at: string;
+}
+
+const PHASE_STATES: ReadonlySet<string> = new Set<ImportPhaseStatus>([
+  'pending',
+  'running',
+  'done',
+  'skipped',
+  'failed',
+]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const agentPhase = (key: ImportPhaseKey, raw: unknown): AgentJobPhase | null => {
+  if (!isRecord(raw) || typeof raw.status !== 'string' || !PHASE_STATES.has(raw.status)) {
+    return null;
+  }
+  const state = raw.status as ImportPhaseStatus;
+  if (state === 'skipped') return null;
+  const phase: AgentJobPhase = {
+    key,
+    label: agentText(IMPORT_PHASE_LABELS[key], AGENT_JOB_LABEL_MAX_CHARS),
+    state,
+  };
+  if ((COUNTED_PHASE_KEYS as readonly string[]).includes(key)) {
+    if (typeof raw.done === 'number' && Number.isFinite(raw.done)) phase.done = raw.done;
+    if (typeof raw.total === 'number' && Number.isFinite(raw.total)) phase.total = raw.total;
+  }
+  if (typeof raw.summary === 'string') {
+    phase.summary = agentText(raw.summary, AGENT_JOB_TEXT_MAX_CHARS);
+  }
+  if (typeof raw.note === 'string') phase.note = agentText(raw.note, AGENT_JOB_TEXT_MAX_CHARS);
+  return phase;
+};
+
+/** The job's view for an agent (`AgentJobView`), from the row. */
+export function toAgentJobView(job: Omit<ImportJobRow, 'classroom_id'>): AgentJobView {
+  const view = viewOfJob(job);
+  const progress: Record<string, unknown> = isRecord(view.progress) ? view.progress : {};
+  const rawPhases = isRecord(progress.phases) ? progress.phases : {};
+  const phases = IMPORT_PHASE_ORDER.flatMap(key => {
+    const phase = agentPhase(key, rawPhases[key]);
+    return phase ? [phase] : [];
+  });
+  const parts = Array.isArray(progress.parts)
+    ? progress.parts
+        .filter((part): part is string => typeof part === 'string')
+        .slice(0, AGENT_JOB_PARTS_MAX)
+        .map(part => agentText(part, AGENT_JOB_LABEL_MAX_CHARS))
+    : [];
+  const rawCounts = isRecord(progress.counts) ? progress.counts : {};
+  const counts: AgentJobView['counts'] = {};
+  for (const key of AGENT_JOB_COUNT_KEYS) {
+    const value = rawCounts[key];
+    if ((typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean') {
+      counts[key] = value;
+    }
+  }
+  const allWarnings = (Array.isArray(view.warnings) ? view.warnings : []).filter(
+    (warning): warning is string => typeof warning === 'string'
+  );
+  const cleaned = allWarnings.map(warning => agentText(warning, Infinity));
+  const warnings = cleaned
+    .slice(0, AGENT_JOB_WARNINGS_MAX)
+    .map(warning => cutCodePoints(warning, AGENT_JOB_WARNING_MAX_CHARS));
+  const cut =
+    cleaned.length > AGENT_JOB_WARNINGS_MAX ||
+    cleaned.some(warning => codePoints(warning) > AGENT_JOB_WARNING_MAX_CHARS);
+  const error = view.error === null ? null : agentText(view.error, AGENT_JOB_TEXT_MAX_CHARS);
+
+  // The banner's line in each state: what was imported, why it stopped, or
+  // how far along it is, from the phases this view kept (a dropped or
+  // malformed one counts as skipped, so the percent is always a number).
+  // Floored at 0: a negative count stored on a phase never reads below it.
+  const percent = Math.max(
+    0,
+    overallPercent({
+      phases: Object.fromEntries(
+        phases.map(p => [p.key, { status: p.state, done: p.done ?? 0, total: p.total ?? 0 }])
+      ),
+    } as unknown as ImportProgress)
+  );
+  const summary = agentText(
+    view.status === 'COMPLETED'
+      ? parts.length > 0
+        ? `Imported ${parts.join(', ')}.`
+        : 'Everything selected has been imported.'
+      : view.status === 'FAILED'
+        ? error || 'The import could not finish.'
+        : `${percent}% done.`,
+    AGENT_JOB_TEXT_MAX_CHARS
+  );
+
+  return {
+    id: view.id,
+    status: view.status,
+    phase: view.phase === null ? null : agentText(view.phase, AGENT_JOB_LABEL_MAX_CHARS),
+    retryable: view.status === 'FAILED',
+    summary,
+    phases,
+    parts,
+    counts,
+    warnings,
+    ...(cut ? { warnings_total: allWarnings.length } : {}),
+    error,
+    updated_at: view.updated_at,
+  };
+}
+
+/**
+ * A retry's answer: the HTTP status the caller answers with, its body, and
+ * the rows the call wrote (`audit`, beside the body, never in it).
+ */
 export type ImportRetryResult =
-  | { status: 200 | 502; body: ImportJobView }
-  | { status: 409; body: { error: string } };
+  | { status: 200 | 502; body: ImportJobView; audit: ServiceAudit }
+  | { status: 409; body: { error: string }; audit: ServiceAudit };
 
 /**
  * Retry a FAILED import, for `actor` (the job's classroom OWNER, with the
@@ -942,6 +1491,7 @@ export async function retry(job: ImportJobRow, actor: AuditActor): Promise<Impor
     return {
       status: 409,
       body: { error: `Only a failed import can be retried (this one is ${job.status}).` },
+      audit: NO_SERVICE_AUDIT,
     };
   }
 
@@ -999,6 +1549,7 @@ export async function retry(job: ImportJobRow, actor: AuditActor): Promise<Impor
     return {
       status: 409,
       body: { error: 'This import was already retried — poll for its current status.' },
+      audit: NO_SERVICE_AUDIT,
     };
   }
 
@@ -1021,21 +1572,21 @@ export async function retry(job: ImportJobRow, actor: AuditActor): Promise<Impor
     // does for a job it ends itself: the import_finished row, for the person
     // retrying.
     const data = importFinishedAuditData(failed);
-    if (data) {
-      await recordForActor(actor, {
-        classroomId: job.classroom_id,
-        action: 'UPDATE',
-        resourceType: 'IMPORT_JOB',
-        resourceId: job.id,
-        data,
-      });
-    }
-    return { status: 502, body: toJobView(failed) };
+    const audit = data
+      ? await recordForActor(actor, {
+          classroomId: job.classroom_id,
+          action: 'UPDATE',
+          resourceType: 'IMPORT_JOB',
+          resourceId: job.id,
+          data,
+        })
+      : NO_SERVICE_AUDIT;
+    return { status: 502, body: toJobView(failed), audit };
   }
 
   // The retry is under way: one row, on the job (a retry whose run could not
   // start went back to FAILED above and records how it ended instead).
-  await recordForActor(actor, {
+  const audit = await recordForActor(actor, {
     classroomId: job.classroom_id,
     action: 'UPDATE',
     resourceType: 'IMPORT_JOB',
@@ -1043,5 +1594,5 @@ export async function retry(job: ImportJobRow, actor: AuditActor): Promise<Impor
     data: { phases_reset: redo.length, stalled },
   });
 
-  return { status: 200, body: toJobView(updated) };
+  return { status: 200, body: toJobView(updated), audit };
 }

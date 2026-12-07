@@ -194,6 +194,13 @@ export function CalloutProvider({ children }: CalloutProviderProps) {
         if (!current) return;
         const merged: ActiveCallout = { ...current, ...partial, id, slot: slotId };
 
+        // An explicit autoDismissMs overrides a `persistent: true` merged in
+        // from `current` — otherwise resolveAutoDismissMs's persistent check
+        // would ignore it.
+        if (partial.autoDismissMs !== undefined && partial.persistent === undefined) {
+          merged.persistent = false;
+        }
+
         if (shallowEqualPayload(current, merged)) return;
 
         const isProgressToSuccessMorph =

@@ -12,7 +12,7 @@ interface UserThumbnailViewProps {
 
 const UserThumbnailView = ({ user, truncate = false }: UserThumbnailViewProps) => {
   return (
-    <div className={`flex gap-3 ${truncate ? 'min-w-0 flex-1' : 'w-full'}`}>
+    <div className={`flex items-center gap-3 ${truncate ? 'min-w-0 flex-1' : 'w-full'}`}>
       <UserAvatar
         image={user?.avatar_url}
         name={user?.name}

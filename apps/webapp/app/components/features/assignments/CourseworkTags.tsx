@@ -29,8 +29,9 @@ export const COURSEWORK_STATUS_LABEL: Record<CourseworkStatus, string> = {
   SUBMITTED: 'Submitted',
   NOT_STARTED: 'Not started',
   IN_PROGRESS: 'In progress',
-  COMPLETED: 'Completed',
   CLOSED: 'Closed',
+  DRAFT: 'Draft',
+  PUBLISHED: 'Open',
 };
 
 const STATUS_PILL_STYLE: Record<CourseworkStatus, string> = {
@@ -40,8 +41,9 @@ const STATUS_PILL_STYLE: Record<CourseworkStatus, string> = {
   NOT_STARTED: 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]',
   IN_PROGRESS: 'bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300',
   SUBMITTED: 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]',
-  COMPLETED: 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]',
   CLOSED: 'bg-stone-500/15 text-stone-600 dark:bg-stone-400/15 dark:text-stone-300',
+  DRAFT: 'bg-violet-500/10 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300',
+  PUBLISHED: 'bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300',
 };
 
 export const CourseworkStatusPill = ({
@@ -55,7 +57,7 @@ export const CourseworkStatusPill = ({
   <span
     className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${STATUS_PILL_STYLE[status]}`}
   >
-    {(status === 'SUBMITTED' || status === 'COMPLETED') && <IconCheck size={12} stroke={3} />}
+    {status === 'SUBMITTED' && <IconCheck size={12} stroke={3} />}
     {label ?? COURSEWORK_STATUS_LABEL[status]}
   </span>
 );

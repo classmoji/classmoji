@@ -617,7 +617,8 @@ export const cloneModulesWithRelations = async (
         targetClassroomId,
         {
           includeAssignments: true,
-          includeQuizzes: config.includeQuizzes || false,
+          // `=== true`, the one reading of it (`parseImportRequest`, `planImport`).
+          includeQuizzes: config.includeQuizzes === true,
           stripDeadlines,
         },
         tx

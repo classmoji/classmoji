@@ -19,7 +19,9 @@ import {
   FREE_PLAN_COPY_NOTE_BEFORE_FORMS,
   FORM_SCOPE_WIDENED_NOTE,
   isImportNote,
+  isMediaLibraryWarning,
   withImportNote,
+  withMediaLibraryWarnings,
   importedSourceIds,
   buildSummaryParts,
   overallPercent,
@@ -188,6 +190,143 @@ describe('the links phase', () => {
     expect(buildSummaryParts({ pages: 1, content_links: 3, calendar_links: 2 })).toEqual([
       '1 page',
     ]);
+  });
+});
+
+describe('the media phase', () => {
+  it('is a counted phase, right after the slide decks, labelled Media files', () => {
+    expect(COUNTED_PHASE_KEYS).toContain('media');
+    expect(IMPORT_PHASE_ORDER.indexOf('media')).toBe(IMPORT_PHASE_ORDER.indexOf('slides') + 1);
+    expect(IMPORT_PHASE_LABELS.media).toBe('Media files');
+    // Not one of the content chips: the content phase never marks it done.
+    expect(CONTENT_PHASE_KEYS).not.toContain('media');
+  });
+
+  it('starts skipped unless selected, and carries the library size when it is', () => {
+    expect(buildInitialProgress({ pages: true }, { media: 9 }).phases.media).toEqual({
+      status: 'skipped',
+      done: 0,
+      total: 0,
+    });
+    expect(buildInitialProgress({ pages: true, media: true }, { media: 9 }).phases.media).toEqual({
+      status: 'pending',
+      done: 0,
+      total: 9,
+    });
+  });
+
+  it('counts the media files in the finished row, and names itself as the phase a failure stopped in', () => {
+    const row = importFinishedAuditData({
+      status: 'FAILED',
+      phase: 'media',
+      source_classroom_id: 'src',
+      progress: { counts: { pages: 2, media_files: 7 } },
+      warnings: [],
+    });
+    expect(row).toMatchObject({ failed_phase: 'media', counts: { pages: 2, media_files: 7 } });
+  });
+
+  it('a finished row with no media counts zero media files', () => {
+    const row = importFinishedAuditData({
+      status: 'COMPLETED',
+      phase: null,
+      source_classroom_id: 'src',
+      progress: { counts: { pages: 2 } },
+      warnings: [],
+    });
+    expect(row).toMatchObject({ counts: { media_files: 0 } });
+  });
+
+  it('names the media files in the success line, after the decks', () => {
+    expect(buildSummaryParts({ pages: 2, slides: 1, media_files: 1, modules: 3 })).toEqual([
+      '2 pages',
+      '1 slide deck',
+      '1 media file',
+      '3 modules',
+    ]);
+    expect(buildSummaryParts({ media_files: 12 })).toEqual(['12 media files']);
+    expect(buildSummaryParts({ media_files: 0 })).toEqual([]);
+  });
+
+  it('counts toward the overall bar while it runs, and a job without it reads it as skipped', () => {
+    const seeded = buildInitialProgress({ pages: true, media: true }, { pages: 1, media: 4 });
+    const halfway = applyPhaseUpdates(seeded, [
+      { phase: 'pages', status: 'done', done: 1, total: 1 },
+      { phase: 'media', status: 'running', done: 2, total: 4 },
+    ]);
+    expect(overallPercent(halfway)).toBe(75);
+
+    const { media: _media, ...phases } = seeded.phases;
+    const legacy = { ...seeded, phases } as ImportProgress;
+    expect(
+      overallPercent(applyPhaseUpdate(legacy, { phase: 'pages', status: 'done', done: 1 }))
+    ).toBe(100);
+  });
+});
+
+describe('the media phase warnings', () => {
+  const earlier = ['config: a', 'media library: 3 files (…) not copied: full', 'modules: b'];
+
+  it("are told apart from the content phase's media warnings", () => {
+    expect(isMediaLibraryWarning('media library: x')).toBe(true);
+    expect(isMediaLibraryWarning('media: Skipped video "a.mp4": full')).toBe(false);
+    expect(isMediaLibraryWarning(42)).toBe(false);
+  });
+
+  it("replace an earlier run's, in its place, never add to them", () => {
+    expect(withMediaLibraryWarnings(earlier, ['2 files (…) not copied: full'])).toEqual([
+      'config: a',
+      'media library: 2 files (…) not copied: full',
+      'modules: b',
+    ]);
+    // Three runs in a row hold one run's.
+    let warnings = earlier;
+    for (let run = 0; run < 3; run += 1) {
+      warnings = withMediaLibraryWarnings(warnings, ['x not copied: full', 'y not copied: gone']);
+    }
+    expect(warnings.filter(isMediaLibraryWarning)).toEqual([
+      'media library: x not copied: full',
+      'media library: y not copied: gone',
+    ]);
+    expect(warnings).toHaveLength(4);
+  });
+
+  it('go last when there were none, a clean run clears them, and the cap holds', () => {
+    expect(withMediaLibraryWarnings(['config: a'], ['x not copied: full'])).toEqual([
+      'config: a',
+      'media library: x not copied: full',
+    ]);
+    expect(withMediaLibraryWarnings(earlier, [])).toEqual(['config: a', 'modules: b']);
+    // Room for two of three: the first library line lands, the second is cut.
+    expect(withMediaLibraryWarnings(['a', 'b'], ['x', 'y'], 3)).toEqual([
+      'a',
+      'b',
+      'media library: x',
+    ]);
+  });
+
+  it('a full list still takes the first library line, in its last slot', () => {
+    const full = Array.from({ length: 50 }, (_, i) => `content: w${i}`);
+    const next = withMediaLibraryWarnings(full, ['x not copied: full', 'y not copied: gone'], 50);
+    expect(next).toHaveLength(50);
+    expect(next.slice(0, 49)).toEqual(full.slice(0, 49));
+    expect(next[49]).toBe('media library: x not copied: full');
+    // And again on the next run: replaced, never dropped, never doubled.
+    const again = withMediaLibraryWarnings(next, ['z not copied: full'], 50);
+    expect(again.filter(isMediaLibraryWarning)).toEqual(['media library: z not copied: full']);
+    expect(again).toHaveLength(50);
+  });
+
+  it('a full list whose earlier library line sits in the middle keeps it there', () => {
+    const full = [
+      ...Array.from({ length: 10 }, (_, i) => `a${i}`),
+      'media library: old',
+      ...Array.from({ length: 39 }, (_, i) => `b${i}`),
+    ];
+    const next = withMediaLibraryWarnings(full, ['new'], 50);
+    expect(next).toHaveLength(50);
+    expect(next[10]).toBe('media library: new');
+    expect(next.filter(isMediaLibraryWarning)).toHaveLength(1);
   });
 });
 

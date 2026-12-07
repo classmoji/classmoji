@@ -1,3 +1,4 @@
+import { NO_SERVICE_AUDIT, type ServiceAudit } from './audit.service.ts';
 import * as classroomLifecycleService from './classroomLifecycle.service.ts';
 import type { ActiveClassroomSummary } from './planOwner.service.ts';
 
@@ -65,10 +66,18 @@ export const gateClassroomCreate = async (
   return { ok: true, status: 'LOCKED', archiveClassroomId };
 };
 
+/** What "Archive X and continue" answers once it has run. */
+export interface ArchiveAndContinueResult {
+  /** A sentence for the page when the swap could not happen, else null. */
+  activationWarning: string | null;
+  /** The swap's audit rows: written, or owed and not written. */
+  audit: ServiceAudit;
+}
+
 /**
  * After provisioning: archive the chosen class and activate the new one.
- * Returns a sentence for the page when that could not happen (the new class
- * then stays locked and the old one active), or null.
+ * When that could not happen (the new class then stays locked and the old one
+ * active), `activationWarning` says so for the page.
  */
 export const finishArchiveAndContinue = async ({
   newClassroomId,
@@ -76,6 +85,8 @@ export const finishArchiveAndContinue = async ({
   userId,
   tool,
   impersonatedBy = null,
+  via,
+  clientId,
   lifecycle = classroomLifecycleService,
 }: {
   newClassroomId: string;
@@ -85,19 +96,28 @@ export const finishArchiveAndContinue = async ({
   tool: string;
   /** The platform admin viewing as the user ("View as"), for the audit rows. */
   impersonatedBy?: string | null;
+  /** The surface's marks on the swap's rows (the MCP's `via` and client); none on the web. */
+  via?: string;
+  clientId?: string | null;
   lifecycle?: Pick<CreateGateLifecycle, 'swapActive'>;
-}): Promise<string | null> => {
+}): Promise<ArchiveAndContinueResult> => {
   try {
-    await lifecycle.swapActive({
+    const audit = await lifecycle.swapActive({
       activateClassroomId: newClassroomId,
       archiveClassroomId,
       actorUserId: userId,
       tool,
       ...(impersonatedBy ? { impersonatedBy } : {}),
+      ...(via ? { via } : {}),
+      ...(clientId ? { clientId } : {}),
     });
-    return null;
+    return { activationWarning: null, audit: audit ?? NO_SERVICE_AUDIT };
   } catch (error: unknown) {
     console.error('[create-classroom] archive-and-continue failed:', error);
-    return 'Your new class was created but is still locked, and your other class is still active. Archive it in its Class Settings, then set the new class to Active.';
+    return {
+      activationWarning:
+        'Your new class was created but is still locked, and your other class is still active. Archive it in its Class Settings, then set the new class to Active.',
+      audit: NO_SERVICE_AUDIT,
+    };
   }
 };

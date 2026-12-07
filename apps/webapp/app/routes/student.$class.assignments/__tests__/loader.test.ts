@@ -14,6 +14,7 @@ const getBalanceMock = vi.fn();
 const assertAccessMock = vi.fn();
 const loadQuizzesVisibleMock = vi.fn();
 const linkedMaterialsMock = vi.fn();
+const upNextMock = vi.fn();
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
@@ -21,6 +22,7 @@ vi.mock('@classmoji/services', () => ({
       listForStudent: (...a: unknown[]) => listForStudentMock(...a),
       listPublishedAssignments: (...a: unknown[]) => listPublishedAssignmentsMock(...a),
       linkedMaterials: (...a: unknown[]) => linkedMaterialsMock(...a),
+      upNext: (...a: unknown[]) => upNextMock(...a),
     },
     token: { getBalance: (...a: unknown[]) => getBalanceMock(...a) },
   },
@@ -37,8 +39,8 @@ vi.mock('~/utils/classroomProFlag.server', () => ({
 // The loader doesn't use the child components, but importing route.tsx pulls
 // them in (and their `~/` UI imports). Stub them so the suite tests the loader
 // in isolation.
-vi.mock('../ProgressSummaryCard', () => ({ default: () => null }));
-vi.mock('../AssignmentsTabsCard', () => ({ default: () => null }));
+vi.mock('../ProgressStatsRow', () => ({ default: () => null }));
+vi.mock('~/components/features/assignments/AssignmentsTabsCard', () => ({ default: () => null }));
 
 const { loader } = await import('../route.tsx');
 
@@ -53,7 +55,8 @@ const row = (
   type: string,
   done: boolean,
   status: string | null = 'X',
-  tracked = true
+  tracked = true,
+  deadline: string | null = null
 ) => ({
   assignmentId,
   type,
@@ -61,6 +64,7 @@ const row = (
   done,
   status,
   tracked,
+  deadline,
 });
 
 beforeEach(() => {
@@ -77,6 +81,7 @@ beforeEach(() => {
     classroom: { id: 'class-1', name: 'Test Class', git_organization: { login: 'test-org' } },
   });
   linkedMaterialsMock.mockReset().mockResolvedValue(new Map());
+  upNextMock.mockReset().mockReturnValue([]);
   // The pages and slides apps' addresses, pinned: the test script loads .env.
   vi.stubEnv('PAGES_URL', 'https://pages.test');
   vi.stubEnv('SLIDES_URL', 'https://slides.test');
@@ -141,16 +146,14 @@ describe('student assignments loader', () => {
       'quiz-closed',
       'form-open',
     ]);
-    expect(data.counts).toEqual({ completed: 3, current: 2, total: 5 });
+    expect(data.counts).toEqual({ completed: 3, current: 2, total: 5, dueThisWeek: 0 });
     // The student's token balance is surfaced for the extend flow.
     expect(data.balance).toBe(50);
-    expect(data.classroomTitle).toBe('Test Class');
-    expect(data.classroomSubtitle).toBe('test-org');
   });
 
   it('leaves public forms, open or closed, out of the progress', async () => {
     listForStudentMock.mockResolvedValue([
-      row('quiz-done', 'QUIZ', true, 'COMPLETED'),
+      row('quiz-done', 'QUIZ', true, 'SUBMITTED'),
       row('form-open', 'FORM', false, 'NOT_SUBMITTED'),
       row('form-public-open', 'FORM', false, null, false),
       row('form-public-closed', 'FORM', true, 'CLOSED', false),
@@ -159,7 +162,21 @@ describe('student assignments loader', () => {
     const data = await (await loader(loaderArgs())).data;
 
     expect(data.rows).toHaveLength(4);
-    expect(data.counts).toEqual({ completed: 1, current: 1, total: 2 });
+    expect(data.counts).toEqual({ completed: 1, current: 1, total: 2, dueThisWeek: 0 });
+  });
+
+  it('counts only still-owed rows due within the next 7 days as "due this week"', async () => {
+    listForStudentMock.mockResolvedValue([
+      row('due-soon', 'REPO', false, 'X', true, new Date(Date.now() + 3 * 86_400_000).toISOString()),
+      row('due-later', 'REPO', false, 'X', true, new Date(Date.now() + 10 * 86_400_000).toISOString()),
+      row('no-deadline', 'REPO', false, 'X', true, null),
+      // Already done: not "owed" any more, even with a deadline this week.
+      row('done-soon', 'REPO', true, 'X', true, new Date(Date.now() + 1 * 86_400_000).toISOString()),
+    ]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.counts.dueThisWeek).toBe(1);
   });
 
   it('resolves to an empty, non-error state when the read rejects, and logs it', async () => {
@@ -170,8 +187,7 @@ describe('student assignments loader', () => {
     const data = await (await loader(loaderArgs())).data;
 
     expect(data.rows).toEqual([]);
-    expect(data.counts).toEqual({ completed: 0, current: 0, total: 0 });
-    expect(data.classroomTitle).toBe('Test Class');
+    expect(data.counts).toEqual({ completed: 0, current: 0, total: 0, dueThisWeek: 0 });
     expect(logged).toHaveBeenCalledWith(
       '[student assignments] coursework read failed',
       { classroomId: 'class-1', userId: 'student-1' },
@@ -187,6 +203,49 @@ describe('student assignments loader', () => {
     const data = await (await loader(loaderArgs())).data;
 
     expect(data.balance).toBe(0);
+  });
+});
+
+describe('student assignments loader — next due', () => {
+  it('asks upNext for the soonest-due row, before a quiz score is stripped', async () => {
+    const rows = [row('repo-open', 'REPO', false), row('quiz-done', 'QUIZ', true)];
+    listForStudentMock.mockResolvedValue(rows);
+    upNextMock.mockReturnValue([]);
+
+    await (
+      await loader(loaderArgs())
+    ).data;
+
+    expect(upNextMock).toHaveBeenCalledWith(rows, 1);
+  });
+
+  it("names upNext's own pick as nextDue, trimmed to what the tile shows", async () => {
+    listForStudentMock.mockResolvedValue([row('repo-open', 'REPO', false)]);
+    upNextMock.mockReturnValue([
+      {
+        assignmentId: 'repo-open',
+        title: 'Lab 1',
+        href: '/student/test-class/assignments/repo-open',
+        deadline: '2026-12-10T20:00:00.000Z',
+        score: 99,
+      },
+    ]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.nextDue).toEqual({
+      title: 'Lab 1',
+      deadline: '2026-12-10T20:00:00.000Z',
+    });
+  });
+
+  it('is null when nothing is due (all caught up, or nothing tracked)', async () => {
+    listForStudentMock.mockResolvedValue([row('form-public-open', 'FORM', false, null, false)]);
+    upNextMock.mockReturnValue([]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.nextDue).toBeNull();
   });
 });
 
@@ -264,7 +323,7 @@ describe('student assignments loader — linked pages and decks', () => {
       ['repo-open', []],
       ['quiz-done', []],
     ]);
-    expect(data.counts).toEqual({ completed: 1, current: 1, total: 2 });
+    expect(data.counts).toEqual({ completed: 1, current: 1, total: 2, dueThisWeek: 0 });
     expect(data.balance).toBe(50);
     expect(logged).toHaveBeenCalledWith(
       '[student assignments] linked materials failed',

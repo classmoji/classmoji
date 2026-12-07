@@ -445,7 +445,7 @@ const STUDENT_STEPS: FeatureStep[] = [
     placement: 'bottom',
     title: 'Your progress',
     description:
-      'This bar shows at a glance how much of your work is finished or closed and how much is still to do, and the tabs below switch between the two. Where a repository assignment has a GitHub issue, you submit it by closing that issue.',
+      'These show your soonest deadline, how much of your work is finished or closed, how much is still to do, and your extension token balance; the tabs below switch between finished and not. Where a repository assignment has a GitHub issue, you submit it by closing that issue.',
   },
   {
     link: '/assignments',

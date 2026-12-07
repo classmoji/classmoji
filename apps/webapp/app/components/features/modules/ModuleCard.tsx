@@ -43,6 +43,8 @@ import {
 import AddContentItemModal from './AddContentItemModal';
 import { mergeDragProps, type CourseworkCardDrag } from './useCourseworkDrag';
 import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
+import { withNavFrom } from '~/utils/navFrom';
+import { withPagesBackLink } from '~/utils/pagesBackLink';
 import {
   TYPE_META,
   describeItem,
@@ -554,15 +556,15 @@ const ModuleCard = ({
     // so every kind resolves to the assignment page — which is the one they
     // came for: the roster with each submission's state and grade.
     if (!canEdit) {
-      navigate(`/${rolePrefix}/${classSlug}/assignments/${a.id}`);
+      navigate(withNavFrom(`/${rolePrefix}/${classSlug}/assignments/${a.id}`, 'modules'));
       return;
     }
     if (a.type === 'REPO' && a.repository) {
-      navigate(`/${rolePrefix}/${classSlug}/assignments/${a.id}`);
+      navigate(withNavFrom(`/${rolePrefix}/${classSlug}/assignments/${a.id}`, 'modules'));
     } else if (a.type === 'QUIZ' && a.quiz && quizzesVisible) {
-      navigate(`/${rolePrefix}/${classSlug}/quizzes/${a.quiz.id}`);
+      navigate(withNavFrom(`/${rolePrefix}/${classSlug}/quizzes/${a.quiz.id}`, 'modules'));
     } else if (a.type === 'FORM') {
-      navigate(formHref(a));
+      navigate(withPagesBackLink(formHref(a), 'Modules', `/${rolePrefix}/${classSlug}/modules`));
     } else {
       openAssignmentModal(undefined, a);
     }
@@ -718,7 +720,13 @@ const ModuleCard = ({
               const { label, published } = describeItem(item);
               const edit = () => {
                 if (item.item_type === 'PAGE' && item.page) {
-                  navigate(`/${rolePrefix}/${classSlug}/pages/${item.page.id}`);
+                  // `moduleId` lets the page's breadcrumb say "Modules /
+                  // {this module}" instead of falling back to generic
+                  // "Pages" — same treatment as StudentModuleCard's own
+                  // page rows.
+                  navigate(
+                    `/${rolePrefix}/${classSlug}/pages/${item.page.id}?moduleId=${encodeURIComponent(module.id)}`
+                  );
                 } else if (item.item_type === 'SLIDE' && item.slide) {
                   window.open(`${slidesUrl}/${item.slide.id}`, '_blank');
                 } else if (item.item_type === 'QUIZ' && quizzesVisible) {
@@ -779,6 +787,15 @@ const ModuleCard = ({
               const needsRepo = repoId
                 ? !(repositories.find(r => r.id === repoId)?.is_published ?? false)
                 : false;
+              // The resolved instructions page (the pin, else the first
+              // linked page) sorts first already — `pages` carries the full
+              // page row here, unlike the flat Assignments list's. Named in
+              // the Publish confirm only when it's still a draft.
+              const instructionsPage = a.type === 'REPO' ? a.pages?.[0]?.page : undefined;
+              const instructionsPageDraft =
+                instructionsPage?.is_draft && instructionsPage.title
+                  ? { title: instructionsPage.title }
+                  : undefined;
               return (
                 <ItemRow
                   key={`assignment-${a.id}`}
@@ -812,6 +829,7 @@ const ModuleCard = ({
                               assignmentPublished: a.is_published,
                               kind: a.type,
                               opensAt: a.release_at,
+                              instructionsPageDraft,
                             }),
                         }
                       : repoId

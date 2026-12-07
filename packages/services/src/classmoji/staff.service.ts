@@ -79,6 +79,12 @@ export interface AddStaffResult {
   role: StaffRole;
   /** true when the user was already in the GitHub org (team-added + activated). */
   alreadyOrgMember: boolean;
+  /**
+   * false when the user was already in the org and the run that accepts their
+   * membership could not be queued: the membership is made, still pending.
+   * Absent otherwise.
+   */
+  activationQueued?: false;
 }
 
 export interface RemoveStaffResult {
@@ -255,6 +261,7 @@ export const addStaff = async ({
       login: result.login,
       role: result.role,
       already_org_member: result.alreadyOrgMember,
+      ...(result.activationQueued === false ? { activation_queued: false } : {}),
     },
   });
   return { ...result, audit };
@@ -462,13 +469,25 @@ const addStaffMembership = async ({
   }
 
   // Already-in-org staff get no `member_added` webhook, so flip
-  // has_accepted_invite now that the membership exists.
+  // has_accepted_invite now that the membership exists. The membership is
+  // made: a run that cannot be queued does not undo the add. It is reported,
+  // and the membership stays pending; in an active, non-archived Github class
+  // (not the example) the class picker accepts it on the person's next visit.
+  let activationQueued = true;
   if (alreadyMember) {
-    await tasks.trigger('activate_membership', {
-      login: gitUser.login,
-      ...(gitOrganization.provider === 'GITHUB' ? { githubUserId: gitUserId } : {}),
-      gitOrganizationId: gitOrganization.id,
-    });
+    try {
+      await tasks.trigger('activate_membership', {
+        login: gitUser.login,
+        ...(gitOrganization.provider === 'GITHUB' ? { githubUserId: gitUserId } : {}),
+        gitOrganizationId: gitOrganization.id,
+      });
+    } catch (error: unknown) {
+      activationQueued = false;
+      reportError(error, {
+        surface: 'staff.activate',
+        tags: { classroom_id: classroom.id, user_id: user.id },
+      });
+    }
   }
 
   return {
@@ -479,6 +498,7 @@ const addStaffMembership = async ({
     name: user.name,
     role,
     alreadyOrgMember: alreadyMember,
+    ...(activationQueued ? {} : { activationQueued: false as const }),
   };
 };
 

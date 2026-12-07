@@ -55,6 +55,8 @@
 import getPrisma from '@classmoji/database';
 
 import * as contentManifestService from './contentManifest.service.ts';
+import { pinInstructionsPage } from './assignment.service.ts';
+import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 
 /** Which kind of content is being linked. */
 export type ResourceLinkResourceType = 'page' | 'slide';
@@ -277,6 +279,51 @@ async function nextQuizMaterialOrder(quizId: string): Promise<number> {
 }
 
 /**
+ * Keep a REPO assignment's "instructions page" pin in step with its linked
+ * pages, the same way the assignment form does: whenever the assignment has
+ * no explicit pin (`PageLink.order < 0`), pin whichever linked page currently
+ * sorts first — `order asc, created_at asc, id asc`, the same tiebreak
+ * `page.findFirstLinkedByAssignmentIds` uses. A no-op when a pin already
+ * exists (an explicit choice is never overridden here) or when the
+ * assignment has no linked page left to pin.
+ *
+ * Called after every add/remove of a page↔assignment link, so a page linked
+ * or unlinked through `resource_link_add`/`resource_link_remove` (MCP, and
+ * the webapp's Resources kanban, which shares this service) keeps the same
+ * "always pinned once something is linked" guarantee the assignment form's
+ * own "Instructions page" field keeps — there is one definition of "first
+ * linked page" for a REPO assignment, not one the form enforces and another
+ * every other writer leaves to chance.
+ *
+ * Scoped to `classroomId` like every other check in this file: an
+ * `assignmentId` that does not resolve in this classroom (a corrupt link
+ * from another writer, see `toSummary`) is left alone rather than acted on.
+ */
+async function maintainInstructionsPin(classroomId: string, assignmentId: string): Promise<void> {
+  const db = getPrisma();
+  const assignment = await db.assignment.findFirst({
+    where: { id: assignmentId, module: { classroom_id: classroomId }, type: 'REPO' },
+    select: { id: true },
+  });
+  if (!assignment) return;
+
+  const hasPin = await db.pageLink.findFirst({
+    where: { assignment_id: assignmentId, order: { lt: 0 } },
+    select: { id: true },
+  });
+  if (hasPin) return;
+
+  const first = await db.pageLink.findFirst({
+    where: { assignment_id: assignmentId },
+    orderBy: LINKED_RESOURCE_ORDER_BY,
+    select: { page_id: true },
+  });
+  if (!first) return;
+
+  await pinInstructionsPage(assignmentId, first.page_id, db);
+}
+
+/**
  * Rebuild and push the content manifest after a successful write.
  *
  * Best effort by contract: the manifest describes the link graph for the
@@ -383,6 +430,21 @@ export const addLink = async ({
     );
   }
 
+  // Keep the assignment's "instructions page" pin in step — see
+  // maintainInstructionsPin. Only a page↔assignment link can be one; a no-op
+  // otherwise, and a no-op when a pin already exists. Re-read this row's own
+  // `order` afterward: when the assignment had none linked before this call,
+  // the row just created IS the one that gets pinned, so the value already in
+  // `created` would otherwise be reported stale.
+  if (resourceType === 'page' && targetType === 'assignment') {
+    await maintainInstructionsPin(classroomId, targetId);
+    const refreshed = await db.pageLink.findUnique({
+      where: { id: created.id },
+      select: { order: true },
+    });
+    if (refreshed) created.order = refreshed.order;
+  }
+
   const manifestSynced = targetType === 'quiz' ? true : await syncManifest(classroomId);
 
   return {
@@ -429,11 +491,16 @@ export const removeLink = async ({
 
   let count: number;
   let isQuizLink = false;
+  let unlinkedAssignmentId: string | null = null;
   switch (resourceType) {
     case 'page': {
       const where = { id: linkId, page: { classroom_id: classroomId } };
-      const row = await db.pageLink.findFirst({ where, select: { quiz_id: true } });
+      const row = await db.pageLink.findFirst({
+        where,
+        select: { quiz_id: true, assignment_id: true },
+      });
       isQuizLink = Boolean(row?.quiz_id);
+      unlinkedAssignmentId = row?.assignment_id ?? null;
       ({ count } = await db.pageLink.deleteMany({ where }));
       break;
     }
@@ -456,6 +523,15 @@ export const removeLink = async ({
       'link_not_found',
       `[resourceLink] link ${linkId} not found in classroom ${classroomId}`
     );
+  }
+
+  // The row deleted may have been the pin itself — re-default to whichever
+  // linked page is now first, same as removing the last page from the
+  // assignment form's "Linked pages" re-defaults "Instructions page" rather
+  // than leaving it pointed at a page that is no longer linked. A no-op when
+  // another page is still pinned, or when nothing is linked anymore.
+  if (unlinkedAssignmentId) {
+    await maintainInstructionsPin(classroomId, unlinkedAssignmentId);
   }
 
   const manifestSynced = isQuizLink ? true : await syncManifest(classroomId);

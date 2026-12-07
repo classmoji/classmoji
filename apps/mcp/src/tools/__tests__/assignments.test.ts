@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   updateOptions: vi.fn(),
   recordGradesReleased: vi.fn(),
   assignmentMoveToModuleEnd: vi.fn(),
+  pinInstructionsPage: vi.fn(),
   quizzesVisible: vi.fn(),
   membershipFindByClassroomAndUser: vi.fn(),
   auditCreate: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock('@classmoji/services', () => ({
       },
       recordGradesReleased: (...a: unknown[]) => mocks.recordGradesReleased(...a),
       moveToModuleEnd: (...a: unknown[]) => mocks.assignmentMoveToModuleEnd(...a),
+      pinInstructionsPage: (...a: unknown[]) => mocks.pinInstructionsPage(...a),
     },
     entitlement: { quizzesVisible: (...a: unknown[]) => mocks.quizzesVisible(...a) },
     classroomMembership: {
@@ -1527,6 +1529,121 @@ describe('assignment_update: title and is_published', () => {
   });
 });
 
+describe('assignment_update: description (the issue body) (#968)', () => {
+  const ARGS = { classroom: 'org/winter-2025', assignment_id: 'asg-1' };
+
+  beforeEach(() => {
+    mocks.assignmentFindById.mockResolvedValue({
+      id: 'asg-1',
+      title: 'Final Demos',
+      type: 'REPO',
+      is_published: true,
+      description: 'Assignment here: https://notion.so/old-term',
+      module_id: 'mod-1',
+      module: { id: 'mod-1', title: 'Week 10', classroom_id: 'class-1' },
+      repository: { classroom_id: 'class-1' },
+    });
+    mocks.assignmentUpdate.mockImplementation(
+      async (id: string, data: Record<string, unknown>) => ({
+        id,
+        title: 'Final Demos',
+        is_published: true,
+        student_deadline: null,
+        weight: 10,
+        grades_released: false,
+        grader_deadline: null,
+        release_at: null,
+        tokens_per_hour: null,
+        description: 'Assignment here: https://notion.so/old-term',
+        ...data,
+      })
+    );
+    mocks.membershipFindByClassroomAndUser.mockResolvedValue(null);
+    // The values the write replaced, read under the row's lock.
+    mocks.assignmentPrevious.mockResolvedValue({
+      ...BEFORE,
+      description: 'Assignment here: https://notion.so/old-term',
+    });
+  });
+
+  it('OWNER replaces it, gets it back, and the audit row records only lengths', async () => {
+    const text = 'Demo your project in class on Tuesday.';
+    const payload = parse(await assignmentUpdateTool.handler({ ...ARGS, description: text }, CTX));
+
+    expect(mocks.assignmentUpdate).toHaveBeenCalledWith('asg-1', { description: text });
+    expect(payload.assignment.description).toBe(text);
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(audit.data).toMatchObject({
+      tool: 'assignment_update',
+      fields: ['description'],
+      values: { description_length: text.length },
+      previous: { description_length: 'Assignment here: https://notion.so/old-term'.length },
+    });
+    // Neither text, the new one nor the one it replaced.
+    expect(JSON.stringify(audit)).not.toContain('Tuesday');
+    expect(JSON.stringify(audit)).not.toContain('notion.so');
+  });
+
+  it('writes no row when the text is the same', async () => {
+    await assignmentUpdateTool.handler(
+      { ...ARGS, description: 'Assignment here: https://notion.so/old-term' },
+      CTX
+    );
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('records a clear as length 0, beside the length it replaced', async () => {
+    await assignmentUpdateTool.handler({ ...ARGS, description: '' }, CTX);
+    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(audit.data).toMatchObject({
+      fields: ['description'],
+      values: { description_length: 0 },
+      previous: { description_length: 'Assignment here: https://notion.so/old-term'.length },
+    });
+  });
+
+  it('records the description beside another field, each its own way', async () => {
+    await assignmentUpdateTool.handler({ ...ARGS, title: 'Demos', description: 'New' }, CTX);
+    const audit = mocks.auditCreate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(audit.data).toMatchObject({
+      fields: ['title', 'description'],
+      values: { title: 'Demos', description_length: 3 },
+    });
+    expect(audit.data.values).not.toHaveProperty('description');
+    expect(audit.data.previous).not.toHaveProperty('description');
+  });
+
+  it('clears it with an empty string', async () => {
+    await assignmentUpdateTool.handler({ ...ARGS, description: '' }, CTX);
+    expect(mocks.assignmentUpdate).toHaveBeenCalledWith('asg-1', { description: '' });
+  });
+
+  it('does not open issues again: an edit to a published assignment releases nothing', async () => {
+    await assignmentUpdateTool.handler({ ...ARGS, description: 'New text' }, CTX);
+    expect(mocks.openInRepos).not.toHaveBeenCalled();
+  });
+
+  it("refuses a TEACHER, as the web edit form is the owner's", async () => {
+    await expect(
+      assignmentUpdateTool.handler({ ...ARGS, description: 'x' }, TEACHER_CTX)
+    ).rejects.toMatchObject({ kind: 'forbidden' });
+    expect(mocks.assignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('caps it at 10,000 characters, as assignment_create does', () => {
+    const schema = assignmentUpdateTool.inputSchema.description as z.ZodTypeAny;
+    expect(schema.safeParse('a'.repeat(10000)).success).toBe(true);
+    expect(schema.safeParse('a'.repeat(10001)).success).toBe(false);
+  });
+
+  it('says that open issues keep their old body', () => {
+    const field = assignmentUpdateTool.inputSchema.description as z.ZodTypeAny;
+    expect(field.description).toMatch(/never ones already open/);
+    expect(field.description).toMatch(/REPO mode opens no issue/);
+  });
+});
+
 describe('assignment_create and assignment_delete descriptions', () => {
   it('keep under the 1,500-byte connector limit', () => {
     for (const tool of [assignmentCreateTool, assignmentDeleteTool]) {
@@ -2083,5 +2200,106 @@ describe('feedback_place (where a repo assignment’s feedback reaches the stude
     expect(assignmentCreateTool.description).toContain('feedback_place');
     expect(new TextEncoder().encode(assignmentUpdateTool.description).length).toBeLessThan(1500);
     expect(new TextEncoder().encode(assignmentCreateTool.description).length).toBeLessThan(1500);
+  });
+});
+
+describe('instructions_page_id (which linked page is the instructions page students see)', () => {
+  const UPDATE_ARGS = { classroom: 'org/winter-2025', assignment_id: 'asg-1' };
+  const ROW = {
+    id: 'asg-1',
+    title: 'Lab 3',
+    module_id: 'mod-1',
+    module: { id: 'mod-1', title: 'Week 1', classroom_id: 'class-1' },
+    student_deadline: null,
+    weight: 100,
+    grades_released: false,
+    grader_deadline: null,
+    release_at: null,
+    tokens_per_hour: null,
+  };
+  const REPO_ROW = {
+    ...ROW,
+    type: 'REPO',
+    submission_mode: 'ISSUE',
+    feedback_place: 'IN_APP',
+    repository: { classroom_id: 'class-1' },
+  };
+  const QUIZ_ROW = { ...ROW, type: 'QUIZ', feedback_place: 'IN_APP', repository: null };
+
+  /** The ASSIGNMENT rows the tool wrote. */
+  const assignmentRows = () =>
+    mocks.auditCreate.mock.calls
+      .map(([r]) => r as { resource_type: string; action: string; data: Record<string, unknown> })
+      .filter(r => r.resource_type === 'ASSIGNMENT');
+
+  it('pins it (owner, repo assignment) and records the row', async () => {
+    mocks.assignmentFindById.mockResolvedValue(REPO_ROW);
+
+    const payload = parse(
+      await assignmentUpdateTool.handler(
+        { ...UPDATE_ARGS, instructions_page_id: 'page-b' },
+        CTX
+      )
+    );
+
+    expect(payload.success).toBe(true);
+    expect(mocks.pinInstructionsPage).toHaveBeenCalledWith('asg-1', 'page-b');
+    expect(assignmentRows()[0]).toMatchObject({
+      action: 'UPDATE',
+      data: { tool: 'assignment_update', fields: ['instructions_page_id'] },
+    });
+    // Not a column write: the generic update path is never asked to touch it.
+    expect(mocks.assignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('clears it with null', async () => {
+    mocks.assignmentFindById.mockResolvedValue(REPO_ROW);
+
+    await assignmentUpdateTool.handler({ ...UPDATE_ARGS, instructions_page_id: null }, CTX);
+
+    expect(mocks.pinInstructionsPage).toHaveBeenCalledWith('asg-1', null);
+  });
+
+  it('refuses it on a non-repo assignment, before pinning', async () => {
+    mocks.assignmentFindById.mockResolvedValue(QUIZ_ROW);
+    mocks.quizzesVisible.mockResolvedValue(true);
+
+    await expect(
+      assignmentUpdateTool.handler({ ...UPDATE_ARGS, instructions_page_id: 'page-b' }, CTX)
+    ).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message: expect.stringMatching(/instructions_page_id is for repo assignments/),
+    });
+    expect(mocks.pinInstructionsPage).not.toHaveBeenCalled();
+  });
+
+  it('refuses a TEACHER: the pin is the owner’s', async () => {
+    mocks.assignmentFindById.mockResolvedValue(REPO_ROW);
+
+    await expect(
+      assignmentUpdateTool.handler(
+        { ...UPDATE_ARGS, instructions_page_id: 'page-b' },
+        TEACHER_CTX
+      )
+    ).rejects.toMatchObject({
+      kind: 'forbidden',
+      message: expect.stringMatching(/Only the classroom owner can update: instructions_page_id/),
+    });
+    expect(mocks.pinInstructionsPage).not.toHaveBeenCalled();
+  });
+
+  it("maps the service's validation Error (not one of the assignment's linked pages) to invalid_params", async () => {
+    mocks.assignmentFindById.mockResolvedValue(REPO_ROW);
+    mocks.pinInstructionsPage.mockRejectedValue(
+      new Error("The instructions page must be one of the assignment's linked pages")
+    );
+
+    await expect(
+      assignmentUpdateTool.handler({ ...UPDATE_ARGS, instructions_page_id: 'page-x' }, CTX)
+    ).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message: expect.stringMatching(/must be one of the assignment's linked pages/),
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 });
