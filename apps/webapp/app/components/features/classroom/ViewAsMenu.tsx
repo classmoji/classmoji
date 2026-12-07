@@ -15,13 +15,6 @@ export interface ViewAsMembership {
   organization: { id: string | number };
 }
 
-const HINTS: Record<StaffOrStudent, string> = {
-  OWNER: 'Settings, staff, everything',
-  TEACHER: 'Teaching and grading',
-  ASSISTANT: 'Your grading queue',
-  STUDENT: 'Enrolled student',
-};
-
 /** Where a role opens a class: students at the class root, staff on the dashboard. */
 export const classHomeFor = (role: string, classSlug: string) => {
   const path = (roleSettings as Record<string, { path: string } | undefined>)[role]?.path;
@@ -69,19 +62,16 @@ export function ViewAsMenu({
             type: 'group',
             label: (
               <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
-                View this class as
+                Switch role
               </span>
             ),
             children: rows.map(r => ({
               key: String(r.id),
               onClick: () => navigate(classHomeFor(r.role, classSlug)),
               label: (
-                <span className="flex items-center gap-2.5 min-w-[230px] py-0.5">
-                  <RoleChip role={r.role as StaffOrStudent} />
-                  <span className="flex-1 text-sm text-ink-2">
-                    {r.is_test_student
-                      ? 'Student view (your test student)'
-                      : HINTS[r.role as StaffOrStudent]}
+                <span className="flex items-center gap-2.5 min-w-[140px] py-0.5">
+                  <span className="flex-1">
+                    <RoleChip role={r.role as StaffOrStudent} />
                   </span>
                   {r.id === current.id && (
                     <IconCheck size={16} className="text-[var(--accent)]" aria-hidden />
