@@ -138,7 +138,12 @@ describe('pinInstructionsPage (direct)', () => {
       data: { order: 0 },
     });
     expect(mocks.pageLinkFindFirst).toHaveBeenCalledWith({
-      where: { assignment_id: 'a-1', page_id: 'page-b' },
+      where: {
+        assignment_id: 'a-1',
+        page_id: 'page-b',
+        // Only a page of the assignment's own classroom can be its pin.
+        page: { classroom: { modules: { some: { assignments: { some: { id: 'a-1' } } } } } },
+      },
       select: { id: true },
     });
     expect(mocks.pageLinkUpdate).toHaveBeenCalledWith({

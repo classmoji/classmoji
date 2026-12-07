@@ -190,7 +190,7 @@ describe('sectionViewer (the one reader rule)', () => {
 
 describe('sectionViewer: roleCeiling (same identity, never a higher effective role)', () => {
   const row = (role: string, accepted = true) => ({ role, has_accepted_invite: accepted });
-  const viewerOf = async (rows: unknown[], roleCeiling: string) => {
+  const viewerOf = async (rows: unknown[], roleCeiling: 'ASSISTANT' | 'STUDENT') => {
     db.membershipFindMany.mockResolvedValue(rows);
     return sections.sectionViewer({ userId: 'u-1', classroomId: 'c-1', roleCeiling });
   };

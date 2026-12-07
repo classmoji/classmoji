@@ -153,7 +153,13 @@ const LIST_INCLUDE = {
   // the one place the modal reads today's pin from (see
   // AssignmentFormModal's `instructions_page_id` prefill: whichever linked
   // page sorts below 0).
-  pages: { select: { page: { select: { id: true } }, order: true } },
+  // In the order readers see them (the pin first, then oldest), so the modal's
+  // default instructions page on an assignment with no pin is the page
+  // students already see, never an arbitrary database order.
+  pages: {
+    select: { page: { select: { id: true } }, order: true },
+    orderBy: [{ order: 'asc' }, { created_at: 'asc' }, { id: 'asc' }],
+  },
   slides: { select: { slide: { select: { id: true } } } },
   module: { select: { id: true, title: true, slug: true, position: true } },
   repository: {
@@ -927,7 +933,13 @@ export const pinInstructionsPage = async (
   });
   if (instructionsPageId === null) return;
   const link = await prisma.pageLink.findFirst({
-    where: { assignment_id: assignmentId, page_id: instructionsPageId },
+    where: {
+      assignment_id: assignmentId,
+      page_id: instructionsPageId,
+      // Only a page of the assignment's own classroom: a link row to another
+      // classroom's page (which no write path should make) never becomes a pin.
+      page: { classroom: { modules: { some: { assignments: { some: { id: assignmentId } } } } } },
+    },
     select: { id: true },
   });
   if (!link) {
