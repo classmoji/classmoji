@@ -471,6 +471,8 @@ describe('AssignmentsTabsCard', () => {
       expect(html).toMatch(
         /href="https:\/\/github.com\/org\/lab-ada\/issues\/3" target="_blank"[^>]*data-testid="student-feedback-issue-icon"/
       );
+      // "Read feedback on the issue": parallel to the in-app icon's "Read feedback".
+      expect(html).toContain('aria-label="Read feedback on the issue"');
     });
 
     it('nothing when there is none to read (unreleased, or no text)', () => {

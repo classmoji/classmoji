@@ -701,14 +701,19 @@ export const StudentFeedbackLine = ({
   if (feedback.place === 'ISSUE') {
     const label = `Feedback on the ${terms.issue}`;
     if (compact) {
+      // "Read feedback on the issue": parallel to the in-app tooltip's "Read
+      // feedback" below, since both are the same affordance (an icon whose
+      // tooltip names the action a click takes) — the plain `label` below is
+      // a statement on the row itself, which needs no "Read" verb.
+      const tooltipLabel = `Read feedback on the ${terms.issue}`;
       return (
         <span className="inline-flex shrink-0 items-center">
-          <Tooltip title={label}>
+          <Tooltip title={tooltipLabel}>
             <a
               href={feedback.url}
               target="_blank"
               rel="noreferrer"
-              aria-label={label}
+              aria-label={tooltipLabel}
               className={compactIconClass}
               data-testid="student-feedback-issue-icon"
             >
