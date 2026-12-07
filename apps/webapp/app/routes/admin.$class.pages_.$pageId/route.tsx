@@ -199,12 +199,28 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   // The app's resolved appearance; the iframe's only channel for it is its src.
   const { isDarkMode } = useDarkMode();
   const theme = isDarkMode ? 'dark' : 'light';
+
+  // The page the frame was loaded with. A page link followed INSIDE the editor
+  // moves this route to that page (below), so the header's status and menu
+  // controls act on the page on screen; the frame is already showing it, so it
+  // keeps its document instead of loading it again. Any other change of page
+  // (the breadcrumb, the browser's back button) loads the frame anew.
+  const navigatedInFrame = useRef<string | null>(null);
+  const [framePageId, setFramePageId] = useState(page.id);
+  useEffect(() => {
+    if (navigatedInFrame.current === page.id) return;
+    navigatedInFrame.current = null;
+    setFramePageId(page.id);
+  }, [page.id]);
+
   // The iframe itself remounts on either (its `key` below) — the new page's
   // card must not briefly show the one it replaced at the wrong height.
-  useEffect(() => setFrameHeight(null), [page.id, theme]);
+  useEffect(() => setFrameHeight(null), [framePageId, theme]);
 
   // Where the editor is, which only its nav pings can tell (the frame is
   // cross-origin): following a page link inside it changes the title here.
+  const pageIdRef = useRef(page.id);
+  pageIdRef.current = page.id;
   const [current, setCurrent] = useState({ pageId: page.id, title: page.title });
   useEffect(() => setCurrent({ pageId: page.id, title: page.title }), [page.id, page.title]);
   useAskMojiViewing({ kind: 'page', id: current.pageId, title: current.title });
@@ -300,8 +316,15 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       if (message.type !== 'classmoji:page-nav') return;
       const nav = message as PageNavMessage;
       setCurrent(previous => ({ pageId: nav.pageId, title: nav.title || previous.title }));
+      // Another page, opened by a link inside the editor: this route follows it,
+      // so its loader reloads the header (status, menu switch, dates) for that
+      // page. Without it those controls kept changing the page first opened.
+      if (nav.pageId !== pageIdRef.current) {
+        navigatedInFrame.current = nav.pageId;
+        navigate(`${listPath}/${nav.pageId}`);
+      }
     },
-    [pagesOrigin, classSlug]
+    [pagesOrigin, classSlug, listPath, navigate]
   );
   useEffect(() => {
     window.addEventListener('message', onMessage);
@@ -357,7 +380,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
     ? buildEmbedUrl({
         pagesUrl,
         classSlug,
-        pageRef: page.id,
+        pageRef: framePageId,
         parentOrigin,
         theme,
         coverHost: true,
@@ -568,7 +591,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
           )}
           {src ? (
             <iframe
-              key={`${page.id}:${theme}`}
+              key={`${framePageId}:${theme}`}
               ref={frameRef}
               src={src}
               title={current.title || 'Page'}

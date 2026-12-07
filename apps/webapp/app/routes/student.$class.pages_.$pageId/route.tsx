@@ -166,7 +166,6 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
           showTitle={false}
           autoHeight
           roleCeiling={rolePrefix === 'assistant' ? 'ASSISTANT' : 'STUDENT'}
-          comments={rolePrefix === 'assistant'}
         />
       </div>
     </div>
