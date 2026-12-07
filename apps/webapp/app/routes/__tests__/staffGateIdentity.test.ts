@@ -150,7 +150,7 @@ beforeAll(async () => {
       'assistant.$class_.regrade-requests',
       'assistant.$class_.repos',
       'teacher',
-      'admin.$class.pages.$pageId',
+      'admin.$class.pages_.$pageId',
       'student.$class.modules',
     ].map(route => import(`../${route}/route.tsx`))
   );
@@ -194,7 +194,7 @@ describe('teaching-team gates name the resource they guard', () => {
 
 describe('the pages editor hand-off names PAGES', () => {
   it('no longer falls back to the CLASSROOM_ACCESS catch-all', async () => {
-    await runLoader('admin.$class.pages.$pageId', `/teacher/${CLASS_SLUG}/pages/page-1`);
+    await runLoader('admin.$class.pages_.$pageId', `/teacher/${CLASS_SLUG}/pages/page-1`);
 
     expect(accessOptions()).toMatchObject({
       resourceType: 'PAGES',

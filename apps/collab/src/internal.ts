@@ -203,7 +203,8 @@ function requireCover(value: unknown): PageCoverImage | null {
       message: 'coverImage must be { url, position } or null',
     });
   }
-  return { url: cover.url, position: cover.position };
+  const style = cover.style === 'inset' || cover.style === 'glass' ? cover.style : undefined;
+  return { url: cover.url, position: cover.position, ...(style ? { style } : {}) };
 }
 
 type Route =

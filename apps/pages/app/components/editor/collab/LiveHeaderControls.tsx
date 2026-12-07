@@ -9,6 +9,7 @@ import {
 
 import {
   SYNC_STATUS_LABEL,
+  SYNC_STATUS_TOOLTIP,
   initialsOf,
   peerLabel,
   savedToGitHubAnnouncement,
@@ -18,6 +19,7 @@ import {
   type SyncStatus,
 } from '~/utils/collab.ts';
 import { useDisplayedSyncStatus } from '~/hooks/useDisplayedSyncStatus.ts';
+import { Tooltip } from '~/components/ui/Tooltip.tsx';
 
 import SaveVersionPopover from './SaveVersionPopover.tsx';
 
@@ -55,6 +57,35 @@ function StatusIcon({ status }: { status: SyncStatus }) {
   return <IconRefresh size={16} className="motion-safe:animate-spin" aria-hidden />;
 }
 
+/**
+ * The cloud icon + "Synced"/"Syncing…"/"Offline" label, on its own: besides
+ * living here as part of the full control, the embedded editor's floating
+ * toolbar (route.tsx) renders this exact piece next to "Save version" and
+ * the comments button, so the two surfaces can never drift on what "Synced"
+ * looks like or means. One size everywhere: the floating toolbar's "Save
+ * version"/"Saved" button renders at the same size regardless of its own
+ * text-size class (a `font: inherit` reset on `button` beats it), so a
+ * smaller "compact" size here would only read as mismatched next to it.
+ */
+export function SyncStatusIndicator({ status }: { status: SyncStatus }) {
+  // Debounced for display only: a keystroke's round trip never flashes it.
+  const shownStatus = useDisplayedSyncStatus(status);
+  return (
+    <Tooltip label={SYNC_STATUS_TOOLTIP[shownStatus]} align="end">
+      <span
+        role="status"
+        aria-live="polite"
+        className={`flex cursor-default items-center gap-1 px-1 py-0.5 text-sm ${statusStyle[shownStatus]}`}
+        data-testid="live-sync-status"
+        data-status={shownStatus}
+      >
+        <StatusIcon status={shownStatus} />
+        {SYNC_STATUS_LABEL[shownStatus]}
+      </span>
+    </Tooltip>
+  );
+}
+
 /** Re-render every `ms` so a relative time stays true. */
 function useNow(ms: number): number {
   const [now, setNow] = useState(() => Date.now());
@@ -66,15 +97,26 @@ function useNow(ms: number): number {
 }
 
 /** One person (or agent) on the page. */
-export function PeerAvatar({ peer }: { peer: CollabPeer }) {
+export function PeerAvatar({
+  peer,
+  ring = true,
+  size = 'sm',
+}: {
+  peer: CollabPeer;
+  /** False on the embedded floating toolbar: just the color fill, no separating ring. */
+  ring?: boolean;
+  /** 'md' on the embedded floating toolbar, which has room for a bigger avatar. */
+  size?: 'sm' | 'md';
+}) {
   const label = peerLabel(peer);
+  const dims = size === 'md' ? 'h-7 w-7 text-xs' : 'h-6 w-6 text-[10px]';
   return (
     <span
       role="img"
       title={label}
       aria-label={label}
       data-agent={peer.agent ? 'true' : undefined}
-      className="relative inline-flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-semibold text-white ring-2 ring-white dark:ring-[#191919]"
+      className={`relative inline-flex items-center justify-center rounded-full font-semibold text-white ${dims} ${ring ? 'ring-2 ring-white dark:ring-[#191919]' : ''}`}
       style={{ backgroundColor: peer.color }}
     >
       <span aria-hidden>{initialsOf(peer.name)}</span>
@@ -112,8 +154,6 @@ const LiveHeaderControls = ({
   // Announced on its own, without the relative time: the visible line
   // re-renders on the clock, and a screen reader must not hear every tick.
   const savedAnnouncement = savedToGitHubAnnouncement(saved);
-  // Debounced for display only: a keystroke's round trip never flashes it.
-  const shownStatus = useDisplayedSyncStatus(syncStatus);
 
   return (
     <div
@@ -138,35 +178,27 @@ const LiveHeaderControls = ({
         </div>
       )}
 
-      <span
-        role="status"
-        aria-live="polite"
-        className={`flex items-center gap-1 ${statusStyle[shownStatus]}`}
-        data-testid="live-sync-status"
-        data-status={shownStatus}
-      >
-        <StatusIcon status={shownStatus} />
-        {SYNC_STATUS_LABEL[shownStatus]}
-      </span>
+      <SyncStatusIndicator status={syncStatus} />
 
       <span role="status" aria-live="polite" className="sr-only">
         {savedAnnouncement}
       </span>
       {saved && (
-        <span
-          title={saved.title}
-          data-testid="live-saved-status"
-          data-tone={saved.tone}
-          data-edits-since={saved.editsSince ? 'true' : undefined}
-          className={`flex items-center gap-1 ${
-            saved.tone === 'saved'
-              ? 'text-gray-500 dark:text-gray-400'
-              : 'text-amber-600 dark:text-amber-400'
-          } ${compact ? 'hidden sm:flex' : ''}`}
-        >
-          <IconBrandGithub size={compact ? 12 : 14} aria-hidden />
-          {saved.label}
-        </span>
+        <Tooltip label={saved.title} align="end">
+          <span
+            data-testid="live-saved-status"
+            data-tone={saved.tone}
+            data-edits-since={saved.editsSince ? 'true' : undefined}
+            className={`flex cursor-default items-center gap-1 ${
+              saved.tone === 'saved'
+                ? 'text-gray-500 dark:text-gray-400'
+                : 'text-amber-600 dark:text-amber-400'
+            } ${compact ? 'hidden sm:flex' : ''}`}
+          >
+            <IconBrandGithub size={compact ? 12 : 14} aria-hidden />
+            {saved.label}
+          </span>
+        </Tooltip>
       )}
 
       {onSaveVersion && (

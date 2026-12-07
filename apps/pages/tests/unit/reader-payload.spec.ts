@@ -504,6 +504,26 @@ test.describe('buildReaderPayload — viewer A vs viewer B', () => {
     expect(calls.comments[1].unlockedSectionIds).toEqual([]);
   });
 
+  test('options.comments: false drops comments entirely for an accepted member — not just hidden, never fetched', async () => {
+    const { deps, calls } = fakes();
+    const payload = await buildReaderPayload(
+      input(viewer('student-a', STUDENT), {
+        options: { tier: 'week', previewActive: false, surface: 'app', comments: false },
+      }),
+      deps
+    );
+    expect(payload.readerComments).toBeUndefined();
+    expect(calls.comments).toHaveLength(0);
+    // Everything else about this member's reader is unaffected.
+    expect(payload.signInUrl).toBeNull();
+  });
+
+  test('comments default to on: an accepted member with no explicit option still gets them', async () => {
+    const { deps, calls } = fakes();
+    await buildReaderPayload(input(viewer('student-a', STUDENT)), deps);
+    expect(calls.comments).toHaveLength(1);
+  });
+
   test('a member sees members-only pages, marked; never drafts', async () => {
     const { deps } = fakes();
     const payload = await buildReaderPayload(input(viewer('student-a', STUDENT)), deps);
