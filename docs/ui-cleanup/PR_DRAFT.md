@@ -30,6 +30,12 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
   `type="primary"` (no screenshot: couldn't reproduce the popover's trigger condition in the dev
   seed data; verified by the same global-theme mechanism already confirmed live for every other
   `type="primary"` button on this branch, portaled or not).
+- `StatsCard.tsx`'s hover border referenced `primary-200`/`primary-900`, two Tailwind steps
+  `theme.css` never defines (only 50/100/500/600/700 exist) — confirmed via the live stylesheet that
+  Tailwind generated no CSS for them at all, so hovering a stats card never actually changed its
+  border color. Replaced with `hover:border-primary/40`, which needs no light/dark split since
+  `--accent` has one value in both modes (no screenshot: a hover-only border-opacity change doesn't
+  read in a static image — see How to test).
 
 ## Why?
 
@@ -71,7 +77,9 @@ dismisses normally on an outside click.
 2. Find a REPO assignment past its deadline, unsubmitted, with `tokens_per_hour` > 0 (classroom or
    assignment override) and a nonzero token balance; the student Assignments page's extension
    popover's "Purchase" button should be a solid green primary button, not gray.
-3.
+3. Open a staff member's report (`admin/:class/staff/:login`) and hover one of the stat cards at the
+   top — its border should tint faintly green, not stay unchanged.
+4.
 
 ## Checklist
 
