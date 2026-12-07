@@ -19,6 +19,11 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
 <!-- One bullet per fix, added as each lands. -->
 
 - Comment bubble no longer blocks the block drag-handle menu (see Screenshots).
+- Unified the brand green to `#21883d` (`packages/ui-components`'s `--accent`) everywhere: fixed
+  `config/theme.ts`'s drifted `PRIMARY_*`/`BRAND_*` constants, the root `ErrorBoundary`'s own
+  hardcoded `#1f883d`, and removed seven redundant inline-style overrides that pinned some primary
+  buttons to the stale hex and silently broke their hover/active states (no screenshot: the color
+  difference is 2/255 in one channel, invisible in a static image — see How to test).
 
 ## Why?
 
@@ -53,7 +58,10 @@ dismisses normally on an outside click.
 
 ## How to test
 
-1.
+1. Hover/click a "Save changes"/"Parse students"/"Add student(s)" button on the calendar event
+   modals, Extension Tokens "new", Students "add", or a Repository form's autograding-test modal —
+   each should be the same `#21883d` green as any other primary button, with a visible hover/active
+   darken (previously frozen by the inline style).
 2.
 3.
 
