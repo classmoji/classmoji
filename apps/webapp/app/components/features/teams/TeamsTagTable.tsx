@@ -195,7 +195,7 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
         return (
           <div className="flex flex-wrap gap-1">
             {tags.map(tag => (
-              <Tag key={tag.id} color="blue" className="mb-1">
+              <Tag key={tag.id} color="geekblue" className="mb-1">
                 #{tag.tag.name}
               </Tag>
             ))}
