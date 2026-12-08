@@ -386,57 +386,50 @@ export const isCurrentMonth = (date: DateInput, referenceDate: DateInput) => {
  * Session=Amber, Holiday/Other=Neutral, Deadline=Rose. SECTION and
  * REVIEW_SESSION are not real creatable `EventType` values today (only
  * OFFICE_HOURS | LECTURE | LAB | ASSESSMENT are) but keep a real tone here in
- * case something later reads these lookup tables for them. Read from the
- * shared CSS vars (tokens.css) via Tailwind arbitrary values, not a raw hex or
- * Tailwind's own color scale, so one token edit reaches the calendar too.
+ * case something later reads these lookup tables for them.
+ *
+ * The 4 functions below return real CSS classes (`.event-ink-<hue>` etc. in
+ * components.css), not a Tailwind arbitrary value built from this map at
+ * runtime (`bg-[var(--orchid-ink)]`) — Tailwind's JIT scanner only picks up
+ * class names it can find as a literal substring in the source, and a string
+ * assembled from a lookup table's value is never that, so every such class
+ * silently had no matching CSS. Real classes still read the same hue vars
+ * from one place (tokens.css), so a token edit still reaches the calendar.
  */
-const EVENT_TYPE_INK: Record<string, string> = {
-  OFFICE_HOURS: 'var(--orchid-ink)',
-  LECTURE: 'var(--indigo-ink)',
-  LAB: 'var(--teal-ink)',
-  SECTION: 'var(--teal-ink)',
-  ASSESSMENT: 'var(--honey-ink)',
-  REVIEW_SESSION: 'var(--amber-ink)',
-  HOLIDAY: 'var(--chip-neutral-ink)',
-  DEADLINE: 'var(--rose-ink)',
-  OTHER: 'var(--chip-neutral-ink)',
+const EVENT_TYPE_HUE: Record<string, string> = {
+  OFFICE_HOURS: 'orchid',
+  LECTURE: 'indigo',
+  LAB: 'teal',
+  SECTION: 'teal',
+  ASSESSMENT: 'honey',
+  REVIEW_SESSION: 'amber',
+  HOLIDAY: 'neutral',
+  DEADLINE: 'rose',
+  OTHER: 'neutral',
 };
 
-const EVENT_TYPE_BG: Record<string, string> = {
-  OFFICE_HOURS: 'var(--orchid-bg)',
-  LECTURE: 'var(--indigo-bg)',
-  LAB: 'var(--teal-bg)',
-  SECTION: 'var(--teal-bg)',
-  ASSESSMENT: 'var(--honey-bg)',
-  REVIEW_SESSION: 'var(--amber-bg)',
-  HOLIDAY: 'var(--chip-neutral-bg)',
-  DEADLINE: 'var(--rose-bg)',
-  OTHER: 'var(--chip-neutral-bg)',
-};
+const eventTypeHue = (eventType: string) => EVENT_TYPE_HUE[eventType] ?? EVENT_TYPE_HUE.OTHER;
 
 /**
  * Get Notion-style left border color for event type
  */
 export const getEventTypeBorderColor = (eventType: string) =>
-  `border-l-[${EVENT_TYPE_INK[eventType] ?? EVENT_TYPE_INK.OTHER}]`;
+  `event-border-${eventTypeHue(eventType)}`;
 
 /**
  * Get dot color for event type (for month view compact display)
  */
-export const getEventTypeDotColor = (eventType: string) =>
-  `bg-[${EVENT_TYPE_INK[eventType] ?? EVENT_TYPE_INK.OTHER}]`;
+export const getEventTypeDotColor = (eventType: string) => `event-dot-${eventTypeHue(eventType)}`;
 
 /**
  * Get light background color for event type (for month view event badges).
  * One class covers both themes: the var it reads is redefined under
  * `html.dark` in tokens.css.
  */
-export const getEventTypeLightBg = (eventType: string) =>
-  `bg-[${EVENT_TYPE_BG[eventType] ?? EVENT_TYPE_BG.OTHER}]`;
+export const getEventTypeLightBg = (eventType: string) => `event-bg-${eventTypeHue(eventType)}`;
 
 /**
  * Get text color for event type (for month view event badges). Same
  * one-class-covers-both-themes reasoning as `getEventTypeLightBg`.
  */
-export const getEventTypeDarkText = (eventType: string) =>
-  `text-[${EVENT_TYPE_INK[eventType] ?? EVENT_TYPE_INK.OTHER}]`;
+export const getEventTypeDarkText = (eventType: string) => `event-ink-${eventTypeHue(eventType)}`;

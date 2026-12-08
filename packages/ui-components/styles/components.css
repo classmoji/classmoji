@@ -258,6 +258,98 @@ html.dark .pill-capsule.pill-mint {
   background: oklch(78% 0.184 133.5 / 18%);
 }
 
+/* Event-type colors (calendar: EventCard's fill/border/text, the legend and
+   month-view dots). calendar/utils.ts used to build Tailwind arbitrary-value
+   classes at runtime (`bg-[${hueVar}]`) from a lookup table — Tailwind's JIT
+   scanner never sees that string as a literal anywhere in the source, so it
+   generated no CSS for any of them and every event rendered colorless. These
+   are real classes instead, still reading the same hue vars, so a token edit
+   still reaches the calendar from one place. */
+.event-ink-neutral {
+  color: var(--chip-neutral-ink);
+}
+.event-ink-honey {
+  color: var(--honey-ink);
+}
+.event-ink-teal {
+  color: var(--teal-ink);
+}
+.event-ink-amber {
+  color: var(--amber-ink);
+}
+.event-ink-rose {
+  color: var(--rose-ink);
+}
+.event-ink-indigo {
+  color: var(--indigo-ink);
+}
+.event-ink-orchid {
+  color: var(--orchid-ink);
+}
+.event-dot-neutral {
+  background-color: var(--chip-neutral-ink);
+}
+.event-dot-honey {
+  background-color: var(--honey-ink);
+}
+.event-dot-teal {
+  background-color: var(--teal-ink);
+}
+.event-dot-amber {
+  background-color: var(--amber-ink);
+}
+.event-dot-rose {
+  background-color: var(--rose-ink);
+}
+.event-dot-indigo {
+  background-color: var(--indigo-ink);
+}
+.event-dot-orchid {
+  background-color: var(--orchid-ink);
+}
+.event-border-neutral {
+  border-left-color: var(--chip-neutral-ink);
+}
+.event-border-honey {
+  border-left-color: var(--honey-ink);
+}
+.event-border-teal {
+  border-left-color: var(--teal-ink);
+}
+.event-border-amber {
+  border-left-color: var(--amber-ink);
+}
+.event-border-rose {
+  border-left-color: var(--rose-ink);
+}
+.event-border-indigo {
+  border-left-color: var(--indigo-ink);
+}
+.event-border-orchid {
+  border-left-color: var(--orchid-ink);
+}
+.event-bg-neutral {
+  background-color: var(--chip-neutral-bg);
+}
+.event-bg-honey {
+  background-color: var(--honey-bg);
+}
+.event-bg-teal {
+  background-color: var(--teal-bg);
+}
+.event-bg-amber {
+  background-color: var(--amber-bg);
+}
+.event-bg-rose {
+  background-color: var(--rose-bg);
+}
+.event-bg-indigo {
+  background-color: var(--indigo-bg);
+}
+.event-bg-orchid {
+  background-color: var(--orchid-bg);
+}
+
 /* Pastel filled event chip (calendar/dashboard week strip) */
 .evt {
   display: flex;
