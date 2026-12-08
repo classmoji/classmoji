@@ -1,7 +1,8 @@
 /**
  * The OAuth 2.1 server on a real Postgres:
  *   - packages/database/migrations/20261107180000_oauth2_provider_tables over
- *     the legacy (better-auth 1.4 `mcp` plugin) rows it copies;
+ *     the legacy (better-auth 1.4 `mcp` plugin) rows it copies, and
+ *     20261208120000_drop_oauth14_tables, which then drops the legacy tables;
  *   - then the REAL exported `auth` (../server.ts) on that database, over
  *     `auth.handler`: the authorization code and refresh grants end to end,
  *     the tokens they issue, the copied refresh tokens and client secrets, and
@@ -25,12 +26,16 @@
  * passes the variable on).
  *
  * Setup, in order:
- *   1. every migration before this one, then the legacy fixture below;
- *   2. this migration with a failing statement added before its COMMIT: the
- *      deploy must fail and leave none of its tables behind;
+ *   1. every migration before the copy migration, then the legacy fixture
+ *      below;
+ *   2. the copy migration with a failing statement added before its COMMIT:
+ *      the deploy must fail and leave none of its tables behind;
  *   3. `prisma migrate resolve --rolled-back` (the runbook step), then the
- *      real migration through `prisma migrate deploy`, with the database's
- *      time zone set to Asia/Tokyo meanwhile.
+ *      real copy migration through `prisma migrate deploy`, with the
+ *      database's time zone set to Asia/Tokyo meanwhile; then what the cases
+ *      need of the legacy tables, read with raw SQL;
+ *   4. every later migration, the drop migration among them. The cases that
+ *      read the copied rows run after it.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -135,6 +140,8 @@ vi.mock('@better-auth/cimd/node', async importOriginal => {
 });
 
 const MIGRATION = '20261107180000_oauth2_provider_tables';
+const DROP_MIGRATION = '20261208120000_drop_oauth14_tables';
+const LEGACY_TABLES = ['oauth_access_tokens', 'oauth_applications', 'oauth_consents'];
 const DATABASE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../../database');
 const PRISMA_CLI = createRequire(import.meta.url).resolve('prisma/build/index.js');
 
@@ -186,8 +193,12 @@ function assertThrowawayDatabase(url: string): void {
   }
 }
 
-/** A copy of packages/database (schema + migrations) to deploy from. */
-function migrationsCopy(dir: string, { through }: { through: 'before' | 'all' }): string {
+/**
+ * A copy of packages/database (schema + migrations) to deploy from: the
+ * migrations before the copy migration (`before`), through it (`copy`), or
+ * all of them.
+ */
+function migrationsCopy(dir: string, { through }: { through: 'before' | 'copy' | 'all' }): string {
   const target = join(dir, through);
   cpSync(join(DATABASE_DIR, 'schema.prisma'), join(target, 'schema.prisma'));
   cpSync(
@@ -197,6 +208,7 @@ function migrationsCopy(dir: string, { through }: { through: 'before' | 'all' })
   for (const entry of readdirSync(join(DATABASE_DIR, 'migrations'), { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     if (through === 'before' && entry.name >= MIGRATION) continue;
+    if (through === 'copy' && entry.name > MIGRATION) continue;
     cpSync(join(DATABASE_DIR, 'migrations', entry.name), join(target, 'migrations', entry.name), {
       recursive: true,
     });
@@ -218,11 +230,30 @@ function prisma(args: string[]): string {
   }
 }
 
+/** The public tables among `names` that exist, sorted. */
+async function existingTables(db: PrismaClient, names: string[]): Promise<string[]> {
+  const rows = await db.$queryRawUnsafe<{ name: string }[]>(
+    `SELECT table_name AS name FROM information_schema.tables
+     WHERE table_schema = 'public' AND table_name = ANY($1::text[])
+     ORDER BY table_name`,
+    names
+  );
+  return rows.map(r => r.name);
+}
+
 describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
   let db: PrismaClient;
   let work: string;
   let failedDeploy: string;
   let afterFailedDeploy: { tables: number; legacyApplications: number; recorded: unknown[] };
+  /** The legacy tables once the copy migration has run, before the drop. */
+  let legacy: {
+    applications: number;
+    consents: number;
+    access_tokens: number;
+    web_secret: string | null;
+  };
+  let legacyPubToken: { refresh_token_expires_at: Date; created_at: Date };
 
   beforeAll(async () => {
     assertThrowawayDatabase(DATABASE_URL!);
@@ -235,7 +266,7 @@ describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
     for (const statement of LEGACY_FIXTURE) await db.$executeRawUnsafe(statement);
 
     // A failing statement just before COMMIT: nothing may be left behind.
-    const failing = migrationsCopy(join(work, 'failing'), { through: 'all' });
+    const failing = migrationsCopy(join(work, 'failing'), { through: 'copy' });
     const failingFile = join(dirname(failing), 'migrations', MIGRATION, 'migration.sql');
     const sql = readFileSync(failingFile, 'utf8');
     expect(sql).toMatch(/\nCOMMIT;\n/);
@@ -263,7 +294,7 @@ describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
     // The runbook: mark the failed attempt rolled back, then deploy again.
     // On a database whose time zone is east of UTC: the migration writes
     // its timestamps in UTC whatever the server's setting.
-    const real = migrationsCopy(join(work, 'real'), { through: 'all' });
+    const real = migrationsCopy(join(work, 'real'), { through: 'copy' });
     prisma(['migrate', 'resolve', '--rolled-back', MIGRATION, '--schema', real]);
     const database = new URL(DATABASE_URL!).pathname.slice(1);
     await db.$executeRawUnsafe(`ALTER DATABASE "${database}" SET timezone TO 'Asia/Tokyo'`);
@@ -272,6 +303,24 @@ describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
     } finally {
       await db.$executeRawUnsafe(`ALTER DATABASE "${database}" RESET timezone`);
     }
+
+    // What the cases read of the legacy tables, before a later migration
+    // drops them (raw SQL: schema.prisma no longer describes them).
+    [legacy] = await db.$queryRawUnsafe<(typeof legacy)[]>(
+      `SELECT (SELECT count(*)::int FROM "oauth_applications") AS applications,
+              (SELECT count(*)::int FROM "oauth_consents") AS consents,
+              (SELECT count(*)::int FROM "oauth_access_tokens") AS access_tokens,
+              (SELECT "client_secret" FROM "oauth_applications"
+               WHERE "client_id" = 'webclient') AS web_secret`
+    );
+    [legacyPubToken] = await db.$queryRawUnsafe<(typeof legacyPubToken)[]>(
+      `SELECT "refresh_token_expires_at", "created_at" FROM "oauth_access_tokens"
+       WHERE "id" = 'tok-pub-live'`
+    );
+
+    // Every later migration, the drop of the legacy tables among them.
+    const later = migrationsCopy(join(work, 'later'), { through: 'all' });
+    prisma(['migrate', 'deploy', '--schema', later]);
   }, 300_000);
 
   afterAll(async () => {
@@ -287,14 +336,13 @@ describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
     expect(afterFailedDeploy.recorded).toEqual([{ unfinished: true, not_rolled_back: true }]);
   });
 
-  it('leaves the legacy tables as they were', async () => {
-    expect(await db.legacyOauthApplication.count()).toBe(6);
-    expect(await db.legacyOauthConsent.count()).toBe(5);
-    expect(await db.legacyOauthAccessToken.count()).toBe(9);
-    expect(
-      (await db.legacyOauthApplication.findUnique({ where: { clientId: 'webclient' } }))
-        ?.clientSecret
-    ).toBe('websecret-plaintext-abc');
+  it('leaves the legacy tables as they were', () => {
+    expect(legacy).toEqual({
+      applications: 6,
+      consents: 5,
+      access_tokens: 9,
+      web_secret: 'websecret-plaintext-abc',
+    });
   });
 
   it('copies every client except the Classmoji-owned ids, and reserves those disabled', async () => {
@@ -401,9 +449,8 @@ describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
     const pub = tokens.find(t => t.id === 'tok-pub-live')!;
     expect(pub.token).toBe(hashed('ref-pub-live'));
     expect(pub).toMatchObject({ sessionId: null, revoked: null, resources: [] });
-    const legacy = await db.legacyOauthAccessToken.findUnique({ where: { id: 'tok-pub-live' } });
-    expect(pub.expiresAt.getTime()).toBe(legacy!.refreshTokenExpiresAt.getTime());
-    expect(pub.createdAt.getTime()).toBe(legacy!.createdAt.getTime());
+    expect(pub.expiresAt.getTime()).toBe(legacyPubToken.refresh_token_expires_at.getTime());
+    expect(pub.createdAt.getTime()).toBe(legacyPubToken.created_at.getTime());
     // No access tokens are copied.
     expect(await db.oauthAccessToken.count()).toBe(0);
   });
@@ -416,6 +463,15 @@ describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
   it('creates the signing-key and internal-token tables empty', async () => {
     expect(await db.jwks.count()).toBe(0);
     expect(await db.mcpInternalToken.count()).toBe(0);
+  });
+
+  it('drops the legacy tables in a later migration', async () => {
+    expect(await existingTables(db, LEGACY_TABLES)).toEqual([]);
+    const recorded = await db.$queryRawUnsafe<unknown[]>(
+      `SELECT finished_at IS NOT NULL AS finished, rolled_back_at IS NULL AS not_rolled_back
+       FROM "_prisma_migrations" WHERE migration_name = '${DROP_MIGRATION}'`
+    );
+    expect(recorded).toEqual([{ finished: true, not_rolled_back: true }]);
   });
 
   it('leaves the database exactly as schema.prisma describes it', () => {
@@ -432,9 +488,16 @@ describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
       '--script',
     ]);
     const statements = drift.split('\n').filter(line => line.trim() && !line.startsWith('--'));
-    // `_page_slug_repairs` is an older migration's work table that
-    // schema.prisma never described; nothing else may differ.
-    expect(statements).toEqual(['DROP TABLE "_page_slug_repairs";']);
+    // Nothing else may differ:
+    //   - `forms.allow_multiple` stays in the database, unmapped, until a
+    //     migration of the forms work drops it (the comment on
+    //     `Form.responses_per_person` in schema.prisma);
+    //   - `_page_slug_repairs` is an older migration's work table that
+    //     schema.prisma never described.
+    expect(statements).toEqual([
+      'ALTER TABLE "forms" DROP COLUMN "allow_multiple";',
+      'DROP TABLE "_page_slug_repairs";',
+    ]);
   });
 });
 

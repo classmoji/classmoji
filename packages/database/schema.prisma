@@ -295,79 +295,12 @@ model Verification {
   @@map("verifications")
 }
 
-// The OAuth tables of better-auth 1.4's `mcp` plugin. No application code reads
-// or writes them (packages/auth's oauth2.integration test loads them to check
-// the copy into the 1.7 tables); they are kept only until the migration that
-// drops them. The Prisma models are named `Legacy*` because better-auth 1.7
-// uses the names `oauthAccessToken` and `oauthConsent` for tables of another
-// shape; the tables keep their names.
-
-model LegacyOauthApplication {
-  id           String   @id @default(uuid())
-  name         String
-  icon         String?
-  metadata     String?
-  clientId     String   @unique @map("client_id")
-  clientSecret String?  @map("client_secret")
-  redirectUrls String   @map("redirect_urls")
-  type         String
-  disabled     Boolean? @default(false)
-  userId       String?  @map("user_id")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
-
-  user          User?                    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  access_tokens LegacyOauthAccessToken[]
-  consents      LegacyOauthConsent[]
-
-  @@index([userId])
-  @@map("oauth_applications")
-}
-
-model LegacyOauthAccessToken {
-  id                    String   @id @default(uuid())
-  accessToken           String   @unique @map("access_token")
-  refreshToken          String   @unique @map("refresh_token")
-  accessTokenExpiresAt  DateTime @map("access_token_expires_at")
-  refreshTokenExpiresAt DateTime @map("refresh_token_expires_at")
-  clientId              String   @map("client_id")
-  userId                String?  @map("user_id")
-  scopes                String
-  createdAt             DateTime @default(now()) @map("created_at")
-  updatedAt             DateTime @default(now()) @updatedAt @map("updated_at")
-
-  application LegacyOauthApplication @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
-  user        User?                  @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([clientId])
-  @@index([userId])
-  @@map("oauth_access_tokens")
-}
-
-model LegacyOauthConsent {
-  id           String   @id @default(uuid())
-  clientId     String   @map("client_id")
-  userId       String   @map("user_id")
-  scopes       String
-  consentGiven Boolean  @map("consent_given")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
-
-  application LegacyOauthApplication @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
-  user        User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([clientId])
-  @@index([userId])
-  @@map("oauth_consents")
-}
-
 // The OAuth 2.1 authorization server for MCP clients: better-auth 1.7's
 // oauth-provider plugin (through @better-auth/mcp and @better-auth/cimd) and
 // the jwt plugin's signing keys. Fields and model names are better-auth's
 // (`auth generate` against the options in packages/auth/src/server.ts), so
-// they stay camelCase, with @map/@@map giving snake_case columns and tables;
-// the tables are `oauth2_*` so they never clash with the legacy `oauth_*`
-// ones above. better-auth checks these models against its own schema at
+// they stay camelCase, with @map/@@map giving snake_case columns and
+// `oauth2_*` tables. better-auth checks these models against its own schema at
 // startup and refuses auth requests on a mismatch
 // (packages/auth/src/__tests__/authSchema.test.ts pins it).
 // Secrets and tokens are stored hashed (SHA-256, base64url): client secrets,
@@ -654,9 +587,6 @@ model User {
   contributor_links             GitRepoContributorLink[]
   notifications                 Notification[]
   notification_preference       NotificationPreference?
-  legacy_oauth_applications     LegacyOauthApplication[]
-  legacy_oauth_access_tokens    LegacyOauthAccessToken[]
-  legacy_oauth_consents         LegacyOauthConsent[]
   oauth2_clients                OauthClient[]
   oauth2_refresh_tokens         OauthRefreshToken[]
   oauth2_access_tokens          OauthAccessToken[]
