@@ -767,7 +767,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       width: 150,
       dataIndex: 'lateHours',
       render: (lateHours: number | null, record: QuizStudent) => (
-        <span className="inline-flex items-center gap-2 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1 whitespace-nowrap">
           <LateCell hours={lateHours} waived={record.lateWaived} />
           {lateWaiver?.canWaive && waivable.has(record.userId) && (
             <QuizLateWaiverButton
