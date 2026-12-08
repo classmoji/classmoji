@@ -60,7 +60,7 @@
   /* Flat page background (no gradients). */
   --bg-page: #fafaf9;
 
-  --mint-bg: oklch(72.3% 0.219 149.579 / 10%);
+  --mint-bg: oklch(72.3% 0.219 149.579 / 8%);
   --mint-bord: oklch(72.3% 0.219 149.579 / 40%);
   --mint-ink: oklch(52.7% 0.154 150.069);
 
@@ -74,23 +74,23 @@
      not reconvert or approximate if you touch these. The hue/token/meaning
      reference table lives in packages/ui-components/DESIGN.md on
      docs/ui-design-language (this branch doesn't carry that file). */
-  --honey-bg: oklch(83% 0.19 85 / 20%);
+  --honey-bg: oklch(83% 0.19 85 / 18%);
   --honey-bord: oklch(83% 0.19 85 / 40%);
   --honey-ink: oklch(59% 0.15 72);
-  --amber-bg: oklch(70.5% 0.213 47.604 / 10%);
+  --amber-bg: oklch(70.5% 0.213 47.604 / 8%);
   --amber-bord: oklch(70.5% 0.213 47.604 / 40%);
   --amber-ink: oklch(55.3% 0.195 38.402);
-  --rose-bg: oklch(64.5% 0.246 16.439 / 10%);
+  --rose-bg: oklch(64.5% 0.246 16.439 / 8%);
   --rose-bord: oklch(64.5% 0.246 16.439 / 40%);
   --rose-ink: oklch(51.4% 0.222 16.935);
-  --indigo-bg: oklch(58.5% 0.233 277.117 / 10%);
+  --indigo-bg: oklch(58.5% 0.233 277.117 / 8%);
   --indigo-bord: oklch(58.5% 0.233 277.117 / 40%);
   --indigo-ink: oklch(45.7% 0.24 277.023);
-  --orchid-bg: oklch(62.7% 0.285 303.9 / 10%);
+  --orchid-bg: oklch(62.7% 0.285 303.9 / 8%);
   --orchid-bord: oklch(62.7% 0.285 303.9 / 40%);
   --orchid-ink: oklch(49.6% 0.285 301.924);
   /* Teal — EventChip (calendar) only; never offered for Tag/Role/Status use. */
-  --teal-bg: oklch(70.4% 0.14 182.503 / 10%);
+  --teal-bg: oklch(70.4% 0.14 182.503 / 8%);
   --teal-bord: oklch(70.4% 0.14 182.503 / 40%);
   --teal-ink: oklch(51.1% 0.096 186.391);
 
@@ -161,25 +161,25 @@ html[data-theme='dark'] {
   --accent-soft: #23204a;
   --accent-soft-2: #2e2a5e;
   --accent-ink: #b7b0ff;
-  --mint-bg: oklch(79.2% 0.209 151.711 / 15%);
+  --mint-bg: oklch(79.2% 0.209 151.711 / 13%);
   --mint-bord: oklch(79.2% 0.209 151.711 / 45%);
   --mint-ink: oklch(87.1% 0.15 154.449);
-  --honey-bg: oklch(82% 0.19 85 / 25%);
+  --honey-bg: oklch(82% 0.19 85 / 23%);
   --honey-bord: oklch(82% 0.19 85 / 45%);
   --honey-ink: oklch(90.5% 0.182 98.111);
-  --amber-bg: oklch(75% 0.183 55.934 / 15%);
+  --amber-bg: oklch(75% 0.183 55.934 / 13%);
   --amber-bord: oklch(75% 0.183 55.934 / 45%);
   --amber-ink: oklch(83.7% 0.128 66.29);
-  --rose-bg: oklch(71.2% 0.194 13.428 / 15%);
+  --rose-bg: oklch(71.2% 0.194 13.428 / 13%);
   --rose-bord: oklch(71.2% 0.194 13.428 / 45%);
   --rose-ink: oklch(81% 0.117 11.638);
-  --indigo-bg: oklch(67.3% 0.182 276.935 / 15%);
+  --indigo-bg: oklch(67.3% 0.182 276.935 / 13%);
   --indigo-bord: oklch(67.3% 0.182 276.935 / 45%);
   --indigo-ink: oklch(78.5% 0.115 274.713);
-  --orchid-bg: oklch(71.4% 0.223 305.504 / 15%);
+  --orchid-bg: oklch(71.4% 0.223 305.504 / 13%);
   --orchid-bord: oklch(71.4% 0.223 305.504 / 45%);
   --orchid-ink: oklch(82.7% 0.139 306.383);
-  --teal-bg: oklch(77.7% 0.152 181.912 / 15%);
+  --teal-bg: oklch(77.7% 0.152 181.912 / 13%);
   --teal-bord: oklch(77.7% 0.152 181.912 / 45%);
   --teal-ink: oklch(85.5% 0.138 181.071);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
