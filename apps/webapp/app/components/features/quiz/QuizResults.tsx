@@ -144,8 +144,14 @@ function QuizResults({
         }
         extra={slots?.headerExtra}
         // antd cuts a card title to one line; this one wraps, so a narrow
-        // drawer still shows the whole band.
-        styles={{ title: { whiteSpace: 'normal', overflow: 'visible', paddingBlock: 8 } }}
+        // drawer still shows the whole band. The header row wraps too, so the
+        // student's regrade control moves under the title instead of past the
+        // card's edge.
+        classNames={{ header: '[&>.ant-card-head-wrapper]:flex-wrap' }}
+        styles={{
+          title: { whiteSpace: 'normal', overflow: 'visible', paddingBlock: 8 },
+          extra: { paddingBlock: 8 },
+        }}
         style={{ marginBottom: 16 }}
       >
         <QuizGradeHero band={band} />

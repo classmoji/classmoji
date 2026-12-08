@@ -61,6 +61,7 @@ Element.prototype.scrollIntoView ??= () => {};
 
 const { default: QuizChat, answerCounterOf, openQuestionOf } = await import('../QuizChat');
 const { default: QuizResults } = await import('../QuizResults');
+const { QuizResultProvider } = await import('../QuizResultContext');
 
 const msg = (id: string, role: 'user' | 'assistant', parts: unknown[], metadata?: unknown) =>
   ({ id, role, parts, ...(metadata ? { metadata } : {}) }) as unknown as QuizUIMessage;
@@ -356,23 +357,29 @@ describe('the results panel', () => {
     expect(unbreakable).toEqual(['Answers given 3', 'Messages 5', 'Hints used 2']);
   });
 
-  it('lets the evaluation title wrap instead of cutting it to one line', async () => {
+  it('lets the evaluation title wrap, and its header control move under it', async () => {
     await act(async () =>
       root.render(
-        <QuizResults
-          evaluation={{
-            v: 2,
-            source: 'server',
-            evaluation: 'UNSATISFACTORY',
-            question_results: [],
-          }}
-        />
+        <QuizResultProvider value={{ grade: null, headerExtra: <button>Request</button> }}>
+          <QuizResults
+            evaluation={{
+              v: 2,
+              source: 'server',
+              evaluation: 'UNSATISFACTORY',
+              question_results: [],
+            }}
+          />
+        </QuizResultProvider>
       )
     );
     const title = container.querySelector<HTMLElement>('.ant-card-head-title')!;
     expect(title.textContent).toBe('Quiz Evaluation: UNSATISFACTORY');
     expect(title.style.whiteSpace).toBe('normal');
     expect(title.style.overflow).toBe('visible');
+    // The row holding the title and the control wraps (antd's never does).
+    const head = title.closest('.ant-card-head')!;
+    expect(head.classList.contains('[&>.ant-card-head-wrapper]:flex-wrap')).toBe(true);
+    expect(head.querySelector('.ant-card-extra')?.textContent).toBe('Request');
   });
 
   it("shows none on a student's record, or a result recorded before they were counted", async () => {
