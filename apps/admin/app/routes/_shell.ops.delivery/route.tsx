@@ -288,7 +288,7 @@ const ContentDelivery = () => {
                     </td>
                     <td className="py-1.5 pr-4 whitespace-nowrap">
                       {row.checkpointErrors ? (
-                        <span className="chip chip-late">{row.checkpointErrors} failing</span>
+                        <span className="chip chip-danger">{row.checkpointErrors} failing</span>
                       ) : (
                         <span className={row.collab ? 'text-ink-2' : 'text-ink-4'}>
                           {row.collab ? 'On' : 'Off'}
