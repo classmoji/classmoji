@@ -13,17 +13,17 @@
   box-shadow: var(--shadow-card);
 }
 
-/* Chip — uppercase label */
+/* Chip — the Tag shape of the chip color system (bordered rounded-rect, 5px
+   radius, Title Case content — no forced uppercase/tracking; see
+   packages/ui-components/DESIGN.md). */
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: 5px;
   font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   border: 1px solid transparent;
   line-height: 1.6;
   font-family: var(--font-sans);
@@ -34,14 +34,14 @@
   border-color: var(--mint-bord);
 }
 .chip-asgn {
-  background: var(--peach-bg);
-  color: var(--peach-ink);
-  border-color: var(--peach-bord);
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+  border-color: var(--amber-bord);
 }
 .chip-lect {
-  background: var(--sky-bg);
-  color: var(--sky-ink);
-  border-color: var(--sky-bord);
+  background: var(--indigo-bg);
+  color: var(--indigo-ink);
+  border-color: var(--indigo-bord);
 }
 .chip-proj {
   background: var(--rose-bg);
@@ -54,16 +54,42 @@
   border-color: var(--accent-soft-2);
 }
 .chip-lab {
-  background: var(--sky-bg);
-  color: var(--sky-ink);
-  border-color: var(--sky-bord);
+  background: var(--indigo-bg);
+  color: var(--indigo-ink);
+  border-color: var(--indigo-bord);
 }
-.chip-late {
+/* Role badges (Tag-shaped; Owner=Rose, Teacher=Orchid, Assistant=Indigo,
+   Student=Mint, Pending=Honey — shared with the webapp's RoleTag). */
+.chip-owner {
   background: var(--rose-bg);
   color: var(--rose-ink);
   border-color: var(--rose-bord);
 }
-.chip-done {
+/* Teacher role, the "Pro"/"Maintainer" marker, and Form/Slides content —
+   all Orchid, one rule. */
+.chip-teacher,
+.chip-pro,
+.chip-form {
+  background: var(--orchid-bg);
+  color: var(--orchid-ink);
+  border-color: var(--orchid-bord);
+}
+.chip-assistant {
+  background: var(--indigo-bg);
+  color: var(--indigo-ink);
+  border-color: var(--indigo-bord);
+}
+/* A danger/decline/delete indicator (banned, rejected, deleted) — one Rose
+   variant shared by every such use, not one named "late" (Warning and Late
+   merged into Amber; this admin-only variant was never actually about
+   lateness, see git history). */
+.chip-danger {
+  background: var(--rose-bg);
+  color: var(--rose-ink);
+  border-color: var(--rose-bord);
+}
+.chip-done,
+.chip-student {
   background: var(--mint-bg);
   color: var(--mint-ink);
   border-color: var(--mint-bord);
@@ -104,6 +130,11 @@
   background: var(--chip-neutral-bg);
   color: var(--chip-neutral-ink);
   border-color: var(--chip-neutral-border);
+}
+.chip-pending {
+  background: var(--honey-bg);
+  color: var(--honey-ink);
+  border-color: var(--honey-bord);
 }
 
 /* Pastel filled event chip (calendar/dashboard week strip) */
@@ -319,8 +350,8 @@ html[data-theme='dark'] .cm-callout-tone-accent {
 .cm-callout-tone-rose {
   color: var(--rose-ink);
 }
-.cm-callout-tone-sky {
-  color: var(--sky-ink);
+.cm-callout-tone-indigo {
+  color: var(--indigo-ink);
 }
 
 .cm-callout-body {

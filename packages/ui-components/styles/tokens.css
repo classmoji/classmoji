@@ -60,32 +60,44 @@
   /* Flat page background (no gradients). */
   --bg-page: #fafaf9;
 
+  /* Mint unchanged — see the Chip Color System note below. */
   --mint-bg: #e3f3e8;
   --mint-bord: #c1dfcb;
   --mint-ink: #1a6b3e;
-  --peach-bg: #fdecea;
-  --peach-bord: #f7cfca;
-  --peach-ink: #8a2a16;
-  --sky-bg: #e6effb;
-  --sky-bord: #c9d9ee;
-  --sky-ink: #1d4f8f;
-  --lilac-bg: #ece9ff;
-  --lilac-bord: #d6d0fa;
-  --lilac-ink: #4a3fbb;
-  --amber-bg: #fbf1dc;
-  --amber-bord: #ead8b1;
-  --amber-ink: #8a5a12;
-  --rose-bg: #fde5ea;
-  --rose-bord: #f5c5d0;
-  --rose-ink: #9a1f3a;
+
+  /* ============ CHIP COLOR SYSTEM (7 hues + Teal) ============
+     Tag swatch = bg + ink + bord (border at Tag's 40%/45% opacity); Pill
+     swatch = bg + ink only (borderless). Every bg/bord carries its own alpha
+     (oklch's `/ N%`), so one value works over any backdrop (--panel, a card,
+     a calendar strip) without a separate "blended over white" constant.
+     Mint is the one hue left on its original hex (unchanged, see above);
+     every other hue here is the literal oklch from the design review — do
+     not reconvert or approximate if you touch these. The hue/token/meaning
+     reference table lives in packages/ui-components/DESIGN.md on
+     docs/ui-design-language (this branch doesn't carry that file). */
+  --honey-bg: oklch(83% 0.19 85 / 20%);
+  --honey-bord: oklch(83% 0.19 85 / 40%);
+  --honey-ink: oklch(59% 0.15 72);
+  --amber-bg: oklch(70.5% 0.213 47.604 / 10%);
+  --amber-bord: oklch(70.5% 0.213 47.604 / 40%);
+  --amber-ink: oklch(55.3% 0.195 38.402);
+  --rose-bg: oklch(64.5% 0.246 16.439 / 10%);
+  --rose-bord: oklch(64.5% 0.246 16.439 / 40%);
+  --rose-ink: oklch(51.4% 0.222 16.935);
+  --indigo-bg: oklch(58.5% 0.233 277.117 / 10%);
+  --indigo-bord: oklch(58.5% 0.233 277.117 / 40%);
+  --indigo-ink: oklch(45.7% 0.24 277.023);
+  --orchid-bg: oklch(62.7% 0.285 303.9 / 10%);
+  --orchid-bord: oklch(62.7% 0.285 303.9 / 40%);
+  --orchid-ink: oklch(49.6% 0.285 301.924);
+  /* Teal — EventChip (calendar) only; never offered for Tag/Role/Status use. */
+  --teal-bg: oklch(70.4% 0.14 182.503 / 10%);
+  --teal-bord: oklch(70.4% 0.14 182.503 / 40%);
+  --teal-ink: oklch(51.1% 0.096 186.391);
 
   /* Legacy aliases for chips that referenced *-soft/*-ink */
   --mint: var(--mint-ink);
   --mint-soft: var(--mint-bg);
-  --peach: var(--peach-ink);
-  --peach-soft: var(--peach-bg);
-  --sky: var(--sky-ink);
-  --sky-soft: var(--sky-bg);
   --rose: var(--rose-ink);
   --rose-soft: var(--rose-bg);
   --amber: var(--amber-ink);
@@ -153,21 +165,24 @@ html[data-theme='dark'] {
   --mint-bg: #132a1f;
   --mint-bord: #1f4431;
   --mint-ink: #6be39b;
-  --peach-bg: #3a1612;
-  --peach-bord: #552520;
-  --peach-ink: #ffab9b;
-  --sky-bg: #112036;
-  --sky-bord: #1e3556;
-  --sky-ink: #8fc0ff;
-  --lilac-bg: #201c3f;
-  --lilac-bord: #342c66;
-  --lilac-ink: #c1b7ff;
-  --amber-bg: #362710;
-  --amber-bord: #523c1b;
-  --amber-ink: #f3c76a;
-  --rose-bg: #3a1222;
-  --rose-bord: #571c36;
-  --rose-ink: #ff9bb8;
+  --honey-bg: oklch(82% 0.19 85 / 25%);
+  --honey-bord: oklch(82% 0.19 85 / 45%);
+  --honey-ink: oklch(90.5% 0.182 98.111);
+  --amber-bg: oklch(75% 0.183 55.934 / 15%);
+  --amber-bord: oklch(75% 0.183 55.934 / 45%);
+  --amber-ink: oklch(83.7% 0.128 66.29);
+  --rose-bg: oklch(71.2% 0.194 13.428 / 15%);
+  --rose-bord: oklch(71.2% 0.194 13.428 / 45%);
+  --rose-ink: oklch(81% 0.117 11.638);
+  --indigo-bg: oklch(67.3% 0.182 276.935 / 15%);
+  --indigo-bord: oklch(67.3% 0.182 276.935 / 45%);
+  --indigo-ink: oklch(78.5% 0.115 274.713);
+  --orchid-bg: oklch(71.4% 0.223 305.504 / 15%);
+  --orchid-bord: oklch(71.4% 0.223 305.504 / 45%);
+  --orchid-ink: oklch(82.7% 0.139 306.383);
+  --teal-bg: oklch(77.7% 0.152 181.912 / 15%);
+  --teal-bord: oklch(77.7% 0.152 181.912 / 45%);
+  --teal-ink: oklch(85.5% 0.138 181.071);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
 }
