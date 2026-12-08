@@ -183,8 +183,8 @@ describe('rejectUnsafeDynamicClientRegistration', () => {
     });
   });
 
-  // The 1.4 path is mapped to the registration path before the guard runs
-  // (the webapp's api.auth.$; its own test pins the order).
+  // The better-auth 1.4 registration path (`/api/auth/mcp/register`) is no
+  // registration: better-auth serves nothing there (./disabledPaths.test.ts).
   it.each([
     ['/api/auth/oauth2/authorize'],
     ['/api/auth/mcp/register'],

@@ -163,10 +163,9 @@
         // E2E_* names below.
         "CONTENT_INDEX_INTEGRATION",
         "DOCS_INDEX_INTEGRATION",
-        // packages/auth's real-database suites (the OAuth server, the CX-2
-        // catch-up): the same quiet skip without them.
+        // packages/auth's real-database suite (the OAuth server): the same
+        // quiet skip without it.
         "OAUTH_IT_DATABASE_URL",
-        "OAUTH_CATCHUP_IT_DATABASE_URL",
         "E2E_TARGET",
         "E2E_PAGES_URL",
         "E2E_SLIDES_URL",

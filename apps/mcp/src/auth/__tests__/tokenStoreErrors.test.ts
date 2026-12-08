@@ -1,9 +1,9 @@
 /**
  * isTokenStoreUnavailable — which token-lookup failures are "try again later"
  * (503) rather than "sign in again" (401). Built from the real Prisma error
- * classes, with the shapes the token lookups were observed to throw against a
- * local Postgres (first through better-auth 1.4's token read, the same Prisma
- * client): a renamed table (P2021), a renamed column (P2022),
+ * classes, with the shapes token lookups throw against a local Postgres (the
+ * table and column names below are ones the MCP reads): a renamed table
+ * (P2021), a renamed column (P2022),
  * the server stopped under a connected client (P1017, then P1001), and the
  * server down before the first query (PrismaClientInitializationError).
  * Anything not on the allowlist must stay a 401.
@@ -15,10 +15,8 @@ import { isTokenStoreUnavailable } from '../tokenStoreErrors.ts';
 
 const clientVersion = '6.19.3';
 
-const known = (
-  code: string,
-  message = 'Invalid `prisma.oauthAccessToken.findFirst()` invocation'
-) => new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion });
+const known = (code: string, message = 'Invalid `prisma.oauthConsent.findFirst()` invocation') =>
+  new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion });
 
 describe('isTokenStoreUnavailable', () => {
   it.each([
@@ -26,11 +24,8 @@ describe('isTokenStoreUnavailable', () => {
     ['P1002', 'The database server was reached but timed out'],
     ['P1008', 'Operations timed out'],
     ['P1017', 'Server has closed the connection.'],
-    ['P2021', 'The table `public.oauth_access_tokens` does not exist in the current database.'],
-    [
-      'P2022',
-      'The column `oauth_access_tokens.access_token` does not exist in the current database.',
-    ],
+    ['P2021', 'The table `public.oauth2_consents` does not exist in the current database.'],
+    ['P2022', 'The column `oauth2_consents.created_at` does not exist in the current database.'],
     ['P2024', 'Timed out fetching a new connection from the connection pool.'],
   ])('counts a known request error %s', (code, message) => {
     expect(isTokenStoreUnavailable(known(code, message))).toBe(true);
@@ -57,9 +52,9 @@ describe('isTokenStoreUnavailable', () => {
 
   it("counts Postgres's own missing-relation and missing-column errors", () => {
     for (const message of [
-      'relation "oauth_access_tokens" does not exist',
-      'column "access_token" does not exist',
-      'column "disabled" of relation "oauth_applications" does not exist',
+      'relation "oauth2_consents" does not exist',
+      'column "created_at" does not exist',
+      'column "disabled" of relation "oauth2_clients" does not exist',
     ]) {
       expect(
         isTokenStoreUnavailable(

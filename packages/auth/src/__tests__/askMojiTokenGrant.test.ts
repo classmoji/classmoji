@@ -13,9 +13,8 @@
  *   - A confidential client refreshes only with its secret, presented the way
  *     it registered; a disabled client gets nothing.
  *
- * Each case runs at /oauth2/token and at the 1.4 path /mcp/token, which the
- * webapp maps to it (../oauthHttp.ts, withLegacyMcpPathMapped): a client that
- * kept the old discovery document gets the same answers.
+ * The better-auth 1.4 paths (/mcp/token, /mcp/authorize) answer 404: no
+ * grant and no authorization goes through them.
  *
  * oauth-provider authenticates the client before it looks the refresh token
  * up (`handleRefreshTokenGrant` → `validateClientCredentials`), so an unknown
@@ -93,7 +92,6 @@ vi.mock('@classmoji/services', () => ({
 
 const { auth } = await import('../server.ts');
 const { ASK_MOJI_CLIENT_ID } = await import('../mcpToken.ts');
-const { withLegacyMcpPathMapped } = await import('../oauthHttp.ts');
 
 const BASE = 'http://localhost:3000/api/auth';
 const DEV_MINT_CLIENT_ID = 'classmoji-dev-mint';
@@ -126,16 +124,12 @@ const reservedRow = (clientId: string) =>
     tokenEndpointAuthMethod: 'client_secret_basic',
   });
 
-/** The token endpoint path the cases below use (see describe.each at the end). */
-let tokenPath = '/oauth2/token';
-
-/** A request as the webapp hands it on: a 1.4 path mapped first. */
-async function handled(request: Request) {
-  return auth.handler(await withLegacyMcpPathMapped(request));
-}
-
-function tokenRequest(body: Record<string, string>, headers: Record<string, string> = {}) {
-  return handled(
+function tokenRequest(
+  body: Record<string, string>,
+  headers: Record<string, string> = {},
+  tokenPath = '/oauth2/token'
+) {
+  return auth.handler(
     new Request(`${BASE}${tokenPath}`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
@@ -173,14 +167,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe.each([
-  ['/oauth2/token', '/oauth2/authorize'],
-  ['/mcp/token', '/mcp/authorize'],
-])('at %s', (token, authorize) => {
-  beforeEach(() => {
-    tokenPath = token;
-  });
-
+describe('at /oauth2/token', () => {
   describe('the Classmoji-owned client ids', () => {
     it.each([[ASK_MOJI_CLIENT_ID], [DEV_MINT_CLIENT_ID]])(
       'refuse every grant naming %s (a disabled client)',
@@ -215,7 +202,7 @@ describe.each([
     });
 
     it('cannot start an authorization either', async () => {
-      const url = new URL(`${BASE}${authorize}`);
+      const url = new URL(`${BASE}/oauth2/authorize`);
       for (const [k, v] of Object.entries({
         client_id: ASK_MOJI_CLIENT_ID,
         response_type: 'code',
@@ -225,7 +212,7 @@ describe.each([
       })) {
         url.searchParams.set(k, v);
       }
-      const res = await handled(new Request(url));
+      const res = await auth.handler(new Request(url));
       const location = res.headers.get('location') ?? '';
       expect(location).toContain('error=client_disabled');
     });
@@ -308,5 +295,44 @@ describe.each([
       expect(await errorOf(res)).toBe('invalid_grant');
       expect(mocks.client.oauthRefreshToken.create).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('the better-auth 1.4 paths', () => {
+  it('/mcp/token answers 404, even to a request /oauth2/token would serve', async () => {
+    for (const [body, headers] of [
+      [
+        { grant_type: 'refresh_token', refresh_token: 'not-a-known-token' },
+        { authorization: basic('confidential-client', CONFIDENTIAL_SECRET) },
+      ],
+      [
+        {
+          grant_type: 'refresh_token',
+          refresh_token: 'askmoji-norefresh_abc',
+          client_id: ASK_MOJI_CLIENT_ID,
+        },
+        {},
+      ],
+    ] as [Record<string, string>, Record<string, string>][]) {
+      expect((await tokenRequest(body, headers, '/mcp/token')).status).toBe(404);
+    }
+    expect(mocks.client.oauthClient.findFirst).not.toHaveBeenCalled();
+    expect(mocks.client.oauthRefreshToken.create).not.toHaveBeenCalled();
+  });
+
+  it('/mcp/authorize answers 404', async () => {
+    const url = new URL(`${BASE}/mcp/authorize`);
+    for (const [k, v] of Object.entries({
+      client_id: 'public-client',
+      response_type: 'code',
+      redirect_uri: 'http://localhost:9999/callback',
+      code_challenge: 'x'.repeat(43),
+      code_challenge_method: 'S256',
+    })) {
+      url.searchParams.set(k, v);
+    }
+    const res = await auth.handler(new Request(url));
+    expect(res.status).toBe(404);
+    expect(res.headers.get('location')).toBeNull();
   });
 });

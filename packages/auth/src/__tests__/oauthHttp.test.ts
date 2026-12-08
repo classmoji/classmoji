@@ -1,9 +1,6 @@
 /**
- * The authorization server's HTTP helpers (../oauthHttp.ts): the 1.4 MCP paths
- * mapped to their oauth-provider paths, and CORS for the endpoints
- * browser-based clients call. Through the real auth server, the mapped token
- * and registration requests are in ./askMojiTokenGrant.test.ts and
- * ./appConnection.integration.test.ts.
+ * The authorization server's HTTP helpers (../oauthHttp.ts): CORS for the
+ * endpoints browser-based clients call, and the limits on a form body.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -13,64 +10,12 @@ import * as oauthHttp from '../oauthHttp.ts';
 import {
   corsPreflightResponse,
   isOAuthCorsPreflight,
-  LEGACY_MCP_PATHS,
   OAUTH_CORS_HEADERS,
   OAUTH_CORS_PATHS,
-  withLegacyMcpPathMapped,
   withOAuthCors,
 } from '../oauthHttp.ts';
 
 const ORIGIN = 'http://localhost:3000';
-
-describe('withLegacyMcpPathMapped', () => {
-  it('maps exactly the 1.4 authorize, token and registration paths', () => {
-    expect(LEGACY_MCP_PATHS).toEqual({
-      '/api/auth/mcp/authorize': '/api/auth/oauth2/authorize',
-      '/api/auth/mcp/token': '/api/auth/oauth2/token',
-      '/api/auth/mcp/register': '/api/auth/oauth2/register',
-    });
-  });
-
-  it('keeps the method, headers and body of a token request', async () => {
-    const body = 'grant_type=refresh_token&refresh_token=abc&client_id=c1';
-    const mapped = await withLegacyMcpPathMapped(
-      new Request(`${ORIGIN}/api/auth/mcp/token`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/x-www-form-urlencoded',
-          authorization: 'Basic eDp5',
-        },
-        body,
-      })
-    );
-
-    expect(mapped.url).toBe(`${ORIGIN}/api/auth/oauth2/token`);
-    expect(mapped.method).toBe('POST');
-    expect(mapped.headers.get('authorization')).toBe('Basic eDp5');
-    expect(mapped.headers.get('content-type')).toBe('application/x-www-form-urlencoded');
-    expect(await mapped.text()).toBe(body);
-  });
-
-  it('keeps the query of an authorize request', async () => {
-    const mapped = await withLegacyMcpPathMapped(
-      new Request(`${ORIGIN}/api/auth/mcp/authorize?client_id=c1&state=s%20t`)
-    );
-    expect(mapped.url).toBe(`${ORIGIN}/api/auth/oauth2/authorize?client_id=c1&state=s%20t`);
-    expect(mapped.method).toBe('GET');
-  });
-
-  it.each([
-    ['/api/auth/oauth2/token'],
-    ['/api/auth/mcp/userinfo'],
-    ['/api/auth/mcp/jwks'],
-    ['/api/auth/mcp/token/'],
-    ['/api/auth/MCP/token'],
-    ['/api/auth/get-session'],
-  ])('leaves %s as it is', async path => {
-    const request = new Request(`${ORIGIN}${path}`);
-    expect(await withLegacyMcpPathMapped(request)).toBe(request);
-  });
-});
 
 describe('CORS for the endpoints browser-based clients call', () => {
   it('covers token, registration, revocation and the signing keys only', () => {
