@@ -2,6 +2,12 @@
 /* The shared video upload options (`@classmoji/ui-components/media-options`)
  * ship their own stylesheet; this app renders them in the video dialog. */
 @import '@classmoji/ui-components/styles/media-options.css';
+/* The chip color system's custom properties (--rose-ink, --honey-bg, etc.),
+ * for the comment RoleBadge and the preview merge-conflict pill — custom
+ * properties only, so importing this renders nothing by itself and is safe
+ * to add without changing this app's existing appearance (see the file's
+ * own header comment). */
+@import '@classmoji/ui-components/styles/tokens.css';
 /* The shared Classmoji logo (the top bar) is styled with utilities, and the
  * package lives outside this app, where Tailwind does not look by itself. */
 @source '../../../../packages/ui-components/src/Logo';
