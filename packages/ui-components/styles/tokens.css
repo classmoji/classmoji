@@ -67,7 +67,10 @@
   /* Flat page background (no gradients). */
   --bg-page: #fafaf9;
 
-  --mint-bg: oklch(74% 0.222 137 / 8%);
+  /* Mint's background is 18%/23% opacity, like Honey below, not the other
+     hues' 8%/13% — the lime rework pushed Mint's own lightness up enough
+     that the standard recipe reads as nearly invisible against --panel. */
+  --mint-bg: oklch(74% 0.222 137 / 18%);
   --mint-bord: oklch(74% 0.222 137 / 40%);
   --mint-ink: oklch(68% 0.2 137);
 
@@ -76,9 +79,8 @@
      swatch = bg + ink only (borderless). Every bg/bord carries its own alpha
      (oklch's `/ N%`), so one value works over any backdrop (--panel, a card,
      a calendar strip) without a separate "blended over white" constant.
-     Mint is the one hue left on its original hex (unchanged, see above);
-     every other hue here is the literal oklch from the design review — do
-     not reconvert or approximate if you touch these. The hue/token/meaning
+     Every hue here is the literal oklch from the design review — do not
+     reconvert or approximate if you touch these. The hue/token/meaning
      reference table lives in packages/ui-components/DESIGN.md on
      docs/ui-design-language (this branch doesn't carry that file). */
   --honey-bg: oklch(83% 0.19 85 / 18%);
@@ -168,7 +170,7 @@ html[data-theme='dark'] {
   --accent-soft: #23204a;
   --accent-soft-2: #2e2a5e;
   --accent-ink: #b7b0ff;
-  --mint-bg: oklch(82% 0.195 137 / 13%);
+  --mint-bg: oklch(82% 0.195 137 / 23%);
   --mint-bord: oklch(82% 0.195 137 / 45%);
   --mint-ink: oklch(78% 0.205 137);
   --honey-bg: oklch(82% 0.19 85 / 23%);
