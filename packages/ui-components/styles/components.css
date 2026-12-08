@@ -46,7 +46,8 @@
   line-height: 1.6;
   font-family: var(--font-sans);
 }
-.chip-quiz {
+.chip-quiz,
+.chip-extra-credit {
   background: var(--mint-bg);
   color: var(--mint-ink);
   border-color: var(--mint-bord);
@@ -56,7 +57,11 @@
   color: var(--amber-ink);
   border-color: var(--amber-bord);
 }
-.chip-lect {
+/* Repository submission mode: push (REPO) = Indigo, issue (ISSUE) = Orchid —
+   their own real hues, grouped with Lecture/Assistant and Teacher/Form below
+   rather than invented. */
+.chip-lect,
+.chip-push {
   background: var(--indigo-bg);
   color: var(--indigo-ink);
   border-color: var(--indigo-bord);
@@ -83,11 +88,13 @@
   color: var(--rose-ink);
   border-color: var(--rose-bord);
 }
-/* Teacher role and Form/Slides content — both Orchid, one rule. The "Pro"/
-   "Maintainer" marker is Orchid too, but Pill-shaped now (.pill-orchid, not
-   .chip-pro — Plan/entitlement badges are a status, not a fixed label). */
+/* Teacher role, Form/Slides content and the "issue" submission-mode tag —
+   all Orchid, one rule. The "Pro"/"Maintainer" marker is Orchid too, but
+   Pill-shaped now (.pill-orchid, not .chip-pro — Plan/entitlement badges are
+   a status, not a fixed label). */
 .chip-teacher,
-.chip-form {
+.chip-form,
+.chip-issue {
   background: var(--orchid-bg);
   color: var(--orchid-ink);
   border-color: var(--orchid-bord);
