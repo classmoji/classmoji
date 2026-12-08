@@ -1,4 +1,4 @@
-import { Popconfirm, Table, Tag } from 'antd';
+import { Popconfirm, Table } from 'antd';
 import { Link } from 'react-router';
 import dayjs from 'dayjs';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -58,10 +58,13 @@ export const assignmentTypeLabel = (a: AssignmentRowData, isGitLab = false): str
   return `${base} · ${a.submission_mode === 'REPO' ? 'push' : gitTerms(isGitLab).issue}`;
 };
 
-export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; color: string }> = {
-  REPO: { label: 'Repo', icon: IconFolder, color: 'geekblue' },
-  QUIZ: { label: 'Quiz', icon: IconHelpCircle, color: 'purple' },
-  FORM: { label: 'Form', icon: IconForms, color: 'cyan' },
+// Repo=Amber, Quiz=Mint, Form=Orchid — the same hues CourseworkTypeTag uses
+// for this exact meaning, reusing the already-real .chip-asgn/.chip-quiz/
+// .chip-form classes rather than inventing a third color scheme.
+export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; chipClass: string }> = {
+  REPO: { label: 'Repo', icon: IconFolder, chipClass: 'chip-asgn' },
+  QUIZ: { label: 'Quiz', icon: IconHelpCircle, chipClass: 'chip-quiz' },
+  FORM: { label: 'Form', icon: IconForms, chipClass: 'chip-form' },
 };
 
 /** The type's display name. */
@@ -158,7 +161,11 @@ const AssignmentsTable = ({
       width: 120,
       render: (_: unknown, a: AssignmentRowData) => {
         const meta = ASSIGNMENT_TYPE_META[a.type];
-        return <Tag color={meta?.color}>{assignmentTypeLabel(a, web.isGitLab)}</Tag>;
+        return (
+          <span className={`chip ${meta?.chipClass ?? 'chip-ghost'}`}>
+            {assignmentTypeLabel(a, web.isGitLab)}
+          </span>
+        );
       },
     },
     {
