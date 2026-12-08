@@ -6,11 +6,10 @@ import { transactionAssignmentTitle } from '@classmoji/utils';
 import { useRole, useGlobalFetcher } from '~/hooks';
 import UserAvatar from '~/components/shared/UserAvatar';
 
-// GAIN and REFUND both add to the balance (Mint/Indigo), PURCHASE and REMOVAL
-// both spend it (Amber/Rose) — Indigo and Rose set REFUND and REMOVAL apart
-// from the plainer GAIN/PURCHASE case on each side.
+// GAIN and REFUND both add to the balance (Mint/Indigo); PURCHASE and REMOVAL
+// both spend it (Honey/Rose).
 const HUES: Record<string, string> = {
-  PURCHASE: 'amber',
+  PURCHASE: 'honey',
   GAIN: 'mint',
   REMOVAL: 'rose',
   REFUND: 'indigo',
