@@ -87,7 +87,11 @@
   --honey-bg: oklch(83% 0.19 85 / 18%);
   --honey-bord: oklch(83% 0.19 85 / 40%);
   --honey-ink: oklch(59% 0.15 72);
-  --amber-bg: oklch(70.5% 0.213 47.604 / 8%);
+  /* Amber's background stays at its original 15% opacity (both modes,
+     matching the real pre-migration LateChip's bg-orange-500/15) rather
+     than the standard 8%/13% — the lighter standard fill read as too faint
+     against the identical, unchanged orange-700 ink text. */
+  --amber-bg: oklch(70.5% 0.213 47.604 / 15%);
   --amber-bord: oklch(70.5% 0.213 47.604 / 40%);
   --amber-ink: oklch(55.3% 0.195 38.402);
   --rose-bg: oklch(64.5% 0.246 16.439 / 8%);
@@ -177,7 +181,7 @@ html[data-theme='dark'] {
   --honey-bg: oklch(82% 0.19 85 / 23%);
   --honey-bord: oklch(82% 0.19 85 / 45%);
   --honey-ink: oklch(90.5% 0.182 98.111);
-  --amber-bg: oklch(75% 0.183 55.934 / 13%);
+  --amber-bg: oklch(75% 0.183 55.934 / 15%);
   --amber-bord: oklch(75% 0.183 55.934 / 45%);
   --amber-ink: oklch(83.7% 0.128 66.29);
   --rose-bg: oklch(71.2% 0.194 13.428 / 13%);
