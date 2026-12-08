@@ -33,10 +33,7 @@ const FONT_SIZE: Record<NonNullable<QuizGradeEmojiProps['size']>, number> = {
 
 /** The "adjusted" chip (D8). Orchid — shared with Late waived below. */
 export const AdjustedChip = () => (
-  <span
-    data-testid="quiz-grade-adjusted"
-    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--orchid-bg)] text-[var(--orchid-ink)] whitespace-nowrap"
-  >
+  <span data-testid="quiz-grade-adjusted" className="pill pill-orchid">
     adjusted
   </span>
 );
@@ -49,10 +46,7 @@ export const AdjustedChip = () => (
  */
 export const NeedsRemapChip = () => (
   <Tooltip title="This adjusted emoji is no longer on the grading scale. The AI's grade counts until the classroom owner remaps it in Grade settings.">
-    <span
-      data-testid="quiz-grade-needs-remap"
-      className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--rose-bg)] text-[var(--rose-ink)] whitespace-nowrap"
-    >
+    <span data-testid="quiz-grade-needs-remap" className="pill pill-rose">
       needs remap
     </span>
   </Tooltip>
@@ -60,10 +54,7 @@ export const NeedsRemapChip = () => (
 
 /** How late an attempt completed, as the Assignments page says it. Amber. */
 export const LateChip = ({ hours }: { hours: number }) => (
-  <span
-    data-testid="quiz-grade-late"
-    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--amber-bg)] text-[var(--amber-ink)] whitespace-nowrap"
-  >
+  <span data-testid="quiz-grade-late" className="pill pill-amber">
     {hours}h late
   </span>
 );
@@ -73,10 +64,7 @@ export const LateChip = ({ hours }: { hours: number }) => (
  * report's pill. Orchid — shared with Adjusted above.
  */
 export const LateWaivedChip = () => (
-  <span
-    data-testid="quiz-late-waived"
-    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--orchid-bg)] text-[var(--orchid-ink)] whitespace-nowrap"
-  >
+  <span data-testid="quiz-late-waived" className="pill pill-orchid">
     Late waived
   </span>
 );

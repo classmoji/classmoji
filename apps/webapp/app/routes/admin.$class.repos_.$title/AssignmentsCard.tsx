@@ -1,4 +1,3 @@
-import { Tag } from 'antd';
 import dayjs from 'dayjs';
 import {
   ASSIGNMENT_TYPE_META,
@@ -85,9 +84,9 @@ const AssignmentsCard = ({
                 <span className="text-xs text-ink-2 whitespace-nowrap">Grades released</span>
               )
             )}
-            <Tag color={a.is_published ? 'green' : 'orange'} className="m-0 shrink-0 font-medium">
+            <span className={`pill shrink-0 ${a.is_published ? 'pill-mint' : 'pill-honey'}`}>
               {a.is_published ? 'Published' : 'Draft'}
-            </Tag>
+            </span>
             {canEdit && (
               <button
                 type="button"

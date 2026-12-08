@@ -156,7 +156,7 @@ const Classrooms = () => {
                     </td>
                     <td className="py-1.5 pr-3">
                       {row.plan === 'Pro' ? (
-                        <span className="chip chip-pro">Pro</span>
+                        <span className="pill pill-orchid">Pro</span>
                       ) : (
                         <span className="text-ink-4">Free</span>
                       )}

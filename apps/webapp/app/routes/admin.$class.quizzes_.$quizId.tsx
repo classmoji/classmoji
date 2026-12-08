@@ -56,10 +56,7 @@ const LateCell = ({ hours, waived = false }: { hours: number | null; waived?: bo
 
 /** A student with an open regrade/resubmit request on this quiz. Indigo — shared with "In review". */
 const RegradeRequestedPill = () => (
-  <span
-    data-testid="quiz-regrade-requested"
-    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--indigo-bg)] text-[var(--indigo-ink)] whitespace-nowrap"
-  >
+  <span data-testid="quiz-regrade-requested" className="pill pill-indigo">
     Regrade requested
   </span>
 );
@@ -76,9 +73,7 @@ const CurrentScoreCell = ({ student }: { student: QuizStudent }) => {
   if (student.countsAsZero) {
     return (
       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-red-500/15 text-red-700 dark:text-red-300 whitespace-nowrap">
-          Missing
-        </span>
+        <span className="pill pill-rose">Missing</span>
         {pill}
       </span>
     );

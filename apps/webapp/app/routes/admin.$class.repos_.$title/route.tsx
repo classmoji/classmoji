@@ -1,4 +1,4 @@
-import { Tag, Button, Tooltip, Select } from 'antd';
+import { Button, Tooltip, Select } from 'antd';
 import {
   IconFolder,
   IconChevronLeft,
@@ -130,12 +130,9 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
           </button>
           <span className="text-ink-3">/</span>
           <span className="font-semibold text-ink-1">{repository!.title}</span>
-          <Tag
-            color={repository!.is_published ? 'green' : 'orange'}
-            className="m-0 ml-1 font-medium"
-          >
+          <span className={`pill ml-1 ${repository!.is_published ? 'pill-mint' : 'pill-honey'}`}>
             {repository!.is_published ? 'Published' : 'Draft'}
-          </Tag>
+          </span>
         </div>
 
         {canEdit && (

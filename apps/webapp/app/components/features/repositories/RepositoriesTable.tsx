@@ -382,9 +382,9 @@ const RepositoriesTable = ({
       key: 'status',
       width: 110,
       render: (_: unknown, record: TreeNode) => (
-        <Tag color={record.is_published ? 'green' : 'orange'} className="font-semibold">
+        <span className={`pill ${record.is_published ? 'pill-mint' : 'pill-honey'}`}>
           {record.is_published ? 'Published' : 'Draft'}
-        </Tag>
+        </span>
       ),
     },
     {

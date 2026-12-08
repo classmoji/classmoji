@@ -476,10 +476,7 @@ const DnsTable = ({ rows }: { rows: DnsRow[] }) => (
 
 /** The Pro badge on the locked row — Orchid, the "Pro"/"Maintainer" marker. */
 const ProPill = () => (
-  <span
-    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold"
-    style={{ background: 'var(--orchid-bg)', color: 'var(--orchid-ink)' }}
-  >
+  <span className="pill pill-orchid">
     <IconCrown size={12} />
     Pro
   </span>

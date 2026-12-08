@@ -272,9 +272,9 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                     <span className="shrink-0 text-xs text-ink-3 whitespace-nowrap">{note}</span>
                   )}
                   <Tag className="shrink-0">{typeLabel(item.item_type)}</Tag>
-                  <Tag color={published ? 'green' : 'orange'} className="shrink-0">
+                  <span className={`pill shrink-0 ${published ? 'pill-mint' : 'pill-honey'}`}>
                     {published ? 'Published' : 'Draft'}
-                  </Tag>
+                  </span>
 
                   <Popconfirm
                     title="Remove from module"

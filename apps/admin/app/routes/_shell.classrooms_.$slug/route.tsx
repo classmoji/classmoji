@@ -347,7 +347,7 @@ const ClassroomDetail = () => {
                 isArchived={classroom.isArchived}
                 isExample={classroom.isExample}
               />
-              {classroom.plan === 'Pro' ? <span className="chip chip-pro">Pro</span> : null}
+              {classroom.plan === 'Pro' ? <span className="pill pill-orchid">Pro</span> : null}
             </span>
             <span className="block text-xs font-normal text-ink-3">
               {classroom.slug} · {org.provider === 'GITLAB' ? 'Gitlab' : 'Github'}{' '}

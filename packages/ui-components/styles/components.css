@@ -65,10 +65,10 @@
   color: var(--rose-ink);
   border-color: var(--rose-bord);
 }
-/* Teacher role, the "Pro"/"Maintainer" marker, and Form/Slides content —
-   all Orchid, one rule. */
+/* Teacher role and Form/Slides content — both Orchid, one rule. The "Pro"/
+   "Maintainer" marker is Orchid too, but Pill-shaped now (.pill-orchid, not
+   .chip-pro — Plan/entitlement badges are a status, not a fixed label). */
 .chip-teacher,
-.chip-pro,
 .chip-form {
   background: var(--orchid-bg);
   color: var(--orchid-ink);
@@ -135,6 +135,52 @@
   background: var(--honey-bg);
   color: var(--honey-ink);
   border-color: var(--honey-bord);
+}
+
+/* Pill — the Pill shape of the chip color system (fully rounded, borderless,
+   sentence case; see packages/ui-components/DESIGN.md). Counterpart to
+   .chip — same 7-hue key, no border, more horizontal padding, lighter
+   weight. Color-only variants (.pill-<hue>) read the same tokens .chip-*
+   does, so a token edit updates both shapes from one place. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+  font-family: var(--font-sans);
+}
+.pill-neutral {
+  background: var(--chip-neutral-bg);
+  color: var(--chip-neutral-ink);
+}
+.pill-honey {
+  background: var(--honey-bg);
+  color: var(--honey-ink);
+}
+.pill-mint {
+  background: var(--mint-bg);
+  color: var(--mint-ink);
+}
+.pill-amber {
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+}
+.pill-rose {
+  background: var(--rose-bg);
+  color: var(--rose-ink);
+}
+.pill-indigo {
+  background: var(--indigo-bg);
+  color: var(--indigo-ink);
+}
+.pill-orchid {
+  background: var(--orchid-bg);
+  color: var(--orchid-ink);
 }
 
 /* Pastel filled event chip (calendar/dashboard week strip) */

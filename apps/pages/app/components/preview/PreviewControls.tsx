@@ -248,8 +248,10 @@ const EMPTY_MOVED: Set<string> = new Set();
 const cardShell =
   'rounded-lg border border-rose-200 dark:border-rose-800/70 bg-white dark:bg-neutral-900 p-3';
 // Rose, read from the shared tokens (tokens.css) rather than Tailwind's own
-// rose scale — kept textually identical to slides' PreviewControls.
-const cardBadge = 'rounded-full bg-[var(--rose-bg)] px-2 py-0.5 text-[11px] text-[var(--rose-ink)]';
+// rose scale — kept textually identical to slides' PreviewControls. Matches
+// the real .pill recipe's values (components.css) since this app can't load
+// that class (see the tokens note in app/styles/tailwind.css).
+const cardBadge = 'rounded-full bg-[var(--rose-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--rose-ink)]';
 
 /** One conflict card: side-by-side ours vs theirs with a choice per side. */
 const ConflictCard = ({
