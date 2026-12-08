@@ -142,8 +142,9 @@ pushed to the fork's `pr-screenshots` branch per the established workflow. -->
 
 - [ ] Tests added/updated (if applicable)
 - [x] Dark mode support added (if UI changes)
-- [ ] Documentation updated (if needed) — `packages/ui-components/DESIGN.md` on
-      `docs/ui-design-language` still needs this system's final hue/shape table
+- [x] Documentation updated — `packages/ui-components/DESIGN.md` (`docs/ui-design-language`, a
+      separate branch) carries this system's current hue/shape table and the Honey/Mint
+      bordered-vs-capsule split
 - [ ] For a new feature or action (see "Every new feature must" in `AGENTS.md`):
   - [ ] Each action and read checks who may do it
   - [ ] No data crosses users or classrooms, and students see nothing unreleased
