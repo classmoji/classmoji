@@ -39,6 +39,46 @@ duplicate) onto one shared, token-driven color and shape system in `packages/ui-
   text, month-view badges) rendered with no color at all. Replaced with real
   `.event-ink-/-dot-/-border-/-bg-<hue>` classes in `components.css`, still reading the same
   `tokens.css` vars from one place.
+- The calendar's event-type labels (the legend/filter, the Add/Edit Event modals' type picker, and
+  `EventCard`'s own type badge) now show the bordered `.pill-<hue>` system instead of a colored
+  dot next to plain text, consistent with every other chip/pill surface. Adds `.pill-teal`
+  (Teal is otherwise scoped to `EventChip` only, but this is that same calendar domain). Also
+  fixes the Add/Edit Event modals' icon vertical alignment, now that the event-type row holds a
+  pill instead of plain text (`InlineRow`'s `iconMarginTop`, measured against each row's actual
+  rendered center); removes the now-dead `getEventTypeDotColor` and `.event-dot-*`.
+- `RegradeRequestsTable.tsx` (shared by admin/teacher/assistant and the student regrade-requests
+  page) had two more misses the first sweep didn't reach: the Assignment column's QUIZ/REPOSITORY
+  `KindChip`s had an inline style crushing them to half the height of every other `.chip` in the
+  app, replaced outright with the Assignments table's own type icon; and the per-request Status
+  column was still a raw antd `<Tag>` (orange/green/red), now `pill pill-capsule`
+  (In Review=Indigo, Resolved/Approved=Mint, Denied=Rose). The dashboard's Regrade/Resubmit tab
+  (`RetroTabsCard.tsx`) was a third, independent reimplementation of the same status badge with
+  its own raw-Tailwind map; migrated to the same mapping and labels.
+- Team tags (`TeamsTagTable.tsx`) moved off antd `<Tag>` entirely onto `pill pill-indigo`, rather
+  than just swapping the antd color preset — the one antd-Tag holdout once everything else here
+  reads the shared tokens.
+- The Extension Tokens ledger's Type column (`TokensLog.tsx`) is now a bordered `pill` (a fixed
+  transaction category, not a per-row transient state) instead of a capsule, and Purchase moved
+  from Amber to Honey (Amber was shared with Removal even though the two mean different things).
+- Honey's own bordered fill (`.chip-pending`, `.pill-honey`) is lightened a touch — it read dark
+  against the Tag/Pill box's thin border next to the other hues — while the capsule shape
+  (`.pill-capsule.pill-honey`) keeps the original, unlightened token, so several capsules packed
+  into one row still read the same Honey as every other hue there.
+- The AI settings page's "Using classroom key"/"Using system defaults" API-key badges were antd
+  `Badge` components abused to render arbitrary raw-Tailwind capsules, and its "Pro" marker on AI
+  Quizzes was its own one-off amber capsule; all three are now `.pill-mint`/`.pill-indigo`/
+  `.pill-orchid`, the last matching `ProPill`/`MaintainerBadge` elsewhere.
+- The forms app (`apps/pages`, a separate origin from the webapp) had its own raw-Tailwind-literal
+  capsules for a form's Access badge (builder and list pages) and the list's Status select — none
+  of them reading the shared tokens, since this app can't load `components.css` and only copies a
+  hand-picked subset of hue tokens locally. Migrated both to the bordered-pill recipe and added
+  the missing Mint/Indigo/Honey/chip-neutral tokens to that local copy (which, as a side effect,
+  also fixes `CommentItem.tsx`'s "TA" role badge — silently broken the same way). Extracted the
+  repeated markup into a shared `BorderedPill` component. The Status select further needed its
+  real `<select>` made invisible and purely functional, with a plain pill span painting the look:
+  Chromium reserves internal space for its own (removed) dropdown arrow that CSS padding can't
+  reach, and Mantine's unlayered form-control reset beats any Tailwind utility class regardless of
+  import order.
 
 ## Why?
 
@@ -75,7 +115,8 @@ pushed to the fork's `pr-screenshots` branch per the established workflow. -->
 2. Staff pages: Staff list and a staff member's drawer (role chips + Active/Pending), Students
    list (Active/No account/Pending), the Assignments list and a single assignment's roster table
    (Published/Draft bordered vs. Not submitted/Late/Missing capsule side by side), Forms (Access
-   pill), a repo's Linked Pages card (Draft/Published).
+   pill and Status pill — a form's edit page and its list, both served by `apps/pages` on its own
+   origin), a repo's Linked Pages card (Draft/Published), the Teams page's per-team `#tag`s.
 3. Gradebook (`/admin/:class/grades`): repo cells (Not submitted/To grade/Missing/Submitted),
    quiz cells (Completed/In progress/Not attempted/Opens .../adjusted/late/waived/regrade), the
    "N to grade · Start" column header chip.
@@ -84,13 +125,18 @@ pushed to the fork's `pr-screenshots` branch per the established workflow. -->
 5. Student-facing: Assignments list and a single assignment's detail page (status + Late cluster,
    all capsule), Modules, a quiz's sandbox submit state, the student Quizzes list (Closed/Practice
    bordered, focus-% capsule), a repo team's member-count pill.
-6. Extension Tokens ledger (`/admin/:class/tokens`): gain/purchase/removal/refund pills and their
-   icon/amount color.
-7. Calendar (`/admin/:class/calendar`): the type-filter legend's dots, an Office Hours/Lecture/
-   Lab/Assessment/Deadline event's fill + left border + title text (week view), and the month
-   view's event badges — all should show real color, not plain white/transparent.
-8. Toggle dark mode (OS-level `prefers-color-scheme`, not the DevTools `.dark` class override) on
-   each of the above.
+6. Extension Tokens ledger (`/admin/:class/tokens`): gain/purchase/removal/refund pills (Purchase
+   is Honey, not Amber) and their icon/amount color.
+7. Calendar (`/admin/:class/calendar`): the type-filter legend's pills, an Office Hours/Lecture/
+   Lab/Assessment/Deadline event's fill + left border + title text (week view), the month view's
+   event badges, and the Add/Edit Event modals' type picker and icon alignment.
+8. Regrade/Resubmit (`/admin/:class/regrade-requests`): the Assignment column's type icons and the
+   Status column's pill (In Review/Resolved/Denied), plus the dashboard's Regrade/Resubmit tab
+   showing the same states.
+9. AI settings (`/admin/:class/settings/ai`): the API Key section's "Using classroom key"/"Using
+   system defaults" pills and the "Pro" marker on AI Quizzes/Ask Moji.
+10. Toggle dark mode (OS-level `prefers-color-scheme`, not the DevTools `.dark` class override) on
+    each of the above.
 
 ## Checklist
 
