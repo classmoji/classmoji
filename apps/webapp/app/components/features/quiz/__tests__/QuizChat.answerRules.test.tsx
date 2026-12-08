@@ -344,6 +344,37 @@ describe('the results panel', () => {
     ).toBe('Answers given 3 · Messages 5 · Hints used 2');
   });
 
+  it('breaks the counts between items, so a narrow question card holds them', async () => {
+    await act(async () =>
+      root.render(
+        <QuizResults evaluation={record({ answers_given: 3, messages_sent: 5, hints_used: 2 })} />
+      )
+    );
+    const counts = container.querySelector('[data-testid="quiz-result-question-counts"]')!;
+    const unbreakable = [...counts.querySelectorAll('.whitespace-nowrap')].map(s => s.textContent);
+    // One unbreakable piece per count; every separator sits between them.
+    expect(unbreakable).toEqual(['Answers given 3', 'Messages 5', 'Hints used 2']);
+  });
+
+  it('lets the evaluation title wrap instead of cutting it to one line', async () => {
+    await act(async () =>
+      root.render(
+        <QuizResults
+          evaluation={{
+            v: 2,
+            source: 'server',
+            evaluation: 'UNSATISFACTORY',
+            question_results: [],
+          }}
+        />
+      )
+    );
+    const title = container.querySelector<HTMLElement>('.ant-card-head-title')!;
+    expect(title.textContent).toBe('Quiz Evaluation: UNSATISFACTORY');
+    expect(title.style.whiteSpace).toBe('normal');
+    expect(title.style.overflow).toBe('visible');
+  });
+
   it("shows none on a student's record, or a result recorded before they were counted", async () => {
     await act(async () => root.render(<QuizResults evaluation={record({})} />));
     expect(container.querySelector('[data-testid="quiz-result-question"]')).not.toBeNull();

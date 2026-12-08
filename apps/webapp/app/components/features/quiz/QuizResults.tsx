@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { Alert, Card, Space, Tag, Tooltip, Typography } from 'antd';
 import {
   BulbOutlined,
@@ -78,11 +79,15 @@ export function QuestionCounts({ result }: { result: QuestionResultView }) {
       className="mt-1 text-xs text-gray-500 dark:text-gray-400"
       data-testid="quiz-result-question-counts"
     >
+      {/* Each count stays on one line; the separators between them are where
+          the line breaks in a narrow question card. */}
       {items.map(([label, value], i) => (
-        <span key={label} className="whitespace-nowrap">
+        <Fragment key={label}>
           {i > 0 ? ' · ' : ''}
-          {label} {value}
-        </span>
+          <span className="whitespace-nowrap">
+            {label} {value}
+          </span>
+        </Fragment>
       ))}
     </div>
   );
@@ -138,6 +143,9 @@ function QuizResults({
           )
         }
         extra={slots?.headerExtra}
+        // antd cuts a card title to one line; this one wraps, so a narrow
+        // drawer still shows the whole band.
+        styles={{ title: { whiteSpace: 'normal', overflow: 'visible', paddingBlock: 8 } }}
         style={{ marginBottom: 16 }}
       >
         <QuizGradeHero band={band} />
