@@ -107,17 +107,23 @@ more; "before" shots are the actual current `main` code, captured by temporarily
 changed file at its merge-base and reverting afterward, matching the convention from the
 `owner-assignments-tab` PR (#1159).*
 
+**Teaching Staff — Role (Chip) and Status (Pill):**
+
+| Before | After |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/staff/role-status-before-light.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/staff/role-status-after-light.png" width="480"> |
+
 **Modules — a published assignment's status pill:**
 
 | Before | After |
 | --- | --- |
 | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/modules/published-before-light.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/modules/published-after-light.png" width="480"> |
 
-**Gradebook — Not submitted / To grade / Regrade cells:**
+**Grading — a late submission's pill:**
 
 | Before | After |
 | --- | --- |
-| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/gradebook/cells-before-light.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/gradebook/cells-after-light.png" width="480"> |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/grading/late-before-light.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/grading/late-after-light.png" width="480"> |
 
 **A quiz's Student Attempts table — Late / Regrade requested / Missing:**
 
@@ -129,8 +135,9 @@ changed file at its merge-base and reverting afterward, matching the convention 
 
 | Surface | Before | After |
 | --- | --- | --- |
+| Teaching Staff | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/staff/role-status-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/staff/role-status-after-dark.png" width="320"> |
 | Modules | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/modules/published-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/modules/published-after-dark.png" width="320"> |
-| Gradebook | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/gradebook/cells-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/gradebook/cells-after-dark.png" width="320"> |
+| Grading | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/grading/late-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/grading/late-after-dark.png" width="320"> |
 | Quiz attempts | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/quiz-detail/late-regrade-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/quiz-detail/late-regrade-after-dark.png" width="320"> |
 
 ## How to test
