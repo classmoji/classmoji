@@ -32,6 +32,13 @@ duplicate) onto one shared, token-driven color and shape system in `packages/ui-
   light-mode fill was flattened to the same opaque recipe for visual consistency (dark mode is
   untouched, still alpha-blended). The capsule shape's Mint fill is a touch darker than the
   bordered Pill/Tag's, since the shared token reads almost white at that small borderless size.
+- Fixed a regression the `EventChip` migration itself introduced: `calendar/utils.ts` built its
+  Tailwind classes at runtime from a lookup table (e.g. `` `bg-[${EVENT_TYPE_INK[eventType]}]` ``),
+  which Tailwind's JIT scanner can never see as a literal in the source, so none of those classes
+  matched any generated CSS — every calendar event (the legend dots, the event cards' fill/border/
+  text, month-view badges) rendered with no color at all. Replaced with real
+  `.event-ink-/-dot-/-border-/-bg-<hue>` classes in `components.css`, still reading the same
+  `tokens.css` vars from one place.
 
 ## Why?
 
@@ -79,7 +86,10 @@ pushed to the fork's `pr-screenshots` branch per the established workflow. -->
    bordered, focus-% capsule), a repo team's member-count pill.
 6. Extension Tokens ledger (`/admin/:class/tokens`): gain/purchase/removal/refund pills and their
    icon/amount color.
-7. Toggle dark mode (OS-level `prefers-color-scheme`, not the DevTools `.dark` class override) on
+7. Calendar (`/admin/:class/calendar`): the type-filter legend's dots, an Office Hours/Lecture/
+   Lab/Assessment/Deadline event's fill + left border + title text (week view), and the month
+   view's event badges — all should show real color, not plain white/transparent.
+8. Toggle dark mode (OS-level `prefers-color-scheme`, not the DevTools `.dark` class override) on
    each of the above.
 
 ## Checklist
