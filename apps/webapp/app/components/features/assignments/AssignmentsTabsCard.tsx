@@ -322,7 +322,7 @@ const AssignmentsTabsCard = ({
                 <tr className="border-b border-line">
                   <th className="text-left px-4 py-3 font-semibold">Assignment</th>
                   <th className="text-left px-4 py-3 font-semibold w-48">Status</th>
-                  <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-24">
+                  <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-40">
                     {gradeColumnLabel}
                   </th>
                   {showGraders && (
