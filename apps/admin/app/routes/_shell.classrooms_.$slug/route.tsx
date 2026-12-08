@@ -252,7 +252,7 @@ const PeopleTab = ({ data }: { data: Extract<Data, { people: unknown }> }) => {
 const TYPE_CHIP: Record<string, string> = {
   REPO: 'chip chip-asgn',
   QUIZ: 'chip chip-quiz',
-  FORM: 'chip chip-lect',
+  FORM: 'chip chip-form',
 };
 
 const CourseworkTab = ({ data }: { data: Extract<Data, { coursework: unknown }> }) =>
@@ -347,7 +347,7 @@ const ClassroomDetail = () => {
                 isArchived={classroom.isArchived}
                 isExample={classroom.isExample}
               />
-              {classroom.plan === 'Pro' ? <span className="chip chip-done">Pro</span> : null}
+              {classroom.plan === 'Pro' ? <span className="chip chip-pro">Pro</span> : null}
             </span>
             <span className="block text-xs font-normal text-ink-3">
               {classroom.slug} · {org.provider === 'GITLAB' ? 'Gitlab' : 'Github'}{' '}
