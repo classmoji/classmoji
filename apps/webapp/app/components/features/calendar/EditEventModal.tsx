@@ -716,11 +716,7 @@ const EditEventModal = ({
             <Button onClick={handleCancel} type="text">
               Cancel
             </Button>
-            <Button
-              type="primary"
-              loading={loading}
-              onClick={handleSubmit}
-            >
+            <Button type="primary" loading={loading} onClick={handleSubmit}>
               Save changes
             </Button>
           </Space>

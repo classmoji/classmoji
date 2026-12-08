@@ -783,11 +783,7 @@ const FormModule = ({
           <Button onClick={close} type="text">
             Discard
           </Button>
-          <Button
-            data-tour="repos-form-submit"
-            type="primary"
-            htmlType="submit"
-          >
+          <Button data-tour="repos-form-submit" type="primary" htmlType="submit">
             {isNew ? `Create ${terms.repo}` : `Update ${terms.repo}`}
           </Button>
         </div>
