@@ -67,6 +67,41 @@ describe('holdSingleInstance', () => {
     await held.stop();
   });
 
+  it("keeps serving when the holder is this process's own stale session (#945)", async () => {
+    const lock = Object.assign(stubLock([true, false, true]), {
+      freeOwnStaleSession: vi.fn(async () => 4242),
+    });
+    const onLost = vi.fn();
+    const warn = vi.fn();
+    const held = await holdSingleInstance(lock, {
+      recheckMs: 10,
+      onLost,
+      log: { warn, error: warn },
+    });
+    await vi.waitFor(
+      () =>
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringMatching(/own previous database session 4242/)
+        ),
+      { timeout: 2000 }
+    );
+    // The next recheck takes it again; nothing was lost.
+    await vi.waitFor(() => expect(lock.calls).toBeGreaterThanOrEqual(3), { timeout: 2000 });
+    expect(onLost).not.toHaveBeenCalled();
+    await held.stop();
+  });
+
+  it('still calls onLost when the holder is not its own session', async () => {
+    const lock = Object.assign(stubLock([true, false]), {
+      freeOwnStaleSession: vi.fn(async () => null),
+    });
+    const onLost = vi.fn();
+    const held = await holdSingleInstance(lock, { recheckMs: 10, onLost });
+    await vi.waitFor(() => expect(onLost).toHaveBeenCalled(), { timeout: 2000 });
+    expect(lock.freeOwnStaleSession).toHaveBeenCalled();
+    await held.stop();
+  });
+
   it('a recheck that cannot reach the database keeps serving', async () => {
     let n = 0;
     const lock: InstanceLock = {
@@ -226,6 +261,28 @@ describe.runIf(!!url)('the Postgres advisory lock (real database)', () => {
       await lock.release();
       await rival.release();
       await killer.$disconnect();
+    }
+  });
+
+  it('recognises its own stale session as the holder, ends it, and takes the lock again (#945)', async () => {
+    const key = 0x7465737406n + BigInt(process.pid);
+    const sessionTag = `classmoji-collab:test-${process.pid}`;
+    // The stale session: same process tag, a connection the database has not
+    // dropped. A rival process has a tag of its own.
+    const stale = createPgInstanceLock(url!, key, { sessionTag });
+    const lock = createPgInstanceLock(url!, key, { sessionTag, log: { warn: () => {} } });
+    const rival = createPgInstanceLock(url!, key);
+    try {
+      expect(await stale.acquire()).toBe(true);
+      expect(await lock.acquire()).toBe(false);
+      expect(await rival.freeOwnStaleSession()).toBeNull();
+      expect(await lock.freeOwnStaleSession()).toEqual(expect.any(Number));
+      await vi.waitFor(async () => expect(await lock.acquire()).toBe(true), { timeout: 5000 });
+      expect(await rival.acquire()).toBe(false);
+    } finally {
+      await stale.release().catch(() => {});
+      await lock.release();
+      await rival.release();
     }
   });
 
