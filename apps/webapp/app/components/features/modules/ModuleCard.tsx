@@ -248,9 +248,9 @@ const ItemRow = ({
         {note && <span className="ml-2 text-xs text-ink-3">{note}</span>}
       </span>
     </button>
-    <Tag color={published ? 'green' : 'orange'} className="m-0 shrink-0 font-medium">
+    <span className={`pill shrink-0 ${published ? 'pill-mint' : 'pill-honey'}`}>
       {published ? 'Published' : 'Draft'}
-    </Tag>
+    </span>
     {canEdit &&
       (busyLabel ? (
         <span className="inline-flex items-center gap-1.5 text-sm text-ink-3 whitespace-nowrap">

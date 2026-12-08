@@ -226,9 +226,9 @@ const AssignmentsTable = ({
       key: 'status',
       width: 110,
       render: (_: unknown, a: AssignmentRowData) => (
-        <Tag color={a.is_published ? 'green' : 'orange'} className="font-semibold">
+        <span className={`pill ${a.is_published ? 'pill-mint' : 'pill-honey'}`}>
           {a.is_published ? 'Published' : 'Draft'}
-        </Tag>
+        </span>
       ),
     },
     {

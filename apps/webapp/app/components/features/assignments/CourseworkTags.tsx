@@ -36,25 +36,25 @@ export const COURSEWORK_STATUS_LABEL: Record<CourseworkStatus, string> = {
   PUBLISHED: 'Open',
 };
 
-// Shared Pill tones (borderless, read from the chip color system's tokens —
+// Shared Pill hue classes (the real `.pill`/`.pill-<hue>` in components.css —
 // see packages/ui-components/DESIGN.md) — exported so other files with their
 // own duplicated status pill (studentTree.tsx) read the same constants
 // instead of their own literal hex.
-export const MINT_PILL_CLASSES = 'bg-[var(--mint-bg)] text-[var(--mint-ink)]';
-export const HONEY_PILL_CLASSES = 'bg-[var(--honey-bg)] text-[var(--honey-ink)]';
+export const MINT_PILL_CLASSES = 'pill-mint';
+export const HONEY_PILL_CLASSES = 'pill-honey';
 
 // Submitted=Mint, Not submitted/Not started/Draft=Honey, In review=Indigo,
 // Preparing/Scheduled=Indigo, inactive (Closed)=Neutral.
 const STATUS_PILL_STYLE: Record<CourseworkStatus, string> = {
-  SCHEDULED: 'bg-[var(--indigo-bg)] text-[var(--indigo-ink)]',
-  PREPARING: 'bg-[var(--indigo-bg)] text-[var(--indigo-ink)]',
+  SCHEDULED: 'pill-indigo',
+  PREPARING: 'pill-indigo',
   NOT_SUBMITTED: HONEY_PILL_CLASSES,
   NOT_STARTED: HONEY_PILL_CLASSES,
-  IN_PROGRESS: 'bg-[var(--indigo-bg)] text-[var(--indigo-ink)]',
+  IN_PROGRESS: 'pill-indigo',
   SUBMITTED: MINT_PILL_CLASSES,
-  CLOSED: 'bg-[var(--chip-neutral-bg)] text-[var(--chip-neutral-ink)]',
+  CLOSED: 'pill-neutral',
   DRAFT: HONEY_PILL_CLASSES,
-  PUBLISHED: 'bg-[var(--indigo-bg)] text-[var(--indigo-ink)]',
+  PUBLISHED: 'pill-indigo',
 };
 
 export const CourseworkStatusPill = ({
@@ -65,9 +65,7 @@ export const CourseworkStatusPill = ({
   /** Shown in place of the status's own label (a scheduled row's "Opens Tue 2:00 PM"). */
   label?: string;
 }) => (
-  <span
-    className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${STATUS_PILL_STYLE[status]}`}
-  >
+  <span className={`pill ${STATUS_PILL_STYLE[status]}`}>
     {status === 'SUBMITTED' && <IconCheck size={12} stroke={3} />}
     {label ?? COURSEWORK_STATUS_LABEL[status]}
   </span>

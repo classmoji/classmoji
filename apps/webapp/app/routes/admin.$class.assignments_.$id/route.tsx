@@ -443,9 +443,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           </>
         )}
         <span className="font-semibold text-ink-1">{assignment.title}</span>
-        <Tag color={assignment.is_published ? 'green' : 'orange'} className="m-0 ml-1 font-medium">
+        <span className={`pill ml-1 ${assignment.is_published ? 'pill-mint' : 'pill-honey'}`}>
           {assignment.is_published ? 'Published' : 'Draft'}
-        </Tag>
+        </span>
       </nav>
 
       {/* Header: facts on the left, controls on the right */}

@@ -53,13 +53,7 @@ const Item = ({
 // Subscription state, not the "Pro" marker itself — stays Amber (ending) /
 // Mint (active) rather than Orchid.
 const ProBadge = ({ ending, children }: { ending: boolean; children: ReactNode }) => (
-  <span
-    className="ml-2 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold align-middle"
-    style={{
-      background: ending ? 'var(--amber-bg)' : 'var(--mint-bg)',
-      color: ending ? 'var(--amber-ink)' : 'var(--mint-ink)',
-    }}
-  >
+  <span className={`ml-2 align-middle pill ${ending ? 'pill-amber' : 'pill-mint'}`}>
     <span
       aria-hidden="true"
       className="h-1.5 w-1.5 rounded-full"
