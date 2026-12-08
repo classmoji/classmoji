@@ -73,31 +73,53 @@ verbatim — never reconvert or approximate). A hue says **what kind of thing or
 is, never how urgent it is; a new status or kind with no fit here is a real gap — extend the token
 file, don't borrow an unrelated hue or a raw hex.
 
-Two shapes read the same hues differently:
+Three shapes read the same hues differently, all in `components.css`:
 
-- **Tag** — bordered rounded-rect, 5px radius, Title Case. `.chip`/`.chip-*` in `components.css`;
-  border at 40% opacity light / 45% dark (same hue/lightness/chroma as the bg, just the alpha
-  changes). For fixed/categorical labels: content kind, role.
-- **Pill** — fully rounded, borderless, sentence case. 10% opacity bg light / 15% dark. For
-  transient status. `StatusPill` (`packages/ui-components/src/StatusPill`) is the one shared
-  component; most real call sites still draw their own Tailwind arbitrary-value classes or inline
-  styles against the same tokens rather than importing it (migrating them is unstarted; wherever
-  you touch next, read from the tokens, not a new literal).
+- **Tag** — bordered rounded-rect, 5px radius, UPPERCASE with tracking. `.chip`/`.chip-*`; border
+  at 40% opacity light / 45% dark (same hue/lightness/chroma as the bg, just the alpha changes).
+  For fixed/categorical labels: content kind, role, submission mode.
+- **Pill** — bordered rounded-rect, 5px radius, lowercase, the *same* box model as Tag (just a
+  slightly larger font-size and 1px more bottom padding) — not borderless. `.pill`/`.pill-<hue>`.
+  For the thing's own entity-level state: a staff list of the things themselves, one row per item,
+  the same value for every viewer (Published/Draft/Open/Closed/Scheduled, Public/Private,
+  Archived, a membership's Active/Pending/No account).
+- **Pill, capsule** — the *original* Pill look: borderless, fully rounded, sentence case, 10%
+  opacity bg light / 15% dark. `.pill.pill-capsule.pill-<hue>` (`pill-capsule` overrides shape
+  only; color still comes from `pill-<hue>`). For one student's or one submission's own coursework
+  status, wherever several pack densely into one row (a quiz grading table's Late/Late
+  waived/Adjusted/Regrade requested/Missing reads too busy in Pill's heavier bordered box there) —
+  decided by that category alone, never by whether a sibling pill happens to render alongside it.
+
+No shared React component wraps any of these: every real call site is the bare CSS classes, or, in
+`apps/pages` (which can't load `components.css`, see its own `tailwind.css`), a local
+`BorderedPill` reading the same hue vars by hand. `StatusPill`
+(`packages/ui-components/src/StatusPill`) has zero real call sites — every real pill still draws
+its own classes rather than importing it — and its own docstring is stale (still describes Pill as
+borderless; that's Pill-capsule now). Don't revive it without fixing that first.
 
 | Hue | Token | Meaning |
 | --- | --- | --- |
 | Neutral | existing `--chip-neutral-bg/-border/-ink` (unchanged hex) | not active / default |
-| Honey | `--honey-bg/-bord/-ink` | not submitted / draft-not-yet-committed / Pending role / (EventChip) Assessment |
+| Honey | `--honey-bg/-bord/-ink` | not submitted / draft-not-yet-committed / Pending role / (EventChip) Assessment / (TokensLog) Purchase |
 | Mint | `--mint-bg/-bord/-ink` | active / positive / done; (Tag) Quiz; Student role |
 | Amber | `--amber-bg/-bord/-ink` (absorbed Peach, retired) | warning + late (one hue now); (Tag) Assignment; (EventChip) Review Session |
-| Rose | `--rose-bg/-bord/-ink` | danger / error; (Tag) Project; Owner role; (EventChip) Deadline |
-| Indigo | `--indigo-bg/-bord/-ink` (absorbed Sky, retired) | informational / scheduled / preparing / in-review / regrade-requested; (Tag) Lecture; Assistant role; (EventChip) Lecture |
+| Rose | `--rose-bg/-bord/-ink` | danger / error; (Tag) Project; Owner role; (EventChip) Deadline; (TokensLog) Removal |
+| Indigo | `--indigo-bg/-bord/-ink` (absorbed Sky, retired) | informational / scheduled / preparing / in-review / regrade-requested; (Tag) Lecture; Assistant role; (EventChip) Lecture; (TokensLog) Refund |
 | Orchid | `--orchid-bg/-bord/-ink` (renamed from `--lilac-*`) | special / Pro / Maintainer badge / adjusted / late-waived; (Tag) Form, Slides; Teacher role; (EventChip) Office Hours |
 | Teal | `--teal-bg/-bord/-ink` | EventChip (calendar) only — Lab, Section. Never offered for Tag/Role/Status use. |
 
-Honey's bg is 20% opacity light / 25% dark, not the other hues' 10%/15% — yellow's native
-lightness is nearly invisible against `--panel` at the standard recipe. That's the one hardcoded
-exception (in the token, not a component prop).
+Light mode: every hue's bg/bord is now a flat opaque color, not an alpha tint — each is its old
+alpha value blended once over `--panel` (white), so a chip reads pixel-identical on the plain app
+background but doesn't go translucent over a tinted card. Dark mode is untouched, still genuinely
+alpha-blended, and keeps each hue's own exception: standard is 13%, Amber 15% (its ink needed more
+contrast), Mint 18%, Honey 23% (highest — yellow's native lightness is nearly invisible at the
+standard recipe otherwise). Honey's *bordered* fill (Pill/Tag) is lightened a further notch past
+its own token in both modes — it still read a touch dark next to the shape's thin border — while
+Pill-capsule's Honey (`.pill-capsule.pill-honey`) and the EventChip colors keep the token
+unlightened, so several capsules packed into one row still read the same Honey as every other hue
+there. Mint runs the same bordered-vs-capsule split in the other direction: capsule's fill is a
+touch *darker* than bordered's, since the shared token (matched to antd's real "Published" green)
+reads almost white at that small borderless size.
 
 `--peach-*` and `--sky-*` are retired — no reference anywhere, and the token families themselves
 are deleted from `tokens.css`. Role badges (Owner=Rose, Teacher=Orchid, Assistant=Indigo,
