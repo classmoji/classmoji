@@ -165,10 +165,17 @@
   color: var(--chip-neutral-ink);
   border-color: var(--chip-neutral-border);
 }
+/* Honey's bordered fill (.chip-pending, .pill-honey below) reads a touch dark
+   next to the Tag/Pill box's thin border — a hair lighter here than the
+   shared --honey-bg; .pill-capsule.pill-honey and the event-type colors
+   (--event-bg-honey) restore the unchanged shared token, see each below. */
 .chip-pending {
-  background: var(--honey-bg);
+  background: oklch(97.6% 0.036 90.9);
   color: var(--honey-ink);
   border-color: var(--honey-bord);
+}
+html.dark .chip-pending {
+  background: oklch(85% 0.19 85 / 26%);
 }
 
 /* Pill — EXPERIMENTAL shape (2026-12-08): trying the Tag's own box — bordered
@@ -203,9 +210,12 @@
   border-color: var(--chip-neutral-border);
 }
 .pill-honey {
-  background: var(--honey-bg);
+  background: oklch(97.6% 0.036 90.9);
   color: var(--honey-ink);
   border-color: var(--honey-bord);
+}
+html.dark .pill-honey {
+  background: oklch(85% 0.19 85 / 26%);
 }
 .pill-mint {
   background: var(--mint-bg);
@@ -264,6 +274,13 @@
 }
 html.dark .pill-capsule.pill-mint {
   background: oklch(78% 0.184 133.5 / 18%);
+}
+/* Capsule-only: restores the shared --honey-bg, undoing .pill-honey's
+   bordered-only lightened fill above — several capsules packed into one row
+   (e.g. a quiz grading table) should still read the same Honey as every
+   other hue there. */
+.pill-capsule.pill-honey {
+  background: var(--honey-bg);
 }
 
 /* Event-type colors (calendar: EventCard's fill/border/text and the drag
