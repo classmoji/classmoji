@@ -146,9 +146,13 @@
 
 /* Pill — the Pill shape of the chip color system (fully rounded, borderless,
    sentence case; see packages/ui-components/DESIGN.md). Counterpart to
-   .chip — same 7-hue key, no border, more horizontal padding, lighter
-   weight. Color-only variants (.pill-<hue>) read the same tokens .chip-*
-   does, so a token edit updates both shapes from one place. */
+   .chip — same 7-hue key, no border, more horizontal padding. Same 600
+   weight as .chip too: every real pill this migrated (LateChip,
+   CourseworkStatusPill, ProBadge, ProPill, MaintainerBadge, the original
+   hand-rolled StatusPill) was font-semibold before — 500 was only ever
+   the Chip Catalog artifact's own invented ideal, never a real call site's
+   actual weight. Color-only variants (.pill-<hue>) read the same tokens
+   .chip-* does, so a token edit updates both shapes from one place. */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -156,7 +160,7 @@
   padding: 1px 10px;
   border-radius: 9999px;
   font-size: 0.7rem;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.6;
   white-space: nowrap;
   font-family: var(--font-sans);
