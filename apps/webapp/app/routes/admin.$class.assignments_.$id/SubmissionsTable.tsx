@@ -626,7 +626,7 @@ const SubmissionsTable = ({
           <span className="text-xs text-gray-500 dark:text-gray-400">On time</span>
         );
         const main = (
-          <div className="inline-flex items-center gap-2 whitespace-nowrap">
+          <div className="inline-flex items-center gap-1 whitespace-nowrap">
             {badge}
             <LateShieldButton
               overridden={isExcused}
@@ -640,6 +640,7 @@ const SubmissionsTable = ({
                 adding: 'Waiving late penalty',
                 removing: 'Restoring late penalty',
               }}
+              activeFill="orchid"
               tooltip
             />
           </div>
