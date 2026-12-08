@@ -1,8 +1,8 @@
 /**
  * The authorization server as the webapp serves it over HTTP:
- *   - api.auth.$ maps a 1.4 MCP path to its oauth-provider path BEFORE the
- *     registration guard looks at the path, so a registration at the old
- *     path gets the same check;
+ *   - api.auth.$ hands the better-auth 1.4 MCP paths (`/api/auth/mcp/*`) to
+ *     better-auth as they came, which serves nothing there (404; the real
+ *     router's answer is pinned in packages/auth's disabledPaths.test.ts);
  *   - the guard refuses a redirect URI the consent page would not follow,
  *     and lets native app schemes through;
  *   - token, registration, revocation and the signing keys answer any origin
@@ -97,35 +97,48 @@ beforeEach(() => {
 });
 
 describe('the 1.4 MCP paths', () => {
-  it.each([
-    ['/api/auth/mcp/token', '/api/auth/oauth2/token', 'POST'],
-    ['/api/auth/mcp/register', '/api/auth/oauth2/register', 'POST'],
-    ['/api/auth/mcp/authorize?client_id=c1', '/api/auth/oauth2/authorize?client_id=c1', 'GET'],
-  ])('send %s on to %s', async (from, to, method) => {
-    await send(from, {
-      method,
-      ...(method === 'POST'
-        ? {
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:1/cb'] }),
-          }
-        : {}),
-    });
-
-    expect(mocks.handler).toHaveBeenCalledOnce();
-    const handed = mocks.handler.mock.calls[0]![0];
-    expect(handed.url).toBe(`${ORIGIN}${to}`);
-    expect(handed.method).toBe(method);
+  // The stand-in answers these paths as better-auth's router does: 404.
+  beforeEach(() => {
+    mocks.handler.mockImplementation(async request =>
+      new URL(request.url).pathname.startsWith('/api/auth/mcp/')
+        ? new Response(null, { status: 404 })
+        : json({ ok: true })
+    );
   });
 
-  it('are mapped before the registration guard: a refused redirect URI at the old path never reaches better-auth', async () => {
+  it.each([
+    ['/api/auth/mcp/token', 'POST'],
+    ['/api/auth/mcp/register', 'POST'],
+    ['/api/auth/mcp/authorize?client_id=c1', 'GET'],
+  ])(
+    '%s answers 404: handed to better-auth at that path, not an oauth2 one',
+    async (path, method) => {
+      const res = await send(path, {
+        method,
+        ...(method === 'POST'
+          ? {
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:1/cb'] }),
+            }
+          : {}),
+      });
+
+      expect(res.status).toBe(404);
+      expect(mocks.handler).toHaveBeenCalledOnce();
+      const handed = mocks.handler.mock.calls[0]![0];
+      expect(handed.url).toBe(`${ORIGIN}${path}`);
+      expect(handed.method).toBe(method);
+      // Not one of the endpoints browser-based clients call.
+      expect(res.headers.get('access-control-allow-origin')).toBeNull();
+    }
+  );
+
+  it('a registration at /api/auth/mcp/register is not one: the guard leaves it to the 404', async () => {
     const res = await send('/api/auth/mcp/register', registration(['javascript:alert(1)']));
 
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ error: 'invalid_redirect_uri' });
-    expect(mocks.handler).not.toHaveBeenCalled();
-    // Readable by a browser-based client, like any registration answer.
-    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(res.status).toBe(404);
+    expect(mocks.handler).toHaveBeenCalledOnce();
+    expect(mocks.handler.mock.calls[0]![0].url).toBe(`${ORIGIN}/api/auth/mcp/register`);
   });
 });
 
@@ -254,20 +267,28 @@ describe('a form body', () => {
     expect(await handed.text()).toBe(body);
   });
 
-  it.each([['/api/auth/oauth2/token'], ['/api/auth/mcp/token']])(
-    'with more than 10,000 fields is refused on %s before better-auth, readable by a browser client',
-    async path => {
-      const res = await send(path, {
-        method: 'POST',
-        headers: { 'content-type': URLENCODED },
-        body: fieldsOf(10_001),
-      });
-      expect(res.status).toBe(413);
-      expect(await res.json()).toMatchObject({ error: 'invalid_request' });
-      expect(res.headers.get('access-control-allow-origin')).toBe('*');
-      expect(mocks.handler).not.toHaveBeenCalled();
-    }
-  );
+  it('with more than 10,000 fields is refused on a token request before better-auth, readable by a browser client', async () => {
+    const res = await send('/api/auth/oauth2/token', {
+      method: 'POST',
+      headers: { 'content-type': URLENCODED },
+      body: fieldsOf(10_001),
+    });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ error: 'invalid_request' });
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(mocks.handler).not.toHaveBeenCalled();
+  });
+
+  it('with more than 10,000 fields is refused on a 1.4 MCP path too, with no CORS header', async () => {
+    const res = await send('/api/auth/mcp/token', {
+      method: 'POST',
+      headers: { 'content-type': URLENCODED },
+      body: fieldsOf(10_001),
+    });
+    expect(res.status).toBe(413);
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+    expect(mocks.handler).not.toHaveBeenCalled();
+  });
 
   it('over the size limit is refused on a sign-in before better-auth', async () => {
     const res = await send('/api/auth/sign-in/email', {
