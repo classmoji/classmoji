@@ -12,6 +12,7 @@ import type {
   ModuleConfig,
   ImportableClassroom,
 } from './types';
+import { projectTemplateNotes, titleToIdentifier } from '@classmoji/utils';
 import FreePlanCopyNotice from './FreePlanCopyNotice';
 import { quizzesToImport } from './utils';
 
@@ -101,6 +102,24 @@ const StepReview = ({
     featuresSelected: !!importSelections?.features,
   });
 
+  // A picked repository's Github Project template is copied as it is, and
+  // may not work in another organization: the rule the import's plan and its
+  // job's warnings read (`projectTemplateNotes`), under the title the copy
+  // takes.
+  const templateNotes =
+    importEnabled && sourceClassroom
+      ? projectTemplateNotes({
+          sourceOrganizationId: sourceClassroom.git_organization?.id ?? null,
+          target: { provider: 'GITHUB', organizationId: git_org_id || null },
+          repositories: (sourceClassroom.repositories ?? [])
+            .filter(m => selectedModules.has(m.id))
+            .map(m => ({
+              title: titleToIdentifier(m.title),
+              hasProjectTemplate: m.has_project_template === true,
+            })),
+        })
+      : [];
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <Card
@@ -143,6 +162,17 @@ const StepReview = ({
 
       {importEnabled && sourceClassroom && !onPro && (
         <FreePlanCopyNotice quizzesOffered={quizzesOffered} />
+      )}
+
+      {templateNotes.length > 0 && (
+        <div
+          data-testid="project-template-notes"
+          className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300"
+        >
+          {templateNotes.map(note => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>
       )}
 
       {importEnabled && sourceClassroom && importSelections && (

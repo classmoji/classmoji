@@ -29,6 +29,7 @@ import {
   GITLAB_TEAMS_SUBGROUP,
   sanitizeRepoName,
   scopeGitlabId,
+  type ImportTargetOrganization,
 } from '@classmoji/utils';
 import {
   ensureClassroomTeam,
@@ -507,6 +508,7 @@ async function dryRunPlan({
   slugOrgLogin,
   slugTakenHint,
   state,
+  target,
   plan,
   subgroup,
 }: {
@@ -522,6 +524,11 @@ async function dryRunPlan({
   slugOrgLogin: string;
   slugTakenHint: string;
   state: classroomImportService.ImportRequestState;
+  /**
+   * The new classroom's provider and organization row (null when the create
+   * would record it), for the import's project template notes.
+   */
+  target: ImportTargetOrganization;
   plan: Omit<
     CreatePlan,
     'slug' | 'import' | 'subgroupPath' | 'checks' | 'refusalsStillPossible'
@@ -536,7 +543,7 @@ async function dryRunPlan({
 }): Promise<CreateDryRunOutcome> {
   const likely = await firstFreeClassroomSlug(slug, slugOrgLogin);
   if (!likely) return refuse('slug_taken', slugTakenMessage(slug, slugTakenHint));
-  const planned = await classroomImportService.planImport(state, userId);
+  const planned = await classroomImportService.planImport(state, userId, target);
   if ('error' in planned) return refuse('import_refused', planned.error);
 
   // The create makes the class subgroup at `<group>/<slug>`, named after the
@@ -870,6 +877,7 @@ export async function createGithub({
       slugOrgLogin: org.login,
       slugTakenHint: 'pick a different slug',
       state: prepared.state,
+      target: { provider: 'GITHUB', organizationId: orgId },
       plan: {
         provider: 'GITHUB',
         organization: org.login,
@@ -972,6 +980,7 @@ export async function createGithub({
     state: prepared.state,
     classroom,
     gitOrgLogin: org.login,
+    target: { provider: 'GITHUB', organizationId: org.id },
     // The creator is OWNER of the classroom just made.
     actor: { ...actor, tool: tools.import },
     beforeBackground: async () => {
@@ -1145,6 +1154,7 @@ export async function createGitlab({
       slugOrgLogin: groupShortName,
       slugTakenHint: 'pick another name',
       state: prepared.state,
+      target: { provider: 'GITLAB', organizationId: existing?.id ?? null },
       plan: {
         provider: 'GITLAB',
         organization: group.full_path,
@@ -1304,6 +1314,7 @@ export async function createGitlab({
     state: prepared.state,
     classroom,
     gitOrgLogin: gitOrg.login,
+    target: { provider: 'GITLAB', organizationId: gitOrg.id },
     // The creator is OWNER of the classroom just made.
     actor: { ...actor, tool: tools.import },
   });

@@ -39,8 +39,13 @@ vi.mock('../../helper/triggerConfig.ts', () => ({
 
 const { planImport } = await import('../classroomImport.service.ts');
 const { FREE_PLAN_COPY_NOTE, SOURCE_SETTINGS_MISSING_NOTE } = await import('../importProgress.ts');
+const { projectTemplateNote } = await import('@classmoji/utils');
 
 type State = Parameters<typeof planImport>[0];
+type Target = Parameters<typeof planImport>[2];
+
+/** The new classroom: a Github organization other than the source's. */
+const OTHER_ORG: Target = { provider: 'GITHUB', organizationId: 'org-y' };
 
 const state = (over: Partial<State> = {}): State => ({
   preparedFor: 'user-a',
@@ -65,7 +70,7 @@ const SOURCE = {
   id: 'class-x',
   slug: 'cs1',
   name: 'CS 1',
-  git_organization: { login: 'school' },
+  git_organization: { id: 'org-x', login: 'school' },
   quizzes_enabled: true,
   repositories: [
     {
@@ -75,6 +80,7 @@ const SOURCE = {
       type: 'INDIVIDUAL',
       _count: { assignments: 2, quizzes: 3 },
       quizzes_in_no_module: 1,
+      has_project_template: false,
     },
     {
       id: 'repo-2',
@@ -83,6 +89,7 @@ const SOURCE = {
       type: 'GROUP',
       _count: { assignments: 1, quizzes: 2 },
       quizzes_in_no_module: 2,
+      has_project_template: false,
     },
   ],
   _count: {
@@ -113,20 +120,22 @@ beforeEach(() => {
   mocks.sourceSettings.mockResolvedValue({ syllabus_bot_enabled: false });
 });
 
-const planOf = async (s: State) => {
-  const planned = await planImport(s, s.preparedFor);
+const planOf = async (s: State, target: Target = OTHER_ORG) => {
+  const planned = await planImport(s, s.preparedFor, target);
   if ('error' in planned || !planned.plan) throw new Error('expected a plan');
   return planned.plan;
 };
 
 describe('planImport', () => {
   it('plans nothing, reading nothing, when no import was asked for', async () => {
-    expect(await planImport(state({ importRequested: false }), 'user-a')).toEqual({ plan: null });
+    expect(await planImport(state({ importRequested: false }), 'user-a', OTHER_ORG)).toEqual({
+      plan: null,
+    });
     expect(mocks.loadImportSource).not.toHaveBeenCalled();
   });
 
   it('throws for a state checked for another user, before reading anything', async () => {
-    await expect(planImport(state(), 'user-b')).rejects.toThrow(
+    await expect(planImport(state(), 'user-b', OTHER_ORG)).rejects.toThrow(
       'classroomImport.planImport: the state was prepared for another user'
     );
     expect(mocks.loadImportSource).not.toHaveBeenCalled();
@@ -134,7 +143,7 @@ describe('planImport', () => {
 
   it("reads the state's source for the caller, and refuses one they may not import from", async () => {
     mocks.loadImportSource.mockResolvedValue(null);
-    expect(await planImport(state(), 'user-a')).toEqual({
+    expect(await planImport(state(), 'user-a', OTHER_ORG)).toEqual({
       error: 'You must own or teach the source classroom to import from it',
     });
     expect(mocks.loadImportSource).toHaveBeenCalledExactlyOnceWith('user-a', 'class-x');
@@ -360,5 +369,56 @@ describe('planImport: a failed plan lookup', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const plan = await planOf(state());
     expect(plan.warnings).not.toContain(FREE_PLAN_COPY_NOTE);
+  });
+});
+
+describe('planImport: a copied Github Project template', () => {
+  /** The source with hw2 (a team repository) set up with a project template. */
+  const withTemplate = (title = 'hw2') => ({
+    ...SOURCE,
+    repositories: SOURCE.repositories.map(r =>
+      r.id === 'repo-2' ? { ...r, title, has_project_template: true } : r
+    ),
+  });
+
+  it("names the repository, under its copy's title, when the new class is in another Github organization", async () => {
+    mocks.loadImportSource.mockResolvedValue(withTemplate('Team Project!'));
+    const plan = await planOf(state());
+    expect(plan.warnings).toEqual(['a note', projectTemplateNote('team-project')]);
+  });
+
+  it('says it for an organization Classmoji has not recorded yet', async () => {
+    mocks.loadImportSource.mockResolvedValue(withTemplate());
+    const plan = await planOf(state(), {
+      provider: 'GITHUB',
+      organizationId: null,
+    });
+    expect(plan.warnings).toContain(projectTemplateNote('hw2'));
+  });
+
+  it('says nothing within the same organization, in a Gitlab class, or for a repository not picked', async () => {
+    mocks.loadImportSource.mockResolvedValue(withTemplate());
+    expect(
+      (await planOf(state(), { provider: 'GITHUB', organizationId: 'org-x' })).warnings
+    ).toEqual(['a note']);
+    expect(
+      (await planOf(state(), { provider: 'GITLAB', organizationId: 'org-y' })).warnings
+    ).toEqual(['a note']);
+    expect(
+      (await planOf(state({ requestedRepos: [{ id: 'repo-1', includeQuizzes: false }] }))).warnings
+    ).toEqual(['a note']);
+  });
+
+  it('comes after the settings note and before the background one, as the commit orders them', async () => {
+    mocks.loadImportSource.mockResolvedValue(withTemplate());
+    mocks.sourceSettings.mockResolvedValue(null);
+    mocks.triggerConfigured.mockReturnValue(false);
+    const plan = await planOf(state());
+    expect(plan.warnings).toEqual([
+      'a note',
+      SOURCE_SETTINGS_MISSING_NOTE,
+      projectTemplateNote('hw2'),
+      'background import service unavailable — import not started',
+    ]);
   });
 });

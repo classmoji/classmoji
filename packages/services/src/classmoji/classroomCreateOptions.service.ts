@@ -55,6 +55,9 @@ export async function loadImportableClassrooms(
       },
       git_organization: {
         select: {
+          // Compared with the new classroom's organization: a copied project
+          // template may not work in another one (`projectTemplateNotes`).
+          id: true,
           login: true,
         },
       },
@@ -83,6 +86,9 @@ export async function loadImportableClassrooms(
           title: true,
           template: true,
           type: true,
+          // Read only to say whether there is one (`has_project_template`
+          // below): the id itself never leaves the server.
+          project_template_id: true,
           _count: {
             select: {
               assignments: true,
@@ -137,9 +143,11 @@ export async function loadImportableClassrooms(
       ...classroom,
       // No settings row: nothing is copied, and the new class keeps quizzes on.
       quizzes_enabled: settings?.quizzes_enabled !== false,
-      repositories: repositories.map(repository => ({
+      repositories: repositories.map(({ project_template_id, ...repository }) => ({
         ...repository,
         quizzes_in_no_module: inNoModule.get(repository.id) ?? 0,
+        /** Whether it has a Github Project template, which its copy keeps. */
+        has_project_template: !!project_template_id,
       })),
       _count: counts,
       quizzes_in_no_module: quizzesInNoModule,
