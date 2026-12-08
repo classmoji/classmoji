@@ -33,11 +33,21 @@ const HUE_CLASS: Record<PillHue, string> = {
 /**
  * Status Pill: the real `.pill` class (components.css) for the box model
  * (padding/radius/font/line-height), with only the hue's color applied via
- * a `.pill-<hue>` class — borderless, fully-rounded, sentence-case, for
- * transient status (submitted, scheduled, adjusted, ...). Its counterpart is
- * the Tag shape (bordered rounded-rect, 5px radius, Title Case — see `.chip`/
- * `.chip-*` in components.css and `RoleTag`), used for fixed/categorical
- * labels.
+ * a `.pill-<hue>` class — bordered rounded-rect, 5px radius, lowercase, the
+ * *same* box model as Tag (just a slightly larger font-size and 1px more
+ * bottom padding), for the thing's own entity-level state (Published/Draft/
+ * Open/Closed/Scheduled, Public/Private, Archived, a membership's Active/
+ * Pending/No account). Its counterpart is Tag (bordered rounded-rect, 5px
+ * radius, UPPERCASE with tracking — see `.chip`/`.chip-*` in components.css
+ * and `RoleTag`), used for fixed/categorical labels.
+ *
+ * This does NOT render the borderless, fully-rounded look (`.pill-capsule`)
+ * used for one student's or one submission's own transient coursework
+ * status, several packed densely into one row — this component predates
+ * that shape split and was never updated for it (and has zero real call
+ * sites, so nothing is relying on the old behavior this docstring used to
+ * describe). Combine `pill-capsule` into `className` yourself for that case
+ * until this component offers it directly.
  *
  * Replaces the unused `Chip` component (zero real call sites as of the chip
  * color system migration — every real chip/pill in the app already drew its
