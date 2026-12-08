@@ -67,10 +67,9 @@
   /* Flat page background (no gradients). */
   --bg-page: #fafaf9;
 
-  /* Mint unchanged — see the Chip Color System note below. */
-  --mint-bg: #e3f3e8;
-  --mint-bord: #c1dfcb;
-  --mint-ink: #1a6b3e;
+  --mint-bg: oklch(72.3% 0.219 149.579 / 10%);
+  --mint-bord: oklch(72.3% 0.219 149.579 / 40%);
+  --mint-ink: oklch(52.7% 0.154 150.069);
 
   /* ============ CHIP COLOR SYSTEM (7 hues + Teal) ============
      Tag swatch = bg + ink + bord (border at Tag's 40%/45% opacity); Pill
@@ -169,9 +168,9 @@ html[data-theme='dark'] {
   --accent-soft: #23204a;
   --accent-soft-2: #2e2a5e;
   --accent-ink: #b7b0ff;
-  --mint-bg: #132a1f;
-  --mint-bord: #1f4431;
-  --mint-ink: #6be39b;
+  --mint-bg: oklch(79.2% 0.209 151.711 / 15%);
+  --mint-bord: oklch(79.2% 0.209 151.711 / 45%);
+  --mint-ink: oklch(87.1% 0.15 154.449);
   --honey-bg: oklch(82% 0.19 85 / 25%);
   --honey-bord: oklch(82% 0.19 85 / 45%);
   --honey-ink: oklch(90.5% 0.182 98.111);
