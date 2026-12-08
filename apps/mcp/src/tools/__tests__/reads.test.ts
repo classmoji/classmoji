@@ -320,9 +320,8 @@ describe('list_teaching_team', () => {
   it('marks grader_eligible exactly as grader_assign decides it', async () => {
     const user = (id: string, login: string | null = id) => ({ id, login, name: id });
     mocks.membershipsByClassroom.mockResolvedValue([
-      // An OWNER flagged is_grader is still not a grader: the role decides.
-      { role: 'OWNER', is_grader: true, user: user('owner') },
-      // A second, grader-flagged ASSISTANT role makes the same person eligible.
+      // An OWNER can be picked by hand whatever their flag (#1060).
+      { role: 'OWNER', is_grader: false, user: user('owner') },
       { role: 'OWNER', is_grader: false, user: user('owner-ta') },
       { role: 'ASSISTANT', is_grader: true, user: user('owner-ta') },
       { role: 'ASSISTANT', is_grader: true, user: user('ta') },
@@ -330,6 +329,7 @@ describe('list_teaching_team', () => {
       { role: 'TEACHER', is_grader: true, user: user('teacher') },
       { role: 'TEACHER', is_grader: false, user: user('teacher-plain') },
       { role: 'ASSISTANT', is_grader: true, user: user('ta-nologin', null) },
+      { role: 'OWNER', is_grader: false, user: user('owner-nologin', null) },
     ]);
 
     const payload = parse(await listTeachingTeamTool.handler({ classroom: CLASSROOM }, staffCtx()));
@@ -340,13 +340,14 @@ describe('list_teaching_team', () => {
       ])
     );
     expect(eligible).toEqual({
-      owner: false,
+      owner: true,
       'owner-ta': true,
       ta: true,
       'ta-plain': false,
       teacher: true,
       'teacher-plain': false,
       'ta-nologin': false,
+      'owner-nologin': false,
     });
   });
 
@@ -354,7 +355,8 @@ describe('list_teaching_team', () => {
     const d = listTeachingTeamTool.description;
     expect(d).toMatch(/grader_eligible/);
     expect(d).toMatch(/ASSISTANT or TEACHER/);
-    expect(d).toMatch(/OWNERs cannot be graders/);
+    expect(d).toMatch(/an OWNER/);
+    expect(d).toMatch(/never drawn by grader_assign_bulk RANDOM/);
     expect(Buffer.byteLength(d, 'utf8')).toBeLessThan(1500);
   });
 });

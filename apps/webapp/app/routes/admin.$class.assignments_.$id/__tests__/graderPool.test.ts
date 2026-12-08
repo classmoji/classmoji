@@ -16,11 +16,13 @@ const GRADER_ROW = {
   is_grader: true,
   has_accepted_invite: true,
 };
-const NON_GRADER_ROW = { ...GRADER_ROW, id: 'ta-2', login: 'ta-two', is_grader: false };
+/** An owner outside the pool: assignable by hand (#1060). */
+const OWNER_ROW = { ...GRADER_ROW, id: 'owner-1', login: 'owner', name: 'Owner', is_grader: false };
 
 const mocks = vi.hoisted(() => ({
   gate: vi.fn(),
   findUsersByRoles: vi.fn(),
+  findAssignableGraders: vi.fn(),
   recordView: vi.fn(),
 }));
 
@@ -68,6 +70,9 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: {
       findUsersByRoles: (...a: unknown[]) => mocks.findUsersByRoles(...a),
     },
+    gitRepoAssignmentGrader: {
+      findAssignableGraders: (...a: unknown[]) => mocks.findAssignableGraders(...a),
+    },
     emojiMapping: { findByClassroomId: vi.fn(async () => []) },
   },
   HelperService: {},
@@ -89,13 +94,16 @@ beforeEach(() => {
     classroom: { id: 'class-1', slug: 'cs-1', status: 'ACTIVE' },
     membership: { role: 'ASSISTANT' },
   });
-  mocks.findUsersByRoles.mockImplementation(async (_classroomId: string, roles: string[]) =>
-    roles.includes('STUDENT') ? [] : [GRADER_ROW, NON_GRADER_ROW]
-  );
+  mocks.findUsersByRoles.mockResolvedValue([]);
+  mocks.findAssignableGraders.mockResolvedValue([GRADER_ROW, OWNER_ROW]);
 });
 
 const expectGraderNames = (assistants: unknown) => {
-  expect(assistants).toEqual([{ id: 'ta-1', login: 'ta-login', name: 'TA Name' }]);
+  expect(mocks.findAssignableGraders).toHaveBeenCalledWith('class-1');
+  expect(assistants).toEqual([
+    { id: 'ta-1', login: 'ta-login', name: 'TA Name' },
+    { id: 'owner-1', login: 'owner', name: 'Owner' },
+  ]);
 };
 
 describe('grader pool payload', () => {

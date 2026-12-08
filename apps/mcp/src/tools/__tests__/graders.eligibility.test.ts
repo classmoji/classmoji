@@ -7,9 +7,9 @@
  * query is checked against the generated schema), with only the git layer
  * mocked, so the rule is proven through the tool rather than assumed from a
  * mocked helper:
- *   - the grader must be an ASSISTANT or TEACHER membership with is_grader and
- *     a login (gitRepoAssignmentGrader.findEligibleGrader). An OWNER — even
- *     one carrying is_grader — and staff without is_grader are refused;
+ *   - the grader must be an OWNER, or an ASSISTANT or TEACHER membership with
+ *     is_grader, and have a login (gitRepoAssignmentGrader.findEligibleGrader).
+ *     Staff without is_grader are refused (#1060);
  *   - the submission is looked up inside the classroom BEFORE the grader, so a
  *     foreign id is the uniform not_found with no membership lookup at all;
  *   - ISSUE-mode submissions carry the numeric GitHub issue id as their id;
@@ -70,8 +70,8 @@ interface Membership {
 }
 
 const MEMBERSHIPS: Membership[] = [
-  // An OWNER carrying is_grader is still not in the pool: the role decides.
-  { classroom_id: CLASSROOM_ID, user_id: U.owner, role: 'OWNER', is_grader: true, login: 'prof' },
+  // An OWNER without is_grader: outside the pool, assignable by hand (#1060).
+  { classroom_id: CLASSROOM_ID, user_id: U.owner, role: 'OWNER', is_grader: false, login: 'prof' },
   {
     classroom_id: CLASSROOM_ID,
     user_id: U.taGrader,
@@ -195,16 +195,21 @@ beforeEach(() => {
         };
       },
     },
-    // gitRepoAssignmentGrader.findEligibleGrader: role + is_grader in the WHERE.
+    // gitRepoAssignmentGrader.findEligibleGrader: an OR of role (+ is_grader)
+    // branches in the WHERE, each read as Prisma would.
     classroomMembership: {
       findFirst: ({ where }: { where: Where }) => {
-        const roles = (where.role as { in: string[] }).in;
+        type Branch = { role: string | { in: string[] }; is_grader?: boolean };
+        const branchMatches = (x: Membership, branch: Branch) =>
+          (typeof branch.role === 'string'
+            ? x.role === branch.role
+            : branch.role.in.includes(x.role)) &&
+          (branch.is_grader === undefined || x.is_grader === branch.is_grader);
         const m = MEMBERSHIPS.find(
           x =>
             x.classroom_id === where.classroom_id &&
             x.user_id === where.user_id &&
-            roles.includes(x.role) &&
-            x.is_grader === where.is_grader
+            (where.OR as Branch[]).some(branch => branchMatches(x, branch))
         );
         return m ? { ...m, user: userRow(m.user_id) } : null;
       },
@@ -223,7 +228,6 @@ function assignArgs(submissionId: string, graderId: string) {
 
 describe('grader_assign — who can be a grader (the web rule)', () => {
   it.each([
-    ['an OWNER (even one carrying is_grader)', U.owner],
     ['an ASSISTANT with is_grader=false', U.taPlain],
     ['a STUDENT', U.student],
     ['a grader with no stored login', U.taNoLogin],
@@ -239,9 +243,22 @@ describe('grader_assign — who can be a grader (the web rule)', () => {
   });
 
   it('names the rule and the fix in the refusal', () => {
+    expect(GRADER_NOT_ELIGIBLE_MESSAGE).toMatch(/OWNER/);
     expect(GRADER_NOT_ELIGIBLE_MESSAGE).toMatch(/ASSISTANT or TEACHER/);
     expect(GRADER_NOT_ELIGIBLE_MESSAGE).toMatch(/is_grader/);
     expect(GRADER_NOT_ELIGIBLE_MESSAGE).toMatch(/staff_update/);
+  });
+
+  it('assigns an OWNER, who is not in the is_grader pool, by hand (#1060)', async () => {
+    const payload = parse(
+      await graderAssignTool.handler(assignArgs(NUMERIC_SUB, U.owner), ownerCtx)
+    );
+
+    expect(payload).toEqual({ success: true, grader: 'prof', git_repo_assignment_id: NUMERIC_SUB });
+    expect(git.addIssueAssignees).toHaveBeenCalledWith('cs-org', 'hw1-alice', 42, ['prof']);
+    expect(graderCreates().map(c => (c.args as { data: unknown }).data)).toEqual([
+      { git_repo_assignment_id: NUMERIC_SUB, grader_id: U.owner },
+    ]);
   });
 
   it('assigns an is_grader ASSISTANT on a numeric (ISSUE-mode) submission and mirrors to GitHub', async () => {

@@ -72,6 +72,7 @@ vi.mock('@classmoji/services', () => ({
     gitRepoAssignmentGrader: {
       findAssignedByGrader: vi.fn(async () => []),
       findGradersProgress: vi.fn(async () => []),
+      findAssignableGraders: vi.fn(async () => []),
     },
     repository: { findByClassroomSlug: vi.fn(async () => []) },
     gitRepoAssignment: {
