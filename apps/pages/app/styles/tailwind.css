@@ -321,17 +321,17 @@ html[data-cover-host] .bn-container {
    those tokens (see the page-outline note just below for why, and keep this block in
    sync if either hue's value ever changes there). */
 :root {
-  --orchid-bg: oklch(62.7% 0.285 303.9 / 10%);
+  --orchid-bg: oklch(62.7% 0.285 303.9 / 8%);
   --orchid-bord: oklch(62.7% 0.285 303.9 / 40%);
   --orchid-ink: oklch(49.6% 0.285 301.924);
-  --rose-bg: oklch(64.5% 0.246 16.439 / 10%);
+  --rose-bg: oklch(64.5% 0.246 16.439 / 8%);
   --rose-ink: oklch(51.4% 0.222 16.935);
 }
 .dark {
-  --orchid-bg: oklch(71.4% 0.223 305.504 / 15%);
+  --orchid-bg: oklch(71.4% 0.223 305.504 / 13%);
   --orchid-bord: oklch(71.4% 0.223 305.504 / 45%);
   --orchid-ink: oklch(82.7% 0.139 306.383);
-  --rose-bg: oklch(71.2% 0.194 13.428 / 15%);
+  --rose-bg: oklch(71.2% 0.194 13.428 / 13%);
   --rose-ink: oklch(81% 0.117 11.638);
 }
 
