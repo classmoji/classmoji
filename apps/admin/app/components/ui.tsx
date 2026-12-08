@@ -319,12 +319,15 @@ export const Avatar = ({
     </span>
   );
 
+// Owner=Rose, Teacher=Orchid, Assistant=Indigo, Student=Mint, Pending=Honey
+// (the chip color system's role mapping — matches the webapp's RoleChip and
+// pages' comment RoleBadge).
 const ROLE_STYLE: Record<string, string> = {
-  OWNER: 'chip chip-inprog',
-  TEACHER: 'chip chip-upcoming',
-  ASSISTANT: 'chip chip-upcoming',
-  STUDENT: 'chip chip-upcoming',
-  PENDING: 'chip chip-submitted',
+  OWNER: 'chip chip-owner',
+  TEACHER: 'chip chip-teacher',
+  ASSISTANT: 'chip chip-assistant',
+  STUDENT: 'chip chip-student',
+  PENDING: 'chip chip-pending',
 };
 
 export const ROLE_LABEL: Record<string, string> = {
