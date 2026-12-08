@@ -295,11 +295,12 @@ model Verification {
   @@map("verifications")
 }
 
-// The OAuth tables of better-auth 1.4's `mcp` plugin. No code reads or writes
-// them; they are kept only until the migration that drops them. The Prisma
-// models are named `Legacy*` because better-auth 1.7 uses the names
-// `oauthAccessToken` and `oauthConsent` for tables of another shape; the
-// tables keep their names.
+// The OAuth tables of better-auth 1.4's `mcp` plugin. No application code reads
+// or writes them (packages/auth's oauth2.integration test loads them to check
+// the copy into the 1.7 tables); they are kept only until the migration that
+// drops them. The Prisma models are named `Legacy*` because better-auth 1.7
+// uses the names `oauthAccessToken` and `oauthConsent` for tables of another
+// shape; the tables keep their names.
 
 model LegacyOauthApplication {
   id           String   @id @default(uuid())

@@ -281,6 +281,7 @@ Rows that belong to one feature. The rules a gate or feature author must follow 
 ### The MCP's OAuth
 - A consent approval that issues a code writes a PlatformAuditLog row (`oauth.consent.grant`).
 - The admin on audit rows written during a View as turn comes from the Ask Moji token minted under View as.
+- A PlatformAuditLog `oauth.catch_up.run` (no actor; per-table counts and the run's time window) records a `--write` run of the one-off script that copied app connections from the better-auth 1.4 tables into the `oauth2_*` tables; its script has been removed.
 - One PlatformAuditLog `classroom.backfill_creator_roles` (counts only, no classroom rows) records the one-off backfill of 2026-12-07 that gave existing class creators an ASSISTANT row and a test student; its script has been removed.
 
 ### Ask Moji

@@ -279,6 +279,17 @@ describe('a form body', () => {
     expect(mocks.handler).not.toHaveBeenCalled();
   });
 
+  it('with more than 10,000 fields is refused on a 1.4 MCP path too, with no CORS header', async () => {
+    const res = await send('/api/auth/mcp/token', {
+      method: 'POST',
+      headers: { 'content-type': URLENCODED },
+      body: fieldsOf(10_001),
+    });
+    expect(res.status).toBe(413);
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+    expect(mocks.handler).not.toHaveBeenCalled();
+  });
+
   it('over the size limit is refused on a sign-in before better-auth', async () => {
     const res = await send('/api/auth/sign-in/email', {
       method: 'POST',
