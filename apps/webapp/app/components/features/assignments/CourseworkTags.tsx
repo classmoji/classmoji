@@ -44,7 +44,9 @@ export const MINT_PILL_CLASSES = 'pill-mint';
 export const HONEY_PILL_CLASSES = 'pill-honey';
 
 // Submitted=Mint, Not submitted/Not started/Draft=Honey, In review=Indigo,
-// Preparing/Scheduled=Indigo, inactive (Closed)=Neutral.
+// Preparing/Scheduled=Indigo, inactive (Closed)=Neutral. Published ("Open")
+// is Mint too — it means the same active/positive thing as Submitted, not
+// an informational/scheduled state.
 const STATUS_PILL_STYLE: Record<CourseworkStatus, string> = {
   SCHEDULED: 'pill-indigo',
   PREPARING: 'pill-indigo',
@@ -54,7 +56,7 @@ const STATUS_PILL_STYLE: Record<CourseworkStatus, string> = {
   SUBMITTED: MINT_PILL_CLASSES,
   CLOSED: 'pill-neutral',
   DRAFT: HONEY_PILL_CLASSES,
-  PUBLISHED: 'pill-indigo',
+  PUBLISHED: MINT_PILL_CLASSES,
 };
 
 export const CourseworkStatusPill = ({
