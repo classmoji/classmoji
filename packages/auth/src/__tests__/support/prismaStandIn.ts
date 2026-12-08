@@ -115,9 +115,6 @@ export const AUTH_MODELS = [
   'oauthConsent',
   'oauthClientAssertion',
   'jwks',
-  'legacyOauthApplication',
-  'legacyOauthAccessToken',
-  'legacyOauthConsent',
 ] as const;
 
 /**
