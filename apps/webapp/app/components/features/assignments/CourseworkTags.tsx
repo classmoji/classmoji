@@ -7,10 +7,12 @@ import type { CourseworkStatus, CourseworkType } from '@classmoji/services';
  * design tokens, which carry their own dark-mode values.
  */
 
+// REPO (Assignment) = Amber, QUIZ = Mint, FORM = Orchid (shared with Slides,
+// Teacher role, and the Pro/Maintainer marker — see the chip color system).
 const TYPE_TAG_STYLE: Record<CourseworkType, string> = {
-  REPO: 'bg-peach-bg text-peach-ink border-peach-bord',
+  REPO: 'bg-amber-bg text-amber-ink border-amber-bord',
   QUIZ: 'bg-mint-bg text-mint-ink border-mint-bord',
-  FORM: 'bg-lilac-bg text-lilac-ink border-lilac-bord',
+  FORM: 'bg-orchid-bg text-orchid-ink border-orchid-bord',
 };
 
 export const CourseworkTypeTag = ({ type }: { type: CourseworkType }) => (
@@ -34,16 +36,25 @@ export const COURSEWORK_STATUS_LABEL: Record<CourseworkStatus, string> = {
   PUBLISHED: 'Open',
 };
 
+// Shared Pill tones (borderless, read from the chip color system's tokens —
+// see packages/ui-components/DESIGN.md) — exported so other files with their
+// own duplicated status pill (studentTree.tsx) read the same constants
+// instead of their own literal hex.
+export const MINT_PILL_CLASSES = 'bg-[var(--mint-bg)] text-[var(--mint-ink)]';
+export const HONEY_PILL_CLASSES = 'bg-[var(--honey-bg)] text-[var(--honey-ink)]';
+
+// Submitted=Mint, Not submitted/Not started/Draft=Honey, In review=Indigo,
+// Preparing/Scheduled=Indigo, inactive (Closed)=Neutral.
 const STATUS_PILL_STYLE: Record<CourseworkStatus, string> = {
-  SCHEDULED: 'bg-indigo-500/10 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300',
-  PREPARING: 'bg-stone-500/15 text-stone-600 dark:bg-stone-400/15 dark:text-stone-300',
-  NOT_SUBMITTED: 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]',
-  NOT_STARTED: 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]',
-  IN_PROGRESS: 'bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300',
-  SUBMITTED: 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]',
-  CLOSED: 'bg-stone-500/15 text-stone-600 dark:bg-stone-400/15 dark:text-stone-300',
-  DRAFT: 'bg-violet-500/10 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300',
-  PUBLISHED: 'bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300',
+  SCHEDULED: 'bg-[var(--indigo-bg)] text-[var(--indigo-ink)]',
+  PREPARING: 'bg-[var(--indigo-bg)] text-[var(--indigo-ink)]',
+  NOT_SUBMITTED: HONEY_PILL_CLASSES,
+  NOT_STARTED: HONEY_PILL_CLASSES,
+  IN_PROGRESS: 'bg-[var(--indigo-bg)] text-[var(--indigo-ink)]',
+  SUBMITTED: MINT_PILL_CLASSES,
+  CLOSED: 'bg-[var(--chip-neutral-bg)] text-[var(--chip-neutral-ink)]',
+  DRAFT: HONEY_PILL_CLASSES,
+  PUBLISHED: 'bg-[var(--indigo-bg)] text-[var(--indigo-ink)]',
 };
 
 export const CourseworkStatusPill = ({

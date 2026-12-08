@@ -12,6 +12,7 @@ import { UserThumbnailView, SectionHeader, QuizLateWaiverButton } from '~/compon
 import Emoji from '~/components/ui/display/Emoji';
 import {
   CountedEmoji,
+  LateChip,
   LateWaivedChip,
   QuizGradeEmoji,
 } from '~/components/features/quiz/QuizGradeEmoji';
@@ -50,18 +51,14 @@ const LateCell = ({ hours, waived = false }: { hours: number | null; waived?: bo
   if (waived) return <LateWaivedChip />;
   if (hours === null) return <span className="text-gray-400 dark:text-gray-500">—</span>;
   if (hours === 0) return <span className="text-xs text-gray-500 dark:text-gray-400">On time</span>;
-  return (
-    <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 whitespace-nowrap">
-      {hours}h late
-    </span>
-  );
+  return <LateChip hours={hours} />;
 };
 
-/** A student with an open regrade/resubmit request on this quiz. */
+/** A student with an open regrade/resubmit request on this quiz. Indigo — shared with "In review". */
 const RegradeRequestedPill = () => (
   <span
     data-testid="quiz-regrade-requested"
-    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 whitespace-nowrap"
+    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--indigo-bg)] text-[var(--indigo-ink)] whitespace-nowrap"
   >
     Regrade requested
   </span>
@@ -896,10 +893,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             onClick={() => navigate(backTo)}
             aria-label={`Back to ${backLabel.toLowerCase()}`}
           />
-          <Link
-            to={backTo}
-            className="text-sm text-ink-2 hover:text-ink-1 shrink-0"
-          >
+          <Link to={backTo} className="text-sm text-ink-2 hover:text-ink-1 shrink-0">
             {backLabel}
           </Link>
           <span className="text-ink-3 shrink-0">/</span>

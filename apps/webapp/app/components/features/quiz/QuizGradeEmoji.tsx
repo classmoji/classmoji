@@ -31,11 +31,11 @@ const FONT_SIZE: Record<NonNullable<QuizGradeEmojiProps['size']>, number> = {
   lg: 32,
 };
 
-/** The "adjusted" chip (D8). */
+/** The "adjusted" chip (D8). Orchid — shared with Late waived below. */
 export const AdjustedChip = () => (
   <span
     data-testid="quiz-grade-adjusted"
-    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 whitespace-nowrap"
+    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--orchid-bg)] text-[var(--orchid-ink)] whitespace-nowrap"
   >
     adjusted
   </span>
@@ -51,28 +51,31 @@ export const NeedsRemapChip = () => (
   <Tooltip title="This adjusted emoji is no longer on the grading scale. The AI's grade counts until the classroom owner remaps it in Grade settings.">
     <span
       data-testid="quiz-grade-needs-remap"
-      className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 whitespace-nowrap"
+      className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--rose-bg)] text-[var(--rose-ink)] whitespace-nowrap"
     >
       needs remap
     </span>
   </Tooltip>
 );
 
-/** How late an attempt completed, as the Assignments page says it. */
+/** How late an attempt completed, as the Assignments page says it. Amber. */
 export const LateChip = ({ hours }: { hours: number }) => (
   <span
     data-testid="quiz-grade-late"
-    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 whitespace-nowrap"
+    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--amber-bg)] text-[var(--amber-ink)] whitespace-nowrap"
   >
     {hours}h late
   </span>
 );
 
-/** Staff waived this student's late penalty on the quiz (#813): the student report's pill. */
+/**
+ * Staff waived this student's late penalty on the quiz (#813): the student
+ * report's pill. Orchid — shared with Adjusted above.
+ */
 export const LateWaivedChip = () => (
   <span
     data-testid="quiz-late-waived"
-    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-gray-500/15 text-gray-700 dark:text-gray-300 whitespace-nowrap"
+    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--orchid-bg)] text-[var(--orchid-ink)] whitespace-nowrap"
   >
     Late waived
   </span>
@@ -98,7 +101,7 @@ export const CountedEmoji = ({
     <Tooltip title="What it counts for after the late penalty">
       <span
         data-testid="quiz-grade-counted"
-        className="inline-flex items-center gap-1.5 font-semibold text-orange-700 dark:text-orange-300 whitespace-nowrap"
+        className="inline-flex items-center gap-1.5 font-semibold text-[var(--amber-ink)] whitespace-nowrap"
       >
         <span
           className={(arrowSize ?? size) ? undefined : 'text-xs'}
