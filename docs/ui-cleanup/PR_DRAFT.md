@@ -57,6 +57,28 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
   insights, Grading) were still on the old `text-base font-semibold text-gray-600 dark:text-gray-400`
   convention while every other list page (26 routes) — and AGENTS.md's own Standard Page Layout spec
   — had already moved to `text-lg font-semibold text-ink-1` (see Screenshots).
+- Implemented the finished chip/pill/badge color-system redesign (a separate, longer design-iteration
+  session, not part of this branch's own fix-by-fix history): 7 hues (Neutral, Honey, Mint, Amber,
+  Rose, Indigo, Orchid) plus Teal (calendar-only), each a literal light/dark `oklch()` pair in
+  `tokens.css`. `--peach-*` and `--sky-*` are retired (merged into Amber and Indigo respectively,
+  every reference migrated, the token families deleted); `--lilac-*` is renamed to `--orchid-*`
+  everywhere. `.chip`/`.chip-*` (`components.css`) drops its forced `uppercase`/letter-spacing (Tag
+  shape is Title Case now) and gets new role (`chip-owner`/`-teacher`/`-assistant`/`-student`/
+  `-pending`), Pro/Form (`chip-pro`/`-form`) and danger (`chip-danger`, replacing the misleadingly
+  named `chip-late` — it was never actually about lateness) variants. New shared components:
+  `StatusPill` (the Pill shape — borderless, fully rounded, sentence case) replaces the `Chip`
+  component (deleted: confirmed zero real call sites, same as the design review found); `RoleTag`
+  (the Tag shape for membership roles) is used by the webapp's landing cards, with admin's `RoleChip`
+  and pages' comment `RoleBadge` reaching the same colors through `.chip`/direct token reads instead
+  (cross-app component sharing isn't practical there). Migrated real call sites across all four apps:
+  role badges, Pro/Maintainer badges, content-kind chips (`SlideKindChip`'s pdf/pptx/link split
+  included), coursework status/type pills, quiz grading pills (Adjusted/Late/Late waived/Regrade
+  requested), the feedback board's status pills, draft/preview-state pills (including both apps'
+  `PreviewControls` merge-conflict badge), admin's activity-log `ACTION_CHIP` map (relabeled by
+  meaning: read→Neutral, approve→Mint, decline/delete→Rose, toggle→Indigo), and the calendar's
+  `EventChip` (all 9 event-kind entries, including the two kinds no modal can create today). See
+  `packages/ui-components/DESIGN.md` on `docs/ui-design-language` for the hue/token/meaning reference
+  table (not on this branch — this branch doesn't carry that file).
 
 ## Why?
 
@@ -125,6 +147,21 @@ Grading) are the identical one-line change.
 | --- | --- |
 | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/list-page-title-migration/before.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/list-page-title-migration/after.png" width="320"> |
 
+### Chip color system
+
+No before/after pairs pushed to the `pr-screenshots` fork branch for this one — it touches 30+
+call sites across all four apps, well outside the size this convention was built for. Verified live
+instead (devport 6, `npm run dev`, chrome-devtools, light and dark via `emulate(colorScheme)` +
+reload, never by forcing the `.dark` class): the landing page's role badges (Owner=Rose,
+Assistant=Indigo, Student=Mint, all Tag-shaped, Title Case, legible both themes); the student
+Assignments list ("Not submitted"=Honey, "Being set up"=Indigo, both Pill-shaped); the calendar's
+Office Hours (Orchid), Lecture (Indigo), Assessment (Honey) and Deadline (Rose) event chips, created
+live via "Add Event" and deleted again afterward. Not reachable in this devport's seed data: the
+quiz grading screen's Adjusted/Late/Late-waived/Regrade-requested pills (no quiz exists to attempt)
+and a real Pro subscription's Active/Ending `ProBadge` states (this account's Pro is a complimentary
+grant, not a subscription, so it shows a different banner entirely) — reviewed by type-check, lint,
+and the existing unit-test suites instead (all green; see How to test).
+
 ## How to test
 
 1. Hover/click a "Save changes"/"Parse students"/"Add student(s)" button on the calendar event
@@ -140,7 +177,14 @@ Grading) are the identical one-line change.
    grade — its selected pill should be a warm dark amber, not a stark pale-yellow square.
 5. Open Pages, Repositories, Gradebook, Ask Moji insights (if enabled) and Grading — each page title
    should be the larger, darker-ink style every other list page already uses.
-6.
+6. Open a classroom's landing card (`/select-organization`) in light and dark — the role badge should
+   be bordered, Title Case (not ALL CAPS), Owner pink/rose, Teacher purple/orchid, Assistant
+   blue-violet/indigo, Student green/mint, Pending invite gold/honey. Open a quiz with a late,
+   adjusted, and regrade-requested attempt (gradebook or the quiz results page) and confirm Adjusted
+   and Late waived are both the same purple/orchid, Late is amber/orange, and Regrade requested is
+   blue-violet/indigo. On the admin calendar, add one event of each kind (Office Hours, Lecture, Lab,
+   Assessment) and confirm Office Hours is purple/orchid, Lecture is blue-violet/indigo, Lab is teal,
+   Assessment is gold/honey, and an existing deadline is pink/rose.
 
 ## Checklist
 
