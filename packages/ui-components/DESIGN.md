@@ -67,11 +67,12 @@ token/class/utility, never the literal hex, so dark mode comes free.
 
 ### The chip color system
 
-Every chip, pill and badge (status, role, content-kind, calendar event) reads one of 7 hues plus
-Teal, each a light/dark `bg`/`ink` pair in `tokens.css` as a literal `oklch()` (copy values
-verbatim — never reconvert or approximate). A hue says **what kind of thing or state** something
-is, never how urgent it is; a new status or kind with no fit here is a real gap — extend the token
-file, don't borrow an unrelated hue or a raw hex.
+Every chip, pill and badge (status, role, content-kind) reads one of a 7-hue token set (Neutral,
+Honey, Mint, Amber, Rose, Indigo, Orchid), each a light/dark `bg`/`ink` pair in `tokens.css` as a
+literal `oklch()` (copy values verbatim — never reconvert or approximate). Teal is a calendar-only
+8th hue, scoped to `EventChip` (Lab/Section) and never offered for Tag/Role/Status use. A hue says
+**what kind of thing or state** something is, never how urgent it is; a new status or kind with no
+fit here is a real gap — extend the token file, don't borrow an unrelated hue or a raw hex.
 
 Three shapes read the same hues differently, all in `components.css`:
 
