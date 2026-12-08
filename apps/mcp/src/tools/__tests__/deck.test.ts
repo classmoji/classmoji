@@ -375,6 +375,33 @@ describe('deck_outline', () => {
     expect(mocks.loadDeck.mock.calls[0][1]).toMatchObject({ skipCache: true });
   });
 
+  it("reports a slide hidden with reveal.js's data-visibility as hidden (#1125)", async () => {
+    mocks.loadDeck.mockResolvedValue(
+      loadedDeck({
+        ...DECK(),
+        slides: [
+          { id: 'old', html: '<p>old syntax</p>', attrs: { 'data-visibility': 'hidden' } },
+          { id: 'uncounted', html: '<p>extra</p>', attrs: { 'data-visibility': 'uncounted' } },
+          {
+            id: 'stack',
+            children: [
+              { id: 'c1', html: '<p>regex</p>', attrs: { 'data-visibility': 'hidden' } },
+              { id: 'c2', html: '<p>shown</p>' },
+            ],
+          },
+        ],
+      })
+    );
+    const payload = parse(
+      await deckOutlineTool.handler({ classroom: 'org/x', slide_id: SLIDE_ID }, CTX)
+    );
+    const [old, uncounted, stack] = payload.slides;
+    expect(old).toMatchObject({ id: 'old', hidden: true });
+    expect(uncounted).toMatchObject({ id: 'uncounted', hidden: false });
+    expect(stack.children[0]).toMatchObject({ id: 'c1', index: '3.1', hidden: true });
+    expect(stack.children[1]).toMatchObject({ id: 'c2', hidden: false });
+  });
+
   it('reports a pending preview with commits_ahead and age', async () => {
     const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
     mocks.getDeckPreviewStatus.mockResolvedValue({
