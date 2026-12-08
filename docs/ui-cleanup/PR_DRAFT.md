@@ -1,5 +1,5 @@
 <!--
-Running PR description draft for chore/ui-cleanup, filled in per-fix as we go
+Running PR description draft for chore/ui-cleanup-misc, filled in per-fix as we go
 (not collected at the end). Follows .github/PULL_REQUEST_TEMPLATE.md. When the
 PR is opened, copy this whole body in as-is — the screenshots already live on
 the fork's pr-screenshots branch (raw.githubusercontent.com links below), so
@@ -133,7 +133,6 @@ Grading) are the identical one-line change.
    grade — its selected pill should be a warm dark amber, not a stark pale-yellow square.
 5. Open Pages, Repositories, Gradebook, Ask Moji insights (if enabled) and Grading — each page title
    should be the larger, darker-ink style every other list page already uses.
-6.
 
 ## Checklist
 
