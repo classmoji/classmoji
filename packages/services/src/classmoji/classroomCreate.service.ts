@@ -980,7 +980,7 @@ export async function createGithub({
     state: prepared.state,
     classroom,
     gitOrgLogin: org.login,
-    target: { provider: 'GITHUB', organizationId: org.id },
+    target: { provider: 'GITHUB', organizationId: orgId },
     // The creator is OWNER of the classroom just made.
     actor: { ...actor, tool: tools.import },
     beforeBackground: async () => {
