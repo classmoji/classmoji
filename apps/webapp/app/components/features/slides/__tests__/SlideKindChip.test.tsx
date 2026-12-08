@@ -4,11 +4,11 @@
  *
  * Two claims, and neither survives on its own:
  *
- * 1. Each label draws its intended tone (deck mint, pdf peach, the
- *    PowerPoint/Keynote family amber, link sky) and an unknown label falls back
- *    to the neutral chip rather than borrowing a colour that means something
- *    else. `renderToStaticMarkup` needs no DOM, so this runs in the ordinary
- *    node-environment unit suite.
+ * 1. Each label draws its intended tone (deck mint, pdf and the
+ *    PowerPoint/Keynote family amber, link indigo) and an unknown label falls
+ *    back to the neutral chip rather than borrowing a colour that means
+ *    something else. `renderToStaticMarkup` needs no DOM, so this runs in the
+ *    ordinary node-environment unit suite.
  *
  * 2. Those classes read correctly in dark mode. That is a CSS fact a render
  *    test cannot make, so it is checked where it lives: the tones are raw
@@ -30,11 +30,11 @@ const render = (label: string) => renderToStaticMarkup(<SlideKindChip label={lab
 describe('SlideKindChip', () => {
   it.each([
     ['deck', 'mint'],
-    ['pdf', 'peach'],
+    ['pdf', 'amber'],
     ['pptx', 'amber'],
     ['ppt', 'amber'],
     ['key', 'amber'],
-    ['link', 'sky'],
+    ['link', 'indigo'],
   ])('draws %s in the %s tone', (label, tone) => {
     const html = render(label);
 
@@ -64,7 +64,7 @@ describe('the tones it uses', () => {
   );
   const dark = tokens.slice(tokens.indexOf('html.dark'));
 
-  it.each([['mint'], ['peach'], ['amber'], ['sky']])(
+  it.each([['mint'], ['amber'], ['indigo']])(
     'redefines every %s variable for dark mode, so one class pair covers both themes',
     tone => {
       for (const part of ['bg', 'bord', 'ink']) {

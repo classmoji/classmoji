@@ -29,14 +29,14 @@
  * `!text-*`.
  */
 
-/** deck → mint, pdf → peach, the PowerPoint/Keynote family → amber, link → sky. */
+/** deck → mint, pdf and the PowerPoint/Keynote family → amber, link → indigo. */
 const KIND_TONES: Record<string, string> = {
   deck: 'bg-mint-bg text-mint-ink !border-mint-bord',
-  pdf: 'bg-peach-bg text-peach-ink !border-peach-bord',
+  pdf: 'bg-amber-bg text-amber-ink !border-amber-bord',
   pptx: 'bg-amber-bg text-amber-ink !border-amber-bord',
   ppt: 'bg-amber-bg text-amber-ink !border-amber-bord',
   key: 'bg-amber-bg text-amber-ink !border-amber-bord',
-  link: 'bg-sky-bg text-sky-ink !border-sky-bord',
+  link: 'bg-indigo-bg text-indigo-ink !border-indigo-bord',
 };
 
 interface SlideKindChipProps {
