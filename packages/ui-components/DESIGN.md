@@ -59,7 +59,7 @@ token/class/utility, never the literal hex, so dark mode comes free.
   (`UserThumbnailView.tsx`).
 - **Progress bars**: `.bar`/`.bar .fill`/`.fill.done`; `--bar-track` is the track. `.fill` is
   `--accent`. **Open drift**: `.fill.done` is a literal, untokenized `#2f9b55` (light) / `#4fd47d`
-  (dark) — a fourth green, distinct from both `--accent` and `--mint-ink` (`#1a6b3e`); should reuse
+  (dark) — a fourth green, distinct from both `--accent` and `--mint-ink`; should reuse
   an existing green token or get a real one. Same look inside a callout:
   `.cm-callout-track`/`.cm-callout-fill`.
 - **Shadows & radius**: `--shadow-card` (resting surfaces), `--shadow-float` (popovers/floating
@@ -88,7 +88,7 @@ Two shapes read the same hues differently:
 | --- | --- | --- |
 | Neutral | existing `--chip-neutral-bg/-border/-ink` (unchanged hex) | not active / default |
 | Honey | `--honey-bg/-bord/-ink` | not submitted / draft-not-yet-committed / Pending role / (EventChip) Assessment |
-| Mint | `--mint-bg/-bord/-ink` (hex unchanged) | active / positive / done; (Tag) Quiz; Student role |
+| Mint | `--mint-bg/-bord/-ink` | active / positive / done; (Tag) Quiz; Student role |
 | Amber | `--amber-bg/-bord/-ink` (absorbed Peach, retired) | warning + late (one hue now); (Tag) Assignment; (EventChip) Review Session |
 | Rose | `--rose-bg/-bord/-ink` | danger / error; (Tag) Project; Owner role; (EventChip) Deadline |
 | Indigo | `--indigo-bg/-bord/-ink` (absorbed Sky, retired) | informational / scheduled / preparing / in-review / regrade-requested; (Tag) Lecture; Assistant role; (EventChip) Lecture |
