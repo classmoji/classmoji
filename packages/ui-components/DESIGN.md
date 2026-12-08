@@ -41,21 +41,6 @@ token/class/utility, never the literal hex, so dark mode comes free.
   real usage beyond buttons/callouts: `chip-mod`, `chip-inprog`, the calendar's
   `.evt-{lect,quiz,asgn,proj,oh}` event chips, `.cm-banner-accent`, `.cm-callout-tone-accent` — none
   of those belong to a content-type family below.
-- **`--mint-bg/-bord/-ink`** — quiz content; also "done/graded" status.
-- **`--peach-bg/-bord/-ink`** — assignment/repo content.
-- **`--sky-bg/-bord/-ink`** — lecture content; also lab content (shares the family).
-- **`--rose-bg/-bord/-ink`** — project content; also "late" status.
-- **`--amber-bg/-bord/-ink`** — "submitted" status.
-- **`--lilac-bg/-bord/-ink`** — Form content in `CourseworkTags.tsx` (Tailwind utilities only).
-  **Open drift**: the one real Form-type chip (admin's classroom Coursework tab) actually renders
-  `chip-lect` (sky), not lilac — unreconciled. No `.chip-lilac`/`.chip-form` class exists in
-  `components.css` yet and `ChipVariant` doesn't include it; follow `CourseworkTags.tsx`'s pattern
-  or add the missing chip variant rather than picking a different color for a new Form-type chip.
-- **`--chip-neutral-bg/-border/-ink`** — deliberately colorless: locked, upcoming, ghost/generic
-  states with no content-type meaning.
-- A family says **what kind of thing** something is, not how urgent it is. A new coursework type or
-  status with no fit above is a genuine gap — extend the token file, don't grab an unused hex like
-  `#D4A289` (see Chip drift below).
 - **Neutral surfaces & text**: `--paper`/`-panel`/`-sidebar`, `--line`/`-2`/`-strong`/`-cool`,
   `--ink-0`…`-4` (strongest, body text, to dimmest, still required to meet contrast). Tailwind:
   `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-3`. **`--paper` is not the page
@@ -79,6 +64,47 @@ token/class/utility, never the literal hex, so dark mode comes free.
   `.cm-callout-track`/`.cm-callout-fill`.
 - **Shadows & radius**: `--shadow-card` (resting surfaces), `--shadow-float` (popovers/floating
   callouts, aliased `--shadow-lg`); `--r-sm`(4)/`-md`(8)/`-lg`(12)/`-xl`(14)/`-2xl`(16).
+
+### The chip color system
+
+Every chip, pill and badge (status, role, content-kind, calendar event) reads one of 7 hues plus
+Teal, each a light/dark `bg`/`ink` pair in `tokens.css` as a literal `oklch()` (copy values
+verbatim — never reconvert or approximate). A hue says **what kind of thing or state** something
+is, never how urgent it is; a new status or kind with no fit here is a real gap — extend the token
+file, don't borrow an unrelated hue or a raw hex.
+
+Two shapes read the same hues differently:
+
+- **Tag** — bordered rounded-rect, 5px radius, Title Case. `.chip`/`.chip-*` in `components.css`;
+  border at 40% opacity light / 45% dark (same hue/lightness/chroma as the bg, just the alpha
+  changes). For fixed/categorical labels: content kind, role.
+- **Pill** — fully rounded, borderless, sentence case. 10% opacity bg light / 15% dark. For
+  transient status. `StatusPill` (`packages/ui-components/src/StatusPill`) is the one shared
+  component; most real call sites still draw their own Tailwind arbitrary-value classes or inline
+  styles against the same tokens rather than importing it (migrating them is unstarted; wherever
+  you touch next, read from the tokens, not a new literal).
+
+| Hue | Token | Meaning |
+| --- | --- | --- |
+| Neutral | existing `--chip-neutral-bg/-border/-ink` (unchanged hex) | not active / default |
+| Honey | `--honey-bg/-bord/-ink` | not submitted / draft-not-yet-committed / Pending role / (EventChip) Assessment |
+| Mint | `--mint-bg/-bord/-ink` (hex unchanged) | active / positive / done; (Tag) Quiz; Student role |
+| Amber | `--amber-bg/-bord/-ink` (absorbed Peach, retired) | warning + late (one hue now); (Tag) Assignment; (EventChip) Review Session |
+| Rose | `--rose-bg/-bord/-ink` | danger / error; (Tag) Project; Owner role; (EventChip) Deadline |
+| Indigo | `--indigo-bg/-bord/-ink` (absorbed Sky, retired) | informational / scheduled / preparing / in-review / regrade-requested; (Tag) Lecture; Assistant role; (EventChip) Lecture |
+| Orchid | `--orchid-bg/-bord/-ink` (renamed from `--lilac-*`) | special / Pro / Maintainer badge / adjusted / late-waived; (Tag) Form, Slides; Teacher role; (EventChip) Office Hours |
+| Teal | `--teal-bg/-bord/-ink` | EventChip (calendar) only — Lab, Section. Never offered for Tag/Role/Status use. |
+
+Honey's bg is 20% opacity light / 25% dark, not the other hues' 10%/15% — yellow's native
+lightness is nearly invisible against `--panel` at the standard recipe. That's the one hardcoded
+exception (in the token, not a component prop).
+
+`--peach-*` and `--sky-*` are retired — no reference anywhere, and the token families themselves
+are deleted from `tokens.css`. Role badges (Owner=Rose, Teacher=Orchid, Assistant=Indigo,
+Student=Mint, Pending=Honey) are unified by color across the webapp (`RoleTag`,
+`packages/ui-components/src/RoleTag`), admin (`ui.tsx`'s `RoleChip`, the `.chip chip-owner/
+-teacher/-assistant/-student/-pending` classes) and pages (`CommentItem.tsx`'s `RoleBadge`, which
+can't import a React component across the self-contained service boundary but reads the same vars).
 
 ## Type
 
@@ -129,13 +155,11 @@ real, repeated styling pattern found across the app, not a component to import:
   primary content.
 
 **Title Case vs sentence case vs ALL CAPS**, the rule that actually holds: uppercase + letter-
-spacing is reserved for small (11–13px) structural or categorical labels that name *a kind of
-thing* — nav groups, stat labels, content-type chips (`.chip`'s own `text-transform: uppercase`) —
-never for anything a person reads as a title, name or sentence. Status chips are the deliberate
-exception that proves it: `components.css` explicitly overrides `.chip-locked`/`-upcoming`/
-`-inprog`/`-submitted` back to `text-transform: none; font-weight: 500` — a *status*, unlike a
-*content type*, stays sentence case. Everything else (page titles, modal titles, table headers,
-form labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS use.
+spacing is reserved for small (11–13px) structural or categorical labels — nav groups, stat labels
+— never for anything a person reads as a title, name or sentence. `.chip`/`.chip-*` (the chip color
+system's Tag shape) no longer forces uppercase: it's Title Case, like every other chip and pill.
+Everything else (page titles, modal titles, table headers, form labels) stays Title Case or
+sentence case; there is no other legitimate ALL CAPS use.
 
 ## Components
 
@@ -152,31 +176,28 @@ form labels) stays Title Case or sentence case; there is no other legitimate ALL
   Separately, `apps/webapp/app/components/ui/display/StatCard.tsx` (singular — a different file)
   renders `.stat-card`/`-value`/`-label`, none of which are defined anywhere in
   the repo's CSS; it appears unstyled, confirm before reusing it.
-- **`Chip`** — small uppercase content-type/status label. `variant`: `quiz`\|`asgn`\|`mod`\|`lab`\|
-  `late`\|`ghost`. **Open drift**: the `Chip` component itself has zero real call sites anywhere —
-  every usage applies the raw `chip chip-X` CSS classes directly (`<span className="chip
-  chip-quiz">`), bypassing the component and its TS union entirely. `components.css` defines more
-  variants than that union exposes — `lect`, `proj`, `locked`, `upcoming`, `inprog`, `submitted`,
-  `done` all exist as `chip chip-X` classes usable directly until someone extends `ChipVariant`;
-  the next consumer should do that rather than leave it stale. `.chip-upcoming` (sentence case) and
-  `StatusBadge`'s "Upcoming" (which literally renders `chip chip-ghost`, so it comes out
-  upper-cased) are two different looks for the same word. Content-type chips
-  (`chip-quiz`/`-asgn`/`-lect`) have exactly two real call sites: admin's classroom Coursework tab
-  (`_shell.classrooms_.$slug/route.tsx`'s `TYPE_CHIP` map) and the webapp's Regrade Requests table
-  (`RegradeRequestsTable.tsx`); `chip-lab`/`-proj`/`-mod` have none. Status chips
-  (`chip-done`/`-late`/`-submitted`/`-inprog`/`-locked`/`-upcoming`/`-ghost`) are heavily used,
-  almost entirely inside `apps/admin` (`components/ui.tsx`'s role badges, `_shell.ops.activity`,
-  `_shell.feedback`, `_shell.classrooms*`, `_shell.people_.$id`) as a generic 7-color categorical
-  tag, detached from any literal status meaning: `chip-submitted` labels the `PENDING` role and the
-  `Export` action; `chip-late` labels a banned person and a deleted classroom; `chip-inprog` labels
-  the `OWNER` role. Check whether "submission status" or "one of 7 generic tag colors" is the
-  actual intent before adding a new usage. Two independent status-color systems bypass the chip
-  tokens entirely: `apps/webapp/app/components/features/assignments/CourseworkTags.tsx`'s
-  `STATUS_PILL_STYLE` and `apps/webapp/app/components/ui/display/Label.tsx` each invent their own
-  palette (`indigo-500`, `stone-500`, raw `#D4A289`/`#619462`, `green-600`/`red-600`/`sky-600`)
-  instead of reusing `chip-late`/`-done`/`-submitted`/`-locked`/etc. The same file's
-  `TYPE_TAG_STYLE`, right next to `STATUS_PILL_STYLE`, *does* use the tokens correctly
-  (`bg-peach-bg text-peach-ink`, …) — that's the pattern to copy.
+- **`StatusPill`** (`packages/ui-components/src/StatusPill`) — the chip color system's Pill shape
+  as a component. `hue`: `neutral`\|`honey`\|`mint`\|`amber`\|`rose`\|`indigo`\|`orchid` (not Teal —
+  EventChip only). Replaces the old `Chip` component (deleted: it had zero real call sites, every
+  real usage applied the raw `chip chip-X` CSS classes directly instead). Most real pills still
+  draw their own classes/inline styles against the same tokens rather than importing this —
+  migrating them is unstarted.
+- **`RoleTag`** (`packages/ui-components/src/RoleTag`) — a membership role as the Tag shape.
+  `role`: `OWNER`\|`TEACHER`\|`ASSISTANT`\|`STUDENT`\|`PENDING`. Used by the webapp's landing cards;
+  admin's `ui.tsx` `RoleChip` reaches the same colors through `.chip chip-owner/-teacher/
+  -assistant/-student/-pending` instead of importing this (it was already built on `.chip`); pages'
+  `CommentItem.tsx` `RoleBadge` can't import a React component across the self-contained service
+  boundary (see Service Isolation, AGENTS.md) but reads the same tokens directly.
+  `.chip`/`.chip-*` (`components.css`) is the Tag shape's CSS: `-quiz`/`-asgn`/`-lect`/`-proj`/
+  `-mod`/`-lab` are content-kind tones (quiz/assignment/lecture/project/module/lab);
+  `-owner`/`-teacher`/`-assistant`/`-student`/`-pending` are the role tones;
+  `-pro`/`-form` are Orchid (Pro/Maintainer marker; Form content, sharing Orchid with Slides);
+  `-danger` is Rose (banned/declined/deleted — an admin-only generic indicator, never actually
+  about lateness despite living next to `-submitted`); `-done`/`-locked`/`-upcoming`/`-inprog`/
+  `-submitted`/`-ghost` are generic status tones (Mint/Neutral/Neutral/accent/Amber/Neutral), used
+  almost entirely inside `apps/admin` (`_shell.ops.activity`, `_shell.feedback`,
+  `_shell.classrooms*`, `_shell.people_.$id`) as a 7-ish-color categorical tag, detached from any
+  one literal status meaning — check the call site's actual intent before reusing one.
 - **`Button`** — any button that isn't inside antd's surface (modal footers, forms, etc. — use
   antd's own `Button` there, themed to match). `variant`: `default`\|`primary`\|`ghost`. No `size`
   prop — pass `className="btn-sm"` for the compact size. `.btn-primary` sets `--burst-color` to a
@@ -199,8 +220,8 @@ form labels) stays Title Case or sentence case; there is no other legitimate ALL
 - **`StatusBadge`** — assignment-status pill in grading/assignment UI specifically; narrow,
   purpose-built (ported from one screen), not a general status-pill primitive. `state`:
   `graded`\|`open`\|`upcoming`, `emoji?`, `pct?`. Its "upcoming" state renders `chip chip-ghost`
-  directly (see `Chip` above). For a new status pill elsewhere, prefer a `.chip` variant over
-  inventing another one-off like this.
+  directly (see `StatusPill`/`.chip` above). For a new status pill elsewhere, prefer `StatusPill`
+  or a `.chip` variant over inventing another one-off like this.
 - **`EmojiScale`** — the emoji grading picker. `grades: {emoji,pct,label}[]`, `picked?`, `onPick`.
   Grading-feature-specific, not a general-purpose control.
 - **`Callout`** (`CalloutProvider`/`CalloutSlot`/`useCallout`) — **the app's one transient
@@ -211,8 +232,9 @@ form labels) stays Title Case or sentence case; there is no other legitimate ALL
   beside something else fixed at the top, via `--callout-stack-offset`).
 - **`.cm-banner` / `.cm-banner-{amber,accent,rose}`** — a *standing* condition that belongs to the
   page, not a transient one (Callout's non-floating sibling, same type/spacing); no React wrapper
-  yet. amber = caution, accent = positive/informational, rose = blocking/error. No `sky`/info-toned
-  banner exists yet; don't invent a fourth tone without a token to back it.
+  yet. amber = caution, accent = positive/informational, rose = blocking/error. No indigo/info-toned
+  banner exists yet (Callout's `info` variant uses `cm-callout-tone-indigo`, its non-floating
+  sibling doesn't); don't invent a fourth tone without a token to back it.
 - **Icon library** (`IconHome`, `IconCalendar`, …, or `Icon.home`) — use for new UI built as part of
   the redesign. `size?` (default 16), `strokeWidth?` (default 1.75). A second icon set,
   `@tabler/icons-react`, is used directly across most of the existing app (e.g.
