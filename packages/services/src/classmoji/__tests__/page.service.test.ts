@@ -1031,6 +1031,35 @@ describe('page.pageSlugCandidates', () => {
     expect(pageSlugCandidates('!!!')).toEqual([]);
     expect(pageSlugCandidates('')).toEqual([]);
   });
+
+  it("offers a kept slug first, then the title's candidates", () => {
+    // An imported page renamed since it was made: its source slug, then the
+    // slugs its title gives (what the import wrote before).
+    const candidates = pageSlugCandidates('SA Wordle Part 2 API', 'sa-wordle-api');
+    expect(candidates.slice(0, 3)).toEqual([
+      'sa-wordle-api',
+      'sa-wordle-part-2-api',
+      'sa-wordle-part-2-api-2',
+    ]);
+    expect(candidates).toHaveLength(PAGE_SLUG_MAX_SUFFIX + 1);
+  });
+
+  it('offers a kept slug the title also gives only once', () => {
+    const candidates = pageSlugCandidates('Lab 1', 'lab-1');
+    expect(candidates.filter(slug => slug === 'lab-1')).toHaveLength(1);
+    expect(candidates).toEqual(pageSlugCandidates('Lab 1'));
+  });
+
+  it('offers nothing to keep when it is empty or reserved', () => {
+    expect(pageSlugCandidates('Lab 1', null)).toEqual(pageSlugCandidates('Lab 1'));
+    expect(pageSlugCandidates('Lab 1', '')).toEqual(pageSlugCandidates('Lab 1'));
+    expect(pageSlugCandidates('Lab 1', 'schedule')).toEqual(pageSlugCandidates('Lab 1'));
+    expect(pageSlugCandidates('Lab 1', 'Forms')).toEqual(pageSlugCandidates('Lab 1'));
+  });
+
+  it('offers the kept slug alone when the title gives none', () => {
+    expect(pageSlugCandidates('!!!', 'week-1')).toEqual(['week-1']);
+  });
 });
 
 describe('page.isPageSlugConflict', () => {

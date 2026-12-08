@@ -1555,38 +1555,42 @@ async function importPages({
       // derived value straight in would make the second page 23505 and be
       // swallowed by the warn below — an import that silently drops a page.
       // It also returns '' for a title with no usable characters, which the
-      // unique index treats as an ordinary, collidable value.
-      const row = await createWithUniquePageSlug(item.targetTitle, slug =>
-        getPrisma().page.create({
-          data: {
-            classroom_id: target.classroomId,
-            title: item.targetTitle,
-            slug,
-            content_path: item.targetContentPath,
-            created_by: createdByUserId,
-            is_draft: true,
-            is_public: false,
-            width: item.source.width,
-            show_in_student_menu: item.source.show_in_student_menu,
-            menu_order: item.source.menu_order,
-            // Same source→target URL repoint as the file contents get.
-            header_image_url: item.source.header_image_url
-              ? rewriteContentUrls(item.source.header_image_url, {
-                  sourceLogin: source.login,
-                  sourceRepo: source.repo,
-                  sourcePath: item.source.content_path,
-                  targetLogin: target.login,
-                  targetRepo: target.repo,
-                  targetPath: item.targetContentPath,
-                  shaPaths,
-                  targetHasPath,
-                  onUncopiedRef,
-                  rewriteMedia: media?.rewrite,
-                })
-              : item.source.header_image_url,
-            header_image_position: item.source.header_image_position,
-          } satisfies Prisma.PageUncheckedCreateInput,
-        })
+      // unique index treats as an ordinary, collidable value. The source page's
+      // slug goes first (`keep`), so the copy keeps its address where it is free.
+      const row = await createWithUniquePageSlug(
+        item.targetTitle,
+        slug =>
+          getPrisma().page.create({
+            data: {
+              classroom_id: target.classroomId,
+              title: item.targetTitle,
+              slug,
+              content_path: item.targetContentPath,
+              created_by: createdByUserId,
+              is_draft: true,
+              is_public: false,
+              width: item.source.width,
+              show_in_student_menu: item.source.show_in_student_menu,
+              menu_order: item.source.menu_order,
+              // Same source→target URL repoint as the file contents get.
+              header_image_url: item.source.header_image_url
+                ? rewriteContentUrls(item.source.header_image_url, {
+                    sourceLogin: source.login,
+                    sourceRepo: source.repo,
+                    sourcePath: item.source.content_path,
+                    targetLogin: target.login,
+                    targetRepo: target.repo,
+                    targetPath: item.targetContentPath,
+                    shaPaths,
+                    targetHasPath,
+                    onUncopiedRef,
+                    rewriteMedia: media?.rewrite,
+                  })
+                : item.source.header_image_url,
+              header_image_position: item.source.header_image_position,
+            } satisfies Prisma.PageUncheckedCreateInput,
+          }),
+        { keep: item.source.slug }
       );
       idMap[item.source.id] = row.id;
       created++;
