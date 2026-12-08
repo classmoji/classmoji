@@ -229,7 +229,7 @@ const MediaUploadDialog = ({
         </div>
 
         {refusal && (
-          <p className="rounded-xl bg-peach-bg px-3 py-2 text-xs text-peach-ink ring-1 ring-peach-bord">
+          <p className="rounded-xl bg-amber-bg px-3 py-2 text-xs text-amber-ink ring-1 ring-amber-bord">
             {refusal}
           </p>
         )}
@@ -273,7 +273,7 @@ const MediaUploadDialog = ({
         )}
 
         {error && (
-          <p className="rounded-xl bg-peach-bg px-3 py-2 text-xs text-peach-ink ring-1 ring-peach-bord">
+          <p className="rounded-xl bg-amber-bg px-3 py-2 text-xs text-amber-ink ring-1 ring-amber-bord">
             {error}
           </p>
         )}

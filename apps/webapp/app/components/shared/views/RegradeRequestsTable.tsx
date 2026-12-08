@@ -45,7 +45,7 @@ const resolveLinkClass =
 
 /**
  * What a request is on: a QUIZ attempt or a REPOSITORY submission. The design
- * system's `.chip` tones (mint / peach), which carry their own dark-mode
+ * system's `.chip` tones (mint / amber), which carry their own dark-mode
  * colours, at the small size the queue's mockup uses.
  */
 const KindChip = ({ kind }: { kind: 'quiz' | 'repository' }) => (

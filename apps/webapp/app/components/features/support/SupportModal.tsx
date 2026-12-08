@@ -42,7 +42,7 @@ const SupportModal = ({ open, onClose }: SupportModalProps) => {
     <Modal open={open} onCancel={onClose} footer={null} width={520}>
       <h2 className="mb-5 pr-6 text-lg font-semibold text-ink-0">How can we help?</h2>
 
-      <GroupTitle label="Feedback board" chip="Public" tone="bg-sky-bg text-sky-ink" />
+      <GroupTitle label="Feedback board" chip="Public" tone="bg-indigo-bg text-indigo-ink" />
       <div className="flex flex-col gap-2">
         {BOARD_OPTIONS.map(option => (
           <a
