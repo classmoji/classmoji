@@ -2,12 +2,6 @@
 /* The shared video upload options (`@classmoji/ui-components/media-options`)
  * ship their own stylesheet; this app renders them in the video dialog. */
 @import '@classmoji/ui-components/styles/media-options.css';
-/* The chip color system's custom properties (--rose-ink, --honey-bg, etc.),
- * for the comment RoleBadge and the preview merge-conflict pill — custom
- * properties only, so importing this renders nothing by itself and is safe
- * to add without changing this app's existing appearance (see the file's
- * own header comment). */
-@import '@classmoji/ui-components/styles/tokens.css';
 /* The shared Classmoji logo (the top bar) is styled with utilities, and the
  * package lives outside this app, where Tailwind does not look by itself. */
 @source '../../../../packages/ui-components/src/Logo';
@@ -319,6 +313,26 @@ html[data-cover-host].dark .page-title-editable:hover {
 html[data-cover-host] .bn-editor,
 html[data-cover-host] .bn-container {
   background: transparent !important;
+}
+
+/* The chip color system's Orchid and Rose (`packages/ui-components/styles/tokens.css`),
+   for the comment RoleBadge and the preview merge-conflict pill — copied here, under the
+   same global names the components already reference, because this app does not load
+   those tokens (see the page-outline note just below for why, and keep this block in
+   sync if either hue's value ever changes there). */
+:root {
+  --orchid-bg: oklch(62.7% 0.285 303.9 / 10%);
+  --orchid-bord: oklch(62.7% 0.285 303.9 / 40%);
+  --orchid-ink: oklch(49.6% 0.285 301.924);
+  --rose-bg: oklch(64.5% 0.246 16.439 / 10%);
+  --rose-ink: oklch(51.4% 0.222 16.935);
+}
+.dark {
+  --orchid-bg: oklch(71.4% 0.223 305.504 / 15%);
+  --orchid-bord: oklch(71.4% 0.223 305.504 / 45%);
+  --orchid-ink: oklch(82.7% 0.139 306.383);
+  --rose-bg: oklch(71.2% 0.194 13.428 / 15%);
+  --rose-ink: oklch(81% 0.117 11.638);
 }
 
 /* The page outline's grays are the Classmoji UI's own (`packages/ui-components/styles/
