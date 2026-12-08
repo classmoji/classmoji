@@ -11,7 +11,7 @@
 
 const DraftPill = ({ className = '' }: { className?: string }) => (
   <span
-    className={`shrink-0 text-xs px-1.5 py-0.5 rounded bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400 font-normal leading-none ${className}`}
+    className={`shrink-0 text-xs px-1.5 py-0.5 rounded bg-[var(--honey-bg)] text-[var(--honey-ink)] font-normal leading-none ${className}`}
   >
     Draft
   </span>
