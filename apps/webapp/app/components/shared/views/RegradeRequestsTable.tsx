@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Table, Button, Tag } from 'antd';
+import { Table, Button } from 'antd';
 import dayjs from 'dayjs';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { IconEye } from '@tabler/icons-react';
@@ -35,6 +35,14 @@ const STATUS_LABEL: Record<string, string> = {
   IN_REVIEW: 'In Review',
   APPROVED: 'Resolved',
   DENIED: 'Denied',
+};
+
+// In review=Indigo (the same hue as a quiz's own "Regrade requested" pill),
+// Resolved/Approved=Mint, Denied=Rose.
+const STATUS_PILL_HUE: Record<string, string> = {
+  IN_REVIEW: 'pill-indigo',
+  APPROVED: 'pill-mint',
+  DENIED: 'pill-rose',
 };
 
 /** The text-link style of the repo row's own actions (View, Resolve). */
@@ -168,12 +176,9 @@ const RegradeRequestsTable = ({
         const labels = request.quiz ? QUIZ_STATUS_LABEL : STATUS_LABEL;
         return (
           <div>
-            <Tag
-              color={status === 'IN_REVIEW' ? 'orange' : status === 'APPROVED' ? 'green' : 'red'}
-              className="font-semibold"
-            >
+            <span className={`pill pill-capsule ${STATUS_PILL_HUE[status] ?? 'pill-neutral'}`}>
               {labels[status] ?? status}
-            </Tag>
+            </span>
             {request.quiz && status !== 'IN_REVIEW' && (
               <div className="text-xs text-ink-3 mt-1">
                 <QuizRemedy
