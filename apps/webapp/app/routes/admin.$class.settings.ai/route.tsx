@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
-import { App, Form, Switch, Input, Select, Button, Badge, Alert, Divider } from 'antd';
+import { App, Form, Switch, Input, Select, Button, Alert, Divider } from 'antd';
 import { IconInfoCircle } from '@tabler/icons-react';
 
 import { namedAction } from '~/utils/namedAction.server';
@@ -313,9 +313,7 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
   const proTitle = (feature: string) => (
     <span className="inline-flex items-center gap-2">
       {feature}
-      <span className="rounded-sm bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-600 dark:bg-amber-900/30 dark:text-amber-400">
-        Pro
-      </span>
+      <span className="pill pill-orchid">Pro</span>
     </span>
   );
 
@@ -381,21 +379,9 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
           title="API Key"
           extra={
             hasAnthropicKey ? (
-              <Badge
-                count={
-                  <span className="px-3 py-1 bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300 rounded-full text-sm">
-                    Using classroom key
-                  </span>
-                }
-              />
+              <span className="pill pill-mint">Using classroom key</span>
             ) : (
-              <Badge
-                count={
-                  <span className="px-3 py-1 bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 rounded-full text-sm">
-                    Using system defaults
-                  </span>
-                }
-              />
+              <span className="pill pill-indigo">Using system defaults</span>
             )
           }
         >
