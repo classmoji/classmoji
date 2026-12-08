@@ -3,19 +3,21 @@
 Unifies every chip/pill/badge-like status treatment in the webapp (and the admin app's own
 duplicate) onto one shared, token-driven color and shape system in `packages/ui-components`:
 
-- **Three shared visual styles**, all reading the same 7-hue-plus-Teal token set
-  (`packages/ui-components/styles/tokens.css`, `components.css`):
+- **Three shared visual styles**, all reading the same 7-hue token set
+  (`packages/ui-components/styles/tokens.css`, `components.css`) — plus Teal, a calendar-only 8th
+  hue scoped to `EventChip` (Lab/Section), never offered for Tag/Role/Status use:
   - `.chip` + `.chip-<hue>` — bordered, UPPERCASE, for fixed categorical labels (content kind,
     role badges, submission mode).
   - `.pill` + `.pill-<hue>` — bordered, lowercase, for **the thing's own entity-level state**: a
     staff list of the things themselves (Assignments/Quizzes/Forms/Repos/Pages/Modules), one row
     per item, the same value for every viewer — Published/Draft/Open/Closed/Scheduled,
-    Public/Private, Archived — plus a person's own membership state (Active/Pending/No account).
+    Public/Private, Archived — plus a person's own membership state (Active/Pending/No account)
+    and a token transaction's fixed Type (Gain/Purchase/Removal/Refund).
   - `.pill.pill-capsule.pill-<hue>` — borderless, fully rounded, for **one student's or one
     submission's own coursework status**, wherever it shows: the student Assignments table and
     single-assignment page, the gradebook and student report, a quiz attempt's own state,
-    autograding pass/fail, a token transaction, team capacity, a stale-data badge. Decided by this
-    category alone, never by whether a sibling pill happens to render alongside it.
+    autograding pass/fail, team capacity, a stale-data badge. Decided by this category alone,
+    never by whether a sibling pill happens to render alongside it.
 - New hues: Honey (not submitted/pending/draft), Indigo (informational/scheduled/regrade
   requested), Orchid renamed from Lilac (special/Pro/adjusted/late-waived); `--peach-*`/`--sky-*`
   retired entirely, absorbed into Amber/Indigo.
@@ -28,10 +30,8 @@ duplicate) onto one shared, token-driven color and shape system in `packages/ui-
   which are now deleted).
 - "Not submitted" is Honey everywhere it shows, a cross-cutting consistency rule applied to every
   call site found across the app.
-- Mint's own hex is matched exactly to antd's real "Published" green preset; every other hue's
-  light-mode fill was flattened to the same opaque recipe for visual consistency (dark mode is
-  untouched, still alpha-blended). The capsule shape's Mint fill is a touch darker than the
-  bordered Pill/Tag's, since the shared token reads almost white at that small borderless size.
+- Light-mode hue fills are now flat/opaque (matched to antd's real "Published" green preset for
+  Mint) instead of alpha tints, for visual consistency across hues; dark mode is unchanged.
 - Fixed a regression the `EventChip` migration itself introduced: `calendar/utils.ts` built its
   Tailwind classes at runtime from a lookup table (e.g. `` `bg-[${EVENT_TYPE_INK[eventType]}]` ``),
   which Tailwind's JIT scanner can never see as a literal in the source, so none of those classes
@@ -102,12 +102,36 @@ unrelated small fixes that used to share a branch with this work before the spli
 
 ## Screenshots (if UI changes)
 
-<!-- 📸 To follow, once this draft is reviewed: light + dark mode shots per migrated surface,
-pushed to the fork's `pr-screenshots` branch per the established workflow. -->
+*A representative subset of migrated surfaces — the full list in "How to test" below has many
+more; "before" shots are the actual current `main` code, captured by temporarily checking out each
+changed file at its merge-base and reverting afterward, matching the convention from the
+`owner-assignments-tab` PR (#1159).*
 
-**Light mode:**
+**Modules — a published assignment's status pill:**
+
+| Before | After |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/modules/published-before-light.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/modules/published-after-light.png" width="480"> |
+
+**Gradebook — Not submitted / To grade / Regrade cells:**
+
+| Before | After |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/gradebook/cells-before-light.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/gradebook/cells-after-light.png" width="480"> |
+
+**A quiz's Student Attempts table — Late / Regrade requested / Missing:**
+
+| Before | After |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/quiz-detail/late-regrade-before-light.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/quiz-detail/late-regrade-after-light.png" width="480"> |
 
 **Dark mode:**
+
+| Surface | Before | After |
+| --- | --- | --- |
+| Modules | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/modules/published-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/modules/published-after-dark.png" width="320"> |
+| Gradebook | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/gradebook/cells-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/gradebook/cells-after-dark.png" width="320"> |
+| Quiz attempts | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/quiz-detail/late-regrade-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/quiz-detail/late-regrade-after-dark.png" width="320"> |
 
 ## How to test
 
