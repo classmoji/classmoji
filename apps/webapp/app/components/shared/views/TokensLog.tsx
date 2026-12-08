@@ -81,7 +81,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
         const type = record.type as string;
         return (
           <div className="flex items-center gap-2">
-            <span className={`pill pill-capsule pill-${HUES[type]}`}>
+            <span className={`pill pill-${HUES[type]}`}>
               {type.charAt(0).toUpperCase() + type.slice(1).toLowerCase()}
             </span>
             {record.is_cancelled && <span className="text-red-500 text-xs">Cancelled</span>}
