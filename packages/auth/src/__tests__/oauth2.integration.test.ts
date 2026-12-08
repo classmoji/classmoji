@@ -33,8 +33,9 @@
  *   3. `prisma migrate resolve --rolled-back` (the runbook step), then the
  *      real copy migration through `prisma migrate deploy`, with the
  *      database's time zone set to Asia/Tokyo meanwhile; then what the cases
- *      need of the legacy tables, and the `oauth2_*` rows, read with raw SQL;
- *   4. every later migration, the drop migration among them.
+ *      need of the legacy tables, read with raw SQL;
+ *   4. every later migration, the drop migration among them. The cases that
+ *      read the copied rows run after it.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -240,25 +241,6 @@ async function existingTables(db: PrismaClient, names: string[]): Promise<string
   return rows.map(r => r.name);
 }
 
-/** Every row of the tables the copy migration made, as JSON, by table. */
-async function oauth2Rows(db: PrismaClient): Promise<Record<string, unknown[]>> {
-  const tables = await db.$queryRawUnsafe<{ name: string }[]>(
-    `SELECT table_name AS name FROM information_schema.tables
-     WHERE table_schema = 'public'
-       AND (table_name LIKE 'oauth2\\_%' OR table_name IN ('jwks', 'mcp_internal_tokens'))
-     ORDER BY table_name`
-  );
-  const byTable: Record<string, unknown[]> = {};
-  for (const { name } of tables) {
-    const [{ rows }] = await db.$queryRawUnsafe<{ rows: unknown[] }[]>(
-      `SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]'::jsonb) AS rows
-       FROM "${name}" t`
-    );
-    byTable[name] = rows;
-  }
-  return byTable;
-}
-
 describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
   let db: PrismaClient;
   let work: string;
@@ -272,8 +254,6 @@ describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
     web_secret: string | null;
   };
   let legacyPubToken: { refresh_token_expires_at: Date; created_at: Date };
-  let oauth2BeforeDrop: Record<string, unknown[]>;
-  let oauth2AfterDrop: Record<string, unknown[]>;
 
   beforeAll(async () => {
     assertThrowawayDatabase(DATABASE_URL!);
@@ -337,12 +317,10 @@ describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
       `SELECT "refresh_token_expires_at", "created_at" FROM "oauth_access_tokens"
        WHERE "id" = 'tok-pub-live'`
     );
-    oauth2BeforeDrop = await oauth2Rows(db);
 
     // Every later migration, the drop of the legacy tables among them.
     const later = migrationsCopy(join(work, 'later'), { through: 'all' });
     prisma(['migrate', 'deploy', '--schema', later]);
-    oauth2AfterDrop = await oauth2Rows(db);
   }, 300_000);
 
   afterAll(async () => {
@@ -487,19 +465,13 @@ describe.skipIf(!DATABASE_URL)('the oauth2 migration (real Postgres)', () => {
     expect(await db.mcpInternalToken.count()).toBe(0);
   });
 
-  it('drops the legacy tables in a later migration, and keeps every copied row', async () => {
+  it('drops the legacy tables in a later migration', async () => {
     expect(await existingTables(db, LEGACY_TABLES)).toEqual([]);
     const recorded = await db.$queryRawUnsafe<unknown[]>(
       `SELECT finished_at IS NOT NULL AS finished, rolled_back_at IS NULL AS not_rolled_back
        FROM "_prisma_migrations" WHERE migration_name = '${DROP_MIGRATION}'`
     );
     expect(recorded).toEqual([{ finished: true, not_rolled_back: true }]);
-    // The copies, row for row as the copy migration left them.
-    expect(Object.keys(oauth2AfterDrop)).toEqual(Object.keys(oauth2BeforeDrop));
-    expect(oauth2BeforeDrop['oauth2_clients']).toHaveLength(7);
-    expect(oauth2BeforeDrop['oauth2_consents']).toHaveLength(4);
-    expect(oauth2BeforeDrop['oauth2_refresh_tokens']).toHaveLength(5);
-    expect(oauth2AfterDrop).toEqual(oauth2BeforeDrop);
   });
 
   it('leaves the database exactly as schema.prisma describes it', () => {
