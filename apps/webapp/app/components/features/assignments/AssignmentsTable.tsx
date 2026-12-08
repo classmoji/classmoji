@@ -237,9 +237,9 @@ const AssignmentsTable = ({
       width: 100,
       render: (_: unknown, a: AssignmentRowData) =>
         a.type === 'REPO' ? (
-          <Tag color={a.grades_released ? 'green' : 'default'}>
+          <span className={`pill ${a.grades_released ? 'pill-mint' : 'pill-neutral'}`}>
             {a.grades_released ? 'Released' : 'Hidden'}
-          </Tag>
+          </span>
         ) : (
           <span className="text-xs text-ink-3">Not graded</span>
         ),

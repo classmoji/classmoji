@@ -460,10 +460,8 @@ const AssignmentsTabsCard = ({
                             <Dash />
                           ) : (
                             <span
-                              className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full ${
-                                row.gradesReleasedState === 'RELEASED'
-                                  ? 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]'
-                                  : 'bg-stone-500/15 text-stone-600 dark:bg-stone-400/15 dark:text-stone-300'
+                              className={`pill ${
+                                row.gradesReleasedState === 'RELEASED' ? 'pill-mint' : 'pill-neutral'
                               }`}
                             >
                               {row.gradesReleasedState === 'RELEASED' ? 'Released' : 'Hidden'}
