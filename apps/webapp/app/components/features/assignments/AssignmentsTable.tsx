@@ -61,7 +61,10 @@ export const assignmentTypeLabel = (a: AssignmentRowData, isGitLab = false): str
 // Repo=Amber, Quiz=Mint, Form=Orchid — the same hues CourseworkTypeTag uses
 // for this exact meaning, reusing the already-real .chip-asgn/.chip-quiz/
 // .chip-form classes rather than inventing a third color scheme.
-export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; chipClass: string }> = {
+export const ASSIGNMENT_TYPE_META: Record<
+  string,
+  { label: string; icon: Icon; chipClass: string }
+> = {
   REPO: { label: 'Repo', icon: IconFolder, chipClass: 'chip-asgn' },
   QUIZ: { label: 'Quiz', icon: IconHelpCircle, chipClass: 'chip-quiz' },
   FORM: { label: 'Form', icon: IconForms, chipClass: 'chip-form' },

@@ -207,7 +207,9 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
         label: (
           <div className="flex items-center justify-between w-full pr-4">
             <span className="font-medium">{repository.name}</span>
-            <span className={`pill pill-capsule ${gradedCount === totalCount ? 'pill-mint' : 'pill-honey'}`}>
+            <span
+              className={`pill pill-capsule ${gradedCount === totalCount ? 'pill-mint' : 'pill-honey'}`}
+            >
               {gradedCount}/{totalCount} graded
             </span>
           </div>
@@ -287,7 +289,9 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
                 <h3 className="text-lg font-semibold">{staffMember.name}</h3>
                 <p className="text-gray-500">@{staffMember.login}</p>
                 <div className="flex gap-2 mt-2">
-                  <span className={`chip ${membership.role === 'TEACHER' ? 'chip-teacher' : 'chip-assistant'}`}>
+                  <span
+                    className={`chip ${membership.role === 'TEACHER' ? 'chip-teacher' : 'chip-assistant'}`}
+                  >
                     {membership.role === 'TEACHER' ? 'Teacher' : 'Assistant'}
                   </span>
                   {membership?.has_accepted_invite !== false ? (

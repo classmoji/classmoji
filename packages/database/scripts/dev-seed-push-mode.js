@@ -14,7 +14,8 @@ async function main() {
   const assignment = await prisma.assignment.findFirst({
     where: { module: { classroom_id: classroom.id }, title: 'Loops Lab' },
   });
-  if (!assignment) throw new Error('Loops Lab not found — run dev-seed-assignment-variety.js first');
+  if (!assignment)
+    throw new Error('Loops Lab not found — run dev-seed-assignment-variety.js first');
 
   await prisma.assignment.update({
     where: { id: assignment.id },

@@ -758,7 +758,10 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
         return (
           // `.pill`'s lowercase styling is for the fixed status words, not
           // scheduledLabel()'s own date formatting — see CourseworkStatusPill.
-          <span className={`pill ${config.hue}`} style={scheduled ? { textTransform: 'none' } : undefined}>
+          <span
+            className={`pill ${config.hue}`}
+            style={scheduled ? { textTransform: 'none' } : undefined}
+          >
             {scheduled ? scheduledLabel(record.releaseAt) : config.text}
           </span>
         );

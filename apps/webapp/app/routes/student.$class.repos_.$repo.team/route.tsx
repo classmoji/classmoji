@@ -615,7 +615,9 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     }
                     description={
                       <div className="flex items-center gap-3">
-                        <span className={`pill pill-capsule ${isFull(team) ? 'pill-amber' : 'pill-neutral'}`}>
+                        <span
+                          className={`pill pill-capsule ${isFull(team) ? 'pill-amber' : 'pill-neutral'}`}
+                        >
                           {team.memberships.length}
                           {maxTeamSize ? `/${maxTeamSize}` : ''} members
                           {isFull(team) && ' (Full)'}

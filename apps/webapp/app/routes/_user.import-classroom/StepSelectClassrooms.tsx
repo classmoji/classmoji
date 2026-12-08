@@ -24,8 +24,7 @@ export default function StepSelectClassrooms({
       width: 260,
       render: (name: string, row: ParsedClassroom) => (
         <span>
-          {name}{' '}
-          {row.archived && <span className="pill pill-neutral ml-1">Archived</span>}
+          {name} {row.archived && <span className="pill pill-neutral ml-1">Archived</span>}
         </span>
       ),
     },

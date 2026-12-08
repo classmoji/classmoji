@@ -251,7 +251,8 @@ const cardShell =
 // rose scale — kept textually identical to slides' PreviewControls. Matches
 // the real .pill recipe's values (components.css) since this app can't load
 // that class (see the tokens note in app/styles/tailwind.css).
-const cardBadge = 'rounded-full bg-[var(--rose-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--rose-ink)]';
+const cardBadge =
+  'rounded-full bg-[var(--rose-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--rose-ink)]';
 
 /** One conflict card: side-by-side ours vs theirs with a choice per side. */
 const ConflictCard = ({

@@ -476,7 +476,8 @@ const cardShell =
 // could use the real .pill class directly, but pages can't, so both sides
 // use the same literal recipe instead of one importing a class the other
 // has to hand-match).
-const cardBadge = 'rounded-full bg-[var(--rose-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--rose-ink)]';
+const cardBadge =
+  'rounded-full bg-[var(--rose-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--rose-ink)]';
 
 /** One conflict card: side-by-side ours vs theirs with a choice per side. */
 const ConflictCard = ({

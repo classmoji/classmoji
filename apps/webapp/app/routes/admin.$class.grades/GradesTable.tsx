@@ -634,7 +634,10 @@ const GradesTable = (props: GradesTableProps) => {
     const item = quizItemOf(student, assignment.id);
     if (item?.counts_as_zero) {
       // Counts 0 in the totals; a running attempt past the deadline is one too.
-      return { body: <span className="pill pill-capsule pill-rose">Missing</span>, tint: MISSING_TINT };
+      return {
+        body: <span className="pill pill-capsule pill-rose">Missing</span>,
+        tint: MISSING_TINT,
+      };
     }
     const value = item ? gradedItemValue(item) : null;
     if (item && value !== null) {

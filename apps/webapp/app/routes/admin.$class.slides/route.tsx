@@ -248,7 +248,6 @@ function getSlideStatus(slide: { is_draft: boolean; is_public: boolean }) {
   return 'private';
 }
 
-
 export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
   const { slides, org, slidesUrl, slideViewers } = loaderData;
   const fetcher = useFetcher();

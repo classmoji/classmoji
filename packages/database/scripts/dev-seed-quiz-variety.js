@@ -28,10 +28,14 @@ async function main() {
     }))
   );
 
-  const emojiMappings = await prisma.emojiMapping.findMany({ where: { classroom_id: classroom.id } });
+  const emojiMappings = await prisma.emojiMapping.findMany({
+    where: { classroom_id: classroom.id },
+  });
   // Falls back to a plausible scale if the classroom's own is empty — this
   // script only needs *some* emoji that `effectivePercentage` can look up.
-  const scaleEmoji = emojiMappings.length ? emojiMappings.map(m => m.emoji) : ['🟢', '🟡', '🔴', '⭐'];
+  const scaleEmoji = emojiMappings.length
+    ? emojiMappings.map(m => m.emoji)
+    : ['🟢', '🟡', '🔴', '⭐'];
 
   // ── Module + Quiz + Assignment, deadline 2 days ago ─────────────────────
   const module = await prisma.module.upsert({
@@ -53,7 +57,7 @@ async function main() {
       data: {
         classroom: { connect: { id: classroom.id } },
         name: quizName,
-        rubric_prompt: 'Assess understanding of the week\'s material (seeded for UI review only).',
+        rubric_prompt: "Assess understanding of the week's material (seeded for UI review only).",
         status: 'PUBLISHED',
         due_date: daysFromNow(-2),
       },
@@ -108,7 +112,9 @@ async function main() {
   // Student 3 — also completed late, but staff waived it: Late waived (Orchid).
   const waived = await upsertAttempt(students[2], 'waived', { completedAt: daysFromNow(-1) });
   await prisma.quizLateWaiver.upsert({
-    where: { assignment_id_student_id: { assignment_id: assignment.id, student_id: students[2].id } },
+    where: {
+      assignment_id_student_id: { assignment_id: assignment.id, student_id: students[2].id },
+    },
     update: {},
     create: {
       assignment_id: assignment.id,
@@ -137,7 +143,8 @@ async function main() {
         quiz_attempt_id: late.id,
         classroom_id: classroom.id,
         student_id: students[1].id,
-        student_comment: "I think the AI misread my answer to question 3 — can you take another look?",
+        student_comment:
+          'I think the AI misread my answer to question 3 — can you take another look?',
         previous_grade: [],
       },
     });
@@ -146,7 +153,9 @@ async function main() {
   console.log('✅ Quiz pill gallery seeded for', classroom.name, `(${classroom.slug})`);
   console.log(`   Module "Quiz Grading Examples" → Quiz "${quizName}" (deadline 2 days ago)`);
   console.log(`   ${students[0].login}: on time, staff-adjusted (Adjusted pill)`);
-  console.log(`   ${students[1].login}: ~24h late, open regrade request (Late + Regrade requested pills)`);
+  console.log(
+    `   ${students[1].login}: ~24h late, open regrade request (Late + Regrade requested pills)`
+  );
   console.log(`   ${students[2].login}: ~24h late, staff waiver (Late waived pill)`);
   console.log(`   (attempt ids: on-time=${onTime.id}, late=${late.id}, waived=${waived.id})`);
 }
