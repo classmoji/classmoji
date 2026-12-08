@@ -33,6 +33,7 @@ import FieldCard from '~/components/forms/builder/FieldCard.tsx';
 import { BackToClassroom } from '~/components/forms/BackToClassroom.tsx';
 import { FormAdminTabs } from '~/components/forms/FormAdminTabs.tsx';
 import { useCopyLink } from '~/components/forms/useCopyLink.ts';
+import { BorderedPill, HUE_TOKENS } from '~/components/forms/BorderedPill.tsx';
 import { formsListUrl, publicFormUrlFor } from './adminLinks.server.ts';
 import type { ScopeChoices } from '~/components/forms/builder/FieldConfig.tsx';
 import { FIELD_TYPE_META, makeField } from '~/components/forms/fieldTypes.ts';
@@ -71,6 +72,11 @@ import {
 
 type FormAccess = 'PUBLIC' | 'CLASSROOM';
 type FormStatus = 'DRAFT' | 'OPEN' | 'CLOSED';
+
+const ACCESS_HUE: Record<FormAccess, keyof typeof HUE_TOKENS> = {
+  PUBLIC: 'mint',
+  CLASSROOM: 'indigo',
+};
 
 const fieldsOf = (payload: unknown): FormField[] => {
   if (!payload) return [];
@@ -705,15 +711,9 @@ export default function FormBuilder() {
         <span className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
           Access
         </span>
-        <span
-          className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-            access === 'PUBLIC'
-              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'
-              : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200'
-          }`}
-        >
+        <BorderedPill tokens={HUE_TOKENS[ACCESS_HUE[access]]}>
           {access === 'PUBLIC' ? 'Public link' : 'Classroom'}
-        </span>
+        </BorderedPill>
         <span className="text-xs text-gray-500 dark:text-gray-400">
           {access === 'PUBLIC'
             ? 'anyone with the link · identity is their email, verified by a link'
