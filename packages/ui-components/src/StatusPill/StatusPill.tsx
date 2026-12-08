@@ -13,11 +13,12 @@ export interface StatusPillProps extends HTMLAttributes<HTMLSpanElement> {
   children?: ReactNode;
 }
 
-// Honey's background is 20%/25% opacity, not the other hues' 10%/15% —
-// yellow's native lightness is nearly invisible at the standard recipe
-// against --panel. That exception is hardcoded in the --honey-bg/--honey-bg
-// (dark) tokens themselves (packages/ui-components/styles/tokens.css), not
-// here.
+// Honey's and Mint's backgrounds are 18%/23% opacity, not the other hues'
+// 8%/13% — both hues' current lightness reads as nearly invisible at the
+// standard recipe against --panel (Honey always has; Mint joined it once its
+// lime rework pushed its own lightness up). That exception is hardcoded in
+// the --honey-bg/--mint-bg (and dark) tokens themselves
+// (packages/ui-components/styles/tokens.css), not here.
 const HUE_CLASS: Record<PillHue, string> = {
   neutral: 'pill-neutral',
   honey: 'pill-honey',
