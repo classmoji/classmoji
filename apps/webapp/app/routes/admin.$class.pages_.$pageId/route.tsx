@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { IconChevronDown, IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
-import { Dropdown, Select, Switch, Tag } from 'antd';
+import { Dropdown, Select, Switch } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/helpers';
@@ -139,10 +139,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   };
 };
 
+// Draft=Honey (not yet committed), Public=Mint (fully open/active), Private=
+// Indigo (closest fit to its own real meaning — "restricted, not public" —
+// and the hue closest to the blue this used before).
 const STATUS_TAG = {
-  draft: { color: 'orange', label: 'Draft' },
-  private: { color: 'blue', label: 'Private' },
-  public: { color: 'green', label: 'Public' },
+  draft: { hue: 'pill-honey', label: 'Draft' },
+  private: { hue: 'pill-indigo', label: 'Private' },
+  public: { hue: 'pill-mint', label: 'Public' },
 } as const;
 
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
@@ -455,9 +458,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               <span className="font-semibold text-ink-1 truncate max-w-[28rem]">
                 {current.title}
               </span>
-              <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
+              <span className={`pill ml-1 ${STATUS_TAG[status].hue}`}>
                 {STATUS_TAG[status].label}
-              </Tag>
+              </span>
             </nav>
             {recentViewers && recentViewers.viewers.length >= 2 && (
               <div className="hidden sm:flex shrink-0 pt-1.5">
