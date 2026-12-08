@@ -8,10 +8,13 @@ export const loader = loadActivity;
 
 export const meta = () => [{ title: 'Activity log · Classmoji Admin' }];
 
+// Relabeled by meaning (not by prior per-action color): read/view action ->
+// Neutral (chip-ghost), approve -> Mint (chip-done), decline/delete -> Rose
+// (chip-danger), toggle/settings change -> Indigo (chip-lect).
 const ACTION_CHIP: Record<string, { label: string; className: string }> = {
-  impersonate: { label: 'View as', className: 'chip chip-submitted' },
+  impersonate: { label: 'View as', className: 'chip chip-ghost' },
   'impersonate.request': { label: 'View as (asked)', className: 'chip chip-ghost' },
-  'impersonate.start': { label: 'View as', className: 'chip chip-submitted' },
+  'impersonate.start': { label: 'View as', className: 'chip chip-ghost' },
   'impersonate.end': { label: 'View as ended', className: 'chip chip-ghost' },
   'delivery.toggle': { label: 'Delivery', className: 'chip chip-lect' },
   'delivery.bulk': { label: 'Delivery (bulk)', className: 'chip chip-lect' },
@@ -21,11 +24,11 @@ const ACTION_CHIP: Record<string, { label: string; className: string }> = {
   'classrooms.list.view': { label: 'Opened classrooms', className: 'chip chip-ghost' },
   'home.view': { label: 'Opened Home', className: 'chip chip-ghost' },
   'search.view': { label: 'Searched', className: 'chip chip-ghost' },
-  export: { label: 'Export', className: 'chip chip-submitted' },
-  'classroom.delete': { label: 'Classroom deleted', className: 'chip chip-late' },
-  'classroom.delete_sandboxes': { label: 'Sandboxes removed', className: 'chip chip-ghost' },
-  'gitlab_instance.approve': { label: 'Gitlab approved', className: 'chip chip-submitted' },
-  'gitlab_instance.reject': { label: 'Gitlab declined', className: 'chip chip-late' },
+  export: { label: 'Export', className: 'chip chip-ghost' },
+  'classroom.delete': { label: 'Classroom deleted', className: 'chip chip-danger' },
+  'classroom.delete_sandboxes': { label: 'Sandboxes removed', className: 'chip chip-danger' },
+  'gitlab_instance.approve': { label: 'Gitlab approved', className: 'chip chip-done' },
+  'gitlab_instance.reject': { label: 'Gitlab declined', className: 'chip chip-danger' },
   'gitlab_instance.toggle': { label: 'Gitlab on/off', className: 'chip chip-lect' },
   'gitlab_instance.credentials': { label: 'Gitlab credentials', className: 'chip chip-lect' },
 };
