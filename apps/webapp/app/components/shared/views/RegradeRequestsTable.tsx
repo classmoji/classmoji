@@ -11,6 +11,7 @@ import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import UserThumbnailView from '~/components/features/profile/UserThumbnailView';
 import { openRepositoryAssignmentInGithub } from '~/utils/helpers.client';
 import GradeBadges from '~/components/features/grading/GradeBadges';
+import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import ResolveQuizRegradeModal from '~/components/features/regrade/ResolveQuizRegradeModal';
 import { quizRequestLabel, type RegradeRequestRowData } from '~/components/features/regrade/types';
 import { QUIZ_STATUS_LABEL, QuizRemedy } from '~/components/features/regrade/QuizRemedy';
@@ -50,21 +51,6 @@ const viewLinkClass =
   'flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 cursor-pointer';
 const resolveLinkClass =
   'flex items-center gap-1 text-green-600 hover:text-green-700 dark:text-green-500 dark:hover:text-green-400 cursor-pointer whitespace-nowrap';
-
-/**
- * What a request is on: a QUIZ attempt or a REPOSITORY submission. The design
- * system's `.chip` tones (mint / amber), which carry their own dark-mode
- * colours, at the small size the queue's mockup uses.
- */
-const KindChip = ({ kind }: { kind: 'quiz' | 'repository' }) => (
-  <span
-    data-testid={`regrade-kind-${kind}`}
-    className={`chip shrink-0 ${kind === 'quiz' ? 'chip-quiz' : 'chip-asgn'}`}
-    style={{ fontSize: '0.625rem', padding: '0 6px' }}
-  >
-    {kind === 'quiz' ? 'Quiz' : 'Repository'}
-  </span>
-);
 
 const fmtDate = (value: string | Date | null | undefined) =>
   value ? dayjs(value).format('MMM D') : null;
@@ -156,16 +142,19 @@ const RegradeRequestsTable = ({
       title: 'Assignment',
       key: 'assignment',
       width: 260,
-      render: (_: unknown, request: RegradeRequestRowData) => (
-        <div className="flex items-center gap-2 min-w-0">
-          <KindChip kind={request.quiz ? 'quiz' : 'repository'} />
-          <span className="truncate font-medium text-ink-1">
-            {request.quiz
-              ? quizRequestLabel(request.quiz)
-              : request.git_repo_assignment?.assignment.title}
-          </span>
-        </div>
-      ),
+      render: (_: unknown, request: RegradeRequestRowData) => {
+        const TypeIcon = ASSIGNMENT_TYPE_META[request.quiz ? 'QUIZ' : 'REPO'].icon;
+        return (
+          <div className="flex items-center gap-2 min-w-0">
+            <TypeIcon size={18} className="text-gray-400 shrink-0" />
+            <span className="truncate font-medium text-ink-1">
+              {request.quiz
+                ? quizRequestLabel(request.quiz)
+                : request.git_repo_assignment?.assignment.title}
+            </span>
+          </div>
+        );
+      },
     },
     {
       title: 'Status',
