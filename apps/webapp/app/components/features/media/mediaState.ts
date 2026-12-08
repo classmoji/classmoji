@@ -53,10 +53,10 @@ export const MEDIA_STATE_LABEL: Record<MediaState, string> = {
  * are redefined under `html.dark`.
  */
 export const MEDIA_STATE_CHIP: Record<MediaState, string> = {
-  uploading: 'bg-sky-bg text-sky-ink !border-sky-bord',
+  uploading: 'bg-indigo-bg text-indigo-ink !border-indigo-bord',
   optimising: 'bg-amber-bg text-amber-ink !border-amber-bord',
   optimised: 'bg-mint-bg text-mint-ink !border-mint-bord',
-  failed: 'bg-peach-bg text-peach-ink !border-peach-bord',
+  failed: 'bg-amber-bg text-amber-ink !border-amber-bord',
 };
 
 /**

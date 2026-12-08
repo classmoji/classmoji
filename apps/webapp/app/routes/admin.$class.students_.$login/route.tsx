@@ -1003,7 +1003,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 <div className="text-sm">
                   <span className="font-semibold text-ink-1">{team.name}</span>
                   {team.teamSets.map(set => (
-                    <span key={set} className="text-xs text-sky-ink">
+                    <span key={set} className="text-xs text-indigo-ink">
                       {' '}
                       · {set}
                     </span>

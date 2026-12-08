@@ -338,7 +338,7 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
       <UsageMeter usedBytes={usage.usedBytes} quotaBytes={usage.quotaBytes} />
 
       {!usage.isPro && (
-        <p className="mb-5 rounded-xl bg-sky-bg px-4 py-3 text-sm text-sky-ink ring-1 ring-sky-bord">
+        <p className="mb-5 rounded-xl bg-indigo-bg px-4 py-3 text-sm text-indigo-ink ring-1 ring-indigo-bord">
           Media storage is a Pro feature. Upgrading gives this classroom{' '}
           {formatBytes(proQuotaBytes)} for lecture recordings and other files that are too large for
           the content repository.
@@ -361,7 +361,7 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
       )}
 
       {notice && (
-        <p className="mb-5 rounded-xl bg-peach-bg px-4 py-3 text-sm text-peach-ink ring-1 ring-peach-bord">
+        <p className="mb-5 rounded-xl bg-amber-bg px-4 py-3 text-sm text-amber-ink ring-1 ring-amber-bord">
           {notice}
         </p>
       )}
