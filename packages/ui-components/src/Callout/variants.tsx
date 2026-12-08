@@ -27,7 +27,7 @@ export const VARIANT_CONFIG: Record<CalloutVariant, VariantConfig> = {
   },
   info: {
     defaultAutoDismissMs: null,
-    toneClassName: 'cm-callout-tone-sky',
+    toneClassName: 'cm-callout-tone-indigo',
     defaultIcon: <IconBell size={15} />,
   },
   progress: {

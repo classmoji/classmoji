@@ -36,8 +36,11 @@ export type {
 export { Card } from './Card/index.ts';
 export type { CardProps } from './Card/index.ts';
 
-export { Chip } from './Chip/index.ts';
-export type { ChipProps, ChipVariant } from './Chip/index.ts';
+export { StatusPill } from './StatusPill/index.ts';
+export type { StatusPillProps, PillHue } from './StatusPill/index.ts';
+
+export { RoleTag } from './RoleTag/index.ts';
+export type { RoleTagProps, MembershipRole } from './RoleTag/index.ts';
 
 export { Button } from './Button/index.ts';
 export type { ButtonProps, ButtonVariant } from './Button/index.ts';
