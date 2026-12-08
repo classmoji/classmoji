@@ -341,23 +341,6 @@ const useRemembered = <T extends string>(key: string, initial: T, allowed: reado
 const LATE_TINT = 'bg-amber-50 dark:bg-amber-950/30';
 const MISSING_TINT = 'bg-red-50 dark:bg-red-950/30';
 
-const Chip = ({
-  tone,
-  children,
-}: {
-  tone: 'blue' | 'red' | 'amber' | 'grey' | 'violet';
-  children: React.ReactNode;
-}) => {
-  const cls = {
-    violet: 'text-violet-700 dark:text-violet-300',
-    blue: 'text-sky-700 dark:text-sky-300',
-    red: 'text-red-700 dark:text-red-300',
-    amber: 'text-amber-700 dark:text-amber-300',
-    grey: 'text-ink-3',
-  }[tone];
-  return <span className={`text-xs font-semibold whitespace-nowrap ${cls}`}>{children}</span>;
-};
-
 /**
  * The gradebook: students as rows, one column per published assignment
  * grouped under its module, each module closing with its own total, and the
@@ -636,7 +619,7 @@ const GradesTable = (props: GradesTableProps) => {
           body: (
             <span className="inline-flex items-center gap-1.5">
               {cell.body}
-              <Chip tone="grey">waived</Chip>
+              <span className="pill pill-capsule pill-orchid">waived</span>
             </span>
           ),
           tint: cell.tint,
@@ -651,7 +634,7 @@ const GradesTable = (props: GradesTableProps) => {
     const item = quizItemOf(student, assignment.id);
     if (item?.counts_as_zero) {
       // Counts 0 in the totals; a running attempt past the deadline is one too.
-      return { body: <Chip tone="red">Missing</Chip>, tint: MISSING_TINT };
+      return { body: <span className="pill pill-capsule pill-rose">Missing</span>, tint: MISSING_TINT };
     }
     const value = item ? gradedItemValue(item) : null;
     if (item && value !== null) {
@@ -670,17 +653,21 @@ const GradesTable = (props: GradesTableProps) => {
     }
     if (!item && opensLater(assignment)) {
       return {
-        body: <Chip tone="grey">Opens {dayjs(assignment.release_at).format('MMM D')}</Chip>,
+        body: (
+          <span className="pill pill-capsule pill-indigo" style={{ textTransform: 'none' }}>
+            opens {dayjs(assignment.release_at).format('MMM D')}
+          </span>
+        ),
         tint: '',
       };
     }
     const q = activity.quiz[assignment.id]?.[student.id];
     const body = !q ? (
-      <Chip tone="grey">Not attempted</Chip>
+      <span className="pill pill-capsule pill-neutral">Not attempted</span>
     ) : !q.completed ? (
-      <Chip tone="blue">In progress</Chip>
+      <span className="pill pill-capsule pill-indigo">In progress</span>
     ) : q.emoji === null ? (
-      <span className="font-semibold">Completed</span>
+      <span className="pill pill-capsule pill-mint">Completed</span>
     ) : (
       <QuizGradeEmoji emoji={q.emoji} orphaned={q.orphaned === true} />
     );
@@ -700,7 +687,7 @@ const GradesTable = (props: GradesTableProps) => {
           className="hover:underline underline-offset-2"
           data-testid="gradebook-quiz-regrade"
         >
-          <Chip tone="violet">Regrade</Chip>
+          <span className="pill pill-capsule pill-indigo">Regrade</span>
         </Link>
       ) : null;
       const cell = href ? (
@@ -723,9 +710,9 @@ const GradesTable = (props: GradesTableProps) => {
     if (assignment.type === 'FORM') {
       const f = activity.form[assignment.id]?.[student.id];
       return f?.submitted ? (
-        <Chip tone="grey">Responded</Chip>
+        <span className="pill pill-capsule pill-mint">Responded</span>
       ) : (
-        <Chip tone="grey">No response</Chip>
+        <span className="pill pill-capsule pill-neutral">No response</span>
       );
     }
     const hit = findSubmissionWithRepo(student, assignment.id);
@@ -752,7 +739,7 @@ const GradesTable = (props: GradesTableProps) => {
         );
       body = regradeOpen ? (
         <span className="inline-flex items-center gap-1.5">
-          <Chip tone="violet">Regrade ·</Chip>
+          <span className="pill pill-capsule pill-indigo">Regrade ·</span>
           {grade}
         </span>
       ) : (
@@ -763,23 +750,25 @@ const GradesTable = (props: GradesTableProps) => {
         body = (
           <span className="inline-flex items-center gap-1.5">
             {body}
-            <Chip tone="grey">waived</Chip>
+            <span className="pill pill-capsule pill-orchid">waived</span>
           </span>
         );
     } else if (regradeOpen) {
-      body = <Chip tone="violet">Regrade</Chip>;
+      body = <span className="pill pill-capsule pill-indigo">Regrade</span>;
     } else if (isSubmitted(sub)) {
       body = (
-        <Chip tone={isLate(sub) ? 'amber' : 'blue'}>
+        <span className={`pill pill-capsule pill-${isLate(sub) ? 'amber' : 'indigo'}`}>
           {isLate(sub) ? 'Late · to grade' : 'To grade'}
-        </Chip>
+        </span>
       );
       if (isLate(sub)) tint = LATE_TINT;
     } else if (sub.should_be_zero) {
-      body = <Chip tone="red">Missing</Chip>;
+      body = <span className="pill pill-capsule pill-rose">Missing</span>;
       tint = MISSING_TINT;
     } else {
-      body = <Chip tone="grey">Not submitted</Chip>;
+      // Honey everywhere "Not submitted" shows — see RepositoryAssignmentStatus.tsx,
+      // SubmissionPanel.tsx and CourseworkTags.tsx's same convention.
+      body = <span className="pill pill-capsule pill-honey">Not submitted</span>;
     }
 
     // Grade right here with the same picker and API as the assignment page.
@@ -870,7 +859,7 @@ const GradesTable = (props: GradesTableProps) => {
                   className="cursor-pointer hover:underline underline-offset-2"
                   data-testid="gradebook-column-start"
                 >
-                  <Chip tone="blue">{pending} to grade · Start</Chip>
+                  <span className="pill pill-capsule pill-indigo">{pending} to grade · Start</span>
                 </button>
               </span>
             )}

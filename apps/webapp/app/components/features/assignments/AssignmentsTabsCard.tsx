@@ -430,25 +430,18 @@ const AssignmentsTabsCard = ({
                                 <CourseworkStatusPill status={row.status} />
                               </motion.span>
                             ) : row.status === 'SCHEDULED' ? (
-                              <CourseworkStatusPill
-                                status={row.status}
-                                label={opensLabel(row.opensAt)}
-                              />
+                              <CourseworkStatusPill status={row.status} label={opensLabel(row.opensAt)} />
                             ) : row.status === 'PREPARING' && row.teamHref ? (
                               <CourseworkStatusPill status={row.status} label="Needs a team" />
                             ) : (
                               <CourseworkStatusPill status={row.status} />
                             )}
                             {isLate && (
-                              <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300">
+                              <span className="pill pill-capsule pill-amber">
                                 {row.numLateHours}h late
                               </span>
                             )}
-                            {row.missing && (
-                              <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-red-500/15 text-red-700 dark:text-red-300">
-                                Missing
-                              </span>
-                            )}
+                            {row.missing && <span className="pill pill-capsule pill-rose">Missing</span>}
                           </div>
                         )}
                       </td>
@@ -460,7 +453,7 @@ const AssignmentsTabsCard = ({
                             <Dash />
                           ) : (
                             <span
-                              className={`pill ${
+                              className={`pill pill-capsule ${
                                 row.gradesReleasedState === 'RELEASED' ? 'pill-mint' : 'pill-neutral'
                               }`}
                             >

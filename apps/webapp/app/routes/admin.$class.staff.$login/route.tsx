@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { ConfigProvider, Drawer, Button, Tag, Card, Progress, Collapse, theme, Empty } from 'antd';
+import { ConfigProvider, Drawer, Button, Card, Progress, Collapse, theme, Empty } from 'antd';
 import { IconX, IconUserSearch, IconClock } from '@tabler/icons-react';
 
 import { useRouteDrawer, useDarkMode } from '~/hooks';
@@ -207,9 +207,9 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
         label: (
           <div className="flex items-center justify-between w-full pr-4">
             <span className="font-medium">{repository.name}</span>
-            <Tag color={gradedCount === totalCount ? 'green' : 'orange'}>
+            <span className={`pill pill-capsule ${gradedCount === totalCount ? 'pill-mint' : 'pill-honey'}`}>
               {gradedCount}/{totalCount} graded
-            </Tag>
+            </span>
           </div>
         ),
         children: (
@@ -225,14 +225,14 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
                 </div>
                 <div className="flex items-center gap-2 ml-2">
                   {assignment.isGraded ? (
-                    <Tag color="green" className="flex items-center gap-1">
+                    <span className="pill pill-capsule pill-mint">
                       <Emoji emoji={assignment.gradeEmoji ?? ''} fontSize={16} />
-                    </Tag>
+                    </span>
                   ) : (
-                    <Tag color="orange" className="flex items-center gap-1">
+                    <span className="pill pill-capsule pill-honey">
                       <IconClock size={12} />
                       Needs Grading
-                    </Tag>
+                    </span>
                   )}
                 </div>
               </div>
@@ -287,15 +287,15 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
                 <h3 className="text-lg font-semibold">{staffMember.name}</h3>
                 <p className="text-gray-500">@{staffMember.login}</p>
                 <div className="flex gap-2 mt-2">
-                  <Tag color={membership.role === 'TEACHER' ? 'blue' : 'cyan'}>
+                  <span className={`chip ${membership.role === 'TEACHER' ? 'chip-teacher' : 'chip-assistant'}`}>
                     {membership.role === 'TEACHER' ? 'Teacher' : 'Assistant'}
-                  </Tag>
+                  </span>
                   {membership?.has_accepted_invite !== false ? (
-                    <Tag color="green">Active</Tag>
+                    <span className="pill pill-mint">Active</span>
                   ) : (
-                    <Tag color="orange">Pending</Tag>
+                    <span className="pill pill-honey">Pending</span>
                   )}
-                  {membership?.is_grader && <Tag color="blue">Grader</Tag>}
+                  {membership?.is_grader && <span className="chip chip-assistant">Grader</span>}
                 </div>
               </div>
             </div>

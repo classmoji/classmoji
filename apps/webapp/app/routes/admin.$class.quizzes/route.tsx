@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useFetcher, useLocation, useNavigate, useParams, Outlet } from 'react-router';
 import { useCallout } from '@classmoji/ui-components';
-import { Table, Button, Typography, Tag, Space, Tooltip, Popconfirm } from 'antd';
+import { Table, Button, Typography, Space, Tooltip, Popconfirm } from 'antd';
 import { IconSend, IconBook, IconTrash } from '@tabler/icons-react';
 import { IconCalendar } from '~/components/ui/display/tablerIcons';
 import { TableActionButtons, EditableCell, ButtonNew } from '~/components';
@@ -571,12 +571,15 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   } satisfies Record<QuizAction, () => Promise<unknown>>);
 };
 
-const STATUS_TAGS: Record<QuizListStatus, { color: string; text: string }> = {
-  PUBLISHED: { color: 'green', text: 'Published' },
-  SCHEDULED: { color: 'blue', text: 'Scheduled' },
-  DRAFT: { color: 'orange', text: 'Draft' },
-  CLOSED: { color: 'default', text: 'Closed' },
-  NO_MODULE: { color: 'red', text: 'No module' },
+// Published=Mint, Scheduled=Indigo, Draft=Honey, Closed=Neutral,
+// No module=Rose — the real `.pill`/`.pill-<hue>` classes (components.css),
+// not antd's own green/blue/orange/default/red presets.
+const STATUS_TAGS: Record<QuizListStatus, { hue: string; text: string }> = {
+  PUBLISHED: { hue: 'pill-mint', text: 'Published' },
+  SCHEDULED: { hue: 'pill-indigo', text: 'Scheduled' },
+  DRAFT: { hue: 'pill-honey', text: 'Draft' },
+  CLOSED: { hue: 'pill-neutral', text: 'Closed' },
+  NO_MODULE: { hue: 'pill-rose', text: 'No module' },
 };
 
 export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
@@ -751,10 +754,13 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       sorter: (a: AdminQuiz, b: AdminQuiz) => a.status.localeCompare(b.status),
       render: (status: QuizListStatus, record: AdminQuiz) => {
         const config = STATUS_TAGS[status] ?? STATUS_TAGS.DRAFT;
+        const scheduled = status === 'SCHEDULED';
         return (
-          <Tag color={config.color} className="font-semibold">
-            {status === 'SCHEDULED' ? scheduledLabel(record.releaseAt) : config.text}
-          </Tag>
+          // `.pill`'s lowercase styling is for the fixed status words, not
+          // scheduledLabel()'s own date formatting — see CourseworkStatusPill.
+          <span className={`pill ${config.hue}`} style={scheduled ? { textTransform: 'none' } : undefined}>
+            {scheduled ? scheduledLabel(record.releaseAt) : config.text}
+          </span>
         );
       },
     },

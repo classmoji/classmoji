@@ -32,19 +32,28 @@
 }
 
 /* Chip — the Tag shape of the chip color system (bordered rounded-rect, 5px
-   radius, Title Case content — no forced uppercase/tracking; see
-   packages/ui-components/DESIGN.md). */
+   radius, all-caps content with letter-spacing; see
+   packages/ui-components/DESIGN.md). Same box model as .pill except a
+   slightly smaller font-size (reads better at all-caps) and 1px less
+   bottom padding than .pill's even 5px. */
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px;
+  padding: 5px 7px 4px;
   border-radius: 5px;
-  font-size: 0.75rem;
+  font-size: 0.65rem;
   font-weight: 600;
   border: 1px solid transparent;
   line-height: 1;
+  white-space: nowrap;
   font-family: var(--font-sans);
+  text-transform: uppercase;
+  /* Matches the app's existing all-caps "eyebrow" label convention (e.g. the
+     ASSIGNMENT/STATUS/GRADES/DUE table headers in AssignmentsTabsCard.tsx:
+     text-xs font-semibold uppercase tracking-[0.08em]), rather than
+     inventing a fourth tracking value. */
+  letter-spacing: 0.08em;
 }
 .chip-quiz,
 .chip-extra-credit {
@@ -162,54 +171,91 @@
   border-color: var(--honey-bord);
 }
 
-/* Pill — the Pill shape of the chip color system (fully rounded, borderless,
-   sentence case; see packages/ui-components/DESIGN.md). Counterpart to
-   .chip — same 7-hue key, no border, more horizontal padding. Same 600
-   weight as .chip too: every real pill this migrated (LateChip,
-   CourseworkStatusPill, ProBadge, ProPill, MaintainerBadge, the original
-   hand-rolled StatusPill) was font-semibold before — 500 was only ever
-   the Chip Catalog artifact's own invented ideal, never a real call site's
-   actual weight. Color-only variants (.pill-<hue>) read the same tokens
-   .chip-* does, so a token edit updates both shapes from one place. */
+/* Pill — EXPERIMENTAL shape (2026-12-08): trying the Tag's own box — bordered
+   rounded-rect instead of Pill's usual fully-rounded borderless look — to see
+   whether it reads better. Same box model as .chip now (see its comment);
+   lowercase/no-tracking is the only thing that still sets the two apart.
+   Still named .pill/.pill-<hue> for now: this is a trial, not a rename (see
+   UI cleanup plan). Color-only variants read the same tokens .chip-* does,
+   so a token edit updates both shapes from one place.
+   Reserved for single, coarse, per-row workflow states (Published/Draft/
+   Open/Closed/Scheduled) — a table with several of these packed into one
+   row (a quiz grading table's Late/Late waived/Adjusted/Regrade requested/
+   Missing) reads as too busy with this heavier bordered box; add
+   .pill-capsule below for those instead. */
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 10px;
-  border-radius: 9999px;
+  padding: 5px 7px;
+  border-radius: 5px;
   font-size: 0.7rem;
   font-weight: 600;
-  line-height: 1.6;
+  border: 1px solid transparent;
+  line-height: 1;
+  text-transform: lowercase;
   white-space: nowrap;
   font-family: var(--font-sans);
 }
 .pill-neutral {
   background: var(--chip-neutral-bg);
   color: var(--chip-neutral-ink);
+  border-color: var(--chip-neutral-border);
 }
 .pill-honey {
   background: var(--honey-bg);
   color: var(--honey-ink);
+  border-color: var(--honey-bord);
 }
 .pill-mint {
   background: var(--mint-bg);
   color: var(--mint-ink);
+  border-color: var(--mint-bord);
 }
 .pill-amber {
   background: var(--amber-bg);
   color: var(--amber-ink);
+  border-color: var(--amber-bord);
 }
 .pill-rose {
   background: var(--rose-bg);
   color: var(--rose-ink);
+  border-color: var(--rose-bord);
 }
 .pill-indigo {
   background: var(--indigo-bg);
   color: var(--indigo-ink);
+  border-color: var(--indigo-bord);
 }
 .pill-orchid {
   background: var(--orchid-bg);
   color: var(--orchid-ink);
+  border-color: var(--orchid-bord);
+}
+
+/* Pill, capsule shape — the ORIGINAL borderless, fully-rounded Pill look,
+   kept for dense/clustered status indicators: several in one table row
+   (Late, Late waived, Adjusted, Regrade requested, Missing on a quiz
+   grading table) read as too busy in .pill's heavier bordered box. Combine
+   with .pill and a .pill-<hue> exactly like .pill alone: `pill pill-capsule
+   pill-amber`. Overrides only shape — color still comes from .pill-<hue>. */
+.pill-capsule {
+  padding: 1px 10px;
+  border-radius: 9999px;
+  border: none;
+  font-size: 0.7rem;
+  line-height: 1.6;
+  text-transform: lowercase;
+  letter-spacing: normal;
+}
+/* Capsule-only: the antd-matched --mint-bg reads almost white at this
+   borderless size, so Mint's capsule fill is a touch darker here — the
+   bordered .pill-mint and .chip-mint keep the shared token untouched. */
+.pill-capsule.pill-mint {
+  background: oklch(96.5% 0.035 128.7);
+}
+html.dark .pill-capsule.pill-mint {
+  background: oklch(78% 0.184 133.5 / 18%);
 }
 
 /* Pastel filled event chip (calendar/dashboard week strip) */

@@ -615,11 +615,11 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     }
                     description={
                       <div className="flex items-center gap-3">
-                        <Tag color={isFull(team) ? 'red' : 'blue'}>
+                        <span className={`pill pill-capsule ${isFull(team) ? 'pill-amber' : 'pill-neutral'}`}>
                           {team.memberships.length}
                           {maxTeamSize ? `/${maxTeamSize}` : ''} members
                           {isFull(team) && ' (Full)'}
-                        </Tag>
+                        </span>
                         <div className="flex items-center gap-2">
                           {team.memberships.map(m => (
                             <Avatar key={m.user_id} src={m.user.image ?? undefined} size={24}>
@@ -666,15 +666,13 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     key={team.id}
                     title={team.name}
                     description={
-                      <Tag
-                        color={
-                          maxTeamSize && team.memberships.length >= maxTeamSize ? 'red' : 'blue'
-                        }
+                      <span
+                        className={`pill pill-capsule ${maxTeamSize && team.memberships.length >= maxTeamSize ? 'pill-amber' : 'pill-neutral'}`}
                       >
                         {team.memberships.length}
                         {maxTeamSize ? `/${maxTeamSize}` : ''} members
                         {maxTeamSize && team.memberships.length >= maxTeamSize && ' (Full)'}
-                      </Tag>
+                      </span>
                     }
                   />
                 ))}

@@ -1,4 +1,4 @@
-import { Table, Tag, ConfigProvider } from 'antd';
+import { Table, ConfigProvider } from 'antd';
 import type { ParsedClassroom } from './utils';
 
 interface Props {
@@ -25,11 +25,7 @@ export default function StepSelectClassrooms({
       render: (name: string, row: ParsedClassroom) => (
         <span>
           {name}{' '}
-          {row.archived && (
-            <Tag color="default" className="ml-1">
-              Archived
-            </Tag>
-          )}
+          {row.archived && <span className="pill pill-neutral ml-1">Archived</span>}
         </span>
       ),
     },

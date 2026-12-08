@@ -240,7 +240,7 @@ const AssignmentsTable = ({
       width: 100,
       render: (_: unknown, a: AssignmentRowData) =>
         a.type === 'REPO' ? (
-          <span className={`pill ${a.grades_released ? 'pill-mint' : 'pill-neutral'}`}>
+          <span className={`pill pill-capsule ${a.grades_released ? 'pill-mint' : 'pill-neutral'}`}>
             {a.grades_released ? 'Released' : 'Hidden'}
           </span>
         ) : (

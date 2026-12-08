@@ -1,4 +1,4 @@
-import { Tag, Tooltip } from 'antd';
+import { Tooltip } from 'antd';
 import { useGitWeb } from '~/hooks/useGitWeb';
 
 // Shared display for an autograding run, reused by the instructor roster table
@@ -64,7 +64,7 @@ function summary(result: AutogradingResultData) {
   return {
     total,
     passed,
-    color: allPassed ? 'green' : result.conclusion === 'success' ? 'green' : 'red',
+    hue: allPassed || result.conclusion === 'success' ? 'mint' : 'rose',
     label: total > 0 ? `${passed}/${total}` : result.conclusion,
   };
 }
@@ -87,16 +87,12 @@ const AutogradingResultCard = ({
     );
   }
 
-  const { color, label } = summary(result);
+  const { hue, label } = summary(result);
   const url = runUrl(web, org, repoName, result.run_id);
 
   // Compact pill for the instructor roster table.
   if (compact) {
-    const pill = (
-      <Tag color={color} className="font-semibold">
-        {label}
-      </Tag>
-    );
+    const pill = <span className={`pill pill-capsule pill-${hue}`}>{label}</span>;
     return url ? (
       <a href={url} target="_blank" rel="noreferrer" className="no-underline">
         <Tooltip title={`View run on ${web.label}`}>{pill}</Tooltip>
@@ -122,9 +118,7 @@ const AutogradingResultCard = ({
           so it never collides with the modal's close button. */}
       <div className="flex items-center gap-2">
         <span className="text-sm font-semibold text-ink-1">Autograding</span>
-        <Tag color={color} className="font-semibold">
-          {label} passing
-        </Tag>
+        <span className={`pill pill-capsule pill-${hue}`}>{label} passing</span>
       </div>
       {meta && (
         <p className="mt-1 text-xs text-ink-4" title={exactWhen}>

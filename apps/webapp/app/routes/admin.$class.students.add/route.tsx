@@ -1,4 +1,4 @@
-import { Modal, Button, Alert, Table, Tag, Input } from 'antd';
+import { Modal, Button, Alert, Table, Input } from 'antd';
 import { useState, useMemo } from 'react';
 import { PlusOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { IconUserPlus } from '@tabler/icons-react';
@@ -117,9 +117,10 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       title: 'Status',
       width: 80,
       render: () => (
-        <Tag color="green" icon={<CheckCircleOutlined />}>
+        <span className="pill pill-capsule pill-mint">
+          <CheckCircleOutlined />
           OK
-        </Tag>
+        </span>
       ),
     },
   ];
@@ -131,9 +132,10 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'reason',
       width: 180,
       render: (reason: string) => (
-        <Tag color="red" icon={<CloseCircleOutlined />}>
+        <span className="pill pill-capsule pill-rose" style={{ textTransform: 'none' }}>
+          <CloseCircleOutlined />
           {reason}
-        </Tag>
+        </span>
       ),
     },
   ];

@@ -1,7 +1,7 @@
 import { Link, useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
-import { App, Table, Button, Tag, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
+import { App, Table, Button, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
 import { useCallout } from '@classmoji/ui-components';
 import { IconEye, IconClock, IconTrophy, IconChevronLeft } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
@@ -56,7 +56,7 @@ const LateCell = ({ hours, waived = false }: { hours: number | null; waived?: bo
 
 /** A student with an open regrade/resubmit request on this quiz. Indigo — shared with "In review". */
 const RegradeRequestedPill = () => (
-  <span data-testid="quiz-regrade-requested" className="pill pill-indigo">
+  <span data-testid="quiz-regrade-requested" className="pill pill-capsule pill-indigo">
     Regrade requested
   </span>
 );
@@ -73,7 +73,7 @@ const CurrentScoreCell = ({ student }: { student: QuizStudent }) => {
   if (student.countsAsZero) {
     return (
       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span className="pill pill-rose">Missing</span>
+        <span className="pill pill-capsule pill-rose">Missing</span>
         {pill}
       </span>
     );
@@ -594,10 +594,14 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       width: 120,
       render: (_: unknown, record: QuizAttempt) => {
         if (record.completed_at) {
-          return <Tag color="green">Completed</Tag>;
+          return <span className="pill pill-capsule pill-mint">Completed</span>;
         }
         // An unfinished attempt from the retired ai-agent runtime never finishes.
-        return record.open ? <Tag color="blue">In Progress</Tag> : <Tag>Not finished</Tag>;
+        return record.open ? (
+          <span className="pill pill-capsule pill-indigo">In Progress</span>
+        ) : (
+          <span className="pill pill-capsule pill-neutral">Not finished</span>
+        );
       },
     },
     {

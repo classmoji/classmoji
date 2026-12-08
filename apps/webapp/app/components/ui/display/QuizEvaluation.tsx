@@ -1,4 +1,4 @@
-import { Alert, Card, Space, Typography, Tag, Tooltip } from 'antd';
+import { Alert, Card, Space, Typography, Tooltip } from 'antd';
 import {
   CheckCircleOutlined,
   BulbOutlined,
@@ -66,8 +66,9 @@ const QuizEvaluation = ({
     numeric_score: evaluationData.numeric_score ?? null,
   });
 
-  // Unified 5-tier color scheme for scores/percentages
-  // Works for both borders and Ant Design Tag color prop
+  // Unified 5-tier color scheme for scores/percentages, for the per-question
+  // card's left border only (not a status pill, so left outside the chip/pill
+  // hue system below).
   const getScoreColor = (percentage: number) => {
     if (percentage >= 90) return '#52c41a'; // green - Excellent
     if (percentage >= 70) return '#1890ff'; // blue - Good
@@ -184,24 +185,23 @@ const QuizEvaluation = ({
                   <ClockCircleOutlined style={{ marginRight: 4 }} />
                   Time:
                 </Text>
-                <Tag style={{ fontSize: 12, margin: 0 }}>
+                <span className="pill pill-capsule pill-neutral">
                   Total: {formatDuration(focusMetrics.totalMs)}
-                </Tag>
-                <Tag color="green" style={{ fontSize: 12, margin: 0 }}>
+                </span>
+                <span className="pill pill-capsule pill-mint">
                   Focused: {formatDuration(focusMetrics.focusedMs)}
-                </Tag>
-                <Tag
-                  color={
+                </span>
+                <span
+                  className={`pill pill-capsule pill-${
                     focusMetrics.percentage > 98
-                      ? 'green'
+                      ? 'mint'
                       : focusMetrics.percentage >= 90
-                        ? 'orange'
-                        : 'red'
-                  }
-                  style={{ fontSize: 12, margin: 0 }}
+                        ? 'amber'
+                        : 'rose'
+                  }`}
                 >
                   {focusMetrics.percentage}% Time on Page
-                </Tag>
+                </span>
               </Space>
             </Tooltip>
           </div>

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useFetcher } from 'react-router';
-import { Table, Button, Tag, Select, Switch, Tooltip } from 'antd';
+import { Table, Button, Select, Switch, Tooltip } from 'antd';
 import {
   IconPlus,
   IconPresentation,
@@ -248,21 +248,6 @@ function getSlideStatus(slide: { is_draft: boolean; is_public: boolean }) {
   return 'private';
 }
 
-// Status badge component (currently unused - kept for reference)
-function _StatusBadge({ status }: { status: 'draft' | 'private' | 'public' }) {
-  const config: Record<string, { color: string; icon: typeof IconEyeOff; label: string }> = {
-    draft: { color: 'default', icon: IconEyeOff, label: 'Draft' },
-    private: { color: 'blue', icon: IconLock, label: 'Private' },
-    public: { color: 'green', icon: IconWorld, label: 'Public' },
-  };
-  const { color, icon: Icon, label } = config[status];
-  return (
-    <Tag color={color} className="flex items-center gap-1 w-fit">
-      <Icon size={12} />
-      {label}
-    </Tag>
-  );
-}
 
 export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
   const { slides, org, slidesUrl, slideViewers } = loaderData;

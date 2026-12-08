@@ -1,4 +1,4 @@
-import { Card, Empty, Tag } from 'antd';
+import { Card, Empty } from 'antd';
 import { CardHeader } from '~/components';
 import UserAvatar from '~/components/shared/UserAvatar';
 
@@ -15,10 +15,11 @@ interface MyDayQueueProps {
   queue: MyDayQueueRow[];
 }
 
-function slaColor(ageDays: number): { color: string; label: string } {
-  if (ageDays > 7) return { color: 'red', label: `${ageDays}d` };
-  if (ageDays > 3) return { color: 'orange', label: `${ageDays}d` };
-  return { color: 'default', label: `${ageDays}d` };
+// >7d waiting = Rose (danger), >3d = Amber (warning), else Neutral.
+function slaColor(ageDays: number): { pillClass: string; label: string } {
+  if (ageDays > 7) return { pillClass: 'pill-rose', label: `${ageDays}d` };
+  if (ageDays > 3) return { pillClass: 'pill-amber', label: `${ageDays}d` };
+  return { pillClass: 'pill-neutral', label: `${ageDays}d` };
 }
 
 const MyDayQueue = ({ queue }: MyDayQueueProps) => {
@@ -52,9 +53,9 @@ const MyDayQueue = ({ queue }: MyDayQueueProps) => {
                   <div className="text-sm text-ink-0 truncate">{displayName}</div>
                   <div className="text-xs text-ink-3 truncate">{row.assignmentTitle}</div>
                 </div>
-                <Tag color={sla.color} className="flex-shrink-0 tabular-nums">
+                <span className={`pill pill-capsule ${sla.pillClass} flex-shrink-0 tabular-nums`}>
                   {sla.label}
-                </Tag>
+                </span>
               </li>
             );
           })}

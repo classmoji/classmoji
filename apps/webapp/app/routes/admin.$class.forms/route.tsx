@@ -1,7 +1,7 @@
 import { recordMutationRefusal, refusalRecorded } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher } from 'react-router';
-import { Button, Modal, Select, Table, Tag } from 'antd';
+import { Button, Modal, Select, Table } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import {
@@ -425,9 +425,9 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       key: 'access',
       width: 95,
       render: (access: FormAccess) => (
-        <Tag color={access === 'PUBLIC' ? 'green' : 'blue'}>
+        <span className={`pill ${access === 'PUBLIC' ? 'pill-mint' : 'pill-indigo'}`}>
           {access === 'PUBLIC' ? 'Public' : 'Classroom'}
-        </Tag>
+        </span>
       ),
     },
     {

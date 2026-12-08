@@ -4,7 +4,7 @@ import {
   useOrphanedRepositoryPrompt,
   type OrphanedRepository,
 } from '~/components/features/assignments/useOrphanedRepositoryPrompt';
-import { App, Dropdown, Switch, Tag, Tooltip } from 'antd';
+import { App, Dropdown, Switch, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   IconArrowDown,
@@ -681,11 +681,7 @@ const ModuleCard = ({
         ) : (
           // Read-only: the state still matters to an assistant (a draft module
           // is one students cannot see yet), so it reads as a tag, not a switch.
-          !module.is_published && (
-            <Tag color="orange" className="m-0 shrink-0 font-medium">
-              Hidden
-            </Tag>
-          )
+          !module.is_published && <span className="pill pill-honey shrink-0">Hidden</span>
         )}
         {canEdit && (
           <Dropdown

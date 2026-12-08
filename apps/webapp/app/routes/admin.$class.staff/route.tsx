@@ -2,7 +2,7 @@ import { useNavigate, useParams, Outlet } from 'react-router';
 import { useState } from 'react';
 
 import { IconUserSearch, IconTrash } from '@tabler/icons-react';
-import { Table, Radio, Popconfirm, Modal, Tag } from 'antd';
+import { Table, Radio, Popconfirm, Modal } from 'antd';
 
 import { authClient } from '@classmoji/auth/client';
 import { rememberImpersonationReturn } from '~/utils/impersonationReturn';
@@ -59,10 +59,14 @@ interface StaffMember {
   has_accepted_invite: boolean;
 }
 
-const ROLE_LABEL: Record<StaffRole, { label: string; color: string }> = {
-  OWNER: { label: 'Owner', color: 'purple' },
-  TEACHER: { label: 'Teacher', color: 'blue' },
-  ASSISTANT: { label: 'Assistant', color: 'cyan' },
+// Owner=Rose, Teacher=Orchid, Assistant=Indigo — the real `.chip-owner`/
+// `.chip-teacher`/`.chip-assistant` classes, the same role-color system
+// already migrated in the webapp's landing RoleChip and apps/admin's own
+// RoleChip, not antd's purple/blue/cyan.
+const ROLE_LABEL: Record<StaffRole, { label: string; chipClass: string }> = {
+  OWNER: { label: 'Owner', chipClass: 'chip-owner' },
+  TEACHER: { label: 'Teacher', chipClass: 'chip-teacher' },
+  ASSISTANT: { label: 'Assistant', chipClass: 'chip-assistant' },
 };
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
@@ -285,12 +289,8 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       key: 'role',
       width: 120,
       render: (_: unknown, member: StaffMember) => {
-        const { label, color } = ROLE_LABEL[member.role];
-        return (
-          <Tag color={color} className="font-semibold">
-            {label}
-          </Tag>
-        );
+        const { label, chipClass } = ROLE_LABEL[member.role];
+        return <span className={`chip ${chipClass}`}>{label}</span>;
       },
     },
     {
@@ -332,13 +332,9 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       width: 110,
       render: (_: unknown, member: StaffMember) => {
         return member.has_accepted_invite ? (
-          <Tag color="green" className="font-semibold">
-            Active
-          </Tag>
+          <span className="pill pill-mint">Active</span>
         ) : (
-          <Tag color="orange" className="font-semibold">
-            Pending
-          </Tag>
+          <span className="pill pill-honey">Pending</span>
         );
       },
     },

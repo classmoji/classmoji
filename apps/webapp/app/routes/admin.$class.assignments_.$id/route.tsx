@@ -1,4 +1,4 @@
-import { Button, Dropdown, Tag, Tooltip } from 'antd';
+import { Button, Dropdown, Tooltip } from 'antd';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
@@ -502,9 +502,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             <span>
               Weight <span className="text-ink-1 font-medium">{assignment.weight}%</span>
               {assignment.is_extra_credit && (
-                <Tag color="green" variant="filled" className="text-xs m-0 ml-1">
-                  EC
-                </Tag>
+                <span className="chip chip-extra-credit ml-1">EC</span>
               )}
             </span>
             {

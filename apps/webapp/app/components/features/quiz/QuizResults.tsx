@@ -1,4 +1,4 @@
-import { Alert, Card, Space, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Card, Space, Tooltip, Typography } from 'antd';
 import {
   BulbOutlined,
   CheckCircleOutlined,
@@ -216,24 +216,23 @@ function QuizResults({
                   <ClockCircleOutlined style={{ marginRight: 4 }} />
                   Time:
                 </Text>
-                <Tag style={{ fontSize: 12, margin: 0 }}>
+                <span className="pill pill-capsule pill-neutral">
                   Total: {formatDuration(focusMetrics.totalMs)}
-                </Tag>
-                <Tag color="green" style={{ fontSize: 12, margin: 0 }}>
+                </span>
+                <span className="pill pill-capsule pill-mint">
                   Focused: {formatDuration(focusMetrics.focusedMs)}
-                </Tag>
-                <Tag
-                  color={
+                </span>
+                <span
+                  className={`pill pill-capsule pill-${
                     focusMetrics.percentage > 98
-                      ? 'green'
+                      ? 'mint'
                       : focusMetrics.percentage >= 90
-                        ? 'orange'
-                        : 'red'
-                  }
-                  style={{ fontSize: 12, margin: 0 }}
+                        ? 'amber'
+                        : 'rose'
+                  }`}
                 >
                   {focusMetrics.percentage}% Time on Page
-                </Tag>
+                </span>
               </Space>
             </Tooltip>
           </div>

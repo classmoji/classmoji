@@ -67,21 +67,36 @@ export const CourseworkStatusPill = ({
   /** Shown in place of the status's own label (a scheduled row's "Opens Tue 2:00 PM"). */
   label?: string;
 }) => (
-  <span className={`pill ${STATUS_PILL_STYLE[status]}`}>
+  // Always capsule: every value here is a per-student coursework status
+  // (Submitted/Not submitted/In progress/…), never the entity's own
+  // published/open/closed/draft lifecycle — see the pill-shape rule in
+  // packages/ui-components/DESIGN.md. Shape follows that category alone,
+  // not whether a sibling pill (Late, Missing) happens to be shown too.
+  //
+  // `.pill`'s lowercase styling is meant for the fixed status words
+  // (COURSEWORK_STATUS_LABEL), not a caller's own pre-formatted `label` —
+  // opensLabel()'s weekday/month/AM-PM casing matches every other date
+  // display in the app, and forcing it through CSS lowercase broke that.
+  <span
+    className={`pill pill-capsule ${STATUS_PILL_STYLE[status]}`}
+    style={label ? { textTransform: 'none' } : undefined}
+  >
     {status === 'SUBMITTED' && <IconCheck size={12} stroke={3} />}
     {label ?? COURSEWORK_STATUS_LABEL[status]}
   </span>
 );
 
 /**
- * "Opens Tue, Nov 10, 2:00 PM": when a scheduled assignment opens, in the
+ * "opens Tue, Nov 10, 2:00 PM": when a scheduled assignment opens, in the
  * reader's own time zone. The Assignments and Modules pages both use it.
+ * Lowercase "opens" matches every other pill's sentence case; the date/time
+ * itself keeps the same casing used everywhere else in the app.
  */
 export const opensLabel = (opensAt: string | Date | null | undefined, now = new Date()) => {
   if (!opensAt) return 'Scheduled';
   const date = new Date(opensAt);
   const sameYear = date.getFullYear() === now.getFullYear();
-  return `Opens ${date.toLocaleString(undefined, {
+  return `opens ${date.toLocaleString(undefined, {
     weekday: 'short',
     month: 'short',
     day: 'numeric',

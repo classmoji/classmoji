@@ -1,4 +1,4 @@
-import { Button, Tag, Table } from 'antd';
+import { Button, Table } from 'antd';
 import { ReloadOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import Anomalies from './Anomalies';
@@ -181,9 +181,9 @@ const GitHubStatsPanel = ({
 
       <div className="flex items-center justify-end gap-2 mb-1">
         {stale && (
-          <Tag color="warning" className="m-0 leading-4" data-testid="stale-badge">
+          <span className="pill pill-capsule pill-amber" data-testid="stale-badge">
             Stale
-          </Tag>
+          </span>
         )}
         <span className="text-xs text-gray-400 dark:text-gray-500" data-testid="fetched-at">
           Updated {dayjs(fetched_at).fromNow()}

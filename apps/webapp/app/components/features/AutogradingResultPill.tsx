@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Modal, Tag } from 'antd';
+import { Modal } from 'antd';
 import AutogradingResultCard, { type AutogradingResultData } from './AutogradingResultCard';
 
 interface AutogradingResultPillProps {
@@ -24,13 +24,12 @@ const AutogradingResultPill = ({ result, org, repoName }: AutogradingResultPillP
 
   return (
     <>
-      <Tag
-        color={allPassed ? 'green' : 'red'}
-        className="font-semibold cursor-pointer"
+      <span
+        className={`pill pill-capsule pill-${allPassed ? 'mint' : 'rose'} cursor-pointer`}
         onClick={() => setOpen(true)}
       >
         {total > 0 ? `${passed}/${total}` : result.conclusion}
-      </Tag>
+      </span>
       <Modal
         open={open}
         onCancel={() => setOpen(false)}

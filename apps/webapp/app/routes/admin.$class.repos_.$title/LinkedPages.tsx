@@ -1,4 +1,3 @@
-import { Tag } from 'antd';
 import dayjs from 'dayjs';
 import { IconBook, IconArrowRight } from '@tabler/icons-react';
 import { useNavigate } from 'react-router';
@@ -57,9 +56,9 @@ const LinkedPages = ({ classSlug, pages }: LinkedPagesProps) => {
               </div>
             </div>
             <div className="flex items-center gap-3 shrink-0">
-              <Tag color={p.isDraft ? 'orange' : 'green'} className="font-semibold m-0">
+              <span className={`pill ${p.isDraft ? 'pill-honey' : 'pill-mint'}`}>
                 {p.isDraft ? 'Draft' : 'Published'}
-              </Tag>
+              </span>
               <button
                 type="button"
                 onClick={() => navigate(`/admin/${classSlug}/pages/${p.pageId}`)}

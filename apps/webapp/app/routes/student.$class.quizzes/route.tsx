@@ -7,7 +7,6 @@ import {
   Typography,
   Button,
   Modal,
-  Tag,
   Tooltip,
   Space,
   Select,
@@ -510,8 +509,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
 
           const { percentage, focusedMs, totalMs } = record.focusMetrics;
           const clampedPercentage = Math.max(0, Math.min(100, percentage));
-          const color =
-            clampedPercentage > 98 ? 'green' : clampedPercentage >= 90 ? 'orange' : 'red';
+          const hue = clampedPercentage > 98 ? 'mint' : clampedPercentage >= 90 ? 'amber' : 'rose';
           const timeStr = formatDuration(totalMs, { compact: true });
 
           return (
@@ -523,9 +521,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
                 <Text type="secondary" style={{ fontSize: '12px' }}>
                   {timeStr}
                 </Text>
-                <Tag color={color} style={{ fontSize: '11px', margin: 0 }}>
-                  {clampedPercentage}%
-                </Tag>
+                <span className={`pill pill-capsule pill-${hue}`}>{clampedPercentage}%</span>
               </Space>
             </Tooltip>
           );
@@ -605,14 +601,12 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           <span className="font-medium text-ink-1">{name}</span>
           {record.closed && (
             <Tooltip title="This quiz takes no new attempts">
-              <Tag style={{ fontSize: '11px', margin: 0 }}>Closed</Tag>
+              <span className="pill pill-neutral">Closed</span>
             </Tooltip>
           )}
           {record.weight === 0 && (
             <Tooltip title="This quiz won't affect your grade">
-              <Tag color="gold" style={{ fontSize: '11px', margin: 0 }}>
-                Practice
-              </Tag>
+              <span className="pill pill-honey">Practice</span>
             </Tooltip>
           )}
           {record.attemptCount > 0 && (

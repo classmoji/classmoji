@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from 'react-router';
-import { Table, Tag, Popconfirm, Tooltip } from 'antd';
+import { Table, Popconfirm, Tooltip } from 'antd';
 import { IconTrash } from '@tabler/icons-react';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
@@ -118,11 +118,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
     width: 110,
     render: (_: unknown, student: Student) => {
       if (student.has_accepted_invite) {
-        return (
-          <Tag color="green" className="font-semibold">
-            Active
-          </Tag>
-        );
+        return <span className="pill pill-mint">Active</span>;
       }
       // An invite nobody can claim looks identical to one that is merely
       // waiting, which is what let a mistyped address sit pending for six
@@ -142,17 +138,13 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
               'Check the address, or ask the student which one they signed up with.'
             }
           >
-            <Tag color="red" className="font-semibold">
+            <span className="pill pill-rose">
               No account{days !== null && days > 0 ? ` · ${days}d` : ''}
-            </Tag>
+            </span>
           </Tooltip>
         );
       }
-      return (
-        <Tag color="orange" className="font-semibold">
-          Pending
-        </Tag>
-      );
+      return <span className="pill pill-honey">Pending</span>;
     },
   };
 

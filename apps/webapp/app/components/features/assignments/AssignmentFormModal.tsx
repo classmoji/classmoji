@@ -12,7 +12,6 @@ import {
   Radio,
   Select,
   Spin,
-  Tag,
 } from 'antd';
 import WithAddon from '~/components/ui/inputs/WithAddon';
 import { IconAlertTriangle, IconArrowRight } from '@tabler/icons-react';
@@ -811,9 +810,7 @@ const AssignmentFormModal = ({
                     <span className="flex items-center gap-2">
                       <span className="font-medium">{t.full_name}</span>
                       {t.private && (
-                        <Tag color="gold" className="m-0">
-                          Private
-                        </Tag>
+                        <span className="pill pill-honey">Private</span>
                       )}
                     </span>
                     <span className="text-xs text-ink-3">
