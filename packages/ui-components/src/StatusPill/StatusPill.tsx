@@ -13,10 +13,11 @@ export interface StatusPillProps extends HTMLAttributes<HTMLSpanElement> {
   children?: ReactNode;
 }
 
-// Honey's and Mint's backgrounds are 18%/23% opacity, not the other hues'
-// 8%/13% — both hues' current lightness reads as nearly invisible at the
-// standard recipe against --panel (Honey always has; Mint joined it once its
-// lime rework pushed its own lightness up). That exception is hardcoded in
+// Honey's and Mint's backgrounds are both bumped past the other hues'
+// 8%/13% — standard — opacity, since both read a little faint against
+// --panel at their own lightness (Honey always has; Mint joined it once its
+// lime rework pushed its own lightness up). Honey needs the full exception,
+// 18%/23%; Mint only needed a happy medium, 13%/18%. Both are hardcoded in
 // the --honey-bg/--mint-bg (and dark) tokens themselves
 // (packages/ui-components/styles/tokens.css), not here.
 const HUE_CLASS: Record<PillHue, string> = {
