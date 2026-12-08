@@ -64,13 +64,7 @@ const mocks = vi.hoisted(() => {
     count: vi.fn(() => Promise.resolve(0)),
   });
   const client: any = {};
-  for (const model of [
-    'account',
-    'verification',
-    'oauthAccessToken',
-    'oauthApplication',
-    'platformAuditLog',
-  ]) {
+  for (const model of ['account', 'verification', 'oauthAccessToken', 'platformAuditLog']) {
     client[model] = noop();
   }
   client.user = {
