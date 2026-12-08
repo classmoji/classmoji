@@ -232,6 +232,14 @@
   color: var(--orchid-ink);
   border-color: var(--orchid-bord);
 }
+/* Teal is otherwise scoped to EventChip, never offered for Tag/Role/Status
+   use — this is that same calendar domain (the event-type picker and
+   legend), not a general-purpose 8th hue. */
+.pill-teal {
+  background: var(--teal-bg);
+  color: var(--teal-ink);
+  border-color: var(--teal-bord);
+}
 
 /* Pill, capsule shape — the ORIGINAL borderless, fully-rounded Pill look,
    kept for dense/clustered status indicators: several in one table row
@@ -258,8 +266,10 @@ html.dark .pill-capsule.pill-mint {
   background: oklch(78% 0.184 133.5 / 18%);
 }
 
-/* Event-type colors (calendar: EventCard's fill/border/text, the legend and
-   month-view dots). calendar/utils.ts used to build Tailwind arbitrary-value
+/* Event-type colors (calendar: EventCard's fill/border/text and the drag
+   preview; the legend and the event-type pickers use the bordered
+   `.pill-<hue>` system instead, see `getEventTypePillClass`).
+   calendar/utils.ts used to build Tailwind arbitrary-value
    classes at runtime (`bg-[${hueVar}]`) from a lookup table — Tailwind's JIT
    scanner never sees that string as a literal anywhere in the source, so it
    generated no CSS for any of them and every event rendered colorless. These
@@ -285,27 +295,6 @@ html.dark .pill-capsule.pill-mint {
 }
 .event-ink-orchid {
   color: var(--orchid-ink);
-}
-.event-dot-neutral {
-  background-color: var(--chip-neutral-ink);
-}
-.event-dot-honey {
-  background-color: var(--honey-ink);
-}
-.event-dot-teal {
-  background-color: var(--teal-ink);
-}
-.event-dot-amber {
-  background-color: var(--amber-ink);
-}
-.event-dot-rose {
-  background-color: var(--rose-ink);
-}
-.event-dot-indigo {
-  background-color: var(--indigo-ink);
-}
-.event-dot-orchid {
-  background-color: var(--orchid-ink);
 }
 .event-border-neutral {
   border-left-color: var(--chip-neutral-ink);

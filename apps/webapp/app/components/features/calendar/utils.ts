@@ -388,7 +388,7 @@ export const isCurrentMonth = (date: DateInput, referenceDate: DateInput) => {
  * OFFICE_HOURS | LECTURE | LAB | ASSESSMENT are) but keep a real tone here in
  * case something later reads these lookup tables for them.
  *
- * The 4 functions below return real CSS classes (`.event-ink-<hue>` etc. in
+ * The functions below return real CSS classes (`.event-ink-<hue>` etc. in
  * components.css), not a Tailwind arbitrary value built from this map at
  * runtime (`bg-[var(--orchid-ink)]`) — Tailwind's JIT scanner only picks up
  * class names it can find as a literal substring in the source, and a string
@@ -417,11 +417,6 @@ export const getEventTypeBorderColor = (eventType: string) =>
   `event-border-${eventTypeHue(eventType)}`;
 
 /**
- * Get dot color for event type (for month view compact display)
- */
-export const getEventTypeDotColor = (eventType: string) => `event-dot-${eventTypeHue(eventType)}`;
-
-/**
  * Get light background color for event type (for month view event badges).
  * One class covers both themes: the var it reads is redefined under
  * `html.dark` in tokens.css.
@@ -433,3 +428,9 @@ export const getEventTypeLightBg = (eventType: string) => `event-bg-${eventTypeH
  * one-class-covers-both-themes reasoning as `getEventTypeLightBg`.
  */
 export const getEventTypeDarkText = (eventType: string) => `event-ink-${eventTypeHue(eventType)}`;
+
+/**
+ * The bordered `.pill-<hue>` variant for an event type (combine with the
+ * base `.pill` class), for the legend/filter and the event-type picker.
+ */
+export const getEventTypePillClass = (eventType: string) => `pill-${eventTypeHue(eventType)}`;
