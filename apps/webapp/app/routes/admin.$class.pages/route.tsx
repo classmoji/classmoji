@@ -452,7 +452,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
             <Link to={`/${rolePrefix}/${classSlug}/pages/new`} data-tour="pages-new">
               <Button variant="primary">
                 <IconPlus size={16} />
-                New Page
+                New page
               </Button>
             </Link>
           )}
