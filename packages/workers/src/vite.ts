@@ -16,21 +16,8 @@
  * a stand-in whose every function throws `[workers] <name> is not available
  * on Workers`, so a route that does reach one fails loudly. Name the
  * module's named imports in `exports` (ESM needs them statically).
- *
- * Patches: the Prisma runtime the Workers client imports gets a carried
- * upstream fix (it decodes the parameter schema once per isolate,
- * ./prismaDecodeOnce.ts). A build fails if it cannot be applied.
  */
-import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
 import type { Plugin } from 'vite';
-
-import {
-  assertPatchedPrismaVersion,
-  NOT_APPLIED_MESSAGE,
-  patchParamGraphDeserialize,
-  PRISMA_RUNTIME_FILE,
-} from './prismaDecodeOnce.ts';
 
 export const WORKER_SWAPS: Readonly<Record<string, string>> = {
   '@classmoji/database/client': '@classmoji/database/worker-client',
@@ -91,36 +78,12 @@ export function classmojiWorkerSwaps(options: ClassmojiWorkerSwapsOptions = {}):
     stubs.set(id, exports);
   }
   let root = process.cwd();
-  let building = false;
-  let patched = 0;
 
   return {
     name: 'classmoji-worker-swaps',
     enforce: 'pre',
     configResolved(config) {
       root = config.root;
-      building = config.command === 'build';
-    },
-    async transform(code, id) {
-      if (this.environment?.name !== environment) return null;
-      const file = id.split('?')[0];
-      if (!PRISMA_RUNTIME_FILE.test(file)) return null;
-      try {
-        // The package.json of the @prisma/client this runtime file belongs to.
-        const pkg = join(dirname(dirname(file)), 'package.json');
-        assertPatchedPrismaVersion(JSON.parse(await readFile(pkg, 'utf8')).version, file);
-        const out = patchParamGraphDeserialize(code, file);
-        patched++;
-        // The map is left as it was: only columns after the rewrite, on that
-        // one line of Prisma's minified code, shift.
-        return { code: out, map: null };
-      } catch (error) {
-        this.error((error as Error).message);
-      }
-    },
-    buildEnd(error) {
-      if (!building || error || this.environment?.name !== environment) return;
-      if (patched === 0) this.error(NOT_APPLIED_MESSAGE);
     },
     async resolveId(source, importer, resolveOptions) {
       if (this.environment?.name !== environment) return null;
