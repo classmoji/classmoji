@@ -31,13 +31,6 @@ interface LateShieldButtonProps {
   labels: LateShieldLabels;
   /** Show the labels as a tooltip (the repo shield keeps its aria-label only). */
   tooltip?: boolean;
-  /**
-   * Fill the button with this hue while active (waived/overridden) — Orchid
-   * for the quiz waiver, matching LateWaivedChip's own hue (both are the
-   * same "staff manually stepped in" meaning). Unset keeps the repo shield's
-   * plain icon-only look.
-   */
-  activeFill?: 'orchid';
 }
 
 /**
@@ -52,7 +45,6 @@ export const LateShieldButton = ({
   actionType,
   labels,
   tooltip = false,
-  activeFill,
 }: LateShieldButtonProps) => {
   const { fetcher, notify } = useGlobalFetcher();
 
@@ -85,13 +77,11 @@ export const LateShieldButton = ({
   if (!visible && !overridden && optimistic == null) return null;
 
   const label = isOverridden ? labels.remove : labels.add;
-  const tinted = isOverridden && activeFill === 'orchid';
   const button = (
     <button
       type="button"
       aria-label={label}
       className="cursor-pointer inline-flex items-center"
-      style={tinted ? { color: 'var(--orchid-ink)' } : undefined}
       onClick={() => handleOverride(isOverridden ? labels.removing : labels.adding, !isOverridden)}
     >
       {isOverridden ? <IconShieldFilled size={16} /> : <IconShieldPlus size={16} />}
@@ -168,7 +158,6 @@ export const QuizLateWaiverButton = ({
         removing: 'Restoring late penalty',
       }}
       tooltip
-      activeFill="orchid"
     />
   );
 };

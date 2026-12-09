@@ -60,11 +60,12 @@ export const LateChip = ({ hours }: { hours: number }) => (
 );
 
 /**
- * Staff waived this student's late penalty on the quiz (#813): the student
- * report's pill. Orchid — shared with Adjusted above.
+ * Staff waived this student's late penalty: the repo submission's and the
+ * quiz's shared pill. Neutral, not Orchid — a deliberate call for now rather
+ * than the special/Pro hue, since a waiver isn't that kind of state.
  */
 export const LateWaivedChip = () => (
-  <span data-testid="quiz-late-waived" className="pill pill-capsule pill-orchid">
+  <span data-testid="quiz-late-waived" className="pill pill-capsule pill-neutral">
     Late waived
   </span>
 );
