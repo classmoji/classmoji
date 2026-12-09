@@ -67,10 +67,7 @@ export function QuizRegradeButton({
 
   if (regrade.open) {
     return (
-      <span
-        data-testid="quiz-regrade-status"
-        className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300"
-      >
+      <span data-testid="quiz-regrade-status" className="pill pill-indigo">
         Regrade requested
       </span>
     );
