@@ -51,11 +51,12 @@ export interface AssignmentRowData {
   _count?: { git_repo_assignments: number };
 }
 
-/** "Repo · push" / "Repo · issue" for REPO assignments, the plain type otherwise. */
+/** "Repo · Push" / "Repo · Issue" for REPO assignments, the plain type otherwise — Title Case,
+ * since this is a Tag's content, not inline prose. */
 export const assignmentTypeLabel = (a: AssignmentRowData, isGitLab = false): string => {
   const base = assignmentTypeName(a.type);
   if (a.type !== 'REPO') return base;
-  return `${base} · ${a.submission_mode === 'REPO' ? 'push' : gitTerms(isGitLab).issue}`;
+  return `${base} · ${a.submission_mode === 'REPO' ? 'Push' : gitTerms(isGitLab).Issue}`;
 };
 
 // Repo=Amber, Quiz=Mint, Form=Orchid — the same hues CourseworkTypeTag uses

@@ -1,5 +1,5 @@
 /**
- * The little uppercase chip a slide list draws in front of a title.
+ * The little Tag chip a slide list draws in front of a title.
  *
  * A `Slide` is no longer always a reveal.js deck: it can be an uploaded
  * document students download (`kind: 'FILE'`) or an external URL they are
@@ -39,6 +39,18 @@ const KIND_TONES: Record<string, string> = {
   link: 'bg-indigo-bg text-indigo-ink !border-indigo-bord',
 };
 
+// The Tag's displayed text: Title Case for real words, the file extension's
+// own conventional capitalization (not Title Case) for an acronym-like one.
+const KIND_DISPLAY: Record<string, string> = {
+  deck: 'Deck',
+  pdf: 'PDF',
+  pptx: 'PPTX',
+  ppt: 'PPT',
+  key: 'Key',
+  file: 'File',
+  link: 'Link',
+};
+
 interface SlideKindChipProps {
   /** `slideKindLabel(slide)` — deck | pdf | pptx | ppt | key | file | link. */
   label: string;
@@ -48,7 +60,9 @@ const SlideKindChip = ({ label }: SlideKindChipProps) => (
   // `chip-ghost` is the neutral fallback: an allowed extension we have no tone
   // for reads as a plain file rather than borrowing a colour that means
   // something else.
-  <span className={`chip shrink-0 ${KIND_TONES[label] ?? 'chip-ghost'}`}>{label}</span>
+  <span className={`chip shrink-0 ${KIND_TONES[label] ?? 'chip-ghost'}`}>
+    {KIND_DISPLAY[label] ?? label}
+  </span>
 );
 
 export default SlideKindChip;

@@ -328,7 +328,7 @@ const Detail = ({ data }: { data: Data }) => {
                   ) : (
                     <span className="font-medium text-ink-1">{c.who}</span>
                   )}
-                  {c.maintainer ? <span className="chip chip-inprog ml-1.5">team</span> : null} ·{' '}
+                  {c.maintainer ? <span className="chip chip-inprog ml-1.5">Team</span> : null} ·{' '}
                   {relativeTime(c.at, now)}
                 </div>
                 <p className="text-ink-1 whitespace-pre-wrap">{c.body}</p>

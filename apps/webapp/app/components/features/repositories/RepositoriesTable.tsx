@@ -297,7 +297,7 @@ const RepositoriesTable = ({
                 <span
                   className={`chip ${a.submission_mode === 'REPO' ? 'chip-push' : 'chip-issue'}`}
                 >
-                  {a.submission_mode === 'REPO' ? 'push' : terms.issue}
+                  {a.submission_mode === 'REPO' ? 'Push' : terms.Issue}
                 </span>
               )}
               {record.is_extra_credit && (
@@ -317,11 +317,11 @@ const RepositoriesTable = ({
           <span className={NAME_CELL}>
             <IconFolder size={18} className="text-gray-400 shrink-0" />
             <span className="font-semibold text-ink-1">{record.name}</span>
-            {hasPush && <span className="chip chip-push">push</span>}
+            {hasPush && <span className="chip chip-push">Push</span>}
             {record.folded?.is_extra_credit && (
               <span className="chip chip-extra-credit">Extra credit</span>
             )}
-            {issues.length > 0 && <span className="chip chip-issue">issue</span>}
+            {issues.length > 0 && <span className="chip chip-issue">{terms.Issue}</span>}
             {/* Handed out on its own, it reaches students only through their
                 Repositories page: no module, deadline or grade. */}
             {(r.assignments ?? []).length === 0 && (

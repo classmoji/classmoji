@@ -83,7 +83,7 @@ const Person = () => {
             <span className="min-w-0">
               <span className="block text-ink-0">
                 {person.name}
-                {person.banned ? <span className="chip chip-danger ml-2">banned</span> : null}
+                {person.banned ? <span className="chip chip-danger ml-2">Banned</span> : null}
               </span>
               <span className="block text-xs font-normal text-ink-3">
                 {person.email ?? 'no email'}

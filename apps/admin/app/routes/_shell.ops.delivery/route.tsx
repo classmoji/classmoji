@@ -269,7 +269,7 @@ const ContentDelivery = () => {
                       </Link>{' '}
                       <span className="text-ink-3 text-xs">{row.slug}</span>
                       {row.archived ? (
-                        <span className="chip chip-ghost ml-1.5">archived</span>
+                        <span className="chip chip-ghost ml-1.5">Archived</span>
                       ) : null}
                     </td>
                     <td className="py-1.5 pr-4 text-ink-2">{row.orgLogin}</td>
@@ -288,7 +288,7 @@ const ContentDelivery = () => {
                     </td>
                     <td className="py-1.5 pr-4 whitespace-nowrap">
                       {row.checkpointErrors ? (
-                        <span className="chip chip-danger">{row.checkpointErrors} failing</span>
+                        <span className="chip chip-danger">{row.checkpointErrors} Failing</span>
                       ) : (
                         <span className={row.collab ? 'text-ink-2' : 'text-ink-4'}>
                           {row.collab ? 'On' : 'Off'}

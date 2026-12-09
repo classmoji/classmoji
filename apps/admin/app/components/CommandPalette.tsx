@@ -163,7 +163,7 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
           <span className="truncate">
             {c.name}
             {c.owner ? <span className="text-ink-3"> · {c.owner}</span> : null}
-            {c.archived ? <span className="chip chip-ghost ml-2">archived</span> : null}
+            {c.archived ? <span className="chip chip-ghost ml-2">Archived</span> : null}
           </span>
         ),
         hint: c.slug,

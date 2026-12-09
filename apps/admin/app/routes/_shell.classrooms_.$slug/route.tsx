@@ -254,6 +254,11 @@ const TYPE_CHIP: Record<string, string> = {
   QUIZ: 'chip chip-quiz',
   FORM: 'chip chip-form',
 };
+const TYPE_LABEL: Record<string, string> = {
+  REPO: 'Repo',
+  QUIZ: 'Quiz',
+  FORM: 'Form',
+};
 
 const CourseworkTab = ({ data }: { data: Extract<Data, { coursework: unknown }> }) =>
   data.coursework.length === 0 ? (
@@ -264,7 +269,7 @@ const CourseworkTab = ({ data }: { data: Extract<Data, { coursework: unknown }> 
         <div key={m.id}>
           <h3 className="text-sm font-semibold text-ink-0 flex items-center gap-2">
             {m.title}
-            {!m.published ? <span className="chip chip-upcoming">draft</span> : null}
+            {!m.published ? <span className="chip chip-upcoming">Draft</span> : null}
           </h3>
           {m.assignments.length === 0 ? (
             <p className="text-xs text-ink-4 mt-1">No assignments</p>
@@ -274,11 +279,13 @@ const CourseworkTab = ({ data }: { data: Extract<Data, { coursework: unknown }> 
                 {m.assignments.map(a => (
                   <tr key={a.id} className="border-t border-line">
                     <td className="py-1.5 pr-3 w-16">
-                      <span className={TYPE_CHIP[a.type] ?? 'chip chip-ghost'}>{a.type}</span>
+                      <span className={TYPE_CHIP[a.type] ?? 'chip chip-ghost'}>
+                        {TYPE_LABEL[a.type] ?? a.type}
+                      </span>
                     </td>
                     <td className="py-1.5 pr-3 text-ink-1">
                       {a.title}
-                      {!a.published ? <span className="chip chip-upcoming ml-2">draft</span> : null}
+                      {!a.published ? <span className="chip chip-upcoming ml-2">Draft</span> : null}
                     </td>
                     <td className="py-1.5 pr-3 text-ink-3 whitespace-nowrap">
                       {a.deadline

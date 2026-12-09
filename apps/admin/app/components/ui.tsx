@@ -352,10 +352,10 @@ export const StatusChips = ({
   isExample?: boolean;
 }) => (
   <>
-    {isArchived ? <span className="chip chip-ghost">archived</span> : null}
-    {status === 'LOCKED' ? <span className="chip chip-locked">locked</span> : null}
-    {status === 'UNPUBLISHED' ? <span className="chip chip-upcoming">unpublished</span> : null}
-    {isExample ? <span className="chip chip-ghost">example</span> : null}
+    {isArchived ? <span className="chip chip-ghost">Archived</span> : null}
+    {status === 'LOCKED' ? <span className="chip chip-locked">Locked</span> : null}
+    {status === 'UNPUBLISHED' ? <span className="chip chip-upcoming">Unpublished</span> : null}
+    {isExample ? <span className="chip chip-ghost">Example</span> : null}
   </>
 );
 
