@@ -221,19 +221,58 @@ labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS
   almost entirely inside `apps/admin` (`_shell.ops.activity`, `_shell.feedback`,
   `_shell.classrooms*`, `_shell.people_.$id`) as a 7-ish-color categorical tag, detached from any
   one literal status meaning — check the call site's actual intent before reusing one.
-- **`Button`** — any button that isn't inside antd's surface (modal footers, forms, etc. — use
-  antd's own `Button` there, themed to match). `variant`: `default`\|`primary`\|`ghost`. No `size`
-  prop — pass `className="btn-sm"` for the compact size. `.btn-primary` sets `--burst-color` to a
-  dark ink so the click-burst animation stays visible on the filled green background. **Open
-  drift**: a third button family exists — `ButtonNew.tsx` and other call sites use antd's
-  `<Button>` directly where `Button`/`.btn` would do. Not wrong on its own (antd is themed
-  on-brand), but pick one family per screen rather than mixing antd buttons and `.btn` buttons in
-  one view. For contrast, a correct one-off:
-  `apps/webapp/app/components/ui/buttons/ButtonIcon.tsx` is app-local (not in this package) but
-  uses the tokens properly (`border-line`, `bg-panel`, `hover:bg-panel-hover`, `text-ink-2`) — what
-  a local one-off should look like when no shared component covers the case yet.
+- **`Button`** — any button outside a genuine antd surface. `variant`: `default`\|`primary`\|
+  `ghost`. No `size` prop — pass `className="btn-sm"` for the compact size (an orthogonal size
+  modifier, stackable on any variant, not a fourth variant). Default (secondary) is transparent
+  fill both at rest and on hover; hover adds a translucent warm-dark tint to fill and border
+  (`--btn-hover-bg`/`--btn-hover-border`, alpha-based so it self-adapts to the page background vs.
+  a white card without per-surface overrides), text color never changes on hover. `.btn-primary`
+  sets `--burst-color` to a dark ink so the click-burst animation stays visible on the filled green
+  background; every `.btn` restores a CSS-only "wave" ring on `:active` (antd's own native Wave
+  effect is lost once a button migrates off real antd `<Button>`).
+
+  **antd's own `<Button>` is reserved for a genuine antd surface**: a Modal body/footer, a Form
+  (lexically — `Form.Item` layout alone counts, no `onFinish`/validation required), a Drawer, a
+  Popconfirm trigger, a Popover, a Table `render`, a Select `popupRender` footer. Everywhere else,
+  use this component. Three accepted exceptions, not violations: an `href`-rendered anchor (this
+  component can't render `<a>`), and `danger`/`loading`/`size="large"` (props this component
+  doesn't support). antd's Button and Input read this package's own CSS variables rather than
+  duplicated literals (`styles/antd.css`'s `.ant-btn-color-default`/`.ant-btn-color-primary`/
+  `.ant-input-outlined` rules point antd's internal tokens at `--btn-*`/`--accent-hover`) — one
+  source of truth for both systems' hover/active colors, not two to keep in sync by hand.
+- **Delete vs. Remove**: "Remove" is for a person, or for an entity detached from something
+  without being destroyed (an assignment unlinked from a module, a class site detached from its
+  subdomain); "Delete" is for an entity actually destroyed. Not about reversibility or how the verb
+  sounds — about what the target is and whether it still exists afterward.
+- **Toggle switch** — always antd's own `Switch`, themed to the app accent
+  (`apps/webapp/app/config/antd.ts`/`antdDark.ts`). `size="small"` for an inline/list-row toggle,
+  default size for a standalone settings-panel row. Don't hand-roll a custom toggle.
+- **`TableActionButtons`** (`apps/webapp/app/components/ui/buttons/TableActionButtons.tsx`,
+  app-local) — a table row's trailing action column: `onView`/`onEdit`/`onDelete`/`onAutograde`.
+  Tabler icon (17px) + an always-visible label; gray, darkening on hover, for everything except
+  Delete, which alone is red and goes through a real confirm (antd `Popconfirm` by default,
+  `skipDeleteConfirm` to fire immediately, or a caller's own dialog when the state genuinely needs
+  one — never no confirmation at all). `deleteLabel` (default `"Delete"`) follows the Delete vs.
+  Remove rule above. A `Dropdown` "more actions" kebab is an accepted alternative for a row with a
+  long, role-gated action list (e.g. `RepositoriesTable.tsx`) — a different shape of row, not a
+  violation of this pattern.
+- **`RowActionButton`** (same folder) — a custom action alongside those (pass as
+  `TableActionButtons`' `children`): `icon`, `label` (always visible — never icon-only, never
+  tooltip-only), `onClick` or `popconfirmProps`, `color`: `default`\|`positive` (green, for an
+  action that completes or approves something, e.g. "Resolve"). Delete's red stays hardcoded on
+  `TableActionButtons` itself; don't add a third color without a real new case.
+- **`SegmentedControl`** (`apps/webapp/app/components/ui/SegmentedControl.tsx`, app-local) — the
+  pill-style filter/tab row and the two-option toggle-switch-style control, one component:
+  `variant`: `'tabs'` (default — `role="tablist"`/`"tab"`, `aria-selected`, ring-1 active state,
+  optional count badges) or `'toggle'` (`aria-pressed`, no tablist role, no counts, a visibly
+  different size/look). Don't force one variant's look onto the other's use case.
 - **`IconButton`** — icon-only utility buttons (topbar: GitHub, bell, settings). `label` (required —
   used for both `title` and `aria-label`), `icon`. Always ghost-styled.
+- **`NavIconButton`** / **`ProfilePillTrigger`**
+  (`apps/webapp/app/components/layout/navigation/`, app-local) — the topbar's icon-only nav button
+  and its profile-pill dropdown trigger, shared between the signed-in header (`UserHeader.tsx`) and
+  the landing page's own header (`AppBar.tsx`). Narrower than `IconButton` above (header-chrome
+  specific); don't reach for these outside a page header.
 - **`Avatar`** — user avatars, initials or image. `initials`, `src`, `hue` (OKLCH hue, default 285),
   `size` (default 24). The component always sets size via inline style, which overrides the bare
   `.avatar` CSS class's own 28px default — use the `size` prop, don't rely on the class alone.
