@@ -153,9 +153,10 @@ export const action = async ({
     }
   );
 
-  const body = (await request.json()) as { intent?: string; formId?: string; status?: FormStatus };
+  const body = (await request.json()) as { intent?: unknown; formId?: unknown; status?: unknown };
   const intent = body.intent;
-  const formId = body.formId;
+  // A JSON body can carry any value here; a form id is a string.
+  const formId = typeof body.formId === 'string' ? body.formId : '';
 
   if (!formId) return { error: 'Missing form id' };
 
