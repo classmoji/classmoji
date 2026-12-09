@@ -1,4 +1,4 @@
-import { Button, Tooltip } from 'antd';
+import { Tooltip } from 'antd';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { IconLayoutKanban } from '@tabler/icons-react';
 import { TableActionButtons } from '~/components';
@@ -45,13 +45,15 @@ const RowActions = ({ repo, org: _org }: RowActionsProps) => {
     >
       {projectUrl && (
         <Tooltip title="Open Project">
-          <Button
-            type="text"
-            size="small"
-            icon={<IconLayoutKanban size={16} className="text-gray-600 dark:text-gray-300" />}
+          <a
             href={projectUrl}
             target="_blank"
-          />
+            rel="noopener noreferrer"
+            aria-label="Open Project"
+            className="btn btn-ghost btn-sm no-underline !px-1.5"
+          >
+            <IconLayoutKanban size={16} />
+          </a>
         </Tooltip>
       )}
     </TableActionButtons>
