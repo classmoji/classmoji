@@ -10,6 +10,7 @@ import type { Route } from './+types/route';
 import { Logo } from '@classmoji/ui-components';
 import { getAuthSession, isViewingAsAnotherUser } from '@classmoji/auth/server';
 import getPrisma, { GIT_IDENTITY, whereGitUsername } from '@classmoji/database';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { generateId, gitUsername } from '@classmoji/utils';
 import { safeReturnPath } from '@classmoji/utils/return-path';
 import { ClassmojiService } from '@classmoji/services';
@@ -590,7 +591,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
   // Check if email is already in use by another user
   const existingUserWithEmail = await getPrisma().user.findFirst({
     where: {
-      email: { equals: email, mode: 'insensitive' },
+      email: equalsIgnoringCase(email),
       NOT: { id: authData.userId },
     },
   });
