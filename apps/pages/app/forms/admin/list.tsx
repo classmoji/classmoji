@@ -154,7 +154,12 @@ export const action = async ({
     }
   );
 
-  const body = (await request.json()) as { intent?: unknown; formId?: unknown; status?: unknown };
+  // A body that is not an object reads as an empty one.
+  const body = ((await request.json()) ?? {}) as {
+    intent?: unknown;
+    formId?: unknown;
+    status?: unknown;
+  };
   const intent = body.intent;
   // A JSON body can carry any value here; a form id is a string.
   const formId: unknown = body.formId;

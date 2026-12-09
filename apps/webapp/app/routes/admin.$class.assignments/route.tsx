@@ -9,7 +9,7 @@ import {
   type CourseworkType,
   type LinkedMaterial,
 } from '@classmoji/services';
-import { isScopedId } from '@classmoji/services/scoped-id';
+import { assignmentIdsRefusal, isScopedId } from '@classmoji/services/scoped-id';
 import {
   requireClassroomAdmin,
   requireClassroomStaff,
@@ -261,7 +261,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const terms = gitTerms(classroom.git_organization?.provider === 'GITLAB');
 
-  const data = await request.json();
+  // A body that is not an object reads as an empty one.
+  const data = (await request.json()) ?? {};
 
   return namedAction(request, {
     // Tags are made where they are needed. A name that exists simply hands
@@ -291,6 +292,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         // creation, so update needs no matching check.
         if (assignmentData.type === 'QUIZ') {
           return { error: 'Add a quiz from the quiz form.' };
+        }
+        // An id that is not a string is refused before a repository is made
+        // below; the service checks the same rule again.
+        if (assignmentIdsRefusal(assignmentData)) {
+          return { error: 'Failed to create assignment. Please try again.' };
         }
         // A feedback place the assignment cannot have is refused before
         // anything is made: a template or repository created below would

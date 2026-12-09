@@ -8,3 +8,37 @@ export const isScopedId = (value: unknown): value is string =>
 /** A usable list of ids: an array whose every entry is a usable id. */
 export const isScopedIdList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(isScopedId);
+
+/** Unset (`undefined` or `null`), or a usable id. */
+const isUnsetOrScopedId = (value: unknown) =>
+  value === undefined || value === null || isScopedId(value);
+
+/**
+ * Why the ids of an assignment write are refused, or null when each one it
+ * names is usable: a target or the instructions page is unset or a string id,
+ * and the linked pages and decks are left out or given as a list of string
+ * ids. The assignment service checks it before anything is written; the
+ * Assignments page checks it before it makes a repository for the assignment.
+ */
+export const assignmentIdsRefusal = (input: {
+  repository_id?: unknown;
+  quiz_id?: unknown;
+  form_id?: unknown;
+  instructions_page_id?: unknown;
+  page_ids?: unknown;
+  slide_ids?: unknown;
+}): string | null => {
+  if (![input.repository_id, input.quiz_id, input.form_id].every(isUnsetOrScopedId)) {
+    return 'Target not found in classroom';
+  }
+  if (!isUnsetOrScopedId(input.instructions_page_id)) {
+    return "The instructions page must be one of the assignment's linked pages";
+  }
+  if (input.page_ids !== undefined && !isScopedIdList(input.page_ids)) {
+    return 'Linked page not found in classroom';
+  }
+  if (input.slide_ids !== undefined && !isScopedIdList(input.slide_ids)) {
+    return 'Linked slide deck not found in classroom';
+  }
+  return null;
+};

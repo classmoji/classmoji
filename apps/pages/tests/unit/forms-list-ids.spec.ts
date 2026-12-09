@@ -106,6 +106,15 @@ for (const intent of ['update-status', 'delete'] as const) {
   });
 }
 
+test('a body that is not an object is answered as a missing id', async () => {
+  for (const body of [null, 42, 'delete', true]) {
+    expect(await list.action(post(body))).toEqual({ error: 'Missing form id' });
+  }
+  expect(fakes.reads).toEqual([]);
+  expect(fakes.writes).toEqual([]);
+  expect(fakes.audits).toEqual([]);
+});
+
 test('update-status with a string id changes that form, scoped, and records it', async () => {
   const value = await list.action(
     post({ intent: 'update-status', formId: 'form-1', status: 'CLOSED' })

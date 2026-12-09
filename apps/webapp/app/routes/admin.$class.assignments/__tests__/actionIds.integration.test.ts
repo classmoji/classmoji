@@ -1,12 +1,16 @@
 /**
- * The assignments page's `update` and `delete` against a REAL Postgres,
- * through the real assignment service: the action takes only a string id.
- * The body is JSON, so `id` can arrive as any value; anything but a string is
- * answered as not found, and no assignment changes. A string id deletes
- * that one assignment and writes its audit row.
+ * The assignments page's `create`, `update` and `delete` against a REAL
+ * Postgres, through the real assignment service: the action takes only string
+ * ids, and linked pages and decks only as lists of string ids. The body is
+ * JSON, so an id can arrive as any value; anything but a string is refused
+ * before anything is made, and no assignment changes. A string id deletes
+ * that one assignment and writes its audit row. A body that is not an object
+ * reads as an empty one.
  *
  * Only the gate is stood in for (it hands back classroom X, as the real one
- * does for its owner), so the classroom the service scopes by is the gate's.
+ * does for its owner), so the classroom the service scopes by is the gate's;
+ * the blank template a new repository would start from is a spy, so no call
+ * reaches Github.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * (deleting the git organization cascades classrooms, modules, assignments
@@ -20,7 +24,23 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 const state = vi.hoisted(() => ({
   classroom: null as null | Record<string, unknown>,
   audits: [] as Array<Record<string, unknown>>,
+  blankTemplate: vi.fn(async () => ({ fullName: 'org/blank-template' })),
 }));
+
+vi.mock('@classmoji/services', async importOriginal => {
+  const real = await importOriginal<typeof import('@classmoji/services')>();
+  return {
+    ...real,
+    ClassmojiService: {
+      ...real.ClassmojiService,
+      templateImport: {
+        ...real.ClassmojiService.templateImport,
+        createBlankTemplateRepository: state.blankTemplate,
+      },
+    },
+  };
+});
+vi.mock('~/utils/auditActor.server', () => ({ auditActor: async () => null }));
 
 vi.mock('~/utils/routeAuth.server', () => ({
   requireClassroomAdmin: async () => ({
@@ -63,6 +83,7 @@ describe.skipIf(!RUN)('assignments action ids (integration)', () => {
 
   interface Side {
     classroomId: string;
+    moduleId: string;
     assignmentIds: string[];
   }
   let X: Side;
@@ -103,7 +124,7 @@ describe.skipIf(!RUN)('assignments action ids (integration)', () => {
       assignmentIds.push(assignment.id);
     }
     if (label === 'x') state.classroom = classroom;
-    return { classroomId: classroom.id, assignmentIds };
+    return { classroomId: classroom.id, moduleId: module.id, assignmentIds };
   };
 
   beforeAll(async () => {
@@ -115,7 +136,8 @@ describe.skipIf(!RUN)('assignments action ids (integration)', () => {
     orgId = org.id;
     X = await makeSide('x');
     Y = await makeSide('y');
-  });
+    // Loading the route with the real services takes a while.
+  }, 60_000);
 
   afterAll(async () => {
     if (orgId) await prisma.gitOrganization.delete({ where: { id: orgId } });
@@ -123,6 +145,7 @@ describe.skipIf(!RUN)('assignments action ids (integration)', () => {
 
   beforeEach(() => {
     state.audits = [];
+    state.blankTemplate.mockClear();
   });
 
   const post = (name: string, body: unknown) =>
@@ -141,6 +164,67 @@ describe.skipIf(!RUN)('assignments action ids (integration)', () => {
       orderBy: { title: 'asc' },
       select: { id: true, title: true },
     });
+
+  it('create refuses an id that is not a string before anything is made', async () => {
+    const repositories = () => prisma.repository.count({ where: { classroom_id: X.classroomId } });
+    const auditRows = () => prisma.auditLog.count({ where: { classroom_id: X.classroomId } });
+    const before = {
+      rows: await rows(X),
+      repositories: await repositories(),
+      audit: await auditRows(),
+    };
+    const bad: Array<Record<string, unknown>> = [
+      { instructions_page_id: {} },
+      { quiz_id: 42 },
+      { form_id: [] },
+      { page_ids: {} },
+      { page_ids: [42] },
+      { slide_ids: 'abc' },
+      { slide_ids: [{}] },
+      { repository_id: 0 },
+      { repository_id: false },
+      { repository_id: '' },
+    ];
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const fields of bad) {
+        const result = await post('create', {
+          module_id: X.moduleId,
+          type: 'REPO',
+          title: `New ${suite}`,
+          repo_name: `new-${suite}`,
+          ...fields,
+        });
+        expect(result, JSON.stringify(fields)).toEqual({
+          error: 'Failed to create assignment. Please try again.',
+        });
+      }
+    } finally {
+      logged.mockRestore();
+    }
+    expect(state.blankTemplate).not.toHaveBeenCalled();
+    expect(await repositories()).toBe(before.repositories);
+    expect(await rows(X)).toEqual(before.rows);
+    expect(await auditRows()).toBe(before.audit);
+    expect(state.audits).toEqual([]);
+  });
+
+  it('answers each intent its own line for a body that is null', async () => {
+    const before = await rows(X);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await post('createTag', null)).toEqual({ error: 'Enter a tag name.' });
+      expect(await post('create', null)).toEqual({
+        error: 'Failed to create assignment. Please try again.',
+      });
+      expect(await post('update', null)).toEqual({ error: 'Assignment not found.' });
+      expect(await post('delete', null)).toEqual({ error: 'Assignment not found.' });
+    } finally {
+      logged.mockRestore();
+    }
+    expect(await rows(X)).toEqual(before);
+    expect(state.audits).toEqual([]);
+  });
 
   it('update refuses an id that is not a string, and changes no assignment', async () => {
     const before = { x: await rows(X), y: await rows(Y) };

@@ -28,7 +28,7 @@ import {
 } from './audit.service.ts';
 import { reorderAuditData } from './orderAudit.ts';
 import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
-import { isScopedId, isScopedIdList } from './scopedId.ts';
+import { assignmentIdsRefusal, isScopedId, isScopedIdList } from './scopedId.ts';
 import {
   QUIZ_ASSIGNMENT_CREATE_REFUSAL,
   QUIZ_ASSIGNMENT_DELETE_REFUSAL,
@@ -976,22 +976,16 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
   if (typeof input.module_id !== 'string' || !input.module_id) {
     throw new Error('A module is required');
   }
+  // Every id it names is checked before anything is read or written: the
+  // links and the page pin are written after the assignment itself.
+  const idsRefusal = assignmentIdsRefusal(input);
+  if (idsRefusal) throw new Error(idsRefusal);
   const module = await prisma.module.findFirst({
     where: { id: input.module_id, classroom_id: classroomId },
     select: { id: true },
   });
   if (!module) throw new Error('Module not found in classroom');
 
-  // Each target named is looked up by id, so it must be a string id too.
-  for (const target of [input.repository_id, input.quiz_id, input.form_id]) {
-    if (target && !isScopedId(target)) throw new Error('Target not found in classroom');
-  }
-  // Checked here too, not only when it is pinned: the pin runs after the
-  // assignment is written.
-  const pagePin = input.instructions_page_id;
-  if (pagePin !== undefined && pagePin !== null && !isScopedId(pagePin)) {
-    throw new Error("The instructions page must be one of the assignment's linked pages");
-  }
   if (input.repository_id) {
     const repository = await prisma.repository.findFirst({
       where: { id: input.repository_id, classroom_id: classroomId },
@@ -1063,6 +1057,8 @@ export const updateInClassroom = async (
   if (!isScopedId(id) || !isScopedId(classroomId)) {
     throw new Error('Assignment not found in classroom');
   }
+  const idsRefusal = assignmentIdsRefusal(input);
+  if (idsRefusal) throw new Error(idsRefusal);
   const prisma = getPrisma();
   const previous = await prisma.assignment.findFirst({
     where: { id, module: { classroom_id: classroomId } },

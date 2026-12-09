@@ -28,6 +28,12 @@ const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
 
 // Ids that are not strings (and the empty string, which is no id either).
 const NOT_IDS: unknown[] = [{}, [], 42, null, ''];
+// Lists that are not lists of string ids.
+const NOT_ID_LISTS: unknown[] = [{}, 'abc', 42, [{}], [42], [null]];
+const LINK_REFUSALS = {
+  page_ids: 'Linked page not found in classroom',
+  slide_ids: 'Linked slide deck not found in classroom',
+} as const;
 
 describe('isScopedId', () => {
   it('takes a non-empty string and nothing else', () => {
@@ -263,6 +269,28 @@ describe.skipIf(!RUN)('ids in classroom-scoped form and assignment calls (integr
       expect(await assignmentRows(X)).toEqual(before);
       expect(await links()).toEqual(linksBefore);
     });
+
+    it('refuses linked page or deck ids that are not a list of string ids, and changes no link', async () => {
+      const links = () =>
+        prisma.pageLink.findMany({
+          where: { assignment_id: X.assignmentIds[0] },
+          select: { page_id: true, order: true },
+        });
+      const linksBefore = await links();
+      const before = await assignmentRows(X);
+      for (const ids of NOT_ID_LISTS) {
+        for (const [key, refusal] of Object.entries(LINK_REFUSALS)) {
+          await expect(
+            assignmentService.updateInClassroom(X.assignmentIds[0], X.classroomId, {
+              title: 'Changed',
+              [key]: ids,
+            } as never)
+          ).rejects.toThrow(refusal);
+        }
+      }
+      expect(await assignmentRows(X)).toEqual(before);
+      expect(await links()).toEqual(linksBefore);
+    });
   });
 
   describe('assignment.createInClassroom', () => {
@@ -295,6 +323,73 @@ describe.skipIf(!RUN)('ids in classroom-scoped form and assignment calls (integr
         ).rejects.toThrow("The instructions page must be one of the assignment's linked pages");
       }
       expect(await assignmentRows(X)).toEqual(before);
+    });
+
+    it('refuses a target id that is not a string, falsy ones included', async () => {
+      const before = await assignmentRows(X);
+      for (const key of ['repository_id', 'quiz_id', 'form_id']) {
+        for (const id of [0, false, '']) {
+          await expect(
+            assignmentService.createInClassroom(X.classroomId, {
+              module_id: X.moduleId,
+              type: 'REPO',
+              repository_id: X.repositoryId,
+              title: `Created ${suite}`,
+              [key]: id,
+            } as never)
+          ).rejects.toThrow('Target not found in classroom');
+        }
+      }
+      expect(await assignmentRows(X)).toEqual(before);
+    });
+
+    it('refuses linked page or deck ids that are not a list of string ids, and creates nothing', async () => {
+      const before = await assignmentRows(X);
+      for (const ids of NOT_ID_LISTS) {
+        for (const [key, refusal] of Object.entries(LINK_REFUSALS)) {
+          await expect(
+            assignmentService.createInClassroom(X.classroomId, {
+              module_id: X.moduleId,
+              type: 'REPO',
+              repository_id: X.repositoryId,
+              title: `Created ${suite}`,
+              [key]: ids,
+            } as never)
+          ).rejects.toThrow(refusal);
+        }
+      }
+      expect(await assignmentRows(X)).toEqual(before);
+    });
+
+    it('creates with linked pages named by string ids, an empty list or none', async () => {
+      const user = await prisma.user.findFirstOrThrow({
+        where: { email: `sid-${suite}@example.test` },
+        select: { id: true },
+      });
+      const page = await prisma.page.create({
+        data: {
+          classroom_id: X.classroomId,
+          title: `Linked ${suite}`,
+          content_path: `pages/linked-${suite}`,
+          created_by: user.id,
+        },
+      });
+      const cases: Array<[string[] | undefined, number]> = [
+        [[page.id], 1],
+        [[], 0],
+        [undefined, 0],
+      ];
+      for (const [index, [pageIds, linked]] of cases.entries()) {
+        const created = await assignmentService.createInClassroom(X.classroomId, {
+          module_id: X.moduleId,
+          type: 'REPO',
+          repository_id: X.repositoryId,
+          title: `Linked ${index} ${suite}`,
+          ...(pageIds !== undefined ? { page_ids: pageIds, slide_ids: [] } : {}),
+        } as never);
+        expect(await prisma.pageLink.count({ where: { assignment_id: created.id } })).toBe(linked);
+        await assignmentService.deleteInClassroom(created.id, X.classroomId);
+      }
     });
   });
 
