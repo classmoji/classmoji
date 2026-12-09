@@ -1391,15 +1391,18 @@ const GradesTable = (props: GradesTableProps) => {
             ]}
           />
           <div className="h-6 w-px bg-line" />
-          {(canReleaseFinalGrades || finalGradesReleased) && (
-            <FinalGradesControl
-              released={finalGradesReleased}
-              canRelease={canReleaseFinalGrades}
-              breakpointsEdited={breakpointsEdited(initialLetterGradeMappings, letterGradeMappings)}
-              actionPath={`${base}/grades`}
-            />
-          )}
           <div className="flex items-center gap-1.5">
+            {(canReleaseFinalGrades || finalGradesReleased) && (
+              <FinalGradesControl
+                released={finalGradesReleased}
+                canRelease={canReleaseFinalGrades}
+                breakpointsEdited={breakpointsEdited(
+                  initialLetterGradeMappings,
+                  letterGradeMappings
+                )}
+                actionPath={`${base}/grades`}
+              />
+            )}
             <Popover
               trigger="click"
               placement="bottomRight"
