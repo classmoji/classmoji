@@ -384,11 +384,8 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
       viewer: null,
     });
     expect(Object.keys(cards)).toEqual([closureId]);
-    expect(cards[closureId]).toMatchObject({
-      term: 'Closure',
-      moduleTitle: null,
-      known: null,
-    });
+    expect(cards[closureId]).toMatchObject({ term: 'Closure', moduleTitle: null });
+    expect(cards[closureId]).not.toHaveProperty('known');
   });
 
   it('records the uses of terms of the page’s own classroom only, and filters pages by what the viewer may open', async () => {
@@ -508,7 +505,7 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     expect((await cardsFor(X.studentB))?.known).toBe(false);
     // A pending member gets no study state, and neither does a user id
     // handed in without a viewer.
-    expect((await cardsFor(X.pending))?.known).toBeNull();
+    expect(await cardsFor(X.pending)).not.toHaveProperty('known');
     expect(
       (
         await lexicon.cardsForPage({
@@ -517,8 +514,8 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
           viewer: null,
           userId: X.studentA,
         })
-      )[closureId]?.known
-    ).toBeNull();
+      )[closureId]
+    ).not.toHaveProperty('known');
 
     expect(await set(X.studentA, false)).toMatchObject({ changed: true });
     expect(await set(X.studentA, false)).toMatchObject({ changed: false });
@@ -569,6 +566,70 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
         })
       ).terms.map(t => t.term)
     ).toEqual(['Hoisting']);
+  });
+
+  it("lets a page save add a mark of its own classroom's term only (assertTermMarksAddable)", async () => {
+    const add = (classroomId: string, incoming: unknown, held: unknown = null) =>
+      lexicon.assertTermMarksAddable({ classroomId, incoming, held });
+    const refusal = async (promise: Promise<unknown>) => {
+      try {
+        await promise;
+      } catch (error) {
+        if (error instanceof lexicon.PageTermNotInClassroomError) {
+          return { code: error.code, otherClassroom: error.otherClassroom === true };
+        }
+        throw error;
+      }
+      return 'resolved';
+    };
+    // X's own term: added freely.
+    expect(await refusal(add(X.classroomId, marked(closureId)))).toBe('resolved');
+    // Y's term in X: refused, and said apart from a missing id (same code).
+    expect(await refusal(add(X.classroomId, marked(scopeY)))).toEqual({
+      code: 'UNKNOWN_TERM',
+      otherClassroom: true,
+    });
+    expect(await refusal(add(X.classroomId, marked(randomUUID())))).toEqual({
+      code: 'UNKNOWN_TERM',
+      otherClassroom: false,
+    });
+    // The same id, the other way round: Y's own.
+    expect(await refusal(add(Y.classroomId, marked(scopeY)))).toBe('resolved');
+    // Held marks pass whatever they name, a deleted term's included.
+    const gone = randomUUID();
+    expect(await refusal(add(X.classroomId, marked(scopeY, gone), marked(gone, scopeY)))).toBe(
+      'resolved'
+    );
+    // One unknown id among own ones refuses the whole save.
+    expect(await refusal(add(X.classroomId, marked(closureId, scopeY)))).toMatchObject({
+      code: 'UNKNOWN_TERM',
+    });
+  });
+
+  it('lists the classroom’s terms as cards for an editor: A to Z, searched, capped, no "Know it"', async () => {
+    const teacher = await viewerOf(X.teacher);
+    const all = await lexicon.listCards({ classroomId: X.classroomId, viewer: teacher });
+    expect(all.length).toBeGreaterThan(0);
+    expect(all.map(card => card.term)).toEqual(
+      [...all.map(card => card.term)].sort((a, b) =>
+        a.localeCompare(b, undefined, { sensitivity: 'base' })
+      )
+    );
+    for (const card of all) expect(card).not.toHaveProperty('known');
+    expect(all.some(card => card.id === scopeY)).toBe(false);
+    const found = await lexicon.listCards({
+      classroomId: X.classroomId,
+      viewer: teacher,
+      q: 'closure',
+    });
+    expect(found.map(card => card.id)).toContain(closureId);
+    expect(
+      await lexicon.listCards({ classroomId: X.classroomId, viewer: teacher, limit: 1 })
+    ).toHaveLength(1);
+    // A stranger to X: nothing.
+    expect(
+      await lexicon.listCards({ classroomId: X.classroomId, viewer: await viewerOf(Y.teacher) })
+    ).toEqual([]);
   });
 
   it('searches term, other names and definition as plain text, A to Z', async () => {

@@ -9,9 +9,9 @@
  *   - accepting a preview (which never goes through `savePageContent`);
  *
  * and never for a preview-branch save, a call without the bytes, or a file
- * that is not the page's content.json. A page save refuses a document carrying
- * a term mark (pageContent.termRefusal.test.ts), so its hook is shown on a
- * plain document; the other paths take the marked one. The recorder itself (scoping, never
+ * that is not the page's content.json. Which marks a page save may add is
+ * pageContent.termRefusal.test.ts, so its hook is shown on a plain document;
+ * the other paths take the marked one. The recorder itself (scoping, never
  * throwing) is lexicon.service.test.ts and lexicon.integration.test.ts; the
  * class-to-class import's hook is lexicon.importHook.test.ts.
  */

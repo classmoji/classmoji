@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
-  addsTermMarks,
+  addedTermMarks,
   blocksOpsBringIn,
   hasTermStyles,
   isTermId,
   LEXICON_LIMITS,
+  lexiconViewerFromSection,
   termIdsInBlocks,
 } from '../lexicon.ts';
 import * as barrel from '../index.ts';
@@ -134,15 +135,15 @@ describe('isTermId', () => {
   });
 });
 
-describe('addsTermMarks', () => {
+describe('addedTermMarks against a held document', () => {
   const doc = (...items: unknown[]) => [{ type: 'paragraph', content: items }];
 
-  it('is false when the incoming blocks carry no term style', () => {
-    expect(addsTermMarks(doc({ type: 'text', text: 'x', styles: {} }), [])).toBe(false);
-    expect(addsTermMarks([], doc(term('x', A)))).toBe(false);
+  it('is empty when the incoming blocks carry no term style', () => {
+    expect(addedTermMarks(doc({ type: 'text', text: 'x', styles: {} }), [])).toEqual([]);
+    expect(addedTermMarks([], doc(term('x', A)))).toEqual([]);
   });
 
-  it('is false when every incoming mark is one the held document carries', () => {
+  it('is empty when every incoming mark is one the held document carries', () => {
     const held = [
       {
         type: 'table',
@@ -153,22 +154,107 @@ describe('addsTermMarks', () => {
       },
       { type: 'paragraph', content: [term('x', 'garbage')] },
     ];
-    expect(addsTermMarks(doc(term('a', A), term('b', A), term('c', 'garbage')), held)).toBe(false);
+    expect(addedTermMarks(doc(term('a', A), term('b', A), term('c', 'garbage')), held)).toEqual([]);
   });
 
-  it('is true for a term id the held document does not mark', () => {
-    expect(addsTermMarks(doc(term('a', A), term('b', B)), doc(term('a', A)))).toBe(true);
-    expect(addsTermMarks(doc(term('a', A)), null)).toBe(true);
+  it('names a term id the held document does not mark', () => {
+    expect(addedTermMarks(doc(term('a', A), term('b', B)), doc(term('a', A)))).not.toEqual([]);
+    expect(addedTermMarks(doc(term('a', A)), null)).not.toEqual([]);
   });
 
-  it('is true for a malformed value the held document does not carry', () => {
-    expect(addsTermMarks(doc(term('a', 'garbage')), doc(term('a', A)))).toBe(true);
-    expect(addsTermMarks(doc(term('a', true)), doc(term('a', 'true')))).toBe(true);
+  it('names a malformed value the held document does not carry', () => {
+    expect(addedTermMarks(doc(term('a', 'garbage')), doc(term('a', A)))).not.toEqual([]);
+    expect(addedTermMarks(doc(term('a', true)), doc(term('a', 'true')))).not.toEqual([]);
     // Exactly as written: a term id in another case is another value.
     const lettered = 'abcdef12-3456-4789-8abc-def123456789';
-    expect(addsTermMarks(doc(term('a', lettered.toUpperCase())), doc(term('a', lettered)))).toBe(
-      true
-    );
+    expect(
+      addedTermMarks(doc(term('a', lettered.toUpperCase())), doc(term('a', lettered)))
+    ).toEqual([lettered.toUpperCase()]);
+  });
+});
+
+describe('addedTermMarks', () => {
+  const doc = (...items: unknown[]) => [{ type: 'paragraph', content: items }];
+
+  it('lists each value the held document does not carry, once, in order', () => {
+    expect(
+      addedTermMarks(
+        doc(term('a', B), term('b', A), term('c', B), term('d', 'garbage'), term('e', C)),
+        doc(term('x', A))
+      )
+    ).toEqual([B, 'garbage', C]);
+  });
+
+  it('is empty with no term style, or when every mark is held (whatever it names)', () => {
+    expect(addedTermMarks(doc({ type: 'text', text: 'x', styles: {} }), null)).toEqual([]);
+    expect(
+      addedTermMarks(
+        doc(term('a', 'garbage'), term('b', A)),
+        doc(term('x', 'garbage'), term('y', A))
+      )
+    ).toEqual([]);
+  });
+
+  it('compares values as written: another type or case is another value', () => {
+    expect(addedTermMarks(doc(term('a', 7)), doc(term('a', '7')))).toEqual([7]);
+    const lettered = 'abcdef12-3456-4789-8abc-def123456789';
+    expect(
+      addedTermMarks(doc(term('a', lettered.toUpperCase())), doc(term('a', lettered)))
+    ).toEqual([lettered.toUpperCase()]);
+  });
+});
+
+describe('lexiconViewerFromSection', () => {
+  const section = (over: Partial<Parameters<typeof lexiconViewerFromSection>[0]>) => ({
+    role: null,
+    acceptedRole: null,
+    teachingTeam: false,
+    canViewDrafts: false,
+    ...over,
+  });
+
+  it('reads every member; writes for the accepted teaching team; ticks for the accepted', () => {
+    expect(lexiconViewerFromSection(section({}))).toEqual({
+      role: null,
+      acceptedRole: null,
+      canRead: false,
+      canWrite: false,
+      canKnow: false,
+      seesDrafts: false,
+    });
+    expect(
+      lexiconViewerFromSection(
+        section({ role: 'TEACHER', acceptedRole: null, canViewDrafts: true })
+      )
+    ).toMatchObject({
+      canRead: true,
+      canWrite: false,
+      canKnow: false,
+      seesDrafts: true,
+    });
+    expect(
+      lexiconViewerFromSection(section({ role: 'STUDENT', acceptedRole: 'STUDENT' }))
+    ).toMatchObject({
+      canRead: true,
+      canWrite: false,
+      canKnow: true,
+      seesDrafts: false,
+    });
+    expect(
+      lexiconViewerFromSection(
+        section({
+          role: 'OWNER',
+          acceptedRole: 'OWNER',
+          teachingTeam: true,
+          canViewDrafts: true,
+        })
+      )
+    ).toMatchObject({
+      canRead: true,
+      canWrite: true,
+      canKnow: true,
+      seesDrafts: true,
+    });
   });
 });
 
@@ -197,7 +283,8 @@ describe('exports', () => {
   it('are reachable from the barrel', () => {
     expect(barrel.termIdsInBlocks).toBe(termIdsInBlocks);
     expect(barrel.hasTermStyles).toBe(hasTermStyles);
-    expect(barrel.addsTermMarks).toBe(addsTermMarks);
+    expect(barrel.addedTermMarks).toBe(addedTermMarks);
+    expect(barrel.lexiconViewerFromSection).toBe(lexiconViewerFromSection);
     expect(barrel.blocksOpsBringIn).toBe(blocksOpsBringIn);
     expect(barrel.isTermId).toBe(isTermId);
     expect(barrel.LEXICON_LIMITS).toBe(LEXICON_LIMITS);

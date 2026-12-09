@@ -8,7 +8,7 @@
  * redaction cases the class site's old static render was held to apply here.
  */
 import { test, expect } from '@playwright/test';
-import { collectBlockAssetRefs } from '@classmoji/utils';
+import { collectBlockAssetRefs, type LexiconCard } from '@classmoji/utils';
 
 import {
   READER_LINKED_PAGES_MAX,
@@ -174,6 +174,7 @@ function documentFixture(): unknown[] {
 // ── Fakes ────────────────────────────────────────────────────────────────────
 
 interface Calls {
+  lexicon: Array<Parameters<ReaderPayloadDeps['lexiconCards']>[0]>;
   resolved: unknown[];
   downloads: Array<{ classroomId: string; blocks: unknown; role: string }>;
   linked: Array<{ classroomId: string; ids: string[] }>;
@@ -181,8 +182,15 @@ interface Calls {
   schedule: number;
 }
 
-function fakes(options: { leakyLinks?: boolean; delivery?: boolean } = {}) {
-  const calls: Calls = { resolved: [], downloads: [], linked: [], comments: [], schedule: 0 };
+function fakes(options: { leakyLinks?: boolean; delivery?: boolean; lexiconFails?: boolean } = {}) {
+  const calls: Calls = {
+    lexicon: [],
+    resolved: [],
+    downloads: [],
+    linked: [],
+    comments: [],
+    schedule: 0,
+  };
   const deps: ReaderPayloadDeps = {
     assetContext: () => (options.delivery === false ? null : { ctx: true }),
     resolveAssets: async (ctx, blocks, extra) => {
@@ -221,6 +229,31 @@ function fakes(options: { leakyLinks?: boolean; delivery?: boolean } = {}) {
         canResolve: false,
         frozen: false,
       };
+    },
+    // The service's contract (`cardsForPage`), faked: the terms of the
+    // classroom asked about only; a module title for a member viewer; `known`
+    // only for one who may tick.
+    lexiconCards: async args => {
+      calls.lexicon.push(args);
+      if (options.lexiconFails) throw new Error('database down');
+      const out: Record<string, LexiconCard> = {};
+      for (const id of args.termIds) {
+        const row = TERMS.find(term => term.id === id && term.classroom_id === args.classroomId);
+        if (!row) continue;
+        out[id] = {
+          id,
+          term: row.term,
+          aliases: [],
+          definition: `${row.term} means something`,
+          example: null,
+          moduleTitle: args.viewer ? 'Week 1' : null,
+          related: [],
+          ...(args.viewer?.canKnow && args.userId
+            ? { known: KNOWN.has(`${args.userId}:${id}`) }
+            : {}),
+        };
+      }
+      return out;
     },
   };
   return { deps, calls };
@@ -1036,5 +1069,192 @@ test.describe('link rendering decisions (pure)', () => {
         { type: 'paragraph', content: text('Public text everyone reads.') },
       ])
     ).toBe('Intro Public text everyone reads.');
+  });
+});
+
+// ── Lexicon cards ────────────────────────────────────────────────────────────
+
+const T_PUBLIC = '0b6e7c5a-1111-4aaa-8aaa-000000000001';
+const T_LOCKED = '0b6e7c5a-1111-4aaa-8aaa-000000000002';
+const T_CODE = '0b6e7c5a-1111-4aaa-8aaa-000000000003';
+const T_OTHER_CLASS = '0b6e7c5a-1111-4aaa-8aaa-000000000004';
+
+const TERMS = [
+  { id: T_PUBLIC, classroom_id: X, term: 'Closure' },
+  { id: T_LOCKED, classroom_id: X, term: 'LOCKED-ONLY-TERM' },
+  { id: T_CODE, classroom_id: X, term: 'CODE-ONLY-TERM' },
+  { id: T_OTHER_CLASS, classroom_id: Y, term: 'OTHER-CLASS-TERM' },
+];
+/** `<userId>:<termId>` ticks. */
+const KNOWN = new Set([`stu-a:${T_PUBLIC}`]);
+
+const marked = (word: string, termId: string) => ({
+  type: 'text',
+  text: word,
+  styles: { term: termId },
+});
+
+function lexiconDocument(): unknown[] {
+  return [
+    {
+      id: 'lx-p',
+      type: 'paragraph',
+      props: {},
+      content: [marked('closure', T_PUBLIC), marked('elsewhere', T_OTHER_CLASS)],
+      children: [],
+    },
+    {
+      id: 'lx-lock',
+      type: 'lockedSection',
+      props: { title: 'Answer' },
+      children: [
+        {
+          id: 'lx-secret',
+          type: 'paragraph',
+          props: {},
+          content: [marked('secret word', T_LOCKED)],
+          children: [],
+        },
+      ],
+    },
+    {
+      id: 'lx-code',
+      type: 'codeBlock',
+      props: { language: 'js' },
+      content: [marked('let f = 1;', T_CODE)],
+      children: [],
+    },
+  ];
+}
+
+const PENDING = access({ role: 'STUDENT', acceptedRole: null });
+
+test.describe('lexicon cards in the reader payload', () => {
+  test('a student gets cards for the terms the SHIPPED document marks: no locked body, no code, no other class', async () => {
+    const { deps, calls } = fakes();
+    const payload = await buildReaderPayload(
+      input(viewer('stu-a', STUDENT), { blocks: lexiconDocument() }),
+      deps
+    );
+    // The lookup itself only ever sees the shipped document's ids, in the
+    // page's own classroom.
+    expect(calls.lexicon).toHaveLength(1);
+    expect(calls.lexicon[0].classroomId).toBe(X);
+    expect(calls.lexicon[0].termIds.sort()).toEqual([T_OTHER_CLASS, T_PUBLIC].sort());
+    expect(Object.keys(payload.terms ?? {})).toEqual([T_PUBLIC]);
+    const shipped = wire(payload);
+    for (const leak of [
+      'LOCKED-ONLY-TERM',
+      T_LOCKED,
+      'CODE-ONLY-TERM',
+      T_CODE,
+      'OTHER-CLASS-TERM',
+    ]) {
+      expect(shipped).not.toContain(leak);
+    }
+  });
+
+  test('a student who unlocked the section gets its term too; staff (reveal all) always do', async () => {
+    const { deps } = fakes();
+    const unlocked = await buildReaderPayload(
+      input(viewer('stu-a', STUDENT, { unlocked: { 'lx-lock': '2026-12-01T00:00:00.000Z' } }), {
+        blocks: lexiconDocument(),
+      }),
+      deps
+    );
+    expect(Object.keys(unlocked.terms ?? {}).sort()).toEqual([T_LOCKED, T_PUBLIC].sort());
+    const staff = await buildReaderPayload(
+      input(viewer('own-1', STAFF), { blocks: lexiconDocument() }),
+      deps
+    );
+    expect(Object.keys(staff.terms ?? {}).sort()).toEqual([T_LOCKED, T_PUBLIC].sort());
+  });
+
+  test('an accepted member in the app: their own "Know it" state, the module title, may tick', async () => {
+    const { deps, calls } = fakes();
+    const a = await buildReaderPayload(
+      input(viewer('stu-a', STUDENT), { blocks: lexiconDocument() }),
+      deps
+    );
+    expect(a.terms?.[T_PUBLIC]).toMatchObject({ known: true, moduleTitle: 'Week 1' });
+    expect(a.lexicon).toEqual({ canKnow: true, canDefine: false });
+    expect(calls.lexicon[0].userId).toBe('stu-a');
+    // User B's ticks are B's: A's never reach them.
+    const b = await buildReaderPayload(
+      input(viewer('stu-b', STUDENT), { blocks: lexiconDocument() }),
+      deps
+    );
+    expect(b.terms?.[T_PUBLIC]).toMatchObject({ known: false });
+  });
+
+  test('a pending invite: the cards without "Know it", and no tick', async () => {
+    const { deps, calls } = fakes();
+    const payload = await buildReaderPayload(
+      input(viewer('stu-p', PENDING), { blocks: lexiconDocument() }),
+      deps
+    );
+    expect(calls.lexicon[0].viewer?.canKnow).toBe(false);
+    expect(payload.terms?.[T_PUBLIC]).not.toHaveProperty('known');
+    expect(payload.lexicon).toEqual({ canKnow: false, canDefine: false });
+  });
+
+  test('View as: the viewed user\'s "Know it" state ships, every control inert', async () => {
+    const { deps } = fakes();
+    const payload = await buildReaderPayload(
+      input(viewer('stu-a', STUDENT, { impersonated: true }), {
+        blocks: lexiconDocument(),
+        canDefineTerms: false,
+      }),
+      deps
+    );
+    expect(payload.terms?.[T_PUBLIC]).toMatchObject({ known: true });
+    expect(payload.lexicon).toEqual({ canKnow: false, canDefine: false });
+  });
+
+  test('the class site: definitions only (no module title, no "Know it"), no controls, even for a member', async () => {
+    const { deps, calls } = fakes();
+    const payload = await buildReaderPayload(
+      input(viewer('stu-a', STUDENT), {
+        blocks: lexiconDocument(),
+        canDefineTerms: true,
+        options: { tier: 'week', previewActive: false, surface: 'site' },
+      }),
+      deps
+    );
+    expect(calls.lexicon[0]).toMatchObject({ viewer: null, userId: null });
+    expect(payload.terms?.[T_PUBLIC]).toMatchObject({ moduleTitle: null });
+    expect(payload.terms?.[T_PUBLIC]).not.toHaveProperty('known');
+    expect(payload.lexicon).toEqual({ canKnow: false, canDefine: false });
+  });
+
+  test('a signed-out reader in the app: definitions only', async () => {
+    const { deps, calls } = fakes();
+    const payload = await buildReaderPayload(input(null, { blocks: lexiconDocument() }), deps);
+    expect(calls.lexicon[0]).toMatchObject({ viewer: null, userId: null });
+    expect(Object.keys(payload.terms ?? {})).toEqual([T_PUBLIC]);
+    expect(payload.lexicon).toEqual({ canKnow: false, canDefine: false });
+  });
+
+  test("canDefine is the caller's decision, in the app only", async () => {
+    const { deps } = fakes();
+    const payload = await buildReaderPayload(
+      input(viewer('own-1', STAFF), { blocks: lexiconDocument(), canDefineTerms: true }),
+      deps
+    );
+    expect(payload.lexicon).toEqual({ canKnow: true, canDefine: true });
+  });
+
+  test('no marks: no lookup; a failed lookup costs the cards, never the page', async () => {
+    const quiet = fakes();
+    const plain = await buildReaderPayload(input(viewer('stu-a', STUDENT)), quiet.deps);
+    expect(quiet.calls.lexicon).toHaveLength(0);
+    expect(plain.terms).toEqual({});
+    const broken = fakes({ lexiconFails: true });
+    const payload = await buildReaderPayload(
+      input(viewer('stu-a', STUDENT), { blocks: lexiconDocument() }),
+      broken.deps
+    );
+    expect(payload.terms).toEqual({});
+    expect(payload.content.length).toBeGreaterThan(0);
   });
 });

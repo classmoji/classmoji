@@ -338,7 +338,6 @@ describe('cardsForPage', () => {
       example: null,
       moduleTitle: null,
       related: [],
-      known: null,
     });
   });
 

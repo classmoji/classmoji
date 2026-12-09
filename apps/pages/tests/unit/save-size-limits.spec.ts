@@ -250,20 +250,20 @@ test.describe('a write refused for a lexicon term mark', () => {
     ACTION_SOURCE.indexOf('export const action')
   );
 
-  test('answers 422 with the sentence; the editor save without a code (no retry loop)', () => {
-    expect(helper).toContain('PageTermsNotWritableError');
+  test('answers 422 with the sentence and notWritable, never a code (no retry loop)', () => {
+    expect(helper).toContain('PageTermNotInClassroomError');
     expect(helper).toContain(
-      'forSave ? { error: error.message, notWritable: true } : { error: error.message, code: error.code }'
+      'Response.json({ error: error.message, notWritable: true }, { status: 422 })'
     );
-    expect(helper).toContain('{ status: 422 }');
+    expect(helper).not.toContain('code');
   });
 
   test('the save and both cover intents answer it before their 409 branch', () => {
-    for (const [start, forSave] of [
-      ["if (intent === 'save')", true],
-      ["if (intent === 'set-header-image')", false],
-      ["if (intent === 'upload-header-image')", false],
-    ] as const) {
+    for (const start of [
+      "if (intent === 'save')",
+      "if (intent === 'set-header-image')",
+      "if (intent === 'upload-header-image')",
+    ]) {
       const from = ACTION_SOURCE.indexOf(start);
       expect(from, start).toBeGreaterThan(-1);
       // The intent's own block, up to the next intent: its outer catch is its last.
@@ -271,7 +271,7 @@ test.describe('a write refused for a lexicon term mark', () => {
       const next = rest.indexOf('if (intent ===');
       const block = next === -1 ? rest : rest.slice(0, next);
       const caught = block.slice(block.lastIndexOf('} catch (error: unknown) {'));
-      const refusal = caught.indexOf(`termsRefusal(error, { forSave: ${forSave} })`);
+      const refusal = caught.indexOf('termsRefusal(error)');
       const conflict = caught.indexOf('?.status === 409');
       expect(refusal, start).toBeGreaterThan(-1);
       expect(refusal, start).toBeLessThan(conflict);

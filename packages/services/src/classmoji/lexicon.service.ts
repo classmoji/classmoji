@@ -20,7 +20,14 @@
  */
 import getPrisma from '@classmoji/database';
 import type { Role } from '@classmoji/database/client';
-import { isTermId, LEXICON_LIMITS, termIdsInBlocks } from '@classmoji/utils';
+import {
+  addedTermMarks,
+  isTermId,
+  LEXICON_LIMITS,
+  lexiconViewerFromSection,
+  termIdsInBlocks,
+  type LexiconCard,
+} from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 
 import {
@@ -110,15 +117,9 @@ function lexiconViewerFromMemberships(
   memberships: ReadonlyArray<{ role: Role; has_accepted_invite: boolean }>,
   roleCeiling?: Role | null
 ): LexiconViewer {
-  const section = sectionViewerFromMemberships(clampToCeiling(memberships, roleCeiling));
-  return {
-    role: section.role,
-    acceptedRole: section.acceptedRole,
-    canRead: section.role !== null,
-    canWrite: section.teachingTeam,
-    canKnow: section.acceptedRole !== null,
-    seesDrafts: section.canViewDrafts,
-  };
+  return lexiconViewerFromSection(
+    sectionViewerFromMemberships(clampToCeiling(memberships, roleCeiling))
+  );
 }
 
 /** The calling user's `LexiconViewer` in one classroom (one membership read, every invite state). */
@@ -159,19 +160,8 @@ export interface LexiconTermView {
   updatedAt: string;
 }
 
-/** What a page reader's definition card shows. */
-export interface LexiconCard {
-  id: string;
-  term: string;
-  aliases: string[];
-  definition: string;
-  example: string | null;
-  /** The term's module title: a published module, or any module for a viewer who sees drafts. */
-  moduleTitle: string | null;
-  related: { id: string; term: string }[];
-  /** Null unless the viewer may tick "Know it". */
-  known: boolean | null;
-}
+/** What a page reader's definition card shows (`@classmoji/utils`, so the pages reader shares it). */
+export type { LexiconCard };
 
 const TERM_SELECT = {
   id: true,
@@ -401,8 +391,8 @@ export const getTerm = async ({
  *
  * `viewer` null gets the definitions only: no module title and no "Know it"
  * state. Otherwise the module title follows `moduleFor` (a published module,
- * or any module for a viewer who sees drafts), and `known` is filled only
- * when `viewer.canKnow` and `userId` are given.
+ * or any module for a viewer who sees drafts), and `known` is set only when
+ * `viewer.canKnow` and `userId` are given (absent otherwise).
  */
 export const cardsForPage = async ({
   classroomId,
@@ -437,19 +427,68 @@ export const cardsForPage = async ({
       : Promise.resolve(null),
   ]);
   const out: Record<string, LexiconCard> = {};
-  for (const row of rows) {
-    out[row.id] = {
-      id: row.id,
-      term: row.term,
-      aliases: row.aliases,
-      definition: row.definition,
-      example: row.example,
-      moduleTitle: viewer ? (moduleFor(row, viewer.seesDrafts)?.title ?? null) : null,
-      related: relatedOf(row, names),
-      known: known ? known.has(row.id) : null,
-    };
-  }
+  for (const row of rows) out[row.id] = cardOf(row, names, viewer, known);
   return out;
+};
+
+/**
+ * One term's card for `viewer` (null: definitions only). `known` is set only
+ * when `ticked` is given (a viewer who may tick, with their ticks read).
+ */
+function cardOf(
+  row: TermRow,
+  names: Map<string, string>,
+  viewer: Pick<LexiconViewer, 'seesDrafts'> | null,
+  ticked: Set<string> | null
+): LexiconCard {
+  return {
+    id: row.id,
+    term: row.term,
+    aliases: row.aliases,
+    definition: row.definition,
+    example: row.example,
+    moduleTitle: viewer ? (moduleFor(row, viewer.seesDrafts)?.title ?? null) : null,
+    related: relatedOf(row, names),
+    ...(ticked ? { known: ticked.has(row.id) } : {}),
+  };
+}
+
+/** Most cards one `listCards` call answers when the caller names no limit. */
+const LIST_CARDS_MAX = LEXICON_LIMITS.maxTermsPerClassroom;
+
+/**
+ * The classroom's terms as cards, A to Z, for an editor's term picker: no
+ * "Know it" state and no pages. `q` matches as `listTerms` does (the term,
+ * its other names, its definition, as plain text); at most `limit` cards
+ * (default: every term). Nothing for a viewer who is not a member.
+ */
+export const listCards = async ({
+  classroomId,
+  viewer,
+  q,
+  limit,
+}: {
+  classroomId: string;
+  viewer: LexiconViewer;
+  q?: string | null;
+  limit?: number | null;
+}): Promise<LexiconCard[]> => {
+  if (!viewer?.canRead || !isRowId(classroomId)) return [];
+  const all = (await getPrisma().lexiconTerm.findMany({
+    where: { classroom_id: classroomId },
+    select: TERM_SELECT,
+  })) as TermRow[];
+  const needle = typeof q === 'string' ? q.slice(0, QUERY_MAX_CHARS).trim().toLowerCase() : '';
+  const size =
+    Number.isInteger(limit) && (limit as number) > 0
+      ? Math.min(limit as number, LIST_CARDS_MAX)
+      : LIST_CARDS_MAX;
+  const rows = all
+    .filter(row => !needle || matches(row, needle))
+    .sort(byTerm)
+    .slice(0, size);
+  const names = new Map(all.map(row => [row.id, row.term]));
+  return rows.map(row => cardOf(row, names, viewer, null));
 };
 
 // ── Input ──────────────────────────────────────────────────────────────────
@@ -915,6 +954,75 @@ export const setKnown = async ({
     data: { term_id: termId, known },
   });
   return { changed, audit };
+};
+
+// ── Term marks a page save adds ────────────────────────────────────────────
+
+/**
+ * A page save refused because it adds a term mark (a `term` text style) that
+ * names no term of the page's own classroom: an id of no term, of another
+ * classroom's term, or a value that is not a term id. Nothing is written.
+ * `status` is 422, never 409, so no caller takes it for a stale save to merge.
+ *
+ * `otherClassroom` is set (true) only when an added id names a term of
+ * ANOTHER classroom: code and message are the same either way, and a surface
+ * uses it to record the refusal as `other_classroom`.
+ */
+export class PageTermNotInClassroomError extends Error {
+  readonly status = 422 as const;
+  readonly code = 'UNKNOWN_TERM' as const;
+  readonly otherClassroom?: true;
+  constructor(options?: { otherClassroom?: boolean }) {
+    super("This page names a term that isn't in this class's lexicon.");
+    this.name = 'PageTermNotInClassroomError';
+    if (options?.otherClassroom) this.otherClassroom = true;
+  }
+}
+
+/**
+ * The term-mark rule of every page save: `incoming` may keep any term mark
+ * `held` (the stored document it builds on) holds, whatever it names, and
+ * every mark it ADDS (`addedTermMarks`, values compared as written) must be
+ * the id of a term of `classroomId`, the page's own classroom, read from the
+ * page row. One query, scoped by classroom, and only when a mark is added;
+ * a second id-only read on the refusal path tells another classroom's term
+ * from none. Throws `PageTermNotInClassroomError` otherwise.
+ *
+ * Fails closed: without a classroom id it throws (a caller's bug) rather than
+ * pass a mark unchecked.
+ */
+export const assertTermMarksAddable = async ({
+  classroomId,
+  incoming,
+  held,
+}: {
+  classroomId: unknown;
+  incoming: unknown;
+  held: unknown;
+}): Promise<void> => {
+  const added = addedTermMarks(incoming, held);
+  if (added.length === 0) return;
+  if (!isRowId(classroomId)) {
+    throw new Error('assertTermMarksAddable: the page row carries no classroom id');
+  }
+  // A value that is not a term id, or more new ids than a lexicon can hold:
+  // some of them are no term of this classroom, so nothing is read.
+  if (!added.every(isTermId) || added.length > LEXICON_LIMITS.maxTermsPerClassroom) {
+    throw new PageTermNotInClassroomError();
+  }
+  const ids = added as string[];
+  const prisma = getPrisma();
+  const found = await prisma.lexiconTerm.findMany({
+    where: { classroom_id: classroomId, id: { in: ids } },
+    select: { id: true },
+  });
+  if (found.length === ids.length) return;
+  const here = new Set(found.map(row => row.id));
+  const foreign = await prisma.lexiconTerm.findFirst({
+    where: { id: { in: ids.filter(id => !here.has(id)) } },
+    select: { id: true },
+  });
+  throw new PageTermNotInClassroomError({ otherClassroom: Boolean(foreign) });
 };
 
 // ── Term uses ──────────────────────────────────────────────────────────────

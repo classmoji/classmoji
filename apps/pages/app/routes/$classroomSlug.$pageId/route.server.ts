@@ -3,7 +3,7 @@ import {
   recordMutationRefusal,
 } from '@classmoji/auth/refusal-audit';
 import { redirect } from 'react-router';
-import { gitWeb } from '@classmoji/utils';
+import { gitWeb, lexiconViewerFromSection, type LexiconCard } from '@classmoji/utils';
 import type { PageCoverImage } from '@classmoji/page-schema';
 import {
   DOCUMENT_SAVE_MAX_BYTES,
@@ -79,6 +79,7 @@ import {
 } from '~/utils/readerPayload.server.ts';
 import type { ReaderPayload } from '~/utils/readerPayload.ts';
 import { appScheduleHref, readerPayloadDeps } from '~/utils/readerDeps.server.ts';
+import { canDefineTerms } from '~/utils/lexiconApi.server.ts';
 import { ownFrameHosts } from '~/utils/frameHosts.server.ts';
 import {
   assetResolveContext,
@@ -535,6 +536,33 @@ export const loader = async ({
           })
       : undefined;
 
+  // The class lexicon. `canDefine`: may this viewer create and edit terms
+  // (`POST /api/lexicon`'s own rule: the accepted teaching team, the
+  // classroom writable for them, not under View as). An EDITOR also gets
+  // every term of the classroom as a card (no "Know it" state) for its term
+  // picker; a reader gets the cards of the terms its document marks, in its
+  // payload. Started here, awaited with the payload; a failed read costs the
+  // picker its list, never the page.
+  const canDefine = canDefineTerms({
+    viewer: sectionViewer,
+    classroomStatus: page.classroom.status,
+    impersonated: isImpersonatedSession(authData),
+  });
+  const editorTermsPending: Promise<LexiconCard[]> | null =
+    !readerShown && canEdit
+      ? ClassmojiService.lexicon
+          .listCards({
+            classroomId: page.classroom.id,
+            viewer: lexiconViewerFromSection(sectionViewer) as Parameters<
+              typeof ClassmojiService.lexicon.listCards
+            >[0]['viewer'],
+          })
+          .catch(error => {
+            console.warn('[pages] lexicon terms unavailable:', error);
+            return [];
+          })
+      : null;
+
   // Which blocks the pending preview adds or edits — the changes the preview
   // makes, against the page as it was when the preview started (its
   // merge-base). The rendered preview highlights them; there is no diff view.
@@ -615,6 +643,7 @@ export const loader = async ({
           signInUrl: () => signInUrlFor(url.href),
           links: appLinkPolicy(page.classroom.slug),
           scheduleHref: () => appScheduleHref(page.classroom),
+          canDefineTerms: canDefine,
         },
         readerPayloadDeps
       )
@@ -668,10 +697,12 @@ export const loader = async ({
       : null;
 
   const readerComments = editorCommentsPending ? await editorCommentsPending : undefined;
+  const editorTerms = editorTermsPending ? await editorTermsPending : null;
 
   // "View as": a platform admin reading another user's state on this page
-  // (their ticks and unlocks ship with it whenever that user is an accepted
-  // member). One VIEW row per load that got this far (a document load, and
+  // (their ticks and unlocks, and in the reader their lexicon "Know it"
+  // ticks, ship with it whenever that user is an accepted member: the same
+  // condition, so the same one row covers both). One VIEW row per load that got this far (a document load, and
   // each revalidation, which loads the state again), as `/api/page-reader`
   // writes on the class site; a user loading their own page writes nothing.
   // A HEAD shows no one anything. A failed log line must not fail the page:
@@ -777,6 +808,11 @@ export const loader = async ({
     // `reader.readerComments`, under the same rule). Threads load lazily from
     // `/api/page-comments`.
     ...(readerComments ? { readerComments } : {}),
+    // The EDITORS' lexicon: every term of the classroom as a card for the
+    // term picker, and whether this viewer may define terms. ABSENT for the
+    // reader (its cards and `canDefine` are in `reader.terms` /
+    // `reader.lexicon`).
+    ...(editorTerms ? { lexicon: { terms: editorTerms, canDefine } } : {}),
     userRole,
     canEdit,
     uploadCapability,
@@ -809,20 +845,16 @@ interface PageActionArgs {
 }
 
 /**
- * A write the page save service refused because it brings a lexicon term
- * mark the stored page does not hold (`PageTermsNotWritableError`): nothing
- * was written, and the person gets the service's sentence (422). Invalid
- * input, not a gate refusal, so no ACCESS_DENIED row. The editor save's
- * answer carries `notWritable`, never a `code`: a code-bearing save answer is
- * one the editor retries as a whole-document save, which would be refused the
- * same way.
+ * A write the page save service refused because it adds a lexicon term mark
+ * naming no term of the page's own classroom (`PageTermNotInClassroomError`):
+ * nothing was written, and the person gets the service's sentence (422,
+ * `notWritable`). Invalid input, not a gate refusal, so no ACCESS_DENIED row.
+ * Never a `code`: a code-bearing save answer is one the editor retries as a
+ * whole-document save, which would be refused the same way.
  */
-function termsRefusal(error: unknown, { forSave }: { forSave: boolean }): Response | null {
-  if (!(error instanceof ClassmojiService.pageContent.PageTermsNotWritableError)) return null;
-  return Response.json(
-    forSave ? { error: error.message, notWritable: true } : { error: error.message, code: error.code },
-    { status: 422 }
-  );
+function termsRefusal(error: unknown): Response | null {
+  if (!(error instanceof ClassmojiService.pageContent.PageTermNotInClassroomError)) return null;
+  return Response.json({ error: error.message, notWritable: true }, { status: 422 });
 }
 
 /**
@@ -1342,7 +1374,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
           { status: 400 }
         );
       }
-      const terms = termsRefusal(error, { forSave: true });
+      const terms = termsRefusal(error);
       if (terms) return terms;
       if ((error as { status?: number } | null)?.status === 409) {
         // No mergeable path (token-less over existing content, unreadable
@@ -1585,7 +1617,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       if (error instanceof LegacyPageFormatError) {
         return Response.json({ error: error.message }, { status: error.status });
       }
-      const terms = termsRefusal(error, { forSave: false });
+      const terms = termsRefusal(error);
       if (terms) return terms;
       if ((error as { status?: number } | null)?.status === 409) {
         // F5: savePageCoverImage's CAS write lost to a concurrent content
@@ -1653,7 +1685,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         return Response.json({ error: (error as Error).message }, { status: refused });
       }
       // The asset uploaded fine; the cover write was refused.
-      const terms = termsRefusal(error, { forSave: false });
+      const terms = termsRefusal(error);
       if (terms) return terms;
       if ((error as { status?: number } | null)?.status === 409) {
         // F5: the asset uploaded fine, but the cover-image metadata write
