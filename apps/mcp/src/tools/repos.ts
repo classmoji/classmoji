@@ -330,10 +330,10 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
       });
     }
 
-    // Instructor-assigned teams.
+    // Instructor-assigned teams (no tag: no teams yet).
     const teams = await ClassmojiService.team.findByTagId(
       repository.classroom_id,
-      repository.tag_id!
+      repository.tag_id
     );
 
     // No teams tagged yet — same pre-term staging case as INDIVIDUAL above.
@@ -712,12 +712,23 @@ function isRepoGone(error: unknown): boolean {
 }
 
 /**
- * The repository service refuses a tag that is not one of the classroom's
- * (gone between the tool's own check and the write): answered as the tool's
- * check answers it.
+ * The tag is not one of the classroom's at the write: the repository service
+ * refuses it, or the database refuses the repository's tag foreign key
+ * (P2003 on `repositories_tag_id_fkey`, the tag deleted after the service's
+ * check). Answered as the tool's own check answers it.
  */
 function isTagGone(error: unknown): boolean {
-  return error instanceof Error && error.message === 'Tag not found in classroom';
+  if (error instanceof Error && error.message === 'Tag not found in classroom') return true;
+  const { code, meta } = (error ?? {}) as {
+    code?: unknown;
+    meta?: {
+      field_name?: unknown;
+      driverAdapterError?: { cause?: { constraint?: { index?: unknown } } };
+    };
+  };
+  if (code !== 'P2003') return false;
+  const constraint = meta?.driverAdapterError?.cause?.constraint?.index ?? meta?.field_name;
+  return typeof constraint === 'string' && constraint.includes('repositories_tag_id_fkey');
 }
 
 /** Load the dependents of a repository already verified to be in the classroom. */

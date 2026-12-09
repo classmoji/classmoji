@@ -528,11 +528,12 @@ export const updateFromForm = async (
   assertScopedIds(id, classroomId);
 
   const applyTag = values.type === 'GROUP' && Boolean(tag);
-  if (applyTag) await assertTagInClassroom(String(tag), classroomId);
+  // As create and update: a tag that is not a string is refused, not converted.
+  if (applyTag) await assertTagInClassroom(tag, classroomId);
 
   const data = {
     ...pickRepositoryFormFields(values),
-    ...(applyTag ? { tag_id: String(tag) } : {}),
+    ...(applyTag ? { tag_id: tag } : {}),
   } as Prisma.RepositoryUncheckedUpdateManyInput;
 
   return updateRecorded(id, classroomId, data, actor);

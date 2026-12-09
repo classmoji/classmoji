@@ -145,6 +145,12 @@ beforeEach(() => {
 
 const MODULE_ID = '22222222-2222-4222-8222-222222222222';
 
+const tagFkViolation = (index: string) =>
+  Object.assign(new Error('foreign key'), {
+    code: 'P2003',
+    meta: { driverAdapterError: { cause: { constraint: { index } } } },
+  });
+
 describe('repo_create', () => {
   const BASE = {
     classroom: 'org/cs1-w26',
@@ -208,6 +214,21 @@ describe('repo_create', () => {
       'class-1'
     );
     expect(mocks.repositoryCreate).not.toHaveBeenCalled();
+  });
+
+  it('answers the tag foreign key refused at the write as the tool check does', async () => {
+    mocks.isClassroomTag.mockResolvedValue(true);
+    mocks.repositoryCreate.mockRejectedValue(tagFkViolation('repositories_tag_id_fkey'));
+    await expect(
+      repoCreateTool.handler({ ...BASE, type: 'GROUP', tag_id: 'tag-a' }, CTX)
+    ).rejects.toMatchObject({ kind: 'not_found', message: 'Tag not found in this classroom' });
+
+    // Another foreign key is not the tag: passed on as it is.
+    const other = tagFkViolation('repositories_classroom_id_fkey');
+    mocks.repositoryCreate.mockRejectedValue(other);
+    await expect(
+      repoCreateTool.handler({ ...BASE, type: 'GROUP', tag_id: 'tag-a' }, CTX)
+    ).rejects.toBe(other);
   });
 
   it('answers the service refusing the tag at the write as the tool check does', async () => {
@@ -339,6 +360,20 @@ describe('repo_publish — publishing before students enrol', () => {
     // The tag's teams are read inside the repository's own classroom.
     expect(mocks.teamFindByTagId).toHaveBeenCalledExactlyOnceWith('class-1', 'tag-1');
     expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, 'class-1');
+    expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+  });
+
+  it('publishes an instructor-assigned GROUP repo with no tag as one with no teams yet', async () => {
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: null })
+    );
+
+    const payload = parse(
+      (await repoPublishTool.handler(PUBLISH_ARGS, CTX)) as { content: Array<{ text: string }> }
+    );
+
+    expect(mocks.teamFindByTagId).toHaveBeenCalledExactlyOnceWith('class-1', null);
+    expect(payload).toMatchObject({ success: true, provisioning: { repos_to_create: 0 } });
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });
 
@@ -639,6 +674,13 @@ describe('repo_update', () => {
       )
     ).rejects.toMatchObject({ kind: 'not_found', message: 'Tag not found in this classroom' });
     expect(mocks.repositoryUpdate).not.toHaveBeenCalled();
+  });
+
+  it('answers the tag foreign key refused at the write as the tool check does', async () => {
+    mocks.repositoryUpdate.mockRejectedValue(tagFkViolation('repositories_tag_id_fkey'));
+    await expect(
+      repoUpdateTool.handler({ ...BASE, team_formation_mode: 'INSTRUCTOR', tag_id: TAG_ID }, CTX)
+    ).rejects.toMatchObject({ kind: 'not_found', message: 'Tag not found in this classroom' });
   });
 
   it('answers the service refusing the tag at the write as the tool check does', async () => {

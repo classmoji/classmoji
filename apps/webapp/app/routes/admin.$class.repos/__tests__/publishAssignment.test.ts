@@ -186,6 +186,24 @@ describe('publishAssignment — empty roster (pre-term staging)', () => {
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });
 
+  it('publishes an instructor-assigned GROUP repo with no tag as one with no teams yet', async () => {
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({
+        type: 'GROUP',
+        team_formation_mode: 'INSTRUCTOR',
+        tag_id: null,
+        assignments: [{ id: 'a-1', release_at: null }],
+      })
+    );
+
+    const result = await publish();
+
+    expect(mocks.teamFindByTagId).toHaveBeenCalledExactlyOnceWith(CLASSROOM_ID, null);
+    expect(result.success).toMatch(/created once teams exist/);
+    expect(mocks.setPublished).toHaveBeenCalledWith(REPOSITORY_ID, true, CLASSROOM_ID);
+    expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+  });
+
   it('publishes a SELF_FORMED repo with no students and releases its due assignments', async () => {
     mocks.repositoryFindById.mockResolvedValue(
       repositoryRow({ type: 'GROUP', team_formation_mode: 'SELF_FORMED' })

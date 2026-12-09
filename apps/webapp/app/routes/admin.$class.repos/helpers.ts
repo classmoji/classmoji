@@ -215,10 +215,10 @@ export const publishAssignment = async (
         unassigned
       );
     } else {
-      // Instructor-assigned teams
+      // Instructor-assigned teams (no tag: no teams yet)
       const teams = await ClassmojiService.team.findByTagId(
         repository.classroom_id,
-        repository.tag_id!
+        repository.tag_id
       );
 
       // No teams tagged yet — same pre-term staging case as the INDIVIDUAL

@@ -174,6 +174,9 @@ describe.skipIf(!RUN)('a repository names a tag of its own classroom (integratio
     await prisma.teamTag.create({ data: { tag_id: Y.tagId, team_id: X.teamId } });
     expect(await team.findByTagId(row.classroom_id, row.tag_id!)).toEqual([]);
 
+    // No tag (the column cleared) has no teams.
+    expect(await team.findByTagId(X.classroomId, null)).toEqual([]);
+
     // Y's own reads are unchanged.
     expect((await team.findByTagId(Y.classroomId, Y.tagId)).map(t => t.slug)).toEqual([
       `team-y-${suite}`,
