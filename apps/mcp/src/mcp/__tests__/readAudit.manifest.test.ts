@@ -71,6 +71,7 @@ const READS: Record<string, Kind> = {
   page_sections_status: 'handler', // VIEW row as the caller's accepted role
   page_comments_list: 'none', // the page's shared discussion every member sees, not a staff view of student activity (plan D8)
   resource_links_list: 'none', // course links
+  lexicon_list: 'none', // course content, with the caller's own "Know it" ticks
   list_forms: 'none', // form definitions and response counts
   form_get: 'none', // a form's definition and revisions
   list_form_responses: 'handler', // VIEW row with filters and identity disclosure
