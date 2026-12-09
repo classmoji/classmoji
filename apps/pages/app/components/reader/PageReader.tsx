@@ -6,6 +6,10 @@ import { PageDiscussion } from '~/components/comments/PageDiscussion.tsx';
 import { usePageCommentsController } from '~/components/comments/usePageCommentsController.ts';
 import { useAssetMap, useAssetRetry } from '~/hooks/useAssetMap.ts';
 import { useReaderSectionsState } from '~/hooks/useReaderSections.tsx';
+import { ReaderTerms } from '~/components/lexicon/ReaderTerms.tsx';
+import { TermRenderContext, type TermRenderValue } from '~/components/lexicon/termRender.ts';
+import { lexiconCardsOf, type ReaderLexiconFields } from '~/components/lexicon/types.ts';
+import { useLexiconKnown } from '~/components/lexicon/useLexiconKnown.ts';
 import { hashTarget } from '~/utils/headingAnchors.ts';
 import type { ReaderPayload, ReaderSurfaceKind } from '~/utils/readerPayload.ts';
 import { toastNotify, type ReaderNotify } from './notify.ts';
@@ -14,6 +18,7 @@ import { ReaderCover } from './ReaderCover.tsx';
 import { ReaderSurfaceContext, type ReaderSurfaceValue } from './readerSurface.ts';
 
 import '~/styles/page-reader.css';
+import '~/styles/lexicon.css';
 
 const BlockNoteViewer = lazy(() => import('~/components/viewer/BlockNoteViewer.tsx'));
 
@@ -175,6 +180,21 @@ export function PageReader({
     notify,
   });
 
+  // The lexicon: the cards of the terms the shipped document marks (a mark
+  // whose id is not among them draws as plain text), and this reader's
+  // "Know it" ticks. Read from `current`: an unlock's refresh brings the
+  // terms of the body it adds.
+  const lexiconFields = current as ReaderPayload & ReaderLexiconFields;
+  const lexiconCards = useMemo(() => lexiconCardsOf(lexiconFields.terms), [lexiconFields.terms]);
+  const canKnow = lexiconFields.lexicon?.canKnow === true;
+  const known = useLexiconKnown(page.id, lexiconCards, canKnow, { apiBase, notify });
+  const termRender = useMemo<TermRenderValue>(
+    () => ({ mode: 'reader', terms: lexiconCards }),
+    [lexiconCards]
+  );
+  const hasTerms = Object.keys(lexiconCards).length > 0;
+  const [readerRoot, setReaderRoot] = useState<HTMLDivElement | null>(null);
+
   // BlockNote's theme follows the `dark` CLASS on <html> (the boot script's
   // and the host's, from the OS or a `?theme=`), the signal every `dark:`
   // utility around the reader keys on too.
@@ -236,6 +256,7 @@ export function PageReader({
 
   return (
     <ReaderSurfaceContext.Provider value={surfaceValue}>
+      <TermRenderContext.Provider value={termRender}>
       {renderHeader ? renderHeader(embedded ? null : commentsButton) : null}
       {floatingButton && comments && (
         <CommentsButton controller={comments} floating viewportTracking={viewportTracking} />
@@ -246,6 +267,7 @@ export function PageReader({
       {notices}
 
       <div
+        ref={setReaderRoot}
         className="page-reader"
         data-reader-surface={surface}
         {...(ready ? { 'data-reader-ready': 'true' } : {})}
@@ -343,6 +365,8 @@ export function PageReader({
         </div>
         </div>
       </div>
+      {hasTerms && <ReaderTerms container={readerRoot} cards={lexiconCards} known={known} />}
+      </TermRenderContext.Provider>
     </ReaderSurfaceContext.Provider>
   );
 }

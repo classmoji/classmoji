@@ -80,6 +80,7 @@ const STYLESHEETS = [
   path.join(APP_DIR, 'styles/blocknote-overrides.css'),
   path.join(APP_DIR, 'styles/page-sections.css'),
   path.join(APP_DIR, 'styles/page-reader.css'),
+  path.join(APP_DIR, 'styles/lexicon.css'),
 ];
 
 /** A signed-out reader's island data for `blocks` on a class site. */
@@ -109,6 +110,8 @@ export function siteIslandData(blocks: unknown[]): ReaderIslandData {
       scheduleHref: null,
       description: null,
       frameHosts: null,
+      terms: {},
+      lexicon: { canKnow: false, canDefine: false },
     },
   };
 }
