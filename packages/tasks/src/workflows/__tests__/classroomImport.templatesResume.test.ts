@@ -60,10 +60,20 @@ const db = {
     }),
   },
   repository: {
-    findMany: vi.fn(async ({ where }: { where: { id: { in: string[] }; classroom_id: string } }) =>
-      repoRows
-        .filter(row => where.id.in.includes(row.id) && row.classroom_id === where.classroom_id)
-        .map(row => ({ id: row.id, template: row.template }))
+    findMany: vi.fn(
+      async ({
+        where,
+        orderBy,
+      }: {
+        where: { id: { in: string[] }; classroom_id: string };
+        orderBy?: { id: 'asc' };
+      }) => {
+        const rows = repoRows
+          .filter(row => where.id.in.includes(row.id) && row.classroom_id === where.classroom_id)
+          .map(row => ({ id: row.id, template: row.template }));
+        if (orderBy?.id === 'asc') rows.sort((a, b) => a.id.localeCompare(b.id));
+        return rows;
+      }
     ),
     updateMany: vi.fn(
       async ({
@@ -100,6 +110,8 @@ let created: string[];
  * never answers. `null` = the worker lives.
  */
 let killAt: { step: 'read-source' | 'upload' | 'relink'; after: number } | null = null;
+/** A step whose `call`-th call throws (the worker lives on). */
+let failAt: { step: 'relink'; call: number } | null = null;
 const calls: Record<string, number> = {};
 const hang = () => new Promise<never>(() => {});
 /** The job row's recorded copies at each step's first call, before it runs. */
@@ -113,6 +125,9 @@ async function gate(step: 'read-source' | 'upload' | 'relink') {
     );
   }
   if (killAt && killAt.step === step && (calls[step] ?? 0) > killAt.after) await hang();
+  if (failAt && failAt.step === step && calls[step] === failAt.call) {
+    throw new Error('database unavailable');
+  }
 }
 
 const key = (owner: string, name: string) => `${owner}/${name}`.toLowerCase();
@@ -211,6 +226,7 @@ beforeEach(() => {
   repos = new Set(TEMPLATES.map(name => key('source-org', name)));
   created = [];
   killAt = null;
+  failAt = null;
   for (const k of Object.keys(calls)) delete calls[k];
   for (const k of Object.keys(recordedAt)) delete recordedAt[k];
   recordedSizes = [];
@@ -296,11 +312,8 @@ describe('import-templates on a retry', () => {
     expect(progress().counts?.duplicated_templates).toBe(3);
   });
 
-  it('copies once more only a copy whose commit the worker died in', async () => {
-    // The window left open: lab1 is created, and the worker dies while its
-    // files are being committed, before the copy is recorded. The retry
-    // cannot tell that repository from one that was there before the import,
-    // so it copies lab1 under the next free name; lab2 and lab3 once each.
+  it('copies once more a copy not yet recorded when the worker died', async () => {
+    // The worker dies while lab1's files are being committed.
     killAt = { step: 'upload', after: 0 };
     await runUntilKilled();
     expect(created).toEqual(['lab1']);
@@ -314,6 +327,33 @@ describe('import-templates on a retry', () => {
       'source-org/lab1': 'lab1-cs10-26w',
     });
     expect(repoRows[0]?.template).toBe('target-org/lab1-cs10-26w');
+  });
+
+  it('keeps one key for a copy whose rows spell its source two ways', async () => {
+    repos.add(key('source-org', 'Lab1'));
+    repoRows = [
+      { id: 'repo-1', classroom_id: TARGET_ID, template: 'source-org/Lab1' },
+      { id: 'repo-2', classroom_id: TARGET_ID, template: 'source-org/lab1' },
+      { id: 'repo-3', classroom_id: TARGET_ID, template: 'source-org/lab2' },
+    ];
+    // Dies at the second relink: repo-1 points at the copy, repo-2 not yet.
+    killAt = { step: 'relink', after: 1 };
+    await runUntilKilled();
+    expect(progress().id_maps?.templates).toEqual({ 'source-org/Lab1': 'Lab1' });
+
+    await runToEnd();
+
+    expect(created).toEqual(['Lab1', 'lab2']);
+    expect(repoRows.map(row => row.template)).toEqual([
+      'target-org/Lab1',
+      'target-org/Lab1',
+      'target-org/lab2',
+    ]);
+    expect(progress().id_maps?.templates).toEqual({
+      'source-org/Lab1': 'Lab1',
+      'source-org/lab2': 'lab2',
+    });
+    expect(progress().counts?.duplicated_templates).toBe(2);
   });
 });
 
@@ -332,6 +372,21 @@ describe('import-templates without a retry', () => {
       'target-org/lab1',
       'target-org/lab2',
       'target-org/lab3',
+    ]);
+  });
+
+  it('counts a copy recorded this run whose relink then failed', async () => {
+    // lab2 is copied and recorded; repointing its row fails.
+    failAt = { step: 'relink', call: 2 };
+
+    await runToEnd();
+
+    expect(created).toEqual(['lab1', 'lab2', 'lab3']);
+    expect(repoRows[1]?.template).toBe('source-org/lab2');
+    expect(progress().id_maps?.templates).toEqual(EVERY_COPY);
+    expect(progress().counts?.duplicated_templates).toBe(3);
+    expect(jobRow?.warnings).toEqual([
+      'template source-org/lab2: duplication failed: database unavailable',
     ]);
   });
 

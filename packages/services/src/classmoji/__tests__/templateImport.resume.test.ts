@@ -142,12 +142,63 @@ describe('templates phase resume', () => {
 
     const summary = await run({ knownTemplateMap: { 'source-org/lab1': 'lab1' }, onCopied });
 
-    expect(summary).toEqual({ duplicated: 0, relinked: 0, template_map: {}, warnings: [] });
+    expect(summary).toEqual({
+      duplicated: 0,
+      relinked: 0,
+      template_map: { 'source-org/lab1': 'lab1' },
+      warnings: [],
+    });
     expect(mocks.getRepository).not.toHaveBeenCalled();
     expect(mocks.repositoryExists).not.toHaveBeenCalled();
     expect(mocks.createRepository).not.toHaveBeenCalled();
     expect(mocks.repositoryUpdateMany).not.toHaveBeenCalled();
     expect(onCopied).not.toHaveBeenCalled();
+  });
+
+  it('leaves a row repointed at a recorded copy alone on a Gitlab target too', async () => {
+    // On Gitlab the copies live in the group's `templates` subgroup.
+    const org = (login: string) => ({ id: `org-${login}`, provider: 'GITLAB', login });
+    mocks.classroomFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      where.id === SOURCE_ID
+        ? { id: SOURCE_ID, slug: 'cs10-25f', git_organization: org('source-group') }
+        : {
+            id: TARGET_ID,
+            slug: 'cs10-26w',
+            content_namespace: 'cs10-26w',
+            git_organization: org('target-group'),
+          }
+    );
+    mocks.repositoryFindMany.mockResolvedValue([
+      { id: 'repo-1', template: 'target-group/templates/lab1' },
+    ]);
+
+    const summary = await run({
+      knownTemplateMap: { 'source-group/templates/lab1': 'lab1' },
+    });
+
+    expect(summary).toEqual({
+      duplicated: 0,
+      relinked: 0,
+      template_map: { 'source-group/templates/lab1': 'lab1' },
+      warnings: [],
+    });
+    expect(mocks.getRepository).not.toHaveBeenCalled();
+    expect(mocks.createRepository).not.toHaveBeenCalled();
+    expect(mocks.repositoryUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('reports a reused copy under the key it was recorded with', async () => {
+    // The rows spell the source in another case than the recorded key.
+    mocks.repositoryFindMany.mockResolvedValue([{ id: 'repo-1', template: 'source-org/LAB1' }]);
+
+    const summary = await run({ knownTemplateMap: { 'source-org/lab1': 'lab1' } });
+
+    expect(summary.template_map).toEqual({ 'source-org/lab1': 'lab1' });
+    expect(mocks.createRepository).not.toHaveBeenCalled();
+    expect(mocks.repositoryUpdateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['repo-1'] }, template: 'source-org/LAB1' },
+      data: { template: 'target-org/lab1' },
+    });
   });
 
   it('still copies a template in the target org that is not a recorded copy', async () => {

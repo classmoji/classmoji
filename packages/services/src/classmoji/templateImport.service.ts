@@ -192,25 +192,44 @@ export function groupTemplateRefs(
   return [...groups.values()];
 }
 
+/** A copy an earlier attempt of this import made and recorded. */
+export interface KnownTemplateCopy {
+  /** The key it is recorded under (the source ref as that attempt spelled it). */
+  sourceRef: string;
+  /** The copy's name in the target org. */
+  newName: string;
+  /** `ref` names the copy itself: its rows were already repointed at it. */
+  relinked: boolean;
+}
+
 /**
- * The already-made duplicate's name for `ref`, or null when this template has
- * not been duplicated yet.
+ * The copy an earlier attempt of this import recorded for `ref`, or null when
+ * this template has not been copied yet. `ref` may name the source template,
+ * or the copy itself (`<copyOwner>/<name>`) once the rows were repointed.
  *
  * Matched on `templateRefKey`, not on raw string equality: the map is written
  * from `formatTemplateRef` output, but the rows it will be compared against can
  * spell the same template with different casing (GitHub is case-insensitive),
- * and a missed match would duplicate the template a second time.
+ * and a missed match would duplicate the template a second time. The recorded
+ * key comes back with the name, so the caller reuses that spelling.
  */
 export function lookupKnownTemplate(
   knownTemplateMap: Readonly<Record<string, string>> | undefined,
   ref: TemplateRef,
-  fallbackOwner: string
-): string | null {
+  fallbackOwner: string,
+  copyOwner: string
+): KnownTemplateCopy | null {
   if (!knownTemplateMap) return null;
   const wanted = templateRefKey(ref);
   for (const [knownRef, newName] of Object.entries(knownTemplateMap)) {
+    if (!newName) continue;
     const parsed = parseTemplateRef(knownRef, fallbackOwner);
-    if (parsed && templateRefKey(parsed) === wanted) return newName || null;
+    if (parsed && templateRefKey(parsed) === wanted) {
+      return { sourceRef: knownRef, newName, relinked: false };
+    }
+    if (templateRefKey({ owner: copyOwner, name: newName }) === wanted) {
+      return { sourceRef: knownRef, newName, relinked: true };
+    }
   }
   return null;
 }
@@ -685,6 +704,8 @@ export const duplicateImportedTemplates = async (
   const importedRows = await getPrisma().repository.findMany({
     where: { id: { in: importedRepositoryIds }, classroom_id: targetClassroomId },
     select: { id: true, template: true },
+    // A stable order, so every attempt groups the same rows the same way.
+    orderBy: { id: 'asc' },
   });
   const scopedIds = importedRows.map(row => row.id);
   if (scopedIds.length === 0) return summary;
@@ -728,15 +749,6 @@ export const duplicateImportedTemplates = async (
   const targetProvider = getGitProvider(targetOrg);
   const targetNamespace = targetClassroom.content_namespace ?? '';
 
-  // The copies a previous attempt recorded, as the refs their rows were
-  // repointed to. A group spelled this way is one of this import's own copies,
-  // known from the job's record, not guessed from its name.
-  const knownCopyKeys = new Set(
-    Object.values(opts.knownTemplateMap ?? {})
-      .filter(Boolean)
-      .map(name => templateRefKey({ owner: targetOwner, name }))
-  );
-
   // Pacing is per RUN, not per template: the first create pays nothing, every
   // later one waits out REPO_CREATE_SPACING_MS first.
   let attemptedAnyCreate = false;
@@ -748,21 +760,25 @@ export const duplicateImportedTemplates = async (
       const sourceRef = formatTemplateRef(group.ref);
       const scope = `template ${sourceRef}`;
 
-      // Resume: these rows already point at a copy a previous attempt made and
-      // recorded. Nothing to copy, nothing to relink.
-      if (knownCopyKeys.has(templateRefKey(group.ref))) continue;
-
-      // Resume: a previous attempt of THIS import already duplicated this
-      // template. Repoint anything still stale (a run can die between the create
-      // and the relink) and move on — no GitHub call, no second copy, and none
-      // of the 15s create pacing. Counted as consumed by the `finally`, and
-      // reported in `template_map` so the caller's total stays right, but NOT
-      // as `duplicated`: this run did not duplicate it.
-      const knownName = lookupKnownTemplate(opts.knownTemplateMap, group.ref, targetOrg.login);
-      if (knownName) {
+      // Resume: a previous attempt of THIS import already copied this
+      // template. Repoint anything still stale (a run can die between the
+      // record and the relink) and move on: no Github call, no second copy,
+      // and none of the 15s create pacing. Rows already pointing at the copy
+      // need nothing. Counted as consumed by the `finally`, and reported in
+      // `template_map` under the key it was recorded with, so the caller's
+      // total stays right, but NOT as `duplicated`: this run did not copy it.
+      const known = lookupKnownTemplate(
+        opts.knownTemplateMap,
+        group.ref,
+        targetOrg.login,
+        targetOwner
+      );
+      if (known) {
         try {
-          summary.relinked += await relinkRows(group.rawRefs, knownName);
-          summary.template_map[sourceRef] = knownName;
+          if (!known.relinked) {
+            summary.relinked += await relinkRows(group.rawRefs, known.newName);
+          }
+          summary.template_map[known.sourceRef] = known.newName;
         } catch (error: unknown) {
           warn(scope, `relink of the existing duplicate failed: ${errText(error)}`);
         }
