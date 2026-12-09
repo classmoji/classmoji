@@ -31,29 +31,25 @@
   box-shadow: var(--shadow-card);
 }
 
-/* Chip — the Tag shape of the chip color system (bordered rounded-rect, 5px
-   radius, all-caps content with letter-spacing; see
-   packages/ui-components/DESIGN.md). Same box model as .pill except a
-   slightly smaller font-size (reads better at all-caps) and 1px less
-   bottom padding than .pill's even 5px. */
+/* Chip — the Tag shape of the chip color system: the same bordered
+   rounded-rect box as .pill (5px radius, weight 500), content shown in its
+   own case (Title Case, e.g. "Owner") instead of forced all-caps — the
+   original all-caps/bold/tracked version read as too heavy next to the two
+   Pill styles, so this lighter typographic treatment replaced it
+   2026-12-08. .pill still forces lowercase, so that's what tells the two
+   apart now, not the box. See packages/ui-components/DESIGN.md. */
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 7px 4px;
+  padding: 5px 7px;
   border-radius: 5px;
-  font-size: 0.65rem;
-  font-weight: 600;
+  font-size: 0.7rem;
+  font-weight: 500;
   border: 1px solid transparent;
   line-height: 1;
   white-space: nowrap;
   font-family: var(--font-sans);
-  text-transform: uppercase;
-  /* Matches the app's existing all-caps "eyebrow" label convention (e.g. the
-     ASSIGNMENT/STATUS/GRADES/DUE table headers in AssignmentsTabsCard.tsx:
-     text-xs font-semibold uppercase tracking-[0.08em]), rather than
-     inventing a fourth tracking value. */
-  letter-spacing: 0.08em;
 }
 .chip-quiz,
 .chip-extra-credit {
@@ -132,33 +128,21 @@
   background: var(--chip-neutral-bg);
   color: var(--chip-neutral-ink);
   border-color: var(--chip-neutral-border);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
 }
 .chip-upcoming {
   background: var(--chip-neutral-bg);
   color: var(--chip-neutral-ink);
   border-color: var(--chip-neutral-border);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
 }
 .chip-inprog {
   background: var(--accent-soft);
   color: var(--accent-ink);
   border-color: var(--accent-soft-2);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
 }
 .chip-submitted {
   background: var(--amber-bg);
   color: var(--amber-ink);
   border-color: var(--amber-bord);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
 }
 .chip-ghost {
   background: var(--chip-neutral-bg);
@@ -178,13 +162,12 @@ html.dark .chip-pending {
   background: oklch(85% 0.19 85 / 26%);
 }
 
-/* Pill — EXPERIMENTAL shape (2026-12-08): trying the Tag's own box — bordered
-   rounded-rect instead of Pill's usual fully-rounded borderless look — to see
-   whether it reads better. Same box model as .chip now (see its comment);
-   lowercase/no-tracking is the only thing that still sets the two apart.
-   Still named .pill/.pill-<hue> for now: this is a trial, not a rename (see
-   UI cleanup plan). Color-only variants read the same tokens .chip-* does,
-   so a token edit updates both shapes from one place.
+/* Pill — the bordered rounded-rect shape, shared with .chip (see its
+   comment): same box, same weight. Forced lowercase is now the only thing
+   that still sets the two apart (.chip shows its content's own case,
+   Title Case by convention). Still named .pill/.pill-<hue> for now, not
+   renamed (see UI cleanup plan). Color-only variants read the same tokens
+   .chip-* does, so a token edit updates both shapes from one place.
    Reserved for single, coarse, per-row workflow states (Published/Draft/
    Open/Closed/Scheduled) — a table with several of these packed into one
    row (a quiz grading table's Late/Late waived/Adjusted/Regrade requested/
