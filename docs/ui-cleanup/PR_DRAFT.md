@@ -137,6 +137,12 @@ changed file at its merge-base and reverting afterward, matching the convention 
 | --- | --- |
 | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/student-assignments/status-before-light.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/student-assignments/status-after-light.png" width="480"> |
 
+**Owner Assignments list — Scheduled / Open / Closed, and the Grades column's hidden/released pill:**
+
+| Before | After |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/owner-assignments/status-before-light.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/owner-assignments/status-after-light.png" width="480"> |
+
 **Dark mode:**
 
 | Surface | Before | After |
@@ -146,6 +152,7 @@ changed file at its merge-base and reverting afterward, matching the convention 
 | Grading | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/grading/late-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/grading/late-after-dark.png" width="320"> |
 | Quiz attempts | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/quiz-detail/late-regrade-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/quiz-detail/late-regrade-after-dark.png" width="320"> |
 | Student Assignments | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/student-assignments/status-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/student-assignments/status-after-dark.png" width="320"> |
+| Owner Assignments | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/owner-assignments/status-before-dark.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/chip-unification/owner-assignments/status-after-dark.png" width="320"> |
 
 ## How to test
 
