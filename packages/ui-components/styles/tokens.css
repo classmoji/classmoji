@@ -91,8 +91,10 @@
   --amber: var(--amber-ink);
   --amber-soft: var(--amber-bg);
   /* A brighter amber fill for an emphasized/selected state (EmojiGradeOptions'
-     selected pill) — in dark mode `--amber-bg` alone reads too subtle there. */
-  --amber-bg-strong: var(--amber-bg);
+     selected pill) — in dark mode `--amber-bg` alone reads too subtle there.
+     Light mode keeps this component's own original fill (`#ffebc2`), which
+     was never broken, rather than `--amber-bg`'s paler `#fbf1dc`. */
+  --amber-bg-strong: #ffebc2;
 
   /* Background surface aliases — keep utilities like bg-bg-0 working */
   --bg-0: var(--paper);
