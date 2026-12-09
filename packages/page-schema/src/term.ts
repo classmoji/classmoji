@@ -49,7 +49,7 @@ export function withTermMark<T extends TermStyleSpec>(spec: T): T {
 }
 
 /** The term's DOM: a span naming the term, around the text. */
-export function renderTermSpan(id: string | undefined): {
+function renderTermSpan(id: string | undefined): {
   dom: HTMLElement;
   contentDOM: HTMLElement;
 } {
@@ -61,8 +61,9 @@ export function renderTermSpan(id: string | undefined): {
 
 /**
  * The term style with no React: a plain span (`renderTermSpan`). The server
- * schema's; nothing on the server mounts it (Y.Doc conversion needs only the
- * mark), but HTML rendering (`@classmoji/page-html`) draws it.
+ * schema's (`createPageSchema`); nothing on the server mounts it (Y.Doc
+ * conversion needs only the mark), but HTML rendering (`@classmoji/page-html`)
+ * draws it.
  */
 export function createTermStyleSpec() {
   return withTermMark(createStyleSpec(termStyleConfig, { render: renderTermSpan }));

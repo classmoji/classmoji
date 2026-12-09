@@ -15,13 +15,7 @@ export {
   NAV_GRID_EMPTY_ENTRIES,
   TERM_STYLE_TYPE,
 } from './constants.ts';
-export {
-  termStyleConfig,
-  withTermMark,
-  renderTermSpan,
-  createTermStyleSpec,
-  pageStyleSpecs,
-} from './term.ts';
+export { termStyleConfig, withTermMark, pageStyleSpecs } from './term.ts';
 export {
   calloutConfig,
   terminalConfig,

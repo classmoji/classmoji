@@ -4,6 +4,8 @@
 --
 -- A term is unique per classroom whatever its case: the unique index on
 -- (classroom_id, lower(term)) is added by hand, as Prisma cannot describe it.
+-- It leads with classroom_id, so it also serves every read of a classroom's
+-- terms; there is no separate classroom_id index.
 
 BEGIN;
 
@@ -43,8 +45,6 @@ CREATE TABLE "lexicon_term_uses" (
 
     CONSTRAINT "lexicon_term_uses_pkey" PRIMARY KEY ("term_id","page_id")
 );
-
-CREATE INDEX "lexicon_terms_classroom_id_idx" ON "lexicon_terms"("classroom_id");
 
 CREATE INDEX "lexicon_terms_module_id_idx" ON "lexicon_terms"("module_id");
 

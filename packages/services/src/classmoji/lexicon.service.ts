@@ -2,15 +2,16 @@
  * The class lexicon: a classroom's terms with a short definition, each
  * member's "Know it" ticks, and the pages that mark each term.
  *
- * The ONE rule source for every surface (the pages app, the MCP): who reads,
- * who writes and who ticks is `lexiconViewer`; what a viewer sees of a term is
- * `listTerms` / `getTerm` / `cardsForPage`. The gates themselves (role, a
- * LOCKED classroom, View as) are the callers' job, as for page sections.
+ * The ONE rule source for every surface that reads or writes the lexicon:
+ * who reads, who writes and who ticks is `lexiconViewer`; what a viewer sees
+ * of a term is `listTerms` / `getTerm` / `cardsForPage`. The gates themselves
+ * (role, a LOCKED classroom, View as) are the callers' job, as for page
+ * sections.
  *
  * Every read and write is scoped by the classroom id the caller derived on the
  * server: a term id from another classroom answers NOT_FOUND (or is dropped
  * from a batch). Ids and inputs are checked before Prisma sees them, since
- * they arrive from the MCP and the pages API.
+ * they arrive from outside callers (the MCP).
  *
  * Audit: each change writes its own row through `recordForActor` after it is
  * saved (resource LEXICON, ids, counts and lengths only; a create row also
@@ -28,9 +29,8 @@ import {
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
-import { TEACHING_TEAM_ROLES } from './classroomStudents.ts';
-
-export { termIdsInBlocks };
+import { parseBlocksStrict } from './pageContentJson.ts';
+import { clampToCeiling, sectionViewerFromMemberships } from './sectionViewerRule.ts';
 
 // ── Errors and ids ─────────────────────────────────────────────────────────
 
@@ -39,10 +39,18 @@ export type LexiconErrorCode = 'NOT_FOUND' | 'DUPLICATE_TERM' | 'INVALID' | 'LIM
 /** A lexicon call refused: a missing term, a taken term, bad input, or the classroom cap. */
 export class LexiconError extends Error {
   readonly code: LexiconErrorCode;
-  constructor(code: LexiconErrorCode, message: string) {
+  /**
+   * Set (true) only when the refusal is an input id (`module_id`, a
+   * `related_ids` entry) that names a row of ANOTHER classroom, rather than no
+   * row at all. Code and message are the same either way; a surface uses it
+   * to record the refusal as `other_classroom`.
+   */
+  readonly otherClassroom?: true;
+  constructor(code: LexiconErrorCode, message: string, options?: { otherClassroom?: boolean }) {
     super(message);
     this.name = 'LexiconError';
     this.code = code;
+    if (options?.otherClassroom) this.otherClassroom = true;
   }
 }
 
@@ -81,7 +89,10 @@ export interface LexiconViewer {
   canWrite: boolean;
   /** Accepted, any role: ticks "Know it". */
   canKnow: boolean;
-  /** The pages' draft rule (`SectionViewer.canViewDrafts`): may see draft pages and unpublished modules. */
+  /**
+   * `SectionViewer.canViewDrafts`, pending staff included: may see draft
+   * pages and unpublished modules.
+   */
   seesDrafts: boolean;
 }
 
@@ -94,47 +105,24 @@ export const NO_LEXICON_VIEWER: Readonly<LexiconViewer> = Object.freeze({
   seesDrafts: false,
 });
 
-/** Higher is more privileged (the order `pageSections.service.ts` uses). */
-const ROLE_PRIORITY: Record<Role, number> = { OWNER: 4, TEACHER: 3, ASSISTANT: 2, STUDENT: 1 };
-
-function highestRole(roles: readonly Role[]): Role | null {
-  let best: Role | null = null;
-  for (const role of roles) {
-    if (best === null || (ROLE_PRIORITY[role] ?? 0) > (ROLE_PRIORITY[best] ?? 0)) best = role;
-  }
-  return best;
-}
-
 /**
- * The rule itself, from a user's membership rows in one classroom. With
- * `roleCeiling`, every row's role is first clamped down to it (never raised),
- * as `sectionViewer` does for an owner browsing as a lower role.
+ * The rule itself, from a user's membership rows in one classroom: read off
+ * the page sections rule (`sectionViewerFromMemberships`). With `roleCeiling`,
+ * every row's role is first clamped down to it (never raised), as
+ * `sectionViewer` does for an owner browsing as a lower role.
  */
 export function lexiconViewerFromMemberships(
   memberships: ReadonlyArray<{ role: Role; has_accepted_invite: boolean }>,
   roleCeiling?: Role | null
 ): LexiconViewer {
-  const rows = roleCeiling
-    ? memberships.map(row => ({
-        ...row,
-        role:
-          (ROLE_PRIORITY[row.role] ?? 0) > (ROLE_PRIORITY[roleCeiling] ?? 0)
-            ? roleCeiling
-            : row.role,
-      }))
-    : memberships;
-  const role = highestRole(rows.map(row => row.role));
-  const acceptedRole = highestRole(
-    rows.filter(row => row.has_accepted_invite).map(row => row.role)
-  );
+  const section = sectionViewerFromMemberships(clampToCeiling(memberships, roleCeiling));
   return {
-    role,
-    acceptedRole,
-    canRead: role !== null,
-    canWrite: acceptedRole !== null && TEACHING_TEAM_ROLES.includes(acceptedRole),
-    canKnow: acceptedRole !== null,
-    // `SectionViewer.canViewDrafts` (pageSections.service.ts); a test pins the two together.
-    seesDrafts: role !== null && TEACHING_TEAM_ROLES.includes(role),
+    role: section.role,
+    acceptedRole: section.acceptedRole,
+    canRead: section.role !== null,
+    canWrite: section.teachingTeam,
+    canKnow: section.acceptedRole !== null,
+    seesDrafts: section.canViewDrafts,
   };
 }
 
@@ -183,10 +171,10 @@ export interface LexiconCard {
   aliases: string[];
   definition: string;
   example: string | null;
-  /** The term's module title, only when that module is published. */
+  /** The term's module title: a published module, or any module for a viewer who sees drafts. */
   moduleTitle: string | null;
   related: { id: string; term: string }[];
-  /** Null unless `canKnow`. */
+  /** Null unless the viewer may tick "Know it". */
   known: boolean | null;
 }
 
@@ -259,13 +247,13 @@ async function knownIds(
 
 /**
  * term id → the pages marking it that this viewer may open: the page route's
- * rule (a draft only for those who see drafts; a members-only page only for
- * a member).
+ * rule for a member (a draft only for those who see drafts; every viewer here
+ * is a member or a writer, so members-only pages count).
  */
 async function pagesByTerm(
   classroomId: string,
   termIds: string[],
-  viewer: Pick<LexiconViewer, 'role' | 'seesDrafts'>
+  viewer: Pick<LexiconViewer, 'seesDrafts'>
 ): Promise<Map<string, { id: string; title: string }[]>> {
   const out = new Map<string, { id: string; title: string }[]>();
   if (termIds.length === 0) return out;
@@ -276,7 +264,6 @@ async function pagesByTerm(
       page: {
         classroom_id: classroomId,
         ...(viewer.seesDrafts ? {} : { is_draft: false }),
-        ...(viewer.role ? {} : { is_public: true }),
       },
     },
     select: { term_id: true, page: { select: { id: true, title: true } } },
@@ -290,6 +277,7 @@ async function pagesByTerm(
   return out;
 }
 
+/** The term's module, when it is published or the viewer sees drafts. */
 const moduleFor = (row: TermRow, seesDrafts: boolean) =>
   row.module && (row.module.is_published || seesDrafts)
     ? { id: row.module.id, title: row.module.title }
@@ -299,7 +287,7 @@ const moduleFor = (row: TermRow, seesDrafts: boolean) =>
 async function viewsOf(
   classroomId: string,
   rows: TermRow[],
-  viewer: Pick<LexiconViewer, 'role' | 'seesDrafts' | 'canKnow'>,
+  viewer: Pick<LexiconViewer, 'seesDrafts' | 'canKnow'>,
   userId: string | null | undefined,
   allTerms: ReadonlyArray<Pick<TermRow, 'id' | 'term'>> = rows
 ): Promise<LexiconTermView[]> {
@@ -395,18 +383,27 @@ export const getTerm = async ({
 /**
  * The definition cards for the term ids a page marks: only ids that are terms
  * of this classroom (any other id is left out, and renders as plain text).
- * `known` is filled only when `canKnow` and `userId` are given.
+ *
+ * Callers pass the ids from the document THIS viewer is shipped (after
+ * `redactLockedSections` and every other redaction), never from the full
+ * page, so a card never names a term marked only inside a body the viewer
+ * does not get.
+ *
+ * `viewer` null is an anonymous visitor of a public class site: definitions
+ * only, no study state, published modules only. `known` is filled only when
+ * `viewer.canKnow` and `userId` are given; the module title follows
+ * `moduleFor` (published, or any module for a viewer who sees drafts).
  */
 export const cardsForPage = async ({
   classroomId,
   termIds,
+  viewer,
   userId,
-  canKnow,
 }: {
   classroomId: string;
   termIds: readonly string[];
+  viewer: LexiconViewer | null;
   userId?: string | null;
-  canKnow: boolean;
 }): Promise<Record<string, LexiconCard>> => {
   if (!isRowId(classroomId) || !Array.isArray(termIds)) return {};
   const ids = [...new Set(termIds.filter(isTermId))].slice(0, CARD_IDS_MAX);
@@ -418,7 +415,8 @@ export const cardsForPage = async ({
   })) as TermRow[];
   if (rows.length === 0) return {};
 
-  const withKnow = canKnow === true && isRowId(userId);
+  const seesDrafts = viewer?.seesDrafts === true;
+  const withKnow = viewer?.canKnow === true && isRowId(userId);
   const [names, known] = await Promise.all([
     relatedNames(classroomId, rows),
     withKnow
@@ -437,7 +435,7 @@ export const cardsForPage = async ({
       aliases: row.aliases,
       definition: row.definition,
       example: row.example,
-      moduleTitle: row.module?.is_published ? row.module.title : null,
+      moduleTitle: moduleFor(row, seesDrafts)?.title ?? null,
       related: relatedOf(row, names),
       known: known ? known.has(row.id) : null,
     };
@@ -535,11 +533,16 @@ function normalizeAliases(value: unknown, term: string): string[] {
 async function normalizeModuleId(value: unknown, classroomId: string): Promise<string | null> {
   if (value === undefined || value === null || value === '') return null;
   if (!isRowId(value)) return invalid('Unknown module');
-  const module = await getPrisma().module.findFirst({
+  const prisma = getPrisma();
+  const module = await prisma.module.findFirst({
     where: { id: value, classroom_id: classroomId },
     select: { id: true },
   });
-  if (!module) invalid('Unknown module');
+  if (!module) {
+    // Only on the refusal path: whether the id names another classroom's module.
+    const foreign = await prisma.module.findFirst({ where: { id: value }, select: { id: true } });
+    throw new LexiconError('INVALID', 'Unknown module', { otherClassroom: Boolean(foreign) });
+  }
   return value;
 }
 
@@ -562,10 +565,20 @@ async function normalizeRelatedIds(
     invalid(`A term has at most ${LEXICON_LIMITS.maxRelated} related terms`);
   }
   if (ids.length > 0) {
-    const found = await getPrisma().lexiconTerm.count({
+    const prisma = getPrisma();
+    const found = await prisma.lexiconTerm.count({
       where: { classroom_id: classroomId, id: { in: ids } },
     });
-    if (found !== ids.length) invalid('Unknown related term');
+    if (found !== ids.length) {
+      // Only on the refusal path: whether any id names another classroom's term.
+      const foreign = await prisma.lexiconTerm.findFirst({
+        where: { id: { in: ids }, classroom_id: { not: classroomId } },
+        select: { id: true },
+      });
+      throw new LexiconError('INVALID', 'Unknown related term', {
+        otherClassroom: Boolean(foreign),
+      });
+    }
   }
   return ids;
 }
@@ -638,27 +651,30 @@ export const createTerm = async ({
     related_ids: await normalizeRelatedIds(raw.related_ids, classroomId, null),
   };
 
-  const prisma = getPrisma();
-  const count = await prisma.lexiconTerm.count({ where: { classroom_id: classroomId } });
-  if (count >= LEXICON_LIMITS.maxTermsPerClassroom) {
-    throw new LexiconError(
-      'LIMIT',
-      `A class lexicon holds at most ${LEXICON_LIMITS.maxTermsPerClassroom} terms`
-    );
-  }
-
   let id: string;
   try {
-    const row = await prisma.lexiconTerm.create({
-      data: {
-        classroom_id: classroomId,
-        ...normalized,
-        created_by_id: actor?.userId ?? null,
-        updated_by_id: actor?.userId ?? null,
-      },
-      select: { id: true },
+    // The count and the insert under one per-classroom lock, so two creates
+    // at the cap cannot both pass the count. Released at commit or rollback.
+    id = await getPrisma().$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`lexicon-terms:${classroomId}`}))`;
+      const count = await tx.lexiconTerm.count({ where: { classroom_id: classroomId } });
+      if (count >= LEXICON_LIMITS.maxTermsPerClassroom) {
+        throw new LexiconError(
+          'LIMIT',
+          `A class lexicon holds at most ${LEXICON_LIMITS.maxTermsPerClassroom} terms`
+        );
+      }
+      const row = await tx.lexiconTerm.create({
+        data: {
+          classroom_id: classroomId,
+          ...normalized,
+          created_by_id: actor?.userId ?? null,
+          updated_by_id: actor?.userId ?? null,
+        },
+        select: { id: true },
+      });
+      return row.id;
     });
-    id = row.id;
   } catch (error) {
     if (isUniqueConflict(error)) {
       throw new LexiconError('DUPLICATE_TERM', 'This class already has that term');
@@ -786,9 +802,9 @@ export const updateTerm = async ({
 
 /**
  * Delete a term: its marks on pages then render as plain text. `usedOnPages`
- * is how many pages marked it (read before the delete). The term also leaves
- * other terms' "See also". `deleted: false` (and no row) when there was no
- * such term in this classroom.
+ * is how many pages marked it. The term's "Know it" ticks go with it, and it
+ * leaves other terms' "See also"; the audit row counts both. `deleted: false`
+ * (and no row) when there was no such term in this classroom.
  */
 export const deleteTerm = async ({
   classroomId,
@@ -803,10 +819,13 @@ export const deleteTerm = async ({
     return { deleted: false, usedOnPages: 0, audit: NO_SERVICE_AUDIT };
   }
   const prisma = getPrisma();
-  const usedOnPages = await prisma.lexiconTermUse.count({
-    where: { term_id: termId, classroom_id: classroomId },
-  });
-  const [{ count }] = await prisma.$transaction([
+  // The uses and ticks are removed explicitly (the cascade would take them
+  // too) so the delete itself says how many there were. A term of another
+  // classroom has none in this one, so nothing of it is touched.
+  const where = { term_id: termId, classroom_id: classroomId };
+  const [uses, knows, { count }, relatedUpdated] = await prisma.$transaction([
+    prisma.lexiconTermUse.deleteMany({ where }),
+    prisma.lexiconTermKnow.deleteMany({ where }),
     prisma.lexiconTerm.deleteMany({ where: { id: termId, classroom_id: classroomId } }),
     prisma.$executeRaw`
       UPDATE "lexicon_terms"
@@ -814,13 +833,19 @@ export const deleteTerm = async ({
        WHERE "classroom_id" = ${classroomId} AND ${termId} = ANY("related_ids")`,
   ]);
   if (count === 0) return { deleted: false, usedOnPages: 0, audit: NO_SERVICE_AUDIT };
+  const usedOnPages = uses.count;
 
   const audit = await recordForActor(actor, {
     classroomId,
     resourceType: 'LEXICON',
     resourceId: termId,
     action: 'DELETE',
-    data: { term_id: termId, used_on_pages: usedOnPages },
+    data: {
+      term_id: termId,
+      used_on_pages: usedOnPages,
+      knows_removed: knows.count,
+      related_terms_updated: relatedUpdated,
+    },
   });
   return { deleted: true, usedOnPages, audit };
 };
@@ -887,8 +912,13 @@ export const setKnown = async ({
 
 /**
  * Rewrite which terms one page marks, from its blocks: only ids that are terms
- * of this classroom, and only for a page of this classroom. Never throws: a
- * failure is reported and the save it follows stands.
+ * of this classroom. Marks inside locked section bodies count like any other,
+ * so "Appears on" can name a page for a term only its locked section uses.
+ *
+ * `pageId` and `classroomId` come from the same page row (every caller has
+ * just saved or created that page); the reads join `page.classroom_id`, so a
+ * use is listed only in the page's own classroom. Never throws: a failure is
+ * reported and the save it follows stands.
  */
 export const recordTermUses = async ({
   classroomId,
@@ -903,21 +933,17 @@ export const recordTermUses = async ({
     if (!isRowId(classroomId) || !isRowId(pageId)) return;
     const prisma = getPrisma();
     const ids = termIdsInBlocks(blocks).slice(0, LEXICON_LIMITS.maxTermsPerClassroom);
-    const [page, terms] = await Promise.all([
-      prisma.page.findFirst({
-        where: { id: pageId, classroom_id: classroomId },
-        select: { id: true },
-      }),
+    const terms =
       ids.length > 0
-        ? prisma.lexiconTerm.findMany({
+        ? await prisma.lexiconTerm.findMany({
             where: { classroom_id: classroomId, id: { in: ids } },
             select: { id: true },
           })
-        : Promise.resolve([]),
-    ]);
-    if (!page) return;
+        : [];
 
-    const clear = prisma.lexiconTermUse.deleteMany({ where: { page_id: pageId } });
+    const clear = prisma.lexiconTermUse.deleteMany({
+      where: { page_id: pageId, classroom_id: classroomId },
+    });
     if (terms.length === 0) {
       await clear;
       return;
@@ -940,8 +966,9 @@ export const recordTermUses = async ({
 
 /**
  * `recordTermUses` from a page's `content.json` text (the `{ blocks }` wrapper
- * or a bare blocks array). Text that is not a page document records nothing,
- * so a bad read never clears a page's uses. Never throws.
+ * or a bare blocks array, read by `parseBlocksStrict`). Text that is not a
+ * page document records nothing, so a bad read never clears a page's uses.
+ * Never throws.
  */
 export const recordTermUsesFromContent = async ({
   classroomId,
@@ -953,19 +980,7 @@ export const recordTermUsesFromContent = async ({
   content: string | null | undefined;
 }): Promise<void> => {
   if (typeof content !== 'string' || content === '') return;
-  let blocks: unknown;
-  try {
-    const parsed: unknown = JSON.parse(content);
-    if (Array.isArray(parsed)) blocks = parsed;
-    else if (
-      parsed &&
-      typeof parsed === 'object' &&
-      Array.isArray((parsed as { blocks?: unknown }).blocks)
-    ) {
-      blocks = (parsed as { blocks: unknown[] }).blocks;
-    } else return;
-  } catch {
-    return;
-  }
+  const blocks = parseBlocksStrict(content);
+  if (!blocks) return;
   await recordTermUses({ classroomId, pageId, blocks });
 };

@@ -962,9 +962,14 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
     });
   } catch (error) {
     const status = (error as { status?: number }).status;
+    // The save refused a lexicon term mark the page already held (a 422 too,
+    // never a race): nothing was written, and the registry answers it as
+    // TERMS_NOT_WRITABLE.
+    const termsRefused = (error as { code?: unknown }).code === 'TERMS_NOT_WRITABLE';
     // 409 = optimistic-lock loss; 422 on a create = a concurrent creator won
     // the sha-less create race — both mean "re-read for a fresh sha".
-    if (status === 409 || (isCreate && status === 422)) {
+    const conflict = status === 409 || (isCreate && status === 422 && !termsRefused);
+    if (conflict || termsRefused) {
       // The branch was created by THIS apply and the save failed — delete
       // the fresh (empty) branch so it doesn't strand the page in preview
       // mode with no pending edits. Best-effort.
@@ -979,7 +984,7 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
           );
         }
       }
-      throw contentConflict(conflictAt);
+      if (conflict) throw contentConflict(conflictAt);
     }
     throw error;
   }

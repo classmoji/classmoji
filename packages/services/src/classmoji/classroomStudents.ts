@@ -8,8 +8,9 @@
 import getPrisma from '@classmoji/database';
 import type { Role } from '@classmoji/database/client';
 
-/** Roles that make a member part of the teaching team. */
-export const TEACHING_TEAM_ROLES: readonly Role[] = ['OWNER', 'TEACHER', 'ASSISTANT'];
+import { TEACHING_TEAM_ROLES } from './sectionViewerRule.ts';
+
+export { TEACHING_TEAM_ROLES };
 
 /** The classroom's current students and current teaching team (user ids, disjoint). */
 export const currentMembers = async (

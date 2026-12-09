@@ -15,8 +15,11 @@
  *   - `canRead` (any member, pending invites included): every term.
  *   - `canWrite` (accepted OWNER, TEACHER, ASSISTANT): creates, edits,
  *     deletes. A pending teaching-team invite is refused (`role`).
- *   - `canKnow` (accepted, any role): ticks "Know it". A pending invite gets
- *     "not found", as page_section_check answers it.
+ *   - `canKnow` (accepted, any role): ticks "Know it". A pending invite is
+ *     refused (`role`).
+ * A refusal the lexicon rule decides is recorded as the role that rule read
+ * (`refusalRole`): the caller's accepted role, or for a caller with none,
+ * their pending one; never a pending higher invite the registry picked.
  * The read passes the token's role ceiling (Ask Moji opened as a lower role),
  * so the module, pages and drafts it shows are that view's.
  *
@@ -31,23 +34,29 @@
  * ── Scoping ───────────────────────────────────────────────────────────────
  * Every service call names the classroom the registry resolved; the service
  * answers NOT_FOUND for a term of another classroom, and the tool then tells a
- * missing term from another classroom's (`termNotFound`) only to record the
- * second as `other_classroom`: both answer the same.
+ * missing term from another classroom's (`refuseUnknownTerm`) only to record
+ * the second as `other_classroom`: both answer the same. A module or related
+ * term of another classroom given to a create or update is answered as an id
+ * that exists nowhere (`INVALID_TERM`), recorded the same way (the service's
+ * `otherClassroom`).
  *
  * ── Audit ─────────────────────────────────────────────────────────────────
  * The lexicon service writes each change's row (resource LEXICON, ids, counts
  * and lengths; never the definition) for the actor the tool passes: the
  * caller as their ACCEPTED role. A call that changed nothing writes none.
- * `lexicon_list` writes none: course content and the caller's own ticks.
+ * `lexicon_list` is course content and the caller's own ticks, and writes no
+ * row, except under View as: when the list carries the viewed user's ticks,
+ * one VIEW row (as the page reader's View as load writes).
  *
- * Impersonation: a write tool needs an OAuth token with the `write` scope,
- * which better-auth refuses to issue while a platform admin views as someone
- * (`packages/auth/src/appConnectionGuard.ts`), and Ask Moji's minted tokens
- * are read-only, so no write here runs under View as (as for page sections).
+ * View as: every write is refused for a token minted while a platform admin
+ * views as the user (`IMPERSONATED`, recorded `impersonating`). Such a token
+ * is Ask Moji's and read-only, and better-auth issues no `write` token then
+ * (`packages/auth/src/appConnectionGuard.ts`); the handlers refuse it too.
  */
 
 import { z } from 'zod';
 import getPrisma from '@classmoji/database';
+import type { Role } from '@classmoji/database/client';
 import { ClassmojiService } from '@classmoji/services';
 import { LEXICON_LIMITS } from '@classmoji/utils';
 import { uuidString } from '@classmoji/utils/zod-formats';
@@ -57,12 +66,13 @@ import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import { MEMBER } from '../resources/shape.ts';
 import {
   TEACHING_TEAM,
-  foreignNotFound,
+  assertRowInClassroom,
   noteServiceAudit,
   ok,
   requireClassroomCtx,
   scopedNotFound,
   serviceActor,
+  writeAudit,
 } from './shared.ts';
 
 type LexiconViewer = Awaited<ReturnType<typeof ClassmojiService.lexicon.lexiconViewer>>;
@@ -84,51 +94,111 @@ async function viewerFor(ctx: ToolContext): Promise<LexiconViewer> {
 }
 
 /**
- * The accepted teaching team only, and the mutation rule as their ACCEPTED
- * role. Returns that role, the one the audit row is written as.
+ * No write under View as (a token minted while a platform admin views as the
+ * user), as the web refuses one.
  */
-function writerRole(viewer: LexiconViewer, ctx: ToolContext) {
-  const classroom = requireClassroomCtx(ctx);
-  if (!viewer.canWrite || !viewer.acceptedRole) {
+function refuseViewAs(ctx: ToolContext): void {
+  if (ctx.viewer.impersonatedBy) {
     throw new ToolError(
       'forbidden',
-      'Only accepted members of the teaching team can change the class lexicon. ' +
-        'Accept the invitation to this class first.',
-      'INVITE_NOT_ACCEPTED',
+      'The class lexicon is read-only while viewing as someone else',
+      'IMPERSONATED',
       undefined,
-      { refusal: 'role' }
+      { refusal: 'impersonating' }
     );
   }
-  assertMutationAllowed({ status: classroom.status, role: viewer.acceptedRole });
-  return viewer.acceptedRole;
+}
+
+/** `error`, a refusal, recorded as `role` (the role the lexicon rule read). */
+function recordedAs(error: unknown, role: Role): unknown {
+  if (error instanceof ToolError) error.refusalRole = role;
+  return error;
 }
 
 /**
- * The answer for a term id the service did not find in this classroom: the
- * same for a missing term and another classroom's, the second recorded as
- * `other_classroom` (one id-only read, on this path only).
+ * A caller whose lexicon role is only a pending invite: refused (`role`) and
+ * recorded as the role the rule read, the accepted one or else the pending
+ * one, never the registry's.
  */
-async function termNotFound(termId: string, ctx: ToolContext): Promise<ToolError> {
-  const { classroomId } = requireClassroomCtx(ctx);
+function inviteNotAccepted(viewer: LexiconViewer, message: string): ToolError {
+  return new ToolError('forbidden', message, 'INVITE_NOT_ACCEPTED', undefined, {
+    refusal: 'role',
+    refusalRole: viewer.acceptedRole ?? viewer.role ?? undefined,
+  });
+}
+
+/**
+ * The accepted teaching team only, and the mutation rule as their ACCEPTED
+ * role. Returns that role, the one the audit row is written as; a refusal is
+ * recorded as it too.
+ */
+function writerRole(viewer: LexiconViewer, ctx: ToolContext) {
+  const classroom = requireClassroomCtx(ctx);
+  const role = viewer.acceptedRole;
+  if (!viewer.canWrite || !role) {
+    throw inviteNotAccepted(
+      viewer,
+      'Only accepted members of the teaching team can change the class lexicon. ' +
+        'Accept the invitation to this class first.'
+    );
+  }
+  try {
+    assertMutationAllowed({ status: classroom.status, role });
+  } catch (error) {
+    throw recordedAs(error, role);
+  }
+  return role;
+}
+
+/**
+ * Refuse a term id the service did not find in this classroom: the same
+ * answer for a missing term and another classroom's, the second recorded as
+ * `other_classroom`, as the caller's accepted `role` (one id-only read, on
+ * this path only). Always throws.
+ */
+async function refuseUnknownTerm(termId: string, ctx: ToolContext, role: Role): Promise<never> {
   const row = await getPrisma().lexiconTerm.findUnique({
     where: { id: termId },
     select: { classroom_id: true },
   });
-  return row && row.classroom_id !== classroomId ? foreignNotFound('Term') : scopedNotFound('Term');
+  try {
+    assertRowInClassroom(row, row?.classroom_id, ctx, 'Term');
+  } catch (error) {
+    throw recordedAs(error, role);
+  }
+  // In this classroom after all: deleted since the service looked.
+  throw scopedNotFound('Term');
 }
 
-/** A lexicon service refusal as the tool's answer; anything else is rethrown. */
-async function lexiconError(error: unknown, ctx: ToolContext, termId?: string): Promise<unknown> {
+/**
+ * A lexicon service refusal as the tool's answer (a recorded one as the
+ * caller's accepted `role`); anything else is rethrown.
+ */
+async function lexiconError(
+  error: unknown,
+  ctx: ToolContext,
+  role: Role,
+  termId?: string
+): Promise<unknown> {
   if (!ClassmojiService.lexicon.isLexiconError(error)) return error;
   switch (error.code) {
     case 'NOT_FOUND':
-      return termId ? termNotFound(termId, ctx) : scopedNotFound('Term');
+      if (termId) await refuseUnknownTerm(termId, ctx, role);
+      return scopedNotFound('Term');
     case 'DUPLICATE_TERM':
       return new ToolError('invalid_params', error.message, 'DUPLICATE_TERM');
     case 'LIMIT':
       return new ToolError('invalid_params', error.message, 'LEXICON_FULL');
     default:
-      return new ToolError('invalid_params', error.message, 'INVALID_TERM');
+      // A module or related term of another classroom answers as an id that
+      // exists nowhere, and is recorded.
+      return new ToolError(
+        'invalid_params',
+        error.message,
+        'INVALID_TERM',
+        undefined,
+        error.otherClassroom ? { refusal: 'other_classroom', refusalRole: role } : undefined
+      );
   }
 }
 
@@ -211,6 +281,22 @@ export const lexiconListTool: ToolDefinition<ListArgs> = {
       q: args.q ?? null,
       moduleId: args.module ?? null,
     });
+    // View as: the list carries the viewed user's own ticks (an accepted
+    // member's), so the read is recorded, as their accepted role. Ids and
+    // counts only, never the search text. A list without ticks writes none.
+    if (ctx.viewer.impersonatedBy && viewer.canKnow && viewer.acceptedRole) {
+      await writeAudit(ctx, {
+        role: viewer.acceptedRole,
+        resource_type: 'LEXICON',
+        resource_id: classroomId,
+        action: 'VIEW',
+        data: {
+          tool: 'lexicon_list',
+          term_count: terms.length,
+          ...(args.module ? { module_id: args.module } : {}),
+        },
+      });
+    }
     return ok({ count: terms.length, terms: terms.map(presentTerm) });
   },
 };
@@ -250,25 +336,27 @@ export const lexiconTermCreateTool: ToolDefinition<CreateArgs> = {
   },
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
+    refuseViewAs(ctx);
     const viewer = await viewerFor(ctx);
     const role = writerRole(viewer, ctx);
     try {
+      // An omitted (undefined) field takes the service's default.
       const { audit, ...term } = await ClassmojiService.lexicon.createTerm({
         classroomId,
         input: {
           term: args.term,
           definition: args.definition,
-          ...(args.aliases !== undefined ? { aliases: args.aliases } : {}),
-          ...(args.example !== undefined ? { example: args.example } : {}),
-          ...(args.module_id !== undefined ? { module_id: args.module_id } : {}),
-          ...(args.related_ids !== undefined ? { related_ids: args.related_ids } : {}),
+          aliases: args.aliases,
+          example: args.example,
+          module_id: args.module_id,
+          related_ids: args.related_ids,
         },
         actor: { ...serviceActor(ctx, 'lexicon_term_create'), role },
       });
       noteServiceAudit(ctx, audit);
       return ok({ term: presentTerm(term) });
     } catch (error) {
-      throw await lexiconError(error, ctx);
+      throw await lexiconError(error, ctx, role);
     }
   },
 };
@@ -312,27 +400,29 @@ export const lexiconTermUpdateTool: ToolDefinition<UpdateArgs> = {
   },
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
+    refuseViewAs(ctx);
     const viewer = await viewerFor(ctx);
     const role = writerRole(viewer, ctx);
     const termId = args.term_id;
     try {
+      // An omitted (undefined) field keeps its value.
       const { term, changed, audit } = await ClassmojiService.lexicon.updateTerm({
         classroomId,
         termId,
         input: {
-          ...(args.term !== undefined ? { term: args.term } : {}),
-          ...(args.definition !== undefined ? { definition: args.definition } : {}),
-          ...(args.aliases !== undefined ? { aliases: args.aliases } : {}),
-          ...(args.example !== undefined ? { example: args.example } : {}),
-          ...(args.module_id !== undefined ? { module_id: args.module_id } : {}),
-          ...(args.related_ids !== undefined ? { related_ids: args.related_ids } : {}),
+          term: args.term,
+          definition: args.definition,
+          aliases: args.aliases,
+          example: args.example,
+          module_id: args.module_id,
+          related_ids: args.related_ids,
         },
         actor: { ...serviceActor(ctx, 'lexicon_term_update'), role },
       });
       noteServiceAudit(ctx, audit);
       return ok({ term: presentTerm(term), changed });
     } catch (error) {
-      throw await lexiconError(error, ctx, termId);
+      throw await lexiconError(error, ctx, role, termId);
     }
   },
 };
@@ -361,6 +451,7 @@ export const lexiconTermDeleteTool: ToolDefinition<DeleteArgs> = {
   },
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
+    refuseViewAs(ctx);
     const viewer = await viewerFor(ctx);
     const role = writerRole(viewer, ctx);
     const { deleted, usedOnPages, audit } = await ClassmojiService.lexicon.deleteTerm({
@@ -370,7 +461,7 @@ export const lexiconTermDeleteTool: ToolDefinition<DeleteArgs> = {
     });
     noteServiceAudit(ctx, audit);
     // Nothing deleted: no such term in this classroom (or already gone).
-    if (!deleted) throw await termNotFound(args.term_id, ctx);
+    if (!deleted) await refuseUnknownTerm(args.term_id, ctx, role);
     return ok({ term_id: args.term_id, deleted, used_on_pages: usedOnPages });
   },
 };
@@ -402,22 +493,30 @@ export const lexiconKnowSetTool: ToolDefinition<KnowArgs> = {
   },
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
+    refuseViewAs(ctx);
     const viewer = await viewerFor(ctx);
     // Accepted members only: a pending invite reads the lexicon but keeps no
-    // ticks, and is answered as page_section_check answers it.
-    if (!viewer.canKnow || !viewer.acceptedRole) throw scopedNotFound('Term');
+    // ticks.
+    const role = viewer.acceptedRole;
+    if (!viewer.canKnow || !role) {
+      throw inviteNotAccepted(
+        viewer,
+        'Only accepted members of this class can mark terms known. ' +
+          'Accept the invitation to this class first.'
+      );
+    }
     try {
       const { changed, audit } = await ClassmojiService.lexicon.setKnown({
         classroomId,
         termId: args.term_id,
         userId: ctx.viewer.userId,
         known: args.known,
-        actor: { ...serviceActor(ctx, 'lexicon_know_set'), role: viewer.acceptedRole },
+        actor: { ...serviceActor(ctx, 'lexicon_know_set'), role },
       });
       noteServiceAudit(ctx, audit);
       return ok({ term_id: args.term_id, known: args.known, changed });
     } catch (error) {
-      throw await lexiconError(error, ctx, args.term_id);
+      throw await lexiconError(error, ctx, role, args.term_id);
     }
   },
 };

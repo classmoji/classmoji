@@ -2310,7 +2310,6 @@ model LexiconTerm {
   knows      LexiconTermKnow[]
   uses       LexiconTermUse[]
 
-  @@index([classroom_id])
   @@index([module_id])
   @@index([created_by_id])
   @@index([updated_by_id])

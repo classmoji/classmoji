@@ -9,7 +9,9 @@
  *   - accepting a preview (which never goes through `savePageContent`);
  *
  * and never for a preview-branch save, a call without the bytes, or a file
- * that is not the page's content.json. The recorder itself (scoping, never
+ * that is not the page's content.json. A page save refuses a document carrying
+ * a term mark (pageContent.termRefusal.test.ts), so its hook is shown on a
+ * plain document; the other paths take the marked one. The recorder itself (scoping, never
  * throwing) is lexicon.service.test.ts and lexicon.integration.test.ts; the
  * class-to-class import's hook is lexicon.importHook.test.ts.
  */
@@ -107,6 +109,10 @@ const classroom = {
 };
 const page = { id: 'page-1', title: 'Lab 1', content_path: 'pages/lab-1', classroom };
 
+const plainBlocks = [
+  { id: 'b1', type: 'paragraph', content: [{ type: 'text', text: 'closure', styles: {} }] },
+];
+
 const termBlocks = [
   {
     id: 'b1',
@@ -146,16 +152,16 @@ describe('a page save', () => {
       await new Promise(resolve => setTimeout(resolve, 5));
       finished = true;
     });
-    await savePageContent(page, termBlocks);
+    await savePageContent(page, plainBlocks);
     expect(finished).toBe(true);
     expect(recordUses).toHaveBeenCalledTimes(1);
     const [arg] = recordUses.mock.calls[0]!;
     expect(arg).toMatchObject({ classroomId: CLASSROOM_ID, pageId: 'page-1' });
-    expect(JSON.parse(arg.content).blocks[0].content[0].styles.term).toBe(TERM);
+    expect(arg.content).toBe(putMock.mock.calls[0]![0].content);
   });
 
   it('records nothing for a preview-branch save', async () => {
-    await savePageContent(page, termBlocks, { branch: previewBranchName('pages/lab-1') });
+    await savePageContent(page, plainBlocks, { branch: previewBranchName('pages/lab-1') });
     expect(recordUses).not.toHaveBeenCalled();
   });
 });

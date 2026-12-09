@@ -13,8 +13,9 @@
  * the stand-in's `auditLog.create` calls.
  *
  * The handlers run directly with a hand-built context (the registry's role
- * gate through `requireRole`), and a few calls go through the real registry
- * on an McpServer to show the LOCKED classroom's mutation gate.
+ * gate through `requireRole`), and some calls go through the real registry
+ * on an McpServer: the LOCKED classroom's mutation gate, and the refusal rows
+ * the registry records (their role is the lexicon rule's, not the registry's).
  */
 
 import { readFileSync } from 'node:fs';
@@ -176,7 +177,7 @@ let uses: Row[] = [];
 let auditRows: Row[] = [];
 let failAuditWrites = false;
 
-/** Equality, `{ in: [...] }`, and the `page` relation filter: what the service uses. */
+/** Equality, `{ in: [...] }`, `{ not: x }` and the `page` relation filter: what the service uses. */
 function matches(row: Row, where: Row | undefined): boolean {
   for (const [key, value] of Object.entries(where ?? {})) {
     if (key === 'page') {
@@ -186,6 +187,10 @@ function matches(row: Row, where: Row | undefined): boolean {
     }
     if (value && typeof value === 'object' && 'in' in (value as Row)) {
       if (!((value as { in: unknown[] }).in ?? []).includes(row[key])) return false;
+      continue;
+    }
+    if (value && typeof value === 'object' && 'not' in (value as Row)) {
+      if (row[key] === (value as { not: unknown }).not) return false;
       continue;
     }
     if (row[key] !== value) return false;
@@ -289,6 +294,11 @@ function installDatabase(): void {
             return { term_id: row.term_id, page: { id: page.id, title: page.title } };
           }),
       count: (args: { where?: Row }) => uses.filter(row => matches(row, args.where)).length,
+      deleteMany: (args: { where: Row }) => {
+        const before = uses.length;
+        uses = uses.filter(row => !matches(row, args.where));
+        return { count: before - uses.length };
+      },
     },
     auditLog: {
       create: (args: { data: Row }) => {
@@ -325,6 +335,8 @@ beforeEach(() => {
   installDatabase();
 });
 
+const ADMIN = 'user-platform-admin';
+
 const ctxFor = (
   userId: string,
   role: Role,
@@ -332,14 +344,16 @@ const ctxFor = (
     classroomId = CLASS_A,
     status = 'ACTIVE',
     roleCeiling,
-  }: { classroomId?: string; status?: string; roleCeiling?: Role } = {}
+    impersonatedBy,
+  }: { classroomId?: string; status?: string; roleCeiling?: Role; impersonatedBy?: string } = {}
 ): ToolContext =>
   ({
     viewer: {
       userId,
       clientId: 'client-1',
       scopes: new Set(['read', 'write']),
-      ...(roleCeiling ? { roleCeiling } : {}),
+      roleCeiling,
+      impersonatedBy,
     },
     classroom: {
       classroomId,
@@ -382,6 +396,54 @@ type TermOut = {
   definition: string;
 };
 const termsOf = (payload: Record<string, unknown>) => payload.terms as TermOut[];
+
+/** The registry's tools: registered once, for every call made through `callAs`. */
+beforeAll(() => {
+  for (const def of [
+    lexiconListTool,
+    lexiconTermCreateTool,
+    lexiconTermUpdateTool,
+    lexiconTermDeleteTool,
+    lexiconKnowSetTool,
+  ]) {
+    registerToolDefinition(def as unknown as ToolDefinition<never>);
+  }
+});
+
+/** One call through the real registry (role gate, mutation gate, refusal rows). */
+async function callAs(
+  userId: string,
+  name: string,
+  args: Record<string, unknown>,
+  { impersonatedBy }: { impersonatedBy?: string } = {}
+) {
+  const server = buildMcpServer({
+    userId,
+    clientId: 'lexicon-test',
+    scopes: new Set(['read', 'write']),
+    impersonatedBy,
+  } as never);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'lexicon-test', version: '0.0.0' });
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  const result = (await client.callTool({ name, arguments: args })) as {
+    isError?: boolean;
+    content: Array<{ text: string }>;
+  };
+  return { isError: Boolean(result.isError), body: payloadOf(result) };
+}
+
+/** The ACCESS_DENIED row the registry wrote for one refused call. */
+const deniedRow = (userId: string, role: Role, tool: string, reason: string) =>
+  expect.objectContaining({
+    user_id: userId,
+    classroom_id: CLASS_A,
+    role,
+    resource_type: 'CLASSROOM',
+    resource_id: CLASS_A,
+    action: 'ACCESS_DENIED',
+    data: expect.objectContaining({ tool, reason }),
+  });
 
 /** The row with `id` in `rows`; fails the test when there is none. */
 function byId<T extends { id?: unknown }>(rows: T[], id: string): T {
@@ -632,6 +694,26 @@ describe('lexicon_term_create', () => {
     expect(auditRows[0]).toMatchObject({ role: 'TEACHER', action: 'CREATE' });
   });
 
+  it("records a pending invite's refusal as the role the lexicon rule read", async () => {
+    // Accepted STUDENT with a pending TEACHER invite: the registry runs the
+    // call as TEACHER; the row names the accepted STUDENT.
+    const args = {
+      classroom: `org/${CLASS_A}`,
+      term: 'Callback',
+      definition: 'A function passed to another.',
+    };
+    const mixed = await callAs(STUDENT_PENDING_TEACHER, 'lexicon_term_create', args);
+    expect(mixed.body).toMatchObject({ error: 'forbidden', code: 'INVITE_NOT_ACCEPTED' });
+    // Only a pending TEACHER invite: no accepted role, so the pending one.
+    const pending = await callAs(PENDING_TEACHER, 'lexicon_term_create', args);
+    expect(pending.body).toMatchObject({ error: 'forbidden', code: 'INVITE_NOT_ACCEPTED' });
+    expect(auditRows).toEqual([
+      deniedRow(STUDENT_PENDING_TEACHER, 'STUDENT', 'lexicon_term_create', 'role'),
+      deniedRow(PENDING_TEACHER, 'TEACHER', 'lexicon_term_create', 'role'),
+    ]);
+    expect(prismaCallsFor('lexiconTerm', 'create')).toHaveLength(0);
+  });
+
   it('refuses a pending teaching-team invite (recorded as role), writing nothing', async () => {
     for (const [user, role] of [
       [PENDING_TEACHER, 'TEACHER'],
@@ -657,14 +739,63 @@ describe('lexicon_term_create', () => {
     expect((payload.term as TermOut).term).toBe('Closure');
   });
 
-  it("refuses another classroom's module and related term as unknown", async () => {
-    expect(
-      await refusalOf(() => create(ctxFor(TEACHER, 'TEACHER'), { module_id: MOD_B }))
-    ).toMatchObject({ error: 'invalid_params', code: 'INVALID_TERM' });
-    expect(
-      await refusalOf(() => create(ctxFor(TEACHER, 'TEACHER'), { related_ids: [TERM_B] }))
-    ).toMatchObject({ error: 'invalid_params', code: 'INVALID_TERM' });
+  it("answers another classroom's module and related term exactly like missing ones, and records only those", async () => {
+    const teacher = () => ctxFor(TEACHER, 'TEACHER');
+    const foreignModule = await refusalOf(() => create(teacher(), { module_id: MOD_B }));
+    const missingModule = await refusalOf(() => create(teacher(), { module_id: randomUUID() }));
+    expect(foreignModule).toMatchObject({ error: 'invalid_params', code: 'INVALID_TERM' });
+    expect(foreignModule.refusal).toBe('other_classroom');
+    expect(missingModule.refusal).toBeUndefined();
+    expect({ ...foreignModule, refusal: undefined }).toEqual(missingModule);
+
+    const foreignRelated = await refusalOf(() => create(teacher(), { related_ids: [TERM_B] }));
+    const missingRelated = await refusalOf(() => create(teacher(), { related_ids: [MISSING] }));
+    expect(foreignRelated).toMatchObject({ error: 'invalid_params', code: 'INVALID_TERM' });
+    expect(foreignRelated.refusal).toBe('other_classroom');
+    expect(missingRelated.refusal).toBeUndefined();
+    expect({ ...foreignRelated, refusal: undefined }).toEqual(missingRelated);
+
     expect(prismaCallsFor('lexiconTerm', 'create')).toHaveLength(0);
+  });
+
+  it("records another classroom's module through the registry as other_classroom", async () => {
+    const { isError, body } = await callAs(TEACHER, 'lexicon_term_create', {
+      classroom: `org/${CLASS_A}`,
+      term: 'Callback',
+      definition: 'A function passed to another.',
+      module_id: MOD_B,
+    });
+    expect(isError).toBe(true);
+    expect(body).toMatchObject({ error: 'invalid_params', code: 'INVALID_TERM' });
+    expect(auditRows).toEqual([
+      deniedRow(TEACHER, 'TEACHER', 'lexicon_term_create', 'other_classroom'),
+    ]);
+  });
+
+  it('records other_classroom as the accepted role, not a pending higher invite', async () => {
+    // The registry runs these calls as OWNER and TEACHER (pending invites).
+    await callAs(TEACHER_PENDING_OWNER, 'lexicon_term_create', {
+      classroom: `org/${CLASS_A}`,
+      term: 'Callback',
+      definition: 'A function passed to another.',
+      module_id: MOD_B,
+    });
+    await callAs(TEACHER_PENDING_OWNER, 'lexicon_term_update', {
+      classroom: `org/${CLASS_A}`,
+      term_id: TERM_B,
+      definition: 'Hijacked.',
+    });
+    await callAs(STUDENT_PENDING_TEACHER, 'lexicon_know_set', {
+      classroom: `org/${CLASS_A}`,
+      term_id: TERM_B,
+      known: true,
+    });
+    expect(auditRows).toEqual([
+      deniedRow(TEACHER_PENDING_OWNER, 'TEACHER', 'lexicon_term_create', 'other_classroom'),
+      deniedRow(TEACHER_PENDING_OWNER, 'TEACHER', 'lexicon_term_update', 'other_classroom'),
+      deniedRow(STUDENT_PENDING_TEACHER, 'STUDENT', 'lexicon_know_set', 'other_classroom'),
+    ]);
+    expect(knows).toEqual([]);
   });
 
   it('refuses at the classroom cap', async () => {
@@ -708,28 +839,6 @@ describe('a LOCKED classroom', () => {
   });
 
   describe('through the registry', () => {
-    beforeAll(() => {
-      for (const def of [lexiconTermCreateTool, lexiconTermDeleteTool, lexiconKnowSetTool]) {
-        registerToolDefinition(def as unknown as ToolDefinition<never>);
-      }
-    });
-
-    async function callAs(userId: string, name: string, args: Record<string, unknown>) {
-      const server = buildMcpServer({
-        userId,
-        clientId: 'lexicon-test',
-        scopes: new Set(['read', 'write']),
-      } as never);
-      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-      const client = new Client({ name: 'lexicon-test', version: '0.0.0' });
-      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-      const result = (await client.callTool({ name, arguments: args })) as {
-        isError?: boolean;
-        content: Array<{ text: string }>;
-      };
-      return { isError: Boolean(result.isError), body: payloadOf(result) };
-    }
-
     beforeEach(() => {
       state.classroomStatus = 'LOCKED';
     });
@@ -743,16 +852,24 @@ describe('a LOCKED classroom', () => {
       expect(body).toMatchObject({ error: 'forbidden', code: 'CLASSROOM_LOCKED' });
       expect(terms.some(t => t.id === TERM_CLOSURE)).toBe(true);
       expect(auditRows).toEqual([
-        expect.objectContaining({
-          user_id: TEACHER,
-          role: 'TEACHER',
-          action: 'ACCESS_DENIED',
-          data: expect.objectContaining({
-            tool: 'lexicon_term_delete',
-            reason: 'classroom_locked',
-          }),
-        }),
+        deniedRow(TEACHER, 'TEACHER', 'lexicon_term_delete', 'classroom_locked'),
       ]);
+    });
+
+    it('records a refused pending owner as the accepted teacher they are, not as OWNER', async () => {
+      // The registry runs the call as OWNER (the pending invite) and lets it
+      // through the LOCKED gate; the lexicon rule refuses it as TEACHER.
+      const { isError, body } = await callAs(TEACHER_PENDING_OWNER, 'lexicon_term_create', {
+        classroom: `org/${CLASS_A}`,
+        term: 'Callback',
+        definition: 'A function passed to another.',
+      });
+      expect(isError).toBe(true);
+      expect(body).toMatchObject({ error: 'forbidden', code: 'CLASSROOM_LOCKED' });
+      expect(auditRows).toEqual([
+        deniedRow(TEACHER_PENDING_OWNER, 'TEACHER', 'lexicon_term_create', 'classroom_locked'),
+      ]);
+      expect(prismaCallsFor('lexiconTerm', 'create')).toHaveLength(0);
     });
 
     it('lets a student tick "Know it" (reader state)', async () => {
@@ -845,6 +962,19 @@ describe('lexicon_term_update', () => {
     expect(missing.refusal).toBeUndefined();
     expect(byId(terms, TERM_B).definition).toBe('The meaning of Closure.');
     expect(auditRows).toEqual([]);
+  });
+
+  it("answers another classroom's module like a missing one, and changes nothing", async () => {
+    const foreign = await refusalOf(() =>
+      update(ctxFor(TEACHER, 'TEACHER'), { term_id: TERM_CLOSURE, module_id: MOD_B })
+    );
+    const missing = await refusalOf(() =>
+      update(ctxFor(TEACHER, 'TEACHER'), { term_id: TERM_CLOSURE, module_id: randomUUID() })
+    );
+    expect(foreign).toMatchObject({ error: 'invalid_params', refusal: 'other_classroom' });
+    expect({ ...foreign, refusal: undefined }).toEqual(missing);
+    expect(byId(terms, TERM_CLOSURE).module_id).toBe(MOD_A);
+    expect(prismaCallsFor('lexiconTerm', 'updateMany')).toHaveLength(0);
   });
 
   it('refuses renaming onto another term of the class', async () => {
@@ -947,13 +1077,29 @@ describe('lexicon_know_set', () => {
     expect(auditRows[0]).toMatchObject({ user_id: STUDENT_PENDING_TEACHER, role: 'STUDENT' });
   });
 
-  it('answers a pending invite as not found, and keeps no tick', async () => {
+  it('refuses a pending invite (role), and keeps no tick', async () => {
     const refusal = await refusalOf(() =>
       know(ctxFor(PENDING_STUDENT, 'STUDENT'), TERM_CLOSURE, true)
     );
-    expect(refusal.error).toBe('not_found');
+    expect(refusal).toMatchObject({
+      error: 'forbidden',
+      code: 'INVITE_NOT_ACCEPTED',
+      refusal: 'role',
+    });
     expect(knows).toEqual([]);
     expect(prismaCallsFor('lexiconTermKnow', 'createMany')).toHaveLength(0);
+  });
+
+  it("records a pending invite's refusal through the registry, as its role", async () => {
+    const { isError, body } = await callAs(PENDING_STUDENT, 'lexicon_know_set', {
+      classroom: `org/${CLASS_A}`,
+      term_id: TERM_CLOSURE,
+      known: true,
+    });
+    expect(isError).toBe(true);
+    expect(body).toMatchObject({ error: 'forbidden', code: 'INVITE_NOT_ACCEPTED' });
+    expect(auditRows).toEqual([deniedRow(PENDING_STUDENT, 'STUDENT', 'lexicon_know_set', 'role')]);
+    expect(knows).toEqual([]);
   });
 
   it("answers another classroom's term like a missing one", async () => {
@@ -970,5 +1116,123 @@ describe('lexicon_know_set', () => {
     expect((await know(ctx, TERM_CLOSURE, true)).changed).toBe(true);
     expect(ctx.auditIncomplete).toBe(true);
     expect(knows).toHaveLength(1);
+  });
+});
+
+// ─── View as ────────────────────────────────────────────────────────────────
+
+describe('View as (a token minted while a platform admin views as the user)', () => {
+  const viewingAs = (userId: string, role: Role) => ctxFor(userId, role, { impersonatedBy: ADMIN });
+
+  it('refuses every write, writing nothing', async () => {
+    const calls: Array<[ToolDefinition<never>, Record<string, unknown>, ToolContext]> = [
+      [
+        lexiconTermCreateTool as never,
+        { term: 'Callback', definition: 'A function.' },
+        viewingAs(TEACHER, 'TEACHER'),
+      ],
+      [
+        lexiconTermUpdateTool as never,
+        { term_id: TERM_CLOSURE, definition: 'Hijacked.' },
+        viewingAs(TEACHER, 'TEACHER'),
+      ],
+      [lexiconTermDeleteTool as never, { term_id: TERM_CLOSURE }, viewingAs(OWNER, 'OWNER')],
+      [
+        lexiconKnowSetTool as never,
+        { term_id: TERM_CLOSURE, known: true },
+        viewingAs(STUDENT_A, 'STUDENT'),
+      ],
+    ];
+    for (const [tool, args, ctx] of calls) {
+      const refusal = await refusalOf(() =>
+        tool.handler({ classroom: 'org/a', ...args } as never, ctx)
+      );
+      expect(refusal, tool.name).toMatchObject({
+        error: 'forbidden',
+        code: 'IMPERSONATED',
+        refusal: 'impersonating',
+      });
+    }
+    expect(byId(terms, TERM_CLOSURE).definition).toBe(
+      'A function together with the variables it captured.'
+    );
+    expect(terms).toHaveLength(4);
+    expect(knows).toEqual([]);
+    expect(auditRows).toEqual([]);
+  });
+
+  it('records the refusal through the registry, naming the admin', async () => {
+    const { isError, body } = await callAs(
+      STUDENT_A,
+      'lexicon_know_set',
+      { classroom: `org/${CLASS_A}`, term_id: TERM_CLOSURE, known: true },
+      { impersonatedBy: ADMIN }
+    );
+    expect(isError).toBe(true);
+    expect(body).toMatchObject({ error: 'forbidden', code: 'IMPERSONATED' });
+    expect(auditRows).toEqual([
+      expect.objectContaining({
+        user_id: STUDENT_A,
+        role: 'STUDENT',
+        action: 'ACCESS_DENIED',
+        data: expect.objectContaining({
+          tool: 'lexicon_know_set',
+          reason: 'impersonating',
+          impersonated_by: ADMIN,
+        }),
+      }),
+    ]);
+    expect(knows).toEqual([]);
+  });
+
+  it("records lexicon_list's read of the viewed user's ticks (one VIEW row, never the search)", async () => {
+    knows = [{ id: 'k1', term_id: TERM_CLOSURE, user_id: STUDENT_A, classroom_id: CLASS_A }];
+    const out = termsOf(
+      await list(viewingAs(STUDENT_A, 'STUDENT'), { q: 'SECRET-SEARCH', module: MOD_A })
+    );
+    expect(out).toHaveLength(0);
+    const payload = await list(viewingAs(STUDENT_A, 'STUDENT'));
+    expect(byId(termsOf(payload), TERM_CLOSURE).known).toBe(true);
+    expect(auditRows).toEqual([
+      expect.objectContaining({
+        user_id: STUDENT_A,
+        classroom_id: CLASS_A,
+        role: 'STUDENT',
+        resource_type: 'LEXICON',
+        resource_id: CLASS_A,
+        action: 'VIEW',
+        data: expect.objectContaining({
+          tool: 'lexicon_list',
+          via: 'mcp',
+          module_id: MOD_A,
+          term_count: 0,
+          impersonated_by: ADMIN,
+        }),
+      }),
+      expect.objectContaining({
+        action: 'VIEW',
+        data: expect.objectContaining({ tool: 'lexicon_list', term_count: 3 }),
+      }),
+    ]);
+    expect(JSON.stringify(auditRows)).not.toContain('SECRET-SEARCH');
+  });
+
+  it('records the read as the accepted role, not a pending higher invite', async () => {
+    await list(ctxFor(STUDENT_PENDING_TEACHER, 'TEACHER', { impersonatedBy: ADMIN }));
+    expect(auditRows).toEqual([
+      expect.objectContaining({ user_id: STUDENT_PENDING_TEACHER, role: 'STUDENT' }),
+    ]);
+  });
+
+  it('writes no row for a list that carries no ticks (a pending invite)', async () => {
+    const out = termsOf(await list(viewingAs(PENDING_STUDENT, 'STUDENT')));
+    for (const term of out) expect(term).not.toHaveProperty('known');
+    expect(auditRows).toEqual([]);
+  });
+
+  it("writes no row for a member's own read", async () => {
+    knows = [{ id: 'k1', term_id: TERM_CLOSURE, user_id: STUDENT_A, classroom_id: CLASS_A }];
+    await list(ctxFor(STUDENT_A, 'STUDENT'));
+    expect(auditRows).toEqual([]);
   });
 });

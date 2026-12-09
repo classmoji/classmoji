@@ -143,6 +143,19 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     return 'resolved';
   };
 
+  /** The LexiconError a call refused with (code and `otherClassroom`), or 'resolved'. */
+  const refusalOf = async (promise: Promise<unknown>) => {
+    try {
+      await promise;
+    } catch (error) {
+      if (lexicon.isLexiconError(error)) {
+        return { code: error.code, otherClassroom: error.otherClassroom };
+      }
+      throw error;
+    }
+    return 'resolved';
+  };
+
   const marked = (...ids: string[]) =>
     ids.map(id => ({
       type: 'paragraph',
@@ -277,25 +290,53 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     await lexicon.deleteTerm({ classroomId: X.classroomId, termId: race!.id, actor: null });
   });
 
-  it('refuses a module or related term of another classroom', async () => {
-    expect(
-      await codeOf(
+  it('refuses a module or related term of another classroom, and says so apart from a missing one', async () => {
+    const create = (input: Partial<lexicon.LexiconTermInput>) =>
+      refusalOf(
         lexicon.createTerm({
           classroomId: X.classroomId,
-          input: { term: 'Scope', definition: 'd', module_id: Y.publishedModule },
+          input: { term: 'Scope', definition: 'd', ...input },
           actor: null,
         })
-      )
-    ).toBe('INVALID');
-    expect(
-      await codeOf(
-        lexicon.createTerm({
-          classroomId: X.classroomId,
-          input: { term: 'Scope', definition: 'd', related_ids: [scopeY] },
-          actor: null,
-        })
-      )
-    ).toBe('INVALID');
+      );
+    // Another classroom's module or term: INVALID, marked otherClassroom.
+    expect(await create({ module_id: Y.publishedModule })).toEqual({
+      code: 'INVALID',
+      otherClassroom: true,
+    });
+    expect(await create({ related_ids: [scopeY] })).toEqual({
+      code: 'INVALID',
+      otherClassroom: true,
+    });
+    expect(await create({ related_ids: [closureId, scopeY] })).toEqual({
+      code: 'INVALID',
+      otherClassroom: true,
+    });
+    // No such row anywhere: the same refusal, not marked.
+    expect(await create({ module_id: randomUUID() })).toEqual({
+      code: 'INVALID',
+      otherClassroom: undefined,
+    });
+    expect(await create({ related_ids: [randomUUID()] })).toEqual({
+      code: 'INVALID',
+      otherClassroom: undefined,
+    });
+    // The classroom's own module and term are taken.
+    const own = await lexicon.createTerm({
+      classroomId: X.classroomId,
+      input: {
+        term: `Own ${suite}`,
+        definition: 'd',
+        module_id: X.publishedModule,
+        related_ids: [closureId],
+      },
+      actor: null,
+    });
+    expect(own).toMatchObject({
+      module: { id: X.publishedModule },
+      related: [{ id: closureId, term: 'Closure' }],
+    });
+    await lexicon.deleteTerm({ classroomId: X.classroomId, termId: own.id, actor: null });
   });
 
   it('answers NOT_FOUND for a term of another classroom, on every read and write', async () => {
@@ -335,10 +376,11 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     });
     expect(await prisma.lexiconTerm.count({ where: { id: scopeY } })).toBe(1);
 
+    // An anonymous visitor of a public class site (viewer null).
     const cards = await lexicon.cardsForPage({
       classroomId: X.classroomId,
       termIds: [closureId, scopeY],
-      canKnow: false,
+      viewer: null,
     });
     expect(Object.keys(cards)).toEqual([closureId]);
     expect(cards[closureId]).toMatchObject({
@@ -357,12 +399,6 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     await lexicon.recordTermUses({
       classroomId: X.classroomId,
       pageId: X.draftPage,
-      blocks: marked(closureId),
-    });
-    // A page of Y named with X's classroom records nothing.
-    await lexicon.recordTermUses({
-      classroomId: X.classroomId,
-      pageId: Y.publishedPage,
       blocks: marked(closureId),
     });
     const uses = await prisma.lexiconTermUse.findMany({
@@ -391,9 +427,50 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     });
     expect(assistant?.pages.map(p => p.id).sort()).toEqual([X.publishedPage, X.draftPage].sort());
 
+    // A mark only inside a locked section's body still records a use, so
+    // "Appears on" names the page (its body stays locked on the page itself).
+    await lexicon.recordTermUses({
+      classroomId: X.classroomId,
+      pageId: X.draftPage,
+      blocks: [
+        {
+          id: 'locked-1',
+          type: 'lockedSection',
+          props: { title: 'Answers' },
+          content: [],
+          children: marked(closureId),
+        },
+      ],
+    });
+    expect(
+      await prisma.lexiconTermUse.findMany({
+        where: { page_id: X.draftPage },
+        select: { term_id: true },
+      })
+    ).toEqual([{ term_id: closureId }]);
+
     // A save that drops the mark rewrites the page's uses.
     await lexicon.recordTermUses({ classroomId: X.classroomId, pageId: X.draftPage, blocks: [] });
     expect(await prisma.lexiconTermUse.count({ where: { page_id: X.draftPage } })).toBe(0);
+
+    // Rewriting is scoped by the classroom named: X's classroom with Y's page
+    // clears none of Y's uses.
+    await lexicon.recordTermUses({
+      classroomId: Y.classroomId,
+      pageId: Y.publishedPage,
+      blocks: marked(scopeY),
+    });
+    await lexicon.recordTermUses({
+      classroomId: X.classroomId,
+      pageId: Y.publishedPage,
+      blocks: [],
+    });
+    expect(
+      await prisma.lexiconTermUse.findMany({
+        where: { page_id: Y.publishedPage },
+        select: { term_id: true, classroom_id: true },
+      })
+    ).toEqual([{ term_id: scopeY, classroom_id: Y.classroomId }]);
   });
 
   it('keeps "Know it" per user, writes rows only on change, and never for a pending member’s view', async () => {
@@ -417,20 +494,30 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     expect((await view(X.studentB))?.known).toBe(false);
     expect((await view(X.pending))?.known).toBeNull();
 
-    const cardsA = await lexicon.cardsForPage({
-      classroomId: X.classroomId,
-      termIds: [closureId],
-      userId: X.studentA,
-      canKnow: true,
-    });
-    const cardsB = await lexicon.cardsForPage({
-      classroomId: X.classroomId,
-      termIds: [closureId],
-      userId: X.studentB,
-      canKnow: true,
-    });
-    expect(cardsA[closureId]?.known).toBe(true);
-    expect(cardsB[closureId]?.known).toBe(false);
+    const cardsFor = async (userId: string) =>
+      (
+        await lexicon.cardsForPage({
+          classroomId: X.classroomId,
+          termIds: [closureId],
+          viewer: await viewerOf(userId),
+          userId,
+        })
+      )[closureId];
+    expect((await cardsFor(X.studentA))?.known).toBe(true);
+    expect((await cardsFor(X.studentB))?.known).toBe(false);
+    // A pending member gets no study state, and neither does a user id
+    // handed in without a viewer.
+    expect((await cardsFor(X.pending))?.known).toBeNull();
+    expect(
+      (
+        await lexicon.cardsForPage({
+          classroomId: X.classroomId,
+          termIds: [closureId],
+          viewer: null,
+          userId: X.studentA,
+        })
+      )[closureId]?.known
+    ).toBeNull();
 
     expect(await set(X.studentA, false)).toMatchObject({ changed: true });
     expect(await set(X.studentA, false)).toMatchObject({ changed: false });
@@ -458,15 +545,13 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
       (await lexicon.getTerm({ classroomId: X.classroomId, termId: hidden.id, viewer: owner }))
         ?.module
     ).toEqual({ id: X.hiddenModule, title: 'Week 9 x' });
-    expect(
-      (
-        await lexicon.cardsForPage({
-          classroomId: X.classroomId,
-          termIds: [hidden.id],
-          canKnow: false,
-        })
-      )[hidden.id]?.moduleTitle
-    ).toBeNull();
+    const cardModule = async (viewer: lexicon.LexiconViewer | null) =>
+      (await lexicon.cardsForPage({ classroomId: X.classroomId, termIds: [hidden.id], viewer }))[
+        hidden.id
+      ]?.moduleTitle;
+    expect(await cardModule(null)).toBeNull();
+    expect(await cardModule(student)).toBeNull();
+    expect(await cardModule(owner)).toBe('Week 9 x');
     expect(
       await lexicon.listTerms({
         classroomId: X.classroomId,
@@ -562,7 +647,14 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     expect(JSON.stringify(data)).not.toContain('SECRET-DEFINITION');
   });
 
-  it('deletes a term: counts its pages, drops it from other terms’ See also, one DELETE row', async () => {
+  it('deletes a term: counts its pages, ticks and See also changes, one DELETE row', async () => {
+    await lexicon.setKnown({
+      classroomId: X.classroomId,
+      termId: closureId,
+      userId: X.studentB,
+      known: true,
+      actor: null,
+    });
     const other = await lexicon.createTerm({
       classroomId: X.classroomId,
       input: { term: 'Lexical scope', definition: 'd', related_ids: [closureId] },
@@ -596,7 +688,12 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
 
     const rows = (await lexiconRows(X.classroomId)).slice(before);
     expect(rows.map(r => [r.action, r.resource_id])).toEqual([['DELETE', closureId]]);
-    expect(rows[0]!.data).toMatchObject({ used_on_pages: 1 });
+    expect(rows[0]!.data).toMatchObject({
+      used_on_pages: 1,
+      knows_removed: 1,
+      related_terms_updated: 1,
+    });
+    expect(await prisma.lexiconTermKnow.count({ where: { term_id: closureId } })).toBe(0);
     // Y's term of the same name is untouched.
     expect(await prisma.lexiconTerm.count({ where: { id: scopeY } })).toBe(1);
   });
@@ -636,5 +733,24 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
         })
       )
     ).toBe('LIMIT');
+  });
+
+  it('lets only one of two concurrent creates take the last place under the cap', async () => {
+    const filler = await prisma.lexiconTerm.findFirst({
+      where: { classroom_id: Y.classroomId, term: { startsWith: 'filler ' } },
+      select: { id: true },
+    });
+    await prisma.lexiconTerm.delete({ where: { id: filler!.id } });
+    const make = (term: string) =>
+      codeOf(
+        lexicon.createTerm({
+          classroomId: Y.classroomId,
+          input: { term, definition: 'd' },
+          actor: null,
+        })
+      );
+    const outcomes = await Promise.all([make('last one a'), make('last one b')]);
+    expect(outcomes.sort()).toEqual(['LIMIT', 'resolved']);
+    expect(await prisma.lexiconTerm.count({ where: { classroom_id: Y.classroomId } })).toBe(500);
   });
 });

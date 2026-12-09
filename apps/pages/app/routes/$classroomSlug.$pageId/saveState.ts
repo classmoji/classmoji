@@ -56,6 +56,11 @@ export interface SaveFetcherData {
   message?: string;
   /** The save was refused for its size; `error` is the sentence to show. */
   tooLarge?: boolean;
+  /**
+   * The save was refused for what the document carries (a lexicon term mark);
+   * `error` is the sentence to show. Never sent with a `code`.
+   */
+  notWritable?: boolean;
 }
 
 export interface SaveMergeReport {
@@ -117,10 +122,12 @@ export function isCodeFallbackRefusal(data: SaveFetcherData | undefined): boolea
 
 /**
  * The sentence to show beside the failed status when a save was refused for
- * its size: the server's own, sent with `tooLarge`. Null for any other answer,
- * whose text comes from wherever the save failed, so the header's status is
- * all it shows.
+ * its size (`tooLarge`) or for what it carries (`notWritable`): the server's
+ * own. Null for any other answer, whose text comes from wherever the save
+ * failed, so the header's status is all it shows.
  */
-export function saveTooLargeNotice(data: SaveFetcherData | undefined): string | null {
-  return data?.tooLarge && typeof data.error === 'string' && data.error ? data.error : null;
+export function saveRefusalNotice(data: SaveFetcherData | undefined): string | null {
+  return (data?.tooLarge || data?.notWritable) && typeof data.error === 'string' && data.error
+    ? data.error
+    : null;
 }

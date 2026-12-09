@@ -279,9 +279,11 @@ Rows that belong to one feature. The rules a gate or feature author must follow 
 - Reads are not audited.
 
 ### Lexicon
-- Term writes record CREATE / UPDATE / DELETE rows on `LEXICON` through the service (`recordForActor`): ids, field lengths and counts; a create row carries the term, bounded. Never the definition or example text.
-- "Know it" records CREATE / DELETE only when the tick changed, as section ticks do.
-- Reads (`lexicon_list`, the lexicon page, definition cards) are not audited: class content plus the reader's own ticks.
+- Term writes (MCP `lexicon_term_create`, `lexicon_term_update`, `lexicon_term_delete`) record CREATE / UPDATE / DELETE rows on `LEXICON` through the service (`recordForActor`): ids, field lengths and counts; a create row carries the term, bounded. Never the definition or example text.
+- A delete row counts what went with the term: `used_on_pages`, `knows_removed` (its "Know it" ticks) and `related_terms_updated` (other terms whose "See also" it left).
+- "Know it" (`lexicon_know_set`) records CREATE / DELETE only when the tick changed, as section ticks do.
+- `lexicon_list` is not audited (class content plus the reader's own ticks), except under View as: a list that carries the viewed user's ticks writes one VIEW row (resource the classroom, `tool: 'lexicon_list'`, the viewed user's accepted role, the term count and module id; never the search text).
+- Refusals (ACCESS_DENIED, through the MCP registry): a write under View as (`impersonating`); a pending invite writing a term or ticking "Know it" (`role`, `INVITE_NOT_ACCEPTED`); a LOCKED classroom (`classroom_locked`); a term, module or "See also" id of another classroom (`other_classroom`, answered as a missing one). Each row carries the role the lexicon viewer read: the accepted role, or the pending one when there is none.
 
 ### The MCP's OAuth
 - A consent approval that issues a code writes a PlatformAuditLog row (`oauth.consent.grant`).

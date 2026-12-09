@@ -809,6 +809,22 @@ interface PageActionArgs {
 }
 
 /**
+ * A write the page save service refused because the document carries a
+ * lexicon term mark (`PageTermsNotWritableError`): nothing was written, and
+ * the person gets the service's sentence (422). Invalid input, not a gate
+ * refusal, so no ACCESS_DENIED row. The editor save's answer carries
+ * `notWritable`, never a `code`: a code-bearing save answer is one the editor
+ * retries as a whole-document save, which would be refused the same way.
+ */
+function termsRefusal(error: unknown, { forSave }: { forSave: boolean }): Response | null {
+  if (!(error instanceof ClassmojiService.pageContent.PageTermsNotWritableError)) return null;
+  return Response.json(
+    forSave ? { error: error.message, notWritable: true } : { error: error.message, code: error.code },
+    { status: 422 }
+  );
+}
+
+/**
  * Actions for page mutations (edit mode only).
  *
  * The cover upload takes an upload slot partway through `pageAction` — after
@@ -1325,6 +1341,8 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
           { status: 400 }
         );
       }
+      const terms = termsRefusal(error, { forSave: true });
+      if (terms) return terms;
       if ((error as { status?: number } | null)?.status === 409) {
         // No mergeable path (token-less over existing content, unreadable
         // base, main's file gone, or a double CAS loss). Nothing was written.
@@ -1566,6 +1584,8 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       if (error instanceof LegacyPageFormatError) {
         return Response.json({ error: error.message }, { status: error.status });
       }
+      const terms = termsRefusal(error, { forSave: false });
+      if (terms) return terms;
       if ((error as { status?: number } | null)?.status === 409) {
         // F5: savePageCoverImage's CAS write lost to a concurrent content
         // edit — nothing was written, and retrying re-reads fresh content.
@@ -1631,6 +1651,9 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       if (refused) {
         return Response.json({ error: (error as Error).message }, { status: refused });
       }
+      // The asset uploaded fine; the cover write was refused.
+      const terms = termsRefusal(error, { forSave: false });
+      if (terms) return terms;
       if ((error as { status?: number } | null)?.status === 409) {
         // F5: the asset uploaded fine, but the cover-image metadata write
         // lost to a concurrent content edit. Retrying is safe and cheap.

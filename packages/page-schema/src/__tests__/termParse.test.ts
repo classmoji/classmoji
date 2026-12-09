@@ -9,7 +9,7 @@ import { BlockNoteEditor } from '@blocknote/core';
 import { describe, expect, it } from 'vitest';
 
 import { createPageSchema } from '../schema.ts';
-import { createTermStyleSpec, renderTermSpan } from '../term.ts';
+import { createTermStyleSpec } from '../term.ts';
 
 const ID = '0b6d7a52-3c1e-4d8f-9a2b-6f1e2d3c4b5a';
 
@@ -25,14 +25,12 @@ describe('the term mark and HTML', () => {
   });
 
   it('renders a span naming the term around the text', () => {
-    const { dom, contentDOM } = renderTermSpan(ID);
+    const { dom, contentDOM } = createTermStyleSpec().implementation.render(ID, undefined as never);
     expect(dom).toBe(contentDOM);
     expect(dom.tagName).toBe('SPAN');
-    expect(dom.className).toBe('lx-term');
-    expect(dom.dataset.termId).toBe(ID);
-    // The spec's own render adds BlockNote's style attributes.
-    const rendered = createTermStyleSpec().implementation.render(ID, undefined as never);
-    expect(rendered.dom.getAttribute('data-style-type')).toBe('term');
-    expect(rendered.dom.getAttribute('data-term-id')).toBe(ID);
+    expect((dom as HTMLElement).className).toBe('lx-term');
+    expect(dom.getAttribute('data-term-id')).toBe(ID);
+    // BlockNote's own style attributes, added by the spec.
+    expect(dom.getAttribute('data-style-type')).toBe('term');
   });
 });

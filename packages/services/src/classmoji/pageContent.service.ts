@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import getPrisma from '@classmoji/database';
-import { collectBlockAssetRefs, mapBlockAssetRefs } from '@classmoji/utils';
+import { collectBlockAssetRefs, hasTermStyles, mapBlockAssetRefs } from '@classmoji/utils';
 import {
   capArray,
   capElements,
@@ -39,6 +39,7 @@ import { assertRepoTarget, type CapabilityClassroom } from '../media/uploadCapab
 import { lookupReadyMedia } from '../media/mediaLookup.ts';
 import { indexOneFile } from './contentIndex.service.ts';
 import { recordTermUsesFromContent } from './lexicon.service.ts';
+import { parseBlocksStrict as parseStoredBlocks } from './pageContentJson.ts';
 import {
   dedupeMergedTreeIds,
   indexResolutions,
@@ -191,6 +192,40 @@ export class PageContentFormatError extends Error {
     this.path = path;
     this.sha = sha;
   }
+}
+
+/**
+ * A save refused because the document it brings carries a lexicon term mark
+ * (a `term` text style, whatever its value). Nothing is written. Every
+ * service that reads page Y.Docs must know a style before anything writes it:
+ * a reader whose schema lacks the style empties the whole block. `status` is
+ * 422, never 409, so no caller mistakes it for a stale save to merge.
+ */
+export class PageTermsNotWritableError extends Error {
+  readonly status = 422 as const;
+  readonly code = 'TERMS_NOT_WRITABLE' as const;
+  constructor() {
+    super(
+      'Nothing was saved: lexicon terms cannot be written to pages. Remove every term mark and save again.'
+    );
+    this.name = 'PageTermsNotWritableError';
+  }
+}
+
+/**
+ * The blocks an op brings in: an update's block, an insert's or a
+ * replace_all's blocks. Move, delete and a malformed op bring none (a
+ * malformed op is refused later, as the ops base mismatch).
+ */
+function incomingOpBlocks(op: unknown): unknown[] {
+  if (!op || typeof op !== 'object') return [];
+  const { block, blocks } = op as { block?: unknown; blocks?: unknown };
+  return [...(block === undefined ? [] : [block]), ...(Array.isArray(blocks) ? blocks : [])];
+}
+
+/** Throw `PageTermsNotWritableError` when `blocks` carries a `term` style. */
+function assertNoTermMarks(blocks: unknown): void {
+  if (hasTermStyles(blocks)) throw new PageTermsNotWritableError();
 }
 
 /**
@@ -658,23 +693,35 @@ export async function writePageContent(
  *   Returned rather than left for the caller to reconstruct because a caller
  *   that echoes its own input describes a document that may not exist: hand it
  *   a signed URL and the store holds a repo path.
+ * @throws {PageTermsNotWritableError} `blocks` carries a lexicon term mark;
+ *   nothing is written.
  */
 export async function savePageContent(
   page: PageWithContentRepo,
   blocks: unknown,
-  {
-    coverImage,
-    expectedSha,
-    createOnly,
-    message,
-    branch,
-  }: {
-    coverImage?: PageCoverImage | null;
-    expectedSha?: string;
-    createOnly?: boolean;
-    message?: string;
-    branch?: string;
-  } = {}
+  options: SavePageContentOptions = {}
+): Promise<{ sha: string; commit: string; coverImage: PageCoverImage | null }> {
+  assertNoTermMarks(blocks);
+  return commitPageContent(page, blocks, options);
+}
+
+interface SavePageContentOptions {
+  coverImage?: PageCoverImage | null;
+  expectedSha?: string;
+  createOnly?: boolean;
+  message?: string;
+  branch?: string;
+}
+
+/**
+ * `savePageContent` without the term-mark refusal: for the documents this
+ * service builds from what main or the preview branch already holds (a merge,
+ * a post-merge repair), whose incoming side was checked at its entry.
+ */
+async function commitPageContent(
+  page: PageWithContentRepo,
+  blocks: unknown,
+  { coverImage, expectedSha, createOnly, message, branch }: SavePageContentOptions = {}
 ): Promise<{ sha: string; commit: string; coverImage: PageCoverImage | null }> {
   const prepared = await preparePageContent(page, blocks, {
     ...(coverImage !== undefined ? { coverImage } : {}),
@@ -2062,7 +2109,7 @@ async function repairMergedContent(
   if (!repaired) return null;
 
   try {
-    const saved = await savePageContent(page, normalized, {
+    const saved = await commitPageContent(page, normalized, {
       coverImage: extractCover(mergedFile?.content),
       // CAS on the blob the merge produced: if anything landed in between,
       // that write went through savePageContent and was normalized itself, so
@@ -2357,7 +2404,7 @@ async function commitSemanticMergeToMain(
   // oursSha is REQUIRED: the merge commit is always CAS'd on main's pre-write
   // content.json sha. Callers guard the main-file-deleted degenerate
   // (MAIN_CONTENT_MISSING) before reaching here — never an unguarded write.
-  const saved = await savePageContent(page, mergedBlocks, {
+  const saved = await commitPageContent(page, mergedBlocks, {
     coverImage,
     expectedSha: oursSha,
     message: `Accept preview (auto-merged): ${page.title}`,
@@ -2757,16 +2804,7 @@ export class PageSaveConflictError extends Error {
 }
 
 /** Strict content.json parse — wrapper or legacy bare array; anything else null. */
-function parseBlocksStrict(content: string): BlockNode[] | null {
-  try {
-    const parsed = JSON.parse(content);
-    if (Array.isArray(parsed)) return parsed;
-    if (parsed && Array.isArray(parsed.blocks)) return parsed.blocks;
-  } catch {
-    // Malformed — the caller falls back to the plain conflict flow.
-  }
-  return null;
-}
+const parseBlocksStrict = (content: string) => parseStoredBlocks<BlockNode>(content);
 
 export interface SavePageMergeArgs {
   /** The editor's conflict token — content.json's blob sha when the editor read it (the 3-way base). */
@@ -2847,6 +2885,8 @@ async function readSaveMergeBase(page: PageWithContentRepo, baseSha: string): Pr
  * per-unit report for the editor's conflict chooser. The client re-submits
  * the SAME posted blocks plus resolutions and the report's `ours_sha` pin.
  *
+ * @throws {PageTermsNotWritableError} the posted document carries a lexicon
+ *   term mark; nothing is read or written.
  * @throws {PageSaveConflictError} fallback to the plain 409 reload flow.
  * @throws {PreviewResolutionError} CONTENT_CONFLICT (ours pin stale) /
  *   NOTHING_TO_RESOLVE / UNRESOLVED_CONFLICTS / UNKNOWN_RESOLUTIONS /
@@ -2857,6 +2897,7 @@ export async function savePageContentWithMerge(
   theirs: unknown[],
   { baseSha, resolutions, expectedOursSha, message }: SavePageMergeArgs
 ): Promise<SavePageMergeResult> {
+  assertNoTermMarks(theirs);
   const baseBlocks = await readSaveMergeBase(page, baseSha);
   return runSaveMerge(page, theirs, baseBlocks, { resolutions, expectedOursSha, message });
 }
@@ -2987,7 +3028,7 @@ async function runSaveMerge(
     const merged = normalizeBlockStructure(merge.merged);
 
     try {
-      const saved = await savePageContent(page, merged, {
+      const saved = await commitPageContent(page, merged, {
         // Preserve main's CURRENT cover explicitly (the editor save carries no
         // cover; passing it avoids savePageContent's extra preserve re-read).
         coverImage: extractCover(ours.content),
@@ -3064,6 +3105,8 @@ export type SavePageOpsResult =
  * A conflict report's chooser re-submit carries the SAME ops plus
  * resolutions and the report's `ours_sha` pin.
  *
+ * @throws {PageTermsNotWritableError} a block the ops bring in carries a
+ *   lexicon term mark; nothing is read or written.
  * @throws {PageOpsBaseMismatchError} the ops don't apply to the document at
  *   baseSha — the client falls back to one whole-document save.
  * @throws {PageSaveConflictError} unreadable base → the plain 409 reload flow.
@@ -3074,6 +3117,9 @@ export async function savePageContentFromOps(
   page: PageWithContentRepo,
   { ops, baseSha, resolutions, expectedOursSha, message }: SavePageOpsArgs
 ): Promise<SavePageOpsResult> {
+  // What the ops bring in (an update's block, an insert's or a replace_all's
+  // blocks); a mark the base already holds is not this save's.
+  assertNoTermMarks((Array.isArray(ops) ? ops : []).flatMap(incomingOpBlocks));
   const baseBlocks = await readSaveMergeBase(page, baseSha);
 
   // Materialize theirs = base + ops. Any BlockOpError (unknown id/anchor —

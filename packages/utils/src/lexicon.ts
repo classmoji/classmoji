@@ -4,8 +4,8 @@
  *
  * A term mark is a BlockNote style whose value is the term's id:
  * `{ type: 'text', text, styles: { term: '<uuid>' } }`. Pure and
- * dependency-free: the pages app, the MCP and the services all read marks
- * through these two functions.
+ * dependency-free: every reader of marks (the services' term uses and save
+ * refusal, the MCP's write refusal) goes through these two functions.
  */
 
 /** Bounds on a lexicon term's fields and on a classroom's lexicon. */

@@ -1,7 +1,8 @@
 /**
  * lexicon.service with Prisma mocked: the viewer rule (pure), the input checks
- * in front of every write, ids that are not usable never reaching Prisma, and
- * the term-use recorder never throwing.
+ * in front of every write, ids that are not usable never reaching Prisma, the
+ * cap taken under a per-classroom lock, and the term-use recorder never
+ * throwing.
  *
  * The real-database behaviour (classroom and user isolation, duplicate terms,
  * search, audit rows) is in lexicon.integration.test.ts.
@@ -15,10 +16,10 @@ const db = vi.hoisted(() => ({
   termCount: vi.fn(),
   termCreate: vi.fn(),
   moduleFindFirst: vi.fn(),
-  pageFindFirst: vi.fn(),
   useDeleteMany: vi.fn(),
   useCreateMany: vi.fn(),
   transaction: vi.fn(),
+  executeRaw: vi.fn(),
   reportError: vi.fn(),
   record: vi.fn(),
 }));
@@ -35,11 +36,8 @@ vi.mock('../audit.service.ts', async () => {
   };
 });
 
-vi.mock('@classmoji/database', async () => ({
-  ...(await vi.importActual<typeof import('@classmoji/database/gitIdentity')>(
-    '@classmoji/database/gitIdentity'
-  )),
-  default: () => ({
+vi.mock('@classmoji/database', async () => {
+  const client = {
     classroomMembership: { findMany: (...a: unknown[]) => db.membershipFindMany(...a) },
     lexiconTerm: {
       findMany: (...a: unknown[]) => db.termFindMany(...a),
@@ -48,14 +46,23 @@ vi.mock('@classmoji/database', async () => ({
       create: (...a: unknown[]) => db.termCreate(...a),
     },
     module: { findFirst: (...a: unknown[]) => db.moduleFindFirst(...a) },
-    page: { findFirst: (...a: unknown[]) => db.pageFindFirst(...a) },
     lexiconTermUse: {
       deleteMany: (...a: unknown[]) => db.useDeleteMany(...a),
       createMany: (...a: unknown[]) => db.useCreateMany(...a),
     },
-    $transaction: (...a: unknown[]) => db.transaction(...a),
-  }),
-}));
+    $executeRaw: (...a: unknown[]) => db.executeRaw(...a),
+    // The callback form runs against this same client (as the transaction
+    // client); the array form is recorded.
+    $transaction: (arg: unknown) =>
+      typeof arg === 'function' ? (arg as (tx: unknown) => unknown)(client) : db.transaction(arg),
+  };
+  return {
+    ...(await vi.importActual<typeof import('@classmoji/database/gitIdentity')>(
+      '@classmoji/database/gitIdentity'
+    )),
+    default: () => client,
+  };
+});
 
 const lexicon = await import('../lexicon.service.ts');
 const { LexiconError, lexiconViewerFromMemberships } = lexicon;
@@ -156,27 +163,6 @@ describe('lexiconViewerFromMemberships', () => {
   });
 });
 
-describe('lexiconViewerFromMemberships matches the page sections rule', () => {
-  it('for every combination of up to two membership rows', async () => {
-    const { sectionViewerFromMemberships } = await import('../pageSections.service.ts');
-    const roles = ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'] as const;
-    const rows = roles.flatMap(role => [m(role, true), m(role, false)]);
-    const sets = [[], ...rows.map(r => [r]), ...rows.flatMap(a => rows.map(b => [a, b]))];
-    for (const set of sets) {
-      const section = sectionViewerFromMemberships(set);
-      const viewer = lexiconViewerFromMemberships(set);
-      expect(viewer).toEqual({
-        role: section.role,
-        acceptedRole: section.acceptedRole,
-        canRead: section.role !== null,
-        canWrite: section.teachingTeam,
-        canKnow: section.acceptedRole !== null,
-        seesDrafts: section.canViewDrafts,
-      });
-    }
-  });
-});
-
 describe('lexiconViewer', () => {
   it('never reads with an unusable id', async () => {
     for (const bad of [undefined, null, '', 42, { not: '' }, 'x'.repeat(256)]) {
@@ -238,7 +224,7 @@ describe('reads answer nothing for unusable input', () => {
       await lexicon.cardsForPage({
         classroomId: CLASSROOM,
         termIds: ['nope', 7 as never],
-        canKnow: false,
+        viewer: null,
       })
     ).toEqual({});
     expect(db.termFindMany).not.toHaveBeenCalled();
@@ -246,7 +232,7 @@ describe('reads answer nothing for unusable input', () => {
     await lexicon.cardsForPage({
       classroomId: CLASSROOM,
       termIds: [T1, T1, 'x', T2],
-      canKnow: false,
+      viewer: null,
     });
     expect(db.termFindMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { classroom_id: CLASSROOM, id: { in: [T1, T2] } } })
@@ -301,29 +287,92 @@ describe('createTerm input', () => {
     expect(await code(create({ term: 'ok', definition: 'd', related_ids: ids }))).toBe('INVALID');
   });
 
-  it('refuses a module or related term of another classroom', async () => {
-    db.moduleFindFirst.mockResolvedValue(null);
-    expect(await code(create({ term: 'ok', definition: 'd', module_id: 'm-other' }))).toBe(
-      'INVALID'
-    );
-    expect(db.moduleFindFirst).toHaveBeenCalledWith({
-      where: { id: 'm-other', classroom_id: CLASSROOM },
-      select: { id: true },
+  const refusal = async (promise: Promise<unknown>) => {
+    try {
+      await promise;
+    } catch (error) {
+      if (error instanceof LexiconError) {
+        return { code: error.code, message: error.message, other: error.otherClassroom };
+      }
+      throw error;
+    }
+    return 'resolved';
+  };
+
+  it('refuses a module of another classroom, marked otherClassroom, with the same code and message', async () => {
+    db.moduleFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'm-other' });
+    expect(await refusal(create({ term: 'ok', definition: 'd', module_id: 'm-other' }))).toEqual({
+      code: 'INVALID',
+      message: 'Unknown module',
+      other: true,
     });
-    db.termCount.mockResolvedValue(0);
-    expect(await code(create({ term: 'ok', definition: 'd', related_ids: [T1] }))).toBe('INVALID');
-    expect(db.termCount).toHaveBeenCalledWith({
-      where: { classroom_id: CLASSROOM, id: { in: [T1] } },
+    expect(db.moduleFindFirst.mock.calls).toEqual([
+      [{ where: { id: 'm-other', classroom_id: CLASSROOM }, select: { id: true } }],
+      [{ where: { id: 'm-other' }, select: { id: true } }],
+    ]);
+
+    db.moduleFindFirst.mockReset().mockResolvedValue(null);
+    expect(await refusal(create({ term: 'ok', definition: 'd', module_id: 'm-none' }))).toEqual({
+      code: 'INVALID',
+      message: 'Unknown module',
+      other: undefined,
     });
   });
 
-  it('stops at the classroom cap with LIMIT', async () => {
-    db.termCount.mockResolvedValue(500);
+  it('refuses a related term of another classroom, marked otherClassroom', async () => {
+    db.termCount.mockResolvedValue(0);
+    db.termFindFirst.mockResolvedValueOnce({ id: T1 });
+    expect(await refusal(create({ term: 'ok', definition: 'd', related_ids: [T1] }))).toEqual({
+      code: 'INVALID',
+      message: 'Unknown related term',
+      other: true,
+    });
+    expect(db.termCount).toHaveBeenCalledWith({
+      where: { classroom_id: CLASSROOM, id: { in: [T1] } },
+    });
+    expect(db.termFindFirst).toHaveBeenCalledWith({
+      where: { id: { in: [T1] }, classroom_id: { not: CLASSROOM } },
+      select: { id: true },
+    });
+
+    db.termFindFirst.mockResolvedValueOnce(null);
+    expect(await refusal(create({ term: 'ok', definition: 'd', related_ids: [T2] }))).toEqual({
+      code: 'INVALID',
+      message: 'Unknown related term',
+      other: undefined,
+    });
+  });
+
+  it('reads nothing more when the module and related terms are the classroom’s own', async () => {
+    db.moduleFindFirst.mockResolvedValue({ id: 'm-own' });
+    db.termCount.mockResolvedValueOnce(1).mockResolvedValue(500);
+    expect(
+      await code(create({ term: 'ok', definition: 'd', module_id: 'm-own', related_ids: [T1] }))
+    ).toBe('LIMIT');
+    expect(db.moduleFindFirst).toHaveBeenCalledTimes(1);
+    expect(db.termFindFirst).not.toHaveBeenCalled();
+  });
+
+  it('stops at the classroom cap with LIMIT, counted under the classroom’s lock', async () => {
+    const order: string[] = [];
+    db.executeRaw.mockImplementation(() => {
+      order.push('lock');
+      return Promise.resolve(1);
+    });
+    db.termCount.mockImplementation(() => {
+      order.push('count');
+      return Promise.resolve(500);
+    });
     expect(await code(create({ term: 'ok', definition: 'd' }))).toBe('LIMIT');
+    expect(order).toEqual(['lock', 'count']);
+    const [strings, key] = db.executeRaw.mock.calls[0]! as [TemplateStringsArray, string];
+    expect(strings.join('?')).toContain('pg_advisory_xact_lock(hashtext(?))');
+    expect(key).toBe(`lexicon-terms:${CLASSROOM}`);
     expect(db.termCreate).not.toHaveBeenCalled();
   });
 
   it('answers DUPLICATE_TERM for a unique conflict', async () => {
+    db.executeRaw.mockResolvedValue(1);
     db.termCount.mockResolvedValue(0);
     db.termCreate.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }));
     expect(await code(create({ term: 'ok', definition: 'd' }))).toBe('DUPLICATE_TERM');
@@ -331,6 +380,7 @@ describe('createTerm input', () => {
   });
 
   it('trims, dedupes other names whatever their case and never keeps the term itself', async () => {
+    db.executeRaw.mockResolvedValue(1);
     db.termCount.mockResolvedValue(0);
     db.termCreate.mockRejectedValue(Object.assign(new Error('stop'), { code: 'P2002' }));
     await code(
@@ -403,20 +453,18 @@ describe('recordTermUses', () => {
     { type: 'paragraph', content: [{ type: 'text', text: 'b', styles: { term: T2 } }] },
   ];
 
-  it('keeps only terms of the classroom, for a page of the classroom', async () => {
-    db.pageFindFirst.mockResolvedValue({ id: 'p1' });
+  it('keeps only terms of the classroom, and rewrites the page’s uses in that classroom only', async () => {
     db.termFindMany.mockResolvedValue([{ id: T1 }]);
     db.useDeleteMany.mockReturnValue('delete-op');
     db.useCreateMany.mockReturnValue('create-op');
     db.transaction.mockResolvedValue([]);
     await lexicon.recordTermUses({ classroomId: CLASSROOM, pageId: 'p1', blocks });
-    expect(db.pageFindFirst).toHaveBeenCalledWith({
-      where: { id: 'p1', classroom_id: CLASSROOM },
-      select: { id: true },
-    });
     expect(db.termFindMany).toHaveBeenCalledWith({
       where: { classroom_id: CLASSROOM, id: { in: [T1, T2] } },
       select: { id: true },
+    });
+    expect(db.useDeleteMany).toHaveBeenCalledWith({
+      where: { page_id: 'p1', classroom_id: CLASSROOM },
     });
     expect(db.useCreateMany).toHaveBeenCalledWith({
       data: [{ term_id: T1, page_id: 'p1', classroom_id: CLASSROOM }],
@@ -425,20 +473,49 @@ describe('recordTermUses', () => {
     expect(db.transaction).toHaveBeenCalledWith(['delete-op', 'create-op']);
   });
 
-  it('writes nothing for a page outside the classroom', async () => {
-    db.pageFindFirst.mockResolvedValue(null);
+  it('counts a mark inside a locked section’s body', async () => {
     db.termFindMany.mockResolvedValue([{ id: T1 }]);
-    await lexicon.recordTermUses({ classroomId: CLASSROOM, pageId: 'p-other', blocks });
-    expect(db.useDeleteMany).not.toHaveBeenCalled();
+    db.transaction.mockResolvedValue([]);
+    await lexicon.recordTermUses({
+      classroomId: CLASSROOM,
+      pageId: 'p1',
+      blocks: [
+        {
+          id: 'locked-1',
+          type: 'lockedSection',
+          props: { title: 'Answers' },
+          children: [
+            { type: 'paragraph', content: [{ type: 'text', text: 'a', styles: { term: T1 } }] },
+          ],
+        },
+      ],
+    });
+    expect(db.termFindMany).toHaveBeenCalledWith({
+      where: { classroom_id: CLASSROOM, id: { in: [T1] } },
+      select: { id: true },
+    });
+    expect(db.useCreateMany).toHaveBeenCalledWith({
+      data: [{ term_id: T1, page_id: 'p1', classroom_id: CLASSROOM }],
+      skipDuplicates: true,
+    });
+  });
+
+  it('clears the page’s uses, without a term read, when it marks nothing', async () => {
+    db.useDeleteMany.mockResolvedValue({ count: 2 });
+    await lexicon.recordTermUses({ classroomId: CLASSROOM, pageId: 'p1', blocks: [] });
+    expect(db.termFindMany).not.toHaveBeenCalled();
+    expect(db.useDeleteMany).toHaveBeenCalledWith({
+      where: { page_id: 'p1', classroom_id: CLASSROOM },
+    });
     expect(db.transaction).not.toHaveBeenCalled();
   });
 
   it('never throws: a failure is reported with ids only', async () => {
-    db.pageFindFirst.mockRejectedValue(new Error('db down'));
-    db.termFindMany.mockResolvedValue([]);
+    db.termFindMany.mockRejectedValue(new Error('db down'));
     await expect(
       lexicon.recordTermUses({ classroomId: CLASSROOM, pageId: 'p1', blocks })
     ).resolves.toBeUndefined();
+    expect(db.useDeleteMany).not.toHaveBeenCalled();
     expect(db.reportError).toHaveBeenCalledWith(expect.any(Error), {
       surface: 'lexicon.term_uses',
       level: 'warning',
@@ -447,7 +524,6 @@ describe('recordTermUses', () => {
   });
 
   it('reads the content.json wrapper and a bare array, and skips anything else', async () => {
-    db.pageFindFirst.mockResolvedValue({ id: 'p1' });
     db.termFindMany.mockResolvedValue([]);
     db.useDeleteMany.mockResolvedValue({ count: 0 });
 
@@ -467,10 +543,13 @@ describe('recordTermUses', () => {
     });
     expect(db.termFindMany).toHaveBeenCalledTimes(2);
 
-    db.pageFindFirst.mockClear();
+    db.useDeleteMany.mockClear();
+    db.termFindMany.mockClear();
     for (const content of ['not json', '{"html":"x"}', '', null, undefined, '42']) {
       await lexicon.recordTermUsesFromContent({ classroomId: CLASSROOM, pageId: 'p1', content });
     }
-    expect(db.pageFindFirst).not.toHaveBeenCalled();
+    // Nothing read, nothing cleared.
+    expect(db.useDeleteMany).not.toHaveBeenCalled();
+    expect(db.termFindMany).not.toHaveBeenCalled();
   });
 });

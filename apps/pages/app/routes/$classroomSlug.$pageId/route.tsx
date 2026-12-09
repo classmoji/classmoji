@@ -90,7 +90,7 @@ import {
   deriveSaveMergeReport,
   deriveSaveConflict,
   fetcherMatchesPage,
-  saveTooLargeNotice,
+  saveRefusalNotice,
   type SaveBaseline,
   type SaveFetcherData,
 } from './saveState.ts';
@@ -858,8 +858,8 @@ const PageRoute = () => {
       // effect above — keep showing 'saving' for the recovery round-trip, not
       // 'error' (the two effects fire in the same commit).
       if (fetcher.data?.code && !fetcher.data?.conflict) return;
-      // A save refused for its size says so, beside the failed status.
-      const notice = saveTooLargeNotice(fetcher.data);
+      // A save refused for its size or its content says so, beside the failed status.
+      const notice = saveRefusalNotice(fetcher.data);
       if (notice && toastedSaveRef.current !== fetcher.data) {
         toastedSaveRef.current = fetcher.data;
         toast.error(notice);

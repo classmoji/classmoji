@@ -837,6 +837,46 @@ describe('page_content_apply', () => {
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
+  it('a save refusing a term mark the page held is not a conflict, and drops the fresh preview', async () => {
+    mocks.ensurePreviewBranch.mockResolvedValue({ branch: PREVIEW_BRANCH, created: true });
+    mocks.savePageContent.mockRejectedValue(
+      Object.assign(new Error('Nothing was saved: lexicon terms cannot be written to pages.'), {
+        status: 422,
+        code: 'TERMS_NOT_WRITABLE',
+      })
+    );
+    await expect(pageContentApplyTool.handler(APPLY_ARGS, CTX)).rejects.toMatchObject({
+      code: 'TERMS_NOT_WRITABLE',
+    });
+    expect(mocks.discardPreview).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('on a create, a term refusal is not read as the create race', async () => {
+    mocks.loadPageContent.mockResolvedValue({
+      format: 'none',
+      blocks: null,
+      coverImage: null,
+      sha: null,
+    });
+    mocks.savePageContent.mockRejectedValue(
+      Object.assign(new Error('Nothing was saved: lexicon terms cannot be written to pages.'), {
+        status: 422,
+        code: 'TERMS_NOT_WRITABLE',
+      })
+    );
+    await expect(
+      pageContentApplyTool.handler(
+        {
+          ...APPLY_ARGS,
+          commit: 'direct' as const,
+          ops: [{ op: 'replace_all' as const, blocks: [] }],
+        },
+        CTX
+      )
+    ).rejects.toMatchObject({ code: 'TERMS_NOT_WRITABLE' });
+  });
+
   it('a 422 when content DID exist is not swallowed as a conflict', async () => {
     mocks.savePageContent.mockRejectedValue(
       Object.assign(new Error('Validation Failed'), { status: 422 })

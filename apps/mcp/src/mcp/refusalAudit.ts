@@ -11,8 +11,11 @@
  *   never anything from the call, so a repeated refusal is an identical row
  *   the audit service counts on the first (`count`) within its window. Its
  *   `role` is the role the refusing check read:
- *     - after the classroom is resolved (a handler's refusal, the mutation
- *       gate): the role the call runs as, `ClassroomContext.role`;
+ *     - a handler's refusal decided from a stricter rule than the registry's
+ *       membership (the ACCEPTED role a lexicon tool acts as): the role the
+ *       error names, `ToolError.refusalRole`;
+ *     - otherwise, after the classroom is resolved (a handler's refusal, the
+ *       mutation gate): the role the call runs as, `ClassroomContext.role`;
  *     - an entry refusal (UNPUBLISHED): that same role, the one the tool's
  *       role gate picked;
  *     - a wrong-role refusal: the caller's highest role in the classroom;
@@ -119,7 +122,8 @@ export async function recordRefusal(
     const marked = classroom ? null : refusedIn.get(error as object);
     const classroomId = classroom?.classroomId ?? marked?.classroomId;
     if (!classroomId) return;
-    let role = reason === NOT_A_MEMBER ? null : (classroom?.role ?? marked?.role ?? null);
+    const named = error instanceof ToolError ? error.refusalRole : undefined;
+    let role = reason === NOT_A_MEMBER ? null : (named ?? classroom?.role ?? marked?.role ?? null);
     if (!role && reason !== NOT_A_MEMBER) {
       // A refusal that marked no role is not the non-membership refusal, so
       // the caller may well be a member: their roles are read (here, on the
