@@ -6,8 +6,13 @@ duplicate) onto one shared, token-driven color and shape system in `packages/ui-
 - **Three shared visual styles**, all reading the same 7-hue token set
   (`packages/ui-components/styles/tokens.css`, `components.css`) — plus Teal, a calendar-only 8th
   hue scoped to `EventChip` (Lab/Section), never offered for Tag/Role/Status use:
-  - `.chip` + `.chip-<hue>` — bordered, UPPERCASE, for fixed categorical labels (content kind,
-    role badges, submission mode).
+  - `.chip` + `.chip-<hue>` — bordered, Title Case, weight 500 — the same box as `.pill` (only
+    `.pill`'s forced lowercase still tells the two apart), 1px less bottom padding than before, for
+    fixed categorical labels (content kind, role badges, submission mode). An earlier
+    UPPERCASE/bold/tracked version read too heavy next to the two Pill styles; dropping the forced
+    case exposed every real call site that had relied on it to normalize a lowercase or raw-enum
+    literal ("issue"/"push"/"archived"/"draft"/"banned"/"team"/"failing", a raw REPO/QUIZ/FORM
+    enum, `SlideKindChip`'s deck/pdf/pptx/etc.) — all Title-Cased at the source instead.
   - `.pill` + `.pill-<hue>` — bordered, lowercase, for **the thing's own entity-level state**: a
     staff list of the things themselves (Assignments/Quizzes/Forms/Repos/Pages/Modules), one row
     per item, the same value for every viewer — Published/Draft/Open/Closed/Scheduled,
@@ -19,7 +24,8 @@ duplicate) onto one shared, token-driven color and shape system in `packages/ui-
     autograding pass/fail, team capacity, a stale-data badge. Decided by this category alone,
     never by whether a sibling pill happens to render alongside it.
 - New hues: Honey (not submitted/pending/draft), Indigo (informational/scheduled/regrade
-  requested), Orchid renamed from Lilac (special/Pro/adjusted/late-waived); `--peach-*`/`--sky-*`
+  requested), Orchid renamed from Lilac (special/Pro/adjusted); Neutral also covers late-waived
+  (reverted from Orchid after review — a waiver isn't that kind of state); `--peach-*`/`--sky-*`
   retired entirely, absorbed into Amber/Indigo.
 - Migrated every real call site found in the Chip Catalog review (role badges, Pro/Maintainer
   markers, content-kind chips, status/workflow pills, draft/preview pills, the admin activity
