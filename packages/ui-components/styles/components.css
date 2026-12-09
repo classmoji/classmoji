@@ -292,6 +292,18 @@ html[data-theme='dark'] .evt:hover {
   border-radius: 0.375rem;
 }
 
+/* Icon-leading (icon first, text after) reads as more left padding than
+   right even though the gap is geometrically even: a sparse glyph (a plus
+   sign, an arrow) carries less visual ink than the solid text beside it.
+   Pulls the icon a few px closer to the edge to balance that, wherever this
+   pattern occurs — not just one button. */
+.btn:has(> svg:first-child) {
+  padding-left: 11px;
+}
+.btn-sm:has(> svg:first-child) {
+  padding-left: 0.4375rem;
+}
+
 /* Progress bars */
 .bar {
   height: 6px;
