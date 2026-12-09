@@ -93,7 +93,8 @@ export const BACKGROUND_UNAVAILABLE_WARNING =
  */
 export const TEMPLATE_COPY_PLAN_NOTE =
   'Copying the templates can add warnings only the copy can find (a template repository that ' +
-  "is gone, too large or unreadable); the import's warnings will list them.";
+  'is gone, too large or unreadable, or a copy that could not be marked as a template); the ' +
+  "import's warnings will list them.";
 
 /**
  * The new classroom as the plan reads it: its provider and organization row

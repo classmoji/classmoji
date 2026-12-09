@@ -181,7 +181,7 @@ const NO_IMPORT = {
 const GIT_ORG = {
   id: 'org-1',
   provider: 'GITHUB',
-  login: 'cs52-org',
+  login: 'example-org',
   github_installation_id: '99',
 };
 
@@ -247,7 +247,7 @@ const defaults = () => {
     rest: { repos: { get: (...a: unknown[]) => mocks.reposGet(...a) } },
   });
   mocks.graphql.mockResolvedValue({
-    organization: { login: 'cs52-org', viewerCanAdminister: true },
+    organization: { login: 'example-org', viewerCanAdminister: true },
   });
   mocks.reposGet.mockRejectedValue(Object.assign(new Error('nf'), { status: 404 }));
   mocks.findUserById.mockResolvedValue({ id: 'user-1' });
@@ -331,7 +331,7 @@ const GITLAB_STILL_POSSIBLE = [
 
 const ALL_TAKEN = () => {
   // The real create learns it from the inserts; the dry run from the read.
-  takenSlugs = realSlug.classroomSlugCandidates('web-dev', 'cs52-org');
+  takenSlugs = realSlug.classroomSlugCandidates('web-dev', 'example-org');
   mocks.createWithUniqueClassroomSlug.mockImplementation(async () => {
     throw new realSlug.ClassroomSlugUnavailableError('web-dev', takenSlugs);
   });
@@ -367,7 +367,7 @@ describe('a dry run gives every refusal the create gives, with the same reason a
       'not_org_admin',
       () =>
         mocks.graphql.mockResolvedValue({
-          organization: { login: 'cs52-org', viewerCanAdminister: false },
+          organization: { login: 'example-org', viewerCanAdminister: false },
         }),
     ],
     ['org_admin_check_failed', () => mocks.graphql.mockRejectedValue(new Error('401'))],
@@ -459,7 +459,7 @@ describe('a dry run writes nothing', () => {
     expect(mocks.planImport).toHaveBeenCalledExactlyOnceWith(NO_IMPORT, 'user-1', {
       provider: 'GITHUB',
       organizationId: 'org-1',
-      login: 'cs52-org',
+      login: 'example-org',
     });
     expectNothingWritten();
   });
@@ -515,9 +515,9 @@ describe('the plan is what the create would make', () => {
 
     expect(plan).toEqual({
       provider: 'GITHUB',
-      organization: 'cs52-org',
+      organization: 'example-org',
       name: 'Web Dev',
-      slug: { requested: 'web-dev', likely: 'web-dev-cs52-org' },
+      slug: { requested: 'web-dev', likely: 'web-dev-example-org' },
       status: 'ACTIVE',
       contentRepo: stored.content_repo,
       subgroupPath: null,
@@ -592,7 +592,7 @@ describe('the plan is what the create would make', () => {
     async (_case, existing) => {
       mocks.listSubgroups.mockResolvedValue({
         subgroups: [
-          { id: 3, path: 'cs52-fall', name: existing },
+          { id: 3, path: 'fall-term', name: existing },
           { id: 4, path: 'other', name: 'Web Development' },
         ],
         complete: true,

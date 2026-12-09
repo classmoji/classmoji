@@ -283,7 +283,8 @@ export const unreadableTemplateWarning = (ref: TemplateRef, targetLogin: string)
  * differ in order, never in content) and under its cap, and how many it would
  * read from Github.
  * Those it reads can still end in a warning only the copy finds (gone, too
- * many files, too large, no free name, a failed create).
+ * many files, too large, no free name, a failed create, a copy it could not
+ * mark as a template).
  */
 export function templateCopyForecast({
   rows,
