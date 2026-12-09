@@ -359,6 +359,8 @@ describe('the results panel', () => {
       root.render(<QuizResults evaluation={record({ answers_given: 1, hints_used: 0 })} />)
     );
     expect(countLines()).toEqual(['Answers given 1', 'Hints used 0']);
+    await act(async () => root.render(<QuizResults evaluation={record({ messages_sent: 4 })} />));
+    expect(countLines()).toEqual(['Messages 4']);
   });
 
   it('lets the evaluation title wrap, and its header control move under it', async () => {

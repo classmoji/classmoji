@@ -151,7 +151,7 @@ export function requireGitHubOrgLogin(gitOrganization: OrgRepoSettingsTarget | n
   if (!gitOrganization?.github_installation_id) {
     throw new OrgRepoSettingsError(
       'APP_NOT_INSTALLED',
-      `The Classmoji GitHub App isn't installed on "${login}". Install it to manage repository settings.`
+      `The Classmoji Github App isn't installed on "${login}". Install it to manage repository settings.`
     );
   }
   return login;
