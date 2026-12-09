@@ -24,11 +24,23 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
 <!-- One bullet per fix, added as each lands. -->
 
 - Comment bubble no longer blocks the block drag-handle menu (see Screenshots).
-- Unified the brand green to `#21883d` (`packages/ui-components`'s `--accent`) everywhere: fixed
-  `config/theme.ts`'s drifted `PRIMARY_*`/`BRAND_*` constants, the root `ErrorBoundary`'s own
-  hardcoded `#1f883d`, and removed seven redundant inline-style overrides that pinned some primary
-  buttons to the stale hex and silently broke their hover/active states (no screenshot: the color
-  difference is 2/255 in one channel, invisible in a static image — see How to test).
+- Unified the brand green to `#21883d` (`packages/ui-components`'s `--accent`) everywhere it was
+  still `#1f883d`: the webapp's `config/theme.ts` (`PRIMARY_*`/`BRAND_*` constants), the root
+  `ErrorBoundary`, `root.tsx`'s antd theme (`colorPrimary`/`colorBgContainer`, plus two
+  `colorBgContainerHover` spots the first pass missed — now `#1b7334`, matching `--accent-hover`),
+  `global.css`'s `.dark .text-green-500` rule (real call sites: `RegradeRequestsTable.tsx`,
+  `ProBilling.tsx`, `FreePlans.tsx`; now reads `var(--accent)`), seven redundant inline-style button
+  overrides that silently broke hover/active states, and the transactional-email templates
+  (`packages/services/src/emails/templates.mjs`'s `GREEN` constant — every email's CTA button and
+  footer links). `apps/site` and `apps/pages` each keep their own separate, independently-named
+  color token (`--color-primary`, since they can't share `packages/ui-components`'s `--accent`) —
+  both were still the old hex too, now synced: `apps/site/src/styles/global.css` (`--color-primary`,
+  `--color-primary-dark`), its `PageSectionsDemo.astro` and `PublishDemo.tsx` (the latter's inline
+  override was redundant — the surrounding `AppAntd`'s `ConfigProvider` already themes it correctly,
+  like the webapp's seven), and `apps/pages`' `tailwind.css`/`page-sections.css` (its `--color-primary-*`
+  scale now derives from `--color-primary` by `var()` instead of repeating the hex nine times; its
+  `tick-burst.spec.ts` fixture updated to match). No screenshot: the color difference is 2/255 in one
+  channel, invisible in a static image — see How to test.
 - The extension-hours "Purchase" button (`TokenExtensionPopover.tsx`) had no `type="primary"`, so it
   rendered as antd's plain gray default button instead of the green call-to-action every other
   confirm action uses, and instead of what the Design Language doc already described it as. Made it
@@ -57,7 +69,11 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
   verified against the token values every other real eyebrow label already uses).
 - The emoji grading picker's (`EmojiGradeOptions.tsx`) selected-fill was a literal `#ffebc2`, no dark
   variant — on a dark page the selected grade showed a stark pale-yellow pill (see Screenshots).
-  Replaced with `var(--amber-bg)`, the same warm token family already used for amber chips/banners.
+  Replaced with a new `--amber-bg-strong` token (matching the existing `--line`/`--line-strong`
+  naming convention): light mode is the same as `--amber-bg`, dark mode is `--amber-bord` — one step
+  brighter than plain `--amber-bg`, which read too subtle for a selected state once it was fixed to
+  use a real dark-mode value. Scoped to this one token rather than brightening `--amber-bg` itself,
+  which every other amber chip/banner also reads.
 - Finished the list-page-title migration: five pages (Pages, Repositories, Gradebook, Ask Moji
   insights, Grading) were still on the old `text-base font-semibold text-gray-600 dark:text-gray-400`
   convention while every other list page (26 routes) — and AGENTS.md's own Standard Page Layout spec
@@ -111,7 +127,8 @@ assignment with a nonzero token price and a nonzero balance (reverted after).
 
 ### Emoji grade picker's selected fill was a literal hex with no dark variant
 
-`#ffebc2` showed as a stark pale-yellow pill on a dark page; `var(--amber-bg)` has a real dark value.
+`#ffebc2` showed as a stark pale-yellow pill on a dark page; `var(--amber-bg-strong)` has a real
+dark-mode value, a step brighter than plain `--amber-bg` so a selected state still reads clearly.
 The light-mode difference is imperceptible (`#ffebc2` vs. the token's `#fbf1dc`), so only the dark
 before/after is shown.
 
