@@ -625,7 +625,7 @@ const SelectOrganization = ({
     const cleanup = searchParams.get('cleanup');
     callout.show({
       variant: 'success',
-      title: `Classroom ${removed} removed.${cleanup ? ` ${cleanup}` : ''}`,
+      title: `Classroom ${removed} deleted.${cleanup ? ` ${cleanup}` : ''}`,
       autoDismissMs: 5000,
     });
     // Drop only our own params so a refresh cannot re-toast.

@@ -447,7 +447,7 @@ const ModuleCard = ({
   const confirmDelete = () =>
     modal.confirm({
       title: 'Delete module',
-      content: `This removes the module. Its content items (${
+      content: `This deletes the module. Its content items (${
         quizzesVisible ? 'pages, quizzes, slides, forms' : 'pages, slides, forms'
       }) are kept.`,
       okText: 'Delete',

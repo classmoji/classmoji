@@ -100,7 +100,7 @@ const AutogradingTestsTable = ({ tests, onEdit, onRemove, onMove }: AutogradingT
           </Button>
           <Popconfirm
             title="Delete test"
-            description="Remove this autograding test?"
+            description="Delete this autograding test?"
             onConfirm={() => onRemove(index)}
             okText="Yes"
             cancelText="No"

@@ -356,7 +356,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
               description={
                 ownsCoursework
                   ? 'Move or delete its assignments first; a module that still owns coursework cannot be deleted.'
-                  : 'This removes the module. Its content items (pages, slides, forms) are kept.'
+                  : 'This deletes the module. Its content items (pages, slides, forms) are kept.'
               }
               okText="Delete"
               okButtonProps={{ danger: true, disabled: ownsCoursework }}

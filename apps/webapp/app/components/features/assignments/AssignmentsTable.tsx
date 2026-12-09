@@ -266,7 +266,7 @@ const AssignmentsTable = ({
               description={
                 a.type === 'REPO'
                   ? 'This deletes the assignment and every student submission and grade under it.'
-                  : 'This removes the assignment from its module. The form itself is kept.'
+                  : 'This deletes the assignment. The form itself is kept.'
               }
               okText="Delete"
               okButtonProps={{ danger: true }}

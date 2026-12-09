@@ -156,7 +156,7 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
   };
 
   const onRemoveTag = (id: string) => {
-    notify(ActionTypes.REMOVE_TEAM_TAG, 'Removing tag from team...');
+    notify(ActionTypes.REMOVE_TEAM_TAG, 'Deleting tag from team...');
 
     fetcher!.submit(
       { id: id },

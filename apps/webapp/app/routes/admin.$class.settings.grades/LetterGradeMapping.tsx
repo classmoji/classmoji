@@ -197,7 +197,7 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
             </div>
             <Popconfirm
               title="Reset to defaults?"
-              description="This will remove all existing mappings and add the standard A-F scale."
+              description="This will delete all existing mappings and add the standard A-F scale."
               onConfirm={populateDefaults}
               okText="Yes, reset"
               cancelText="Cancel"
