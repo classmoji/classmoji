@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
   classroomFindById: vi.fn(),
   findUsersByRole: vi.fn(),
   gitRepoFindByRepository: vi.fn(),
-  findTeamsByTag: vi.fn(),
   findTagByClassroomIdAndName: vi.fn(),
   teamFindByTagId: vi.fn(),
   assignmentUpdate: vi.fn(),
@@ -34,7 +33,6 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
     gitRepo: { findByRepository: (...a: unknown[]) => mocks.gitRepoFindByRepository(...a) },
     organizationTag: {
-      findTeamsByTag: (...a: unknown[]) => mocks.findTeamsByTag(...a),
       findByClassroomIdAndName: (...a: unknown[]) => mocks.findTagByClassroomIdAndName(...a),
     },
     team: { findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a) },
@@ -269,7 +267,7 @@ describe('syncRepository — scope', () => {
 describe('syncRepository — instructor-assigned teams', () => {
   beforeEach(() => {
     setRepository({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: 'tag-1' });
-    mocks.findTeamsByTag.mockResolvedValue([
+    mocks.teamFindByTagId.mockResolvedValue([
       { id: 't-1', slug: 'team-red' },
       { id: 't-2', slug: 'team-blue' },
       { id: 't-3', slug: 'team-green' },
@@ -283,7 +281,7 @@ describe('syncRepository — instructor-assigned teams', () => {
   it('creates repos for tagged teams without one and adds missing assignments', async () => {
     const result = await sync();
 
-    expect(mocks.findTeamsByTag).toHaveBeenCalledWith('tag-1');
+    expect(mocks.teamFindByTagId).toHaveBeenCalledWith(CLASSROOM_ID, 'tag-1');
     expect(mocks.findUsersByRole).not.toHaveBeenCalled();
     expect(mocks.reposTrigger).toHaveBeenCalledWith(
       { logins: ['team-green'], assignmentTitle: 'Lab 1', org: SLUG, sessionId: 'sess-1' },

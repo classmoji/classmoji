@@ -4,7 +4,9 @@
  * assignment form, the repository form and the MCP share) refuse a tag of
  * another classroom, or a tag id that is not a string, with
  * 'Tag not found in classroom' and write nothing; the classroom's own tag, no
- * tag, and clearing the tag still work.
+ * tag, and clearing the tag still work. A tag's teams are read inside the
+ * classroom (`team.findByTagId`): a repository row that names another
+ * classroom's tag gets no teams, whatever teams carry that tag.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * (deleting the git organization cascades classrooms, tags, teams and
@@ -18,7 +20,7 @@ import { randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 
 const repository = await import('../repository.service.ts');
-const organizationTag = await import('../organizationTag.service.ts');
+const team = await import('../team.service.ts');
 
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
@@ -34,6 +36,7 @@ describe.skipIf(!RUN)('a repository names a tag of its own classroom (integratio
   interface Fixture {
     classroomId: string;
     tagId: string;
+    teamId: string;
   }
   let X: Fixture;
   let Y: Fixture;
@@ -64,7 +67,7 @@ describe.skipIf(!RUN)('a repository names a tag of its own classroom (integratio
     await prisma.teamTag.create({
       data: { tag_id: tag.id, team_id: team.id },
     });
-    return { classroomId: row.id, tagId: tag.id };
+    return { classroomId: row.id, tagId: tag.id, teamId: team.id };
   };
 
   const groupData = (f: Fixture, tagId: unknown) =>
@@ -122,7 +125,7 @@ describe.skipIf(!RUN)('a repository names a tag of its own classroom (integratio
   it("create: takes the classroom's own tag, and no tag", async () => {
     const tagged = await repository.create(groupData(X, X.tagId), null);
     expect(tagged.repository.tag_id).toBe(X.tagId);
-    expect((await organizationTag.findTeamsByTag(X.tagId)).map(t => t.slug)).toEqual([
+    expect((await team.findByTagId(X.classroomId, X.tagId)).map(t => t.slug)).toEqual([
       `team-x-${suite}`,
     ]);
 
@@ -156,5 +159,24 @@ describe.skipIf(!RUN)('a repository names a tag of its own classroom (integratio
 
     await repository.update(row.id, { tag_id: null }, X.classroomId, null);
     expect((await prisma.repository.findUnique({ where: { id: row.id } }))?.tag_id).toBeNull();
+  });
+
+  it("findByTagId: a repository of X naming Y's tag gets no teams", async () => {
+    // Written directly: the repository service refuses this row.
+    const row = await prisma.repository.create({
+      data: { ...groupData(X, Y.tagId), slug: `foreign-tag-${suite}` } as never,
+      select: { classroom_id: true, tag_id: true },
+    });
+    expect(row.tag_id).toBe(Y.tagId);
+    expect(await team.findByTagId(row.classroom_id, row.tag_id!)).toEqual([]);
+
+    // Even when one of X's own teams carries Y's tag.
+    await prisma.teamTag.create({ data: { tag_id: Y.tagId, team_id: X.teamId } });
+    expect(await team.findByTagId(row.classroom_id, row.tag_id!)).toEqual([]);
+
+    // Y's own reads are unchanged.
+    expect((await team.findByTagId(Y.classroomId, Y.tagId)).map(t => t.slug)).toEqual([
+      `team-y-${suite}`,
+    ]);
   });
 });

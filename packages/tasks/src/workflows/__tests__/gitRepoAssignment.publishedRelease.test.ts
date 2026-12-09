@@ -47,7 +47,7 @@ vi.mock('@classmoji/services', () => ({
       updateWithPrevious: vi.fn(async () => ({ previous: { is_published: false }, updated: {} })),
     },
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
-    organizationTag: { findTeamsByTag: vi.fn() },
+    team: { findByTagId: vi.fn() },
   },
   HelperService: {},
   getGitProvider: vi.fn(),

@@ -21,7 +21,6 @@ const mocks = vi.hoisted(() => ({
   repositoryFindByIdInClassroom: vi.fn(),
   findUsersByRole: vi.fn(),
   findGitReposByRepository: vi.fn(),
-  findTeamsByTag: vi.fn(),
   findTagByClassroomIdAndName: vi.fn(),
   teamFindByTagId: vi.fn(),
   assignmentUpdate: vi.fn(),
@@ -40,7 +39,6 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
     gitRepo: { findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a) },
     organizationTag: {
-      findTeamsByTag: (...a: unknown[]) => mocks.findTeamsByTag(...a),
       findByClassroomIdAndName: (...a: unknown[]) => mocks.findTagByClassroomIdAndName(...a),
     },
     team: { findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a) },
@@ -248,7 +246,7 @@ describe('syncAssignment — individual repository', () => {
 describe('syncAssignment — instructor-assigned team repository', () => {
   beforeEach(() => {
     setRepository({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: 'tag-1' });
-    mocks.findTeamsByTag.mockResolvedValue([
+    mocks.teamFindByTagId.mockResolvedValue([
       { id: 't-1', slug: 'team-red' },
       { id: 't-2', slug: 'team-blue' },
     ]);
@@ -261,7 +259,7 @@ describe('syncAssignment — instructor-assigned team repository', () => {
     const result = await sync();
     const sessionId = result.triggerSession.id;
 
-    expect(mocks.findTeamsByTag).toHaveBeenCalledWith('tag-1');
+    expect(mocks.teamFindByTagId).toHaveBeenCalledWith(CLASSROOM_ID, 'tag-1');
     expect(mocks.createRepositoriesTrigger).toHaveBeenCalledWith(
       { logins: ['team-blue'], assignmentTitle: 'Lab 1', org: SLUG, sessionId },
       { concurrencyKey: SLUG }

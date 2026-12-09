@@ -124,7 +124,7 @@ const missingOwners = async (
     if (!tag) return null;
     teams = await ClassmojiService.team.findByTagId(classroom.id, tag.id);
   } else {
-    teams = await ClassmojiService.organizationTag.findTeamsByTag(repository.tag_id!);
+    teams = await ClassmojiService.team.findByTagId(repository.classroom_id, repository.tag_id!);
   }
 
   return teams

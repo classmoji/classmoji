@@ -216,7 +216,10 @@ export const publishAssignment = async (
       );
     } else {
       // Instructor-assigned teams
-      const teams = await ClassmojiService.organizationTag.findTeamsByTag(repository.tag_id!);
+      const teams = await ClassmojiService.team.findByTagId(
+        repository.classroom_id,
+        repository.tag_id!
+      );
 
       // No teams tagged yet — same pre-term staging case as the INDIVIDUAL
       // branch above. Publish the container; team repos are created by Sync once

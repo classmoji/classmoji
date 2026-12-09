@@ -334,12 +334,13 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           // Team config comes from the assignment form; provisioning is
           // per-repository, so it has to land on the repository we create here.
           // The tag is checked before anything is made, so a refusal leaves no
-          // blank template behind: instructor-assigned teams need one, and it
-          // must be one of this classroom's tags (the repository service
-          // refuses any other too).
+          // blank template behind: instructor-assigned teams (the default mode)
+          // need one, and it must be one of this classroom's tags (the
+          // repository service refuses any other too).
           const isTeam = repository_type === 'GROUP';
+          const teamMode = team_formation_mode ?? 'INSTRUCTOR';
           const tagId = isTeam && tag_id ? tag_id : null;
-          if (isTeam && team_formation_mode === 'INSTRUCTOR' && !tagId) {
+          if (isTeam && teamMode === 'INSTRUCTOR' && !tagId) {
             return { error: `Pick the team tag whose teams each get a ${terms.repo}.` };
           }
           if (
@@ -383,7 +384,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
               type: isTeam ? 'GROUP' : 'INDIVIDUAL',
               classroom_id: classroom.id,
               ...(isTeam && {
-                team_formation_mode: team_formation_mode ?? 'INSTRUCTOR',
+                team_formation_mode: teamMode,
                 max_team_size: max_team_size ?? null,
                 tag_id: tagId,
               }),

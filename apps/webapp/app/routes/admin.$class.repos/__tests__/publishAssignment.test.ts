@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => ({
   setPublished: vi.fn(),
   checkTemplate: vi.fn(),
   findUsersByRole: vi.fn(),
-  findTeamsByTag: vi.fn(),
+  teamFindByTagId: vi.fn(),
   findGitReposByRepository: vi.fn(),
   createRepositoriesTrigger: vi.fn(),
   createPublicToken: vi.fn(),
@@ -53,7 +53,7 @@ vi.mock('@classmoji/services', () => ({
       checkTemplate: (...a: unknown[]) => mocks.checkTemplate(...a),
     },
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
-    organizationTag: { findTeamsByTag: (...a: unknown[]) => mocks.findTeamsByTag(...a) },
+    team: { findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a) },
     gitRepo: { findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a) },
   },
 }));
@@ -112,7 +112,7 @@ beforeEach(() => {
   mocks.setPublished.mockResolvedValue({ changed: true });
   mocks.checkTemplate.mockResolvedValue({ ok: true });
   mocks.findUsersByRole.mockResolvedValue([]);
-  mocks.findTeamsByTag.mockResolvedValue([]);
+  mocks.teamFindByTagId.mockResolvedValue([]);
   mocks.findGitReposByRepository.mockResolvedValue([]);
   mocks.createRepositoriesTrigger.mockResolvedValue({ id: 'run-1' });
   mocks.createPublicToken.mockResolvedValue('token-1');
@@ -180,6 +180,8 @@ describe('publishAssignment — empty roster (pre-term staging)', () => {
     const result = await publish();
 
     expect(result.info).toBeUndefined();
+    // The tag's teams are read inside the repository's own classroom.
+    expect(mocks.teamFindByTagId).toHaveBeenCalledExactlyOnceWith(CLASSROOM_ID, 'tag-1');
     expect(mocks.setPublished).toHaveBeenCalledWith(REPOSITORY_ID, true, CLASSROOM_ID);
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });

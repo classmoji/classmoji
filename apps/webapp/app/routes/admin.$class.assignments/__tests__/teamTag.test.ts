@@ -204,6 +204,26 @@ describe('create: the team tag of a new repository', () => {
     nothingMade();
   });
 
+  it('treats a team repository with no mode named as instructor-assigned: a tag is required', async () => {
+    for (const team_formation_mode of [undefined, null]) {
+      const result = await post({ ...TEAM_CREATE, team_formation_mode, tag_id: null });
+      expect(result).toEqual({
+        error: 'Pick the team tag whose teams each get a repository.',
+      });
+    }
+    expect(mocks.isClassroomTag).not.toHaveBeenCalled();
+    nothingMade();
+  });
+
+  it('writes the instructor-assigned mode with the tag when no mode is named', async () => {
+    const result = await post({ ...TEAM_CREATE, team_formation_mode: undefined, tag_id: OWN_TAG });
+
+    expect(result).toEqual({ success: 'Assignment "Team Lab" created' });
+    expect(createdWith()).toEqual(
+      expect.objectContaining({ team_formation_mode: 'INSTRUCTOR', tag_id: OWN_TAG })
+    );
+  });
+
   it("writes the classroom's own tag to the new repository", async () => {
     const result = await post({ ...TEAM_CREATE, tag_id: OWN_TAG });
 

@@ -203,12 +203,17 @@ export const renameAndRepos = async (payload: {
   });
 };
 
+/**
+ * The teams of a classroom that carry one of its tags, by name. Read inside
+ * the classroom: the team and the tag must both be this classroom's, so a tag
+ * of another classroom has no teams here.
+ */
 export const findByTagId = async (classroomId: string, tagId: string) => {
   return withLogins(
     await getPrisma().team.findMany({
       where: {
         classroom_id: classroomId,
-        tags: { some: { tag_id: tagId } },
+        tags: { some: { tag_id: tagId, tag: { classroom_id: classroomId } } },
       },
       include: {
         memberships: {
