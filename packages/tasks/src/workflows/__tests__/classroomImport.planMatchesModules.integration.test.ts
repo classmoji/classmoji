@@ -77,6 +77,7 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
     const plan = await services.classroomImport.planImport(prepared.state, owner, {
       provider: 'GITHUB',
       organizationId: null,
+      login: `pmods-${suite}`,
     });
     if ('error' in plan || !plan.plan) throw new Error('expected a plan');
     return plan.plan.counts;

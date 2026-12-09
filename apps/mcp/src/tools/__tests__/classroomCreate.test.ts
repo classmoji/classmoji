@@ -379,10 +379,12 @@ describe('classroom_create on Github', () => {
       'user-A',
       expect.objectContaining({ sourceClassroomId: 'x' })
     );
-    // An organization not recorded is not the source's (project template notes).
+    // An organization not recorded is not the source's (project template
+    // notes); its login is where the template copies go.
     expect(mocks.planImport).toHaveBeenCalledWith({ preparedFor: 'user-A' }, 'user-A', {
       provider: 'GITHUB',
       organizationId: null,
+      login: 'org-new',
     });
     expect(result).toMatchObject({
       would_create: null,

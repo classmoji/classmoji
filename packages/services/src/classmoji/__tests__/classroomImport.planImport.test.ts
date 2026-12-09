@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   mediaCount: vi.fn(),
   sourceSettings: vi.fn(),
   latestSubscription: vi.fn(),
+  sourceOrganization: vi.fn(),
 }));
 
 vi.mock('@classmoji/database', () => ({
@@ -23,6 +24,7 @@ vi.mock('@classmoji/database', () => ({
     mediaObject: { count: (...a: unknown[]) => mocks.mediaCount(...a) },
     classroomSettings: { findUnique: (...a: unknown[]) => mocks.sourceSettings(...a) },
     subscription: { findFirst: (...a: unknown[]) => mocks.latestSubscription(...a) },
+    gitOrganization: { findUnique: (...a: unknown[]) => mocks.sourceOrganization(...a) },
   }),
 }));
 vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
@@ -37,7 +39,7 @@ vi.mock('../../helper/triggerConfig.ts', () => ({
   isTriggerConfigured: () => mocks.triggerConfigured(),
 }));
 
-const { planImport } = await import('../classroomImport.service.ts');
+const { planImport, TEMPLATE_COPY_PLAN_NOTE } = await import('../classroomImport.service.ts');
 const { FREE_PLAN_COPY_NOTE, SOURCE_SETTINGS_MISSING_NOTE, quizzesLeftBehindNote } =
   await import('../importProgress.ts');
 const { projectTemplateNote } = await import('@classmoji/utils');
@@ -71,7 +73,7 @@ type State = Parameters<typeof planImport>[0];
 type Target = Parameters<typeof planImport>[2];
 
 /** The new classroom: a Github organization other than the source's. */
-const OTHER_ORG: Target = { provider: 'GITHUB', organizationId: 'org-y' };
+const OTHER_ORG: Target = { provider: 'GITHUB', organizationId: 'org-y', login: 'other' };
 
 const state = (over: Partial<State> = {}): State => ({
   preparedFor: 'user-a',
@@ -144,6 +146,8 @@ beforeEach(() => {
   // The creator is on Pro unless a test says otherwise: no Free-plan note.
   mocks.latestSubscription.mockResolvedValue({ tier: 'PRO', ends_at: null });
   mocks.sourceSettings.mockResolvedValue({ syllabus_bot_enabled: false });
+  // The source's organization, as the template copies read it.
+  mocks.sourceOrganization.mockResolvedValue({ provider: 'GITHUB', login: 'school' });
 });
 
 const planOf = async (s: State, target: Target = OTHER_ORG) => {
@@ -456,6 +460,7 @@ describe('planImport: a copied Github Project template', () => {
     const plan = await planOf(state(), {
       provider: 'GITHUB',
       organizationId: null,
+      login: 'unrecorded',
     });
     expect(plan.warnings).toContain(projectTemplateNote(['hw2']));
   });
@@ -463,10 +468,12 @@ describe('planImport: a copied Github Project template', () => {
   it('says nothing within the same organization, in a Gitlab class, or for a repository not picked', async () => {
     mocks.loadImportSource.mockResolvedValue(withTemplate());
     expect(
-      (await planOf(state(), { provider: 'GITHUB', organizationId: 'org-x' })).warnings
+      (await planOf(state(), { provider: 'GITHUB', organizationId: 'org-x', login: 'school' }))
+        .warnings
     ).toEqual(['a note', LEFT]);
     expect(
-      (await planOf(state(), { provider: 'GITLAB', organizationId: 'org-y' })).warnings
+      (await planOf(state(), { provider: 'GITLAB', organizationId: 'org-y', login: 'group' }))
+        .warnings
     ).toEqual(['a note', LEFT]);
     expect(
       (await planOf(state({ requestedRepos: [{ id: 'repo-1', includeQuizzes: false }] }))).warnings
@@ -533,5 +540,65 @@ describe('planImport: the quizzes a selection leaves behind', () => {
     expect(JSON.stringify(every.warnings)).not.toContain('Quizzes not copied');
     mocks.quizRuntime.mockReturnValue(false);
     expect(JSON.stringify((await planOf(state())).warnings)).not.toContain('Quizzes not copied');
+  });
+});
+
+describe('planImport: the template copies', () => {
+  /** The default request with the template copies on. */
+  const withCopies = (over: Partial<State> = {}) =>
+    state({
+      contentSelections: { duplicateTemplates: true, modules: true },
+      // Both with their quizzes, and the modules: no quizzes-left note here.
+      requestedRepos: [
+        { id: 'repo-1', includeQuizzes: true },
+        { id: 'repo-2', includeQuizzes: true },
+      ],
+      ...over,
+    });
+  /** The source with hw1 made from a template in another organization. */
+  const foreign = {
+    ...SOURCE,
+    repositories: SOURCE.repositories.map(r =>
+      r.id === 'repo-1' ? { ...r, template: 'elsewhere/hw1' } : r
+    ),
+  };
+
+  it("names a template neither organization owns, as the copy's phase does, and says the rest is the copy's", async () => {
+    mocks.loadImportSource.mockResolvedValue(foreign);
+    const plan = await planOf(withCopies());
+    expect(plan.warnings).toEqual([
+      'a note',
+      'template elsewhere/hw1: not readable from other — keeping the original link',
+      // hw2's template, the source's own, is read from Github by the copy.
+      TEMPLATE_COPY_PLAN_NOTE,
+    ]);
+  });
+
+  it('says only the Github line when every template is one the import can read', async () => {
+    expect((await planOf(withCopies())).warnings).toEqual(['a note', TEMPLATE_COPY_PLAN_NOTE]);
+  });
+
+  it('adds no Github line when no template is read from Github', async () => {
+    mocks.loadImportSource.mockResolvedValue(foreign);
+    const plan = await planOf(
+      withCopies({ requestedRepos: [{ id: 'repo-1', includeQuizzes: true }] })
+    );
+    expect(plan.warnings).toEqual([
+      'a note',
+      'template elsewhere/hw1: not readable from other — keeping the original link',
+    ]);
+  });
+
+  it('says nothing of templates without the copies, or where the background cannot run', async () => {
+    mocks.loadImportSource.mockResolvedValue(foreign);
+    expect((await planOf(withCopies({ contentSelections: { modules: true } }))).warnings).toEqual([
+      'a note',
+    ]);
+    mocks.triggerConfigured.mockReturnValue(false);
+    expect((await planOf(withCopies())).warnings).toEqual([
+      'a note',
+      'background import service unavailable — import not started',
+    ]);
+    expect(mocks.sourceOrganization).toHaveBeenCalledTimes(0);
   });
 });

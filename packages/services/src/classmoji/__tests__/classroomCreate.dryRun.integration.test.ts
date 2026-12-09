@@ -310,6 +310,7 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
         await classroomImport.planImport(prepared.state, ownerA, {
           provider: 'GITHUB',
           organizationId: null,
+          login: 'another-org',
         })
       ).toEqual({
         plan: {
@@ -356,6 +357,7 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
         await classroomImport.planImport({ ...prepared.state, preparedFor: ownerB }, ownerB, {
           provider: 'GITHUB',
           organizationId: null,
+          login: 'another-org',
         })
       ).toEqual({
         error: 'You must own or teach the source classroom to import from it',
@@ -365,6 +367,7 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
         classroomImport.planImport(prepared.state, ownerB, {
           provider: 'GITHUB',
           organizationId: null,
+          login: 'another-org',
         })
       ).rejects.toThrow('the state was prepared for another user');
     });

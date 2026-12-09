@@ -79,6 +79,8 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
     const plan = await classroomImport.planImport(prepared.state, owner, {
       provider: 'GITHUB',
       organizationId: null,
+      // Where `imported` makes the new classroom: the source's organization.
+      login: `pm-${suite}`,
     });
     if ('error' in plan || !plan.plan) throw new Error('expected a plan');
     return plan.plan;
@@ -117,6 +119,8 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       mediaFiles: phases?.media?.total ?? 0,
       // What the import answered the create with.
       warnings: result.importWarnings,
+      /** The new classroom, for a phase this test runs itself. */
+      target,
     };
   };
 
@@ -369,6 +373,32 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       mediaFiles: 2,
       modules: 1,
     });
+  });
+
+  it('template copies: the plan names each template no copy can read, as the copy then does', async () => {
+    // R1 and R2 are made from 'org/t': an organization that is neither the
+    // source's nor the new class's, so no installation of the import reads it.
+    const request = (): Request => ({
+      repositories: [{ id: repo.R1 }, { id: repo.R2 }],
+      content: { duplicateTemplates: true },
+    });
+    const plan = await planned(request());
+    const copied = await imported(request());
+    // The template phase, as the background run runs it, on the copies.
+    const copies = await prisma.repository.findMany({
+      where: { classroom_id: copied.target },
+      select: { id: true },
+    });
+    const { duplicateImportedTemplates } = await import('../templateImport.service.ts');
+    const phase = await duplicateImportedTemplates(
+      S,
+      copied.target,
+      copies.map(c => c.id)
+    );
+    expect(phase.warnings).toEqual([
+      `template org/t: not readable from pm-${suite} — keeping the original link`,
+    ]);
+    expect(plan.warnings).toEqual(expect.arrayContaining(phase.warnings));
   });
 
   it('with no background service, promises none of what it copies, and says so as the import does', async () => {

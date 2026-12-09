@@ -86,6 +86,22 @@ const SOURCE_REFUSAL = 'You must own or teach the source classroom to import fro
 export const BACKGROUND_UNAVAILABLE_WARNING =
   'background import service unavailable — import not started';
 
+/**
+ * The plan's one line when the template copies will read templates from
+ * Github: what that reading finds is not in the plan. Plan only: the copy
+ * says what it found in the import's warnings.
+ */
+export const TEMPLATE_COPY_PLAN_NOTE =
+  'Copying the templates can add warnings only the copy can find (a template repository that ' +
+  "is gone, too large or unreadable); the import's warnings will list them.";
+
+/**
+ * The new classroom as the plan reads it: its provider and organization row
+ * (`ImportTargetOrganization`, null when not recorded yet), and the login the
+ * template copies go to (the Github organization, or the Gitlab group's path).
+ */
+export type ImportPlanTarget = ImportTargetOrganization & { login: string };
+
 /** The warning for links this request could not copy and no run will. */
 const LINK_COPY_FAILED = 'link copy failed';
 
@@ -444,9 +460,12 @@ export interface ImportPlan {
    * The notes `prepare` made (the API keys left out, a source it cannot
    * read), those the commit adds that can be known now (the Free plan, a
    * source without settings, a project template that may not work in the new
-   * classroom's organization: `projectTemplateNotes`), and the background's
-   * unavailability when part of it needs it. In the order the commit's
-   * warnings take.
+   * classroom's organization: `projectTemplateNotes`; the quizzes the
+   * selection leaves behind: `quizzesLeftBehindNote`), the template copies'
+   * warnings the database can tell (`templateCopyForecast`) and, when they
+   * read templates from Github, `TEMPLATE_COPY_PLAN_NOTE` (the plan's only
+   * line the commit never carries), and the background's unavailability when
+   * part of it needs it. In the order the commit's warnings take.
    */
   warnings: string[];
   /** Whether part of the import would run in the background after the create. */
@@ -467,12 +486,13 @@ export interface ImportPlan {
  * longer be read.
  *
  * `target` is the new classroom's provider and organization row (null when
- * the organization is not recorded yet), for the project template notes.
+ * the organization is not recorded yet), for the project template notes, and
+ * its login, for the template copies' warnings.
  */
 export async function planImport(
   state: ImportRequestState,
   userId: string,
-  target: ImportTargetOrganization
+  target: ImportPlanTarget
 ): Promise<{ error: string } | { plan: ImportPlan | null }> {
   // A programmer error, as in `run`: the state's checks were another user's.
   // The source is read for this user below, so a state naming a classroom
@@ -577,6 +597,23 @@ export async function planImport(
   const quizzesLeftNote = quizzesLeftBehindNote(
     quizzesLeftBehind({ ...quizSelection, modulesSelected: !!content.modules })
   );
+  // The template copies, where they run (the background's templates phase,
+  // on the picked repositories): the warnings the database tells by the
+  // phase's own rule (`templateCopyForecast`), and one line when the copy
+  // reads templates from Github, whose answers no plan has.
+  const templateCopy =
+    backgroundAvailable && backgroundPhases(content, picked.length).templates
+      ? templateImportService.templateCopyForecast({
+          rows: picked.map(({ repository }) => ({ template: repository.template })),
+          sourceOrg: source.git_organization
+            ? await getPrisma().gitOrganization.findUnique({
+                where: { id: source.git_organization.id },
+                select: { provider: true, login: true },
+              })
+            : null,
+          targetOrg: { provider: target.provider, login: target.login },
+        })
+      : { warnings: [], readable: 0 };
   const askMojiCopiedOn = !!settings.features && sourceSettings?.syllabus_bot_enabled === true;
   const freeLimits = PLAN_CONTENT_LIMITS.FREE;
   const needsPro =
@@ -617,6 +654,8 @@ export async function planImport(
         ...(sourceSettingsMissing ? [SOURCE_SETTINGS_MISSING_NOTE] : []),
         ...templateNotes,
         ...(quizzesLeftNote ? [quizzesLeftNote] : []),
+        ...templateCopy.warnings,
+        ...(templateCopy.readable > 0 ? [TEMPLATE_COPY_PLAN_NOTE] : []),
         ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
       ],
       runsInBackground,

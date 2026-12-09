@@ -238,6 +238,70 @@ export function formatWarning(scope: string, detail: string): string {
   return `${scope}: ${trimmed}`;
 }
 
+/** An organization as the template rule reads it. */
+export interface TemplateOrgRef {
+  provider: string;
+  login: string | null;
+}
+
+/**
+ * The organization whose connection can read `owner`'s repositories: the
+ * target's or the source classroom's, with `login` set to the owner itself (a
+ * Gitlab template's owner is a group path under the top group). Null for
+ * anything else (a third organization, a personal account): no installation
+ * the import holds reads it, so the copy keeps the original link.
+ */
+export function templateReaderFor<Org extends TemplateOrgRef>(
+  owner: string,
+  targetOrg: Org | null | undefined,
+  sourceOrg: Org | null | undefined
+): Org | null {
+  const lower = owner.toLowerCase();
+  for (const org of [targetOrg, sourceOrg]) {
+    if (!org?.login || (org.provider !== 'GITHUB' && org.provider !== 'GITLAB')) continue;
+    const login = org.login.toLowerCase();
+    if (lower === login) return org;
+    if (org.provider === 'GITLAB' && lower.startsWith(`${login}/`)) return { ...org, login: owner };
+  }
+  return null;
+}
+
+/** The warning for a template no installation of the import can read (`templateReaderFor`). */
+export const unreadableTemplateWarning = (ref: TemplateRef, targetLogin: string) =>
+  formatWarning(
+    `template ${formatTemplateRef(ref)}`,
+    `not readable from ${targetLogin} — keeping the original link`
+  );
+
+/**
+ * What the template phase (`duplicateImportedTemplates`) can be told of from
+ * the database alone, before it runs: the warning of each distinct template
+ * no installation reads (`templateReaderFor`, the phase's own rule), in the
+ * phase's order and under its cap, and how many it would read from Github.
+ * Those it reads can still end in a warning only the copy finds (gone, too
+ * many files, too large, no free name, a failed create).
+ */
+export function templateCopyForecast({
+  rows,
+  sourceOrg,
+  targetOrg,
+}: {
+  /** The copied repositories' `template` values (the copy keeps the source's). */
+  rows: ReadonlyArray<{ template: string | null }>;
+  sourceOrg: TemplateOrgRef | null | undefined;
+  targetOrg: TemplateOrgRef & { login: string };
+}): { warnings: string[]; readable: number } {
+  const warnings: string[] = [];
+  let readable = 0;
+  for (const group of groupTemplateRefs(rows, sourceOrg?.login ?? targetOrg.login)) {
+    if (templateReaderFor(group.ref.owner, targetOrg, sourceOrg)) readable++;
+    else if (warnings.length < MAX_WARNINGS) {
+      warnings.push(unreadableTemplateWarning(group.ref, targetOrg.login));
+    }
+  }
+  return { warnings, readable };
+}
+
 /** Case-insensitive header read — octokit lowercases, other error shapes may not. */
 function readHeader(headers: Record<string, unknown>, name: string): unknown {
   if (name in headers) return headers[name];
@@ -599,24 +663,6 @@ export const duplicateImportedTemplates = async (
   const targetWriter: GitOrgRecord = { ...targetOrg, login: targetOwner };
   const sourceOrg = sourceClassroom?.git_organization as GitOrgRecord | null | undefined;
 
-  /**
-   * The org record that can read `owner`'s repos: the target's or the source
-   * classroom's connection, `login` set to the owner itself (a GitLab
-   * template's owner is a group path under the top group). Null for anything
-   * else (a third org, a personal account).
-   */
-  const readerFor = (owner: string): GitOrgRecord | null => {
-    const lower = owner.toLowerCase();
-    for (const org of [targetOrg, sourceOrg]) {
-      if (!org?.login || (org.provider !== 'GITHUB' && org.provider !== 'GITLAB')) continue;
-      const login = org.login.toLowerCase();
-      if (lower === login) return org;
-      if (org.provider === 'GITLAB' && lower.startsWith(`${login}/`))
-        return { ...org, login: owner };
-    }
-    return null;
-  };
-
   // Scope to the target classroom as well as the id list — the relink queries
   // below inherit this scope, which is what keeps SOURCE rows untouched.
   const importedRows = await getPrisma().repository.findMany({
@@ -695,10 +741,13 @@ export const duplicateImportedTemplates = async (
 
       // Readable only through an installation this flow holds: the target org's,
       // or the source classroom's. Anything else (a third org, a personal
-      // account) stays linked to the original.
-      const readerOrg = readerFor(group.ref.owner);
+      // account) stays linked to the original. The plan forecasts this warning
+      // by the same rule (`templateCopyForecast`).
+      const readerOrg = templateReaderFor(group.ref.owner, targetOrg, sourceOrg);
       if (!readerOrg) {
-        warn(scope, `not readable from ${targetOrg.login} — keeping the original link`);
+        if (warnings.length < MAX_WARNINGS) {
+          warnings.push(unreadableTemplateWarning(group.ref, targetOrg.login));
+        }
         continue;
       }
 

@@ -710,7 +710,13 @@ const importPlanAnswer = (planned: ImportPlan) => ({
     calendar_events: planned.counts.calendarEvents,
     grade_mappings: planned.counts.gradeMappings,
   },
-  warnings: planned.warnings,
+  // As the job view hands them over (a forecast template warning names a
+  // repository from the source's rows): at most so many, each cut.
+  warnings: planned.warnings
+    .slice(0, ClassmojiService.classroomImport.AGENT_JOB_WARNINGS_MAX)
+    .map(warning =>
+      providerText(warning, ClassmojiService.classroomImport.AGENT_JOB_WARNING_MAX_CHARS)
+    ),
   runs_in_background: planned.runsInBackground,
   background_available: planned.backgroundAvailable,
 });
@@ -789,6 +795,7 @@ async function unrecordedOrganizationAnswer(
     const plan = await ClassmojiService.classroomImport.planImport(prepared.state, userId, {
       provider: 'GITHUB',
       organizationId: null,
+      login,
     });
     if ('error' in plan) {
       throw await createRefusalError({ ok: false, reason: 'import_refused', message: plan.error });

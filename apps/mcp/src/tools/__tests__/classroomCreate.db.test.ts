@@ -943,4 +943,54 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     expect(withQuizzes.json.import.counts.quizzes).toBe(5);
     expect(JSON.stringify(withQuizzes.json.import.warnings)).not.toContain('Quizzes not copied');
   });
+
+  it('template copies: the dry run names a template no copy can read, and says once what only the copy finds', async () => {
+    const t = await makeUser('t');
+    const source = await ownedSource(t, 'templates');
+    const repository = (template: string) =>
+      prisma.repository
+        .create({
+          data: {
+            classroom_id: source.id,
+            title: unique('hw'),
+            slug: unique('hw'),
+            template,
+            type: 'INDIVIDUAL',
+          },
+          select: { id: true },
+        })
+        .then(row => row.id);
+    // One from an organization neither class is in; one of the source's own.
+    const elsewhere = await repository('elsewhere-org/starter');
+    const own = await repository(`${stub.orgLogin}/starter`);
+    const { TEMPLATE_COPY_PLAN_NOTE } = (await import('@classmoji/services')).ClassmojiService
+      .classroomImport;
+    const dryRun = (ids: string[], templates: boolean) =>
+      call(
+        t,
+        'classroom_create',
+        createArgs(`Templates ${unique('n')}`, {
+          dry_run: true,
+          import: {
+            source: source.ref,
+            repositories: ids.map(id => ({ id })),
+            content: {
+              pages: false,
+              slides: false,
+              modules: false,
+              duplicate_templates: templates,
+            },
+          },
+        })
+      );
+    const unreadable = `template elsewhere-org/starter: not readable from ${stub.orgLogin} — keeping the original link`;
+
+    const both = await dryRun([elsewhere, own], true);
+    expect(both.isError).toBe(false);
+    expect(both.json.import.warnings).toEqual([unreadable, TEMPLATE_COPY_PLAN_NOTE]);
+    // Only the unreadable one: nothing is read from Github, so no such line.
+    expect((await dryRun([elsewhere], true)).json.import.warnings).toEqual([unreadable]);
+    // Without the template copies, nothing about templates.
+    expect((await dryRun([elsewhere, own], false)).json.import.warnings).toEqual([]);
+  });
 });

@@ -454,10 +454,12 @@ describe('a dry run writes nothing', () => {
     expect(mocks.reposGet).toHaveBeenCalledTimes(1);
     expect(mocks.prepare).toHaveBeenCalledExactlyOnceWith('user-1', importConfig);
     expect(mocks.allowanceFor).toHaveBeenCalledExactlyOnceWith('user-1');
-    // The new classroom's organization, for the project template notes.
+    // The new classroom's organization, for the project template notes, and
+    // its login, for the template copies' warnings.
     expect(mocks.planImport).toHaveBeenCalledExactlyOnceWith(NO_IMPORT, 'user-1', {
       provider: 'GITHUB',
       organizationId: 'org-1',
+      login: 'cs52-org',
     });
     expectNothingWritten();
   });
