@@ -704,7 +704,11 @@ export function quizzesLeftForCommit({
   const left = quizzesLeftBehind(selection);
   if (!left) return null;
   const askedFor = modulesSelected || repositories.some(r => r.includeQuizzes === true);
-  if (!askedFor || quizzesCopied) return quizzesLeftBehindNote(left);
+  // Nothing asked for quizzes: none were to be copied, yet the copied switch
+  // still keeps off what the other causes' advice would bring, as the plan
+  // says (`quizzesLeftBehind`'s `sourceSwitchOff`).
+  if (!askedFor) return quizzesLeftBehindNote({ ...left, sourceSwitchOff: switchCopiedOff });
+  if (quizzesCopied) return quizzesLeftBehindNote(left);
   const kept = quizzesToImport(selection);
   if (lookupFailed) return quizzesLeftBehindNote({ ...left, notCopied: kept });
   if (switchCopiedOff) {

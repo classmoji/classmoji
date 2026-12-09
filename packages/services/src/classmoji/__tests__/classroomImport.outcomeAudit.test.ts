@@ -33,7 +33,6 @@ vi.mock('@classmoji/database', () => ({
 vi.mock('../emojiMapping.service.ts', () => ({
   ensureDefaultScale: (...a: unknown[]) => mocks.ensureDefaultScale(...a),
 }));
-vi.mock('../templateImport.service.ts', () => ({ groupTemplateRefs: () => [] }));
 vi.mock('../../git/index.ts', () => ({
   describeTokenMintError: () => '',
   getGitProvider: () => ({}),

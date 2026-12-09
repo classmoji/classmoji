@@ -202,6 +202,16 @@ describe('create wizard Review step: the template copies', () => {
     );
   });
 
+  it('shows no notes block when every template is one the import can read', () => {
+    // R1's template is the source's own; its quizzes come, with the modules.
+    const html = review({
+      picked: [['R1', true]],
+      selections: { duplicateTemplates: true, modules: true },
+    });
+    expect(html).not.toContain('data-testid="review-notes"');
+    expect(html).not.toContain(shown(TEMPLATE_COPY_PLAN_NOTE));
+  });
+
   it('shows no notes block when there is nothing to say', () => {
     expect(review({ picked: [['R1', true]], selections: { modules: true } })).not.toContain(
       'data-testid="review-notes"'

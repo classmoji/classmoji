@@ -82,7 +82,6 @@ vi.mock('../importLinks.service.ts', () => ({
 vi.mock('../emojiMapping.service.ts', () => ({
   ensureDefaultScale: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../templateImport.service.ts', () => ({ groupTemplateRefs: vi.fn(() => []) }));
 vi.mock('../../git/index.ts', () => ({
   describeTokenMintError: vi.fn(() => 'mint failed'),
   getGitProvider: vi.fn(),
@@ -731,6 +730,40 @@ describe('the quizzes-left note of a committed import: what was asked, and what 
         '(leave out its feature and appearance settings); 2 on repositories picked without ' +
         'their quizzes (also include their quizzes).'
     );
+  });
+
+  it("nothing asks for quizzes and the source's switch is copied off: the plan's note, switch and all", async () => {
+    // Every picked repository without its quizzes, the modules off, the
+    // feature settings copied, the source's quizzes off.
+    const source = { ...SOURCE, quizzes_enabled: false };
+    const repositories = [
+      { id: 'repo-1', includeQuizzes: false },
+      { id: 'repo-2', includeQuizzes: false },
+    ];
+    mocks.loadImportSource.mockResolvedValue(source);
+    mocks.importClassroomConfig.mockResolvedValue({
+      ...configSummary(),
+      settings_fields: ['quizzes_enabled'],
+    });
+    const result = (await call(repositories, { features: true }, {})) as {
+      importWarnings: string[];
+    };
+    const { importPlanLines } = await import('../importPlanLines.ts');
+    const plan = importPlanLines({
+      source,
+      selectedModules: new Map(repositories.map(r => [r.id, { includeQuizzes: r.includeQuizzes }])),
+      quizzesOffered: true,
+      backgroundAvailable: false,
+      featuresSelected: true,
+      modulesSelected: false,
+      duplicateTemplates: false,
+      sourceOrg: null,
+      targetOrg: { provider: 'GITHUB', login: 'example-org' },
+    }).quizzesLeft;
+    // Not vacuous: the plan names the switch, and says "also" for the rest.
+    expect(plan).toMatch(/^Quizzes not copied: 7 of the source's 7: quizzes are off in the source/);
+    expect(plan).toContain('(also include their quizzes)');
+    expect(result.importWarnings.filter(w => w.startsWith('Quizzes not copied: '))).toEqual([plan]);
   });
 
   it('a settings copy that failed leaves the class on: the quizzes came, and no switch is named', async () => {
