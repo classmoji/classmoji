@@ -63,7 +63,13 @@ describe.skipIf(!RUN)('content phase: page rows keep their slugs (integration)',
     ).id;
   };
 
-  const page = (classroomId: string, title: string, slug: string | null, folder: string) =>
+  const page = (
+    classroomId: string,
+    title: string,
+    slug: string | null,
+    folder: string,
+    createdAt?: Date
+  ) =>
     prisma.page.create({
       data: {
         classroom_id: classroomId,
@@ -71,6 +77,7 @@ describe.skipIf(!RUN)('content phase: page rows keep their slugs (integration)',
         slug,
         content_path: `pages/${folder}`,
         created_by: owner,
+        ...(createdAt ? { created_at: createdAt } : {}),
       },
     });
 
@@ -169,9 +176,11 @@ describe.skipIf(!RUN)('content phase: page rows keep their slugs (integration)',
   it('never lets a page that falls back take the slug a later page keeps', async () => {
     const source = await makeClassroom();
     // Imported first (oldest): its own slug is reserved now, so it falls back
-    // to its title's, and the first of those is the next page's own slug.
-    await page(source, 'Lab 1', 'schedule', 'old-schedule');
-    await page(source, 'Week', 'lab-1', 'lab-1');
+    // to its title's, and the first of those is the next page's own slug. The
+    // import takes pages oldest first (`planPageRows`), so the order is set
+    // here rather than left to two default timestamps that can tie.
+    await page(source, 'Lab 1', 'schedule', 'old-schedule', new Date('2026-01-01T00:00:00Z'));
+    await page(source, 'Week', 'lab-1', 'lab-1', new Date('2026-01-01T00:00:05Z'));
     const T = await makeClassroom();
     const writer = writerWith();
 
