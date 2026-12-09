@@ -14,9 +14,12 @@ interface AvatarGroupProps {
 const AvatarGroup = ({ users }: AvatarGroupProps) => {
   const slicedUsers = users.length > 20 ? users.slice(0, 20) : users;
 
-  const tooltips = slicedUsers.map(user => {
+  const tooltips = slicedUsers.map((user, i) => {
+    // A git-less classroom's members have no username: show their name.
+    const label = user.login ? `@${user.login}` : String(user.name ?? '');
+    const key = String(user.id ?? user.login ?? i);
     return (
-      <Tooltip title={`@${user.login}`} key={user.login}>
+      <Tooltip title={label} key={key}>
         <Avatar
           src={user.avatar_url || user.avatarUrl}
           shape="circle"

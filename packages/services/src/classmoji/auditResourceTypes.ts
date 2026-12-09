@@ -36,6 +36,8 @@ export const AUDIT_RESOURCE_TYPES = [
   // ── Coursework and grading ──
   'GIT_REPO_ASSIGNMENT',
   'GIT_REPO_ASSIGNMENT_GRADER',
+  // A hand-in on a SUBMISSION assignment (AssignmentSubmission).
+  'ASSIGNMENT_SUBMISSION',
   'GRADES',
   'QUIZ_ATTEMPT',
   'QUIZ_CHAT_SESSION',

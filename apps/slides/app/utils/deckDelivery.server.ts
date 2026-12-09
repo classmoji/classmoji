@@ -758,10 +758,17 @@ export async function resolveDeliveryThemeUrls(
 export function publicContentUrl(
   ref: string | null | undefined,
   gitOrgLogin: string,
-  repo: string
+  repo: string,
+  /**
+   * False for a classroom with no Pages site to point at: a git-less one (its
+   * files are in its own store, and `{login}.github.io` would be whoever owns
+   * that name on Github). Its references stay as stored.
+   */
+  publicCdn = true
 ): string | null | undefined {
   if (!ref) return ref;
   if (isMediaRef(ref)) return null;
+  if (!publicCdn) return ref;
   const prefix = `/content/${gitOrgLogin}/${repo}/`;
   if (!ref.startsWith(prefix)) return ref;
   return getContentUrl({ org: gitOrgLogin, repo, path: ref.slice(prefix.length) });
@@ -780,7 +787,8 @@ export async function resolveDeckAssetsPublic(
   html: string | null,
   gitOrgLogin: string,
   repo: string,
-  classroomId: string
+  classroomId: string,
+  publicCdn = true
 ): Promise<string | null> {
   if (!html) return html;
   html = sanitizeDeckDocumentServer(html);
@@ -789,7 +797,7 @@ export async function resolveDeckAssetsPublic(
       const urls = await unservedMediaUrls(classroomId, refs);
       for (const ref of refs) {
         if (urls.has(ref)) continue;
-        const next = publicContentUrl(ref, gitOrgLogin, repo);
+        const next = publicContentUrl(ref, gitOrgLogin, repo, publicCdn);
         if (next && next !== ref) urls.set(ref, next);
       }
       return urls;
@@ -814,13 +822,14 @@ export async function resolveDeckAssetsPublic(
 export function publicDeckThemeUrls(
   base: DeckThemeUrls | undefined,
   gitOrgLogin: string,
-  repo: string
+  repo: string,
+  publicCdn = true
 ): DeckThemeUrls | undefined {
   if (!base) return base;
   return {
     ...base,
-    libCssUrl: publicContentUrl(base.libCssUrl, gitOrgLogin, repo),
-    customThemeUrl: publicContentUrl(base.customThemeUrl, gitOrgLogin, repo),
+    libCssUrl: publicContentUrl(base.libCssUrl, gitOrgLogin, repo, publicCdn),
+    customThemeUrl: publicContentUrl(base.customThemeUrl, gitOrgLogin, repo, publicCdn),
   };
 }
 

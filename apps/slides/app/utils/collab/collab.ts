@@ -274,31 +274,55 @@ export function relativeTimeFrom(iso: string, now: number): string {
 const REASON_CAP = 120;
 
 /**
- * The header's "saved to GitHub" line: when the last checkpoint covering the
- * deck saved it (tooltip: the commit), or that it has not been saved yet
- * (tooltip: a short reason). Null before anything is known.
+ * Where a checkpoint saves the deck, as the copy names it: the classroom's
+ * git host ("Github"/"Gitlab", the UI spelling), or null in a git-less
+ * classroom, whose checkpoint saves to Classmoji's own store and names no host.
+ */
+export type SaveHost = 'Github' | 'Gitlab' | null;
+
+/** The save host of a classroom's git provider (`GITHUB`, `GITLAB`, `NATIVE`). */
+export function saveHostFor(provider: string | null | undefined): SaveHost {
+  if (provider === 'NATIVE') return null;
+  return provider === 'GITLAB' ? 'Gitlab' : 'Github';
+}
+
+/** " to Github", " to Gitlab", or nothing in a git-less classroom. */
+export const toSaveHost = (host: SaveHost): string => (host ? ` to ${host}` : '');
+
+/**
+ * The header's saved line ("Saved to Github", or "Saved" in a git-less
+ * classroom): when the last checkpoint covering the deck saved it (tooltip:
+ * the commit), or that it has not been saved yet (tooltip: a short reason).
+ * Null before anything is known.
  */
 export function savedToGitHubStatus(
   checkpoint: LiveCheckpoint | null,
   now: number,
-  editsSince = false
-): { tone: 'saved' | 'unsaved'; label: string; title: string | undefined } | null {
+  editsSince = false,
+  host: SaveHost = 'Github'
+): {
+  tone: 'saved' | 'unsaved';
+  label: string;
+  title: string | undefined;
+} | null {
   if (!checkpoint) return null;
   if (checkpoint.error) {
     const reason = checkpoint.error.replace(/\s+/g, ' ').trim();
     return {
       tone: 'unsaved',
-      label: 'Not saved to GitHub yet',
+      label: `Not saved${toSaveHost(host)} yet`,
       title: reason.length > REASON_CAP ? `${reason.slice(0, REASON_CAP - 1)}…` : reason,
     };
   }
   const when = checkpoint.at ? relativeTimeFrom(checkpoint.at, now) : '';
-  const saved = when ? `Saved to GitHub ${when}` : 'Saved to GitHub';
+  const base = `Saved${toSaveHost(host)}`;
+  const saved = when ? `${base} ${when}` : base;
   return {
     tone: 'saved',
     // The deck changed since: the save is the last one, not the deck as it is.
     label: editsSince ? `${saved} · edits since` : saved,
-    title: checkpoint.commit ? `Commit ${checkpoint.commit.slice(0, 7)}` : undefined,
+    // A git-less classroom's save has no commit to name.
+    title: checkpoint.commit && host ? `Commit ${checkpoint.commit.slice(0, 7)}` : undefined,
   };
 }
 

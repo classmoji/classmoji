@@ -228,11 +228,8 @@ export interface GitLabOptions {
   error: string | null;
 }
 
-/**
- * What the GitLab side of "create classroom" can offer this user: the
- * counterpart of the installed-orgs list on the Github side.
- */
-export async function loadGitLabOptions(userId: string): Promise<GitLabOptions> {
+/** The Gitlab host this user would create on, with their connection; host null when none is offered. */
+const gitlabHostFor = async (userId: string) => {
   const instances = gitlabInstanceService;
   const connection = await gitlabConnectionService.findForUser(userId);
   // The connection's instance, else the one the user signs in with.
@@ -241,6 +238,27 @@ export async function loadGitLabOptions(userId: string): Promise<GitLabOptions> 
     : ((await instances.instanceForUser(userId)) ?? null);
   const host = await instances.hostFor(instanceId).catch(() => null);
   if (!host || (!instanceId && !instances.defaultConfigured())) {
+    return { connection, host: null };
+  }
+  return { connection, host };
+};
+
+/**
+ * Whether this deployment offers this user Gitlab at all (`loadGitLabOptions`'
+ * `enabled`), without asking Gitlab for their groups: for the create page's
+ * provider switch when another side is open.
+ */
+export async function gitlabOffered(userId: string): Promise<boolean> {
+  return (await gitlabHostFor(userId)).host !== null;
+}
+
+/**
+ * What the GitLab side of "create classroom" can offer this user: the
+ * counterpart of the installed-orgs list on the Github side.
+ */
+export async function loadGitLabOptions(userId: string): Promise<GitLabOptions> {
+  const { connection, host } = await gitlabHostFor(userId);
+  if (!host) {
     return { enabled: false, connection: null, host: null, groups: [], error: null };
   }
   if (!connection) return { enabled: true, connection: null, host, groups: [], error: null };

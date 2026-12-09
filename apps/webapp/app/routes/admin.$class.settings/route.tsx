@@ -1,6 +1,8 @@
 import type { CSSProperties } from 'react';
 import { Outlet, useNavigate, useParams, useLocation } from 'react-router';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import useStore from '~/store';
+import { isNativeClassroom } from '@classmoji/utils';
 
 interface TabDef {
   key: string;
@@ -23,14 +25,22 @@ const ALL_TABS: TabDef[] = [
   { key: 'danger-zone', label: 'Danger Zone', danger: true },
 ];
 
+/**
+ * Settings a git-less classroom has no use for: repositories, the content and
+ * media stores and the class website (pages live in a git content repository).
+ * Team settings (tags) stay: its teams are Classmoji rows.
+ */
+const NATIVE_HIDDEN_TABS = ['repos', 'content', 'media', 'website'];
+
 const OrgSettings = () => {
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
   const location = useLocation();
   const { isGitLab, terms } = useGitWeb();
+  const isNative = useStore(state => isNativeClassroom(state.classroom));
   // Gitlab classrooms keep the tab for webhook upkeep, under Gitlab's word.
-  const tabs = ALL_TABS.map(tab =>
-    tab.key === 'repos' && isGitLab ? { ...tab, label: terms.Repos } : tab
+  const tabs = ALL_TABS.filter(tab => !isNative || !NATIVE_HIDDEN_TABS.includes(tab.key)).map(
+    tab => (tab.key === 'repos' && isGitLab ? { ...tab, label: terms.Repos } : tab)
   );
 
   const currentTab = location.pathname.split('/').pop() || 'general';

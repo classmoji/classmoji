@@ -542,7 +542,12 @@ describe('findStudentByLoginInClassroom', () => {
     await membershipService.findStudentByLoginInClassroom('c1', 'ada');
 
     expect(findFirstMock).toHaveBeenCalledExactlyOnceWith({
-      where: { classroom_id: 'c1', role: 'STUDENT', user: whereGitUsername('ada', 'GITHUB') },
+      where: {
+        classroom_id: 'c1',
+        role: 'STUDENT',
+        // Their username in the classroom, or their user id (git-less classrooms).
+        user: { OR: [whereGitUsername('ada', 'GITHUB'), { id: 'ada' }] },
+      },
       select: {
         id: true,
         comment: true,

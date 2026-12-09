@@ -55,6 +55,10 @@ export function getGitProvider(gitOrganization: {
       );
     }
 
+    // A git-less classroom's organization: there is no git host to call.
+    case 'NATIVE':
+      throw new Error('This classroom has no git host (NATIVE organization)');
+
     // Future implementations:
 
     // case 'GITEA':

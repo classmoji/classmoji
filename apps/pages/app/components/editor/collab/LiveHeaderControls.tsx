@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   IconBrandGithub,
+  IconBrandGitlab,
   IconCloudCheck,
   IconCloudOff,
   IconRefresh,
@@ -15,6 +16,7 @@ import {
   savedToGitHubAnnouncement,
   savedToGitHubStatus,
   type CollabPeer,
+  type SaveHost,
   type LiveCheckpoint,
   type SyncStatus,
 } from '~/utils/collab.ts';
@@ -43,6 +45,8 @@ export interface LiveHeaderControlsProps {
   savingVersion: boolean;
   /** The floating indicator of an embedded editor: smaller, same contents. */
   compact?: boolean;
+  /** Where checkpoints save: the git host, or null in a git-less classroom. */
+  saveHost?: SaveHost;
 }
 
 const statusStyle: Record<SyncStatus, string> = {
@@ -134,8 +138,8 @@ export function PeerAvatar({
 
 /**
  * The live editor's header controls: who is on the page, whether this
- * browser's edits have reached the server, whether the page is saved to
- * GitHub, and "Save version".
+ * browser's edits have reached the server, whether the page is saved (to
+ * its git host, if it has one), and "Save version".
  */
 const LiveHeaderControls = ({
   peers,
@@ -145,15 +149,22 @@ const LiveHeaderControls = ({
   onSaveVersion,
   savingVersion,
   compact = false,
+  saveHost = 'Github',
 }: LiveHeaderControlsProps) => {
   const max = compact ? MAX_AVATARS_COMPACT : MAX_AVATARS;
   const shown = peers.slice(0, max);
   const hidden = peers.slice(max);
   const now = useNow(30_000);
-  const saved = savedToGitHubStatus(checkpoint, now, editsSince);
+  const saved = savedToGitHubStatus(checkpoint, now, editsSince, saveHost);
   // Announced on its own, without the relative time: the visible line
   // re-renders on the clock, and a screen reader must not hear every tick.
-  const savedAnnouncement = savedToGitHubAnnouncement(saved);
+  const savedAnnouncement = savedToGitHubAnnouncement(saved, saveHost);
+  const SavedIcon =
+    saveHost === 'Github'
+      ? IconBrandGithub
+      : saveHost === 'Gitlab'
+        ? IconBrandGitlab
+        : IconCloudCheck;
 
   return (
     <div
@@ -195,7 +206,7 @@ const LiveHeaderControls = ({
                 : 'text-amber-600 dark:text-amber-400'
             } ${compact ? 'hidden sm:flex' : ''}`}
           >
-            <IconBrandGithub size={compact ? 12 : 14} aria-hidden />
+            <SavedIcon size={compact ? 12 : 14} aria-hidden />
             {saved.label}
           </span>
         </Tooltip>
@@ -206,6 +217,7 @@ const LiveHeaderControls = ({
           onSave={message => onSaveVersion(message || undefined)}
           saving={savingVersion}
           compact={compact}
+          saveHost={saveHost}
         />
       )}
     </div>

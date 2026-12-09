@@ -44,6 +44,7 @@ import { FRAME_SETTLE_JS } from './frameSettle.ts';
 import { MEDIA_STILL_JS } from './mediaStill.ts';
 import { generatedDocCspHeaders } from './csp.server.ts';
 import { fetchLiveDeck, liveEditingEnv } from './collab/collab.server.ts';
+import { isNativeOrg } from '@classmoji/utils';
 import {
   deckDeliveryContext,
   publicDeckThemeUrls,
@@ -430,10 +431,12 @@ export async function deckViewLoader({
         isPublic: Boolean(slide.is_public),
       })
     : null;
+  // No Pages CDN for a git-less classroom's files (`publicContentUrl`).
+  const publicCdn = !isNativeOrg(slide.classroom?.git_organization);
   const signedThemeUrls = await resolveDeliveryThemeUrls(deck, gitOrgLogin, repo, deliveryCtx);
   const themeUrls = deliveryCtx
     ? signedThemeUrls
-    : publicDeckThemeUrls(signedThemeUrls, gitOrgLogin, repo);
+    : publicDeckThemeUrls(signedThemeUrls, gitOrgLogin, repo, publicCdn);
 
   // standalone: this page is the deck on its own, outside the slides app's
   // global.css — without the block rules, draggable blocks stack.
@@ -446,8 +449,13 @@ export async function deckViewLoader({
   const html =
     (deliveryCtx
       ? await resolveDeckAssets(generated, deliveryCtx)
-      : await resolveDeckAssetsPublic(generated, gitOrgLogin, repo, slide.classroom_id)) ??
-    generated;
+      : await resolveDeckAssetsPublic(
+          generated,
+          gitOrgLogin,
+          repo,
+          slide.classroom_id,
+          publicCdn
+        )) ?? generated;
 
   const meta: DeckViewMeta = {
     kind: 'deck',

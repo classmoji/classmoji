@@ -164,7 +164,7 @@ export const findByClassroomAndUser = async (
  * as a 404 rather than dereferencing.
  *
  * @param {string} classroomId - UUID of the Classroom
- * @param {string} login - The student's git provider login
+ * @param {string} login - The student's git provider login, or their user id
  * @returns {Promise<Object|null>}
  */
 export const findStudentByLoginInClassroom = async (classroomId: string, login: string) => {
@@ -174,7 +174,10 @@ export const findStudentByLoginInClassroom = async (classroomId: string, login: 
     where: {
       classroom_id: classroomId,
       role: 'STUDENT',
-      user: whereGitUsername(login, scope),
+      // Their git username in this classroom, or their user id: a student
+      // with no username here (any student of a git-less classroom) is
+      // addressed by id (`memberPathKey` in @classmoji/utils).
+      user: { OR: [whereGitUsername(login, scope), { id: login }] },
     },
     select: {
       id: true,
@@ -394,7 +397,13 @@ export const update = async (
  * wherever it is. Answers whether this call accepted it: an
  * accepted membership, or a redelivered event, changes nothing and records
  * nothing. The caller's own `updateById` then writes the same flag (and runs
- * its owner hand-off).
+ * its owner hand-off), unless it passes `claimPlan`.
+ *
+ * `scope` narrows the write to that person's row in that classroom (a caller
+ * holding ids it resolved itself, as the git-less Accept does); `data` adds
+ * ids and codes to the row; `claimPlan` runs the owner hand-off here, for an
+ * accepted OWNER row, so a caller that writes nothing else needs no
+ * `updateById`.
  */
 export const acceptPendingInvite = async (
   membershipId: string,
@@ -404,30 +413,57 @@ export const acceptPendingInvite = async (
     actor?: AuditActor | null;
     /** The classroom whose gate resolved `actor.role`. */
     actorClassroomId?: string | null;
-  }
+    /** Ids and codes added to the row's data. */
+    data?: Record<string, unknown>;
+  },
+  {
+    scope,
+    claimPlan = false,
+  }: {
+    scope?: { userId: string; classroomId: string };
+    claimPlan?: boolean;
+  } = {}
 ): Promise<{ accepted: boolean }> => {
   const [row] = await getPrisma().classroomMembership.updateManyAndReturn({
-    where: { id: membershipId, has_accepted_invite: false },
+    where: {
+      id: membershipId,
+      ...(scope ? { user_id: scope.userId, classroom_id: scope.classroomId } : {}),
+      has_accepted_invite: false,
+    },
     data: { has_accepted_invite: true },
     select: { id: true, classroom_id: true, user_id: true, role: true },
   });
   if (!row) return { accepted: false };
+  const { actor } = audit;
+  const self = Boolean(actor && actor.userId === row.user_id);
+  // An owner invitation may fill a classroom with no plan owner.
+  if (claimPlan && row.role === 'OWNER') {
+    await planOwnerService.onOwnerAccepted(
+      row.user_id,
+      self && actor?.impersonatedBy ? { impersonatedBy: actor.impersonatedBy } : {}
+    );
+  }
   const change = {
     classroomId: row.classroom_id,
     action: 'UPDATE' as const,
     resourceType: 'CLASSROOM_MEMBERSHIP' as const,
     resourceId: row.user_id,
-    data: { event: 'invite_accepted', membership_id: row.id, role: row.role },
+    data: {
+      event: 'invite_accepted',
+      membership_id: row.id,
+      role: row.role,
+      ...audit.data,
+    },
   };
-  const { actor } = audit;
-  if (actor && actor.userId === row.user_id) {
+  const accepted = { accepted: true };
+  if (actor && self) {
     // The person accepting their own invite holds this membership's role here.
     await recordForActor({ ...actor, role: row.role }, change);
-    return { accepted: true };
+    return accepted;
   }
   if (actor && audit.actorClassroomId && audit.actorClassroomId === row.classroom_id) {
     await recordForActor(actor, change);
-    return { accepted: true };
+    return accepted;
   }
   const sender = auditSender(audit.sender);
   await recordSystem({
@@ -435,7 +471,7 @@ export const acceptPendingInvite = async (
     source: audit.source,
     data: { ...change.data, ...(sender ? { sender } : {}) },
   });
-  return { accepted: true };
+  return accepted;
 };
 
 /**

@@ -285,6 +285,47 @@ describe('root loader payload', () => {
     expect(data.gitMode).toBe('GITHUB');
   });
 
+  it('has no username inside a git-less classroom, and the Github one outside it', async () => {
+    const nativeClass = {
+      ...CLASSROOM_ROW,
+      id: 'class-native',
+      slug: 'native-class',
+      git_org_id: 'org-native',
+      git_organization: {
+        ...GIT_ORG_ROW,
+        id: 'org-native',
+        provider: 'NATIVE',
+        provider_id: 'native:class-native',
+        login: '-native-class-native',
+        github_installation_id: null,
+      },
+    };
+    findUniqueMock.mockImplementation(async (query: { include?: Row; select?: Row }) =>
+      project(
+        {
+          ...USER_ROW,
+          classroom_memberships: [
+            ...USER_ROW.classroom_memberships,
+            {
+              ...USER_ROW.classroom_memberships[0],
+              id: 'mem-native',
+              classroom_id: 'class-native',
+              classroom: nativeClass,
+            },
+          ],
+        },
+        query
+      )
+    );
+
+    const inside = (await load('/student/native-class/dashboard')).user as Row;
+    expect(inside.login).toBeNull();
+    expect(inside.logins).toEqual({ GITHUB: 'student-login', GITLAB: null });
+
+    expect(((await load('/student/test-class/dashboard')).user as Row).login).toBe('student-login');
+    expect(((await load('/select-organization')).user as Row).login).toBe('student-login');
+  });
+
   it('returns the session fields the impersonation banner reads', async () => {
     const data = await load('/student/test-class/dashboard');
 

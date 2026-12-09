@@ -394,13 +394,15 @@ export const publishReleased = async (repositoryId: string) => {
  * @param {Date} [data.release_at] - Auto-release date
  * @returns {Promise<Object>}
  */
-export type AssignmentTargetType = 'REPO' | 'QUIZ' | 'FORM';
+export type AssignmentTargetType = 'REPO' | 'QUIZ' | 'FORM' | 'SUBMISSION';
 
 /**
  * Exactly one target, matching the kind. Mirrors the assignments_type_target
  * CHECK so a caller gets a readable error instead of a constraint violation.
  * A repository is storage a REPO assignment points at, not a module member,
- * so assignments in different modules may share one repository.
+ * so assignments in different modules may share one repository. A
+ * SUBMISSION (hand-in) assignment has no target: its work is handed in to
+ * Classmoji itself (`AssignmentSubmission`).
  */
 const validateTarget = async (data: Prisma.AssignmentUncheckedCreateInput, db: Db) => {
   const type = (data.type ?? 'REPO') as AssignmentTargetType;
@@ -409,8 +411,13 @@ const validateTarget = async (data: Prisma.AssignmentUncheckedCreateInput, db: D
     quiz_id: data.quiz_id ?? null,
     form_id: data.form_id ?? null,
   };
-  const expected = { REPO: 'repository_id', QUIZ: 'quiz_id', FORM: 'form_id' }[type];
-  if (!expected) throw new Error(`Unknown assignment type: ${String(type)}`);
+  const expected = {
+    REPO: 'repository_id',
+    QUIZ: 'quiz_id',
+    FORM: 'form_id',
+    SUBMISSION: null,
+  }[type];
+  if (expected === undefined) throw new Error(`Unknown assignment type: ${String(type)}`);
   for (const [column, value] of Object.entries(targets)) {
     if (column === expected && !value) {
       throw new Error(`A ${type} assignment needs a ${column}`);
@@ -1068,7 +1075,9 @@ export const updateInClassroom = async (
     throw new Error(
       previous.type === 'REPO'
         ? 'Repository assignments have no close date'
-        : 'A form assignment closes with its form'
+        : previous.type === 'SUBMISSION'
+          ? 'A hand-in has no close date: work handed in after its due date is marked late'
+          : 'A form assignment closes with its form'
     );
   }
   if (input.grades_released !== undefined && previous.type === 'QUIZ') {
@@ -1477,7 +1486,8 @@ export const deleteInClassroom = async (id: string, classroomId: string) => {
 
 /**
  * Recipients of a grade-release notification: students/team members whose
- * GitRepoAssignment under this assignment has at least one grade row.
+ * GitRepoAssignment under this assignment has at least one grade row, and
+ * students whose hand-in on it is graded.
  */
 const getGradedRecipientsForAssignment = async (assignmentId: string): Promise<string[]> => {
   const repos = await getPrisma().gitRepoAssignment.findMany({
@@ -1493,6 +1503,12 @@ const getGradedRecipientsForAssignment = async (assignmentId: string): Promise<s
   });
 
   const userIds = new Set<string>();
+  // A hand-in assignment's graded students (SUBMISSION).
+  const handIns = await getPrisma().assignmentSubmission.findMany({
+    where: { assignment_id: assignmentId, grade_emoji: { not: null } },
+    select: { student_id: true },
+  });
+  for (const h of handIns) userIds.add(h.student_id);
   const teamIds = new Set<string>();
   for (const r of repos) {
     if (r.git_repo.student_id) userIds.add(r.git_repo.student_id);

@@ -10,6 +10,7 @@ import {
   IconFolder,
   IconForms,
   IconHelpCircle,
+  IconUpload,
   type Icon,
 } from '@tabler/icons-react';
 
@@ -62,6 +63,7 @@ export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; c
   REPO: { label: 'Repo', icon: IconFolder, color: 'geekblue' },
   QUIZ: { label: 'Quiz', icon: IconHelpCircle, color: 'purple' },
   FORM: { label: 'Form', icon: IconForms, color: 'cyan' },
+  SUBMISSION: { label: 'Hand-in', icon: IconUpload, color: 'gold' },
 };
 
 /** The type's display name. */
@@ -120,7 +122,7 @@ const AssignmentsTable = ({
       render: (_: unknown, a: AssignmentRowData) => (
         <div className="flex items-center gap-2 min-w-0">
           <IconFileText size={16} className="text-gray-400 shrink-0" />
-          {a.type === 'REPO' ? (
+          {a.type === 'REPO' || a.type === 'SUBMISSION' ? (
             <Link
               to={withNavFrom(`/admin/${classSlug}/assignments/${a.id}`, 'modules')}
               className="text-ink-1 truncate hover:underline underline-offset-2"
@@ -264,7 +266,7 @@ const AssignmentsTable = ({
             <Popconfirm
               title="Delete assignment"
               description={
-                a.type === 'REPO'
+                a.type === 'REPO' || a.type === 'SUBMISSION'
                   ? 'This deletes the assignment and every student submission and grade under it.'
                   : 'This removes the assignment from its module. The form itself is kept.'
               }

@@ -23,6 +23,7 @@ import {
   IconFolder,
   IconHelpCircle,
   IconForms,
+  IconUpload,
   IconGripVertical,
   IconLoader2,
 } from '@tabler/icons-react';
@@ -34,6 +35,8 @@ import AssignmentFormModal, {
   type AssignmentKind,
 } from '~/components/features/assignments/AssignmentFormModal';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import useStore from '~/store';
+import { isNativeClassroom } from '@classmoji/utils';
 import {
   ASSIGNMENT_TYPE_META,
   assignmentTarget,
@@ -324,6 +327,9 @@ const ModuleCard = ({
   const navigate = useNavigate();
   const web = useGitWeb();
   const terms = web.terms;
+  // A git-less classroom has no repositories (its pages and slides are in its
+  // own store).
+  const isNative = useStore(state => isNativeClassroom(state.classroom));
   // Every link below stays inside the section the viewer is already in, so an
   // assistant is never sent to an /admin route their loader would refuse.
   const rolePrefix = useLocation().pathname.split('/')[1] || 'admin';
@@ -495,11 +501,15 @@ const ModuleCard = ({
       type: 'group',
       label: 'Assignment',
       children: [
-        {
-          key: 'ASSIGNMENT_REPO',
-          icon: <IconFolder size={15} />,
-          label: terms.Repo,
-        },
+        ...(isNative
+          ? []
+          : [
+              {
+                key: 'ASSIGNMENT_REPO',
+                icon: <IconFolder size={15} />,
+                label: terms.Repo,
+              },
+            ]),
         ...(quizzesVisible
           ? [
               {
@@ -510,10 +520,12 @@ const ModuleCard = ({
             ]
           : []),
         { key: 'ASSIGNMENT_FORM', icon: <IconForms size={15} />, label: 'Form' },
+        // Text and/or files handed in to Classmoji: no git, so in every classroom.
+        { key: 'ASSIGNMENT_SUBMISSION', icon: <IconUpload size={15} />, label: 'Hand-in' },
       ],
     },
     {
-      type: 'group',
+      type: 'group' as const,
       label: 'Content',
       children: [
         { key: 'PAGE', icon: <IconFileText size={15} />, label: 'Page' },
@@ -528,6 +540,7 @@ const ModuleCard = ({
     if (key === 'ASSIGNMENT_REPO') openAssignmentModal('REPO');
     else if (key === 'QUIZ') navigate(quizFormHref(`moduleId=${encodeURIComponent(module.id)}`));
     else if (key === 'ASSIGNMENT_FORM') openAssignmentModal('FORM');
+    else if (key === 'ASSIGNMENT_SUBMISSION') openAssignmentModal('SUBMISSION');
     else {
       setContentType(key as ContentItemType);
       setContentOpen(true);
@@ -559,7 +572,7 @@ const ModuleCard = ({
       navigate(withNavFrom(`/${rolePrefix}/${classSlug}/assignments/${a.id}`, 'modules'));
       return;
     }
-    if (a.type === 'REPO' && a.repository) {
+    if ((a.type === 'REPO' && a.repository) || a.type === 'SUBMISSION') {
       navigate(withNavFrom(`/${rolePrefix}/${classSlug}/assignments/${a.id}`, 'modules'));
     } else if (a.type === 'QUIZ' && a.quiz && quizzesVisible) {
       navigate(withNavFrom(`/${rolePrefix}/${classSlug}/quizzes/${a.quiz.id}`, 'modules'));

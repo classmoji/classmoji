@@ -26,6 +26,7 @@ import {
   type FeedbackPlace,
 } from '@classmoji/utils';
 import useStore from '~/store';
+import { isNativeClassroom } from '@classmoji/utils';
 
 import { type AssignmentRowData } from './AssignmentsTable';
 import { groupTemplateOptions, type TemplateRepository } from '~/utils/templateSearch';
@@ -34,7 +35,8 @@ import { groupTemplateOptions, type TemplateRepository } from '~/utils/templateS
  * The kinds this modal creates and edits. Not QUIZ: a quiz and its assignment
  * are made and edited together in the quiz form.
  */
-export type AssignmentKind = 'REPO' | 'FORM';
+/** SUBMISSION: a hand-in, text and/or files handed in to Classmoji (no target). */
+export type AssignmentKind = 'REPO' | 'FORM' | 'SUBMISSION';
 export type SubmissionMode = 'ISSUE' | 'REPO';
 
 export interface AssignmentFormModalProps {
@@ -241,6 +243,7 @@ const AssignmentFormModal = ({
   const classroomTokensPerHour = useStore(
     state => state.classroom?.settings?.default_tokens_per_hour ?? 0
   );
+  const isNative = useStore(state => isNativeClassroom(state.classroom));
   const [kind, setKind] = useState<AssignmentKind>('REPO');
   const [mode, setMode] = useState<SubmissionMode>('REPO');
   // Where feedback goes (REPO only). Null while editing an assignment whose
@@ -317,7 +320,8 @@ const AssignmentFormModal = ({
   // Sections in order. A new REPO assignment: who submits, what counts as
   // submitting, where the code lives, grading, where feedback goes, content.
   // Editing one drops "who submits"; a form has its source, grading, content.
-  const gradingStep = isRepoCreate ? 4 : kind === 'REPO' ? 3 : 2;
+  // A hand-in has no source to pick: grading comes first.
+  const gradingStep = isRepoCreate ? 4 : kind === 'REPO' ? 3 : kind === 'SUBMISSION' ? 1 : 2;
   // Opened from a module card, so the module is already settled: it rides in
   // the header as context instead of taking a field.
   const knownModule = moduleId ? modules.find(m => m.id === moduleId) : undefined;
@@ -345,7 +349,9 @@ const AssignmentFormModal = ({
   // Reset the form each time the modal opens for a different target.
   useEffect(() => {
     if (!open) return;
-    const nextKind = (assignment?.type as AssignmentKind) ?? presetKind ?? 'REPO';
+    // A git-less classroom has no repositories: a new assignment is a form.
+    const nextKind =
+      (assignment?.type as AssignmentKind) ?? presetKind ?? (isNative ? 'FORM' : 'REPO');
     setKind(nextKind);
     // New assignments default to "a push is the submission"; existing ones
     // keep whatever they were created with.
@@ -391,7 +397,7 @@ const AssignmentFormModal = ({
       // assignment.service's pinInstructionsPage. At most one.
       instructions_page_id: assignment?.pages?.find(l => l.order < 0)?.page.id,
     });
-  }, [open, assignment, moduleId, form, presetKind, presetRepositoryId]);
+  }, [open, assignment, moduleId, form, presetKind, presetRepositoryId, isNative]);
 
   // Seed the repository name from the title while it is untouched, so the
   // common case needs no typing but the two can still diverge.
@@ -470,6 +476,7 @@ const AssignmentFormModal = ({
       </>
     ),
     FORM: 'No forms to bind. Create one in the forms app first.',
+    SUBMISSION: null,
   }[kind];
 
   const submit = async () => {
@@ -731,11 +738,13 @@ const AssignmentFormModal = ({
           </Form.Item>
         )}
 
-        <Section
-          n={kind === 'REPO' ? (isEdit ? 2 : 3) : 1}
-          title={kind === 'REPO' ? 'Where the code lives' : 'Source'}
-          className="mt-2"
-        />
+        {kind !== 'SUBMISSION' && (
+          <Section
+            n={kind === 'REPO' ? (isEdit ? 2 : 3) : 1}
+            title={kind === 'REPO' ? 'Where the code lives' : 'Source'}
+            className="mt-2"
+          />
+        )}
 
         {kind === 'REPO' && !isEdit && (
           <Form.Item name="repo_source" label="Where it comes from">
@@ -825,7 +834,7 @@ const AssignmentFormModal = ({
               />
             </Form.Item>
           </>
-        ) : (
+        ) : kind === 'SUBMISSION' ? null : (
           <Form.Item
             name="target_id"
             label={{ REPO: 'Repository', FORM: 'Form' }[kind]}
@@ -909,6 +918,16 @@ const AssignmentFormModal = ({
             }
           >
             <Input.TextArea rows={4} />
+          </Form.Item>
+        )}
+
+        {kind === 'SUBMISSION' && (
+          <Form.Item
+            name="description"
+            label="Instructions"
+            extra="Shown to students once the assignment opens. They hand in text, files (up to 5, 10 MB each), or both, and may hand in again until it is graded. Work handed in after the deadline is marked late."
+          >
+            <Input.TextArea rows={5} />
           </Form.Item>
         )}
 

@@ -10,6 +10,8 @@ import {
   type UngradedChoice,
   type UngradedSlotsOutcome,
 } from '@classmoji/services';
+import { isNativeClassroom } from '@classmoji/utils';
+import { normalizeEmail } from '@classmoji/utils/email';
 import { ActionTypes } from '~/constants';
 import { waitForRunCompletion } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
@@ -53,6 +55,13 @@ const parseLogin = (value: unknown): string | null => {
   const login = value.replace('@', '').trim();
   return login.length > 0 && login.length <= 100 && !/\s/.test(login) ? login : null;
 };
+
+/**
+ * A git-less classroom adds staff by the email of their Classmoji account
+ * (the service resolves it; an unknown address is `git_user_not_found`).
+ */
+const parseStaffEmail = (value: unknown): string | null =>
+  typeof value === 'string' ? normalizeEmail(value) : null;
 
 /** The grader flag reaches a Prisma boolean column — anything else is a 500. */
 const parseGraderFlag = (value: unknown): boolean | null =>
@@ -136,11 +145,19 @@ const removalMessage = (ungraded: UngradedSlotsOutcome | null): string => {
  * the failure. Anything that is not a StaffServiceError is a bug or an outage,
  * not a caller mistake, and keeps the generic fallback.
  */
-const staffErrorMessage = (error: unknown, fallback: string, isGitLab = false): string => {
+const staffErrorMessage = (
+  error: unknown,
+  fallback: string,
+  isGitLab = false,
+  isNative = false
+): string => {
   if (!(error instanceof StaffServiceError)) return fallback;
 
   switch (error.code) {
     case 'git_user_not_found':
+      if (isNative) {
+        return 'No Classmoji account with a confirmed email uses that address. Ask them to sign up with it first, then add them again.';
+      }
       return isGitLab
         ? 'No user with that username on Gitlab. Check the spelling and try again.'
         : 'No Github user with that username. Check the spelling and try again.';
@@ -189,6 +206,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const isGitLab = classroom.git_organization?.provider === 'GITLAB';
+  const isNative = isNativeClassroom(classroom);
 
   // namedAction picks the branch from the query string, so the branch is known
   // even when the body is not readable — which is what decides the ActionTypes
@@ -220,11 +238,13 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         };
       }
 
-      const login = parseLogin(data.login);
+      const login = isNative ? parseStaffEmail(data.login) : parseLogin(data.login);
       if (!login) {
         return {
           action: ActionTypes.SAVE_USER,
-          error: `Enter the ${isGitLab ? 'Gitlab' : 'Github'} username of the person to add.`,
+          error: isNative
+            ? 'Enter the email address of the person to add.'
+            : `Enter the ${isGitLab ? 'Gitlab' : 'Github'} username of the person to add.`,
         };
       }
 
@@ -240,21 +260,25 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           classroomId: classroom.id,
           login,
           role,
-          name: parseOverride(data.name),
-          email: parseOverride(data.email),
+          name: isNative ? null : parseOverride(data.name),
+          email: isNative ? null : parseOverride(data.email),
           // The service records the new membership for this owner.
           actor: await auditActor(request, gate, 'web:staff.create'),
         });
 
+        // A git-less classroom's `login` is a user id: the answer repeats the
+        // address the owner typed, never the account's name (an email that
+        // happens to match must not tell them who holds it).
+        const who = isNative ? login : result.login;
         if (result.alreadyExists) {
           return {
             action: ActionTypes.SAVE_USER,
-            error: `${result.login} is already ${ROLE_NOUN[role]} in this class.`,
+            error: `${who} is already ${ROLE_NOUN[role]} in this class.`,
           };
         }
 
         return {
-          success: `Added ${result.login} as ${ROLE_NOUN[role]}`,
+          success: `Added ${who} as ${ROLE_NOUN[role]}`,
           action: ActionTypes.SAVE_USER,
         };
       } catch (error: unknown) {
@@ -264,7 +288,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           error: staffErrorMessage(
             error,
             'Failed to add staff member. Please try again.',
-            isGitLab
+            isGitLab,
+            isNative
           ),
         };
       }

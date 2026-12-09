@@ -75,7 +75,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT', {
       is_test_student: false,
     }),
-    ClassmojiService.helper.calculateClassLeaderboard(classSlug!),
+    // The viewer's own unreleased hand-ins are withheld, as in the gradebook.
+    ClassmojiService.helper.calculateClassLeaderboard(classSlug!, {
+      viewerId: userId,
+    }),
     ClassmojiService.gitRepoAssignment.getGradingProgress(classSlug!),
     ClassmojiService.gitRepoAssignment.getCompletionProgress(classSlug!),
     lateCountPromise.then(ClassmojiService.gitRepoAssignment.latePercentage),

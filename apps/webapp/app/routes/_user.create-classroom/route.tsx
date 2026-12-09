@@ -28,6 +28,7 @@ import {
   type GithubViewerOrganization,
 } from '~/utils/githubOrgAdmin.server';
 import GitLabClassroomForm from './GitLabClassroomForm';
+import NativeClassroomForm from './NativeClassroomForm';
 import type { Route } from './+types/route';
 
 export const loader = async ({ request }: Route.LoaderArgs) => {
@@ -46,7 +47,18 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     select: { provider_id: true },
   });
   const hasGithubAccount = accounts.some(a => a.provider_id === 'github');
+  const hasGitlabAccount = accounts.some(a => a.provider_id === 'gitlab');
   const requested = new URL(request.url).searchParams.get('provider');
+  // No git host (`?provider=none`, or someone with neither account): the
+  // classroom gets no organization, so only whether the switch offers Gitlab
+  // is read (no call to Gitlab).
+  if (requested === 'none' || (!requested && !hasGithubAccount && !hasGitlabAccount)) {
+    return {
+      requiresGithub: true as const,
+      gitMode: 'NATIVE' as const,
+      gitlabOffered: await ClassmojiService.classroomCreateOptions.gitlabOffered(authData.userId),
+    };
+  }
   const gitMode: 'GITHUB' | 'GITLAB' =
     requested === 'gitlab'
       ? 'GITLAB'
@@ -54,7 +66,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
         ? 'GITHUB'
         : fallbackMode({
             has_github: hasGithubAccount,
-            has_gitlab: accounts.some(a => a.provider_id === 'gitlab'),
+            has_gitlab: hasGitlabAccount,
           });
   const gitlab = await loadGitLabOptions(authData.userId);
   // The sides this person can create on, for the switch.
@@ -238,10 +250,17 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
 type CreateClassroomData = Extract<Route.ComponentProps['loaderData'], { requiresGithub: false }>;
 
 /** Github / Gitlab: which side the new classroom goes on. */
-const ProviderSwitch = ({ current }: { current: 'github' | 'gitlab' }) => {
+const ProviderSwitch = ({
+  current,
+  gitlabOffered,
+}: {
+  current: 'github' | 'gitlab' | 'none';
+  /** This deployment offers Gitlab (`GitLabOptions.enabled`); Github and No git always show. */
+  gitlabOffered: boolean;
+}) => {
   const navigate = useNavigate();
   // Buttons, not links: the global link color would turn them blue.
-  const option = (value: 'github' | 'gitlab', label: React.ReactNode) => (
+  const option = (value: 'github' | 'gitlab' | 'none', label: React.ReactNode) => (
     <button
       type="button"
       aria-pressed={current === value}
@@ -263,12 +282,14 @@ const ProviderSwitch = ({ current }: { current: 'github' | 'gitlab' }) => {
           <GithubOutlined className="text-gray-900 dark:text-gray-100" /> Github
         </>
       )}
-      {option(
-        'gitlab',
-        <>
-          <GitlabLogo size={14} /> Gitlab
-        </>
-      )}
+      {gitlabOffered &&
+        option(
+          'gitlab',
+          <>
+            <GitlabLogo size={14} /> Gitlab
+          </>
+        )}
+      {option('none', 'No git')}
     </div>
   );
 };
@@ -279,28 +300,37 @@ const ProviderSwitch = ({ current }: { current: 'github' | 'gitlab' }) => {
  * with both picks with the switch.
  */
 const CreateClassroom = ({ loaderData }: Route.ComponentProps) => {
+  if (loaderData.gitMode === 'NATIVE') {
+    return (
+      <NativeClassroomForm
+        providerSwitch={<ProviderSwitch current="none" gitlabOffered={loaderData.gitlabOffered} />}
+      />
+    );
+  }
   const isGitLabMode = loaderData.gitMode === 'GITLAB';
   const hasGithub = !isGitLabMode && !loaderData.requiresGithub;
   const hasGitLab = isGitLabMode && loaderData.gitlab.enabled;
+  // Github, Gitlab, or a classroom with no git host.
+  const providerSwitch = (
+    <ProviderSwitch
+      current={isGitLabMode ? 'gitlab' : 'github'}
+      gitlabOffered={loaderData.gitlab.enabled}
+    />
+  );
 
   if (!hasGithub && !hasGitLab) {
     return (
       <div className="max-w-md mx-auto mt-16">
+        {providerSwitch}
         <Alert
           type="info"
           showIcon
-          title="Creating a classroom requires Github or Gitlab"
-          description="Connect an account in Settings to create a classroom."
+          title={`Creating a classroom on ${isGitLabMode ? 'Gitlab' : 'Github'} needs that account`}
+          description="Connect an account in Settings, or pick No git to create a classroom without repositories."
         />
       </div>
     );
   }
-
-  // Someone with both can create on either side.
-  const providerSwitch =
-    loaderData.sides.github && loaderData.sides.gitlab ? (
-      <ProviderSwitch current={isGitLabMode ? 'gitlab' : 'github'} />
-    ) : null;
 
   if (hasGitLab) {
     return (

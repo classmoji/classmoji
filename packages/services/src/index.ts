@@ -14,6 +14,7 @@ export {
 // Content management for GitHub-backed storage (moved from @classmoji/content;
 // that package is now a thin re-export shim over these)
 export { ContentService } from './content/ContentService.ts';
+export * as nativeContent from './content/nativeContent.ts';
 export { getContentUrl, getRawContentUrl } from './content/urls.ts';
 export {
   validateFile,
@@ -100,6 +101,7 @@ export type {
 // Creating a classroom on Github or Gitlab (`ClassmojiService.classroomCreate`).
 export type {
   CreateDryRunOutcome,
+  CreateNativeOutcome,
   CreateOutcome,
   CreatePlan,
   CreateRefusal,

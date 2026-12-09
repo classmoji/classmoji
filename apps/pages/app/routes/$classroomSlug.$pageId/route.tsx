@@ -53,7 +53,9 @@ import {
   LiveRejectedBanner,
 } from '~/components/editor/collab/LiveNotices.tsx';
 import {
-  SAVE_VERSION_MESSAGES,
+  saveVersionMessages,
+  saveHostFor,
+  type SaveHost,
   SAVE_VERSION_SYNC_WAIT_MS,
   SAVE_VERSION_WAIT_MS,
   offerCopyUnsaved,
@@ -165,6 +167,7 @@ function EmbeddedFloatingToolbar({
     savingVersion: boolean;
     checkpoint: LiveCheckpoint | null;
     editsSince: boolean;
+    saveHost: SaveHost;
   } | null;
   comments: PageCommentsController | null;
 }) {
@@ -186,9 +189,7 @@ function EmbeddedFloatingToolbar({
       className={`${
         viewportTracking ? 'absolute' : 'fixed top-6'
       } right-3 z-40 flex items-center gap-3`}
-      style={
-        viewportTracking ? { top: 'calc(var(--embed-viewport-top, 0px) + 1rem)' } : undefined
-      }
+      style={viewportTracking ? { top: 'calc(var(--embed-viewport-top, 0px) + 1rem)' } : undefined}
     >
       {liveHeader && (
         <>
@@ -220,6 +221,7 @@ function EmbeddedFloatingToolbar({
                 compact
                 openDirection="down"
                 saved={saved}
+                saveHost={liveHeader.saveHost}
               />
             )}
           </div>
@@ -344,6 +346,8 @@ const PageRoute = () => {
     // reader's are in its payload.
     readerComments,
   } = useLoaderData<typeof import('./route.server.ts').loader>();
+  // Where the live header says checkpoints save: the git host, or none (git-less).
+  const saveHost = saveHostFor(classroom.git_organization?.provider);
   // Loading the page again: the reader's refresh (after an unlock, or once on
   // an expired signature) and the editors' asset retry. Resolves once the new
   // loader data is in.
@@ -1207,13 +1211,17 @@ const PageRoute = () => {
   // beat the action's reply.
   const inflightVersionIdRef = useRef<string | null>(null);
   const earlyVersionOutcomeRef = useRef<SaveVersionOutcome | null>(null);
-  const announceVersion = useCallback((outcome: SaveVersionOutcome | 'unconfirmed') => {
-    if (outcome === 'saved' || outcome === 'already-saved') {
-      toast.success(SAVE_VERSION_MESSAGES[outcome]);
-    } else {
-      toast.error(SAVE_VERSION_MESSAGES[outcome]);
-    }
-  }, []);
+  const announceVersion = useCallback(
+    (outcome: SaveVersionOutcome | 'unconfirmed') => {
+      const messages = saveVersionMessages(saveHost);
+      if (outcome === 'saved' || outcome === 'already-saved') {
+        toast.success(messages[outcome]);
+      } else {
+        toast.error(messages[outcome]);
+      }
+    },
+    [saveHost]
+  );
   useEffect(() => {
     if (versionFetcher.state !== 'idle' || !versionFetcher.data) return;
     if (handledVersionRef.current === versionFetcher.data) return;
@@ -1344,6 +1352,7 @@ const PageRoute = () => {
         editsSince:
           liveState.editedSinceCheckpoint ||
           (!liveState.lastCheckpoint && Boolean(liveCheckpoint?.editsSince)),
+        saveHost,
       }
     : null;
 
@@ -1663,11 +1672,7 @@ const PageRoute = () => {
             the right only, exactly the asymmetry this was meant to fix. */}
         <div
           className={
-            coverHostOrigin
-              ? comments?.panelOpen
-                ? 'pl-4'
-                : 'pl-4 pr-[min(7rem,8vw)]'
-              : undefined
+            coverHostOrigin ? (comments?.panelOpen ? 'pl-4' : 'pl-4 pr-[min(7rem,8vw)]') : undefined
           }
         >
           <div

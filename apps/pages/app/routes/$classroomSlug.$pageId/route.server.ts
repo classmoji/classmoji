@@ -3,7 +3,7 @@ import {
   recordMutationRefusal,
 } from '@classmoji/auth/refusal-audit';
 import { redirect } from 'react-router';
-import { gitWeb } from '@classmoji/utils';
+import { gitWeb, isNativeOrg } from '@classmoji/utils';
 import type { PageCoverImage } from '@classmoji/page-schema';
 import {
   DOCUMENT_SAVE_MAX_BYTES,
@@ -658,7 +658,7 @@ export const loader = async ({
   // Not for a live-edited classroom: a preview there is reviewed as the
   // rendered page with its changes highlighted, never as a diff.
   const diffUrl =
-    !reviewPreviewAsPage && gitOrg?.login && repoName
+    !reviewPreviewAsPage && gitOrg?.login && repoName && !isNativeOrg(gitOrg)
       ? gitWeb({
           provider: gitOrg.provider,
           login: gitOrg.login,
@@ -714,9 +714,10 @@ export const loader = async ({
             avatar_url: gitOrg.avatar_url,
             provider: gitOrg.provider ?? 'GITHUB',
             // The raw content.json holds every locked body: only for readers
-            // who see them all anyway.
+            // who see them all anyway. A git-less classroom has no git host
+            // to link to.
             source_url:
-              revealAll && repoName
+              revealAll && repoName && !isNativeOrg(gitOrg)
                 ? gitWeb({
                     provider: gitOrg.provider,
                     login: gitOrg.login,

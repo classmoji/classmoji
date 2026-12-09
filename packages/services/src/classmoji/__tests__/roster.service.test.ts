@@ -171,6 +171,51 @@ describe('roster.addStudents', () => {
     );
   });
 
+  it('names the git provider to sign in with: Github by default, Gitlab on Gitlab', async () => {
+    userFindMany.mockResolvedValue([]);
+    const invite = () =>
+      roster.addStudents({
+        actor: null,
+        classroomId: 'class-1',
+        signInvite: email => `tok(${email})`,
+        students: [{ email: 'new@x.edu' }],
+      });
+
+    const github = (await invite()).emails[0].payload.template;
+    expect(github.id).toBe('roster-invited');
+    expect(github.variables.PROVIDER_LABEL).toBe('Github');
+
+    classroomFindById.mockResolvedValue({
+      id: 'class-1',
+      name: 'CS1',
+      git_organization: { provider: 'GITLAB', gitlab_instance_id: null },
+    });
+    const gitlab = (await invite()).emails[0].payload.template;
+    expect(gitlab.id).toBe('roster-invited');
+    expect(gitlab.variables.PROVIDER_LABEL).toBe('Gitlab');
+  });
+
+  it('a git-less classroom invites by email, never naming Github', async () => {
+    userFindMany.mockResolvedValue([]);
+    classroomFindById.mockResolvedValue({
+      id: 'class-1',
+      name: 'CS1',
+      git_organization: { provider: 'NATIVE' },
+    });
+
+    const result = await roster.addStudents({
+      actor: null,
+      classroomId: 'class-1',
+      signInvite: email => `tok(${email})`,
+      students: [{ email: 'new@x.edu', name: 'New' }],
+    });
+
+    const template = result.emails[0].payload.template;
+    expect(template.id).toBe('roster-invited-email');
+    expect(template.variables).not.toHaveProperty('PROVIDER_LABEL');
+    expect(template.variables.CLASSROOM_NAME).toBe('CS1');
+  });
+
   it('falls back to a greeting when the teacher omits the student name', async () => {
     // Previously rendered "Hi undefined!".
     userFindMany.mockResolvedValue([]);

@@ -1,6 +1,11 @@
 import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, { USER_PUBLIC_SELECT } from '@classmoji/database';
-import { titleToIdentifier, RESERVED_PAGE_SLUGS, withLogins } from '@classmoji/utils';
+import {
+  titleToIdentifier,
+  RESERVED_PAGE_SLUGS,
+  withLogins,
+  isNativeClassroom,
+} from '@classmoji/utils';
 import { uniqueViolationTarget } from './uniqueViolation.ts';
 import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 import { ContentService } from '../content/ContentService.ts';
@@ -364,6 +369,9 @@ async function ensureContentRepoExists({
   gitOrgLogin,
   repoName,
 }: ContentRepoContext): Promise<boolean> {
+  // A git-less classroom's content lives in its own store (`nativeContent.ts`),
+  // which needs no repository made first.
+  if (isNativeClassroom(classroom)) return false;
   // Where the content project lives: the org on Github, the classroom's own
   // subgroup on GitLab (next to its student projects).
   const contentOwner =

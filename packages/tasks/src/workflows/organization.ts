@@ -1,7 +1,7 @@
 import { logger, task } from '@trigger.dev/sdk';
 import { retryOnGitBlip } from '../helpers/gitRetry.ts';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { GITLAB_PROJECTS_SUBGROUP, gitUsername } from '@classmoji/utils';
+import { GITLAB_PROJECTS_SUBGROUP, gitUsername, isNativeOrg } from '@classmoji/utils';
 import {
   ClassmojiService,
   getGitProvider,
@@ -390,6 +390,17 @@ export const removeUserFromOrganizationTask = task({
 
     invariant(classroomData, '[remove_user] Missing classroom data in payload');
     invariant(gitOrgData, '[remove_user] Missing git organization data in payload');
+
+    // A git-less classroom has no git host to remove anyone from: only the
+    // membership goes, as at the end of every other path.
+    if (isNativeOrg(gitOrgData)) {
+      return ClassmojiService.classroomMembership.remove(
+        classroomData.id,
+        user.id,
+        role || 'STUDENT',
+        actor
+      );
+    }
 
     // GitLab: staff access is membership of the class subgroup (no teams, no
     // org invite), set to the highest staff role the person still holds here.

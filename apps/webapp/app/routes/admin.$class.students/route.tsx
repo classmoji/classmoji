@@ -8,7 +8,7 @@ import { LinkOutlined, PlusCircleOutlined } from '@ant-design/icons';
 
 import { buildRemoveUserPayload, ClassmojiService } from '@classmoji/services';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { gitUsername } from '@classmoji/utils';
+import { gitUsername, memberDisplayIdentity } from '@classmoji/utils';
 import StudentsTable from './StudentsTable';
 import InviteLinkModal from './InviteLinkModal';
 import { ActionTypes } from '~/constants';
@@ -102,27 +102,32 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // not exist (404). Only the /admin prefix carries the mutations.
   const canManage = isOwner;
 
-  const rosterStudents: RosterStudent[] = students.map(s => ({
-    id: s.id,
-    name: s.name,
-    login: s.login,
-    image: s.image,
-    avatar_url: s.image,
-    is_grader: s.is_grader,
-    has_accepted_invite: s.has_accepted_invite,
-    ...pickOwnerOnlyContactFields(s, isOwner),
-    // The membership grade fields are gated HERE rather than in the shared
-    // helper: they are OWNER-only on this roster, but they are the whole point
-    // of the gradebook, which serves them to a TEACHER too. Only the contact
-    // pair is a policy the two screens share.
-    // Never the owner's own row (an owner also enrolled): the note about them and
-    // their override are not theirs to read.
-    ...(isOwner
-      ? s.id === userId
-        ? { letter_grade: null, comment: null }
-        : { letter_grade: s.letter_grade, comment: s.comment }
-      : {}),
-  }));
+  const rosterStudents: RosterStudent[] = students.map(s => {
+    // A pending student of a git-less class is shown by the address the owner
+    // invited (to the owner only), never the account's name or avatar.
+    const shown = memberDisplayIdentity(classroom, s, { showEmail: isOwner });
+    return {
+      id: s.id,
+      name: shown.name,
+      login: s.login,
+      image: shown.image,
+      avatar_url: shown.image,
+      is_grader: s.is_grader,
+      has_accepted_invite: s.has_accepted_invite,
+      ...pickOwnerOnlyContactFields(s, isOwner),
+      // The membership grade fields are gated HERE rather than in the shared
+      // helper: they are OWNER-only on this roster, but they are the whole point
+      // of the gradebook, which serves them to a TEACHER too. Only the contact
+      // pair is a policy the two screens share.
+      // Never the owner's own row (an owner also enrolled): the note about them and
+      // their override are not theirs to read.
+      ...(isOwner
+        ? s.id === userId
+          ? { letter_grade: null, comment: null }
+          : { letter_grade: s.letter_grade, comment: s.comment }
+        : {}),
+    };
+  });
 
   // Is anyone actually reachable at each invited address? An invite whose
   // address belongs to no account at all is the shape of a typo, or of a student
@@ -173,6 +178,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
   const { students, classroom, invitations, isOwner, canManage, joinLink } = loaderData;
   const [inviteLinkOpen, setInviteLinkOpen] = useState(false);
   const isGitLab = classroom.git_organization?.provider === 'GITLAB';
+  const isNative = classroom.git_organization?.provider === 'NATIVE';
   const { class: classSlug } = useParams();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
@@ -189,13 +195,13 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
       school_id: null,
       login: 'pending-invite',
       has_accepted_invite: false,
-      // No account yet. Github classes show Github's mark; a Gitlab class
-      // shows the person's initial instead (see UserThumbnailView).
-      avatar_url: isGitLab ? null : 'https://github.com/github.png?size=460',
+      // No account yet. Github classes show Github's mark; a Gitlab or
+      // git-less class shows the person's initial instead (see UserThumbnailView).
+      avatar_url: isGitLab || isNative ? null : 'https://github.com/github.png?size=460',
       _isInvite: true,
     }));
     return [...students, ...inviteList];
-  }, [students, invitations, isGitLab]);
+  }, [students, invitations, isGitLab, isNative]);
 
   // Search over the fields the row actually carries. Name and login are always
   // present; the contact fields exist only in an OWNER's payload, so they widen
@@ -258,6 +264,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
           onClose={() => setInviteLinkOpen(false)}
           joinLink={joinLink}
           isGitLab={isGitLab}
+          isNative={isNative}
         />
       )}
 

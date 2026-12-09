@@ -13,6 +13,7 @@ import { assertSlideAccess } from '@classmoji/auth/server';
 import { auditActor } from '@classmoji/auth/audit-actor';
 import { UploadTooLargeError, readLimitedFormData } from '@classmoji/utils/upload-limit';
 import { reportError } from '@classmoji/utils/error-report';
+import { isNativeOrg } from '@classmoji/utils';
 import { closeLiveDeck, liveEditingEnv } from '~/utils/collab/collab.server';
 import { isMediaBackedFileSlide, slideService } from '@classmoji/services/slides';
 import { useUser } from '~/root';
@@ -72,8 +73,12 @@ export const loader = async ({
       title: slideInfo.slide.title,
       contentPath,
     },
-    platform:
-      slideInfo.slide.classroom?.git_organization?.provider === 'GITLAB' ? 'Gitlab' : 'Github',
+    // Where the files live: a git-less classroom keeps them in its own store.
+    platform: isNativeOrg(slideInfo.slide.classroom?.git_organization)
+      ? 'class storage'
+      : slideInfo.slide.classroom?.git_organization?.provider === 'GITLAB'
+        ? 'Gitlab'
+        : 'Github',
     mediaBacked,
     github:
       repoName && !mediaBacked

@@ -42,6 +42,10 @@ enum GitProvider {
   GITLAB
   BITBUCKET
   GITEA
+  // A classroom with no git host: its GitOrganization row is its own, made
+  // with it, and has no installation or connection, so every git call on it
+  // refuses (`getGitProvider` throws). `isNativeOrg` in @classmoji/utils.
+  NATIVE
 }
 
 enum Role {
@@ -76,10 +80,13 @@ enum RepositoryType {
 // What an Assignment points at. REPO assignments are GitHub issues in their
 // repository's student repos (graded); QUIZ and FORM assignments bind a quiz
 // or a form into a module and are structural only for now (no grade).
+// SUBMISSION assignments take text and/or files handed in through Classmoji
+// itself (`AssignmentSubmission`), graded on the classroom's scale; no git.
 enum AssignmentType {
   REPO
   QUIZ
   FORM
+  SUBMISSION
 }
 
 enum TeamFormationMode {
@@ -573,6 +580,11 @@ model User {
   quiz_attempts_adjusted        QuizAttempt[]             @relation("QuizAttemptAdjustedBy")
   /// Quiz attempts whose instructor comment this user (teaching team) wrote.
   quiz_attempts_commented       QuizAttempt[]             @relation("QuizAttemptCommentBy")
+  /// Hand-ins on SUBMISSION assignments: this user's own (a student), the
+  /// ones they last graded, the ones whose feedback they last wrote.
+  hand_ins                      AssignmentSubmission[]    @relation("AssignmentSubmissionStudent")
+  hand_ins_graded               AssignmentSubmission[]    @relation("AssignmentSubmissionGradedBy")
+  hand_ins_feedback             AssignmentSubmission[]    @relation("AssignmentSubmissionFeedbackBy")
   regrade_requests              RegradeRequest[]
   /// Regrade requests this user (teaching team) resolved.
   regrade_requests_resolved     RegradeRequest[]          @relation("RegradeRequestResolvedBy")
@@ -836,9 +848,9 @@ model Classroom {
   created_at                   DateTime        @default(now())
   updated_at                   DateTime        @default(now()) @updatedAt
 
-  git_organization      GitOrganization       @relation(fields: [git_org_id], references: [id], onDelete: Cascade)
-  creator               User?                 @relation("ClassroomCreator", fields: [created_by], references: [id], onDelete: SetNull)
-  plan_owner            User?                 @relation("ClassroomPlanOwner", fields: [plan_owner_id], references: [id], onDelete: SetNull)
+  git_organization      GitOrganization        @relation(fields: [git_org_id], references: [id], onDelete: Cascade)
+  creator               User?                  @relation("ClassroomCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  plan_owner            User?                  @relation("ClassroomPlanOwner", fields: [plan_owner_id], references: [id], onDelete: SetNull)
   settings              ClassroomSettings?
   memberships           ClassroomMembership[]
   modules               Module[]
@@ -862,7 +874,10 @@ model Classroom {
   import_job            ImportJob?
   site                  ClassroomSite?
   forms                 Form[]
+  hand_ins              AssignmentSubmission[]
   content_assets        ContentAsset[]
+  native_content_files  NativeContentFile[]
+  native_content_blobs  NativeContentBlob[]
   content_index         ContentIndex[]
   media_objects         MediaObject[]
   team_sets             TeamSet[]
@@ -1299,6 +1314,8 @@ model Assignment {
   token_transactions   TokenTransaction[]
   // Students whose late penalty staff waived on this quiz (QUIZ only).
   quiz_late_waivers    QuizLateWaiver[]
+  // Students' hand-ins (SUBMISSION only).
+  submissions          AssignmentSubmission[]
 
   @@unique([repository_id, title])
   @@index([repository_id])
@@ -1527,6 +1544,69 @@ model SubmissionFeedback {
 
   @@index([author_id])
   @@map("submission_feedback")
+}
+
+/// A student's hand-in on a SUBMISSION assignment: text and/or files, one row
+/// per (assignment, student), replaced on resubmit until it is graded. Its
+/// grade (one emoji on the classroom's scale), feedback text and late override
+/// live here, never on GitRepoAssignment. Read only through
+/// `ClassmojiService.assignmentSubmission`, which selects columns on purpose
+/// (the feedback text and file bytes never ride along). Students see the
+/// grade and feedback only once the assignment's `grades_released`.
+model AssignmentSubmission {
+  id                 String    @id @default(uuid())
+  assignment_id      String
+  student_id         String
+  /// The assignment's classroom, stored so every read scopes by it.
+  classroom_id       String
+  /// The text handed in (at most HANDIN_TEXT_MAX_CHARS); empty when files only.
+  body               String    @default("")
+  /// The latest hand-in; lateness is read from it.
+  submitted_at       DateTime
+  first_submitted_at DateTime  @default(now())
+  submit_count       Int       @default(1)
+  /// Staff waived the late penalty.
+  is_late_override   Boolean   @default(false)
+  /// The grade: an emoji of the classroom's scale (a `score-N` badge on the numeric one).
+  grade_emoji        String?
+  graded_by_id       String?
+  graded_at          DateTime?
+  /// Staff feedback to the student (at most SUBMISSION_FEEDBACK_MAX_CHARS).
+  feedback           String?
+  feedback_by_id     String?
+  feedback_at        DateTime?
+  created_at         DateTime  @default(now())
+  updated_at         DateTime  @default(now()) @updatedAt
+
+  assignment  Assignment                 @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  student     User                       @relation("AssignmentSubmissionStudent", fields: [student_id], references: [id], onDelete: Cascade)
+  classroom   Classroom                  @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  graded_by   User?                      @relation("AssignmentSubmissionGradedBy", fields: [graded_by_id], references: [id], onDelete: SetNull)
+  feedback_by User?                      @relation("AssignmentSubmissionFeedbackBy", fields: [feedback_by_id], references: [id], onDelete: SetNull)
+  files       AssignmentSubmissionFile[]
+
+  @@unique([assignment_id, student_id])
+  @@index([classroom_id])
+  @@index([student_id])
+  @@map("assignment_submissions")
+}
+
+/// A file handed in with an AssignmentSubmission, its bytes kept in Postgres
+/// (at most HANDIN_FILE_MAX_BYTES each, HANDIN_MAX_FILES per hand-in), so it
+/// needs no object storage. Never select `data` except to serve a download.
+model AssignmentSubmissionFile {
+  id            String   @id @default(uuid())
+  submission_id String
+  filename      String
+  content_type  String
+  size_bytes    Int
+  data          Bytes
+  created_at    DateTime @default(now())
+
+  submission AssignmentSubmission @relation(fields: [submission_id], references: [id], onDelete: Cascade)
+
+  @@index([submission_id])
+  @@map("assignment_submission_files")
 }
 
 model AssignmentGrade {
@@ -2973,6 +3053,49 @@ model ContentAsset {
   /// upload-time row cannot pass for a completed sync.
   @@index([classroom_id, synced_at])
   @@map("content_assets")
+}
+
+/// The content store of a git-less (NATIVE) classroom: the files its content
+/// repo would hold (pages' content.json and assets, decks, themes), since it
+/// has no git host. `ContentService` reads and writes it for a NATIVE
+/// organization in the shapes the Github path answers; every row is keyed by
+/// the classroom, derived server-side from the organization row.
+model NativeContentFile {
+  classroom_id String
+  /// Repo-relative path, `/`-separated (`pages/intro/content.json`).
+  path         String
+  /// Git blob sha of the bytes (`sha1("blob <len>\0" + bytes)`), the file's
+  /// version: compare-and-swap writes check it, as Github checks a file sha.
+  sha          String
+  size         Int
+  updated_at   DateTime @default(now()) @updatedAt
+
+  classroom Classroom @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+
+  @@id([classroom_id, path])
+  @@index([classroom_id, sha])
+  @@map("native_content_files")
+}
+
+/// The bytes behind `NativeContentFile`, content-addressed per classroom. A
+/// blob no file names any more is kept for a day, so a stale editor's merge
+/// base (`ContentService.getBlobContent`) can still be read, then pruned.
+model NativeContentBlob {
+  classroom_id String
+  sha          String
+  bytes        Bytes
+  size         Int
+  created_at   DateTime @default(now())
+  /// When the last file naming this blob stopped naming it (null while a file
+  /// names it). The orphan TTL and byte cap are counted from here, so a blob
+  /// unchanged for days is still kept for a day after it is orphaned.
+  orphaned_at  DateTime? @db.Timestamptz(3)
+
+  classroom Classroom @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+
+  @@id([classroom_id, sha])
+  @@index([classroom_id, created_at])
+  @@map("native_content_blobs")
 }
 
 /// One row per indexed document — or, for a document too large to embed in one

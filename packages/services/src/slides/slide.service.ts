@@ -8,6 +8,7 @@
  */
 
 import getPrisma from '@classmoji/database';
+import { isNativeOrg } from '@classmoji/utils';
 import type { SlideKind } from '@classmoji/database/client';
 import { uniqueViolationTarget } from '../classmoji/uniqueViolation.ts';
 import { ContentService } from '../content/ContentService.ts';
@@ -24,7 +25,7 @@ import type { DeckJson } from './deckTypes.ts';
 
 const THEMES_FOLDER = '.slidesthemes';
 
-/** Whether Classmoji can reach this org's content: a Github install or a Gitlab connection. */
+/** Whether Classmoji can reach this org's content: a Github install, a Gitlab connection, or a git-less store. */
 function isConnectedGitOrg(
   org:
     | {
@@ -37,6 +38,8 @@ function isConnectedGitOrg(
     | undefined
 ): boolean {
   if (!org) return false;
+  // A git-less classroom's content is in its own store, always reachable.
+  if (isNativeOrg(org)) return true;
   if (org.provider === 'GITLAB') return Boolean(org.gitlab_connection_id || org.access_token);
   return Boolean(org.github_installation_id);
 }

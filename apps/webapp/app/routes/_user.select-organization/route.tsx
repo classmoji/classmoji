@@ -24,9 +24,11 @@ import useStore from '~/store';
 import getPrisma from '@classmoji/database';
 import { tasks } from '@trigger.dev/sdk';
 import { joinGitOrganization } from '~/utils/joinGitOrganization.server';
+import { isNativeOrg } from '@classmoji/utils';
 import { autoSendGithubInvites } from './autoGithubInvites.server';
 import type { Route } from './+types/route';
 import { sessionImpersonator } from '@classmoji/auth/request-impersonator';
+import { recordRefusal } from '@classmoji/auth/refusal-audit';
 import type { AppUser, MembershipOrganization, MembershipWithOrganization } from '~/types';
 import {
   ClassroomsLandingScreen,
@@ -285,6 +287,10 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       console.error('Failed to activate Gitlab course memberships:', error);
     }
 
+    // A pending git-less membership (a roster invite, a staff add) is never
+    // accepted here: the person accepts it with the card's Accept (the
+    // action), as joining a class is their own decision.
+
     // Github classes this person was added to as a student (roster, or an
     // invite link they did not finish) or as staff, owners included: send the
     // org invite without a click, or find the one Github still holds, so each
@@ -457,7 +463,12 @@ function buildLandingClasses(allMemberships: LandingMembership[]): LandingClass[
         subtitle: '',
         slug: `@${gitLogin}/${orgLogin}`,
         githubOrg: gitLogin,
-        provider: org.git_organization?.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB',
+        provider:
+          org.git_organization?.provider === 'GITLAB'
+            ? 'GITLAB'
+            : org.git_organization?.provider === 'NATIVE'
+              ? 'NATIVE'
+              : 'GITHUB',
         role: deriveRole(m.role, m.has_accepted_invite),
         hue: hashHue(org.id),
         avatar:
@@ -511,8 +522,8 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
           Connect your Github account
         </h1>
         <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
-          Classmoji classrooms run on Github or Gitlab, where course repositories and assignments
-          live. Connect your account to create or join a classroom.
+          Coding classrooms run on Github or Gitlab, where course repositories and assignments live.
+          Connect your account to create or join one.
         </p>
         {error && (
           <div className="w-full mb-4 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm px-3 py-2">
@@ -532,6 +543,12 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
           className="mt-3 text-sm text-gray-600 dark:text-gray-400 hover:underline"
         >
           Use Gitlab instead
+        </a>
+        <a
+          href="/create-classroom?provider=none"
+          className="mt-2 text-sm text-gray-600 dark:text-gray-400 hover:underline"
+        >
+          Create a classroom without git
         </a>
       </div>
     </div>
@@ -672,10 +689,13 @@ const SelectOrganization = ({
 
   const providerOf = (organization: MembershipOrganization | null | undefined) =>
     organization?.git_organization?.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB';
+  // A git-less class needs no git account at all.
+  const isNativeOrgOf = (organization: MembershipOrganization | null | undefined) =>
+    organization?.git_organization?.provider === 'NATIVE';
   // The username a class needs is the one on its own provider: a Github-only
   // account invited to a Gitlab class still has to connect Gitlab to join.
   const hasLoginFor = (organization: MembershipOrganization | null | undefined) =>
-    !!user?.logins?.[providerOf(organization)];
+    isNativeOrgOf(organization) || !!user?.logins?.[providerOf(organization)];
 
   const connectFor = async (organization: MembershipOrganization | null | undefined) => {
     setConnecting(true);
@@ -814,13 +834,14 @@ const SelectOrganization = ({
     ) : null;
 
   const acceptInvite = (organization: MembershipOrganization | null) => {
-    if (!organization || !user.login) return;
+    // A git-less class takes an email-only account (no login) too.
+    if (!organization || (!user.login && !isNativeOrgOf(organization))) return;
     setJoinFailure(null);
     joinClassName.current = organization.name || organization.login;
     joinCalloutId.current = callout.show({
       variant: 'progress',
       title:
-        organization.git_organization?.provider === 'GITLAB'
+        organization.git_organization?.provider === 'GITLAB' || isNativeOrgOf(organization)
           ? 'Joining the class...'
           : 'Sending you Github invite...',
       persistent: true,
@@ -918,11 +939,13 @@ const SelectOrganization = ({
             {(pendingClassroom ?? classroom)?.name || (pendingClassroom ?? classroom)?.login}
           </span>
           .{' '}
-          {modalNeedsConnect
-            ? `This class runs on ${modalPlatform}. Connect your ${modalPlatform} account first, then come back here to accept.`
-            : modalPlatform === 'Gitlab'
-              ? 'Once you accept, you will get your Gitlab repositories right away.'
-              : 'Once you accept, Github opens your invitation to join the organization.'}
+          {isNativeOrgOf(modalClassroom)
+            ? 'Once you accept, you can open the class right away.'
+            : modalNeedsConnect
+              ? `This class runs on ${modalPlatform}. Connect your ${modalPlatform} account first, then come back here to accept.`
+              : modalPlatform === 'Gitlab'
+                ? 'Once you accept, you will get your Gitlab repositories right away.'
+                : 'Once you accept, Github opens your invitation to join the organization.'}
         </p>
         {connectError && (
           <p className="mt-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm px-3 py-2">
@@ -950,7 +973,8 @@ const SelectOrganization = ({
             // The Github invite went out on its own (loader): one click to Github.
             const acceptUrl = acceptUrls?.[c.classroomId];
             if (acceptUrl) return { ...c, acceptUrl };
-            if (user.logins?.[c.provider]) return c;
+            // A git-less class needs no git account: never "No access yet".
+            if (c.provider === 'NATIVE' || user.logins?.[c.provider]) return c;
             // Gitlab has no invite to accept: connecting Gitlab is what lets
             // them in, so the card shows their real role, not "Pending invite".
             return c.provider === 'GITLAB'
@@ -987,6 +1011,63 @@ export const action = checkAuth(
 
     if (!membership) {
       return { error: 'Classroom not found' };
+    }
+
+    // A git-less class: Accept is how a pending membership (a roster invite,
+    // a staff add) becomes one, so it is the person's own act. Only their own
+    // pending rows, every one of them (a person may be invited under two
+    // roles), and only in a class that takes members, as the invite link.
+    if (isNativeOrg(membership.classroom.git_organization)) {
+      const impersonatedBy = sessionImpersonator(user);
+      const { classroom } = membership;
+      // A member refused: one ACCESS_DENIED row, as every web refusal.
+      const refused = {
+        userId: user.userId,
+        classroom,
+        role: membership.role,
+        impersonatedBy: impersonatedBy ?? null,
+      };
+      if (impersonatedBy) {
+        await recordRefusal(request, refused, {
+          tool: 'web:select-organization.accept',
+          reason: 'impersonating',
+        });
+        return {
+          error: 'Only the person invited can accept this class. Stop viewing as them first.',
+          action: ActionTypes.SEND_INVITATION,
+        };
+      }
+      if (classroom.status !== 'ACTIVE' || classroom.is_archived) {
+        // An archived class is read-only, as a locked one is: the closest reason.
+        await recordRefusal(request, refused, {
+          tool: 'web:select-organization.accept',
+          reason: classroom.status === 'UNPUBLISHED' ? 'classroom_unpublished' : 'classroom_locked',
+        });
+        return {
+          error: 'This class is not active. Ask your instructor.',
+          action: ActionTypes.SEND_INVITATION,
+        };
+      }
+      const pending = await getPrisma().classroomMembership.findMany({
+        where: { classroom_id, user_id: user.userId, has_accepted_invite: false },
+        select: { id: true, role: true },
+      });
+      let joined = false;
+      for (const row of pending) {
+        const result = await joinGitOrganization({
+          userId: user.userId,
+          membership: row,
+          classroom,
+          tool: 'select-organization',
+        });
+        if (!result.ok) return { error: result.message, action: ActionTypes.SEND_INVITATION };
+        if (result.outcome === 'joined') joined = true;
+      }
+      return {
+        success: joined ? "You're in." : "You're already in this class.",
+        invitationUrl: null,
+        action: ActionTypes.SEND_INVITATION,
+      };
     }
 
     const result = await joinGitOrganization({

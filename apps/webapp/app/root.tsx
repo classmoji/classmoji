@@ -20,7 +20,7 @@ import { ConfigProvider, theme, App as AntdApp } from 'antd';
 import { IconMoodSad } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { gitUsername, withLogin } from '@classmoji/utils';
+import { gitUsername, isNativeOrg, withLogin } from '@classmoji/utils';
 import {
   SENTRY_CONFIG_ELEMENT_ID,
   sentryBrowserConfig,
@@ -135,6 +135,14 @@ const isUnder = (pathname: string, paths: string[]) =>
   paths.some(path => pathname === path || pathname.startsWith(`${path}/`));
 
 const accountSetupRedirect = (user: AppUser, url: URL): string | null => {
+  // Inside a classroom, `/admin/<slug>/...`: the account step asks for the
+  // classroom's own git host, and a git-less classroom has none.
+  const slug = classroomSlugFromPath(url.pathname);
+  const inNativeClassroom =
+    !!slug &&
+    !!user.classroom_memberships?.some(
+      m => m.classroom.slug === slug && isNativeOrg(m.classroom.git_organization)
+    );
   if (url.pathname === '/') return null;
   const params = new URLSearchParams();
   const next = `${url.pathname}${url.search}`;
@@ -149,8 +157,12 @@ const accountSetupRedirect = (user: AppUser, url: URL): string | null => {
     return `/registration${qs ? `?${qs}` : ''}`;
   }
   if (!user.has_github && !user.has_gitlab) {
-    // The picker asks them to connect Github or Gitlab.
-    if (isUnder(url.pathname, [...GITHUB_STEP_PATHS, '/registration'])) return null;
+    // The picker asks them to connect Github or Gitlab, or to create a
+    // classroom with no git host; their git-less classrooms need neither.
+    if (inNativeClassroom) return null;
+    if (isUnder(url.pathname, [...GITHUB_STEP_PATHS, '/registration', '/create-classroom'])) {
+      return null;
+    }
     return '/select-organization';
   }
   return null;
@@ -302,7 +314,10 @@ const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
       ? 'GITLAB'
       : 'GITHUB'
     : fallbackMode(user);
-  user.login = user.logins[gitMode] ?? user.login;
+  // A git-less classroom has no provider, so nobody has a username in it.
+  user.login = isNativeOrg(currentClassroom?.git_organization)
+    ? null
+    : (user.logins[gitMode] ?? user.login);
   user.provider = gitMode;
 
   // For backward compat, map classroom_memberships to format expected by UI
@@ -312,7 +327,7 @@ const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
     // nothing on Github, so GitLab classrooms get none.
     const gitOrgProviderId = m.classroom.git_organization?.provider_id;
     const avatar_url =
-      gitOrgProviderId && m.classroom.git_organization?.provider !== 'GITLAB'
+      gitOrgProviderId && m.classroom.git_organization?.provider === 'GITHUB'
         ? `https://avatars.githubusercontent.com/u/${gitOrgProviderId}?v=4`
         : null;
 

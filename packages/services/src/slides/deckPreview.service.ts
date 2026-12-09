@@ -20,6 +20,8 @@
 
 import getPrisma from '@classmoji/database';
 import { ContentService } from '../content/ContentService.ts';
+import { NATIVE_NO_BRANCHES } from '../content/nativeContent.ts';
+import { isNativeOrg, NativeClassroomError } from '@classmoji/utils';
 import {
   NO_SERVICE_AUDIT,
   logAuditMiss,
@@ -108,6 +110,8 @@ export async function ensureDeckPreviewBranch(
   assertDeckSlide(slide, 'Previewing deck edits');
   const { gitOrganization, repo } = resolveSlideRepoContext(slide);
   const branch = previewBranchName(slide.content_path);
+  // A git-less classroom has no branches: a preview is refused before any read.
+  if (isNativeOrg(gitOrganization)) throw new NativeClassroomError(NATIVE_NO_BRANCHES);
 
   const existing = await ContentService.compareBranches({
     gitOrganization,

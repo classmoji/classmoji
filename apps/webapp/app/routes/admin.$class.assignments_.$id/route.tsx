@@ -77,6 +77,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       throw redirect(`/${rolePrefix}/${classSlug}/quizzes/${assignment.quiz.id}${url.search}`);
     }
   }
+  if (assignment.type === 'SUBMISSION') {
+    // A hand-in is graded on its own screen, under the same prefix (and gate).
+    throw redirect(`/${rolePrefix}/${classSlug}/handins/${assignment.id}${url.search}`);
+  }
   if (assignment.type === 'FORM') {
     // Forms are managed under /admin and /teacher only (OWNER | TEACHER); there
     // is no /assistant forms route to send an assistant on to.

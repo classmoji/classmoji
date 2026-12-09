@@ -439,21 +439,44 @@ export function relativeTimeFrom(iso: string, now: number): string {
 /** The longest reason appended to the "not saved" tooltip. */
 const REASON_CAP = 120;
 
-/** What "saved to GitHub" means, prefixed to its tooltip either way. */
-export const SAVED_EXPLAINER = 'Live edits are committed to GitHub periodically as a saved version.';
+/**
+ * Where a checkpoint saves the page, as the copy names it: the classroom's
+ * git host ("Github"/"Gitlab", the UI spelling), or null in a git-less
+ * classroom, whose checkpoint saves to Classmoji's own store and names no host.
+ */
+export type SaveHost = 'Github' | 'Gitlab' | null;
+
+/** The save host of a classroom's git provider (`GITHUB`, `GITLAB`, `NATIVE`). */
+export function saveHostFor(provider: string | null | undefined): SaveHost {
+  if (provider === 'NATIVE') return null;
+  return provider === 'GITLAB' ? 'Gitlab' : 'Github';
+}
+
+/** " to Github", " to Gitlab", or nothing in a git-less classroom. */
+export const toSaveHost = (host: SaveHost): string => (host ? ` to ${host}` : '');
+
+/** What "saved" means, prefixed to its tooltip either way. */
+export const savedExplainer = (host: SaveHost = 'Github'): string =>
+  host
+    ? `Live edits are committed to ${host} periodically as a saved version.`
+    : 'Live edits are saved periodically as a version.';
+
+/** The explainer of a Github classroom. */
+export const SAVED_EXPLAINER = savedExplainer('Github');
 
 /**
- * The header's "saved to GitHub" line: when the last checkpoint covering the
- * page saved it (tooltip: a brief explainer, plus the commit when known), or
- * that it has not been saved yet (tooltip: the explainer, plus a short
- * reason). Null before anything is known. `editsSince`: the page has changed
- * since that checkpoint, so the line says the save is the last one, not the
- * page as it is now.
+ * The header's saved line ("Saved to Github", or "Saved" in a git-less
+ * classroom): when the last checkpoint covering the page saved it (tooltip: a
+ * brief explainer, plus the commit when known), or that it has not been saved
+ * yet (tooltip: the explainer, plus a short reason). Null before anything is
+ * known. `editsSince`: the page has changed since that checkpoint, so the line
+ * says the save is the last one, not the page as it is now.
  */
 export function savedToGitHubStatus(
   checkpoint: LiveCheckpoint | null,
   now: number,
-  editsSince = false
+  editsSince = false,
+  host: SaveHost = 'Github'
 ): {
   tone: 'saved' | 'unsaved';
   label: string;
@@ -466,30 +489,37 @@ export function savedToGitHubStatus(
     const detail = reason.length > REASON_CAP ? `${reason.slice(0, REASON_CAP - 1)}…` : reason;
     return {
       tone: 'unsaved',
-      label: 'Not saved to GitHub yet',
-      title: `${SAVED_EXPLAINER} The last attempt failed: ${detail}`,
+      label: `Not saved${toSaveHost(host)} yet`,
+      title: `${savedExplainer(host)} The last attempt failed: ${detail}`,
       editsSince: false,
     };
   }
   const when = checkpoint.at ? relativeTimeFrom(checkpoint.at, now) : '';
-  const saved = when ? `Saved to GitHub ${when}` : 'Saved to GitHub';
-  const commitNote = checkpoint.commit ? ` Commit ${checkpoint.commit.slice(0, 7)}.` : '';
+  const base = `Saved${toSaveHost(host)}`;
+  const saved = when ? `${base} ${when}` : base;
+  // A git-less classroom's save has no commit to name.
+  const commitNote = checkpoint.commit && host ? ` Commit ${checkpoint.commit.slice(0, 7)}.` : '';
   return {
     tone: 'saved',
     label: editsSince ? `${saved} · edits since` : saved,
-    title: `${SAVED_EXPLAINER}${commitNote}`,
+    title: `${savedExplainer(host)}${commitNote}`,
     editsSince,
   };
 }
 
 /**
- * What the header's screen-reader status says about GitHub: only the state,
+ * What the header's screen-reader status says about the save: only the state,
  * never the relative time, so a clock tick re-announces nothing.
  */
-export function savedToGitHubAnnouncement(status: ReturnType<typeof savedToGitHubStatus>): string {
+export function savedToGitHubAnnouncement(
+  status: ReturnType<typeof savedToGitHubStatus>,
+  host: SaveHost = 'Github'
+): string {
   if (!status) return '';
-  if (status.tone === 'unsaved') return 'Not saved to GitHub yet';
-  return status.editsSince ? 'Edits since the last save to GitHub' : 'Saved to GitHub';
+  if (status.tone === 'unsaved') return `Not saved${toSaveHost(host)} yet`;
+  return status.editsSince
+    ? `Edits since the last save${toSaveHost(host)}`
+    : `Saved${toSaveHost(host)}`;
 }
 
 /** How long "Saving version…" waits for the checkpoint that answers it. */
@@ -533,12 +563,17 @@ export interface PendingSaveVersion {
 export type SaveVersionOutcome = 'saved' | 'already-saved' | 'failed';
 
 /** What the person is told for each outcome (and when nothing answers in time). */
-export const SAVE_VERSION_MESSAGES: Record<SaveVersionOutcome | 'unconfirmed', string> = {
+export const saveVersionMessages = (
+  host: SaveHost = 'Github'
+): Record<SaveVersionOutcome | 'unconfirmed', string> => ({
   saved: 'Version saved.',
   'already-saved': 'Already saved.',
-  failed: 'The version could not be saved to GitHub. Try again.',
+  failed: `The version could not be saved${toSaveHost(host)}. Try again.`,
   unconfirmed: 'The version was not confirmed. Try again.',
-};
+});
+
+/** The messages of a Github classroom. */
+export const SAVE_VERSION_MESSAGES = saveVersionMessages('Github');
 
 /**
  * The outcome a checkpoint message gives a pending Save version, or null when

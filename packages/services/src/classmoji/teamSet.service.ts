@@ -100,7 +100,7 @@ import { tasks } from '@trigger.dev/sdk';
 import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, { GIT_IDENTITY, whereGitUsername } from '@classmoji/database';
 import { realStudentMembership } from './classroomStudents.ts';
-import { gitUsername, titleToIdentifier } from '@classmoji/utils';
+import { gitUsername, isNativeOrg, titleToIdentifier } from '@classmoji/utils';
 import { Prisma } from '@classmoji/database/client';
 import type {
   TeamSet as TeamSetDbRow,
@@ -4696,7 +4696,8 @@ const indexesOf = (positions: Set<number>): Set<number> => new Set([...positions
 /**
  * The classroom's git organization. A create makes one team per team on the
  * provider: a GitHub team, or a GitLab subgroup under the class's `teams`
- * subgroup (teamAdmin.createTeam handles both). Other providers are refused
+ * subgroup (teamAdmin.createTeam handles both); in a git-less classroom
+ * (NATIVE) a Classmoji team only. Other providers are refused
  * `provider_unsupported` before anything else.
  */
 async function loadCreateOrg(classroomId: string) {
@@ -4709,7 +4710,7 @@ async function loadCreateOrg(classroomId: string) {
     },
   });
   const org = classroom?.git_organization ?? null;
-  if (org && org.provider !== 'GITHUB' && org.provider !== 'GITLAB') {
+  if (org && org.provider !== 'GITHUB' && org.provider !== 'GITLAB' && !isNativeOrg(org)) {
     throw new TeamSetError(
       'provider_unsupported',
       'Creating teams from a team set needs a Github organization or a Gitlab group.',
@@ -5048,6 +5049,9 @@ async function githubPreflight({
   // GitLab: no up-front name probe. Each team's own create refuses a taken
   // name (teamAdmin.createTeam checks the subgroup first), failing only it.
   if (org?.provider === 'GITLAB') return { names, warnings: [] };
+  // Git-less: no provider holds a name; the classroom's own slugs were
+  // checked when the names were made, and createTeam checks each again.
+  if (isNativeOrg(org)) return { names, warnings: [] };
   if (!org?.login || !org.github_installation_id) throw githubUnavailable();
   const orgLogin = org.login;
 
@@ -5155,7 +5159,11 @@ export async function previewCreate({
     select: { id: true, name: true, ...GIT_IDENTITY },
   });
   const byId = new Map(users.map(u => [u.id, { ...u, login: gitUsername(u) }]));
-  const noLogin = toMake.flatMap(t => t.member_user_ids).filter(id => !byId.get(id)?.login).length;
+  // A git-less classroom adds people by user id: nobody needs a login.
+  const native = isNativeOrg(await loadCreateOrg(classroomId));
+  const noLogin = native
+    ? 0
+    : toMake.flatMap(t => t.member_user_ids).filter(id => !byId.get(id)?.login).length;
   if (noLogin > 0) warnings.unshift(noLoginWarning(noLogin));
   if (plan.staleReasons.length > 0) {
     warnings.push(changedSinceRunWarning(plan.run.number, plan.staleReasons));
@@ -5722,6 +5730,25 @@ async function classifyMemberFailures(
   return reasons;
 }
 
+/**
+ * classifyMemberFailures for a git-less classroom, whose members are added by
+ * user id: `not_found` there means the person is no longer in the classroom.
+ */
+function nativeMemberFailures(
+  failures: { login: string; error: string }[]
+): Map<string, CreateMemberFailureReason> {
+  return new Map(
+    failures.map(f => [
+      f.login.toLowerCase(),
+      f.error === 'not_found'
+        ? 'no_local_user'
+        : f.error === 'db_error'
+          ? 'db_error'
+          : 'provider_error',
+    ])
+  );
+}
+
 /** A failed team, in the closed vocabulary: a rule refusal keeps its code. */
 function teamFailureReason(error: unknown): CreateFailureReason {
   if (error instanceof TeamServiceError) return error.code;
@@ -5852,7 +5879,10 @@ export async function applyCreate({
       where: { id: { in: teams.flatMap(t => t.member_user_ids) } },
       select: { id: true, ...GIT_IDENTITY },
     });
-    const loginOf = new Map(users.map(u => [u.id, gitUsername(u)]));
+    // A git-less classroom's teams take members by user id (teamAdmin
+    // resolves them among the classroom's members); nobody needs a login.
+    const native = isNativeOrg(await loadCreateOrg(set.classroom_id));
+    const loginOf = new Map(users.map(u => [u.id, native ? u.id : gitUsername(u)]));
     const alreadyCreated = createdPositions(state);
     const adoptedAt = new Map(
       state.teams.filter(team => team.adopted && team.n).map(team => [team.n!, team])
@@ -5899,14 +5929,16 @@ export async function applyCreate({
           const reason = isDatabaseError(error) ? 'db_error' : 'provider_error';
           failures = logins.map(login => ({ login, error: reason }));
         }
-        const reasons = await classifyMemberFailures(failures).catch(
-          () => new Map<string, CreateMemberFailureReason>()
-        );
+        const reasons = native
+          ? nativeMemberFailures(failures)
+          : await classifyMemberFailures(failures).catch(
+              () => new Map<string, CreateMemberFailureReason>()
+            );
         for (const failure of failures) {
           const key = failure.login.toLowerCase();
           memberFailures.push({
             user_id: userByLogin.get(key) ?? '',
-            login: failure.login,
+            login: native ? null : failure.login,
             reason: reasons.get(key) ?? 'provider_error',
           });
         }

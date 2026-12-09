@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import getPrisma from '@classmoji/database';
-import { collectBlockAssetRefs, mapBlockAssetRefs } from '@classmoji/utils';
+import {
+  collectBlockAssetRefs,
+  mapBlockAssetRefs,
+  isNativeOrg,
+  NativeClassroomError,
+} from '@classmoji/utils';
+import { NATIVE_NO_BRANCHES } from '../content/nativeContent.ts';
 import {
   capArray,
   capElements,
@@ -1898,6 +1904,8 @@ export async function ensurePreviewBranch(
 ): Promise<{ branch: string; created: boolean }> {
   const { gitOrganization, repo } = contentRepoFor(page);
   const branch = previewBranchName(page.content_path);
+  // A git-less classroom has no branches: a preview is refused before any read.
+  if (isNativeOrg(gitOrganization)) throw new NativeClassroomError(NATIVE_NO_BRANCHES);
 
   const existing = await ContentService.compareBranches({
     gitOrganization,

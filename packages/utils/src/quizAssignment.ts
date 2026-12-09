@@ -87,9 +87,13 @@ export const mirroredQuizWeight = (weight: number): number => Math.round(weight)
  * The assignment fields a TEACHER may change on an existing assignment, by
  * its type. Everything else is the class owner's. On a QUIZ the teacher has
  * the whole schedule and the weight (they author quizzes); on REPO and FORM
- * rows the set is what it has always been.
+ * rows the set is what it has always been, and a SUBMISSION (hand-in) row
+ * takes the same set.
  */
-export const TEACHER_ASSIGNMENT_FIELDS: Record<'REPO' | 'QUIZ' | 'FORM', readonly string[]> = {
+export const TEACHER_ASSIGNMENT_FIELDS: Record<
+  'REPO' | 'QUIZ' | 'FORM' | 'SUBMISSION',
+  readonly string[]
+> = {
   REPO: ['grades_released', 'student_deadline'],
   QUIZ: [
     'student_deadline',
@@ -100,6 +104,7 @@ export const TEACHER_ASSIGNMENT_FIELDS: Record<'REPO' | 'QUIZ' | 'FORM', readonl
     'is_published',
   ],
   FORM: ['grades_released', 'student_deadline'],
+  SUBMISSION: ['grades_released', 'student_deadline'],
 };
 
 /** The fields of `fields` a TEACHER may not change on an assignment of `type`. */

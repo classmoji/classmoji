@@ -8,6 +8,7 @@ import * as gitRepoAssignmentService from './gitRepoAssignment.service.ts';
 import * as gitRepoAssignmentGraderService from './gitRepoAssignmentGrader.service.ts';
 import { quizzesVisibleOrThrow } from './entitlement.service.ts';
 import { loadQuizGradeItems } from './quizGradeItems.service.ts';
+import { loadHandInGradeItems } from './assignmentSubmission.service.ts';
 import { findByClassroomId as findLetterGradeMappingsByClassroomId } from './letterGradeMapping.service.ts';
 
 import getPrisma from '@classmoji/database';
@@ -194,8 +195,13 @@ export const findClassroomGradingProgressPerAssignment = async (classroomId: str
  * (`quizzesVisibleOrThrow`), resolved here so every caller (owner dashboard,
  * MCP leaderboard resource and tool) agrees with the gradebook. A failed
  * visibility lookup throws rather than dropping quizzes from the totals.
+ * `viewerId` (the staff member reading it): their own hand-ins count only
+ * once released, as the gradebook counts them (`withholdsOwnFeedback`).
  */
-export const calculateClassLeaderboard = async (classroomSlug: string) => {
+export const calculateClassLeaderboard = async (
+  classroomSlug: string,
+  { viewerId }: { viewerId?: string } = {}
+) => {
   const classroom = await classroomService.findBySlug(classroomSlug);
 
   if (!classroom) {
@@ -212,7 +218,10 @@ export const calculateClassLeaderboard = async (classroomSlug: string) => {
 
   // One batched read for the whole roster.
   const quizzesVisible = await quizzesVisibleOrThrow(classroom.id);
-  const quizItems = await loadQuizGradeItems({ classroomId: classroom.id, quizzesVisible });
+  const [quizItems, handInItems] = await Promise.all([
+    loadQuizGradeItems({ classroomId: classroom.id, quizzesVisible }),
+    loadHandInGradeItems({ classroomId: classroom.id, viewerId }),
+  ]);
 
   const grades: Array<{
     id: string;
@@ -229,7 +238,7 @@ export const calculateClassLeaderboard = async (classroomSlug: string) => {
       settings as OrganizationSettings,
       true,
       true,
-      quizItems.get(student.id) ?? []
+      [...(quizItems.get(student.id) ?? []), ...(handInItems.get(student.id) ?? [])]
     );
 
     grades.push({
@@ -280,7 +289,9 @@ export const showsGradeSummary = (
  *
  * Nothing is read unless `showsGradeSummary` holds. The inputs are the
  * gradebook's: the classroom's scales and this student's quiz grade items
- * under the same quiz visibility. `submissions` is the caller's
+ * under the same quiz visibility, and their hand-in items (every grade for the
+ * final grade, as the gradebook counts them; released assignments only for the
+ * estimate, as repo submissions are). `submissions` is the caller's
  * `findAllAssignmentsForStudent` read (individual and team repos in this
  * classroom), released or not.
  *
@@ -304,25 +315,44 @@ export const gradeSummaryForStudent = async ({
 }): Promise<StudentGradeSummary | null> => {
   if (!showsGradeSummary(role, settings)) return null;
 
-  const [emojiMappings, letterGradeMappings, quizItems] = await Promise.all([
+  const final = settings?.final_grades_released === true;
+  const [emojiMappings, letterGradeMappings, quizItems, handInItems] = await Promise.all([
     findEmojiMappingsByClassroomId(classroomId) as Promise<Record<string, number>>,
     findLetterGradeMappingsByClassroomId(classroomId),
     quizzesVisibleOrThrow(classroomId).then(quizzesVisible =>
       loadQuizGradeItems({ classroomId, quizzesVisible, userIds: [userId] })
     ),
+    // Every hand-in grade for the final grade (the gradebook's Letter); only
+    // released ones for the estimate.
+    loadHandInGradeItems({ classroomId, userIds: [userId], releasedOnly: !final }),
   ]);
   const inputs = {
     submissions,
-    items: quizItems.get(userId) ?? [],
+    items: [...(quizItems.get(userId) ?? []), ...(handInItems.get(userId) ?? [])],
     emojiMappings,
     settings: { late_penalty_points_per_hour: Number(settings?.late_penalty_points_per_hour ?? 0) },
     letterGradeMappings,
   };
 
-  if (settings?.final_grades_released === true) {
-    const final = finalStudentGrade({ ...inputs, letterOverride });
-    if (final) return final;
+  if (final) {
+    const finalGrade = finalStudentGrade({ ...inputs, letterOverride });
+    if (finalGrade) return finalGrade;
   }
-  if (settings?.show_grades_to_students === true) return estimateStudentGrade(inputs);
+  if (settings?.show_grades_to_students === true) {
+    // A final release with no final grade falls back to the estimate, over
+    // released hand-ins only.
+    if (final) {
+      const released = await loadHandInGradeItems({
+        classroomId,
+        userIds: [userId],
+        releasedOnly: true,
+      });
+      return estimateStudentGrade({
+        ...inputs,
+        items: [...(quizItems.get(userId) ?? []), ...(released.get(userId) ?? [])],
+      });
+    }
+    return estimateStudentGrade(inputs);
+  }
   return null;
 };

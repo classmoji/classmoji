@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   slideLinkFindMany: vi.fn(),
   findSelfFormedForStudent: vi.fn(),
   feedbackFindMany: vi.fn(),
+  ownStatesForStudent: vi.fn(),
 }));
 
 vi.mock('@classmoji/database', () => ({
@@ -51,6 +52,9 @@ vi.mock('../quizAttempt.service.ts', () => ({
 }));
 vi.mock('../quizGradeItems.service.ts', () => ({
   netQuizExtensionHours: (...a: unknown[]) => mocks.netQuizExtensionHours(...a),
+}));
+vi.mock('../assignmentSubmission.service.ts', () => ({
+  ownStatesForStudent: (...a: unknown[]) => mocks.ownStatesForStudent(...a),
 }));
 vi.mock('../quizLateWaiver.service.ts', () => ({
   waivedAssignmentIdsForStudent: (...a: unknown[]) => mocks.waivedAssignmentIdsForStudent(...a),
@@ -179,6 +183,48 @@ beforeEach(() => {
   mocks.netQuizExtensionHours.mockResolvedValue(new Map());
   mocks.waivedAssignmentIdsForStudent.mockResolvedValue(new Set());
   mocks.feedbackFindMany.mockResolvedValue([]);
+  mocks.ownStatesForStudent.mockResolvedValue(new Map());
+});
+
+describe('listForStudent — SUBMISSION (hand-in) rows', () => {
+  const handIn = (id: string, deadlineOffsetHours: number) =>
+    assignment(id, 'REPO', {
+      type: 'SUBMISSION',
+      repository_id: null,
+      repository: null,
+      student_deadline: at(deadlineOffsetHours),
+    });
+
+  it('is missing past the due date plus the hours the student bought, not before', async () => {
+    mocks.listForClassroom.mockResolvedValue([handIn('h-bought', -2), handIn('h-short', -10)]);
+    // Five hours bought on each: 2h past due is still open, 10h past is missing.
+    mocks.netQuizExtensionHours.mockResolvedValue(
+      new Map([
+        ['h-bought', 5],
+        ['h-short', 5],
+      ])
+    );
+
+    const rows = await list();
+
+    const byId = new Map(rows.map(r => [r.assignmentId, r]));
+    expect(byId.get('h-bought')).toMatchObject({ type: 'SUBMISSION', missing: false });
+    expect(byId.get('h-short')).toMatchObject({ type: 'SUBMISSION', missing: true });
+    // Only this student's hours, on the hand-ins.
+    expect(mocks.netQuizExtensionHours).toHaveBeenCalledWith({
+      classroomId: 'class-1',
+      studentId: 'stu-1',
+      assignmentIds: ['h-bought', 'h-short'],
+    });
+  });
+
+  it('is missing past the due date when no hours were bought', async () => {
+    mocks.listForClassroom.mockResolvedValue([handIn('h-1', -2)]);
+
+    const [row] = await list();
+
+    expect(row).toMatchObject({ type: 'SUBMISSION', missing: true });
+  });
 });
 
 describe('listForStudent — which assignments appear', () => {
@@ -201,6 +247,8 @@ describe('listForStudent — which assignments appear', () => {
         'submission_mode',
         'quiz_id',
         'form_id',
+        // A hand-in row shows its grade only once released.
+        'grades_released',
         'module',
         'repository',
         'form',

@@ -15,7 +15,9 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     action: 'export_grades',
   });
 
-  const gradebook = await ClassmojiService.gradebookExport.buildGradebookExport(classroom);
+  const gradebook = await ClassmojiService.gradebookExport.buildGradebookExport(classroom, {
+    viewerId: userId,
+  });
 
   await addClassroomAuditLog({
     request,

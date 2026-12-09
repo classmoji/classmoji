@@ -64,6 +64,7 @@ export async function fetchContent({
   binary = false,
   preferCdn = false,
   cdn = true,
+  gitOrganization,
 }: {
   org: string;
   repo: string;
@@ -72,6 +73,12 @@ export async function fetchContent({
   preferCdn?: boolean;
   /** False for a content repo with no Pages site at all (every Gitlab project). */
   cdn?: boolean;
+  /**
+   * The authorized classroom's organization row, when the caller has it: read
+   * by it rather than by `org`, which a login alone may not settle (a
+   * git-less classroom's store is found by its own row).
+   */
+  gitOrganization?: Parameters<typeof ContentService.getContent>[0]['gitOrganization'];
 }): Promise<{ content: string | Buffer; source: 'cdn' | 'api' | 'blob' } | null> {
   /**
    * The Pages CDN leg. Bounded: this runs on a render path, and an unreachable
@@ -102,7 +109,7 @@ export async function fetchContent({
   // The authenticated read: it always sees the current commit.
   try {
     const result = await ContentService.getContent({
-      orgLogin: org,
+      ...(gitOrganization ? { gitOrganization } : { orgLogin: org }),
       repo,
       path,
       raw: binary, // For binary files, get raw base64 string without UTF-8 decoding
@@ -125,7 +132,7 @@ export async function fetchContent({
   if (binary) {
     try {
       const result = await ContentService.getLargeContent({
-        orgLogin: org,
+        ...(gitOrganization ? { gitOrganization } : { orgLogin: org }),
         repo,
         path,
       });

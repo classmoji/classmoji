@@ -16,6 +16,7 @@ import {
   GITHUB_CLEANUP_IMPERSONATION_MESSAGE,
   isImpersonatingSession,
 } from '~/utils/impersonationSession';
+import { isNativeClassroom } from '@classmoji/utils';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
@@ -46,7 +47,7 @@ export const shouldRevalidate = ({ actionResult }: ShouldRevalidateFunctionArgs)
 
 const DangerZone = ({ loaderData }: Route.ComponentProps) => {
   const { artifacts, withheld, impersonating } = loaderData;
-  const { isGitLab } = useGitWeb();
+  const { isGitLab, isNative } = useGitWeb();
   const repos = artifacts.filter(a => a.kind === 'repo');
   const teams = artifacts.filter(a => a.kind === 'team');
   // Content repo first, then assignment repos, then the template duplicates this
@@ -150,80 +151,83 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
           {isGitLab ? 'projects' : 'repositories'}, assignments, quizzes, pages, slide decks,
           modules, student enrollments, grades, and settings. There is no undo.
         </p>
-        <div className="pt-3">
-          <Checkbox
-            checked={deleteGitHub}
-            disabled={removing}
-            onChange={e => setDeleteGitHub(e.target.checked)}
-          >
-            Also delete this classroom&rsquo;s {isGitLab ? 'Gitlab' : 'Github'} artifacts
-            <div className="text-xs text-gray-500 dark:text-gray-400">
-              {isGitLab ? (
-                <>
-                  The class subgroup and everything in it (the content project, all student and team
-                  projects, and the team subgroups), plus any template projects this
-                  classroom&rsquo;s import created. Leave unchecked to keep everything on Gitlab.
-                </>
-              ) : (
-                <>
-                  The content repository, the classroom teams, all student assignment repositories,
-                  and any template repositories this classroom&rsquo;s import created. Leave
-                  unchecked to keep everything on Github.
-                </>
-              )}
-            </div>
-          </Checkbox>
-          {deleteGitHub && (
-            <div className="mt-2 rounded-md border border-gray-200 bg-gray-50 p-3 text-xs dark:border-neutral-700 dark:bg-neutral-800">
-              {artifacts.length === 0 ? (
-                <p className="text-gray-600 dark:text-gray-300">
-                  Nothing to delete on {isGitLab ? 'Gitlab' : 'Github'} for this classroom.
-                </p>
-              ) : (
-                <>
-                  <p className="font-medium text-gray-700 dark:text-gray-200">
-                    {isGitLab ? (
-                      <>
-                        Will delete {repos.length} repositor{repos.length === 1 ? 'y' : 'ies'} and{' '}
-                        {teams.length} subgroup{teams.length === 1 ? '' : 's'}:
-                      </>
-                    ) : (
-                      <>
-                        Will delete {repos.length} repositor{repos.length === 1 ? 'y' : 'ies'} and{' '}
-                        {teams.length} team{teams.length === 1 ? '' : 's'}:
-                      </>
-                    )}
+        {/* A git-less classroom has nothing on a git host to delete. */}
+        {!isNative && (
+          <div className="pt-3">
+            <Checkbox
+              checked={deleteGitHub}
+              disabled={removing}
+              onChange={e => setDeleteGitHub(e.target.checked)}
+            >
+              Also delete this classroom&rsquo;s {isGitLab ? 'Gitlab' : 'Github'} artifacts
+              <div className="text-xs text-gray-500 dark:text-gray-400">
+                {isGitLab ? (
+                  <>
+                    The class subgroup and everything in it (the content project, all student and
+                    team projects, and the team subgroups), plus any template projects this
+                    classroom&rsquo;s import created. Leave unchecked to keep everything on Gitlab.
+                  </>
+                ) : (
+                  <>
+                    The content repository, the classroom teams, all student assignment
+                    repositories, and any template repositories this classroom&rsquo;s import
+                    created. Leave unchecked to keep everything on Github.
+                  </>
+                )}
+              </div>
+            </Checkbox>
+            {deleteGitHub && (
+              <div className="mt-2 rounded-md border border-gray-200 bg-gray-50 p-3 text-xs dark:border-neutral-700 dark:bg-neutral-800">
+                {artifacts.length === 0 ? (
+                  <p className="text-gray-600 dark:text-gray-300">
+                    Nothing to delete on {isGitLab ? 'Gitlab' : 'Github'} for this classroom.
                   </p>
-                  {/* Student assignment repos can run to hundreds — keep the list scrollable. */}
-                  <div className="mt-2 max-h-40 overflow-y-auto pr-1">
-                    {artifactGroups.map(group => (
-                      <div key={group.heading} className="mb-2 last:mb-0">
-                        <div className="uppercase tracking-wide text-gray-400 dark:text-gray-500">
-                          {group.heading}
+                ) : (
+                  <>
+                    <p className="font-medium text-gray-700 dark:text-gray-200">
+                      {isGitLab ? (
+                        <>
+                          Will delete {repos.length} repositor{repos.length === 1 ? 'y' : 'ies'} and{' '}
+                          {teams.length} subgroup{teams.length === 1 ? '' : 's'}:
+                        </>
+                      ) : (
+                        <>
+                          Will delete {repos.length} repositor{repos.length === 1 ? 'y' : 'ies'} and{' '}
+                          {teams.length} team{teams.length === 1 ? '' : 's'}:
+                        </>
+                      )}
+                    </p>
+                    {/* Student assignment repos can run to hundreds — keep the list scrollable. */}
+                    <div className="mt-2 max-h-40 overflow-y-auto pr-1">
+                      {artifactGroups.map(group => (
+                        <div key={group.heading} className="mb-2 last:mb-0">
+                          <div className="uppercase tracking-wide text-gray-400 dark:text-gray-500">
+                            {group.heading}
+                          </div>
+                          <ul className="font-mono text-gray-700 dark:text-gray-200">
+                            {group.items.map(artifact => (
+                              <li key={`${artifact.kind}:${artifact.name}`} className="truncate">
+                                {artifact.name}
+                              </li>
+                            ))}
+                          </ul>
                         </div>
-                        <ul className="font-mono text-gray-700 dark:text-gray-200">
-                          {group.items.map(artifact => (
-                            <li key={`${artifact.kind}:${artifact.name}`} className="truncate">
-                              {artifact.name}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-              {withheld && (
-                <p className="mt-2 text-amber-600 dark:text-amber-400">
-                  Content repo <span className="font-mono">{withheld.name}</span> is shared with
-                  classroom <span className="font-mono">{withheld.sharedWithSlug}</span>, so{' '}
-                  {isGitLab ? 'Gitlab' : 'Github'} cleanup is blocked — uncheck this option to
-                  remove the classroom only.
-                </p>
-              )}
-            </div>
-          )}
-        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+                {withheld && (
+                  <p className="mt-2 text-amber-600 dark:text-amber-400">
+                    Content repo <span className="font-mono">{withheld.name}</span> is shared with
+                    classroom <span className="font-mono">{withheld.sharedWithSlug}</span>, so{' '}
+                    {isGitLab ? 'Gitlab' : 'Github'} cleanup is blocked — uncheck this option to
+                    remove the classroom only.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <p className="pt-3">Are you sure you want to proceed?</p>
       </Modal>
       <div>
@@ -265,7 +269,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   // namedAction consumes the request body for the action name lookup only when
   // using search-param naming (?/removeClassroom) — the form data stays readable.
   const formData = await request.clone().formData();
-  const deleteGitHub = formData.get('delete_github') === 'true';
+  // A git-less classroom has no git host: there is never a cleanup to run.
+  const deleteGitHub = formData.get('delete_github') === 'true' && !isNativeClassroom(classroom);
 
   // The REQUESTER's GitHub token drives the cleanup (user-to-server: GitHub
   // enforces the human's own permissions per call). Never the app token.

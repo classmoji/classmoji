@@ -1,4 +1,6 @@
+import { isNativeOrg } from '@classmoji/utils';
 import { getGitProvider } from '../git/index.ts';
+import { NATIVE_BRANCH } from './nativeContent.ts';
 
 /**
  * The branch a classroom's content repo actually serves.
@@ -22,5 +24,7 @@ export async function resolveContentBranch(
   org: string,
   repo: string
 ): Promise<string> {
+  // A git-less classroom's store has one tree, named for the usual branch.
+  if (isNativeOrg(gitOrganization)) return NATIVE_BRANCH;
   return getGitProvider(gitOrganization).getDefaultBranch(org, repo);
 }

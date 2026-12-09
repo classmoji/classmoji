@@ -750,3 +750,46 @@ describe('students action — removal payload', () => {
     expect(result).toEqual(expect.objectContaining({ error: expect.any(String) }));
   });
 });
+
+// ─── A git-less classroom's pending students ─────────────────────────────────
+
+describe('students loader — pending students in a git-less classroom', () => {
+  const nativeGrant = (role: 'OWNER' | 'TEACHER') =>
+    mocks.requireClassroomTeachingTeam.mockResolvedValue({
+      userId: `${role.toLowerCase()}-1`,
+      classroom: { ...CLASSROOM, git_organization: { provider: 'NATIVE' } },
+      membership: { id: 'm-1', role },
+    });
+  const PENDING = { ...STUDENT_ROW, login: null, has_accepted_invite: false };
+
+  it('shows an owner the invited address, never the account name or avatar', async () => {
+    nativeGrant('OWNER');
+    mocks.findUsersByRole.mockResolvedValue([PENDING]);
+
+    const data = await loader(loaderArgs());
+    const row = data.students[0];
+
+    expect(row.name).toBe('ada@school.test');
+    expect(row.image).toBeNull();
+    expect(row.avatar_url).toBeNull();
+    expect(JSON.stringify(data)).not.toContain('Ada Lovelace');
+    expect(JSON.stringify(data)).not.toContain('example.test/ada.png');
+  });
+
+  it('shows a teacher neither the name nor the address', async () => {
+    nativeGrant('TEACHER');
+    mocks.findUsersByRole.mockResolvedValue([PENDING]);
+
+    const serialized = JSON.stringify(await loader(loaderArgs('teacher')));
+
+    expect(serialized).not.toContain('Ada Lovelace');
+    expect(serialized).not.toContain('ada@school.test');
+  });
+
+  it('shows the account once they accept', async () => {
+    nativeGrant('OWNER');
+    mocks.findUsersByRole.mockResolvedValue([{ ...PENDING, has_accepted_invite: true }]);
+
+    expect((await loader(loaderArgs())).students[0].name).toBe('Ada Lovelace');
+  });
+});

@@ -1,0 +1,1363 @@
+/**
+ * Hand-ins: the work a student hands in on a SUBMISSION assignment (text
+ * and/or files, through Classmoji itself, no git), and the teaching team's
+ * grade, feedback and late override on it. One `assignment_submissions` row
+ * per (assignment, student); file bytes in `assignment_submission_files`.
+ *
+ * The one rule source for every surface (the web today; the MCP to come):
+ *
+ *   - `submitOwn`: a student hands in or replaces their own work. Only on an
+ *     assignment of their classroom that is open to students, only with an
+ *     accepted STUDENT membership, and not once it is graded (a graded
+ *     hand-in is frozen, as a graded repo submission is). Work handed in
+ *     after the due date (plus the hours bought) is taken and marked late.
+ *   - `findOwn`: what the student reads of their own hand-in. The grade and
+ *     feedback only once the assignment's `grades_released`.
+ *   - `listForStaff` / `findForStaff`: the teaching team's reads, scoped to
+ *     the classroom, current STUDENT members only. The viewer's own hand-in
+ *     (a staff member also enrolled as a student) carries no grade or
+ *     feedback while its grades are unreleased (`withholdsOwnFeedback`).
+ *   - `setGrade` / `setFeedback` / `setLateOverride`: staff writes, scoped to
+ *     the classroom, under the row's lock, refused on the caller's own
+ *     hand-in (`self`). The grade must be an emoji of the classroom's scale.
+ *   - `findFileForDownload`: a file's bytes, for its student or the
+ *     classroom's teaching team only (a current student's hand-in).
+ *   - `loadHandInGradeItems` / `loadGradeItems`: what the course grade counts
+ *     (`handInGradeItem` in @classmoji/utils, a `GradedItem` as quizzes are).
+ *
+ * The caller's gate decides who may call each (the student gate for the
+ * student calls, the teaching-team gate for the staff ones); this service
+ * re-checks only what it can from the database (classroom, membership,
+ * ownership). Each change is recorded for the `actor` its caller passes
+ * (ASSIGNMENT_SUBMISSION): ids, codes, counts and lengths, never the text or
+ * a file name.
+ */
+
+import getPrisma from '@classmoji/database';
+import type { Prisma } from '@classmoji/database/client';
+import { normalizeDownloadFilename } from '@classmoji/content-signing';
+import {
+  HANDIN_CLASSROOM_MAX_BYTES,
+  HANDIN_FILE_MAX_BYTES,
+  HANDIN_MAX_FILES,
+  HANDIN_TEXT_MAX_CHARS,
+  SUBMISSION_FEEDBACK_MAX_CHARS,
+  effectiveDeadline,
+  handInGradeItem,
+  handInLateHours,
+  normalizeHandInText,
+  normalizeSubmissionFeedback,
+  openToStudents,
+  withholdsOwnFeedback,
+  type GradedItem,
+} from '@classmoji/utils';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  type AuditActor,
+  type ServiceAudit,
+} from './audit.service.ts';
+import { findScaleByClassroomId } from './emojiMapping.service.ts';
+import { isTestStudent } from './classroomMembership.service.ts';
+import { loadQuizGradeItems, netQuizExtensionHoursByStudent } from './quizGradeItems.service.ts';
+
+const isId = (value: unknown): value is string => typeof value === 'string' && value !== '';
+
+/** The assignment fields every rule here reads. */
+const ASSIGNMENT_SELECT = {
+  id: true,
+  type: true,
+  title: true,
+  module_id: true,
+  weight: true,
+  is_extra_credit: true,
+  is_published: true,
+  release_at: true,
+  student_deadline: true,
+  grades_released: true,
+} satisfies Prisma.AssignmentSelect;
+
+type HandInAssignment = Prisma.AssignmentGetPayload<{
+  select: typeof ASSIGNMENT_SELECT;
+}>;
+
+/** File metadata, never the bytes. */
+const FILE_SELECT = {
+  id: true,
+  filename: true,
+  content_type: true,
+  size_bytes: true,
+  created_at: true,
+} satisfies Prisma.AssignmentSubmissionFileSelect;
+
+export interface HandInFile {
+  id: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: Date;
+}
+
+const toFile = (
+  row: Prisma.AssignmentSubmissionFileGetPayload<{
+    select: typeof FILE_SELECT;
+  }>
+) => ({
+  id: row.id,
+  filename: row.filename,
+  contentType: row.content_type,
+  sizeBytes: row.size_bytes,
+  createdAt: row.created_at,
+});
+
+/** The assignment of `classroomId` with this id, if it is a hand-in. */
+const findHandInAssignment = async (
+  classroomId: string,
+  assignmentId: string,
+  db: Prisma.TransactionClient | ReturnType<typeof getPrisma> = getPrisma()
+): Promise<HandInAssignment | null> => {
+  if (!isId(classroomId) || !isId(assignmentId)) return null;
+  return db.assignment.findFirst({
+    where: {
+      id: assignmentId,
+      type: 'SUBMISSION',
+      module: { classroom_id: classroomId },
+    },
+    select: ASSIGNMENT_SELECT,
+  });
+};
+
+/** Net extension hours one student bought on one assignment (never below 0). */
+const extensionHoursFor = async (classroomId: string, studentId: string, assignmentId: string) => {
+  const byStudent = await netQuizExtensionHoursByStudent({
+    classroomId,
+    studentIds: [studentId],
+    assignmentIds: [assignmentId],
+  });
+  return Math.max(0, byStudent.get(studentId)?.get(assignmentId) ?? 0);
+};
+
+// ─── Student: hand in ──────────────────────────────────────────────────────
+
+/** Whether the user holds an accepted STUDENT membership in the classroom (who may hand in). */
+export const isAcceptedStudent = async (classroomId: string, userId: string): Promise<boolean> =>
+  isId(classroomId) &&
+  isId(userId) &&
+  (await getPrisma().classroomMembership.count({
+    where: {
+      classroom_id: classroomId,
+      user_id: userId,
+      role: 'STUDENT',
+      has_accepted_invite: true,
+    },
+  })) > 0;
+
+/** A new file the caller read from the request. */
+export interface NewHandInFile {
+  filename: string;
+  contentType: string;
+  bytes: Uint8Array;
+}
+
+/**
+ * Why a hand-in was refused, for each surface to word itself:
+ *   - `not_found`: no hand-in assignment of this classroom open to students
+ *     with this id (another classroom's id answers the same);
+ *   - `not_student`: the caller has no accepted STUDENT membership here;
+ *   - `graded`: the hand-in is graded, so it no longer changes;
+ *   - `empty`: neither text nor a file;
+ *   - `too_long`: the text is over `HANDIN_TEXT_MAX_CHARS`;
+ *   - `too_many_files`: over `HANDIN_MAX_FILES`, kept and new together;
+ *   - `file_too_large`: a file over `HANDIN_FILE_MAX_BYTES`, or empty;
+ *   - `classroom_full`: the classroom's hand-in files would pass
+ *     `HANDIN_CLASSROOM_MAX_BYTES`.
+ */
+export type HandInRefusal =
+  | 'not_found'
+  | 'not_student'
+  | 'graded'
+  | 'empty'
+  | 'too_long'
+  | 'too_many_files'
+  | 'file_too_large'
+  | 'classroom_full';
+
+export type SubmitOwnOutcome =
+  | {
+      ok: true;
+      submissionId: string;
+      /** True the first time the student hands it in. */
+      created: boolean;
+      lateHours: number;
+      audit: ServiceAudit;
+    }
+  | { ok: false; reason: HandInRefusal; audit: ServiceAudit };
+
+const refusedHandIn = (reason: HandInRefusal): SubmitOwnOutcome => ({
+  ok: false,
+  reason,
+  audit: NO_SERVICE_AUDIT,
+});
+
+/**
+ * Hand in, or replace, the caller's own work on a hand-in assignment of
+ * `classroomId`. The text replaces the stored one; the files kept are those
+ * of `keepFileIds` that belong to this hand-in (any other id is ignored), and
+ * `newFiles` are added. Late work is taken; its lateness is read from
+ * `submitted_at` against the due date plus the hours bought.
+ *
+ * Recorded for `actor` (ASSIGNMENT_SUBMISSION, CREATE the first time, UPDATE
+ * after): the assignment, the text's length, the file counts and the late
+ * hours. Never the text or a file name.
+ */
+export const submitOwn = async ({
+  classroomId,
+  assignmentId,
+  studentId,
+  body,
+  keepFileIds = [],
+  newFiles = [],
+  actor,
+  now = new Date(),
+}: {
+  classroomId: string;
+  assignmentId: string;
+  /** The session user: never an id the client sent. */
+  studentId: string;
+  body: string;
+  keepFileIds?: readonly string[];
+  newFiles?: readonly NewHandInFile[];
+  actor: AuditActor | null;
+  now?: Date;
+}): Promise<SubmitOwnOutcome> => {
+  const prisma = getPrisma();
+  const assignment = await findHandInAssignment(classroomId, assignmentId);
+  if (!assignment || !openToStudents(assignment, now, { quizzesVisible: false })) {
+    return refusedHandIn('not_found');
+  }
+  if (!(await isAcceptedStudent(classroomId, studentId))) return refusedHandIn('not_student');
+
+  const text = normalizeHandInText(typeof body === 'string' ? body : '');
+  if (text.length > HANDIN_TEXT_MAX_CHARS) return refusedHandIn('too_long');
+  if (newFiles.some(f => f.bytes.byteLength === 0 || f.bytes.byteLength > HANDIN_FILE_MAX_BYTES)) {
+    return refusedHandIn('file_too_large');
+  }
+  const keep = new Set(keepFileIds.filter(isId));
+  const extensionHours = await extensionHoursFor(classroomId, studentId, assignmentId);
+
+  type TxOutcome =
+    | { ok: false; reason: HandInRefusal }
+    | {
+        ok: true;
+        submissionId: string;
+        created: boolean;
+        kept: number;
+        removed: number;
+      };
+
+  const outcome = await prisma.$transaction(
+    async (tx): Promise<TxOutcome> => {
+      // Locked so two hand-ins of the same student (two tabs) never interleave,
+      // and a grade written meanwhile is seen before this one replaces the work.
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM assignment_submissions
+       WHERE assignment_id = ${assignmentId} AND student_id = ${studentId}
+       FOR UPDATE`;
+      const existing = locked[0]
+        ? await tx.assignmentSubmission.findUnique({
+            where: { id: locked[0].id },
+            select: {
+              id: true,
+              grade_emoji: true,
+              files: { select: { id: true, size_bytes: true } },
+            },
+          })
+        : null;
+      if (existing?.grade_emoji) return { ok: false, reason: 'graded' };
+
+      const keptIds = (existing?.files ?? []).map(f => f.id).filter(id => keep.has(id));
+      const removed = (existing?.files ?? []).filter(f => !keep.has(f.id));
+      const removedIds = removed.map(f => f.id);
+      if (keptIds.length + newFiles.length > HANDIN_MAX_FILES) {
+        return { ok: false, reason: 'too_many_files' };
+      }
+      if (text === '' && keptIds.length + newFiles.length === 0) {
+        return { ok: false, reason: 'empty' };
+      }
+      // The classroom's hand-in files stay under their cap. Not serialized
+      // across students: two concurrent hand-ins can pass it by at most their
+      // own files, which `HANDIN_FILE_MAX_BYTES` × `HANDIN_MAX_FILES` bounds.
+      const adding = newFiles.reduce((sum, f) => sum + f.bytes.byteLength, 0);
+      if (adding > 0) {
+        const stored = await tx.assignmentSubmissionFile.aggregate({
+          where: { submission: { classroom_id: classroomId } },
+          _sum: { size_bytes: true },
+        });
+        const freed = removed.reduce((sum, f) => sum + f.size_bytes, 0);
+        if ((stored._sum.size_bytes ?? 0) - freed + adding > HANDIN_CLASSROOM_MAX_BYTES) {
+          return { ok: false, reason: 'classroom_full' };
+        }
+      }
+
+      let submissionId: string;
+      if (existing) {
+        submissionId = existing.id;
+        await tx.assignmentSubmission.update({
+          where: { id: existing.id },
+          data: {
+            body: text,
+            submitted_at: now,
+            submit_count: { increment: 1 },
+          },
+          select: { id: true },
+        });
+        if (removedIds.length > 0) {
+          await tx.assignmentSubmissionFile.deleteMany({
+            where: { submission_id: existing.id, id: { in: removedIds } },
+          });
+        }
+      } else {
+        const created = await tx.assignmentSubmission.create({
+          data: {
+            assignment_id: assignmentId,
+            student_id: studentId,
+            classroom_id: classroomId,
+            body: text,
+            submitted_at: now,
+            first_submitted_at: now,
+          },
+          select: { id: true },
+        });
+        submissionId = created.id;
+      }
+      for (const file of newFiles) {
+        await tx.assignmentSubmissionFile.create({
+          data: {
+            submission_id: submissionId,
+            filename: handInFilename(file.filename),
+            content_type: safeContentType(file.contentType),
+            size_bytes: file.bytes.byteLength,
+            data: Uint8Array.from(file.bytes),
+          },
+          select: { id: true },
+        });
+      }
+      return {
+        ok: true,
+        submissionId,
+        created: !existing,
+        kept: keptIds.length,
+        removed: removedIds.length,
+      };
+    },
+    // Up to `HANDIN_MAX_FILES` files of `HANDIN_FILE_MAX_BYTES` are written in
+    // here: far past Prisma's 5 s default, as nativeContent's writes are.
+    { maxWait: 10_000, timeout: 60_000 }
+  );
+
+  if (!outcome.ok) return refusedHandIn(outcome.reason);
+
+  const lateHours = handInLateHours({
+    submittedAt: now,
+    deadline: assignment.student_deadline,
+    extensionHours,
+  });
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'ASSIGNMENT_SUBMISSION',
+    resourceId: outcome.submissionId,
+    action: outcome.created ? 'CREATE' : 'UPDATE',
+    data: {
+      event: 'handed_in',
+      assignment_id: assignmentId,
+      body_length: text.length,
+      file_count: outcome.kept + newFiles.length,
+      files_added: newFiles.length,
+      files_removed: outcome.removed,
+      late_hours: lateHours,
+    },
+  });
+  return {
+    ok: true,
+    submissionId: outcome.submissionId,
+    created: outcome.created,
+    lateHours,
+    audit,
+  };
+};
+
+/**
+ * A file name as stored and offered back for download: the download rule
+ * (`normalizeDownloadFilename`: the base name, NFC, no control, bidi or
+ * invisible format characters, bounded with its extension kept). A name that
+ * rule refuses becomes `file` with its extension when that alone passes, else
+ * `file`.
+ */
+export const handInFilename = (name: unknown): string => {
+  const raw = typeof name === 'string' ? name.trim() : '';
+  const accepted = normalizeDownloadFilename(raw);
+  if (accepted) return accepted;
+  const base = raw.split(/[\\/]/).pop() ?? '';
+  const dot = base.lastIndexOf('.');
+  const extension = dot > 0 ? base.slice(dot) : '';
+  return (extension && normalizeDownloadFilename(`file${extension}`)) || 'file';
+};
+
+/** A content type safe to store and serve back: a plain `type/subtype`, else octet-stream. */
+const safeContentType = (value: string | null | undefined): string => {
+  const type = String(value ?? '')
+    .split(';')[0]!
+    .trim()
+    .toLowerCase();
+  return /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/.test(type)
+    ? type
+    : 'application/octet-stream';
+};
+
+// ─── Student: read their own ───────────────────────────────────────────────
+
+export interface OwnHandIn {
+  assignment: {
+    id: string;
+    title: string;
+    /** The instructions: only ever read for an assignment open to students. */
+    description: string;
+    studentDeadline: Date | null;
+    gradesReleased: boolean;
+  };
+  extensionHours: number;
+  submission: {
+    id: string;
+    body: string;
+    submittedAt: Date;
+    firstSubmittedAt: Date;
+    submitCount: number;
+    lateHours: number;
+    isLateOverride: boolean;
+    /**
+     * True once graded, released or not: the hand-in no longer changes. Says
+     * nothing of why, so a student is not told it is graded before release.
+     */
+    frozen: boolean;
+    /** Only once the assignment's grades are released. */
+    gradeEmoji: string | null;
+    feedback: {
+      text: string;
+      authorName: string | null;
+      updatedAt: Date;
+    } | null;
+    files: HandInFile[];
+  } | null;
+}
+
+/**
+ * The caller's own hand-in on a hand-in assignment of `classroomId` that is
+ * open to students, or null when there is no such assignment. The grade and
+ * the feedback are left out until the assignment's grades are released.
+ */
+export const findOwn = async ({
+  classroomId,
+  assignmentId,
+  studentId,
+  now = new Date(),
+}: {
+  classroomId: string;
+  assignmentId: string;
+  studentId: string;
+  now?: Date;
+}): Promise<OwnHandIn | null> => {
+  const assignment = await findHandInAssignment(classroomId, assignmentId);
+  if (!assignment || !openToStudents(assignment, now, { quizzesVisible: false })) return null;
+  const [instructions, row, extensionHours] = await Promise.all([
+    getPrisma().assignment.findUnique({
+      where: { id: assignment.id },
+      select: { description: true },
+    }),
+    getPrisma().assignmentSubmission.findFirst({
+      where: {
+        assignment_id: assignmentId,
+        student_id: studentId,
+        classroom_id: classroomId,
+      },
+      select: {
+        id: true,
+        body: true,
+        submitted_at: true,
+        first_submitted_at: true,
+        submit_count: true,
+        is_late_override: true,
+        grade_emoji: true,
+        feedback: true,
+        feedback_at: true,
+        feedback_by: { select: { name: true } },
+        files: { select: FILE_SELECT, orderBy: { created_at: 'asc' } },
+      },
+    }),
+    extensionHoursFor(classroomId, studentId, assignmentId),
+  ]);
+  const released = assignment.grades_released === true;
+  return {
+    assignment: {
+      id: assignment.id,
+      title: assignment.title,
+      description: instructions?.description ?? '',
+      studentDeadline: assignment.student_deadline,
+      gradesReleased: released,
+    },
+    extensionHours,
+    submission: row
+      ? {
+          id: row.id,
+          body: row.body,
+          submittedAt: row.submitted_at,
+          firstSubmittedAt: row.first_submitted_at,
+          submitCount: row.submit_count,
+          lateHours: handInLateHours({
+            submittedAt: row.submitted_at,
+            deadline: assignment.student_deadline,
+            extensionHours,
+            isLateOverride: row.is_late_override,
+          }),
+          isLateOverride: row.is_late_override,
+          frozen: row.grade_emoji != null,
+          gradeEmoji: released ? row.grade_emoji : null,
+          feedback:
+            released && row.feedback
+              ? {
+                  text: row.feedback,
+                  authorName: row.feedback_by?.name ?? null,
+                  updatedAt: row.feedback_at ?? row.submitted_at,
+                }
+              : null,
+          files: row.files.map(toFile),
+        }
+      : null,
+  };
+};
+
+/**
+ * This student's hand-in state per hand-in assignment, for their coursework
+ * rows: assignment id → submission time, late hours and the released grade.
+ * Scoped to the classroom; a student with none on an assignment has no key.
+ */
+export const ownStatesForStudent = async ({
+  classroomId,
+  studentId,
+  assignments,
+}: {
+  classroomId: string;
+  studentId: string;
+  assignments: readonly {
+    id: string;
+    student_deadline: Date | string | null;
+    grades_released?: boolean | null;
+  }[];
+}): Promise<
+  Map<
+    string,
+    {
+      submittedAt: Date;
+      lateHours: number;
+      isLateOverride: boolean;
+      gradeEmoji: string | null;
+    }
+  >
+> => {
+  const out = new Map<
+    string,
+    {
+      submittedAt: Date;
+      lateHours: number;
+      isLateOverride: boolean;
+      gradeEmoji: string | null;
+    }
+  >();
+  if (assignments.length === 0) return out;
+  const ids = assignments.map(a => a.id);
+  const [rows, hours] = await Promise.all([
+    getPrisma().assignmentSubmission.findMany({
+      where: {
+        classroom_id: classroomId,
+        student_id: studentId,
+        assignment_id: { in: ids },
+      },
+      select: {
+        assignment_id: true,
+        submitted_at: true,
+        is_late_override: true,
+        grade_emoji: true,
+      },
+    }),
+    netQuizExtensionHoursByStudent({
+      classroomId,
+      studentIds: [studentId],
+      assignmentIds: ids,
+    }),
+  ]);
+  const byId = new Map(assignments.map(a => [a.id, a]));
+  for (const row of rows) {
+    const a = byId.get(row.assignment_id);
+    if (!a) continue;
+    out.set(row.assignment_id, {
+      submittedAt: row.submitted_at,
+      lateHours: handInLateHours({
+        submittedAt: row.submitted_at,
+        deadline: a.student_deadline,
+        extensionHours: Math.max(0, hours.get(studentId)?.get(row.assignment_id) ?? 0),
+        isLateOverride: row.is_late_override,
+      }),
+      isLateOverride: row.is_late_override,
+      gradeEmoji: a.grades_released ? row.grade_emoji : null,
+    });
+  }
+  return out;
+};
+
+// ─── Staff: read ───────────────────────────────────────────────────────────
+
+export interface StaffHandInRow {
+  student: { id: string; name: string | null; image: string | null };
+  /** The viewer is this student (a staff member also enrolled). */
+  isOwn: boolean;
+  /**
+   * This student's due date: the deadline plus the hours they bought, as the
+   * grade counts a missing hand-in (`handInGradeItem`). Null with no deadline.
+   */
+  dueAt: Date | null;
+  submission: {
+    id: string;
+    submittedAt: Date;
+    submitCount: number;
+    lateHours: number;
+    isLateOverride: boolean;
+    fileCount: number;
+    bodyLength: number;
+    /** Null while withheld (the viewer's own, unreleased). */
+    gradeEmoji: string | null;
+    hasFeedback: boolean;
+    withheld: boolean;
+  } | null;
+}
+
+/**
+ * Every current STUDENT member of the classroom with their hand-in on one of
+ * its hand-in assignments, or null when there is no such assignment. Text and
+ * file bytes are never read here.
+ */
+export const listForStaff = async ({
+  classroomId,
+  assignmentId,
+  viewerId,
+}: {
+  classroomId: string;
+  assignmentId: string;
+  viewerId: string;
+}): Promise<{
+  assignment: HandInAssignment;
+  rows: StaffHandInRow[];
+} | null> => {
+  const assignment = await findHandInAssignment(classroomId, assignmentId);
+  if (!assignment) return null;
+  const prisma = getPrisma();
+  const roster = await prisma.classroomMembership.findMany({
+    where: { classroom_id: classroomId, role: 'STUDENT' },
+    select: { user: { select: { id: true, name: true, image: true } } },
+    orderBy: { user: { name: 'asc' } },
+  });
+  const studentIds = [...new Set(roster.map(m => m.user.id))];
+  const [rows, hours] = await Promise.all([
+    prisma.assignmentSubmission.findMany({
+      where: {
+        classroom_id: classroomId,
+        assignment_id: assignmentId,
+        student_id: { in: studentIds },
+      },
+      select: {
+        id: true,
+        student_id: true,
+        submitted_at: true,
+        submit_count: true,
+        is_late_override: true,
+        grade_emoji: true,
+        feedback: true,
+        body: true,
+        _count: { select: { files: true } },
+      },
+    }),
+    netQuizExtensionHoursByStudent({
+      classroomId,
+      studentIds,
+      assignmentIds: [assignmentId],
+    }),
+  ]);
+  const byStudent = new Map(rows.map(r => [r.student_id, r]));
+  // A creator's own test student's hand-in reads like anyone's (not withheld).
+  const viewerIsTestStudent = await isTestStudent(classroomId, viewerId);
+  const seen = new Set<string>();
+  const out: StaffHandInRow[] = [];
+  for (const { user } of roster) {
+    if (seen.has(user.id)) continue;
+    seen.add(user.id);
+    const row = byStudent.get(user.id);
+    const isOwn = !viewerIsTestStudent && user.id === viewerId;
+    const withheld = withholdsOwnFeedback({
+      isOwnSubmission: isOwn,
+      gradesReleased: assignment.grades_released,
+    });
+    const extensionHours = Math.max(0, hours.get(user.id)?.get(assignmentId) ?? 0);
+    out.push({
+      student: {
+        id: user.id,
+        name: user.name ?? null,
+        image: user.image ?? null,
+      },
+      isOwn,
+      dueAt: effectiveDeadline(assignment.student_deadline, extensionHours),
+      submission: row
+        ? {
+            id: row.id,
+            submittedAt: row.submitted_at,
+            submitCount: row.submit_count,
+            lateHours: handInLateHours({
+              submittedAt: row.submitted_at,
+              deadline: assignment.student_deadline,
+              extensionHours,
+              isLateOverride: row.is_late_override,
+            }),
+            isLateOverride: row.is_late_override,
+            fileCount: row._count.files,
+            bodyLength: row.body.length,
+            gradeEmoji: withheld ? null : row.grade_emoji,
+            hasFeedback: withheld ? false : Boolean(row.feedback),
+            withheld,
+          }
+        : null,
+    });
+  }
+  return { assignment, rows: out };
+};
+
+export interface StaffHandInDetail {
+  id: string;
+  assignmentId: string;
+  student: { id: string; name: string | null; image: string | null };
+  isOwn: boolean;
+  withheld: boolean;
+  body: string;
+  submittedAt: Date;
+  firstSubmittedAt: Date;
+  submitCount: number;
+  lateHours: number;
+  isLateOverride: boolean;
+  gradeEmoji: string | null;
+  gradedBy: { id: string; name: string | null } | null;
+  gradedAt: Date | null;
+  feedback: string | null;
+  feedbackBy: { id: string; name: string | null } | null;
+  feedbackAt: Date | null;
+  files: HandInFile[];
+}
+
+/**
+ * One hand-in of one hand-in assignment of the classroom, for its teaching
+ * team, or null (another classroom's id, or a student no longer on the
+ * roster, answers the same as a missing one).
+ */
+export const findForStaff = async ({
+  classroomId,
+  submissionId,
+  viewerId,
+}: {
+  classroomId: string;
+  submissionId: string;
+  viewerId: string;
+}): Promise<StaffHandInDetail | null> => {
+  if (!isId(classroomId) || !isId(submissionId)) return null;
+  const row = await getPrisma().assignmentSubmission.findFirst({
+    where: {
+      id: submissionId,
+      classroom_id: classroomId,
+      assignment: { type: 'SUBMISSION', module: { classroom_id: classroomId } },
+      student: {
+        classroom_memberships: {
+          some: { classroom_id: classroomId, role: 'STUDENT' },
+        },
+      },
+    },
+    select: {
+      id: true,
+      assignment_id: true,
+      student_id: true,
+      body: true,
+      submitted_at: true,
+      first_submitted_at: true,
+      submit_count: true,
+      is_late_override: true,
+      grade_emoji: true,
+      graded_at: true,
+      feedback: true,
+      feedback_at: true,
+      graded_by: { select: { id: true, name: true } },
+      feedback_by: { select: { id: true, name: true } },
+      student: { select: { id: true, name: true, image: true } },
+      assignment: { select: { student_deadline: true, grades_released: true } },
+      files: { select: FILE_SELECT, orderBy: { created_at: 'asc' } },
+    },
+  });
+  if (!row) return null;
+  const extensionHours = await extensionHoursFor(classroomId, row.student_id, row.assignment_id);
+  const isOwn = row.student_id === viewerId && !(await isTestStudent(classroomId, viewerId));
+  const withheld = withholdsOwnFeedback({
+    isOwnSubmission: isOwn,
+    gradesReleased: row.assignment.grades_released,
+  });
+  return {
+    id: row.id,
+    assignmentId: row.assignment_id,
+    student: {
+      id: row.student.id,
+      name: row.student.name ?? null,
+      image: row.student.image ?? null,
+    },
+    isOwn,
+    withheld,
+    body: row.body,
+    submittedAt: row.submitted_at,
+    firstSubmittedAt: row.first_submitted_at,
+    submitCount: row.submit_count,
+    lateHours: handInLateHours({
+      submittedAt: row.submitted_at,
+      deadline: row.assignment.student_deadline,
+      extensionHours,
+      isLateOverride: row.is_late_override,
+    }),
+    isLateOverride: row.is_late_override,
+    gradeEmoji: withheld ? null : row.grade_emoji,
+    gradedBy: withheld ? null : row.graded_by,
+    gradedAt: withheld ? null : row.graded_at,
+    feedback: withheld ? null : row.feedback,
+    feedbackBy: withheld ? null : row.feedback_by,
+    feedbackAt: withheld ? null : row.feedback_at,
+    files: row.files.map(toFile),
+  };
+};
+
+// ─── Staff: write ──────────────────────────────────────────────────────────
+
+/**
+ * Why a staff write was refused:
+ *   - `not_found`: no hand-in of a current student in this classroom;
+ *   - `self`: the caller is the hand-in's student;
+ *   - `not_on_scale`: the grade is not an emoji of the classroom's scale;
+ *   - `too_long`: feedback over `SUBMISSION_FEEDBACK_MAX_CHARS`.
+ */
+export type HandInStaffRefusal = 'not_found' | 'self' | 'not_on_scale' | 'too_long';
+
+export type HandInStaffOutcome =
+  | { ok: true; changed: boolean; audit: ServiceAudit }
+  | { ok: false; reason: HandInStaffRefusal; audit: ServiceAudit };
+
+const refusedStaff = (reason: HandInStaffRefusal): HandInStaffOutcome => ({
+  ok: false,
+  reason,
+  audit: NO_SERVICE_AUDIT,
+});
+
+/**
+ * Lock one hand-in of the classroom (a current student's) inside `tx` and
+ * read it back, or null. With `assignmentId`, only a hand-in of that
+ * assignment (the grading page's own) answers.
+ */
+const lockForStaff = async (
+  tx: Prisma.TransactionClient,
+  classroomId: string,
+  submissionId: string,
+  assignmentId?: string
+) => {
+  const locked = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM assignment_submissions
+     WHERE id = ${submissionId} AND classroom_id = ${classroomId}
+     FOR UPDATE`;
+  if (!locked[0]) return null;
+  return tx.assignmentSubmission.findFirst({
+    where: {
+      id: submissionId,
+      classroom_id: classroomId,
+      ...(assignmentId !== undefined ? { assignment_id: assignmentId } : {}),
+      assignment: { type: 'SUBMISSION', module: { classroom_id: classroomId } },
+      student: {
+        classroom_memberships: {
+          some: { classroom_id: classroomId, role: 'STUDENT' },
+        },
+      },
+    },
+    select: {
+      id: true,
+      assignment_id: true,
+      student_id: true,
+      grade_emoji: true,
+      feedback: true,
+      is_late_override: true,
+    },
+  });
+};
+
+/**
+ * Set (or, with null, clear) the grade of one hand-in: one emoji of the
+ * classroom's scale, replacing any grade before it. Recorded for `actor`
+ * (ASSIGNMENT_SUBMISSION, UPDATE: `field: 'grade'`, the emoji and the one it
+ * replaced) when it changed.
+ */
+export const setGrade = async ({
+  classroomId,
+  submissionId,
+  assignmentId,
+  graderId,
+  emoji,
+  actor,
+}: {
+  classroomId: string;
+  submissionId: string;
+  /** The page's assignment: a hand-in of another one answers `not_found`. */
+  assignmentId?: string;
+  /** The session user. */
+  graderId: string;
+  emoji: string | null;
+  actor: AuditActor | null;
+}): Promise<HandInStaffOutcome> => {
+  if (!isId(classroomId) || !isId(submissionId)) return refusedStaff('not_found');
+  if (emoji !== null) {
+    const scale = await findScaleByClassroomId(classroomId);
+    if (typeof emoji !== 'string' || typeof scale[emoji] !== 'number') {
+      return refusedStaff('not_on_scale');
+    }
+  }
+  const result = await getPrisma().$transaction(async tx => {
+    const row = await lockForStaff(tx, classroomId, submissionId, assignmentId);
+    if (!row) return { refusal: 'not_found' as const };
+    // The creator may work on their own test student ("Student view").
+    if (row.student_id === graderId && !(await isTestStudent(classroomId, graderId, tx))) {
+      return { refusal: 'self' as const };
+    }
+    if (row.grade_emoji === emoji) return { row, changed: false };
+    await tx.assignmentSubmission.update({
+      where: { id: row.id },
+      data:
+        emoji === null
+          ? { grade_emoji: null, graded_by_id: null, graded_at: null }
+          : {
+              grade_emoji: emoji,
+              graded_by_id: graderId,
+              graded_at: new Date(),
+            },
+      select: { id: true },
+    });
+    return { row, changed: true };
+  });
+  if ('refusal' in result) return refusedStaff(result.refusal!);
+  if (!result.changed) return { ok: true, changed: false, audit: NO_SERVICE_AUDIT };
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'ASSIGNMENT_SUBMISSION',
+    resourceId: submissionId,
+    action: 'UPDATE',
+    data: {
+      field: 'grade',
+      assignment_id: result.row.assignment_id,
+      student_id: result.row.student_id,
+      emoji,
+      previous: result.row.grade_emoji,
+      cleared: emoji === null,
+    },
+  });
+  return { ok: true, changed: true, audit };
+};
+
+/**
+ * Write, replace or clear (blank) the feedback text of one hand-in, normalized
+ * as submission feedback is (`normalizeSubmissionFeedback`). Recorded for
+ * `actor` when it changed: `field: 'feedback'`, its length and the previous
+ * one, never the text.
+ */
+export const setFeedback = async ({
+  classroomId,
+  submissionId,
+  assignmentId,
+  authorId,
+  text,
+  actor,
+}: {
+  classroomId: string;
+  submissionId: string;
+  /** The page's assignment: a hand-in of another one answers `not_found`. */
+  assignmentId?: string;
+  authorId: string;
+  text: unknown;
+  actor: AuditActor | null;
+}): Promise<HandInStaffOutcome> => {
+  if (!isId(classroomId) || !isId(submissionId)) return refusedStaff('not_found');
+  const body = normalizeSubmissionFeedback(text);
+  if (body.length > SUBMISSION_FEEDBACK_MAX_CHARS) return refusedStaff('too_long');
+  const next = body === '' ? null : body;
+  const result = await getPrisma().$transaction(async tx => {
+    const row = await lockForStaff(tx, classroomId, submissionId, assignmentId);
+    if (!row) return { refusal: 'not_found' as const };
+    // The creator may work on their own test student ("Student view").
+    if (row.student_id === authorId && !(await isTestStudent(classroomId, authorId, tx))) {
+      return { refusal: 'self' as const };
+    }
+    if ((row.feedback ?? null) === next) return { row, changed: false };
+    await tx.assignmentSubmission.update({
+      where: { id: row.id },
+      data:
+        next === null
+          ? { feedback: null, feedback_by_id: null, feedback_at: null }
+          : {
+              feedback: next,
+              feedback_by_id: authorId,
+              feedback_at: new Date(),
+            },
+      select: { id: true },
+    });
+    return { row, changed: true };
+  });
+  if ('refusal' in result) return refusedStaff(result.refusal!);
+  if (!result.changed) return { ok: true, changed: false, audit: NO_SERVICE_AUDIT };
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'ASSIGNMENT_SUBMISSION',
+    resourceId: submissionId,
+    action: 'UPDATE',
+    data: {
+      field: 'feedback',
+      assignment_id: result.row.assignment_id,
+      student_id: result.row.student_id,
+      cleared: next === null,
+      length: body.length,
+      previous_length: result.row.feedback?.length ?? 0,
+    },
+  });
+  return { ok: true, changed: true, audit };
+};
+
+/**
+ * Waive (or restore) the late penalty of one hand-in. Recorded for `actor`
+ * when it changed: `field: 'is_late_override'`, the value and the previous.
+ */
+export const setLateOverride = async ({
+  classroomId,
+  submissionId,
+  assignmentId,
+  callerId,
+  value,
+  actor,
+}: {
+  classroomId: string;
+  submissionId: string;
+  /** The page's assignment: a hand-in of another one answers `not_found`. */
+  assignmentId?: string;
+  callerId: string;
+  value: boolean;
+  actor: AuditActor | null;
+}): Promise<HandInStaffOutcome> => {
+  if (!isId(classroomId) || !isId(submissionId)) return refusedStaff('not_found');
+  const result = await getPrisma().$transaction(async tx => {
+    const row = await lockForStaff(tx, classroomId, submissionId, assignmentId);
+    if (!row) return { refusal: 'not_found' as const };
+    // The creator may work on their own test student ("Student view").
+    if (row.student_id === callerId && !(await isTestStudent(classroomId, callerId, tx))) {
+      return { refusal: 'self' as const };
+    }
+    if (row.is_late_override === value) return { row, changed: false };
+    await tx.assignmentSubmission.update({
+      where: { id: row.id },
+      data: { is_late_override: value },
+      select: { id: true },
+    });
+    return { row, changed: true };
+  });
+  if ('refusal' in result) return refusedStaff(result.refusal!);
+  if (!result.changed) return { ok: true, changed: false, audit: NO_SERVICE_AUDIT };
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'ASSIGNMENT_SUBMISSION',
+    resourceId: submissionId,
+    action: 'UPDATE',
+    data: {
+      field: 'is_late_override',
+      assignment_id: result.row.assignment_id,
+      student_id: result.row.student_id,
+      value,
+      previous: result.row.is_late_override,
+    },
+  });
+  return { ok: true, changed: true, audit };
+};
+
+// ─── Files ─────────────────────────────────────────────────────────────────
+
+export interface HandInFileDownload {
+  filename: string;
+  contentType: string;
+  data: Uint8Array<ArrayBuffer>;
+  submissionId: string;
+  assignmentId: string;
+  studentId: string;
+  /** The viewer is the file's student (their own data: not a staff read). */
+  isOwn: boolean;
+}
+
+/**
+ * One file of a hand-in of the classroom with its bytes, for the hand-in's
+ * student or a member of the teaching team (`viewerIsTeachingTeam`, as the
+ * caller's gate found it), else null, the same answer as a missing file. A
+ * student never gets another student's file; the teaching team gets only a
+ * current STUDENT member's, as `findForStaff` reads them. The name is the
+ * stored one made safe again (`handInFilename`), for the download header.
+ */
+export const findFileForDownload = async ({
+  classroomId,
+  fileId,
+  viewerId,
+  viewerIsTeachingTeam,
+}: {
+  classroomId: string;
+  fileId: string;
+  viewerId: string;
+  viewerIsTeachingTeam: boolean;
+}): Promise<HandInFileDownload | null> => {
+  if (!isId(classroomId) || !isId(fileId)) return null;
+  const file = await getPrisma().assignmentSubmissionFile.findFirst({
+    where: {
+      id: fileId,
+      submission: {
+        classroom_id: classroomId,
+        assignment: {
+          type: 'SUBMISSION',
+          module: { classroom_id: classroomId },
+        },
+        ...(viewerIsTeachingTeam
+          ? {
+              student: {
+                classroom_memberships: {
+                  some: { classroom_id: classroomId, role: 'STUDENT' },
+                },
+              },
+            }
+          : { student_id: viewerId }),
+      },
+    },
+    select: {
+      filename: true,
+      content_type: true,
+      data: true,
+      submission: {
+        select: { id: true, assignment_id: true, student_id: true },
+      },
+    },
+  });
+  if (!file) return null;
+  return {
+    filename: handInFilename(file.filename),
+    contentType: file.content_type,
+    data: new Uint8Array(file.data),
+    submissionId: file.submission.id,
+    assignmentId: file.submission.assignment_id,
+    studentId: file.submission.student_id,
+    isOwn: file.submission.student_id === viewerId,
+  };
+};
+
+// ─── Gradebook ─────────────────────────────────────────────────────────────
+
+/**
+ * assignment id → student id → whether that student handed in, for the
+ * gradebook's hand-in cells (the grade itself comes from the grade items).
+ * Ids and dates only, no text; scoped to the classroom. The viewer's own
+ * hand-in (staff also enrolled) reads ungraded while its grades are
+ * unreleased (`withholdsOwnFeedback`).
+ */
+export const submittedForGradebook = async (
+  classroomId: string,
+  { viewerId }: { viewerId?: string } = {}
+): Promise<Record<string, Record<string, { submitted: true; graded: boolean }>>> => {
+  if (!isId(classroomId)) return {};
+  const rows = await getPrisma().assignmentSubmission.findMany({
+    where: {
+      classroom_id: classroomId,
+      assignment: { module: { classroom_id: classroomId } },
+    },
+    select: {
+      assignment_id: true,
+      student_id: true,
+      grade_emoji: true,
+      assignment: { select: { grades_released: true } },
+    },
+  });
+  const out: Record<string, Record<string, { submitted: true; graded: boolean }>> = {};
+  // A creator's own test student's hand-ins are not withheld from them.
+  const viewerIsTestStudent =
+    viewerId !== undefined && isId(viewerId) && (await isTestStudent(classroomId, viewerId));
+  for (const row of rows) {
+    (out[row.assignment_id] ??= {})[row.student_id] = {
+      submitted: true,
+      graded:
+        row.grade_emoji !== null &&
+        !withholdsOwnFeedback({
+          isOwnSubmission:
+            viewerId !== undefined && row.student_id === viewerId && !viewerIsTestStudent,
+          gradesReleased: row.assignment.grades_released,
+        }),
+    };
+  }
+  return out;
+};
+
+// ─── Grade items ───────────────────────────────────────────────────────────
+
+/**
+ * user id → that student's hand-in grade items (`handInGradeItem`), batched:
+ * the classroom's published hand-in assignments open to students, its STUDENT
+ * roster (or `userIds` among it), their hand-ins, the hours bought, the late
+ * penalty and the scale. With `releasedOnly`, only assignments whose grades
+ * are released count (a student's own estimate: an unreleased grade and an
+ * unreleased missing-work zero are both left out). With `viewerId`, the same
+ * holds for that one student (a staff member also enrolled reading the
+ * gradebook: their own hand-ins count only once released, as
+ * `withholdsOwnFeedback` decides). Every read is scoped to the classroom. A
+ * student with no item has no key.
+ */
+export const loadHandInGradeItems = async ({
+  classroomId,
+  userIds,
+  releasedOnly = false,
+  viewerId,
+  now = new Date(),
+}: {
+  classroomId: string;
+  userIds?: readonly string[];
+  releasedOnly?: boolean;
+  viewerId?: string;
+  now?: Date;
+}): Promise<Map<string, GradedItem[]>> => {
+  const byUser = new Map<string, GradedItem[]>();
+  if (userIds && userIds.length === 0) return byUser;
+  const prisma = getPrisma();
+  const assignments = await prisma.assignment.findMany({
+    where: {
+      type: 'SUBMISSION',
+      is_published: true,
+      module: { classroom_id: classroomId },
+      ...(releasedOnly ? { grades_released: true } : {}),
+    },
+    select: ASSIGNMENT_SELECT,
+  });
+  const open = assignments.filter(a => openToStudents(a, now, { quizzesVisible: false }));
+  if (open.length === 0) return byUser;
+
+  const [roster, settings, emojiScale] = await Promise.all([
+    prisma.classroomMembership.findMany({
+      where: {
+        classroom_id: classroomId,
+        role: 'STUDENT',
+        ...(userIds ? { user_id: { in: [...userIds] } } : {}),
+      },
+      select: { user_id: true },
+    }),
+    prisma.classroomSettings.findUnique({
+      where: { classroom_id: classroomId },
+      select: { late_penalty_points_per_hour: true },
+    }),
+    findScaleByClassroomId(classroomId),
+  ]);
+  const studentIds = [...new Set(roster.map(m => m.user_id))];
+  if (studentIds.length === 0) return byUser;
+  const assignmentIds = open.map(a => a.id);
+  const [rows, hours] = await Promise.all([
+    prisma.assignmentSubmission.findMany({
+      where: {
+        classroom_id: classroomId,
+        assignment_id: { in: assignmentIds },
+        student_id: { in: studentIds },
+      },
+      select: {
+        assignment_id: true,
+        student_id: true,
+        submitted_at: true,
+        grade_emoji: true,
+        is_late_override: true,
+      },
+    }),
+    netQuizExtensionHoursByStudent({ classroomId, studentIds, assignmentIds }),
+  ]);
+  const key = (a: string, b: string) => `${a}\u0000${b}`;
+  const rowByKey = new Map(rows.map(r => [key(r.assignment_id, r.student_id), r]));
+  const latePenaltyPerHour = settings?.late_penalty_points_per_hour ?? 0;
+  // A creator's own test student's grades are not withheld from them.
+  const viewerIsTestStudent =
+    viewerId !== undefined && isId(viewerId) && (await isTestStudent(classroomId, viewerId));
+  for (const studentId of studentIds) {
+    const items: GradedItem[] = [];
+    for (const assignment of open) {
+      if (
+        withholdsOwnFeedback({
+          isOwnSubmission: viewerId !== undefined && studentId === viewerId && !viewerIsTestStudent,
+          gradesReleased: assignment.grades_released,
+        })
+      ) {
+        continue;
+      }
+      const item = handInGradeItem({
+        assignment,
+        submission: rowByKey.get(key(assignment.id, studentId)) ?? null,
+        extensionHours: hours.get(studentId)?.get(assignment.id) ?? 0,
+        latePenaltyPerHour,
+        emojiScale,
+        now,
+      });
+      if (item) items.push(item);
+    }
+    if (items.length > 0) byUser.set(studentId, items);
+  }
+  return byUser;
+};
+
+/**
+ * Every non-repo grade item the course grade counts, per student: quiz items
+ * (`loadQuizGradeItems`) and hand-in items (`loadHandInGradeItems`), merged.
+ * `releasedHandInsOnly` for a student's own estimate; `viewerId` for a staff
+ * read of every student (the viewer's own hand-ins count only once released).
+ */
+export const loadGradeItems = async ({
+  classroomId,
+  quizzesVisible,
+  userIds,
+  releasedHandInsOnly = false,
+  viewerId,
+  now,
+}: {
+  classroomId: string;
+  quizzesVisible: boolean;
+  userIds?: readonly string[];
+  releasedHandInsOnly?: boolean;
+  viewerId?: string;
+  now?: Date;
+}): Promise<Map<string, GradedItem[]>> => {
+  const [quiz, handIns] = await Promise.all([
+    loadQuizGradeItems({ classroomId, quizzesVisible, userIds, now }),
+    loadHandInGradeItems({
+      classroomId,
+      userIds,
+      releasedOnly: releasedHandInsOnly,
+      viewerId,
+      now,
+    }),
+  ]);
+  const merged = new Map<string, GradedItem[]>();
+  for (const map of [quiz, handIns]) {
+    for (const [userId, items] of map) {
+      merged.set(userId, [...(merged.get(userId) ?? []), ...items]);
+    }
+  }
+  return merged;
+};

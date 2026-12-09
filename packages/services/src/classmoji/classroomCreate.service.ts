@@ -4,7 +4,10 @@
  * create wizard runs (apps/webapp `_user.create-classroom/action.ts`), for any
  * caller that has the acting user's own credentials.
  *
- * Two entry points, not one with a provider switch: the checks run in a
+ * A third entry point, `createNative`, makes a classroom with no git host at
+ * all (`nativeClassroom.ts` in @classmoji/utils).
+ *
+ * Two git entry points, not one with a provider switch: the checks run in a
  * different order on each provider, the Gitlab one records its group before
  * it can refuse the slug, and several refusals are worded differently.
  *
@@ -26,6 +29,9 @@ import {
   canonicalTimeZone,
   defaultContentRepoName,
   GITLAB_PROJECTS_SUBGROUP,
+  NATIVE_PROVIDER,
+  nativeOrgLogin,
+  nativeOrgProviderId,
   GITLAB_TEAMS_SUBGROUP,
   sanitizeRepoName,
   scopeGitlabId,
@@ -582,7 +588,7 @@ const recordCreate = (
   actor: AuditActor,
   classroomId: string,
   data: {
-    provider: 'GITHUB' | 'GITLAB';
+    provider: 'GITHUB' | 'GITLAB' | 'NATIVE';
     gitOrganizationId: string;
     status: 'ACTIVE' | 'LOCKED';
     state: classroomImportService.ImportRequestState;
@@ -1321,6 +1327,165 @@ export async function createGitlab({
 
   // "Archive X and continue": the subgroup exists now, so the swap can run.
   const swap = await finishSwap(gate, classroom.id, userId, actor, tools);
+
+  return {
+    ok: true,
+    classroom: { id: classroom.id, slug: classroom.slug },
+    successMessage,
+    activationWarning: swap.activationWarning,
+    importJobId,
+    importWarnings,
+    unreachableSourceOrg,
+    audit: addServiceAudit(addServiceAudit(audit, importAudit), swap.audit),
+  };
+}
+
+/** What a git-less create takes: no organization, no import (yet). */
+type CreateNativeArgs = Omit<CreateCommon, 'importConfig' | 'dryRun'>;
+
+/**
+ * Refusals only the git-less create gives, beside `CREATE_REFUSAL_REASONS`.
+ * Kept apart because the MCP answers every `CREATE_REFUSAL_REASONS` code and
+ * has no git-less create (a parity gap): when it gets one, these move there.
+ *
+ *  - `email_not_verified`: a Github or Gitlab create needs that account; a
+ *    git-less one needs only a Classmoji account, so it must have confirmed
+ *    its email first (the root's setup redirect guards pages, not actions).
+ */
+export const NATIVE_CREATE_REFUSAL_REASONS = ['email_not_verified'] as const;
+
+export const EMAIL_NOT_VERIFIED_MESSAGE = 'Confirm your email address before creating a classroom.';
+
+/** A git-less create's outcome: a create's, or a refusal only it gives. */
+export type CreateNativeOutcome =
+  | CreateOutcome
+  | { ok: false; reason: (typeof NATIVE_CREATE_REFUSAL_REASONS)[number]; message: string };
+
+/**
+ * Create a classroom with no git host: modules, quizzes, forms, the calendar
+ * and the gradebook, with no repositories (`nativeClassroom.ts` in
+ * @classmoji/utils). Anyone signed in may create one; the Free plan's
+ * one-active-class rule applies as on Github and Gitlab.
+ *
+ * The classroom gets a GitOrganization row of its own, of provider NATIVE,
+ * made in the same transaction: `git_org_id` stays required, and no git call
+ * can succeed on the row (no installation, no connection). Its login is
+ * `nativeOrgLogin` (`-native-<classroom id>`, a name no git host allows, so
+ * it never collides with a real organization's); its content repo name is a
+ * placeholder no git host holds.
+ */
+export async function createNative({
+  userId,
+  name,
+  slug: slugInput,
+  timezone: browserTimeZone,
+  archiveClassroomId,
+  actor,
+  tools,
+}: CreateNativeArgs): Promise<CreateNativeOutcome> {
+  assertCreator(userId, actor);
+
+  const user = await userService.findById(userId);
+  if (!user) return refuse('user_not_found', 'Unauthorized');
+  if (!user.email || !user.emailVerified) {
+    return { ok: false, reason: 'email_not_verified', message: EMAIL_NOT_VERIFIED_MESSAGE };
+  }
+
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return refuse('name_required', 'Classroom name is required');
+  }
+  const initialTimeZone = canonicalTimeZone(browserTimeZone);
+
+  const slug =
+    slugInput && typeof slugInput === 'string' ? slugifyName(slugInput) : slugifyName(name);
+  if (!slug) {
+    return refuse(
+      'empty_slug',
+      'That name has no letters or numbers to build a URL from — add some, or set a slug'
+    );
+  }
+
+  // No import: the state only seeds the default grading scale below.
+  const prepared = await classroomImportService.prepare(user.id, null);
+  if ('error' in prepared) return refuse('import_refused', prepared.error);
+
+  // The Free plan's one-active-class rule (classroomCreateGate.ts).
+  const gate = await gateClassroomCreate(user.id, archiveClassroomId);
+  if (!gate.ok) return gateRefusal(gate);
+
+  let created;
+  try {
+    created = await createWithUniqueClassroomSlug(
+      // No organization name to qualify a taken slug with: straight to `-2`.
+      { slug, orgLogin: '' },
+      classroomSlug =>
+        getPrisma().$transaction(async tx => {
+          if (gate.status === 'ACTIVE') {
+            await classroomLifecycleService.assertCanCreateActive(tx, user.id);
+          }
+          // Minted here so the organization row can name its classroom.
+          const classroomId = crypto.randomUUID();
+          const org = await tx.gitOrganization.create({
+            data: {
+              provider: NATIVE_PROVIDER,
+              provider_id: nativeOrgProviderId(classroomId),
+              login: nativeOrgLogin(classroomId),
+            },
+          });
+          const row = await tx.classroom.create({
+            data: {
+              id: classroomId,
+              git_org_id: org.id,
+              slug: classroomSlug,
+              name: name.trim(),
+              content_namespace: classroomSlug,
+              content_repo: defaultContentRepoName(classroomSlug),
+              created_by: user.id,
+              plan_owner_id: user.id,
+              status: gate.status,
+            },
+          });
+          await tx.classroomSettings.create({
+            data: { classroom_id: row.id, timezone: initialTimeZone },
+          });
+          await tx.classroomMembership.createMany({
+            data: creatorMembershipRows(row.id, user.id),
+          });
+          return { classroom: row, org };
+        })
+    );
+  } catch (error: unknown) {
+    if (error instanceof ClassroomSlugUnavailableError) {
+      return refuse('slug_taken', slugTakenMessage(slug, 'pick a different slug'));
+    }
+    if (classroomLifecycleService.isActiveClassroomLimitError(error)) {
+      return limitRefusal(error.message, error.activeClassrooms ?? []);
+    }
+    throw error;
+  }
+  const { classroom, org } = created.result;
+
+  const audit = await recordCreate(actor, classroom.id, {
+    provider: NATIVE_PROVIDER,
+    gitOrganizationId: org.id,
+    status: gate.status,
+    state: prepared.state,
+  });
+
+  const {
+    successMessage,
+    importJobId,
+    importWarnings,
+    unreachableSourceOrg,
+    audit: importAudit,
+  } = await classroomImportService.run({
+    state: prepared.state,
+    classroom,
+    gitOrgLogin: org.login,
+    actor: { ...actor, tool: tools.import },
+  });
+
+  const swap = await finishSwap(gate, classroom.id, user.id, actor, tools);
 
   return {
     ok: true,

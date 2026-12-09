@@ -15,6 +15,8 @@ import {
   isLetterOverrideAllowed,
   isReleased,
   STAFF_NOTE_MAX_CHARS,
+  memberDisplayIdentity,
+  memberPathKey,
   quizAttemptGrade,
   quizItemEmoji,
   quizPercentageEmoji,
@@ -110,31 +112,56 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   // responses in one grouped lookup below.
   const quizIds = assignments.flatMap(a => (a.type === 'QUIZ' && a.quiz ? [a.quiz.id] : []));
   const hasQuizzes = quizIds.length > 0;
-  const [quizAttempts, gradingStrategies, quizItemsByUser, quizWaived] = await Promise.all([
-    hasQuizzes ? ClassmojiService.quizAttempt.findForUserByQuizIds(studentId, quizIds) : [],
-    hasQuizzes
-      ? ClassmojiService.quiz.findGradingStrategies(quizIds)
-      : ({} as Record<string, string>),
-    // This student's quiz grade items: what each quiz adds to the total (the
-    // late-penalised score, a counted zero, the late hours).
-    hasQuizzes
-      ? ClassmojiService.quizGradeItems.loadQuizGradeItems({
-          classroomId: classroom.id,
-          quizzesVisible,
-          userIds: [studentId],
-        })
-      : new Map<string, GradedItem[]>(),
-    // The quizzes on which staff waived this student's late penalty (#813):
-    // the "Late waived" pill on a finished quiz (scored or not yet) and the
-    // shield's state.
-    hasQuizzes
-      ? ClassmojiService.quizLateWaiver.waivedAssignmentIdsForStudent({
-          classroomId: classroom.id,
-          studentId,
-          assignmentIds: assignments.flatMap(a => (a.type === 'QUIZ' ? [a.id] : [])),
-        })
-      : new Set<string>(),
-  ]);
+  const handInAssignments = assignments.filter(a => a.type === 'SUBMISSION');
+  const hasHandIns = handInAssignments.length > 0;
+  const [quizAttempts, gradingStrategies, quizItemsByUser, quizWaived, handInStates] =
+    await Promise.all([
+      hasQuizzes ? ClassmojiService.quizAttempt.findForUserByQuizIds(studentId, quizIds) : [],
+      hasQuizzes
+        ? ClassmojiService.quiz.findGradingStrategies(quizIds)
+        : ({} as Record<string, string>),
+      // This student's quiz and hand-in grade items: what each adds to the
+      // total (the late-penalised score, a counted zero, the late hours). A
+      // staff member reading their own report as an enrolled student sees
+      // only released hand-in grades, as on their dashboard.
+      hasQuizzes || hasHandIns
+        ? ClassmojiService.assignmentSubmission.loadGradeItems({
+            classroomId: classroom.id,
+            quizzesVisible,
+            userIds: [studentId],
+            releasedHandInsOnly: studentId === viewerId,
+          })
+        : new Map<string, GradedItem[]>(),
+      // The quizzes on which staff waived this student's late penalty (#813):
+      // the "Late waived" pill on a finished quiz (scored or not yet) and the
+      // shield's state.
+      hasQuizzes
+        ? ClassmojiService.quizLateWaiver.waivedAssignmentIdsForStudent({
+            classroomId: classroom.id,
+            studentId,
+            assignmentIds: assignments.flatMap(a => (a.type === 'QUIZ' ? [a.id] : [])),
+          })
+        : new Set<string>(),
+      // Whether and when this student handed in each hand-in (no grade: that
+      // comes from the items above).
+      hasHandIns
+        ? ClassmojiService.assignmentSubmission.ownStatesForStudent({
+            classroomId: classroom.id,
+            studentId,
+            assignments: handInAssignments.map(a => ({
+              id: a.id,
+              student_deadline: a.student_deadline,
+            })),
+          })
+        : new Map(),
+    ]);
+  const handInStatus: Record<string, { submittedAt: string; lateHours: number }> =
+    Object.fromEntries(
+      [...handInStates].map(([id, st]) => [
+        id,
+        { submittedAt: new Date(st.submittedAt).toISOString(), lateHours: st.lateHours },
+      ])
+    );
   const quizItems: GradedItem[] = (quizItemsByUser.get(studentId) ?? []).map(item => ({
     assignment_id: item.assignment_id,
     module_id: item.module_id,
@@ -214,6 +241,17 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     metadata: { tool: 'web:student.view' },
   });
 
+  // Pending in a git-less class: not the account's name or avatar (the roster
+  // shows an owner the address they invited).
+  const shownStudent = memberDisplayIdentity(
+    classroom,
+    {
+      ...enrollment.user,
+      has_accepted_invite: enrollment.has_accepted_invite === true,
+    },
+    { showEmail: false }
+  );
+
   return {
     rolePrefix: new URL(request.url).pathname.split('/')[1] || 'admin',
     isOwner: viewer!.role === 'OWNER',
@@ -224,10 +262,10 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     },
     student: {
       id: studentId,
-      name: enrollment.user.name,
+      name: shownStudent.name,
       login: enrollment.user.login,
       school_id: enrollment.user.school_id,
-      image: enrollment.user.image,
+      image: shownStudent.image,
     },
     // Staff who are also enrolled, on their own report: the note about them
     // and their override (staff-only until release) are not theirs to read or
@@ -245,6 +283,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     repoAssignments,
     quizStatus,
     quizItems,
+    handInStatus,
     quizWaivedIds: [...quizWaived],
     // The quiz late shield is owner or teacher (this page's gate) where the
     // classroom takes the viewer's changes; api.quizLateWaiver re-checks. Not
@@ -534,6 +573,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
     repoAssignments: repoAssignmentRows,
     quizStatus,
     quizItems,
+    handInStatus,
     quizWaivedIds,
     canWaiveQuizLate,
     unopenedQuizIds,
@@ -600,7 +640,10 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
   const unopened = new Set(unopenedQuizIds);
   const quizWaived = new Set(quizWaivedIds);
   const gradableCount = assignments.filter(
-    a => a.type === 'REPO' || (a.type === 'QUIZ' && !unopened.has(a.id))
+    a =>
+      a.type === 'REPO' ||
+      (a.type === 'QUIZ' && !unopened.has(a.id)) ||
+      (a.type === 'SUBMISSION' && isReleased(a.release_at, new Date()))
   ).length;
   // The header's Late tile: late repo submissions and quizzes, their hours,
   // and the points the penalty took from the repo submissions only (E1).
@@ -831,6 +874,30 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
           <QuizGradeEmoji emoji={q.emoji} adjusted={q.adjusted} orphaned={q.orphaned} size="md" />
         );
       }
+    } else if (a.type === 'SUBMISSION') {
+      // A hand-in: its grade item (what the total counts) and whether it was
+      // handed in, linking to the hand-in grading screen.
+      const h = handInStatus[a.id];
+      const item = quizItemByAssignment.get(a.id);
+      const value = item ? gradedItemValue(item) : null;
+      href = `${base}/handins/${a.id}`;
+      if (item?.counts_as_zero) status = <Pill tone="red">Missing</Pill>;
+      else if (h && h.lateHours > 0)
+        status = <Pill tone="amber">{latePillText(h.lateHours, 0)}</Pill>;
+      else if (h) status = <Pill tone="green">Handed in</Pill>;
+      else if (!isReleased(a.release_at, new Date()))
+        status = <Pill tone="grey">Opens {fmt(a.release_at) ?? ''}</Pill>;
+      else status = <Pill tone="grey">Not handed in</Pill>;
+      if (item && value !== null) {
+        grade = (
+          <QuizGradeEmoji
+            emoji={quizItemEmoji({ ...item, counting_adjusted: true }, value, mappings)}
+            size="md"
+          />
+        );
+      } else if (h) {
+        grade = <span className="text-sm text-ink-3">To grade</span>;
+      }
     } else if (a.type === 'FORM') {
       const f = formStatus[a.id];
       href = `${base}/forms${a.form?.slug ? `/${encodeURIComponent(a.form.slug)}` : ''}`;
@@ -1014,16 +1081,12 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                     {team.teammates.map((mate, j) => (
                       <span key={mate.id}>
                         {j > 0 && ', '}
-                        {mate.login ? (
-                          <Link
-                            to={`${base}/students/${mate.login}`}
-                            className="!text-ink-2 hover:!text-ink-1 hover:underline"
-                          >
-                            {mate.name ?? mate.login}
-                          </Link>
-                        ) : (
-                          (mate.name ?? 'Unnamed')
-                        )}
+                        <Link
+                          to={`${base}/students/${memberPathKey(mate)}`}
+                          className="!text-ink-2 hover:!text-ink-1 hover:underline"
+                        >
+                          {mate.name ?? mate.login ?? 'Unnamed'}
+                        </Link>
                       </span>
                     ))}
                   </div>

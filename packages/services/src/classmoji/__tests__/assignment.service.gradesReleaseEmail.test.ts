@@ -25,6 +25,8 @@ vi.mock('@classmoji/database', () => {
       update: (...a: unknown[]) => mocks.assignmentUpdate(...a),
     },
     gitRepoAssignment: { findMany: (...a: unknown[]) => mocks.gitRepoAssignmentFindMany(...a) },
+    // No graded hand-ins: release notifies only repo submissions here.
+    assignmentSubmission: { findMany: async () => [] },
     $transaction: (fn: (tx: unknown) => unknown) => fn(client),
     $queryRaw: async () => [],
   };

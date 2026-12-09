@@ -17,8 +17,11 @@ import { RepoFileTooLargeError, asRepoTooLarge } from './repoLimits.ts';
 import { mapWithConcurrency } from '../helpers/concurrency.ts';
 import { resolveContentBranch } from './contentBranch.ts';
 import * as gitlab from './gitlabContent.ts';
+import * as native from './nativeContent.ts';
+import { isNativeOrg, NativeClassroomError } from '@classmoji/utils';
 
 interface GitOrganizationRecord {
+  id?: string;
   provider: string;
   login: string;
   github_installation_id?: string | null;
@@ -27,6 +30,8 @@ interface GitOrganizationRecord {
   provider_id?: string | null;
   gitlab_connection_id?: string | null;
 }
+
+const { NATIVE_NO_BRANCHES } = native;
 
 /** A Gitlab-backed org: its content project is read and written by gitlabContent. */
 const isGitLab = (org: GitOrganizationRecord): boolean => org.provider === 'GITLAB';
@@ -37,7 +42,8 @@ const isGitLab = (org: GitOrganizationRecord): boolean => org.provider === 'GITL
  * files go through the slides app's session-gated content proxy.
  */
 function rawFileUrl(org: GitOrganizationRecord, repo: string, branch: string, path: string) {
-  if (isGitLab(org)) {
+  // A git-less classroom's files are in its own store: the same proxy serves them.
+  if (isGitLab(org) || isNativeOrg(org)) {
     const slides = (process.env.SLIDES_URL || '').replace(/\/+$/, '');
     return `${slides}/content/${org.login}/${repo}/${path}`;
   }
@@ -283,7 +289,10 @@ async function resolveGitOrganization(
   // settle, as it always did.
   if (orgLogin) {
     const orgs = await getPrisma().gitOrganization.findMany({
-      where: { login: orgLogin, provider: { in: ['GITHUB', 'GITLAB'] } },
+      // NATIVE too: a git-less classroom's organization has the login
+      // `-native-<classroom id>` (`nativeOrgLogin`), which no git host allows,
+      // so it answers alone; older dev rows used the slug, hence the tie rule.
+      where: { login: orgLogin, provider: { in: ['GITHUB', 'GITLAB', 'NATIVE'] } },
       include: repo
         ? { classrooms: { where: { content_repo: repo }, select: { id: true }, take: 1 } }
         : undefined,
@@ -292,7 +301,23 @@ async function resolveGitOrganization(
       orgs.length > 1 && repo
         ? orgs.filter(o => ((o as { classrooms?: unknown[] }).classrooms ?? []).length > 0)
         : orgs;
-    const org = owning.find(o => o.provider === 'GITHUB') ?? owning[0] ?? orgs[0];
+    // A git-less classroom's organization is taken only when it alone answers
+    // (a row made before `nativeOrgLogin` has its slug as login, which another
+    // host's org may also have). One
+    // among several owners is refused rather than guessed; one that does not
+    // own the repo never stands in for the git org that has the login.
+    const nativeOwners = owning.filter(o => isNativeOrg(o));
+    if (nativeOwners.length > 0 && owning.length > 1) {
+      throw new Error(`Ambiguous content repository: ${orgLogin}/${repo ?? ''}`);
+    }
+    const gitOrgs = orgs.filter(o => !isNativeOrg(o));
+    const gitOwning = owning.filter(o => !isNativeOrg(o));
+    const org =
+      nativeOwners[0] ??
+      gitOwning.find(o => o.provider === 'GITHUB') ??
+      gitOwning[0] ??
+      gitOrgs.find(o => o.provider === 'GITHUB') ??
+      gitOrgs[0];
     if (org) {
       return org;
     }
@@ -307,6 +332,8 @@ async function resolveGitOrganization(
  * ContentService methods need the raw Octokit for direct API calls
  */
 async function getOctokit(gitOrganization: GitOrganizationRecord): Promise<any> {
+  // Every method answers a native organization from its store before this.
+  if (isNativeOrg(gitOrganization)) throw new NativeClassroomError();
   const provider = getGitProvider(gitOrganization);
   return provider.getOctokit();
 }
@@ -709,6 +736,10 @@ export class ContentService {
   }): Promise<{ sha: string; size: number } | null> {
     try {
       const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
+      if (isNativeOrg(resolvedOrg)) {
+        if (!native.isCurrentRef(ref)) return null;
+        return native.getMeta(await native.nativeClassroomIdFor(resolvedOrg), path);
+      }
 
       // Check cache first (unless explicitly skipped or is an image).
       // Ref-bearing reads bypass the cache entirely: the cache is keyed
@@ -792,6 +823,17 @@ export class ContentService {
   }): Promise<{ content: string; sha: string } | null> {
     try {
       const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
+      if (isNativeOrg(resolvedOrg)) {
+        // Read straight from the store: no cache (it is one indexed read, and
+        // another process's write would otherwise read stale here).
+        if (!native.isCurrentRef(ref)) return null;
+        const file = await native.getFile(await native.nativeClassroomIdFor(resolvedOrg), path);
+        if (!file) return null;
+        return {
+          content: raw ? file.bytes.toString('base64') : file.bytes.toString('utf-8'),
+          sha: file.sha,
+        };
+      }
 
       // Check cache first (unless explicitly skipped or is an image)
       // Images are excluded because they're large and rarely refetched
@@ -897,6 +939,10 @@ export class ContentService {
   }): Promise<{ content: string; sha: string } | null> {
     try {
       const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
+      if (isNativeOrg(resolvedOrg)) {
+        const file = await native.getFile(await native.nativeClassroomIdFor(resolvedOrg), path);
+        return file ? { content: file.bytes.toString('base64'), sha: file.sha } : null;
+      }
       if (isGitLab(resolvedOrg)) {
         const meta = await gitlab.getMeta(resolvedOrg, repo, path);
         const bytes = meta ? await gitlab.getBlob(resolvedOrg, repo, meta.sha) : null;
@@ -972,6 +1018,11 @@ export class ContentService {
   }): Promise<{ content: string; sha: string } | null> {
     try {
       const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
+      if (isNativeOrg(resolvedOrg)) {
+        const bytes = await native.getBlob(await native.nativeClassroomIdFor(resolvedOrg), sha);
+        if (!bytes) return null;
+        return { content: raw ? bytes.toString('base64') : bytes.toString('utf-8'), sha };
+      }
       if (isGitLab(resolvedOrg)) {
         const bytes = await gitlab.getBlob(resolvedOrg, repo, sha);
         return bytes ? { content: bytes.toString('utf-8'), sha } : null;
@@ -1046,6 +1097,17 @@ export class ContentService {
 
     if (createOnly && expectedSha) {
       throw new Error('createOnly and expectedSha are mutually exclusive');
+    }
+
+    if (isNativeOrg(resolvedOrg)) {
+      if (!native.isCurrentRef(branch)) throw new NativeClassroomError(NATIVE_NO_BRANCHES);
+      const written = await native.putFile(
+        await native.nativeClassroomIdFor(resolvedOrg),
+        path,
+        Buffer.from(content),
+        { ...(expectedSha ? { expectedSha } : {}), createOnly }
+      );
+      return { sha: written.sha, commit: native.nativeCommitId() };
     }
 
     if (isGitLab(resolvedOrg)) {
@@ -1275,6 +1337,31 @@ export class ContentService {
       ? `${folder.replace(/\/$/, '')}/${sanitizedFilename}`
       : sanitizedFilename;
 
+    if (isNativeOrg(resolvedOrg)) {
+      if (!native.isCurrentRef(branch)) throw new NativeClassroomError(NATIVE_NO_BRANCHES);
+      const classroomId = await native.nativeClassroomIdFor(resolvedOrg);
+      // `keepName` with the same bytes, or `storedName` already there: nothing
+      // to write, as on Github.
+      if (keepName || storedName !== undefined) {
+        const existing = await native.getMeta(classroomId, filePath);
+        if (existing && (storedName !== undefined || existing.sha === native.gitBlobSha(file))) {
+          return {
+            path: filePath,
+            sha: existing.sha,
+            url: rawFileUrl(resolvedOrg, repo, branch, filePath),
+          };
+        }
+      }
+      const [written] = await native.writeFiles(classroomId, [
+        { path: filePath, bytes: file, name: filename },
+      ]);
+      return {
+        path: filePath,
+        sha: written!.sha,
+        url: rawFileUrl(resolvedOrg, repo, branch, filePath),
+      };
+    }
+
     if (keepName) {
       const existing = await this.getMeta({
         gitOrganization: resolvedOrg,
@@ -1403,6 +1490,18 @@ export class ContentService {
     branch?: string;
     message?: string;
   }): Promise<{ path: string; sha: string; url: string }> {
+    if (isNativeOrg(gitOrganization)) {
+      if (!native.isCurrentRef(branch)) throw new NativeClassroomError(NATIVE_NO_BRANCHES);
+      const [written] = await native.writeFiles(
+        await native.nativeClassroomIdFor(gitOrganization),
+        [{ path: filePath, bytes: file }]
+      );
+      return {
+        path: filePath,
+        sha: written!.sha,
+        url: rawFileUrl(gitOrganization, repo, branch, filePath),
+      };
+    }
     if (isGitLab(gitOrganization)) {
       const written = await this.#gitlabPut(gitOrganization, {
         repo,
@@ -1527,6 +1626,11 @@ export class ContentService {
   }): Promise<{ commit: string }> {
     const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
 
+    if (isNativeOrg(resolvedOrg)) {
+      await native.deleteFile(await native.nativeClassroomIdFor(resolvedOrg), path);
+      return { commit: native.nativeCommitId() };
+    }
+
     if (isGitLab(resolvedOrg)) {
       const target = await gitlab.gitlabDefaultBranch(resolvedOrg, repo);
       const current = await gitlab.headFileAt(resolvedOrg, repo, path, target);
@@ -1615,6 +1719,10 @@ export class ContentService {
   > {
     try {
       const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
+      if (isNativeOrg(resolvedOrg)) {
+        if (!native.isCurrentRef(ref)) return [];
+        return native.listFolder(await native.nativeClassroomIdFor(resolvedOrg), path);
+      }
 
       // Check cache first (ref-bearing reads bypass the cache entirely —
       // it is keyed org:repo:path for the default branch only)
@@ -1698,6 +1806,13 @@ export class ContentService {
   }): Promise<Array<{ path: string; sha: string }>> {
     const root = folder.replace(/\/+$/, '');
     try {
+      if (isNativeOrg(gitOrganization)) {
+        const files = await native.listFiles(
+          await native.nativeClassroomIdFor(gitOrganization),
+          root
+        );
+        return files.map(file => ({ path: file.path, sha: file.sha }));
+      }
       if (isGitLab(gitOrganization)) {
         const branch = await gitlab.gitlabDefaultBranch(gitOrganization, repo);
         const entries = await gitlab.listFolder(gitOrganization, repo, root, branch, true);
@@ -1914,6 +2029,27 @@ export class ContentService {
     }
 
     const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
+
+    if (isNativeOrg(resolvedOrg)) {
+      if (!native.isCurrentRef(branch)) throw new NativeClassroomError(NATIVE_NO_BRANCHES);
+      const written = await native.writeFiles(
+        await native.nativeClassroomIdFor(resolvedOrg),
+        files.map(file => ({
+          path: file.path,
+          bytes: Buffer.from(
+            file.content,
+            (file.encoding ?? 'utf-8') === 'base64' ? 'base64' : 'utf-8'
+          ),
+        })),
+        verifyBaseTree ? { check: getSha => verifyBaseTree({ getFileSha: getSha }) } : {}
+      );
+      onProgress?.({ current: files.length, total: files.length, filename: undefined });
+      return {
+        commit: native.nativeCommitId(),
+        filesUploaded: written.length,
+        files: written,
+      };
+    }
 
     if (isGitLab(resolvedOrg)) {
       return this.#gitlabUploadBatch(resolvedOrg, {
@@ -2160,6 +2296,15 @@ export class ContentService {
   }): Promise<{ commit: string | null; filesDeleted: number }> {
     const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
 
+    if (isNativeOrg(resolvedOrg)) {
+      if (!native.isCurrentRef(branch)) throw new NativeClassroomError(NATIVE_NO_BRANCHES);
+      const filesDeleted = await native.deleteFolder(
+        await native.nativeClassroomIdFor(resolvedOrg),
+        path
+      );
+      return { commit: filesDeleted ? native.nativeCommitId() : null, filesDeleted };
+    }
+
     if (isGitLab(resolvedOrg)) {
       const entries = await gitlab.listFolder(resolvedOrg, repo, path, branch, true);
       const doomed = entries.filter(entry => entry.type === 'file').map(entry => entry.path);
@@ -2326,6 +2471,14 @@ export class ContentService {
     entries: Array<{ path: string; sha: string }>;
     skipped: string[];
   }> {
+    if (isNativeOrg(gitOrganization)) {
+      const entries = await native.copyFolder(
+        await native.nativeClassroomIdFor(gitOrganization),
+        sourcePath,
+        destPath
+      );
+      return { copied: entries.length, paths: entries.map(e => e.path), entries, skipped: [] };
+    }
     if (isGitLab(gitOrganization)) {
       const target = await gitlab.gitlabDefaultBranch(gitOrganization, repo);
       const sourceEntries = (
@@ -2476,6 +2629,7 @@ export class ContentService {
     fromSha: string;
   }): Promise<{ ref: string; sha: string }> {
     const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
+    if (isNativeOrg(resolvedOrg)) throw new NativeClassroomError(NATIVE_NO_BRANCHES);
     if (isGitLab(resolvedOrg)) {
       return gitlab.createBranch(resolvedOrg, repo, branch, fromSha);
     }
@@ -2516,6 +2670,8 @@ export class ContentService {
     branch: string;
   }): Promise<{ deleted: boolean }> {
     const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
+    // No branch can exist: absent, the answer a best-effort delete expects.
+    if (isNativeOrg(resolvedOrg)) throw native.noSuchRef(branch);
     if (isGitLab(resolvedOrg)) {
       await gitlab.deleteBranch(resolvedOrg, repo, branch);
       return { deleted: true };
@@ -2572,6 +2728,7 @@ export class ContentService {
     message?: string;
   }): Promise<{ merged: boolean; sha?: string; conflict?: boolean; noop?: true }> {
     const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
+    if (isNativeOrg(resolvedOrg)) throw new NativeClassroomError(NATIVE_NO_BRANCHES);
     if (isGitLab(resolvedOrg)) {
       const result = await gitlab.mergeBranch(resolvedOrg, repo, base, head, message);
       return result;
@@ -2650,6 +2807,8 @@ export class ContentService {
     commits: Array<{ sha: string; date: string | null }>;
   } | null> {
     const resolvedOrg = await resolveGitOrganization(gitOrganization, orgLogin, repo);
+    // No branch exists to compare: the answer for a missing ref.
+    if (isNativeOrg(resolvedOrg)) return null;
     if (isGitLab(resolvedOrg)) {
       return gitlab.compareBranches(resolvedOrg, repo, base, head);
     }

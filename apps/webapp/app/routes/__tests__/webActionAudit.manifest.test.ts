@@ -77,6 +77,7 @@ const ACTIONS: Record<string, Entry> = {
   // (`classroomImport.run` and the `classroom-import` run) and the archive
   // swap its own, under the tools the route names (SERVICE_TOOLS below).
   '_user.create-classroom#create-gitlab': 'service:classroomCreate.createGitlab',
+  '_user.create-classroom#create-native': 'service:classroomCreate.createNative',
   '_user.create-classroom#*': 'service:classroomCreate.createGithub',
   '_user.import-classroom#*': 'route:web:github_classroom.import',
   '_user.select-organization#*': 'route:select-organization',
@@ -276,6 +277,14 @@ const ACTIONS: Record<string, Entry> = {
   'api.$operation#cancelTokenTransaction': 'service:token.cancelPurchase',
   'student.$class.assignments#purchaseExtensionHours': 'service:token.purchaseExtensionHours',
 
+  // ── hand-ins (SUBMISSION assignments) ──
+  // The hand-in service records each change for the actor the route passes.
+  'student.$class.handins.$id#*': 'service:assignmentSubmission.submitOwn',
+  'admin.$class.handins.$id#grade': 'service:assignmentSubmission.setGrade',
+  'admin.$class.handins.$id#feedback': 'service:assignmentSubmission.setFeedback',
+  'admin.$class.handins.$id#lateOverride': 'service:assignmentSubmission.setLateOverride',
+  'admin.$class.handins.$id#release': 'service:assignment.setGradesReleased',
+
   // ── settings ──
   'admin.$class.settings.general#saveProfile': 'service:classroom.updateClassroomSettings',
   'admin.$class.settings.general#saveRecentViewers': 'service:classroom.updateSettings',
@@ -389,6 +398,11 @@ const SERVICE_TOOLS: Record<string, string[]> = {
     'web:classroom.create_archive_and_continue',
   ],
   '_user.create-classroom#create-gitlab': [
+    'web:classroom.create',
+    'web:classroom.import',
+    'web:classroom.create_archive_and_continue',
+  ],
+  '_user.create-classroom#create-native': [
     'web:classroom.create',
     'web:classroom.import',
     'web:classroom.create_archive_and_continue',

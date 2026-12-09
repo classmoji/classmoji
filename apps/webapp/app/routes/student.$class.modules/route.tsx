@@ -334,6 +334,23 @@ export const buildModuleLeaves = (
           ctx
         )
       );
+    } else if (a.type === 'SUBMISSION') {
+      // A hand-in: students open their hand-in page; staff (any other prefix)
+      // the assignment's grading page, which sends them to the hand-ins.
+      const prefix = ctx.rolePrefix ?? 'student';
+      leaves.push({
+        key: `assignment-${a.id}`,
+        kind: 'assignment',
+        level: 0,
+        name: a.title,
+        href: withNavFrom(
+          prefix === 'student'
+            ? `/student/${ctx.classSlug}/handins/${encodeURIComponent(String(a.id))}`
+            : `/${prefix}/${ctx.classSlug}/assignments/${encodeURIComponent(String(a.id))}`,
+          'modules'
+        ),
+        dueText: a.student_deadline ? new Date(a.student_deadline).toLocaleDateString() : undefined,
+      });
     } else if (a.type === 'FORM' && a.form) {
       leaves.push(
         ...resourceLeaves(
