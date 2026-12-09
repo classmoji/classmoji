@@ -52,6 +52,7 @@
  */
 
 import getPrisma from '@classmoji/database';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { defaultContentRepoName, titleToIdentifier } from '@classmoji/utils';
 import {
   classroomSlugCandidates,
@@ -1234,7 +1235,7 @@ async function resolveImportedUser(
   // 2) GitHub login already used by a different account row → reuse it.
   if (s.login) {
     const byLogin = await tx.account.findFirst({
-      where: { provider_id: 'github', username: { equals: s.login, mode: 'insensitive' } },
+      where: { provider_id: 'github', username: equalsIgnoringCase(s.login) },
       select: { id: true, account_id: true, user: true },
     });
     if (byLogin) {
