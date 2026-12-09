@@ -41,18 +41,25 @@ const inGitCheckout = await run('git', ['rev-parse', '--is-inside-work-tree'], {
   .then(({ stdout }) => stdout.trim() === 'true')
   .catch(() => false);
 
+/** A test by its own name (`x.test.ts`, `x.spec.tsx`); a route folder such as `api.test.x/` is not. */
+const isTestFile = (file: string): boolean =>
+  /\.(test|spec)\.[^./]+$/.test(file.split('/').pop() ?? '');
+
 /** Source files (tracked or new, never tests) that hold the value. */
 const filesHoldingInsensitive = async (): Promise<string[]> => {
   const pattern = `['"\`]insensitive['"\`]|\\.insensitive([^A-Za-z0-9_$]|$)`;
   const paths = ['*.ts', '*.tsx', '*.js', '*.mjs', '*.cjs'];
-  const notTests = [':!**/__tests__/**', ':!**/tests/**', ':!*.test.*', ':!*.spec.*'];
+  const notTests = [':!**/__tests__/**', ':!**/tests/**'];
   try {
     const { stdout } = await run(
       'git',
       ['grep', '--untracked', '-lE', pattern, '--', ...paths, ...notTests],
       { cwd: REPO_ROOT }
     );
-    return stdout.split('\n').filter(Boolean);
+    return stdout
+      .split('\n')
+      .filter(Boolean)
+      .filter(file => !isTestFile(file));
   } catch (error) {
     if ((error as { code?: unknown }).code === 1) return []; // no file matches
     throw error;
@@ -66,10 +73,19 @@ describe.skipIf(!inGitCheckout)('where a case-insensitive match may be written',
     expect(elsewhere, `${HOW} Found 'insensitive' in: ${elsewhere.join(', ')}`).toEqual([]);
   });
 
+  it('keeps the list to files that still search', async () => {
+    const holding = new Set(await filesHoldingInsensitive());
+    const stale = PATTERN_SEARCHES.filter(file => !holding.has(file));
+    expect(stale, `Remove from PATTERN_SEARCHES: ${stale.join(', ')}`).toEqual([]);
+  });
+
   it('never beside an equals in the listed pattern searches', async () => {
     const offending: string[] = [];
     for (const file of PATTERN_SEARCHES) {
-      const lines = (await readFile(`${REPO_ROOT}${file}`, 'utf8')).split('\n');
+      // A listed file that is gone is reported by the test above.
+      const text = await readFile(`${REPO_ROOT}${file}`, 'utf8').catch(() => null);
+      if (text === null) continue;
+      const lines = text.split('\n');
       lines.forEach((line, i) => {
         if (!INSENSITIVE.test(line)) return;
         const around = lines.slice(Math.max(0, i - NEAR), i + NEAR + 1).join('\n');
@@ -77,11 +93,5 @@ describe.skipIf(!inGitCheckout)('where a case-insensitive match may be written',
       });
     }
     expect(offending, `${HOW} An exact match next to: ${offending.join(', ')}`).toEqual([]);
-  });
-
-  it('keeps the list to files that still search', async () => {
-    const holding = new Set(await filesHoldingInsensitive());
-    const stale = PATTERN_SEARCHES.filter(file => !holding.has(file));
-    expect(stale, `Remove from PATTERN_SEARCHES: ${stale.join(', ')}`).toEqual([]);
   });
 });
