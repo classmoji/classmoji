@@ -4,10 +4,9 @@
  * hour, both steps together, every attempt counted whatever its outcome. An
  * attempt over the limit is refused and not counted.
  *
- * Twenty an hour: the join link's budget (JOIN_LINK_RATE_LIMIT), and well
- * above the five codes an hour a user may be sent (CODE_SENDS_PER_USER), so
- * an email change (a send, a resend or two, the code, a mistyped code) stays
- * well under it.
+ * Twenty in any hour: well above the five codes an hour a user may be sent
+ * (CODE_SENDS_PER_USER), so an email change (a send, a resend or two, the
+ * code, a mistyped code) stays well under it.
  *
  * Kept as the per-user send cap in emailVerification.server.ts is: rows in the
  * `verification` table (`identifier` = emailChangeStepKey(user id),

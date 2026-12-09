@@ -68,6 +68,7 @@ describe.skipIf(!RUN)('settings: the email change steps are rate limited per use
   let other: string;
   let burst: string;
   let stale: string;
+  let steady: string;
   const userIds: string[] = [];
 
   beforeAll(async () => {
@@ -79,12 +80,13 @@ describe.skipIf(!RUN)('settings: the email change steps are rate limited per use
       `other@elsewhere-${suite}.test`,
       `burst@elsewhere-${suite}.test`,
       `stale@elsewhere-${suite}.test`,
+      `steady@elsewhere-${suite}.test`,
       HELD,
     ]) {
       const { id } = await prisma.user.create({ data: { email }, select: { id: true } });
       userIds.push(id);
     }
-    [asker, other, burst, stale] = userIds;
+    [asker, other, burst, stale, steady] = userIds;
     // The first import of the route builds its whole module graph.
   }, 60_000);
 
@@ -149,6 +151,14 @@ describe.skipIf(!RUN)('settings: the email change steps are rate limited per use
     expect(sendCode).not.toHaveBeenCalled();
     // A refused attempt is not counted: the user holds exactly the limit.
     expect(await rowsOf(asker)).toHaveLength(limit.EMAIL_CHANGE_STEPS_PER_USER);
+  });
+
+  it('lets exactly the limit through one after another, then refuses the next', async () => {
+    for (let i = 0; i < limit.EMAIL_CHANGE_STEPS_PER_USER; i++) {
+      expect(await post(steady, { intent: 'send-code', email: HELD })).toEqual(IN_USE);
+    }
+    expect(await post(steady, { intent: 'send-code', email: HELD })).toEqual(LIMITED());
+    expect(await rowsOf(steady)).toHaveLength(limit.EMAIL_CHANGE_STEPS_PER_USER);
   });
 
   it('lets no more than the limit through when requests arrive at once', async () => {

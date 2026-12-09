@@ -188,15 +188,20 @@ const SettingsGeneral = () => {
   // The error shown is the one of the request that finished last.
   const [lastAnswer, setLastAnswer] = useState<'code' | 'save' | null>(null);
 
+  // An answer that arrives once the editor is closed (Cancel, or a saved
+  // change) is not shown: the next edit starts clean. `editing` is read, not
+  // tracked, so reopening the editor does not replay an old answer.
   useEffect(() => {
-    if (codeFetcher.state !== 'idle' || !codeFetcher.data) return;
+    if (codeFetcher.state !== 'idle' || !codeFetcher.data || !editing) return;
     setLastAnswer('code');
     if (codeFetcher.data.codeSent) setCodeSent(true);
     else if (!codeFetcher.data.limited) setCodeSent(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [codeFetcher.state, codeFetcher.data]);
 
   useEffect(() => {
-    if (saveFetcher.state === 'idle' && saveFetcher.data) setLastAnswer('save');
+    if (saveFetcher.state === 'idle' && saveFetcher.data && editing) setLastAnswer('save');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saveFetcher.state, saveFetcher.data]);
 
   const error =
