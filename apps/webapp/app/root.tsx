@@ -747,12 +747,12 @@ export function ErrorBoundary() {
                   ? {
                       colorBgContainer: '#21883d',
                       colorText: '#ffffff',
-                      colorBgContainerHover: '#1a7f37',
+                      colorBgContainerHover: '#1b7334',
                     }
                   : {
                       colorBgContainer: '#21883d',
                       colorText: '#ffffff',
-                      colorBgContainerHover: '#1a7f37',
+                      colorBgContainerHover: '#1b7334',
                     },
                 Result: isDarkMode
                   ? {

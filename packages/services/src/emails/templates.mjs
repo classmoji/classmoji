@@ -17,7 +17,7 @@
  */
 
 const FONT = "'Mona Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
-const GREEN = '#1f883d';
+const GREEN = '#21883d';
 const INK = '#14151a';
 const BODY_INK = '#2b2d35';
 const MUTED = '#5b5f69';

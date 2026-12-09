@@ -466,7 +466,7 @@ label {
 }
 
 .dark .text-green-500 {
-  color: #1f883d; /* primary-500 */
+  color: var(--accent);
 }
 
 .dark .text-blue-600 {
