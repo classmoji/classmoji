@@ -1003,6 +1003,9 @@ export async function importPageRows({
   } = plan ?? (await planPageRows(prisma, job, writer.progress));
   const total = sourcePages.length;
   writer.patch({ phase: 'pages', status: 'running', done: already.size, total });
+  // The slugs the source pages keep: a page that falls back to its title's
+  // slugs takes none of these while it has another (`pageSlugCandidates`).
+  const keptSlugs = new Set(sourcePages.flatMap(page => (page.slug ? [page.slug] : [])));
 
   let done = already.size;
   let created = 0;
@@ -1051,7 +1054,8 @@ export async function importPageRows({
       // also yields NULL (never '') for a title with no usable characters.
       // It tries the source page's slug first (`keep`): the copy keeps the
       // page's site address, which a page renamed since it was made no longer
-      // derives from its title. Taken, the title's candidates follow.
+      // derives from its title. Taken, the title's candidates follow, the
+      // slugs other source pages keep last (`avoid`).
       const row = await createWithUniquePageSlug(
         page.title,
         slug =>
@@ -1090,7 +1094,7 @@ export async function importPageRows({
               header_image_position: page.header_image_position,
             },
           }),
-        { keep: page.slug }
+        { keep: page.slug, avoid: keptSlugs }
       );
       writer.mergeIdMaps({ pages: { [page.id]: row.id } });
       created++;

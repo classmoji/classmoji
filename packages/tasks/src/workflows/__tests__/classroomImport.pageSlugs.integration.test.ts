@@ -4,7 +4,8 @@
  *
  *   - A source slug the target leaves free is kept, whatever the page's title
  *     says now; a taken one falls back to the title's slug, and no page is
- *     lost; a page with no source slug gets its title's.
+ *     lost; a page with no source slug gets its title's. A page that falls
+ *     back never takes a slug a later page of the same import keeps.
  *   - A retry never collides with its first attempt's rows and never
  *     duplicates them: rows recorded in `id_maps`, rows that never reached it
  *     (found by their derived ids), and rows a stale plan inserts again
@@ -163,6 +164,21 @@ describe.skipIf(!RUN)('content phase: page rows keep their slugs (integration)',
 
     expect(writer.warnings).toEqual([]);
     expect(await slugsIn(T)).toEqual({ Existing: 'taken', ...EXPECTED });
+  });
+
+  it('never lets a page that falls back take the slug a later page keeps', async () => {
+    const source = await makeClassroom();
+    // Imported first (oldest): its own slug is reserved now, so it falls back
+    // to its title's, and the first of those is the next page's own slug.
+    await page(source, 'Lab 1', 'schedule', 'old-schedule');
+    await page(source, 'Week', 'lab-1', 'lab-1');
+    const T = await makeClassroom();
+    const writer = writerWith();
+
+    await expect(run({ ...jobFor(T), source_classroom_id: source }, writer)).resolves.toBe(2);
+
+    expect(writer.warnings).toEqual([]);
+    expect(await slugsIn(T)).toEqual({ 'Lab 1': 'lab-1-2', Week: 'lab-1' });
   });
 
   describe('a retry', () => {

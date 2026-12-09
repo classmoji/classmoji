@@ -1547,6 +1547,9 @@ async function importPages({
 
   // DB rows AFTER the commit (GitHub-first, mirroring createPage).
   let created = 0;
+  // The slugs the staged pages keep: a page that falls back to its title's
+  // slugs takes none of these while it has another (`pageSlugCandidates`).
+  const keptSlugs = new Set(staged.flatMap(item => (item.source.slug ? [item.source.slug] : [])));
   for (const item of staged) {
     try {
       // Slug allocation goes through the shared walker, not a bare
@@ -1590,7 +1593,7 @@ async function importPages({
               header_image_position: item.source.header_image_position,
             } satisfies Prisma.PageUncheckedCreateInput,
           }),
-        { keep: item.source.slug }
+        { keep: item.source.slug, avoid: keptSlugs }
       );
       idMap[item.source.id] = row.id;
       created++;
