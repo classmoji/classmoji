@@ -163,7 +163,10 @@ Grading) are the identical one-line change.
 
 ## Checklist
 
-- [ ] Tests added/updated (if applicable)
-- [ ] Dark mode support added (if UI changes)
-- [ ] Documentation updated (if needed)
-- [ ] Ready for review
+- [x] Tests added/updated (if applicable) — `tick-burst.spec.ts`'s `GREEN` constant updated to
+      match the brand-green fix's new fallback hex
+- [x] Dark mode support added (if UI changes) — several fixes exist specifically because a dark
+      value was missing or wrong; every visual change verified in both modes (see Screenshots)
+- [x] Documentation updated (if needed) — the new `--amber-bg-strong` token is documented inline
+      in `tokens.css` next to the `--line`/`--line-strong` convention it follows
+- [x] Ready for review
