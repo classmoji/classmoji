@@ -108,7 +108,7 @@ const LANDING_STEPS: LandingStep[] = [
     placement: 'right',
     title: 'Your account',
     description:
-      'Your profile basics, name, email, and GitHub username, live on the General tab. They are synced from GitHub and shown read-only here.',
+      'Your profile basics, name, email, and Github username, live on the General tab. They are synced from Github and shown read-only here.',
   },
   {
     link: '/settings/notifications',
