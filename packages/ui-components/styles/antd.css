@@ -132,6 +132,22 @@
   background: var(--ant-button-default-hover-bg);
 }
 
+/* A real antd default/secondary button (Modal/Drawer/Popconfirm footers,
+   Popover, Table — genuine antd surfaces per the Design Language's split)
+   still hovers to antd's own accent tint, derived from colorPrimary by
+   antd's algorithm (confirmed live; config/antd.ts's Button theme has no
+   hover override to say otherwise). Quiet gray hover to match .btn
+   (components.css), which dropped the accent hover for the same look as
+   the sign-in page's provider buttons. antd's own click Wave ripple is
+   untouched — already accent-colored by the same algorithm, so it still
+   matches .btn's own click wave. */
+.ant-btn-color-default:not(:disabled):not(.ant-btn-disabled):hover,
+.ant-btn-color-default:not(:disabled):not(.ant-btn-disabled):active {
+  background-color: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border);
+  color: var(--btn-text);
+}
+
 /* A button's icon: antd 6 centres it in a flex box, so a bare SVG (the app's
    Tabler icons) sits 1.25px lower than in antd 5, and an antd icon 0.25px
    lower. antd 5 set both on the text's line. */
