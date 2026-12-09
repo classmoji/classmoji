@@ -14,6 +14,11 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
   - do NOT commit screenshots to this branch itself.
 -->
 
+> [!IMPORTANT]
+> This is a first batch of the miscellaneous UI cleanup findings — **not a full sweep**. It
+> covers the fixes that were ready and verified first; the rest of the tracked findings will land
+> in a separate follow-up PR.
+
 ## What changed?
 
 <!-- One bullet per fix, added as each lands. -->
@@ -68,12 +73,10 @@ Small UI bugs and polish items, each independent of the others.
 
 Fixes #
 
-## Scope
+## Depends on
 
-This is a first batch of the miscellaneous UI cleanup findings — **not a full sweep**. It covers
-the fixes that were ready and verified first; the rest of the tracked findings will land in a
-separate follow-up PR. Independent of its sibling `chore/ui-cleanup-chip-unification` (#1176),
-which covers the larger chip/pill/badge color-and-shape unification.
+Independent of its sibling `chore/ui-cleanup-chip-unification` (#1176), which covers the larger
+chip/pill/badge color-and-shape unification.
 
 ## Screenshots (if UI changes)
 
