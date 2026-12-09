@@ -127,8 +127,7 @@ const StepReview = ({
 
   // The plan's other lines for this selection, from the function the dry run
   // reads (`importPlanLines`): the quizzes it leaves behind and what would
-  // bring them, and the template copies' lines (which templates no
-  // installation of the import reads, and what only the copy can find).
+  // bring them, and which templates no installation of the import reads.
   const planLines =
     importEnabled && sourceClassroom
       ? importPlanLines({
@@ -148,8 +147,10 @@ const StepReview = ({
             : null,
           targetOrg: { provider: 'GITHUB', login: selectedOrg?.login ?? '' },
         })
-      : { quizzesLeft: null, templateLines: [] };
-  // In the plan's order: the project template note, the quizzes, the templates.
+      : { quizzesLeft: null, templateNote: null, templateLines: [] };
+  // In the plan's order: the project template note, the quizzes, each template
+  // no installation reads. Not the plan's general template line
+  // (`planLines.templateNote`): it gives a person nothing to act on.
   const reviewNotes = [
     ...templateNotes,
     ...(planLines.quizzesLeft ? [planLines.quizzesLeft] : []),
@@ -203,7 +204,7 @@ const StepReview = ({
       {reviewNotes.length > 0 && (
         <div
           data-testid="review-notes"
-          className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-amber-bord bg-amber-bg px-3 py-2 text-xs text-amber-ink"
+          className="max-h-48 min-w-0 space-y-1 overflow-y-auto break-words rounded-lg border border-amber-bord bg-amber-bg px-3 py-2 text-xs text-amber-ink"
         >
           {reviewNotes.map(note => (
             <p key={note}>{note}</p>

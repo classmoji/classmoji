@@ -174,15 +174,3 @@ export const TEMPLATE_COPY_PLAN_NOTE =
   'Each template this import can read may still end in a warning only the copy finds, for ' +
   'example: the template repository is gone or too large, no free name is left for the copy, ' +
   "or the copy fails or cannot be marked as a template. The import's warnings will list them.";
-
-/**
- * The plan's template lines for the copied repositories: `TEMPLATE_COPY_PLAN_NOTE`
- * when at least one template is read through an installation (first, so a cut
- * to the first 50 keeps it), then the warning of each template none reads
- * (`templateCopyForecast`). For template copies that run; the caller decides
- * that (the copies switched on, a repository picked, the background available).
- */
-export function templateCopyPlanLines(args: Parameters<typeof templateCopyForecast>[0]): string[] {
-  const forecast = templateCopyForecast(args);
-  return [...(forecast.readable > 0 ? [TEMPLATE_COPY_PLAN_NOTE] : []), ...forecast.warnings];
-}

@@ -46,20 +46,46 @@ const allSelected = {
 
 describe('quizzesLeftBehindNote', () => {
   it('says how many quizzes stay, and for each cause what brings them', () => {
+    // Something copies quizzes: those placed in modules stay without the modules.
+    expect(
+      quizzesLeftBehindNote({ total: 14, ofRepositoriesWithout: 10, placed: 2, inNoModule: 0 })
+    ).toBe(
+      "Quizzes not copied: 12 of the source's 14: 10 on repositories picked without their " +
+        'quizzes (include their quizzes); 2 placed in modules (copy the modules).'
+    );
+    // Nothing copies quizzes: every one outside the picked repositories comes
+    // with the modules, placed or not.
     expect(
       quizzesLeftBehindNote({ total: 14, ofRepositoriesWithout: 10, placed: 2, inNoModule: 1 })
     ).toBe(
       "Quizzes not copied: 13 of the source's 14: 10 on repositories picked without their " +
-        'quizzes (pick them with their quizzes); 2 placed in modules (copy the modules); ' +
-        '1 in no module (pick a repository with its quizzes, or copy the modules).'
+        'quizzes (include their quizzes); 3 outside the picked repositories (copy the modules).'
+    );
+  });
+
+  it("while the source's switch is copied off, says the other causes need it left out too", () => {
+    const base = { total: 6, ofRepositoriesWithout: 3, placed: 0, inNoModule: 0 };
+    expect(quizzesLeftBehindNote({ ...base, switchedOff: 3, sourceSwitchOff: true })).toBe(
+      "Quizzes not copied: 6 of the source's 6: 3 kept off by the source's quizzes switch " +
+        '(leave out its feature and appearance settings); 3 on repositories picked without ' +
+        'their quizzes (also include their quizzes).'
+    );
+    // Nothing the rest would copy: the switch is still named, with no count.
+    expect(
+      quizzesLeftBehindNote({ ...base, placed: 1, inNoModule: 2, sourceSwitchOff: true })
+    ).toBe(
+      "Quizzes not copied: 6 of the source's 6: quizzes are off in the source (leave out its " +
+        'feature and appearance settings); 3 on repositories picked without their quizzes ' +
+        '(also include their quizzes); 3 outside the picked repositories (also copy the modules).'
     );
   });
 
   it("names the reason the rest of the selection's quizzes were kept out, in words true on the web and the MCP", () => {
     const base = { total: 6, ofRepositoriesWithout: 0, placed: 1, inNoModule: 0 };
-    expect(quizzesLeftBehindNote({ ...base, switchedOff: 5 })).toBe(
+    expect(quizzesLeftBehindNote({ ...base, switchedOff: 5, sourceSwitchOff: true })).toBe(
       "Quizzes not copied: 6 of the source's 6: 5 kept off by the source's quizzes switch " +
-        '(leave out its feature and appearance settings); 1 placed in modules (copy the modules).'
+        '(leave out its feature and appearance settings); 1 placed in modules (also copy the ' +
+        'modules).'
     );
     expect(quizzesLeftBehindNote({ ...base, classSwitchedOff: 5 })).toBe(
       "Quizzes not copied: 6 of the source's 6: 5 because this class has quizzes switched off; " +

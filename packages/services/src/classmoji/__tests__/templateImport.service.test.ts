@@ -13,18 +13,18 @@ vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
 vi.mock('../../content/ContentService.ts', () => ({ ContentService: {} }));
 vi.mock('../../git/index.ts', () => ({ getGitProvider: vi.fn() }));
 
+const { lookupKnownTemplate, templateNameCandidates, parseSecondaryRateLimit } =
+  await import('../templateImport.service.ts');
+// The rule the copy phase, the plan and the create wizard share.
 const {
   parseTemplateRef,
   formatTemplateRef,
   templateRefKey,
   groupTemplateRefs,
-  lookupKnownTemplate,
-  templateNameCandidates,
   formatWarning,
-  parseSecondaryRateLimit,
   templateCopyForecast,
   templateReaderFor,
-} = await import('../templateImport.service.ts');
+} = await import('@classmoji/utils/import-templates');
 
 describe('parseTemplateRef', () => {
   it('splits the canonical owner-qualified form the repo form writes', () => {

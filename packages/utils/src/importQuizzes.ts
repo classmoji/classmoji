@@ -132,10 +132,13 @@ export interface QuizzesLeftBehind {
    * When the features settings copy the source's quizzes switch, which is
    * off: the quizzes the rest of the selection would copy with quizzes on
    * (`quizzesToImport` with the switch on), which leaving those settings out
-   * brings. The causes above are counted as if the switch were on, so each
-   * one's advice holds either way.
+   * brings. The causes above are counted as if the switch were on: while it
+   * is off, each of their advice brings its quizzes only with those settings
+   * left out as well (`sourceSwitchOff`).
    */
   switchedOff: number;
+  /** The features settings copy the source's quizzes switch, which is off. */
+  sourceSwitchOff: boolean;
 }
 
 /**
@@ -160,6 +163,7 @@ export const quizzesLeftBehind = ({
     placed: 0,
     inNoModule: 0,
     switchedOff: 0,
+    sourceSwitchOff: false,
   };
   const anyWithQuizzes = repositories.some(r => selectedModules.get(r.id)?.includeQuizzes === true);
   // Something copies quizzes: a repository picked with them, or the modules.
@@ -190,6 +194,7 @@ export const quizzesLeftBehind = ({
       sourceQuizzesEnabled: source.quizzes_enabled,
     })
   ) {
+    left.sourceSwitchOff = true;
     left.switchedOff = quizzesToImport({
       source,
       selectedModules,

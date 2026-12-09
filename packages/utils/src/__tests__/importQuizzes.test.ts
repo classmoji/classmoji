@@ -104,6 +104,7 @@ describe('quizzesLeftBehind: what quizzesToImport leaves out, by cause', () => {
       placed: 0,
       inNoModule: 0,
       switchedOff: 0,
+      sourceSwitchOff: false,
     });
   });
 
@@ -117,6 +118,7 @@ describe('quizzesLeftBehind: what quizzesToImport leaves out, by cause', () => {
       placed: 4,
       inNoModule: 3,
       switchedOff: 0,
+      sourceSwitchOff: false,
     });
   });
 
@@ -155,7 +157,14 @@ describe('quizzesLeftBehind: what quizzesToImport leaves out, by cause', () => {
           selectedModules: picks([['R1', false]]),
           modulesSelected: false,
         })
-      ).toEqual({ total: 6, ofRepositoriesWithout: 3, placed: 1, inNoModule: 2, switchedOff: 0 });
+      ).toEqual({
+        total: 6,
+        ofRepositoriesWithout: 3,
+        placed: 1,
+        inNoModule: 2,
+        switchedOff: 0,
+        sourceSwitchOff: true,
+      });
     });
 
     it("R1 without its quizzes, modules on: leaving them out copies 3, and R1's 3 still stay", () => {
@@ -165,7 +174,14 @@ describe('quizzesLeftBehind: what quizzesToImport leaves out, by cause', () => {
           selectedModules: picks([['R1', false]]),
           modulesSelected: true,
         })
-      ).toEqual({ total: 6, ofRepositoriesWithout: 3, placed: 0, inNoModule: 0, switchedOff: 3 });
+      ).toEqual({
+        total: 6,
+        ofRepositoriesWithout: 3,
+        placed: 0,
+        inNoModule: 0,
+        switchedOff: 3,
+        sourceSwitchOff: true,
+      });
     });
 
     it('R1 with its quizzes, modules off: leaving them out copies 5, and 1 placed one still stays', () => {
@@ -175,7 +191,43 @@ describe('quizzesLeftBehind: what quizzesToImport leaves out, by cause', () => {
           selectedModules: picks([['R1', true]]),
           modulesSelected: false,
         })
-      ).toEqual({ total: 6, ofRepositoriesWithout: 0, placed: 1, inNoModule: 0, switchedOff: 5 });
+      ).toEqual({
+        total: 6,
+        ofRepositoriesWithout: 0,
+        placed: 1,
+        inNoModule: 0,
+        switchedOff: 5,
+        sourceSwitchOff: true,
+      });
+    });
+
+    it('one repository with its quizzes, one without: says the switch keeps all of them off', () => {
+      const withR3 = {
+        ...six,
+        repositories: [
+          ...six.repositories,
+          { id: 'R3', _count: { quizzes: 2 }, quizzes_in_no_module: 0 },
+        ],
+      };
+      expect(
+        quizzesLeftBehind({
+          ...switchedOff,
+          source: withR3,
+          selectedModules: picks([
+            ['R1', true],
+            ['R3', false],
+          ]),
+          modulesSelected: false,
+        })
+      ).toEqual({
+        total: 8,
+        // R3's two stay for their own reason, and need the switch step too.
+        ofRepositoriesWithout: 2,
+        placed: 1,
+        inNoModule: 0,
+        switchedOff: 5,
+        sourceSwitchOff: true,
+      });
     });
 
     it('nothing picked, modules off: no note at all (no coursework asked for)', () => {

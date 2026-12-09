@@ -117,23 +117,8 @@ export interface TemplateImportOptions {
 // ─────────────────────────────────────────────────────────────────────────────
 
 // The rule for which installation reads a template, and its warnings, is
-// `@classmoji/utils/import-templates` (the plan and the create wizard read it
-// too); re-exported here for this service's callers.
-export {
-  formatTemplateRef,
-  formatWarning,
-  groupTemplateRefs,
-  parseTemplateRef,
-  templateCopyForecast,
-  templateCopyPlanLines,
-  TEMPLATE_COPY_PLAN_NOTE,
-  templateReaderFor,
-  templateRefKey,
-  unreadableTemplateWarning,
-  type TemplateOrgRef,
-  type TemplateRef,
-  type TemplateRefGroup,
-} from '@classmoji/utils/import-templates';
+// `@classmoji/utils/import-templates`: the plan and the create wizard read it
+// too.
 
 /**
  * The already-made duplicate's name for `ref`, or null when this template has

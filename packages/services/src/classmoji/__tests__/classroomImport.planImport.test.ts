@@ -37,11 +37,9 @@ vi.mock('../../helper/triggerConfig.ts', () => ({
   isTriggerConfigured: () => mocks.triggerConfigured(),
 }));
 
-const {
-  planImport,
-  TEMPLATE_COPY_PLAN_NOTE,
-  REPOSITORIES_OUTSIDE_SOURCE_WARNING: OUTSIDE,
-} = await import('../classroomImport.service.ts');
+const { planImport, REPOSITORIES_OUTSIDE_SOURCE_WARNING: OUTSIDE } =
+  await import('../classroomImport.service.ts');
+const { TEMPLATE_COPY_PLAN_NOTE } = await import('@classmoji/utils/import-templates');
 const { FREE_PLAN_COPY_NOTE, SOURCE_SETTINGS_MISSING_NOTE, quizzesLeftBehindNote } =
   await import('../importProgress.ts');
 const { projectTemplateNote } = await import('@classmoji/utils');
@@ -547,7 +545,12 @@ describe('planImport: the quizzes a selection leaves behind', () => {
         placed: 0,
         inNoModule: 0,
         switchedOff: 5,
+        sourceSwitchOff: true,
       })
+    );
+    // hw2's advice brings nothing alone while the switch is off: it says so.
+    expect(plan.warnings.join(' ')).toContain(
+      '2 on repositories picked without their quizzes (also include their quizzes)'
     );
   });
 
@@ -722,12 +725,14 @@ describe('planImport and the Review step: one selection, the same lines', () => 
       sourceOrg: { provider: 'GITHUB', login: 'school' },
       targetOrg: { provider: 'GITHUB', login: 'other' },
     });
-    // Not vacuous: a quizzes note, the plan's template line and one unreadable.
+    // Not vacuous: a quizzes note, the general template line and one unreadable.
     expect(lines.quizzesLeft).toMatch(/^Quizzes not copied: /);
     expect(lines.templateLines).toEqual([
-      TEMPLATE_COPY_PLAN_NOTE,
       'template elsewhere/hw1: not readable from other — keeping the original link',
     ]);
-    expect(plan.warnings).toEqual([lines.quizzesLeft, ...lines.templateLines]);
+    // The plan gives the general template line as well; the Review step only
+    // the specific ones.
+    expect(lines.templateNote).toBe(TEMPLATE_COPY_PLAN_NOTE);
+    expect(plan.warnings).toEqual([lines.quizzesLeft, lines.templateNote, ...lines.templateLines]);
   });
 });

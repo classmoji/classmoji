@@ -10,6 +10,7 @@
     "./themes": "./src/themes.ts",
     "./import-project-template": "./src/importProjectTemplate.ts",
     "./import-templates": "./src/importTemplates.ts",
+    "./import-quizzes": "./src/importQuizzes.ts",
     "./repo-limits": "./src/repoLimits.ts",
     "./repo-contributions": "./src/repoContributions.ts",
     "./return-path": "./src/returnPath.ts",

@@ -612,8 +612,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     const counts = dry.json.import.counts;
     expect(counts).toMatchObject({
       repositories: 1,
-      // The job's name for the same count.
-      assignments: 1,
+      repository_assignments: 1,
       quizzes: 1,
       forms: 1,
       calendar_events: 1,
@@ -626,7 +625,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     const inTarget = { classroom_id: target };
     expect({
       repositories: await prisma.repository.count({ where: inTarget }),
-      assignments: await prisma.assignment.count({
+      repository_assignments: await prisma.assignment.count({
         where: { type: 'REPO', repository: { classroom_id: target } },
       }),
       quizzes: await prisma.quiz.count({ where: inTarget }),
@@ -635,7 +634,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
       modules: await prisma.module.count({ where: inTarget }),
     }).toEqual({
       repositories: counts.repositories,
-      assignments: counts.assignments,
+      repository_assignments: counts.repository_assignments,
       quizzes: counts.quizzes,
       forms: counts.forms,
       calendar_events: counts.calendar_events,
@@ -899,7 +898,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     };
     const note =
       "Quizzes not copied: 4 of the source's 5: 4 on repositories picked without their " +
-      'quizzes (pick them with their quizzes).';
+      'quizzes (include their quizzes).';
     const name = `Quizzes ${unique('n')}`;
     const dry = await call(
       q,
@@ -963,8 +962,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     // One from an organization neither class is in; one of the source's own.
     const elsewhere = await repository('elsewhere-org/starter');
     const own = await repository(`${stub.orgLogin}/starter`);
-    const { TEMPLATE_COPY_PLAN_NOTE } = (await import('@classmoji/services')).ClassmojiService
-      .classroomImport;
+    const { TEMPLATE_COPY_PLAN_NOTE } = await import('@classmoji/utils/import-templates');
     const dryRun = (ids: string[], templates: boolean) =>
       call(
         t,

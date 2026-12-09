@@ -650,14 +650,18 @@ export const QUIZZES_LEFT_NOTE_PREFIX = 'Quizzes not copied: ';
  * The note an import adds where quiz import is offered when its selection
  * leaves some of the source's quizzes behind (`quizzesLeftBehind` in
  * `@classmoji/utils`, the rule `quizzesToImport` counts by): how many, and for
- * each cause what would bring them (a repository picked without its quizzes,
- * the modules not copied, nothing that copies quizzes). Those the rest of the
- * selection would copy but did not get one reason: the source's quizzes
- * switch, copied with its feature and appearance settings (the web's
+ * each cause what would bring them. A repository picked without its quizzes
+ * (include them); placed in modules not copied (copy the modules); and when
+ * nothing in the selection copies quizzes, every one outside the picked
+ * repositories (copying the modules brings them all). Those the rest of the
+ * selection would copy but did not get one reason, first: the source's
+ * quizzes switch, copied with its feature and appearance settings (the web's
  * "Features & appearance", the MCP's `features`); quizzes switched off in the
- * new class; or a copy that could not be made (`quizzesLeftForCommit`). Null
- * when nothing is left. A note, not a skipped item. Built from counts only,
- * under the job view's 300-character cut for any reachable combination.
+ * new class; or a copy that could not be made (`quizzesLeftForCommit`). While
+ * the source's switch is copied off, the other causes' advice says "also":
+ * it brings nothing alone. Null when nothing is left. A note, not a skipped
+ * item. Built from counts only, under the job view's 300-character cut for
+ * any reachable combination.
  */
 export function quizzesLeftBehindNote(
   left: {
@@ -665,8 +669,9 @@ export function quizzesLeftBehindNote(
     ofRepositoriesWithout: number;
     placed: number;
     inNoModule: number;
-    /** Absent counts as none, as for the two after it. */
+    /** Absent counts as none, as for the three after it. */
     switchedOff?: number;
+    sourceSwitchOff?: boolean;
     classSwitchedOff?: number;
     notCopied?: number;
   } | null
@@ -675,23 +680,31 @@ export function quizzesLeftBehindNote(
   const switchedOff = left.switchedOff ?? 0;
   const classSwitchedOff = left.classSwitchedOff ?? 0;
   const notCopied = left.notCopied ?? 0;
+  const also = left.sourceSwitchOff ? 'also ' : '';
+  const outside = left.inNoModule > 0 ? left.placed + left.inNoModule : 0;
+  const others = [
+    left.ofRepositoriesWithout > 0
+      ? `${left.ofRepositoriesWithout} on repositories picked without their quizzes ` +
+        `(${also}include their quizzes)`
+      : null,
+    outside > 0
+      ? `${outside} outside the picked repositories (${also}copy the modules)`
+      : left.placed > 0
+        ? `${left.placed} placed in modules (${also}copy the modules)`
+        : null,
+  ].filter((part): part is string => part !== null);
   const parts = [
     switchedOff > 0
       ? `${switchedOff} kept off by the source's quizzes switch (leave out its feature ` +
         'and appearance settings)'
-      : null,
+      : left.sourceSwitchOff && others.length > 0
+        ? 'quizzes are off in the source (leave out its feature and appearance settings)'
+        : null,
     classSwitchedOff > 0 ? `${classSwitchedOff} because this class has quizzes switched off` : null,
     notCopied > 0 ? `${notCopied} that could not be copied` : null,
-    left.ofRepositoriesWithout > 0
-      ? `${left.ofRepositoriesWithout} on repositories picked without their quizzes ` +
-        '(pick them with their quizzes)'
-      : null,
-    left.placed > 0 ? `${left.placed} placed in modules (copy the modules)` : null,
-    left.inNoModule > 0
-      ? `${left.inNoModule} in no module (pick a repository with its quizzes, or copy the modules)`
-      : null,
+    ...others,
   ].filter((part): part is string => part !== null);
-  if (parts.length === 0) return null;
+  if (switchedOff + classSwitchedOff + notCopied === 0 && others.length === 0) return null;
   const count =
     switchedOff +
     classSwitchedOff +

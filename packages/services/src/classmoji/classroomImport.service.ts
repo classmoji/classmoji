@@ -70,6 +70,7 @@ import {
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
 import { loadImportSource } from './classroomCreateOptions.service.ts';
 import { importPlanLines } from './importPlanLines.ts';
+import { groupTemplateRefs } from '@classmoji/utils/import-templates';
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as entitlementService from './entitlement.service.ts';
 import * as formImportService from './formImport.service.ts';
@@ -78,7 +79,6 @@ import * as repositoryImportService from './repositoryImport.service.ts';
 import { PLAN_CONTENT_LIMITS } from './planLimits.ts';
 import { userIsPro } from './planOwner.service.ts';
 import { getProStateForClassroomId } from './subscription.service.ts';
-import * as templateImportService from './templateImport.service.ts';
 
 /** The refusal for a source the creator may not use, or a request of the wrong shape. */
 const SOURCE_REFUSAL = 'You must own or teach the source classroom to import from it';
@@ -86,9 +86,6 @@ const SOURCE_REFUSAL = 'You must own or teach the source classroom to import fro
 /** The warning when part of an import needs the background service and it is not configured. */
 export const BACKGROUND_UNAVAILABLE_WARNING =
   'background import service unavailable — import not started';
-
-/** The plan's one template line (`@classmoji/utils/import-templates`), for this service's callers. */
-export { TEMPLATE_COPY_PLAN_NOTE } from '@classmoji/utils';
 
 /**
  * The new classroom as the plan reads it: its provider and organization row
@@ -654,6 +651,8 @@ export async function planImport(
           : []),
         ...templateNotes,
         ...(planLines.quizzesLeft ? [planLines.quizzesLeft] : []),
+        // The general line first, so a cut to the first 50 keeps it.
+        ...(planLines.templateNote ? [planLines.templateNote] : []),
         ...planLines.templateLines,
         ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
       ],
@@ -708,7 +707,9 @@ export function quizzesLeftForCommit({
   if (!askedFor || quizzesCopied) return quizzesLeftBehindNote(left);
   const kept = quizzesToImport(selection);
   if (lookupFailed) return quizzesLeftBehindNote({ ...left, notCopied: kept });
-  if (switchCopiedOff) return quizzesLeftBehindNote({ ...left, switchedOff: kept });
+  if (switchCopiedOff) {
+    return quizzesLeftBehindNote({ ...left, switchedOff: kept, sourceSwitchOff: true });
+  }
   return quizzesLeftBehindNote({ ...left, classSwitchedOff: kept });
 }
 
@@ -1189,7 +1190,7 @@ export async function run({
       repositories: importResult?.repositories.length ?? 0,
       forms: formResult?.forms ?? 0,
       // Distinct templates, not rows: several assignments commonly share one.
-      templates: templateImportService.groupTemplateRefs(templateRows, gitOrg.login).length,
+      templates: groupTemplateRefs(templateRows, gitOrg.login).length,
       pages: sourcePages,
       slides: sourceSlides,
       media: sourceMedia,

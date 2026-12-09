@@ -62,16 +62,18 @@ const review = ({
   source = SOURCE,
   quizzesOffered = true,
   backgroundAvailable = true,
+  orgId = 'org-new',
 }: {
   picked: Array<[string, boolean]>;
   selections?: Partial<typeof SELECTIONS>;
   source?: typeof SOURCE;
   quizzesOffered?: boolean;
   backgroundAvailable?: boolean;
+  orgId?: string;
 }) =>
   renderToStaticMarkup(
     createElement(StepReview, {
-      formValues: { git_org_id: 'org-new', name: 'Web Dev', slug: 'web-dev', content_repo: '' },
+      formValues: { git_org_id: orgId, name: 'Web Dev', slug: 'web-dev', content_repo: '' },
       gitOrgs: [{ id: 'org-new', login: 'new-school', avatar_url: null, classrooms: [] }],
       slugPreview: 'web-dev',
       importEnabled: true,
@@ -91,11 +93,12 @@ describe('create wizard Review step: the quizzes a selection leaves behind', () 
   it('names each cause and what would bring them, as the plan does', () => {
     const html = review({ picked: [['R1', false]] });
     expect(html).toContain('data-testid="review-notes"');
+    // Nothing in the selection copies quizzes: every one outside R1 comes with
+    // the modules.
     expect(html).toContain(
       shown(
         "Quizzes not copied: 6 of the source's 6: 3 on repositories picked without their quizzes " +
-          '(pick them with their quizzes); 1 placed in modules (copy the modules); 2 in no module ' +
-          '(pick a repository with its quizzes, or copy the modules).'
+          '(include their quizzes); 3 outside the picked repositories (copy the modules).'
       )
     );
   });
@@ -109,7 +112,33 @@ describe('create wizard Review step: the quizzes a selection leaves behind', () 
     expect(html).toContain(
       shown(
         "Quizzes not copied: 6 of the source's 6: 5 kept off by the source's quizzes switch " +
-          '(leave out its feature and appearance settings); 1 placed in modules (copy the modules).'
+          '(leave out its feature and appearance settings); 1 placed in modules (also copy the ' +
+          'modules).'
+      )
+    );
+  });
+
+  it('one repository with its quizzes, one without, the switch copied off: the other advice needs the switch step too', () => {
+    const html = review({
+      picked: [
+        ['R1', true],
+        ['R2', false],
+      ],
+      selections: { features: true },
+      source: {
+        ...SOURCE,
+        quizzes_enabled: false,
+        repositories: [
+          SOURCE.repositories[0],
+          { ...SOURCE.repositories[1], _count: { assignments: 1, quizzes: 2 } },
+        ],
+      },
+    });
+    expect(html).toContain(
+      shown(
+        "Quizzes not copied: 8 of the source's 8: 5 kept off by the source's quizzes switch " +
+          '(leave out its feature and appearance settings); 2 on repositories picked without ' +
+          'their quizzes (also include their quizzes); 1 placed in modules (also copy the modules).'
       )
     );
   });
@@ -131,7 +160,7 @@ describe('create wizard Review step: the template copies', () => {
   const unreadable =
     'template elsewhere/lab: not readable from new-school — keeping the original link';
 
-  it("names a template in a third organization, after the plan's one line for the ones it reads", () => {
+  it("names a template in a third organization, and not the plan's general line", () => {
     const html = review({
       picked: [
         ['R1', true],
@@ -139,22 +168,17 @@ describe('create wizard Review step: the template copies', () => {
       ],
       selections: { duplicateTemplates: true, modules: true },
     });
-    expect(html).toContain(shown(TEMPLATE_COPY_PLAN_NOTE));
     expect(html).toContain(shown(unreadable));
-    expect(html.indexOf(shown(TEMPLATE_COPY_PLAN_NOTE))).toBeLessThan(
-      html.indexOf(shown(unreadable))
-    );
-  });
-
-  it('gives only the unreadable one when no template is read', () => {
-    const html = review({ picked: [['R2', true]], selections: { duplicateTemplates: true } });
-    expect(html).toContain(shown(unreadable));
+    // R1's template is read: the plan says what only the copy finds; the
+    // Review step does not (nothing to act on).
     expect(html).not.toContain(shown(TEMPLATE_COPY_PLAN_NOTE));
   });
 
-  it('says nothing of templates without the copies, the background, or a repository picked', () => {
-    const lines = [shown(unreadable), shown(TEMPLATE_COPY_PLAN_NOTE)];
-    const none = (html: string) => lines.forEach(line => expect(html).not.toContain(line));
+  it('says nothing of templates without the copies, the background, a repository or an organization picked', () => {
+    const none = (html: string) => {
+      expect(html).not.toContain(shown(unreadable));
+      expect(html).not.toContain(shown(TEMPLATE_COPY_PLAN_NOTE));
+    };
     none(review({ picked: [['R2', true]] }));
     none(
       review({
@@ -164,11 +188,35 @@ describe('create wizard Review step: the template copies', () => {
       })
     );
     none(review({ picked: [], selections: { duplicateTemplates: true, modules: true } }));
+    // No organization chosen yet: nowhere for the copies to go.
+    none(
+      review({
+        picked: [['R2', true]],
+        selections: { duplicateTemplates: true },
+        orgId: 'not-chosen',
+      })
+    );
+    // The same selection with the organization chosen gives the line.
+    expect(review({ picked: [['R2', true]], selections: { duplicateTemplates: true } })).toContain(
+      shown(unreadable)
+    );
   });
 
   it('shows no notes block when there is nothing to say', () => {
     expect(review({ picked: [['R1', true]], selections: { modules: true } })).not.toContain(
       'data-testid="review-notes"'
     );
+  });
+
+  it('keeps a long template reference inside the block', () => {
+    const html = review({
+      picked: [['R2', true]],
+      selections: { duplicateTemplates: true },
+      source: {
+        ...SOURCE,
+        repositories: [{ ...SOURCE.repositories[1], template: `elsewhere/${'x'.repeat(120)}` }],
+      },
+    });
+    expect(html).toMatch(/data-testid="review-notes" class="[^"]*break-words/);
   });
 });
