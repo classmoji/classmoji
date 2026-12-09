@@ -1,4 +1,4 @@
-import { forwardRef, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Dropdown, Table, Tag, Tooltip } from 'antd';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { titleToIdentifier } from '@classmoji/utils';
@@ -12,6 +12,8 @@ import {
   IconFolder,
   IconLoader2,
   IconTrash,
+  IconRefresh,
+  IconSend,
 } from '@tabler/icons-react';
 
 import { useRepositoryActions } from './useRepositoryActions';
@@ -20,6 +22,8 @@ import AssignmentFormModal from '~/components/features/assignments/AssignmentFor
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import { withNavFrom } from '~/utils/navFrom';
 import TreeExpandIcon from '~/components/ui/tables/TreeExpandIcon';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
 
 // An Assignment belongs to a Repository (origin schema: Assignment.repository_id).
 interface AssignmentRow {
@@ -100,35 +104,6 @@ interface RepositoriesTableProps {
 }
 
 const prettyType = (type?: string) => (type ? type.charAt(0) + type.slice(1).toLowerCase() : '');
-
-// forwardRef + prop spread so antd overlays that clone the trigger child (and
-// attach a ref to anchor a popover/tooltip) keep working if one ever wraps it.
-const ActionLink = forwardRef<
-  HTMLButtonElement,
-  {
-    onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
-    danger?: boolean;
-    children: React.ReactNode;
-  } & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'>
->(({ onClick, danger, children, className, ...rest }, ref) => (
-  <button
-    {...rest}
-    ref={ref}
-    type="button"
-    onClick={e => {
-      e.stopPropagation();
-      onClick?.(e);
-    }}
-    className={`text-sm font-medium ${
-      danger
-        ? 'text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300'
-        : 'text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300'
-    } ${className ?? ''}`}
-  >
-    {children}
-  </button>
-));
-ActionLink.displayName = 'ActionLink';
 
 const RepositoriesTable = ({
   repositories,
@@ -395,17 +370,14 @@ const RepositoriesTable = ({
         if (record.kind === 'repository') {
           const r = record.repository!;
           return (
-            <div className="flex items-center gap-x-4 whitespace-nowrap">
-              {/* The repository's own page: one roster row per student repo,
-                  with a column group per assignment. */}
-              <ActionLink
-                onClick={() =>
-                  navigate(`/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(r.title)}`)
-                }
-              >
-                View
-              </ActionLink>
-              {canEdit && <ActionLink onClick={() => editRepository(r)}>Edit</ActionLink>}
+            <TableActionButtons
+              // The repository's own page: one roster row per student repo,
+              // with a column group per assignment.
+              onView={() =>
+                navigate(`/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(r.title)}`)
+              }
+              onEdit={canEdit ? () => editRepository(r) : undefined}
+            >
               {canEdit &&
                 (pending?.id === r.id ? (
                   // The job outlives the request, so the row stays busy until the
@@ -415,11 +387,22 @@ const RepositoriesTable = ({
                     {pending.label}
                   </span>
                 ) : r.is_published ? (
-                  <ActionLink onClick={() => confirmSync(r.id)}>Sync</ActionLink>
+                  <RowActionButton
+                    icon={IconRefresh}
+                    label="Sync"
+                    onClick={() => confirmSync(r.id)}
+                  />
                 ) : (
-                  <ActionLink onClick={() => confirmPublish(r.id)}>Publish</ActionLink>
+                  <RowActionButton
+                    icon={IconSend}
+                    label="Publish"
+                    onClick={() => confirmPublish(r.id)}
+                  />
                 ))}
               {canEdit && (
+                // An overflow kebab is an accepted alternative to inline
+                // TableActionButtons/RowActionButton children when a row has
+                // many conditional, role-gated actions — not drift to flatten.
                 <Dropdown
                   trigger={['click']}
                   placement="bottomRight"
@@ -441,14 +424,14 @@ const RepositoriesTable = ({
                   </button>
                 </Dropdown>
               )}
-            </div>
+            </TableActionButtons>
           );
         }
 
         // An assignment row: its only action is editing, so a read-only viewer
         // gets nothing here. The row itself still opens the repository.
         return canEdit ? (
-          <ActionLink onClick={() => editAssignment(record.assignment!.id)}>Edit</ActionLink>
+          <TableActionButtons onEdit={() => editAssignment(record.assignment!.id)} />
         ) : null;
       },
     },
