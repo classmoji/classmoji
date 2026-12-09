@@ -178,6 +178,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
               with this module chosen. */}
           {quizzesVisible && (
             <Button
+              variant="primary"
               onClick={() =>
                 navigate(
                   `/admin/${classSlug}/quizzes/form?moduleId=${encodeURIComponent(module.id)}`
@@ -190,6 +191,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
             </Button>
           )}
           <Button
+            variant="primary"
             onClick={() => {
               setEditingAssignment(null);
               setAssignmentModalOpen(true);
@@ -285,7 +287,13 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                     cancelText="Cancel"
                     onConfirm={() => removeItem(item.id)}
                   >
-                    <AntButton type="text" size="small" danger icon={<IconTrash size={15} />} />
+                    <AntButton
+                      type="text"
+                      size="small"
+                      danger
+                      aria-label="Remove from module"
+                      icon={<IconTrash size={15} />}
+                    />
                   </Popconfirm>
                 </li>
               );

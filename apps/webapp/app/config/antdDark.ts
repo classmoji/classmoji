@@ -57,6 +57,12 @@ const darkTheme = {
       colorTextHover: BRAND_TEXT,
       colorBorderHover: BRAND_LIGHT,
       primaryColor: BRAND_TEXT,
+      // Without this, a solid primary button's own text renders in
+      // primaryColor (BRAND_TEXT, black — meant for type="text" buttons and
+      // FloatButton's bright-lime launcher) on the dark green fill: black on
+      // green, a real contrast bug. config/antd.ts's light theme already
+      // sets this to counteract the same thing; dark never did.
+      colorTextLightSolid: '#ffffff',
       defaultHoverColor: BRAND_TEXT,
       defaultBg: '#262626',
       defaultBorderColor: '#404040',

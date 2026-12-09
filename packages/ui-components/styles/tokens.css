@@ -78,6 +78,10 @@
      is, so it stays visible under the background presets and glass mode. */
   --sidebar-hover: rgba(20, 21, 26, 0.08);
   --bar-track: #e4e8f1;
+  /* A fourth, distinct green from --accent/--mint-ink: kept as its own
+     literal (not merged into either) so a "done" progress bar keeps its
+     current look exactly; just moved out of components.css into a token. */
+  --bar-fill-done: #2f9b55;
   --chip-neutral-bg: #eef1f7;
   --chip-neutral-border: #d8dde8;
   --chip-neutral-ink: #5b6272;
@@ -180,6 +184,7 @@ html[data-theme='dark'] {
   --nav-hover: #1f2333;
   --sidebar-hover: rgba(241, 242, 246, 0.08);
   --bar-track: #252a3b;
+  --bar-fill-done: #4fd47d;
   --chip-neutral-bg: #242839;
   --chip-neutral-border: #323648;
   --chip-neutral-ink: #a4a9b8;

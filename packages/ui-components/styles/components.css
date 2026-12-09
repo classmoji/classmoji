@@ -300,11 +300,7 @@ html[data-theme='dark'] .evt:hover {
   transition: width 300ms;
 }
 .bar .fill.done {
-  background: #2f9b55;
-}
-html.dark .bar .fill.done,
-html[data-theme='dark'] .bar .fill.done {
-  background: #4fd47d;
+  background: var(--bar-fill-done);
 }
 .bar.thin {
   height: 4px;
