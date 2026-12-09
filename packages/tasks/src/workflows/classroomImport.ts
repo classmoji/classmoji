@@ -439,15 +439,21 @@ export const importTemplatesTask = task({
         // Resume: templates a previous attempt already duplicated are relinked,
         // not made a second time.
         knownTemplateMap: job.progress.id_maps?.templates ?? {},
+        // Each copy is on the job row before its rows are repointed, so a
+        // worker that dies mid-phase leaves the retry a record of every copy
+        // it made.
+        onCopied: async (sourceRef, newName) => {
+          writer.mergeIdMaps({ templates: { [sourceRef]: newName } });
+          await writer.flush();
+        },
       }
     );
 
     writer.mergeIdMaps({ templates: summary.template_map });
+    // Counted from the map the job now holds, so the count and the map agree:
+    // a copy recorded this run whose relink then failed is in both.
     writer.mergeCounts({
-      duplicated_templates: Object.keys({
-        ...job.progress.id_maps?.templates,
-        ...summary.template_map,
-      }).length,
+      duplicated_templates: Object.keys(writer.progress.id_maps?.templates ?? {}).length,
     });
     writer.addWarnings(summary.warnings);
     writer.patch({ phase: 'templates', status: 'done', note: null });
