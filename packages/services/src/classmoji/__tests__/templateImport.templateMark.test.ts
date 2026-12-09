@@ -2,7 +2,8 @@
  * A class-to-class import copies each template repository into the new
  * classroom's org. A copy of a source marked as a template on Github is marked
  * too; a copy of an unmarked source stays unmarked; a failed mark costs the
- * mark, never the copy; and a resumed run marks a copy an earlier run made.
+ * mark, never the copy; and Gitlab, which has no such mark, on either side
+ * means no mark at all.
  *
  * Prisma, ContentService and the git providers are mocked: one template per
  * test, so the 15s create pacing never runs.
@@ -16,10 +17,10 @@ const mocks = vi.hoisted(() => ({
   listFolder: vi.fn(),
   getBlobContent: vi.fn(),
   uploadBatch: vi.fn(),
+  getRepository: vi.fn(),
   repositoryExists: vi.fn(),
   createRepository: vi.fn(),
   deleteRepository: vi.fn(),
-  isTemplateRepository: vi.fn(),
   markAsTemplate: vi.fn(),
   reportError: vi.fn(),
 }));
@@ -43,95 +44,134 @@ vi.mock('../../content/ContentService.ts', () => ({
     uploadBatch: (...a: unknown[]) => mocks.uploadBatch(...a),
   },
 }));
-// Github providers have the mark methods; a Gitlab one does not, so a call to
-// either on a Gitlab org would throw and show up as a warning.
+// Only a Github provider can mark a repository; a call to mark through a
+// Gitlab one would throw and show up as a warning.
 vi.mock('../../git/index.ts', () => ({
   getGitProvider: (org: { provider: string }) => ({
+    getRepository: (...a: unknown[]) => mocks.getRepository(org.provider, ...a),
     repositoryExists: (...a: unknown[]) => mocks.repositoryExists(...a),
     createRepository: (...a: unknown[]) => mocks.createRepository(...a),
     deleteRepository: (...a: unknown[]) => mocks.deleteRepository(...a),
     ...(org.provider === 'GITHUB'
-      ? {
-          isTemplateRepository: (...a: unknown[]) => mocks.isTemplateRepository(...a),
-          markAsTemplate: (...a: unknown[]) => mocks.markAsTemplate(...a),
-        }
+      ? { markAsTemplate: (...a: unknown[]) => mocks.markAsTemplate(...a) }
       : {}),
   }),
 }));
 
 const { duplicateImportedTemplates } = await import('../templateImport.service.ts');
 
+type Provider = 'GITHUB' | 'GITLAB';
+
 const SOURCE_ID = 'source-classroom';
 const TARGET_ID = 'target-classroom';
+const LOGIN: Record<Provider, { source: string; target: string }> = {
+  GITHUB: { source: 'source-org', target: 'target-org' },
+  GITLAB: { source: 'source-group', target: 'target-group' },
+};
+/** Where an import keeps templates: the org on Github, its `templates` subgroup on Gitlab. */
+const templateOwner = (provider: Provider, login: string) =>
+  provider === 'GITLAB' ? `${login}/templates` : login;
 
-function classrooms(provider: 'GITHUB' | 'GITLAB') {
-  const org = (login: string) => ({
+/** The source and target classrooms, each on its own provider. */
+function setUp(sourceProvider: Provider, targetProvider: Provider, { marked = true } = {}) {
+  const org = (provider: Provider, login: string) => ({
     id: `org-${login}`,
     provider,
     login,
     github_installation_id: provider === 'GITHUB' ? '1' : null,
   });
+  const sourceLogin = LOGIN[sourceProvider].source;
+  const sourceOwner = templateOwner(sourceProvider, sourceLogin);
   mocks.classroomFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
     where.id === SOURCE_ID
-      ? { id: SOURCE_ID, slug: 'cs10-25f', git_organization: org('source-org') }
+      ? { id: SOURCE_ID, slug: 'cs10-25f', git_organization: org(sourceProvider, sourceLogin) }
       : {
           id: TARGET_ID,
           slug: 'cs10-26w',
           content_namespace: '',
-          git_organization: org('target-org'),
+          git_organization: org(targetProvider, LOGIN[targetProvider].target),
         }
   );
+  mocks.repositoryFindMany.mockResolvedValue([{ id: 'repo-1', template: `${sourceOwner}/lab1` }]);
+  // The source exists, and only Github reports a template mark.
+  mocks.getRepository.mockImplementation(
+    async (provider: Provider, owner: string, name: string) => {
+      if (owner !== sourceOwner || name !== 'lab1') {
+        throw Object.assign(new Error('Not Found'), { status: 404 });
+      }
+      return {
+        id: '7',
+        name: 'lab1',
+        url: `https://example.test/${owner}/lab1`,
+        ...(provider === 'GITHUB' ? { is_template: marked } : {}),
+      };
+    }
+  );
+  return { sourceRef: `${sourceOwner}/lab1` };
 }
 
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
-  classrooms('GITHUB');
-  mocks.repositoryFindMany.mockResolvedValue([{ id: 'repo-1', template: 'source-org/lab1' }]);
   mocks.repositoryUpdateMany.mockResolvedValue({ count: 1 });
   mocks.listFolder.mockResolvedValue([
     { name: 'README.md', path: 'README.md', type: 'file', sha: 'a', size: 10 },
   ]);
   mocks.getBlobContent.mockResolvedValue({ content: 'SGk=', sha: 'a' });
   mocks.uploadBatch.mockResolvedValue(undefined);
-  // The source exists; no copy by that name exists in the target yet.
-  mocks.repositoryExists.mockImplementation(async (owner: string) => owner === 'source-org');
+  // No copy by that name exists in the target yet.
+  mocks.repositoryExists.mockResolvedValue(false);
   mocks.createRepository.mockResolvedValue({});
-  mocks.isTemplateRepository.mockResolvedValue(true);
   mocks.markAsTemplate.mockResolvedValue(undefined);
 });
 
-const run = (knownTemplateMap?: Record<string, string>) =>
-  duplicateImportedTemplates(SOURCE_ID, TARGET_ID, ['repo-1'], { knownTemplateMap });
+const run = () => duplicateImportedTemplates(SOURCE_ID, TARGET_ID, ['repo-1']);
 
-const DONE = {
+const copied = (sourceRef: string) => ({
   duplicated: 1,
   relinked: 1,
-  template_map: { 'source-org/lab1': 'lab1' },
-};
+  template_map: { [sourceRef]: 'lab1' },
+});
 
 describe('template mark on an import copy', () => {
-  it('marks the copy of a marked source, after its files are committed', async () => {
+  it('marks the copy of a marked source, once it is committed, relinked and recorded', async () => {
+    const { sourceRef } = setUp('GITHUB', 'GITHUB');
+
     const summary = await run();
 
-    expect(summary).toEqual({ ...DONE, warnings: [] });
-    expect(mocks.isTemplateRepository).toHaveBeenCalledWith('source-org', 'lab1');
+    expect(summary).toEqual({ ...copied(sourceRef), warnings: [] });
     expect(mocks.markAsTemplate).toHaveBeenCalledTimes(1);
     expect(mocks.markAsTemplate).toHaveBeenCalledWith('target-org', 'lab1');
-    const [committedAt] = mocks.uploadBatch.mock.invocationCallOrder;
     const [markedAt] = mocks.markAsTemplate.mock.invocationCallOrder;
+    const [committedAt] = mocks.uploadBatch.mock.invocationCallOrder;
+    const [relinkedAt] = mocks.repositoryUpdateMany.mock.invocationCallOrder;
     expect(committedAt).toBeLessThan(markedAt ?? 0);
+    expect(relinkedAt).toBeLessThan(markedAt ?? 0);
   });
 
+  it.each([true, false])(
+    'reads the source once, for whether it exists and whether it is marked (marked: %s)',
+    async marked => {
+      setUp('GITHUB', 'GITHUB', { marked });
+
+      await run();
+
+      expect(mocks.getRepository).toHaveBeenCalledTimes(1);
+      expect(mocks.getRepository).toHaveBeenCalledWith('GITHUB', 'source-org', 'lab1');
+      expect(mocks.repositoryExists).not.toHaveBeenCalledWith('source-org', expect.anything());
+    }
+  );
+
   it('leaves the copy of an unmarked source unmarked, with no call to mark it', async () => {
-    mocks.isTemplateRepository.mockResolvedValue(false);
+    const { sourceRef } = setUp('GITHUB', 'GITHUB', { marked: false });
 
     const summary = await run();
 
-    expect(summary).toEqual({ ...DONE, warnings: [] });
+    expect(summary).toEqual({ ...copied(sourceRef), warnings: [] });
     expect(mocks.markAsTemplate).not.toHaveBeenCalled();
   });
 
-  it('keeps the copy when the mark is refused, and says so in one warning', async () => {
+  it('keeps the copy when Github refuses the mark, and says so in one warning', async () => {
+    const { sourceRef } = setUp('GITHUB', 'GITHUB');
     mocks.markAsTemplate.mockRejectedValue(
       Object.assign(new Error('Resource not accessible by integration'), { status: 403 })
     );
@@ -139,9 +179,9 @@ describe('template mark on an import copy', () => {
     const summary = await run();
 
     expect(summary).toEqual({
-      ...DONE,
+      ...copied(sourceRef),
       warnings: [
-        'template source-org/lab1: copied as lab1, but the template mark was not carried over: ' +
+        'template source-org/lab1: copied as lab1, but could not mark it as a template: ' +
           'Resource not accessible by integration',
       ],
     });
@@ -152,56 +192,38 @@ describe('template mark on an import copy', () => {
     });
   });
 
-  it('keeps the copy when the source mark cannot be read, and marks nothing', async () => {
-    mocks.isTemplateRepository.mockRejectedValue(new Error('Bad gateway'));
+  it('still skips a source that no longer exists, with nothing copied or marked', async () => {
+    setUp('GITHUB', 'GITHUB');
+    mocks.repositoryFindMany.mockResolvedValue([{ id: 'repo-1', template: 'source-org/gone' }]);
 
     const summary = await run();
 
     expect(summary).toEqual({
-      ...DONE,
-      warnings: [
-        'template source-org/lab1: copied as lab1, but the template mark was not carried over: Bad gateway',
-      ],
+      duplicated: 0,
+      relinked: 0,
+      template_map: {},
+      warnings: ['template source-org/gone: skipped — template repository no longer exists'],
     });
-    expect(mocks.markAsTemplate).not.toHaveBeenCalled();
-  });
-
-  it('marks a copy an earlier run made, without making another', async () => {
-    const summary = await run({ 'source-org/lab1': 'lab1' });
-
-    expect(summary).toEqual({ ...DONE, duplicated: 0, warnings: [] });
     expect(mocks.createRepository).not.toHaveBeenCalled();
-    expect(mocks.uploadBatch).not.toHaveBeenCalled();
-    expect(mocks.markAsTemplate).toHaveBeenCalledWith('target-org', 'lab1');
-  });
-
-  it('leaves a resumed copy of an unmarked source alone', async () => {
-    mocks.isTemplateRepository.mockResolvedValue(false);
-
-    const summary = await run({ 'source-org/lab1': 'lab1' });
-
-    expect(summary).toEqual({ ...DONE, duplicated: 0, warnings: [] });
     expect(mocks.markAsTemplate).not.toHaveBeenCalled();
   });
 
-  it('marks nothing on Gitlab, which has no template mark', async () => {
-    classrooms('GITLAB');
-    mocks.repositoryFindMany.mockResolvedValue([
-      { id: 'repo-1', template: 'source-org/templates/lab1' },
-    ]);
-    mocks.repositoryExists.mockImplementation(
-      async (owner: string) => owner === 'source-org/templates'
-    );
+  it('marks nothing when a Gitlab source is copied into a Github classroom', async () => {
+    const { sourceRef } = setUp('GITLAB', 'GITHUB');
 
     const summary = await run();
 
-    expect(summary).toEqual({
-      duplicated: 1,
-      relinked: 1,
-      template_map: { 'source-org/templates/lab1': 'lab1' },
-      warnings: [],
-    });
-    expect(mocks.isTemplateRepository).not.toHaveBeenCalled();
+    expect(summary).toEqual({ ...copied(sourceRef), warnings: [] });
+    expect(mocks.markAsTemplate).not.toHaveBeenCalled();
+  });
+
+  it('marks nothing when a marked Github source is copied into a Gitlab classroom', async () => {
+    const { sourceRef } = setUp('GITHUB', 'GITLAB');
+
+    const summary = await run();
+
+    expect(summary).toEqual({ ...copied(sourceRef), warnings: [] });
+    expect(mocks.createRepository).toHaveBeenCalledWith('target-group/templates', 'lab1', true);
     expect(mocks.markAsTemplate).not.toHaveBeenCalled();
   });
 });
