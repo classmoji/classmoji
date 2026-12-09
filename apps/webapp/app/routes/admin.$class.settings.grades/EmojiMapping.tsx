@@ -10,11 +10,12 @@ import {
 } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 
-import { DeleteOutlined, WarningOutlined } from '@ant-design/icons';
+import { WarningOutlined } from '@ant-design/icons';
 
 import { SettingSection, Emoji } from '~/components';
 import { Button, useCallout } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
 import tokenImage from '~/assets/images/token.png';
 import EmojiPicker from './EmojiPicker';
@@ -326,14 +327,12 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
     {
       title: '',
       key: 'actions',
-      width: 48,
+      width: 120,
       render: (_: unknown, record: EmojiMappingRecord) => (
-        <AntdButton
-          type="text"
-          icon={<DeleteOutlined />}
-          onClick={() => deleteMapping(record)}
-          className="text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
-          size="small"
+        <TableActionButtons
+          onDelete={() => deleteMapping(record)}
+          deleteConfirmTitle="Delete mapping"
+          deleteConfirmDescription="Are you sure you want to delete this grade mapping?"
         />
       ),
     },

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { Table, Button, Popconfirm, Tag } from 'antd';
+import { Table, Tag } from 'antd';
 import { IconGripVertical } from '@tabler/icons-react';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import type { AutogradingTestData } from './FormAutogradingTest';
 
 const METHOD_LABELS: Record<string, string> = {
@@ -94,23 +95,12 @@ const AutogradingTestsTable = ({ tests, onEdit, onRemove, onMove }: AutogradingT
       title: 'Actions',
       key: 'actions',
       render: (_: unknown, __: AutogradingTestData, index: number) => (
-        <div className="flex">
-          <Button type="link" className="pl-0" onClick={() => onEdit(index)}>
-            Edit
-          </Button>
-          <Popconfirm
-            title="Delete test"
-            description="Delete this autograding test?"
-            onConfirm={() => onRemove(index)}
-            okText="Yes"
-            cancelText="No"
-            okButtonProps={{ danger: true }}
-          >
-            <Button type="link" danger className="pl-0">
-              Delete
-            </Button>
-          </Popconfirm>
-        </div>
+        <TableActionButtons
+          onEdit={() => onEdit(index)}
+          onDelete={() => onRemove(index)}
+          deleteConfirmTitle="Delete test"
+          deleteConfirmDescription="Delete this autograding test?"
+        />
       ),
     },
   ];

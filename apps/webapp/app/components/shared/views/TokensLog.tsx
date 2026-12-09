@@ -1,10 +1,11 @@
-import { Table, Tag, Button } from 'antd';
+import { Table, Tag } from 'antd';
 import dayjs from 'dayjs';
 import { IconCoin } from '@tabler/icons-react';
 import { transactionAssignmentTitle } from '@classmoji/utils';
 
 import { useRole, useGlobalFetcher } from '~/hooks';
 import UserAvatar from '~/components/shared/UserAvatar';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
 const colors: Record<string, string> = {
   PURCHASE: 'red',
@@ -167,23 +168,26 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       width: 300,
     },
     {
-      title: 'Action(s)',
+      title: 'Actions',
       key: 'actions',
       hidden: role !== 'STUDENT',
       render: (transaction: TokenTransaction) => {
         if (transaction.is_cancelled) return null;
         if (transaction.type !== 'PURCHASE') return null;
 
+        // Cancelling a purchase is destructive and irreversible, so it uses
+        // the same red Delete slot (with its Popconfirm) as a real delete,
+        // just relabeled.
+        const busy = fetcher!.state === 'loading' || fetcher!.state === 'submitting';
         return (
-          <Button
-            type="link"
-            danger
-            className="pl-0"
-            onClick={() => onCancelTransaction(transaction)}
-            disabled={fetcher!.state === 'loading' || fetcher!.state === 'submitting'}
-          >
-            Cancel
-          </Button>
+          <span className={busy ? 'opacity-50 pointer-events-none' : ''}>
+            <TableActionButtons
+              onDelete={() => onCancelTransaction(transaction)}
+              deleteLabel="Cancel"
+              deleteConfirmTitle="Cancel purchase"
+              deleteConfirmDescription="Are you sure you want to cancel this purchase? This cannot be undone."
+            />
+          </span>
         );
       },
     },

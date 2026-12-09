@@ -1,10 +1,11 @@
-import { Popconfirm, Table, Tag } from 'antd';
+import { Table, Tag } from 'antd';
 import { Link } from 'react-router';
 import dayjs from 'dayjs';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { gitTerms } from '~/utils/gitWeb';
 import { withNavFrom } from '~/utils/navFrom';
 import { withPagesBackLink } from '~/utils/pagesBackLink';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import {
   IconFileText,
   IconFolder,
@@ -249,40 +250,20 @@ const AssignmentsTable = ({
       key: 'actions',
       width: 130,
       render: (_: unknown, a: AssignmentRowData) => (
-        <div className="flex items-center gap-4 whitespace-nowrap">
-          <button
-            type="button"
-            className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-            onClick={() => onEdit(a)}
-            disabled={busy}
-          >
-            Edit
-          </button>
-          {/* A quiz's assignment goes with the quiz: delete the quiz, or move
-              it to another module in the quiz form. */}
-          {a.type !== 'QUIZ' && (
-            <Popconfirm
-              title="Delete assignment"
-              description={
-                a.type === 'REPO'
-                  ? 'This deletes the assignment and every student submission and grade under it.'
-                  : 'This deletes the assignment. The form itself is kept.'
-              }
-              okText="Delete"
-              okButtonProps={{ danger: true }}
-              cancelText="Cancel"
-              onConfirm={() => onDelete(a)}
-            >
-              <button
-                type="button"
-                className="text-sm font-medium text-rose-600 hover:text-rose-700 dark:text-rose-400"
-                disabled={busy}
-              >
-                Delete
-              </button>
-            </Popconfirm>
-          )}
-        </div>
+        <span className={busy ? 'opacity-50 pointer-events-none' : ''}>
+          <TableActionButtons
+            onEdit={() => onEdit(a)}
+            // A quiz's assignment goes with the quiz: delete the quiz, or
+            // move it to another module in the quiz form.
+            onDelete={a.type !== 'QUIZ' ? () => onDelete(a) : undefined}
+            deleteConfirmTitle="Delete assignment"
+            deleteConfirmDescription={
+              a.type === 'REPO'
+                ? 'This deletes the assignment and every student submission and grade under it.'
+                : 'This deletes the assignment. The form itself is kept.'
+            }
+          />
+        </span>
       ),
     },
   ];

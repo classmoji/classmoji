@@ -56,7 +56,7 @@ const TagSection = ({ tags }: TagSectionProps) => {
       render: (tag: string) => <Tag>#{tag}</Tag>,
     },
     {
-      title: 'Action(s)',
+      title: 'Actions',
       width: 200,
 
       render: (_: unknown, tag: Tag) => {

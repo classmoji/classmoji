@@ -1,8 +1,8 @@
-import { App, Button, Checkbox, Popover, Table, Tooltip } from 'antd';
+import { Button, Checkbox, Popover, Table, Tooltip } from 'antd';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
-import { IconBrandGithub, IconLayoutKanban } from '@tabler/icons-react';
+import { IconBrandGithub, IconEye, IconLayoutKanban } from '@tabler/icons-react';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import {
   UserThumbnailView,
@@ -11,6 +11,7 @@ import {
   EmojisDisplay,
   EmojiGrader,
   LateOverrideButton,
+  TableActionButtons,
 } from '~/components';
 import { ActionTypes } from '~/constants';
 import { CommitCount } from '~/components/features/analytics';
@@ -140,7 +141,6 @@ const SubmissionsTable = ({
   // columns could never fill in, however much students push.
   const hasAssignments = assignments.length > 0;
   const { fetcher, notify } = useGlobalFetcher();
-  const { modal } = App.useApp();
   const callout = useCallout();
 
   const isIndividual = repositoryType === 'INDIVIDUAL';
@@ -364,43 +364,34 @@ const SubmissionsTable = ({
     className: 'border-l border-line',
     render: (_: unknown, repo: SubmissionsRepo) => {
       return (
-        // Plain links rather than antd's link buttons: `ant-btn-link` paints
-        // itself the theme's link colour, which is the brand green, so View
-        // read as an affirmative action next to a destructive one.
-        <div className="flex items-center gap-4 whitespace-nowrap">
+        <TableActionButtons
+          onDelete={
+            canEdit
+              ? () => {
+                  notify(ActionTypes.DELETE_REPO, `Deleting ${web.terms.repo}…`);
+                  fetcher!.submit(
+                    { action: ActionTypes.DELETE_REPO, repo: { id: repo.id, name: repo.name } },
+                    { method: 'post', action: '?/deleteRepo', encType: 'application/json' }
+                  );
+                }
+              : undefined
+          }
+          deleteConfirmTitle={`Delete ${web.terms.repo}`}
+          deleteConfirmDescription={`This permanently deletes ${repo.name} on ${web.label} and every submission recorded against it.`}
+        >
+          {/* A real anchor (not RowActionButton, which always renders a div)
+              so right-click/middle-click/new-tab keep working on this
+              external link. */}
           <a
             href={web.repo(repo.name)}
             target="_blank"
             rel="noreferrer"
-            className="text-sm font-medium text-ink-2! hover:text-ink-1! hover:underline underline-offset-2"
+            className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
           >
-            View
+            <IconEye size={17} />
+            <span>View</span>
           </a>
-          {canEdit && (
-            <button
-              type="button"
-              className="text-sm font-medium text-rose-600 hover:text-rose-700 dark:text-rose-400"
-              onClick={() =>
-                modal.confirm({
-                  title: `Delete ${web.terms.repo}`,
-                  content: `This permanently deletes ${repo.name} on ${web.label} and every submission recorded against it.`,
-                  okText: 'Delete',
-                  okButtonProps: { danger: true },
-                  cancelText: 'Cancel',
-                  onOk: () => {
-                    notify(ActionTypes.DELETE_REPO, `Deleting ${web.terms.repo}…`);
-                    fetcher!.submit(
-                      { action: ActionTypes.DELETE_REPO, repo: { id: repo.id, name: repo.name } },
-                      { method: 'post', action: '?/deleteRepo', encType: 'application/json' }
-                    );
-                  },
-                })
-              }
-            >
-              Delete
-            </button>
-          )}
-        </div>
+        </TableActionButtons>
       );
     },
   };
