@@ -23,10 +23,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   });
   const { classroom } = gate;
 
-  const students = await ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT', {
-    // Not the class creator's test student ("Student view").
-    is_test_student: false,
-  });
+  const students = await ClassmojiService.classroomMembership.findUsersByRole(
+    classroom.id,
+    'STUDENT',
+    {
+      // Not the class creator's test student ("Student view").
+      is_test_student: false,
+    }
+  );
   const studentsObjects = _.keyBy(students, 'login');
 
   const team = await ClassmojiService.team.findBySlugAndClassroomId(slug, classroom.id);
@@ -202,7 +206,14 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       title: 'Action(s)',
 
       render: (_: unknown, student: { login: string | null }) => {
-        return <TableActionButtons onDelete={() => onRemoveStudent(student.login ?? '')} />;
+        return (
+          <TableActionButtons
+            onDelete={() => onRemoveStudent(student.login ?? '')}
+            deleteLabel="Remove"
+            deleteConfirmTitle="Remove student"
+            deleteConfirmDescription="Are you sure you want to remove this student from the team?"
+          />
+        );
       },
     },
   ];

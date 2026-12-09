@@ -9,6 +9,10 @@ interface TableActionButtonsProps {
   children?: React.ReactNode;
   deleteConfirmTitle?: string;
   deleteConfirmDescription?: string;
+  /** The action word ("Delete" or "Remove"), per the person/entity rule: a
+   * person being removed from something, or an entity detached without
+   * being destroyed, is "Remove"; a destroyed entity is "Delete". */
+  deleteLabel?: string;
   hideViewText?: boolean;
   hideDeleteText?: boolean;
   skipDeleteConfirm?: boolean;
@@ -22,6 +26,7 @@ const TableActionButtons = ({
   children,
   deleteConfirmTitle = 'Delete',
   deleteConfirmDescription = 'Are you sure you want to delete this?',
+  deleteLabel = 'Delete',
   hideViewText = false,
   hideDeleteText = false,
   skipDeleteConfirm = false,
@@ -80,12 +85,12 @@ const TableActionButtons = ({
           <div
             onClick={onDelete}
             role="button"
-            aria-label="Delete"
+            aria-label={deleteLabel}
             data-testid="table-action-delete"
             className="flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer delete-react-intro"
           >
             <IconTrash size={size} />
-            {!hideDeleteText && <span>Delete</span>}
+            {!hideDeleteText && <span>{deleteLabel}</span>}
           </div>
         ) : (
           <Popconfirm
@@ -97,17 +102,17 @@ const TableActionButtons = ({
             }}
             onCancel={() => {}}
             okButtonProps={{ danger: true }}
-            okText="Delete"
+            okText={deleteLabel}
             cancelText="Cancel"
           >
             <div
               role="button"
-              aria-label="Delete"
+              aria-label={deleteLabel}
               data-testid="table-action-delete"
               className="flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer delete-react-intro"
             >
               <IconTrash size={size} />
-              {!hideDeleteText && <span>Delete</span>}
+              {!hideDeleteText && <span>{deleteLabel}</span>}
             </div>
           </Popconfirm>
         ))}
