@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Select, Switch, Avatar, Empty, Button, Tag, Checkbox } from 'antd';
+import { Select, Switch, Avatar, Empty, Tag, Checkbox } from 'antd';
 import {
   EditOutlined,
   BookOutlined,
   FileTextOutlined,
   QuestionCircleOutlined,
 } from '@ant-design/icons';
+import { Button } from '@classmoji/ui-components';
 import FreePlanCopyNotice from './FreePlanCopyNotice';
 import ModuleSelectionDrawer from './ModuleSelectionDrawer';
 import { quizzesToImport } from './utils';
@@ -202,11 +203,11 @@ const StepImportModules = ({
                   <div className="flex items-center justify-between mb-3">
                     <span className="font-medium">Repositories to Import</span>
                     <Button
-                      type="link"
-                      icon={<EditOutlined />}
+                      variant="ghost"
+                      className="btn-sm !px-0"
                       onClick={() => setDrawerOpen(true)}
-                      className="p-0"
                     >
+                      <EditOutlined />
                       Select Repositories
                     </Button>
                   </div>

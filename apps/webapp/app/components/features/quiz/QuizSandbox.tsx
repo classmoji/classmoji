@@ -406,15 +406,14 @@ function SandboxFooter({
           </span>
         ) : null}
         {liveElsewhere ? (
-          <Button
-            type="link"
-            size="small"
-            className="!px-0"
+          <ClassmojiButton
+            variant="ghost"
+            className="btn-sm !px-0"
             onClick={goToLive}
             data-testid="quiz-sandbox-go-live"
           >
             Continue in the sandbox below
-          </Button>
+          </ClassmojiButton>
         ) : null}
         <div className="ml-auto">
           <ExpandToggle expanded={expanded} onToggle={onToggleExpand} />
