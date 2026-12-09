@@ -15,7 +15,7 @@
 
 import { HEADING_LEVEL_PROBLEM } from '@classmoji/page-schema/sections';
 import type { PageContentProblem } from '@classmoji/page-schema/server';
-import { hasTermStyles } from '@classmoji/utils';
+import { addsTermMarks, blocksOpsBringIn } from '@classmoji/utils';
 import { ToolError } from '../mcp/errors.ts';
 
 type Validate = (blocks: unknown) => PageContentProblem[];
@@ -178,27 +178,18 @@ export async function assertWritablePageContent(prior: unknown[], next: unknown[
 }
 
 /**
- * The blocks an op brings in: an update's block, an insert's or a
- * replace_all's blocks. Move and delete bring none.
+ * Refuse (TERMS_NOT_WRITABLE, nothing written) ops whose blocks bring a
+ * lexicon term mark (`styles.term`) that `base`, the document the apply read
+ * and the ops were applied to, does not hold: the shared page save service's
+ * rule (`addsTermMarks`). Marks the page already holds pass. A service whose
+ * page schema lacks the style empties the whole block when it reads one from
+ * a live document.
  */
-function incomingBlocks(op: unknown): unknown[] {
-  if (!op || typeof op !== 'object') return [];
-  const { block, blocks } = op as { block?: unknown; blocks?: unknown };
-  return [...(block === undefined ? [] : [block]), ...(Array.isArray(blocks) ? blocks : [])];
-}
-
-/**
- * Refuse (TERMS_NOT_WRITABLE, nothing written) ops whose blocks carry a
- * lexicon term mark (`styles.term`), whatever its value. Terms cannot be
- * written yet: a service whose page schema lacks the style empties the whole
- * block when it reads one from a live document.
- */
-export function assertNoTermStyles(ops: readonly unknown[]): void {
-  if (!ops.some(op => hasTermStyles(incomingBlocks(op)))) return;
+export function assertNoNewTermMarks(ops: readonly unknown[], base: unknown): void {
+  if (!addsTermMarks(blocksOpsBringIn(ops), base)) return;
   throw new ToolError(
     'invalid_params',
-    'Nothing was written: lexicon terms cannot be written yet. Remove every `term` text ' +
-      'style from the blocks and retry.',
+    "Nothing was written: term marks can't be added to pages yet.",
     'TERMS_NOT_WRITABLE'
   );
 }

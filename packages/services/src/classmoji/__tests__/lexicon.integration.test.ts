@@ -376,7 +376,8 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     });
     expect(await prisma.lexiconTerm.count({ where: { id: scopeY } })).toBe(1);
 
-    // An anonymous visitor of a public class site (viewer null).
+    // A null viewer: this classroom's terms only, definitions without a
+    // module or study state.
     const cards = await lexicon.cardsForPage({
       classroomId: X.classroomId,
       termIds: [closureId, scopeY],
@@ -385,7 +386,7 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     expect(Object.keys(cards)).toEqual([closureId]);
     expect(cards[closureId]).toMatchObject({
       term: 'Closure',
-      moduleTitle: 'Week 1 x',
+      moduleTitle: null,
       known: null,
     });
   });
@@ -558,7 +559,7 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
         viewer: student,
         moduleId: X.hiddenModule,
       })
-    ).toEqual([]);
+    ).toEqual({ total: 0, terms: [] });
     expect(
       (
         await lexicon.listTerms({
@@ -566,7 +567,7 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
           viewer: owner,
           moduleId: X.hiddenModule,
         })
-      ).map(t => t.term)
+      ).terms.map(t => t.term)
     ).toEqual(['Hoisting']);
   });
 
@@ -584,7 +585,7 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
 
     const student = await viewerOf(X.studentA);
     const search = async (q: string) =>
-      (await lexicon.listTerms({ classroomId: X.classroomId, viewer: student, q })).map(
+      (await lexicon.listTerms({ classroomId: X.classroomId, viewer: student, q })).terms.map(
         t => t.term
       );
 
@@ -603,10 +604,22 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
       'Hoisting',
       'snake_case',
     ]);
+    // Paged A to Z, the total counting every match.
+    const page = await lexicon.listTerms({
+      classroomId: X.classroomId,
+      viewer: student,
+      limit: 2,
+      offset: 1,
+    });
+    expect(page.total).toBe(6);
+    expect(page.terms.map(t => t.term)).toEqual(['abc', 'Closure']);
+    expect(
+      (await lexicon.listTerms({ classroomId: X.classroomId, viewer: student, offset: 6 })).terms
+    ).toEqual([]);
     // A non-member reads nothing.
     expect(
       await lexicon.listTerms({ classroomId: X.classroomId, viewer: await viewerOf(Y.owner) })
-    ).toEqual([]);
+    ).toEqual({ total: 0, terms: [] });
   });
 
   it('updates only what changed, writes no row for a no-op, and keeps uniqueness on rename', async () => {

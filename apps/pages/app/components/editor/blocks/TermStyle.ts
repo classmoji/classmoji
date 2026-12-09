@@ -5,8 +5,8 @@ import { pageStyleSpecs, termStyleConfig, withTermMark } from '@classmoji/page-s
 /**
  * The lexicon's term style for the app's schemas: the shared config and mark
  * (`withTermMark`: annotation group, not inclusive, no HTML parse rule) with
- * the app's render. For now a plain span naming the term, with no underline
- * and no behaviour.
+ * the app's render: a plain span naming the term id, with no underline and no
+ * behaviour.
  *
  * No JSX: Playwright's test transform rewrites JSX in app files, and the unit
  * suite imports this module.

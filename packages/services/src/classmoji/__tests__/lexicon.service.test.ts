@@ -8,6 +8,7 @@
  * search, audit rows) is in lexicon.integration.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LexiconViewer } from '../lexicon.service.ts';
 
 const db = vi.hoisted(() => ({
   membershipFindMany: vi.fn(),
@@ -65,7 +66,7 @@ vi.mock('@classmoji/database', async () => {
 });
 
 const lexicon = await import('../lexicon.service.ts');
-const { LexiconError, lexiconViewerFromMemberships } = lexicon;
+const { LexiconError } = lexicon;
 
 const CLASSROOM = 'classroom-1';
 const T1 = '11111111-1111-4111-8111-111111111111';
@@ -81,9 +82,29 @@ const m = (role: 'OWNER' | 'TEACHER' | 'ASSISTANT' | 'STUDENT', accepted = true)
   has_accepted_invite: accepted,
 });
 
-describe('lexiconViewerFromMemberships', () => {
-  it('reads nothing for a non-member', () => {
-    expect(lexiconViewerFromMemberships([])).toEqual({
+/** `lexiconViewer` for a user whose membership rows in the classroom are `rows`. */
+async function viewerOf(
+  rows: ReturnType<typeof m>[],
+  roleCeiling?: 'STUDENT' | 'ASSISTANT' | 'OWNER'
+) {
+  db.membershipFindMany.mockResolvedValue(rows);
+  return lexicon.lexiconViewer({ userId: 'u1', classroomId: CLASSROOM, roleCeiling });
+}
+
+/** A viewer as the rule builds one (no read). */
+const viewerLike = (fields: Partial<LexiconViewer>): LexiconViewer => ({
+  role: null,
+  acceptedRole: null,
+  canRead: false,
+  canWrite: false,
+  canKnow: false,
+  seesDrafts: false,
+  ...fields,
+});
+
+describe('the viewer rule (lexiconViewer)', () => {
+  it('reads nothing for a non-member', async () => {
+    expect(await viewerOf([])).toEqual({
       role: null,
       acceptedRole: null,
       canRead: false,
@@ -93,9 +114,9 @@ describe('lexiconViewerFromMemberships', () => {
     });
   });
 
-  it('lets the accepted teaching team write, and every accepted member tick', () => {
+  it('lets the accepted teaching team write, and every accepted member tick', async () => {
     for (const role of ['OWNER', 'TEACHER', 'ASSISTANT'] as const) {
-      expect(lexiconViewerFromMemberships([m(role)])).toMatchObject({
+      expect(await viewerOf([m(role)])).toMatchObject({
         role,
         acceptedRole: role,
         canRead: true,
@@ -104,7 +125,7 @@ describe('lexiconViewerFromMemberships', () => {
         seesDrafts: true,
       });
     }
-    expect(lexiconViewerFromMemberships([m('STUDENT')])).toEqual({
+    expect(await viewerOf([m('STUDENT')])).toEqual({
       role: 'STUDENT',
       acceptedRole: 'STUDENT',
       canRead: true,
@@ -114,15 +135,15 @@ describe('lexiconViewerFromMemberships', () => {
     });
   });
 
-  it('lets a pending member read but neither write nor tick', () => {
-    expect(lexiconViewerFromMemberships([m('STUDENT', false)])).toMatchObject({
+  it('lets a pending member read but neither write nor tick', async () => {
+    expect(await viewerOf([m('STUDENT', false)])).toMatchObject({
       canRead: true,
       canWrite: false,
       canKnow: false,
       seesDrafts: false,
     });
     // A pending teacher sees drafts (the pages' rule) but writes nothing.
-    expect(lexiconViewerFromMemberships([m('TEACHER', false)])).toMatchObject({
+    expect(await viewerOf([m('TEACHER', false)])).toMatchObject({
       role: 'TEACHER',
       acceptedRole: null,
       canRead: true,
@@ -132,8 +153,8 @@ describe('lexiconViewerFromMemberships', () => {
     });
   });
 
-  it('reads a pending OWNER with an accepted STUDENT row as a student who sees drafts', () => {
-    expect(lexiconViewerFromMemberships([m('OWNER', false), m('STUDENT')])).toEqual({
+  it('reads a pending OWNER with an accepted STUDENT row as a student who sees drafts', async () => {
+    expect(await viewerOf([m('OWNER', false), m('STUDENT')])).toEqual({
       role: 'OWNER',
       acceptedRole: 'STUDENT',
       canRead: true,
@@ -143,8 +164,8 @@ describe('lexiconViewerFromMemberships', () => {
     });
   });
 
-  it('clamps every role down to the ceiling, never up', () => {
-    expect(lexiconViewerFromMemberships([m('OWNER')], 'STUDENT')).toEqual({
+  it('clamps every role down to the ceiling, never up', async () => {
+    expect(await viewerOf([m('OWNER')], 'STUDENT')).toEqual({
       role: 'STUDENT',
       acceptedRole: 'STUDENT',
       canRead: true,
@@ -152,11 +173,11 @@ describe('lexiconViewerFromMemberships', () => {
       canKnow: true,
       seesDrafts: false,
     });
-    expect(lexiconViewerFromMemberships([m('OWNER')], 'ASSISTANT')).toMatchObject({
+    expect(await viewerOf([m('OWNER')], 'ASSISTANT')).toMatchObject({
       role: 'ASSISTANT',
       canWrite: true,
     });
-    expect(lexiconViewerFromMemberships([m('STUDENT')], 'OWNER')).toMatchObject({
+    expect(await viewerOf([m('STUDENT')], 'OWNER')).toMatchObject({
       role: 'STUDENT',
       canWrite: false,
     });
@@ -188,24 +209,32 @@ describe('lexiconViewer', () => {
 });
 
 describe('reads answer nothing for unusable input', () => {
-  const reader = lexiconViewerFromMemberships([m('STUDENT')]);
+  const reader = viewerLike({
+    role: 'STUDENT',
+    acceptedRole: 'STUDENT',
+    canRead: true,
+    canKnow: true,
+  });
 
   it('listTerms: a non-member, a bad classroom or a bad module id', async () => {
     expect(
       await lexicon.listTerms({
         classroomId: CLASSROOM,
-        viewer: lexiconViewerFromMemberships([]),
+        viewer: viewerLike({}),
         userId: 'u1',
       })
-    ).toEqual([]);
-    expect(await lexicon.listTerms({ classroomId: { x: 1 } as never, viewer: reader })).toEqual([]);
+    ).toEqual({ total: 0, terms: [] });
+    expect(await lexicon.listTerms({ classroomId: { x: 1 } as never, viewer: reader })).toEqual({
+      total: 0,
+      terms: [],
+    });
     expect(
       await lexicon.listTerms({
         classroomId: CLASSROOM,
         viewer: reader,
         moduleId: { in: [] } as never,
       })
-    ).toEqual([]);
+    ).toEqual({ total: 0, terms: [] });
     expect(db.termFindMany).not.toHaveBeenCalled();
   });
 
@@ -237,6 +266,44 @@ describe('reads answer nothing for unusable input', () => {
     expect(db.termFindMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { classroom_id: CLASSROOM, id: { in: [T1, T2] } } })
     );
+  });
+});
+
+describe('cardsForPage', () => {
+  const row = (isPublished: boolean) => ({
+    id: T1,
+    term: 'closure',
+    aliases: [],
+    definition: 'A function with its scope.',
+    example: null,
+    module_id: 'module-1',
+    related_ids: [],
+    updated_at: new Date(0),
+    module: { id: 'module-1', title: 'Week 1', is_published: isPublished },
+  });
+  const card = async (viewer: LexiconViewer | null, isPublished = true) => {
+    db.termFindMany.mockResolvedValue([row(isPublished)]);
+    return (await lexicon.cardsForPage({ classroomId: CLASSROOM, termIds: [T1], viewer }))[T1];
+  };
+
+  it('a null viewer gets the definition with no module and no "Know it"', async () => {
+    expect(await card(null)).toEqual({
+      id: T1,
+      term: 'closure',
+      aliases: [],
+      definition: 'A function with its scope.',
+      example: null,
+      moduleTitle: null,
+      related: [],
+      known: null,
+    });
+  });
+
+  it('a member gets a published module; an unpublished one only when they see drafts', async () => {
+    const student = viewerLike({ role: 'STUDENT', acceptedRole: 'STUDENT', canRead: true });
+    expect((await card(student)).moduleTitle).toBe('Week 1');
+    expect((await card(student, false)).moduleTitle).toBeNull();
+    expect((await card({ ...student, seesDrafts: true }, false)).moduleTitle).toBe('Week 1');
   });
 });
 

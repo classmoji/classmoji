@@ -20,7 +20,7 @@
  */
 import getPrisma from '@classmoji/database';
 import type { Role } from '@classmoji/database/client';
-import { LEXICON_LIMITS, termIdsInBlocks } from '@classmoji/utils';
+import { isTermId, LEXICON_LIMITS, termIdsInBlocks } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 
 import {
@@ -58,7 +58,6 @@ export const isLexiconError = (error: unknown): error is LexiconError =>
   error instanceof LexiconError;
 
 const ID_MAX_LENGTH = 255;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Longest search string read; the rest is ignored. */
 const QUERY_MAX_CHARS = 200;
 /** Most term ids one `cardsForPage` call resolves. */
@@ -67,10 +66,6 @@ const CARD_IDS_MAX = LEXICON_LIMITS.maxTermsPerClassroom;
 /** A row id (classroom, user, module, page): a non-empty string of sane length. */
 const isRowId = (value: unknown): value is string =>
   typeof value === 'string' && value !== '' && value.length <= ID_MAX_LENGTH;
-
-/** A term id: the uuid a term row is created with. */
-const isTermId = (value: unknown): value is string =>
-  typeof value === 'string' && UUID_RE.test(value);
 
 const isUniqueConflict = (error: unknown): boolean =>
   (error as { code?: unknown } | null)?.code === 'P2002';
@@ -96,7 +91,7 @@ export interface LexiconViewer {
   seesDrafts: boolean;
 }
 
-export const NO_LEXICON_VIEWER: Readonly<LexiconViewer> = Object.freeze({
+const NO_LEXICON_VIEWER: Readonly<LexiconViewer> = Object.freeze({
   role: null,
   acceptedRole: null,
   canRead: false,
@@ -111,7 +106,7 @@ export const NO_LEXICON_VIEWER: Readonly<LexiconViewer> = Object.freeze({
  * every row's role is first clamped down to it (never raised), as
  * `sectionViewer` does for an owner browsing as a lower role.
  */
-export function lexiconViewerFromMemberships(
+function lexiconViewerFromMemberships(
   memberships: ReadonlyArray<{ role: Role; has_accepted_invite: boolean }>,
   roleCeiling?: Role | null
 ): LexiconViewer {
@@ -319,8 +314,9 @@ const matches = (row: TermRow, needle: string) =>
   row.aliases.some(alias => alias.toLowerCase().includes(needle));
 
 /**
- * The classroom's terms as `viewer` sees them, A to Z. Nothing for a viewer
- * who is not a member.
+ * The classroom's terms as `viewer` sees them, A to Z: `total` matching
+ * terms, of which `terms` is the page from `offset` (default 0), at most
+ * `limit` long (default: every one). Nothing for a viewer who is not a member.
  *
  * `q` matches the term, its other names and its definition, case-insensitively,
  * as plain text (no wildcards: `%` and `_` are characters like any other).
@@ -333,15 +329,20 @@ export const listTerms = async ({
   userId,
   q,
   moduleId,
+  limit,
+  offset,
 }: {
   classroomId: string;
   viewer: LexiconViewer;
   userId?: string | null;
   q?: string | null;
   moduleId?: string | null;
-}): Promise<LexiconTermView[]> => {
-  if (!viewer?.canRead || !isRowId(classroomId)) return [];
-  if (moduleId !== undefined && moduleId !== null && !isRowId(moduleId)) return [];
+  limit?: number | null;
+  offset?: number | null;
+}): Promise<{ total: number; terms: LexiconTermView[] }> => {
+  const none = { total: 0, terms: [] };
+  if (!viewer?.canRead || !isRowId(classroomId)) return none;
+  if (moduleId !== undefined && moduleId !== null && !isRowId(moduleId)) return none;
 
   // The whole lexicon is at most LEXICON_LIMITS.maxTermsPerClassroom rows, so
   // search runs here, on exact text, rather than as a LIKE pattern.
@@ -355,7 +356,11 @@ export const listTerms = async ({
     .filter(row => !moduleId || (row.module_id === moduleId && moduleFor(row, viewer.seesDrafts)))
     .filter(row => !needle || matches(row, needle))
     .sort(byTerm);
-  return viewsOf(classroomId, rows, viewer, userId, all);
+  const start = Number.isInteger(offset) && (offset as number) > 0 ? (offset as number) : 0;
+  const size = Number.isInteger(limit) && (limit as number) > 0 ? (limit as number) : rows.length;
+  // Only the page's terms are viewed: their ticks and pages are read, no others.
+  const page = rows.slice(start, start + size);
+  return { total: rows.length, terms: await viewsOf(classroomId, page, viewer, userId, all) };
 };
 
 /** One term as `viewer` sees it, or null (not a member, or no such term in this classroom). */
@@ -381,18 +386,13 @@ export const getTerm = async ({
 };
 
 /**
- * The definition cards for the term ids a page marks: only ids that are terms
- * of this classroom (any other id is left out, and renders as plain text).
+ * The definition cards for `termIds`: one per id that is a term of this
+ * classroom; any other id gets none.
  *
- * Callers pass the ids from the document THIS viewer is shipped (after
- * `redactLockedSections` and every other redaction), never from the full
- * page, so a card never names a term marked only inside a body the viewer
- * does not get.
- *
- * `viewer` null is an anonymous visitor of a public class site: definitions
- * only, no study state, published modules only. `known` is filled only when
- * `viewer.canKnow` and `userId` are given; the module title follows
- * `moduleFor` (published, or any module for a viewer who sees drafts).
+ * `viewer` null gets the definitions only: no module title and no "Know it"
+ * state. Otherwise the module title follows `moduleFor` (a published module,
+ * or any module for a viewer who sees drafts), and `known` is filled only
+ * when `viewer.canKnow` and `userId` are given.
  */
 export const cardsForPage = async ({
   classroomId,
@@ -415,7 +415,6 @@ export const cardsForPage = async ({
   })) as TermRow[];
   if (rows.length === 0) return {};
 
-  const seesDrafts = viewer?.seesDrafts === true;
   const withKnow = viewer?.canKnow === true && isRowId(userId);
   const [names, known] = await Promise.all([
     relatedNames(classroomId, rows),
@@ -435,7 +434,7 @@ export const cardsForPage = async ({
       aliases: row.aliases,
       definition: row.definition,
       example: row.example,
-      moduleTitle: moduleFor(row, seesDrafts)?.title ?? null,
+      moduleTitle: viewer ? (moduleFor(row, viewer.seesDrafts)?.title ?? null) : null,
       related: relatedOf(row, names),
       known: known ? known.has(row.id) : null,
     };
@@ -689,7 +688,7 @@ export const createTerm = async ({
     action: 'CREATE',
     data: {
       term_id: id,
-      term: normalized.term.slice(0, LEXICON_LIMITS.termMaxChars),
+      term: normalized.term,
       ...auditShape(normalized),
     },
   });

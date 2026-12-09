@@ -59,7 +59,7 @@ import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition, ToolResult } from '../mcp/registry.ts';
 import { renderAfterPageApply } from './pageRender.ts';
 import {
-  assertNoTermStyles,
+  assertNoNewTermMarks,
   assertWritablePageContent,
   invalidContentError,
   newContentProblems,
@@ -650,6 +650,8 @@ async function applyLive(
   const priorBlocks = ClassmojiService.pageContent.ensureBlockIds(
     snapshot.content.blocks as BlockNode[]
   ) as BlockNode[];
+  // A term mark the live page does not hold is refused before anything is sent.
+  assertNoNewTermMarks(args.ops, priorBlocks);
   const idRemints: Array<{ op_index: number; from: string; to: string }> = [];
   const structureRepairs: Array<{ kind: string; id?: string }> = [];
   let newBlocks: unknown[];
@@ -810,8 +812,6 @@ export const pageContentApplyTool: ToolDefinition<PageContentApplyArgs> = {
 /** page_content_apply itself; `render: true` is layered on by the handler above. */
 async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Promise<ToolResult> {
   const page = await loadPageWithRepoInClassroom(args.page_id, ctx);
-  // Before any path (live, main, preview) reads or writes anything else.
-  assertNoTermStyles(args.ops);
 
   // Live editing: 'live' goes into the live document through the collab
   // server; git main is only its checkpoint and is never written here.
@@ -886,6 +886,10 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
       ? (ClassmojiService.pageContent.ensureBlockIds(content.blocks as BlockNode[]) as BlockNode[])
       : [];
   const priorCount = countBlocks(priorBlocks);
+
+  // A term mark the document read above does not hold is refused before a
+  // preview branch is made; the save service checks the whole document again.
+  assertNoNewTermMarks(args.ops, priorBlocks);
 
   // Client-supplied ids that collide with existing ids (or each other) are
   // re-minted deterministically inside applyBlockOps — collected here so the
@@ -962,9 +966,9 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
     });
   } catch (error) {
     const status = (error as { status?: number }).status;
-    // The save refused a lexicon term mark the page already held (a 422 too,
-    // never a race): nothing was written, and the registry answers it as
-    // TERMS_NOT_WRITABLE.
+    // The save refused a lexicon term mark the file it replaces does not hold
+    // (a 422 too, never a race): nothing was written, and the registry answers
+    // it as TERMS_NOT_WRITABLE.
     const termsRefused = (error as { code?: unknown }).code === 'TERMS_NOT_WRITABLE';
     // 409 = optimistic-lock loss; 422 on a create = a concurrent creator won
     // the sha-less create race — both mean "re-read for a fresh sha".

@@ -57,8 +57,9 @@ export interface SaveFetcherData {
   /** The save was refused for its size; `error` is the sentence to show. */
   tooLarge?: boolean;
   /**
-   * The save was refused for what the document carries (a lexicon term mark);
-   * `error` is the sentence to show. Never sent with a `code`.
+   * The save was refused for what the document carries (a lexicon term mark
+   * the stored page does not hold); `error` is the sentence to show. Never
+   * sent with a `code`.
    */
   notWritable?: boolean;
 }

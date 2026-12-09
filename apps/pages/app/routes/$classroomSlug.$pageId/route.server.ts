@@ -809,12 +809,13 @@ interface PageActionArgs {
 }
 
 /**
- * A write the page save service refused because the document carries a
- * lexicon term mark (`PageTermsNotWritableError`): nothing was written, and
- * the person gets the service's sentence (422). Invalid input, not a gate
- * refusal, so no ACCESS_DENIED row. The editor save's answer carries
- * `notWritable`, never a `code`: a code-bearing save answer is one the editor
- * retries as a whole-document save, which would be refused the same way.
+ * A write the page save service refused because it brings a lexicon term
+ * mark the stored page does not hold (`PageTermsNotWritableError`): nothing
+ * was written, and the person gets the service's sentence (422). Invalid
+ * input, not a gate refusal, so no ACCESS_DENIED row. The editor save's
+ * answer carries `notWritable`, never a `code`: a code-bearing save answer is
+ * one the editor retries as a whole-document save, which would be refused the
+ * same way.
  */
 function termsRefusal(error: unknown, { forSave }: { forSave: boolean }): Response | null {
   if (!(error instanceof ClassmojiService.pageContent.PageTermsNotWritableError)) return null;

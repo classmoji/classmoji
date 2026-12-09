@@ -9,9 +9,9 @@
  *     untick "Know it" for the caller.
  *
  * ── Who may do what ───────────────────────────────────────────────────────
- * One rule, `ClassmojiService.lexicon.lexiconViewer`, the same the pages app
- * reads, never `ctx.classroom.role`: the registry's membership lookup does not
- * filter on `has_accepted_invite`, so a pending invitee passes the registry.
+ * One rule, `ClassmojiService.lexicon.lexiconViewer`, never
+ * `ctx.classroom.role`: the registry's membership lookup does not filter on
+ * `has_accepted_invite`, so a pending invitee passes the registry.
  *   - `canRead` (any member, pending invites included): every term.
  *   - `canWrite` (accepted OWNER, TEACHER, ASSISTANT): creates, edits,
  *     deletes. A pending teaching-team invite is refused (`role`).
@@ -19,7 +19,9 @@
  *     refused (`role`).
  * A refusal the lexicon rule decides is recorded as the role that rule read
  * (`refusalRole`): the caller's accepted role, or for a caller with none,
- * their pending one; never a pending higher invite the registry picked.
+ * their pending one; never a pending higher invite the registry picked. A
+ * View as refusal and the registry's own LOCKED gate carry the registry's
+ * role.
  * The read passes the token's role ceiling (Ask Moji opened as a lower role),
  * so the module, pages and drafts it shows are that view's.
  *
@@ -49,9 +51,10 @@
  * one VIEW row (as the page reader's View as load writes).
  *
  * View as: every write is refused for a token minted while a platform admin
- * views as the user (`IMPERSONATED`, recorded `impersonating`). Such a token
- * is Ask Moji's and read-only, and better-auth issues no `write` token then
- * (`packages/auth/src/appConnectionGuard.ts`); the handlers refuse it too.
+ * views as the user (`refuseViewAs`: `IMPERSONATED`, recorded
+ * `impersonating`). Such a token is Ask Moji's and read-only, and better-auth
+ * issues no `write` token then (`packages/auth/src/appConnectionGuard.ts`);
+ * the handlers refuse it too.
  */
 
 import { z } from 'zod';
@@ -69,6 +72,7 @@ import {
   assertRowInClassroom,
   noteServiceAudit,
   ok,
+  refuseViewAs,
   requireClassroomCtx,
   scopedNotFound,
   serviceActor,
@@ -76,7 +80,9 @@ import {
 } from './shared.ts';
 
 type LexiconViewer = Awaited<ReturnType<typeof ClassmojiService.lexicon.lexiconViewer>>;
-type LexiconTermView = Awaited<ReturnType<typeof ClassmojiService.lexicon.listTerms>>[number];
+type LexiconTermView = Awaited<
+  ReturnType<typeof ClassmojiService.lexicon.listTerms>
+>['terms'][number];
 
 // ─── Shared pieces ──────────────────────────────────────────────────────────
 
@@ -93,21 +99,8 @@ async function viewerFor(ctx: ToolContext): Promise<LexiconViewer> {
   });
 }
 
-/**
- * No write under View as (a token minted while a platform admin views as the
- * user), as the web refuses one.
- */
-function refuseViewAs(ctx: ToolContext): void {
-  if (ctx.viewer.impersonatedBy) {
-    throw new ToolError(
-      'forbidden',
-      'The class lexicon is read-only while viewing as someone else',
-      'IMPERSONATED',
-      undefined,
-      { refusal: 'impersonating' }
-    );
-  }
-}
+/** No write under View as (a token minted while a platform admin views as the user). */
+const VIEW_AS_REFUSAL = 'The class lexicon is read-only while viewing as someone else';
 
 /** `error`, a refusal, recorded as `role` (the role the lexicon rule read). */
 function recordedAs(error: unknown, role: Role): unknown {
@@ -166,7 +159,8 @@ async function refuseUnknownTerm(termId: string, ctx: ToolContext, role: Role): 
   } catch (error) {
     throw recordedAs(error, role);
   }
-  // In this classroom after all: deleted since the service looked.
+  // A term of this classroom the service did not find: answered as missing,
+  // and not recorded (no other classroom is involved).
   throw scopedNotFound('Term');
 }
 
@@ -254,7 +248,12 @@ interface ListArgs {
   classroom: string;
   q?: string;
   module?: string;
+  limit?: number;
+  offset?: number;
 }
+
+/** Terms one `lexicon_list` call returns unless it names a `limit`. */
+const LIST_DEFAULT_LIMIT = 100;
 
 export const lexiconListTool: ToolDefinition<ListArgs> = {
   name: 'lexicon_list',
@@ -263,23 +262,37 @@ export const lexiconListTool: ToolDefinition<ListArgs> = {
     'Lists the class lexicon: its terms, A to Z, each with its other names (aliases), a short ' +
     'definition, an optional code example, its module, related terms ("see also") and the pages ' +
     'that mark it. `known` is your own "Know it" tick (accepted members only). `q` searches ' +
-    "terms, other names and definitions; `module` keeps one module's terms. Any member.",
+    "terms, other names and definitions; `module` keeps one module's terms. `total` counts " +
+    `every match; \`limit\` (default ${LIST_DEFAULT_LIMIT}, max ` +
+    `${LEXICON_LIMITS.maxTermsPerClassroom}) and \`offset\` page through them. Any member.`,
   scope: 'read',
   roles: MEMBER,
   inputSchema: {
     classroom: classroomArg(),
     q: z.string().max(200).optional().describe('Search text (plain, case-insensitive)'),
     module: uuidString().optional().describe('Module id (from list_modules)'),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(LEXICON_LIMITS.maxTermsPerClassroom)
+      .optional()
+      .describe(
+        `Terms to return (default ${LIST_DEFAULT_LIMIT}, max ${LEXICON_LIMITS.maxTermsPerClassroom})`
+      ),
+    offset: z.number().int().min(0).optional().describe('Terms to skip, for paging'),
   },
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
     const viewer = await viewerFor(ctx);
-    const terms = await ClassmojiService.lexicon.listTerms({
+    const { total, terms } = await ClassmojiService.lexicon.listTerms({
       classroomId,
       viewer,
       userId: ctx.viewer.userId,
       q: args.q ?? null,
       moduleId: args.module ?? null,
+      limit: args.limit ?? LIST_DEFAULT_LIMIT,
+      offset: args.offset ?? 0,
     });
     // View as: the list carries the viewed user's own ticks (an accepted
     // member's), so the read is recorded, as their accepted role. Ids and
@@ -297,7 +310,7 @@ export const lexiconListTool: ToolDefinition<ListArgs> = {
         },
       });
     }
-    return ok({ count: terms.length, terms: terms.map(presentTerm) });
+    return ok({ total, count: terms.length, terms: terms.map(presentTerm) });
   },
 };
 
@@ -336,7 +349,7 @@ export const lexiconTermCreateTool: ToolDefinition<CreateArgs> = {
   },
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
-    refuseViewAs(ctx);
+    refuseViewAs(ctx, VIEW_AS_REFUSAL);
     const viewer = await viewerFor(ctx);
     const role = writerRole(viewer, ctx);
     try {
@@ -400,7 +413,7 @@ export const lexiconTermUpdateTool: ToolDefinition<UpdateArgs> = {
   },
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
-    refuseViewAs(ctx);
+    refuseViewAs(ctx, VIEW_AS_REFUSAL);
     const viewer = await viewerFor(ctx);
     const role = writerRole(viewer, ctx);
     const termId = args.term_id;
@@ -451,7 +464,7 @@ export const lexiconTermDeleteTool: ToolDefinition<DeleteArgs> = {
   },
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
-    refuseViewAs(ctx);
+    refuseViewAs(ctx, VIEW_AS_REFUSAL);
     const viewer = await viewerFor(ctx);
     const role = writerRole(viewer, ctx);
     const { deleted, usedOnPages, audit } = await ClassmojiService.lexicon.deleteTerm({
@@ -493,7 +506,7 @@ export const lexiconKnowSetTool: ToolDefinition<KnowArgs> = {
   },
   handler: async (args, ctx) => {
     const { classroomId } = requireClassroomCtx(ctx);
-    refuseViewAs(ctx);
+    refuseViewAs(ctx, VIEW_AS_REFUSAL);
     const viewer = await viewerFor(ctx);
     // Accepted members only: a pending invite reads the lexicon but keeps no
     // ticks.

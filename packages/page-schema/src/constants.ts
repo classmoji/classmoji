@@ -9,8 +9,8 @@ export const SCHEMA_VERSION = 8;
 
 /**
  * The lexicon's term style: a text run's `styles.term` is the term's id. The
- * same string as `TERM_STYLE` in `@classmoji/utils` (which this package does
- * not depend on; the pages app's parity test pins the two).
+ * style `@classmoji/utils` reads marks by (this package does not depend on
+ * it; the pages app's parity test checks the two agree).
  */
 export const TERM_STYLE_TYPE = 'term' as const;
 

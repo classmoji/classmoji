@@ -1112,7 +1112,8 @@ describe('coded service refusals are reported, not swallowed (S5)', () => {
   // …and `MediaRoutingError` (`USE_MEDIA`), a file the storage router sends to media,
   // `PageContentFormatError` (`PAGE_CONTENT_UNREADABLE`), a page whose
   // saved content.json does not parse, and `PageTermsNotWritableError`
-  // (`TERMS_NOT_WRITABLE`), a page save carrying a lexicon term mark.
+  // (`TERMS_NOT_WRITABLE`), a page save bringing a lexicon term mark the
+  // stored page does not hold.
   it.each([
     'FILE_REFUSED',
     'REPO_FILE_TOO_LARGE',

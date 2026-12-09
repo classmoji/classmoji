@@ -23,7 +23,7 @@ import {
   customBlockConfigs,
   type PageSchema,
 } from '@classmoji/page-schema';
-import { TERM_STYLE } from '@classmoji/utils';
+import { termIdsInBlocks } from '@classmoji/utils';
 
 import { schema as appSchema } from '~/components/editor/blocks/index.tsx';
 import { editingSchema } from '~/components/editor/blocks/editingSchema.ts';
@@ -159,8 +159,15 @@ test.describe('the server page schema matches every app schema', () => {
   });
 
   test('the term style is the one @classmoji/utils reads', () => {
-    expect(TERM_STYLE_TYPE).toBe(TERM_STYLE);
-    expect(Object.keys(server.styleSchema)).toContain(TERM_STYLE);
+    const id = '0b6d7a52-3c1e-4d8f-9a2b-6f1e2d3c4b5a';
+    const marked = [
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'x', styles: { [TERM_STYLE_TYPE]: id } }],
+      },
+    ];
+    expect(termIdsInBlocks(marked)).toEqual([id]);
+    expect(Object.keys(server.styleSchema)).toContain(TERM_STYLE_TYPE);
   });
 
   test('every custom block config is the one the app renders', () => {

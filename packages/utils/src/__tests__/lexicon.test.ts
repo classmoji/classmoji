@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { hasTermStyles, LEXICON_LIMITS, TERM_STYLE, termIdsInBlocks } from '../lexicon.ts';
+import {
+  addsTermMarks,
+  blocksOpsBringIn,
+  hasTermStyles,
+  isTermId,
+  LEXICON_LIMITS,
+  termIdsInBlocks,
+} from '../lexicon.ts';
 import * as barrel from '../index.ts';
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -117,12 +124,83 @@ describe('hasTermStyles', () => {
   });
 });
 
+describe('isTermId', () => {
+  it('takes a uuid, whatever its case, and nothing else', () => {
+    expect(isTermId(A)).toBe(true);
+    expect(isTermId('ABCDEF12-3456-4789-8ABC-DEF123456789')).toBe(true);
+    for (const bad of ['', 'x', `${A} `, 42, null, undefined, { id: A }]) {
+      expect(isTermId(bad)).toBe(false);
+    }
+  });
+});
+
+describe('addsTermMarks', () => {
+  const doc = (...items: unknown[]) => [{ type: 'paragraph', content: items }];
+
+  it('is false when the incoming blocks carry no term style', () => {
+    expect(addsTermMarks(doc({ type: 'text', text: 'x', styles: {} }), [])).toBe(false);
+    expect(addsTermMarks([], doc(term('x', A)))).toBe(false);
+  });
+
+  it('is false when every incoming mark is one the held document carries', () => {
+    const held = [
+      {
+        type: 'table',
+        content: {
+          type: 'tableContent',
+          rows: [{ cells: [{ type: 'tableCell', content: [term('t', A)] }] }],
+        },
+      },
+      { type: 'paragraph', content: [term('x', 'garbage')] },
+    ];
+    expect(addsTermMarks(doc(term('a', A), term('b', A), term('c', 'garbage')), held)).toBe(false);
+  });
+
+  it('is true for a term id the held document does not mark', () => {
+    expect(addsTermMarks(doc(term('a', A), term('b', B)), doc(term('a', A)))).toBe(true);
+    expect(addsTermMarks(doc(term('a', A)), null)).toBe(true);
+  });
+
+  it('is true for a malformed value the held document does not carry', () => {
+    expect(addsTermMarks(doc(term('a', 'garbage')), doc(term('a', A)))).toBe(true);
+    expect(addsTermMarks(doc(term('a', true)), doc(term('a', 'true')))).toBe(true);
+    // Exactly as written: a term id in another case is another value.
+    const lettered = 'abcdef12-3456-4789-8abc-def123456789';
+    expect(addsTermMarks(doc(term('a', lettered.toUpperCase())), doc(term('a', lettered)))).toBe(
+      true
+    );
+  });
+});
+
+describe('blocksOpsBringIn', () => {
+  it("collects updates' block and inserts' and replace_alls' blocks, in order", () => {
+    const [a, b, c] = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    expect(
+      blocksOpsBringIn([
+        { op: 'update', id: 'a', block: a },
+        { op: 'move', id: 'x', position: { at: 'end' } },
+        { op: 'delete', id: 'y' },
+        { op: 'insert', blocks: [b], position: { at: 'end' } },
+        { op: 'replace_all', blocks: [c] },
+      ])
+    ).toEqual([a, b, c]);
+  });
+
+  it('brings nothing for malformed input', () => {
+    expect(blocksOpsBringIn(null)).toEqual([]);
+    expect(blocksOpsBringIn({ op: 'update', block: {} })).toEqual([]);
+    expect(blocksOpsBringIn([null, 7, 'x', { op: 'insert', blocks: 'no' }])).toEqual([]);
+  });
+});
+
 describe('exports', () => {
   it('are reachable from the barrel', () => {
     expect(barrel.termIdsInBlocks).toBe(termIdsInBlocks);
     expect(barrel.hasTermStyles).toBe(hasTermStyles);
+    expect(barrel.addsTermMarks).toBe(addsTermMarks);
+    expect(barrel.blocksOpsBringIn).toBe(blocksOpsBringIn);
+    expect(barrel.isTermId).toBe(isTermId);
     expect(barrel.LEXICON_LIMITS).toBe(LEXICON_LIMITS);
-    expect(TERM_STYLE).toBe('term');
   });
 
   it('pins the limits', () => {

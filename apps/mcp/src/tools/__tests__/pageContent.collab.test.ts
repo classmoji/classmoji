@@ -586,36 +586,64 @@ describe('live apply', () => {
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
-  it('refuses a lexicon term mark before asking the live service anything', async () => {
-    await expect(
+  describe('lexicon term marks, against the live page the apply read', () => {
+    const TERM_ID = '0b6d7a52-3c1e-4d8f-9a2b-6f1e2d3c4b5a';
+    const OTHER_TERM_ID = '1c7e8b63-4d2f-4e9a-8b3c-7a2f3e4d5c6b';
+    const markedP1 = (termId: string) => ({
+      id: 'p1',
+      type: 'paragraph',
+      props: {},
+      content: [{ type: 'text', text: 'closure', styles: { term: termId } }],
+    });
+    const applyUpdate = (block: unknown) =>
       pageContentApplyTool.handler(
         {
           classroom: 'org/x',
           page_id: PAGE_ID,
           expected_sha: 'live:1.7',
-          ops: [
-            {
-              op: 'update',
-              id: 'p1',
-              block: {
-                type: 'paragraph',
-                content: [
-                  {
-                    type: 'text',
-                    text: 'closure',
-                    styles: { term: '0b6d7a52-3c1e-4d8f-9a2b-6f1e2d3c4b5a' },
-                  },
-                ],
-              },
-            },
-          ],
+          ops: [{ op: 'update', id: 'p1', block } as never],
         },
         CTX
-      )
-    ).rejects.toMatchObject({ kind: 'invalid_params', code: 'TERMS_NOT_WRITABLE' });
-    expect(calls).toEqual([]);
-    expect(mocks.savePageContent).not.toHaveBeenCalled();
-    expect(mocks.auditCreate).not.toHaveBeenCalled();
+      );
+    /** A live page whose p1 already marks TERM_ID. */
+    const liveWithMark = () =>
+      route('GET', 'snapshot', () => ({
+        status: 200,
+        body: {
+          epoch: 1,
+          version: 7,
+          live: true,
+          content: { blocks: [LIVE_BLOCKS()[0], markedP1(TERM_ID)], coverImage: null },
+        },
+      }));
+
+    it('refuses a mark the live page does not hold, sending nothing', async () => {
+      await expect(applyUpdate(markedP1(TERM_ID))).rejects.toMatchObject({
+        kind: 'invalid_params',
+        code: 'TERMS_NOT_WRITABLE',
+        message: "Nothing was written: term marks can't be added to pages yet.",
+      });
+      expect(calls.map(call => call.method)).toEqual(['GET']);
+      expect(mocks.savePageContent).not.toHaveBeenCalled();
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+    });
+
+    it('sends an edit that keeps a mark the live page holds', async () => {
+      liveWithMark();
+      const result = parse(
+        await applyUpdate({ ...markedP1(TERM_ID), props: { textAlignment: 'center' } })
+      );
+      expect(result.committed_to).toBe('live');
+      expect(calls.some(call => call.method === 'POST')).toBe(true);
+    });
+
+    it('refuses a new term id beside one the live page holds', async () => {
+      liveWithMark();
+      await expect(applyUpdate(markedP1(OTHER_TERM_ID))).rejects.toMatchObject({
+        code: 'TERMS_NOT_WRITABLE',
+      });
+      expect(calls.some(call => call.method === 'POST')).toBe(false);
+    });
   });
 
   it('says the live service is down rather than writing git', async () => {

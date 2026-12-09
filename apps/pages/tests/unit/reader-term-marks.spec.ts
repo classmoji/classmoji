@@ -4,8 +4,8 @@
  * render mount).
  *
  * The term is the first mark in every schema, so a term over bold or linked
- * text draws as ONE `span.lx-term` around them, not one per run. For now the
- * span is all there is: no underline, no card.
+ * text draws as ONE `span.lx-term` around them, not one per run. The span is
+ * all there is: no underline, no card.
  */
 import { test, expect } from '@playwright/test';
 
@@ -60,7 +60,7 @@ for (const surface of ['site', 'app', 'render'] as const) {
     const coded = page.locator(`span.lx-term[data-term-id="${TERM}"]`, { hasText: 'useEffect' });
     await expect(coded.locator('code')).toHaveText('useEffect');
 
-    // No underline yet.
+    // No underline.
     expect(await first.evaluate(span => getComputedStyle(span).textDecorationLine)).toBe('none');
   });
 }

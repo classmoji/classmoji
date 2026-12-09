@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import type { Role } from '@classmoji/database/client';
 import { ToolError } from '../../mcp/errors.ts';
 import { toolAnnotations, type ToolContext, type ToolDefinition } from '../../mcp/registry.ts';
@@ -383,8 +384,10 @@ async function refusalOf(run: () => Promise<unknown>) {
   return { error: error.kind, code: error.code, message: error.message, refusal: error.refusal };
 }
 
-const list = (ctx: ToolContext, args: { q?: string; module?: string } = {}) =>
-  call(lexiconListTool, { classroom: 'org/a', ...args }, ctx);
+const list = (
+  ctx: ToolContext,
+  args: { q?: string; module?: string; limit?: number; offset?: number } = {}
+) => call(lexiconListTool, { classroom: 'org/a', ...args }, ctx);
 
 type TermOut = {
   id: string;
@@ -635,6 +638,34 @@ describe('lexicon_list', () => {
     ).toEqual([TERM_CLOSURE]);
     // Another classroom's module keeps nothing.
     expect(termsOf(await list(ctxFor(STUDENT_A, 'STUDENT'), { module: MOD_B }))).toEqual([]);
+  });
+
+  it('pages A to Z with limit and offset, the total counting every match', async () => {
+    const ctx = ctxFor(STUDENT_A, 'STUDENT');
+    const all = await list(ctx);
+    expect(all).toMatchObject({ total: 3, count: 3 });
+
+    const first = await list(ctx, { limit: 2 });
+    expect(first).toMatchObject({ total: 3, count: 2 });
+    expect(termsOf(first).map(t => t.term)).toEqual(['Arity', 'Closure']);
+
+    const rest = await list(ctx, { limit: 2, offset: 2 });
+    expect(rest).toMatchObject({ total: 3, count: 1 });
+    expect(termsOf(rest).map(t => t.term)).toEqual(['Hoisting']);
+
+    expect(await list(ctx, { offset: 3 })).toMatchObject({ total: 3, count: 0, terms: [] });
+    // The search narrows the total too.
+    expect(await list(ctx, { q: 'closures', limit: 1 })).toMatchObject({ total: 1, count: 1 });
+  });
+
+  it('takes a limit from 1 to 500 and an offset from 0', () => {
+    const schema = z.object(lexiconListTool.inputSchema);
+    for (const bad of [{ limit: 0 }, { limit: 501 }, { limit: 1.5 }, { offset: -1 }]) {
+      expect(schema.safeParse({ classroom: 'org/a', ...bad }).success, JSON.stringify(bad)).toBe(
+        false
+      );
+    }
+    expect(schema.safeParse({ classroom: 'org/a', limit: 500, offset: 0 }).success).toBe(true);
   });
 
   it('writes no audit row', async () => {
@@ -1215,6 +1246,17 @@ describe('View as (a token minted while a platform admin views as the user)', ()
       }),
     ]);
     expect(JSON.stringify(auditRows)).not.toContain('SECRET-SEARCH');
+  });
+
+  it('counts only the terms a page returns in the VIEW row', async () => {
+    const payload = await list(viewingAs(STUDENT_A, 'STUDENT'), { limit: 1, offset: 1 });
+    expect(payload).toMatchObject({ total: 3, count: 1 });
+    expect(auditRows).toEqual([
+      expect.objectContaining({
+        action: 'VIEW',
+        data: expect.objectContaining({ tool: 'lexicon_list', term_count: 1 }),
+      }),
+    ]);
   });
 
   it('records the read as the accepted role, not a pending higher invite', async () => {
