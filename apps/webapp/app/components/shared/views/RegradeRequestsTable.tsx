@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Table, Button, Tag } from 'antd';
+import { Table, Tag } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import dayjs from 'dayjs';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { IconEye } from '@tabler/icons-react';
@@ -386,7 +387,7 @@ const RegradeRequestsTable = ({
         {isStudent && (
           <Button
             onClick={() => navigate(`/student/${classSlug}/regrade-requests/new`)}
-            type="primary"
+            variant="primary"
             data-tour="regrade-new"
           >
             Request regrade/resubmit

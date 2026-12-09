@@ -1,4 +1,5 @@
-import { Button, Tooltip } from 'antd';
+import { Tooltip } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import {
   BUTTON_TEXT,
   HINT_COST,
@@ -85,7 +86,7 @@ function NextStepButtons({
         {has('try_again') && (
           <Tooltip title={hintCostTooltip(cost)}>
             <Button
-              size="small"
+              className="btn-sm"
               data-testid="quiz-try-again"
               disabled={!canAct}
               onClick={canAct ? () => onAction!(BUTTON_TEXT.try_again, 'try_again') : undefined}
@@ -96,8 +97,8 @@ function NextStepButtons({
         )}
         {has('next') && (
           <Button
-            type={questionOpen ? 'default' : 'primary'}
-            size="small"
+            variant={questionOpen ? 'default' : 'primary'}
+            className="btn-sm"
             data-testid="quiz-next"
             disabled={!canAct}
             onClick={canAct ? () => onAction!(BUTTON_TEXT.next, 'next') : undefined}
