@@ -183,7 +183,10 @@ describe('settings.general action: change email', () => {
     mocks.userFindFirst.mockImplementation(async ({ where }: { where: { email: unknown } }) =>
       JSON.stringify(where.email).includes('taken') ? { id: 'someone-else' } : null
     );
-    expect(await post(body)).toEqual({ error: 'Too many attempts. Try again later.' });
+    expect(await post(body)).toEqual({
+      error: 'Too many attempts. Try again later.',
+      limited: true,
+    });
     expect(mocks.userFindFirst).not.toHaveBeenCalled();
     expect(mocks.sendCode).not.toHaveBeenCalled();
     expect(mocks.consumeCode).not.toHaveBeenCalled();

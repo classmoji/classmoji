@@ -98,12 +98,13 @@ export const action = async ({ request }: Route.ActionArgs) => {
   }
 
   // The two email change steps are rate limited per user, before either runs
-  // (emailChangeRate.server.ts).
+  // (emailChangeRate.server.ts). `limited` says nothing about a code, so the
+  // page keeps whatever step it is on.
   if (
     (body.intent === 'send-code' || body.intent === 'change-email') &&
     !(await allowEmailChangeStep(userId))
   ) {
-    return { error: EMAIL_CHANGE_LIMIT_MESSAGE };
+    return { error: EMAIL_CHANGE_LIMIT_MESSAGE, limited: true };
   }
 
   if (body.intent === 'send-code') {
@@ -169,7 +170,7 @@ const linkButton = 'text-xs font-medium text-accent hover:underline cursor-point
 const SettingsGeneral = () => {
   const { user, setUser } = useStore();
 
-  const codeFetcher = useFetcher<{ codeSent?: boolean; error?: string }>();
+  const codeFetcher = useFetcher<{ codeSent?: boolean; limited?: boolean; error?: string }>();
   const saveFetcher = useFetcher<{ changed?: boolean; error?: string }>();
   const callout = useCallout();
   const schoolIdFetcher = useFetcher<{ schoolIdSaved?: boolean; error?: string }>();
@@ -180,9 +181,30 @@ const SettingsGeneral = () => {
   const [newEmail, setNewEmail] = useState('');
   const [code, setCode] = useState('');
   const [changedTo, setChangedTo] = useState<string | null>(null);
+  // The code step opens when a code is sent and stays open through a refused
+  // Resend that says nothing about the code (`limited`); a send refused for
+  // another reason closes it unless a code is still live (`codeSent`).
+  const [codeSent, setCodeSent] = useState(false);
+  // The error shown is the one of the request that finished last.
+  const [lastAnswer, setLastAnswer] = useState<'code' | 'save' | null>(null);
 
-  const codeSent = codeFetcher.data?.codeSent === true;
-  const error = saveFetcher.data?.error ?? codeFetcher.data?.error;
+  useEffect(() => {
+    if (codeFetcher.state !== 'idle' || !codeFetcher.data) return;
+    setLastAnswer('code');
+    if (codeFetcher.data.codeSent) setCodeSent(true);
+    else if (!codeFetcher.data.limited) setCodeSent(false);
+  }, [codeFetcher.state, codeFetcher.data]);
+
+  useEffect(() => {
+    if (saveFetcher.state === 'idle' && saveFetcher.data) setLastAnswer('save');
+  }, [saveFetcher.state, saveFetcher.data]);
+
+  const error =
+    lastAnswer === 'save'
+      ? saveFetcher.data?.error
+      : lastAnswer === 'code'
+        ? codeFetcher.data?.error
+        : undefined;
   const sending = codeFetcher.state !== 'idle';
   const saving = saveFetcher.state !== 'idle';
 
@@ -216,6 +238,8 @@ const SettingsGeneral = () => {
       setEditing(false);
       setNewEmail('');
       setCode('');
+      setCodeSent(false);
+      setLastAnswer(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saveFetcher.state, saveFetcher.data]);
@@ -238,6 +262,8 @@ const SettingsGeneral = () => {
     setEditing(false);
     setNewEmail('');
     setCode('');
+    setCodeSent(false);
+    setLastAnswer(null);
   };
 
   return (

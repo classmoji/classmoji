@@ -8,7 +8,9 @@
  *     count;
  *   - over the limit either step is refused with one plain line, whatever
  *     the address, and runs nothing of the step;
+ *   - a sequential run gets exactly the limit through, then is refused;
  *   - requests sent at once never get more than the limit through;
+ *   - an attempt older than the hour no longer counts;
  *   - one user's count does not limit another user;
  *   - the count's rows name no address.
  *
@@ -65,6 +67,7 @@ describe.skipIf(!RUN)('settings: the email change steps are rate limited per use
   let asker: string;
   let other: string;
   let burst: string;
+  let stale: string;
   const userIds: string[] = [];
 
   beforeAll(async () => {
@@ -75,12 +78,13 @@ describe.skipIf(!RUN)('settings: the email change steps are rate limited per use
       `asker@elsewhere-${suite}.test`,
       `other@elsewhere-${suite}.test`,
       `burst@elsewhere-${suite}.test`,
+      `stale@elsewhere-${suite}.test`,
       HELD,
     ]) {
       const { id } = await prisma.user.create({ data: { email }, select: { id: true } });
       userIds.push(id);
     }
-    [asker, other, burst] = userIds;
+    [asker, other, burst, stale] = userIds;
     // The first import of the route builds its whole module graph.
   }, 60_000);
 
@@ -108,7 +112,7 @@ describe.skipIf(!RUN)('settings: the email change steps are rate limited per use
     });
 
   const IN_USE = { error: 'This email is already in use by another account.' };
-  const LIMITED = () => ({ error: limit.EMAIL_CHANGE_LIMIT_MESSAGE });
+  const LIMITED = () => ({ error: limit.EMAIL_CHANGE_LIMIT_MESSAGE, limited: true });
 
   it('answers as before under the limit, counting every attempt across both steps', async () => {
     const max = limit.EMAIL_CHANGE_STEPS_PER_USER;
@@ -152,12 +156,36 @@ describe.skipIf(!RUN)('settings: the email change steps are rate limited per use
     const answers = await Promise.all(
       Array.from({ length: 60 }, () => post(burst, { intent: 'send-code', email: HELD }))
     );
+
     const through = answers.filter(a => JSON.stringify(a) === JSON.stringify(IN_USE));
     const refused = answers.filter(a => JSON.stringify(a) === JSON.stringify(LIMITED()));
     expect(through.length + refused.length).toBe(60);
+    // What the limiter guarantees: never more than the limit, each counted once.
     expect(through.length).toBeLessThanOrEqual(limit.EMAIL_CHANGE_STEPS_PER_USER);
     expect(stepsRun.count).toBe(through.length);
-    expect((await rowsOf(burst)).length).toBe(through.length);
+    expect(await rowsOf(burst)).toHaveLength(through.length);
+  });
+
+  it('no longer counts an attempt older than the hour', async () => {
+    const identifier = limit.emailChangeStepKey(stale);
+    const max = limit.EMAIL_CHANGE_STEPS_PER_USER;
+    const rows = (expiresAt: Date) =>
+      Array.from({ length: max }, () => ({ identifier, value: '', expires_at: expiresAt }));
+
+    // A full hour of attempts that have all stopped counting.
+    await prisma.verification.createMany({ data: rows(new Date(Date.now() - 1000)) });
+    expect(await post(stale, { intent: 'send-code', email: HELD })).toEqual(IN_USE);
+    // The old rows are gone; the new attempt is the only one counted.
+    expect(await rowsOf(stale)).toHaveLength(1);
+
+    // A full hour of attempts that still count.
+    await prisma.verification.deleteMany({ where: { identifier } });
+    await prisma.verification.createMany({
+      data: rows(new Date(Date.now() + limit.EMAIL_CHANGE_STEPS_WINDOW_MS)),
+    });
+    expect(await post(stale, { intent: 'send-code', email: HELD })).toEqual(LIMITED());
+    // The refused attempt took its own row back out.
+    expect(await rowsOf(stale)).toHaveLength(max);
   });
 
   it("does not limit another user, and the count's rows name no address", async () => {
