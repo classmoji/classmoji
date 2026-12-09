@@ -15,6 +15,7 @@
 
 import { HEADING_LEVEL_PROBLEM } from '@classmoji/page-schema/sections';
 import type { PageContentProblem } from '@classmoji/page-schema/server';
+import { hasTermStyles } from '@classmoji/utils';
 import { ToolError } from '../mcp/errors.ts';
 
 type Validate = (blocks: unknown) => PageContentProblem[];
@@ -174,4 +175,30 @@ export async function assertWritablePageContent(prior: unknown[], next: unknown[
   const problems = await newContentProblems(prior, next);
   if (problems.length === 0) return;
   throw invalidContentError(problems, 'Fix the blocks named and retry.');
+}
+
+/**
+ * The blocks an op brings in: an update's block, an insert's or a
+ * replace_all's blocks. Move and delete bring none.
+ */
+function incomingBlocks(op: unknown): unknown[] {
+  if (!op || typeof op !== 'object') return [];
+  const { block, blocks } = op as { block?: unknown; blocks?: unknown };
+  return [...(block === undefined ? [] : [block]), ...(Array.isArray(blocks) ? blocks : [])];
+}
+
+/**
+ * Refuse (TERMS_NOT_WRITABLE, nothing written) ops whose blocks carry a
+ * lexicon term mark (`styles.term`), whatever its value. Terms cannot be
+ * written yet: a service whose page schema lacks the style empties the whole
+ * block when it reads one from a live document.
+ */
+export function assertNoTermStyles(ops: readonly unknown[]): void {
+  if (!ops.some(op => hasTermStyles(incomingBlocks(op)))) return;
+  throw new ToolError(
+    'invalid_params',
+    'Nothing was written: lexicon terms cannot be written yet. Remove every `term` text ' +
+      'style from the blocks and retry.',
+    'TERMS_NOT_WRITABLE'
+  );
 }

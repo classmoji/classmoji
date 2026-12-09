@@ -18,10 +18,12 @@ import { test, expect } from '@playwright/test';
 import { BlockNoteEditor, BlockNoteSchema } from '@blocknote/core';
 import {
   SCHEMA_VERSION,
+  TERM_STYLE_TYPE,
   createPageSchema,
   customBlockConfigs,
   type PageSchema,
 } from '@classmoji/page-schema';
+import { TERM_STYLE } from '@classmoji/utils';
 
 import { schema as appSchema } from '~/components/editor/blocks/index.tsx';
 import { editingSchema } from '~/components/editor/blocks/editingSchema.ts';
@@ -116,16 +118,49 @@ test.describe('the server page schema matches every app schema', () => {
   // BlockNote's own style rules, unchanged: inline code excludes every other
   // formatting mark and the link. Content is judged by these rules
   // (`validatePageBlocks`); a schema that relaxed them would let the editor
-  // write runs no other schema can load.
-  test('every schema keeps BlockNote’s stock mark rules', () => {
+  // write runs no other schema can load. The one addition is the lexicon's
+  // term, in BlockNote's annotation group: it excludes only itself, and
+  // nothing else excludes it (inline code included).
+  test('every schema keeps BlockNote’s stock mark rules, plus the term', () => {
     const stock = markNames(BlockNoteSchema.create() as unknown as AnySchema);
     expect(stock).toContain(
       'code excludes backgroundColor,bold,code,italic,link,strike,textColor,underline'
     );
+    const expected = [...stock, 'term excludes term'].sort();
     const all: Array<[string, AnySchema]> = [['server schema', server], ...appSchemas];
     for (const [name, schema] of all) {
-      expect(markNames(schema), name).toEqual(stock);
+      expect(markNames(schema), name).toEqual(expected);
     }
+  });
+
+  // ProseMirror nests marks in schema order: the term first means a term over
+  // bold, italic or linked text draws as one element around them. Every
+  // schema must order its marks the same way, and the term must behave alike
+  // (not inclusive, annotation group, no HTML parse rule).
+  test('every schema orders its marks the same, the term first', () => {
+    const serverPm = pmSchemaOf(server);
+    const order = Object.keys(serverPm.marks);
+    expect(order[0]).toBe(TERM_STYLE_TYPE);
+    expect(order.indexOf(TERM_STYLE_TYPE)).toBeLessThan(order.indexOf('link'));
+    for (const [name, schema] of appSchemas) {
+      const pm = pmSchemaOf(schema);
+      expect(Object.keys(pm.marks), name).toEqual(order);
+      const term = pm.marks[TERM_STYLE_TYPE].spec;
+      // No parse rule: nothing pasted into the editor becomes a term.
+      expect(
+        { group: term.group, inclusive: term.inclusive, parseDOM: term.parseDOM },
+        name
+      ).toEqual({
+        group: 'annotation',
+        inclusive: false,
+        parseDOM: [],
+      });
+    }
+  });
+
+  test('the term style is the one @classmoji/utils reads', () => {
+    expect(TERM_STYLE_TYPE).toBe(TERM_STYLE);
+    expect(Object.keys(server.styleSchema)).toContain(TERM_STYLE);
   });
 
   test('every custom block config is the one the app renders', () => {

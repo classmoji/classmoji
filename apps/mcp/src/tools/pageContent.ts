@@ -59,6 +59,7 @@ import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition, ToolResult } from '../mcp/registry.ts';
 import { renderAfterPageApply } from './pageRender.ts';
 import {
+  assertNoTermStyles,
   assertWritablePageContent,
   invalidContentError,
   newContentProblems,
@@ -809,6 +810,8 @@ export const pageContentApplyTool: ToolDefinition<PageContentApplyArgs> = {
 /** page_content_apply itself; `render: true` is layered on by the handler above. */
 async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Promise<ToolResult> {
   const page = await loadPageWithRepoInClassroom(args.page_id, ctx);
+  // Before any path (live, main, preview) reads or writes anything else.
+  assertNoTermStyles(args.ops);
 
   // Live editing: 'live' goes into the live document through the collab
   // server; git main is only its checkpoint and is never written here.

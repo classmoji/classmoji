@@ -586,6 +586,38 @@ describe('live apply', () => {
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
+  it('refuses a lexicon term mark before asking the live service anything', async () => {
+    await expect(
+      pageContentApplyTool.handler(
+        {
+          classroom: 'org/x',
+          page_id: PAGE_ID,
+          expected_sha: 'live:1.7',
+          ops: [
+            {
+              op: 'update',
+              id: 'p1',
+              block: {
+                type: 'paragraph',
+                content: [
+                  {
+                    type: 'text',
+                    text: 'closure',
+                    styles: { term: '0b6d7a52-3c1e-4d8f-9a2b-6f1e2d3c4b5a' },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        CTX
+      )
+    ).rejects.toMatchObject({ kind: 'invalid_params', code: 'TERMS_NOT_WRITABLE' });
+    expect(calls).toEqual([]);
+    expect(mocks.savePageContent).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
   it('says the live service is down rather than writing git', async () => {
     route('POST', 'ops', () => 'network-error');
     await expect(

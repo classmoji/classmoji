@@ -5,7 +5,14 @@
  * whose schema version differs: a participant with a different schema deletes
  * the blocks it does not know, for everyone in the room.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
+
+/**
+ * The lexicon's term style: a text run's `styles.term` is the term's id. The
+ * same string as `TERM_STYLE` in `@classmoji/utils` (which this package does
+ * not depend on; the pages app's parity test pins the two).
+ */
+export const TERM_STYLE_TYPE = 'term' as const;
 
 /**
  * The Y.XmlFragment the page's blocks live in. BlockNote's server-util and

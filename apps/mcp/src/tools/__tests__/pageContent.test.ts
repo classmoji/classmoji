@@ -1234,6 +1234,100 @@ describe('page_content_apply refuses content the page editor cannot open', () =>
   });
 });
 
+// ─── page_content_apply: lexicon terms are not writable yet ─────────────────
+
+describe('page_content_apply refuses lexicon term marks', () => {
+  const TERM_ID = '0b6d7a52-3c1e-4d8f-9a2b-6f1e2d3c4b5a';
+  const run = (text: string, styles: Record<string, unknown> = {}) => ({
+    type: 'text',
+    text,
+    styles,
+  });
+
+  /** The refusal: an invalid-input error, nothing read, written or audited. */
+  async function refused(args: Record<string, unknown>) {
+    const error = await pageContentApplyTool
+      .handler(
+        { classroom: 'org/x', page_id: PAGE_ID, expected_sha: 'sha-1', ...args } as never,
+        CTX
+      )
+      .then(
+        () => null,
+        (e: unknown) => e as { kind: string; code: string; message: string }
+      );
+    expect(error).toMatchObject({ kind: 'invalid_params', code: 'TERMS_NOT_WRITABLE' });
+    expect(error?.message).toMatch(/^Nothing was written: lexicon terms cannot be written yet/);
+    expect(mocks.loadPageContent).not.toHaveBeenCalled();
+    expect(mocks.ensurePreviewBranch).not.toHaveBeenCalled();
+    expect(mocks.savePageContent).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  }
+
+  it('an update whose block marks a term', async () => {
+    await refused({
+      ops: [
+        {
+          op: 'update',
+          id: 'h1',
+          block: { type: 'paragraph', content: [run('A '), run('closure', { term: TERM_ID })] },
+        },
+      ],
+    });
+  });
+
+  it('inserted blocks: a term inside a link, in a child, in a table cell, with any value', async () => {
+    const cases: unknown[] = [
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'link', href: 'https://react.dev', content: [run('hook', { term: TERM_ID })] },
+        ],
+      },
+      {
+        type: 'bulletListItem',
+        content: [run('top')],
+        children: [{ type: 'paragraph', content: [run('x', { term: 'not-a-uuid' })] }],
+      },
+      {
+        type: 'table',
+        content: {
+          type: 'tableContent',
+          rows: [{ cells: [{ type: 'tableCell', content: [run('state', { term: TERM_ID })] }] }],
+        },
+      },
+    ];
+    for (const block of cases) {
+      await refused({
+        mode: 'live',
+        ops: [{ op: 'insert', position: { at: 'end' }, blocks: [block] }],
+      });
+    }
+  });
+
+  it('a replace_all, behind ops that bring none', async () => {
+    await refused({
+      ops: [
+        { op: 'move', id: 'h1', position: { at: 'end' } },
+        {
+          op: 'replace_all',
+          blocks: [{ type: 'paragraph', content: [run('t', { term: TERM_ID })] }],
+        },
+      ],
+    });
+  });
+
+  it('a term already on the page does not block an edit that brings none', async () => {
+    mocks.loadPageContent.mockResolvedValue(
+      jsonContent([
+        ...DOC(),
+        { id: 'old', type: 'paragraph', content: [run('t', { term: TERM_ID })] },
+      ])
+    );
+    const payload = parse(await pageContentApplyTool.handler(APPLY_ARGS, CTX));
+    expect(payload.success).toBe(true);
+  });
+});
+
 // ─── page_preview_accept ─────────────────────────────────────────────────────
 
 describe('page_preview_accept', () => {
