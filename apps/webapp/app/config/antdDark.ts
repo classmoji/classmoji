@@ -49,6 +49,10 @@ const darkTheme = {
       colorBgContainer: BRAND,
       colorText: BRAND_TEXT,
       colorBorder: BRAND,
+      // Button's `algorithm: true` derives its real hover colour straight
+      // from colorPrimary with antd's own lighten/darken, ignoring these
+      // keys entirely (see config/antd.ts) — the real fix is antd.css's CSS
+      // variable override, not a token here.
       colorBgContainerHover: BRAND_LIGHT,
       colorTextHover: BRAND_TEXT,
       colorBorderHover: BRAND_LIGHT,

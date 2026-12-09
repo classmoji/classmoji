@@ -258,24 +258,6 @@ html[data-theme='dark'] .evt:hover {
   border-color: transparent;
 }
 
-/* .btn is transparent everywhere now (see above), so it never needs this —
-   but a real antd Button (.ant-btn-color-default; Modal/Drawer/Popover/
-   Dropdown stay genuinely antd per the Design Language's surface split) is
-   still filled by antd's own theme, and that fill still needs antd's real
-   gray tint for separation on a surface that's already white. Real
-   container classes confirmed live, not guessed: antd 6 renamed every one
-   of these from the v5 names (modal/drawer/popover "-content" ->
-   "-container"/"-section"). */
-.card .ant-btn-color-default,
-.panel .ant-btn-color-default,
-.ant-modal-container .ant-btn-color-default,
-.ant-drawer-section .ant-btn-color-default,
-.ant-popover-container .ant-btn-color-default,
-.ant-dropdown-menu .ant-btn-color-default {
-  --btn-bg: #f7f8fa;
-  background-color: #f7f8fa;
-}
-
 /* Small size — a compact secondary that reads as its own thing (toolbar
    row actions like Export CSV, Release final grades, Breakpoints), not
    just a shrunk default .btn: antd has no small-Button spec to match, so
