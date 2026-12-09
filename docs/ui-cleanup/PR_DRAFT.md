@@ -59,10 +59,20 @@ Unifies every chip/pill/badge-like status treatment in the webapp (and the admin
 - The AI settings page's "Using classroom key"/"Using system defaults" API-key badges were antd `Badge` components abused to render arbitrary raw-Tailwind capsules, and its "Pro" marker on AI Quizzes was its own one-off amber capsule; all three are now `.pill-mint`/`.pill-indigo`/`.pill-orchid`, the last matching `ProPill`/`MaintainerBadge` elsewhere.
 - The forms app (`apps/pages`, a separate origin from the webapp) had its own raw-Tailwind-literal capsules for a form's Access badge (builder and list pages) and the list's Status select — none of them reading the shared tokens, since this app can't load `components.css` and only copies a hand-picked subset of hue tokens locally. Migrated both to the chip-status recipe and added the missing Mint/Indigo/Honey/chip-neutral tokens to that local copy (which, as a side effect, also fixes `CommentItem.tsx`'s "TA" role badge — silently broken the same way). Extracted the repeated markup into a shared `BorderedChip` component. The Status select further needed its real `<select>` made invisible and purely functional, with a plain pill span painting the look: Chromium reserves internal space for its own (removed) dropdown arrow that CSS padding can't reach, and Mantine's unlayered form-control reset beats any Tailwind utility class regardless of import order.
 - A student's own "Regrade requested" badge (`QuizStudentRegrade.tsx`) was a raw Tailwind `sky-500` span that a second review pass caught as never migrated, unlike every sibling surface that already reads `pill-indigo` for the same status — a student saw a different color than staff for their own request. Now `pill pill-indigo`, matching the rest.
+- `DraftPill.tsx` (already on the Honey token from the sibling `chore/ui-cleanup-misc` PR) kept its own ad hoc `rounded` shape instead of the real Pill capsule; now `pill pill-honey`. The website settings page's certificate status chip (`admin.$class.settings.website`) had its own 5-tone ad hoc palette (active/issuing/pending/unknown/manual); mapped onto the shared hues as a Pill — Mint/Indigo/Amber/Neutral — matching the AI settings page's own single-badge status indicators.
 
 ## Why?
 
 A background sweep for a different fix (why the same "Published" tag kept showing the old antd look in two different places) turned up 50+ distinct chip/pill/badge treatments across the webapp and admin app — duplicated color maps, inconsistent shapes for the same semantic state, and several outright reinventions of logic a shared component already had (a `LateCell` that copy-pasted `LateChip`'s classes instead of importing it, three independent pass/fail-badge implementations for autograding, two different "Not submitted" hues on the same person's submission). Each one is a tiny design or maintenance smell on its own; together they meant no single place controlled what a status indicator looked like. This PR is that single place.
+
+## Left open
+
+Four smaller findings from the same sweep, deliberately not resolved here — each needs a decision, not just a token swap:
+
+- **Feedback-board statuses render as a real `.chip` variant for staff (admin's feedback view) but as plain emoji+text with no chip styling at all on the public board.** Same status, two different presentations depending on audience — intentional (public visitors don't need the staff vocabulary) or worth reconciling?
+- **The `Chip`/`StatusChip` package component (`packages/ui-components`) still has zero real call sites.** Every real chip in the app applies the raw `chip chip-<hue>` classes directly rather than importing it — true before this PR and true after, just renamed along the way (`StatusPill` → `StatusChip`). Worth actually wiring real call sites onto it, or deleting it as dead weight?
+- **`Label.tsx`** (`apps/webapp/app/components/ui/display/Label.tsx`), the one stark solid-saturated-fill outlier flagged in the original chip audit, turns out to have **zero real call sites** anywhere in the app (checked direct imports, the `~/components` barrel re-export, and its distinctive `color="positive"/"negative"/"neutral"` prop). Its look never actually renders, so there's nothing to migrate — only whether to delete the dead component.
+- **`ProviderBadge.tsx`** (`apps/webapp/app/components/features/profile/`), flagged for its own raw hex palette, is likewise **unused** — same checks, same result. Same question: delete, or leave for a future call site?
 
 ## Related Issue
 
@@ -131,10 +141,11 @@ Branched directly off `main`, independent of `chore/ui-cleanup-misc` (its siblin
 4. A student's report page (`/admin/:class/students/:login`): same states, plus the Total tile's letter-grade pill and the Teams card.
 5. Student-facing: Assignments list and a single assignment's detail page (status + Late cluster, all capsule), Modules, a quiz's sandbox submit state, the student Quizzes list (Closed/Practice bordered, focus-% capsule), a repo team's member-count pill.
 6. Extension Tokens ledger (`/admin/:class/tokens`): gain/purchase/removal/refund pills (Purchase is Honey, not Amber) and their icon/amount color.
-7. Calendar (`/admin/:class/calendar`): the type-filter legend's pills, an Office Hours/Lecture/Lab/Assessment/Deadline event's fill + left border + title text (week view), the month view's event badges, and the Add/Edit Event modals' type picker and icon alignment.
+7. Calendar (`/admin/:class/calendar`): the type-filter legend's pills, an Office Hours/Lecture/Lab/Assessment/Deadline event's fill + left border + title text (week view), the month view's event badges, the Add/Edit Event modals' type picker and icon alignment, and a draft event/page/deck's `DraftPill` (link list, link pickers, month view starred line) — Honey capsule, not the old bordered-ish box.
 8. Regrade/Resubmit (`/admin/:class/regrade-requests`): the Assignment column's type icons and the Status column's pill (In Review/Resolved/Denied), plus the dashboard's Regrade/Resubmit tab showing the same states.
 9. AI settings (`/admin/:class/settings/ai`): the API Key section's "Using classroom key"/"Using system defaults" pills and the "Pro" marker on AI Quizzes/Ask Moji.
-10. Toggle dark mode (OS-level `prefers-color-scheme`, not the DevTools `.dark` class override) on each of the above.
+10. Website settings (`/admin/:class/settings/website`): with a custom domain claimed, the certificate status pill (Active=Mint, Issuing=Indigo, Pending DNS=Amber, No certificate yet/Manual setup=Neutral).
+11. Toggle dark mode (OS-level `prefers-color-scheme`, not the DevTools `.dark` class override) on each of the above.
 
 ## Checklist
 
