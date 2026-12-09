@@ -47,7 +47,10 @@ vi.mock('~/components', async () => ({
 
 // The draft-material warning shows through the app's callout, whose provider
 // sits at the app root; the markup under test does not depend on it.
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => {
+  const actual = await importOriginal<typeof import('@classmoji/ui-components')>();
+  return { ...actual, useCallout: () => ({ show: vi.fn() }) };
+});
 
 vi.mock('~/utils/helpers', () => ({
   assertClassroomAccess: (...a: unknown[]) => mocks.assertClassroomAccess(...a),
