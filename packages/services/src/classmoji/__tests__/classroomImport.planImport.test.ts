@@ -435,7 +435,7 @@ describe('planImport: a copied Github Project template', () => {
     ).toEqual(['a note', LEFT_HW1]);
   });
 
-  it('is one note for several team repositories, in the order asked', async () => {
+  it('is one note for several team repositories, in title order whatever the order asked', async () => {
     mocks.loadImportSource.mockResolvedValue({
       ...SOURCE,
       repositories: SOURCE.repositories.map(r => ({
@@ -446,7 +446,7 @@ describe('planImport: a copied Github Project template', () => {
     });
     expect((await planOf(state())).warnings).toEqual([
       'a note',
-      projectTemplateNote(['hw2', 'hw1']),
+      projectTemplateNote(['hw1', 'hw2']),
       LEFT,
     ]);
   });

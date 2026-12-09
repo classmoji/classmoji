@@ -1003,6 +1003,9 @@ export async function importPageRows({
   } = plan ?? (await planPageRows(prisma, job, writer.progress));
   const total = sourcePages.length;
   writer.patch({ phase: 'pages', status: 'running', done: already.size, total });
+  // The slugs the source pages keep: a page that falls back to its title's
+  // slugs takes none of these while it has another (`pageSlugCandidates`).
+  const keptSlugs = new Set(sourcePages.flatMap(page => (page.slug ? [page.slug] : [])));
 
   let done = already.size;
   let created = 0;
@@ -1049,42 +1052,49 @@ export async function importPageRows({
       // in would make the second page 23505 and be swallowed by the catch below
       // as a warning — an import that silently drops a page. The shared walker
       // also yields NULL (never '') for a title with no usable characters.
-      const row = await createWithUniquePageSlug(page.title, slug =>
-        prisma.page.create({
-          data: {
-            // The planned id: the pushed content already links to it.
-            id,
-            classroom_id: job.classroom_id,
-            title: page.title,
-            slug,
-            content_path: page.content_path,
-            created_by: job.requested_by,
-            is_draft: true,
-            is_public: false,
-            width: page.width,
-            show_in_student_menu: page.show_in_student_menu,
-            menu_order: page.menu_order,
-            header_image_url: page.header_image_url
-              ? rewriteContentUrls(page.header_image_url, {
-                  sourceLogin: source.orgLogin,
-                  sourceRepo: source.repo,
-                  sourcePath: '',
-                  targetLogin: target.orgLogin,
-                  targetRepo: target.repo,
-                  targetPath: '',
-                  // A header image is a reference like any other, and a page
-                  // whose classroom arrived by import can hold one naming the
-                  // repo two hops back. Without these it is the one reference
-                  // the copy leaves behind — the tree got rewritten, the row
-                  // did not.
-                  ...(copied ? { targetHasPath: (p: string) => copied.has(p) } : {}),
-                  onUncopiedRef,
-                  ...(media ? { rewriteMedia: (text: string) => media.rewrite(text) } : {}),
-                })
-              : page.header_image_url,
-            header_image_position: page.header_image_position,
-          },
-        })
+      // It tries the source page's slug first (`keep`): the copy keeps the
+      // page's site address, which a page renamed since it was made no longer
+      // derives from its title. Taken, the title's candidates follow, the
+      // slugs other source pages keep last (`avoid`).
+      const row = await createWithUniquePageSlug(
+        page.title,
+        slug =>
+          prisma.page.create({
+            data: {
+              // The planned id: the pushed content already links to it.
+              id,
+              classroom_id: job.classroom_id,
+              title: page.title,
+              slug,
+              content_path: page.content_path,
+              created_by: job.requested_by,
+              is_draft: true,
+              is_public: false,
+              width: page.width,
+              show_in_student_menu: page.show_in_student_menu,
+              menu_order: page.menu_order,
+              header_image_url: page.header_image_url
+                ? rewriteContentUrls(page.header_image_url, {
+                    sourceLogin: source.orgLogin,
+                    sourceRepo: source.repo,
+                    sourcePath: '',
+                    targetLogin: target.orgLogin,
+                    targetRepo: target.repo,
+                    targetPath: '',
+                    // A header image is a reference like any other, and a page
+                    // whose classroom arrived by import can hold one naming the
+                    // repo two hops back. Without these it is the one reference
+                    // the copy leaves behind — the tree got rewritten, the row
+                    // did not.
+                    ...(copied ? { targetHasPath: (p: string) => copied.has(p) } : {}),
+                    onUncopiedRef,
+                    ...(media ? { rewriteMedia: (text: string) => media.rewrite(text) } : {}),
+                  })
+                : page.header_image_url,
+              header_image_position: page.header_image_position,
+            },
+          }),
+        { keep: page.slug, avoid: keptSlugs }
       );
       writer.mergeIdMaps({ pages: { [page.id]: row.id } });
       created++;
