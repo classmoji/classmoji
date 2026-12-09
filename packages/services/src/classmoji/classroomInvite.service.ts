@@ -1,5 +1,6 @@
 import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import {
   NO_SERVICE_AUDIT,
   addServiceAudit,
@@ -41,7 +42,7 @@ export const createManyInvites = async (
 };
 
 /**
- * Find invites matching any of the given emails (case-insensitive).
+ * Find invites for exactly any of the given emails, ignoring case.
  * Used during registration to claim invites issued to either the student's
  * school email or the email on their GitHub profile.
  */
@@ -55,7 +56,7 @@ export const findInvitesByAnyEmail = async (
   return getPrisma().classroomInvite.findMany({
     where: {
       OR: candidates.map(email => ({
-        school_email: { equals: email, mode: 'insensitive' as const },
+        school_email: equalsIgnoringCase(email),
       })),
     },
     include: {
@@ -253,7 +254,7 @@ export const claimInviteByToken = async (
     const rows = await tx.classroomInvite.findMany({
       where: {
         classroom_id: invite.classroomId,
-        school_email: { equals: email, mode: 'insensitive' },
+        school_email: equalsIgnoringCase(email),
       },
       select: { id: true, student_name: true },
     });

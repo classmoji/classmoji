@@ -3,6 +3,7 @@ import type { Route } from './+types/route';
 import { COOKIE_DOMAIN, COOKIE_PREFIX } from '@classmoji/auth/secret';
 import { GitHubProvider } from '@classmoji/services';
 import getPrisma from '@classmoji/database';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { SURVEY_QUESTIONS, SURVEY_SKIPPED } from '@classmoji/utils';
 
 /**
@@ -102,7 +103,7 @@ async function createTestSession(request: Request, userId: string): Promise<stri
  */
 async function loginAsUsername(request: Request, username: string, redirectParam: string | null) {
   const account = await getPrisma().account.findFirst({
-    where: { provider_id: 'github', username: { equals: username, mode: 'insensitive' } },
+    where: { provider_id: 'github', username: equalsIgnoringCase(username) },
     include: { user: true },
   });
   if (!account?.user) {

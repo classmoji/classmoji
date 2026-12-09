@@ -4,6 +4,7 @@
     "index.js",
     "index.ts",
     "gitIdentity.ts",
+    "textMatch.ts",
     "requestScope.ts",
     "requestContext.ts",
     "pgAdapter.ts",

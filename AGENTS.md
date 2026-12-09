@@ -94,6 +94,7 @@ Monorepo via npm workspaces + Turbo; Node 24+ required.
 - **Prisma 7 clients.** Import the client, `Prisma`, model types and enums from `@classmoji/database/client` (lint refuses `@prisma/client`).
   - Build a client only with `getPrisma()` or `createPgPrismaClient()` (`@classmoji/database/pg-client`), never `new PrismaClient()`: only they apply the URL's pool, timeout and TLS settings.
   - A session-level lock or setting needs its own `max: 1, keepIdle: true` client on `DATABASE_URL_UNPOOLED`, the direct endpoint (a pooler does not keep the session).
+  - Match a username, email or login exactly but ignoring case with `equalsIgnoringCase` (`@classmoji/database/text-match`), never `{ equals, mode: 'insensitive' }`: Prisma runs that as an ILIKE, and the helper escapes `\`, `%` and `_` so each matches only itself. `npm run lint` checks it (`scripts/check-text-match.mjs`).
   - Run `npx prisma …` from `packages/database` (it finds `prisma.config.ts` only there). Generation, URL parameters, TLS, time zone and the schema description in tests: `packages/database/README.md`.
 - The pages, slides and admin dev servers run `server.ts` with `node --conditions=development` (in their `pages:dev`, `slides:dev` and `admin:dev` scripts) so the server loads React Router's development build, as Vite does; without it pages fails every request with "Invalid `context` value".
 
