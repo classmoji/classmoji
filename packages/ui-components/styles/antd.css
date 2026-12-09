@@ -186,12 +186,14 @@
    ring and .btn's rest border both already read close to the same light
    blue-gray. Matches it to .btn's exactly (--btn-border) rather than
    inventing a third near-identical value — one neutral border color for
-   every bordered surface at rest. :not()s exclude disabled and the
-   validation states (error/warning keep their own color); the plain
-   selector already beats antd's :where()-wrapped rule regardless. */
+   every bordered surface at rest. :not()s exclude disabled, the
+   validation states (error/warning keep their own color) and the focused
+   state (antd's own darker active border, --ant-input-active-border-color,
+   stays); the plain selector already beats antd's :where()-wrapped rule
+   regardless. */
 .ant-input-outlined:not(.ant-input-disabled):not([disabled]):not(.ant-input-status-error):not(
     .ant-input-status-warning
-  ) {
+  ):not(.ant-input-focused):not(.ant-input-affix-wrapper-focused):not(:focus) {
   border-color: var(--btn-border);
 }
 
