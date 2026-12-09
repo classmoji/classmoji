@@ -167,6 +167,5 @@ Grading) are the identical one-line change.
       match the brand-green fix's new fallback hex
 - [x] Dark mode support added (if UI changes) — several fixes exist specifically because a dark
       value was missing or wrong; every visual change verified in both modes (see Screenshots)
-- [x] Documentation updated (if needed) — the new `--amber-bg-strong` token is documented inline
-      in `tokens.css` next to the `--line`/`--line-strong` convention it follows
+- [ ] Documentation updated (if needed)
 - [x] Ready for review
