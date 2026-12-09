@@ -826,7 +826,7 @@ describe('importFinishedAuditData', () => {
   });
 
   it('counts a project template note as a note, told apart by how it starts', () => {
-    const note = projectTemplateNote('project');
+    const note = projectTemplateNote(['project']);
     expect(isImportNote(note)).toBe(true);
     expect(isImportNote(`x${note}`)).toBe(false);
     expect(importFinishedAuditData(job({ warnings: [note] }))).toMatchObject({

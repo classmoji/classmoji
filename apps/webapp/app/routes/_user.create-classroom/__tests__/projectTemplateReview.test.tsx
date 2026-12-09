@@ -14,11 +14,14 @@ import StepReview from '../StepReview.tsx';
 const REPOSITORIES = [
   { id: 'repo-1', title: 'Team Project', type: 'GROUP', has_project_template: true },
   { id: 'repo-2', title: 'hw1', type: 'INDIVIDUAL', has_project_template: false },
+  // Holds a template, but only team repositories get boards.
+  { id: 'repo-3', title: 'Solo', type: 'INDIVIDUAL', has_project_template: true },
+  { id: 'repo-4', title: 'Capstone', type: 'GROUP', has_project_template: true },
 ];
 
 const review = ({
   targetOrgId,
-  picked = ['repo-1', 'repo-2'],
+  picked = ['repo-1', 'repo-2', 'repo-3'],
 }: {
   targetOrgId: string;
   picked?: string[];
@@ -46,20 +49,25 @@ const review = ({
   );
 
 /** The note as the page shows it (the markup escapes its apostrophes). */
-const shown = (title: string) => projectTemplateNote(title).replaceAll("'", '&#x27;');
+const shown = (titles: string[]) => projectTemplateNote(titles).replaceAll("'", '&#x27;');
 
 describe('create wizard Review step: a copied Github Project template', () => {
-  it('names the picked repository, under its copy title, for another organization', () => {
+  it('names the picked team repository, under its copy title, for another organization', () => {
     const html = review({ targetOrgId: 'org-new' });
     expect(html).toContain('data-testid="project-template-notes"');
-    expect(html).toContain(shown('team-project'));
-    // Only the repository with a template.
-    expect(html).not.toContain(shown('hw1'));
+    // Not the individual repository with a template, nor the one without.
+    expect(html).toContain(shown(['team-project']));
   });
 
-  it('says nothing in the same organization, or when that repository is not picked', () => {
+  it('is one note for several team repositories', () => {
+    const html = review({ targetOrgId: 'org-new', picked: ['repo-1', 'repo-3', 'repo-4'] });
+    expect(html).toContain(shown(['team-project', 'capstone']));
+    expect(html.match(/Github Project template/g)).toHaveLength(1);
+  });
+
+  it('says nothing in the same organization, or with no team repository with a template picked', () => {
     expect(review({ targetOrgId: 'org-source' })).not.toContain('Github Project template');
-    expect(review({ targetOrgId: 'org-new', picked: ['repo-2'] })).not.toContain(
+    expect(review({ targetOrgId: 'org-new', picked: ['repo-2', 'repo-3'] })).not.toContain(
       'Github Project template'
     );
   });

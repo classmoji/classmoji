@@ -709,7 +709,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     expect(made.json.import.warnings).toEqual(dry.json.import.warnings);
     expect(made.json.import.warnings).not.toContain('settings copy failed');
   });
-  it('a Github Project template copied from another organization: every surface names it', async () => {
+  it('a Github Project template copied from another organization: every surface names the team repository', async () => {
     // Two creators: the Free plan's one-active-class rule is on in this file.
     const g = await makeUser('g');
     const h = await makeUser('h');
@@ -725,7 +725,10 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
         select: { id: true },
       })
     ).id;
-    /** A source `ownerId` owns in `organizationId`, with a team repository set up with a template. */
+    /**
+     * A source `ownerId` owns in `organizationId`, with a team repository and
+     * an individual one, both set up with a template (only teams get boards).
+     */
     const sourceWithTemplate = async (ownerId: string, organizationId: string, login: string) => {
       const slug = `create-${unique('tpl')}`;
       const { id } = await prisma.classroom.create({
@@ -755,15 +758,31 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
           select: { id: true },
         })
       ).id;
-      return { ref: `${login}/${slug}`, repositoryId, title };
+      const soloId = (
+        await prisma.repository.create({
+          data: {
+            classroom_id: id,
+            title: unique('Solo'),
+            slug: unique('solo'),
+            template: 'org/t',
+            type: 'INDIVIDUAL',
+            project_template_id: 'PVT_source_board',
+            project_template_title: 'Source board',
+          },
+          select: { id: true },
+        })
+      ).id;
+      return { ref: `${login}/${slug}`, repositoryId, soloId, title };
     };
-    const { projectTemplateNote, titleToIdentifier } = await import('@classmoji/utils');
+    const { isProjectTemplateNote, projectTemplateNote, titleToIdentifier } =
+      await import('@classmoji/utils');
+    const templateNotes = (warnings: unknown[]) => warnings.filter(isProjectTemplateNote);
 
     // From another organization: the pages switch on, so the import has a job.
     const foreign = await sourceWithTemplate(g, otherOrgId, otherLogin);
     const request = {
       source: foreign.ref,
-      repositories: [{ id: foreign.repositoryId }],
+      repositories: [{ id: foreign.repositoryId }, { id: foreign.soloId }],
       content: {
         pages: true,
         slides: false,
@@ -771,7 +790,8 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
         duplicate_templates: false,
       },
     };
-    const note = projectTemplateNote(titleToIdentifier(foreign.title));
+    // One note, naming the team repository only.
+    const note = projectTemplateNote([titleToIdentifier(foreign.title)]);
     const name = `Template ${unique('n')}`;
     const dry = await call(
       g,
@@ -779,7 +799,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
       createArgs(name, { dry_run: true, import: request })
     );
     expect(dry.isError).toBe(false);
-    expect(dry.json.import.warnings).toContain(note);
+    expect(templateNotes(dry.json.import.warnings)).toEqual([note]);
 
     const made = await call(g, 'classroom_create', createArgs(name, { import: request }));
     expect(made.json.created).toBe(true);
@@ -790,7 +810,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     // The copy keeps the template, as decided: only the note is new.
     expect(
       await prisma.repository.findFirst({
-        where: { classroom_id: made.json.classroom.id },
+        where: { classroom_id: made.json.classroom.id, type: 'GROUP' },
         select: { project_template_id: true, project_template_title: true },
       })
     ).toEqual({
@@ -800,14 +820,14 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     const got = await call(g, 'import_job_get', {
       classroom: made.json.classroom.classroom,
     });
-    expect(got.json.job.warnings).toContain(note);
+    expect(templateNotes(got.json.job.warnings)).toEqual([note]);
 
     // Within the test organization: no note anywhere.
     const local = await sourceWithTemplate(h, orgId, stub.orgLogin);
     const localRequest = {
       ...request,
       source: local.ref,
-      repositories: [{ id: local.repositoryId }],
+      repositories: [{ id: local.repositoryId }, { id: local.soloId }],
     };
     const localName = `Template ${unique('n')}`;
     const localDry = await call(

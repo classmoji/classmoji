@@ -384,7 +384,34 @@ describe('planImport: a copied Github Project template', () => {
   it("names the repository, under its copy's title, when the new class is in another Github organization", async () => {
     mocks.loadImportSource.mockResolvedValue(withTemplate('Team Project!'));
     const plan = await planOf(state());
-    expect(plan.warnings).toEqual(['a note', projectTemplateNote('team-project')]);
+    expect(plan.warnings).toEqual(['a note', projectTemplateNote(['team-project'])]);
+  });
+
+  it('says nothing about an individual repository with a template: only teams get boards', async () => {
+    // hw1 (INDIVIDUAL) holds a template too; only hw2 (GROUP) is named.
+    mocks.loadImportSource.mockResolvedValue({
+      ...SOURCE,
+      repositories: SOURCE.repositories.map(r => ({ ...r, has_project_template: true })),
+    });
+    expect((await planOf(state())).warnings).toEqual(['a note', projectTemplateNote(['hw2'])]);
+    expect(
+      (await planOf(state({ requestedRepos: [{ id: 'repo-1', includeQuizzes: false }] }))).warnings
+    ).toEqual(['a note']);
+  });
+
+  it('is one note for several team repositories, in the order asked', async () => {
+    mocks.loadImportSource.mockResolvedValue({
+      ...SOURCE,
+      repositories: SOURCE.repositories.map(r => ({
+        ...r,
+        type: 'GROUP',
+        has_project_template: true,
+      })),
+    });
+    expect((await planOf(state())).warnings).toEqual([
+      'a note',
+      projectTemplateNote(['hw2', 'hw1']),
+    ]);
   });
 
   it('says it for an organization Classmoji has not recorded yet', async () => {
@@ -393,7 +420,7 @@ describe('planImport: a copied Github Project template', () => {
       provider: 'GITHUB',
       organizationId: null,
     });
-    expect(plan.warnings).toContain(projectTemplateNote('hw2'));
+    expect(plan.warnings).toContain(projectTemplateNote(['hw2']));
   });
 
   it('says nothing within the same organization, in a Gitlab class, or for a repository not picked', async () => {
@@ -417,7 +444,7 @@ describe('planImport: a copied Github Project template', () => {
     expect(plan.warnings).toEqual([
       'a note',
       SOURCE_SETTINGS_MISSING_NOTE,
-      projectTemplateNote('hw2'),
+      projectTemplateNote(['hw2']),
       'background import service unavailable — import not started',
     ]);
   });

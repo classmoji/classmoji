@@ -556,13 +556,14 @@ export async function planImport(
       })
     : null;
   const sourceSettingsMissing = settingsAsked && !sourceSettings;
-  // Each picked repository with a project template, under the title its copy
-  // takes (`cloneRepository`), as `run` names it.
+  // The picked team repositories with a project template, under the titles
+  // their copies take (`cloneRepository`), as `run` names them.
   const templateNotes = projectTemplateNotes({
     sourceOrganizationId: source.git_organization?.id ?? null,
     target,
     repositories: picked.map(({ repository }) => ({
       title: titleToIdentifier(repository.title),
+      type: repository.type,
       hasProjectTemplate: repository.has_project_template,
     })),
   });
@@ -785,13 +786,13 @@ export async function run({
       }
     }
 
-    // A copied repository keeps its Github Project template, picked in the
-    // source's organization: said when the new classroom is in another one
-    // (`projectTemplateNotes`, the rule the plan reads). Before the job row is
-    // written below, so the banner and the job tools show it. The source's
-    // organization is read only when a copy has a template.
+    // A copied team repository keeps its Github Project template: said once
+    // when the new classroom is in another organization (`projectTemplateNotes`,
+    // the rule the plan reads). Before the job row is written below, so the
+    // banner and the job tools show it. The source's organization is read only
+    // when a copied team repository has a template.
     const copiedWithTemplate = (importResult?.repositories ?? []).filter(
-      r => !!r.project_template_id
+      r => r.type === 'GROUP' && !!r.project_template_id
     );
     if (copiedWithTemplate.length > 0) {
       // A failed read counts as another organization: a note too many rather
@@ -811,6 +812,7 @@ export async function run({
           target,
           repositories: copiedWithTemplate.map(r => ({
             title: r.title,
+            type: r.type,
             hasProjectTemplate: true,
           })),
         })
