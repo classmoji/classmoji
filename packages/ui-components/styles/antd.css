@@ -181,6 +181,20 @@
   --ant-color-primary-active: var(--accent-hover);
 }
 
+/* A real antd outlined Input's rest border is antd's own generic gray
+   (confirmed live: #d9d9d9 — not even one of our tokens), while a card's
+   ring and .btn's rest border both already read close to the same light
+   blue-gray. Matches it to .btn's exactly (--btn-border) rather than
+   inventing a third near-identical value — one neutral border color for
+   every bordered surface at rest. :not()s exclude disabled and the
+   validation states (error/warning keep their own color); the plain
+   selector already beats antd's :where()-wrapped rule regardless. */
+.ant-input-outlined:not(.ant-input-disabled):not([disabled]):not(.ant-input-status-error):not(
+    .ant-input-status-warning
+  ) {
+  border-color: var(--btn-border);
+}
+
 /* A button's icon: antd 6 centres it in a flex box, so a bare SVG (the app's
    Tabler icons) sits 1.25px lower than in antd 5, and an antd icon 0.25px
    lower. antd 5 set both on the text's line. */
