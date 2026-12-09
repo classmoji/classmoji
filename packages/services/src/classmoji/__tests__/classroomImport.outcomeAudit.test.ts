@@ -82,6 +82,7 @@ const importModules = (actor = CREATOR) =>
     },
     classroom: NEW_CLASSROOM,
     gitOrgLogin: 'acme',
+    target: { provider: 'GITHUB', organizationId: null },
     actor,
   });
 

@@ -157,6 +157,7 @@ describe.skipIf(!RUN)("the wizard's quiz count is what the import copies", () =>
       state: prepared.state,
       classroom: { id: target, slug: `quizcount-t${serial}-${suite}` },
       gitOrgLogin: `qc-${suite}`,
+      target: { provider: 'GITHUB', organizationId: null },
       actor: { userId: owner, role: 'OWNER', tool: 'web:classroom.import' },
     });
     if (modules) {

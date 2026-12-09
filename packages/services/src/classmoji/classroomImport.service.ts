@@ -13,7 +13,13 @@
  */
 import { tasks } from '@trigger.dev/sdk';
 import getPrisma from '@classmoji/database';
-import { importCopiesQuizzes, quizzesToImport } from '@classmoji/utils';
+import {
+  importCopiesQuizzes,
+  projectTemplateNotes,
+  quizzesToImport,
+  titleToIdentifier,
+  type ImportTargetOrganization,
+} from '@classmoji/utils';
 import { describeTokenMintError, getGitProvider } from '../git/index.ts';
 // Background work needs Trigger.dev; without it the async phases can't run.
 import { isTriggerConfigured } from '../helper/triggerConfig.ts';
@@ -434,7 +440,11 @@ export interface ImportPlan {
   };
   /**
    * The notes `prepare` made (the API keys left out, a source it cannot
-   * read), and the background's unavailability when part of it needs it.
+   * read), those the commit adds that can be known now (the Free plan, a
+   * source without settings, a project template that may not work in the new
+   * classroom's organization: `projectTemplateNotes`), and the background's
+   * unavailability when part of it needs it. In the order the commit's
+   * warnings take.
    */
   warnings: string[];
   /** Whether part of the import would run in the background after the create. */
@@ -453,10 +463,14 @@ export interface ImportPlan {
  * including Media files). Null when
  * nothing is imported; the refusal `prepare` gives when the source can no
  * longer be read.
+ *
+ * `target` is the new classroom's provider and organization row (null when
+ * the organization is not recorded yet), for the project template notes.
  */
 export async function planImport(
   state: ImportRequestState,
-  userId: string
+  userId: string,
+  target: ImportTargetOrganization
 ): Promise<{ error: string } | { plan: ImportPlan | null }> {
   // A programmer error, as in `run`: the state's checks were another user's.
   // The source is read for this user below, so a state naming a classroom
@@ -542,6 +556,17 @@ export async function planImport(
       })
     : null;
   const sourceSettingsMissing = settingsAsked && !sourceSettings;
+  // The picked team repositories with a project template, under the titles
+  // their copies take (`cloneRepository`), as `run` names them.
+  const templateNotes = projectTemplateNotes({
+    sourceOrganizationId: source.git_organization?.id ?? null,
+    target,
+    repositories: picked.map(({ repository }) => ({
+      title: titleToIdentifier(repository.title),
+      type: repository.type,
+      hasProjectTemplate: repository.has_project_template,
+    })),
+  });
   const askMojiCopiedOn = !!settings.features && sourceSettings?.syllabus_bot_enabled === true;
   const freeLimits = PLAN_CONTENT_LIMITS.FREE;
   const needsPro =
@@ -580,6 +605,7 @@ export async function planImport(
         ...(freePlanNote ? [FREE_PLAN_COPY_NOTE] : []),
         ...state.importWarnings,
         ...(sourceSettingsMissing ? [SOURCE_SETTINGS_MISSING_NOTE] : []),
+        ...templateNotes,
         ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
       ],
       runsInBackground,
@@ -611,17 +637,22 @@ export interface ImportRunResult {
  * for that actor, which its payload carries; a job this call itself ends
  * FAILED (no worker, or the hand-off failed) gets the same row here, since no
  * run will.
+ *
+ * `target` is the new classroom's provider and organization row, for the
+ * project template notes (`projectTemplateNotes`), as the plan reads them.
  */
 export async function run({
   state,
   classroom,
   gitOrgLogin,
+  target,
   actor,
   beforeBackground,
 }: {
   state: ImportRequestState;
   classroom: { id: string; slug: string };
   gitOrgLogin: string;
+  target: ImportTargetOrganization;
   actor: AuditActor;
   beforeBackground?: () => Promise<void>;
 }): Promise<ImportRunResult> {
@@ -753,6 +784,39 @@ export async function run({
         console.error('Error importing repositories:', error);
         importWarnings.push('repository copy failed');
       }
+    }
+
+    // A copied team repository keeps its Github Project template: said once
+    // when the new classroom is in another organization (`projectTemplateNotes`,
+    // the rule the plan reads). Before the job row is written below, so the
+    // banner and the job tools show it. The source's organization is read only
+    // when a copied team repository has a template.
+    const copiedWithTemplate = (importResult?.repositories ?? []).filter(
+      r => r.type === 'GROUP' && !!r.project_template_id
+    );
+    if (copiedWithTemplate.length > 0) {
+      // A failed read counts as another organization: a note too many rather
+      // than a board missing with no word.
+      const source = await getPrisma()
+        .classroom.findUnique({
+          where: { id: sourceClassroomId },
+          select: { git_org_id: true },
+        })
+        .catch((error: unknown) => {
+          console.error('Source organization lookup for the project template notes failed:', error);
+          return null;
+        });
+      importWarnings.push(
+        ...projectTemplateNotes({
+          sourceOrganizationId: source?.git_org_id ?? null,
+          target,
+          repositories: copiedWithTemplate.map(r => ({
+            title: r.title,
+            type: r.type,
+            hasProjectTemplate: true,
+          })),
+        })
+      );
     }
 
     // The quizzes in no module (no assignment), wherever quizzes are copied,

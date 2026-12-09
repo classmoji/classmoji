@@ -144,6 +144,7 @@ const call = async (
     state: prepared.state,
     classroom: NEW_CLASSROOM,
     gitOrgLogin: 'cs52-org',
+    target: { provider: 'GITHUB', organizationId: null },
     actor: { userId: 'user-1', role: 'OWNER', tool: 'web:classroom.import', impersonatedBy: null },
   });
 };

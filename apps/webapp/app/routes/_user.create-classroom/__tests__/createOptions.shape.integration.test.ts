@@ -87,6 +87,9 @@ describe.skipIf(!RUN)("the create wizard's import and Gitlab options", () => {
           slug: `hw-${suite}`,
           template: 'org/hw',
           type: 'INDIVIDUAL',
+          // Sent to the page as a yes or no only: the id stays on the server.
+          project_template_id: 'PVT_board',
+          project_template_title: 'Board',
         },
         select: { id: true },
       })
@@ -153,7 +156,7 @@ describe.skipIf(!RUN)("the create wizard's import and Gitlab options", () => {
         id: S,
         slug: `createopts-src-${suite}`,
         name: `Create options ${suite}`,
-        git_organization: { login: `createopts-${suite}` },
+        git_organization: { id: orgId, login: `createopts-${suite}` },
         quizzes_enabled: false,
         repositories: [
           {
@@ -163,6 +166,7 @@ describe.skipIf(!RUN)("the create wizard's import and Gitlab options", () => {
             type: 'INDIVIDUAL',
             _count: { assignments: 1, quizzes: 2 },
             quizzes_in_no_module: 1,
+            has_project_template: true,
           },
         ],
         _count: {
