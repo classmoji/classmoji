@@ -56,6 +56,11 @@ Three things shape every change:
     - A non-member gets the anonymous view of a public page, except that a signed-in one's locked sections say "Only class members can unlock this." instead of linking to sign-in (no site response to a signed-in user is shared-cacheable). On a members-only page a signed-in non-member gets a 403 and an anonymous visitor the sign-in page.
     - A custom domain carries no session: everyone gets the anonymous view there, and those APIs do not exist.
   - **View as in the reader**: it draws that user's ticks and unlocks with every control inert. A (non-HEAD) load that ships that user's reader state writes a VIEW row (`tool: 'page_reader'`, `via: 'site'` on the site, `via: 'web'` in the app), as `/api/page-reader` does; a failed write does not fail the page.
+  - **Lexicon** (`lexicon_terms`, `lexicon_term_knows`, `lexicon_term_uses`): a classroom's terms with short definitions; one rule source, `ClassmojiService.lexicon` (`lexiconViewer`), for every surface.
+    - The accepted teaching team writes terms, under the mutation rule; every member, pending invites included, reads every term. "Know it" is an accepted member's own reader state (allowed while LOCKED).
+    - A word on a page is marked with the `term` style, whose value is the term id. A term id resolves only in the page's own classroom; one that does not renders as plain text.
+    - `lexicon_term_uses` is derived on page save (`recordTermUses`, beside the content-index hook) and feeds "Appears on" only.
+    - A new style or inline type reaches every service that reads page Y.Docs (pages, collab, the Trigger worker, the MCP) one production deploy before anything can write it: a reader whose schema lacks a style empties the block. The `term` style ships with writes refused (`TERMS_NOT_WRITABLE` on `page_content_apply`, no HTML parse rule).
 - apps/slides: Slide presentation app with Reveal.js editor (`apps/slides/app/**`).
 - apps/site: Astro marketing/blog site (`apps/site/src/**`).
 - apps/admin: platform-admin app (`apps/admin/app/**`): cross-classroom user search and account impersonation ("View as") through better-auth's admin plugin.

@@ -278,6 +278,11 @@ Rows that belong to one feature. The rules a gate or feature author must follow 
 - An owner's or teacher's delete of someone else's comment is recorded as `moderated`.
 - Reads are not audited.
 
+### Lexicon
+- Term writes record CREATE / UPDATE / DELETE rows on `LEXICON` through the service (`recordForActor`): ids, field lengths and counts; a create row carries the term, bounded. Never the definition or example text.
+- "Know it" records CREATE / DELETE only when the tick changed, as section ticks do.
+- Reads (`lexicon_list`, the lexicon page, definition cards) are not audited: class content plus the reader's own ticks.
+
 ### The MCP's OAuth
 - A consent approval that issues a code writes a PlatformAuditLog row (`oauth.consent.grant`).
 - The admin on audit rows written during a View as turn comes from the Ask Moji token minted under View as.
