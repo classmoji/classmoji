@@ -142,6 +142,12 @@
   display: inline-flex;
   vertical-align: -0.125em;
 }
+/* The bare-SVG half of the comment above, finally fixed: shifts the app's
+   Tabler icons (icon={<IconX/>}, not wrapped in antd's own .anticon) up by
+   the same 1.25px, back onto the text's line as in antd 5. */
+.ant-btn > .ant-btn-icon > svg {
+  vertical-align: -3px;
+}
 .ant-btn > .ant-btn-icon > .anticon::before {
   content: none;
 }

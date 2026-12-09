@@ -67,8 +67,10 @@ const theme = {
       colorPrimary: PRIMARY,
       colorPrimaryHover: PRIMARY_600,
       colorTextLightSolid: '#ffffff',
-      // Default button styling
-      defaultBg: '#F7F8FA',
+      // Default button styling. White rather than a gray tint — clashed
+      // with the page's own background (see .btn's --btn-bg in
+      // packages/ui-components/styles/tokens.css, kept in sync with this).
+      defaultBg: '#ffffff',
       defaultColor: '#000000',
       defaultBorderColor: '#D2D9E0',
       // Remove box shadow

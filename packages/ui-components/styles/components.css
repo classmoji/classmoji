@@ -149,23 +149,23 @@ html[data-theme='dark'] .evt:hover {
   border-color: var(--accent-soft-2);
 }
 
-/* Buttons — flat 8px radius */
+/* Buttons — default/primary metrics and default-surface colors matched
+   exactly to antd's real rendered Button (padding/font-size/line-height/
+   font-weight/border-radius; see the Button & Link Catalog), so the two
+   systems read as one component when mixed in a view. */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 4px 12px;
-  border-radius: 8px;
-  font-size: 0.875rem;
-  /* Explicit line-height so the box doesn't inherit the body's 1.45 and grow
-     past min-height — keeps .btn at a true 32px to match the Antd buttons used
-     in page headers elsewhere. */
-  line-height: 1.4;
-  font-weight: 500;
-  border: 1px solid var(--line-2);
-  background: var(--panel);
-  color: var(--ink-0);
+  padding: 0 15px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+  border: 1px solid var(--btn-border);
+  background: var(--btn-bg);
+  color: var(--btn-text);
   transition:
     background 100ms,
     border-color 100ms;
@@ -174,11 +174,14 @@ html[data-theme='dark'] .evt:hover {
   min-height: 32px;
 }
 .btn:hover {
-  background: var(--panel-hover);
-  border-color: var(--line-strong);
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border);
+  color: var(--btn-hover-text);
 }
 .btn:active {
-  background: var(--line);
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border);
+  color: var(--btn-hover-text);
 }
 
 .btn-primary {
@@ -191,6 +194,27 @@ html[data-theme='dark'] .evt:hover {
   border-color: var(--accent-hover);
 }
 
+/* White text at the shared 400 weight read thin against a solid green fill;
+   bumped the primary variant alone, not the default/ghost surfaces. Comes
+   after .btn in the cascade (same specificity) so it wins over .btn's 400;
+   the antd pairing matches .btn-primary's own --burst-color rule in
+   tokens.css. */
+.btn-primary,
+.ant-btn-primary:not(.ant-btn-dangerous) {
+  font-weight: 500;
+}
+/* font-weight has no effect on an SVG icon; bump stroke-width instead so a
+   primary button's icon reads at the same heavier weight as its text.
+   antd's real icons here are @tabler/icons-react (stroke 2 by default); the
+   package's own icon set (this package's Button) defaults to 1.75 — bumped
+   to tabler's own 2, not matched 1:1, since +0.25 would barely register. */
+.ant-btn-primary:not(.ant-btn-dangerous) svg {
+  stroke-width: 2.25;
+}
+.btn-primary svg {
+  stroke-width: 2;
+}
+
 .btn-ghost {
   background: transparent;
   border-color: transparent;
@@ -200,8 +224,33 @@ html[data-theme='dark'] .evt:hover {
   background: var(--nav-hover);
 }
 
+/* On a surface whose own background is already white (a card/panel, or
+   antd's own Modal/Drawer/Popover-Popconfirm/Dropdown), a plain-white
+   outline button has no separation from it — antd's real gray tint
+   restores contrast there. Everywhere else (the page's own off-white
+   background) stays plain white, per --btn-bg above. Real container
+   classes confirmed live, not guessed: antd 6 renamed every one of these
+   from the v5 names (modal/drawer/popover "-content" -> "-container"/
+   "-section"). Hover is untouched (--btn-hover-bg stays white in both
+   cases, matching antd's own real hover behavior). */
+.card .btn,
+.panel .btn,
+.ant-modal-container .btn,
+.ant-drawer-section .btn,
+.ant-popover-container .btn,
+.ant-dropdown-menu .btn,
+.card .ant-btn-color-default,
+.panel .ant-btn-color-default,
+.ant-modal-container .ant-btn-color-default,
+.ant-drawer-section .ant-btn-color-default,
+.ant-popover-container .ant-btn-color-default,
+.ant-dropdown-menu .ant-btn-color-default {
+  --btn-bg: #f7f8fa;
+  background-color: #f7f8fa;
+}
+
 .btn-sm {
-  padding: 3px 9px;
+  padding: 3px 9px 2px;
   min-height: 26px;
   font-size: 0.8125rem;
   border-radius: 7px;

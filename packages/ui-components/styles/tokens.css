@@ -39,6 +39,22 @@
   --line-strong: #a7afbf;
   --line-cool: #e5e7ef;
 
+  /* .btn's default surface, pinned to antd's real default-button colors
+     (config/antd.ts's defaultBg/defaultBorderColor/defaultColor) rather than
+     --panel/--line-2/--ink-0, so the two systems render identically without
+     changing any other surface that reads those shared tokens. */
+  /* White rather than antd's literal #f7f8fa — against the page's own
+     background that gray tint read as a clash; border/text still match
+     antd exactly. */
+  --btn-bg: #ffffff;
+  --btn-border: #d2d9e0;
+  --btn-text: #000000;
+  /* antd's default-button hover/active highlight toward the accent, not a
+     gray darken — bg actually goes pure white, border+text go accent. */
+  --btn-hover-bg: #ffffff;
+  --btn-hover-border: var(--accent);
+  --btn-hover-text: var(--accent);
+
   --ink-0: #14151a;
   --ink-1: #2b2d35;
   --ink-2: #5b5f69;
@@ -138,6 +154,17 @@ html[data-theme='dark'] {
   --line-2: #323648;
   --line-strong: #474c62;
   --line-cool: #262a38;
+  --btn-bg: #262626;
+  --btn-border: #404040;
+  --btn-text: #e5e5e5;
+  /* antd's dark-mode default-button hover is a plain gray lighten, not
+     accent-tinted like light mode (confirmed live) — kept as a separate
+     literal rather than reusing --accent, which would be wrong here. Text
+     stays --btn-text rather than antd's own dark-hover color (#000, the
+     same primaryColor: BRAND_TEXT contrast bug logged in the Tracker). */
+  --btn-hover-bg: #404040;
+  --btn-hover-border: #525252;
+  --btn-hover-text: var(--btn-text);
   --ink-0: #f1f2f6;
   --ink-1: #d9dbe3;
   --ink-2: #a4a9b8;
