@@ -175,3 +175,7 @@ Grading) are the identical one-line change.
       value was missing or wrong; every visual change verified in both modes (see Screenshots)
 - [ ] Documentation updated (if needed)
 - [x] Ready for review
+
+---
+
+💡 **First-time contributor?** Welcome! Don't worry if you're not sure about something - we're here to help. Feel free to ask questions in the comments!
