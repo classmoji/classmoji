@@ -70,9 +70,11 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
 - The emoji grading picker's (`EmojiGradeOptions.tsx`) selected-fill was a literal `#ffebc2`, no dark
   variant — on a dark page the selected grade showed a stark pale-yellow pill (see Screenshots).
   Replaced with a new `--amber-bg-strong` token (matching the existing `--line`/`--line-strong`
-  naming convention): light mode is the same as `--amber-bg`, dark mode is `--amber-bord` — one step
+  naming convention): light mode keeps this component's own original `#ffebc2` exactly (that mode
+  was never broken — an earlier pass here had it reading `var(--amber-bg)`'s paler `#fbf1dc`
+  instead, a regression the pre-PR code review caught), dark mode is `--amber-bord` — one step
   brighter than plain `--amber-bg`, which read too subtle for a selected state once it was fixed to
-  use a real dark-mode value. Scoped to this one token rather than brightening `--amber-bg` itself,
+  use a real dark-mode value. Scoped to this one token rather than changing `--amber-bg` itself,
   which every other amber chip/banner also reads.
 - Finished the list-page-title migration: five pages (Pages, Repositories, Gradebook, Ask Moji
   insights, Grading) were still on the old `text-base font-semibold text-gray-600 dark:text-gray-400`
@@ -100,10 +102,15 @@ chip/pill/badge color-and-shape unification.
 
 Selecting a heading's text raised the "Comment" bubble; opening that same block's drag-handle
 menu (the six dots) then rendered the menu partly underneath the bubble, with no way to click
-"Step" (or whatever else fell under it). The bubble's `z-[60]` (`z-[60]` fixed + portal on this
-branch's current code) outranked BlockNote's own floating UI, which reserves `z-index: 20` for its
-menus/toolbars. Lowered it to `z-10`, below that floor, so BlockNote's menu always stays on top and
-dismisses normally on an outside click.
+"Step" (or whatever else fell under it). The bubble's `z-[60]` outranked BlockNote's own floating
+UI — the drag-handle menu, slash menu and formatting toolbars are Mantine Menu/Popover components,
+which portal in at Mantine's default z-index (300), not the `z-index: 20` BlockNote's own CSS
+reserves for unrelated internals (the column-resize handle, the table drop cursor). Lowered it to
+`z-50`: safely below Mantine's 300, but still above this app's own sticky chrome sharing the same
+stacking context (the Header and toolbars at `z-30`/`z-40`, the comments toggle pill at `z-40`, the
+comments panel at `z-[45]`) — an initial `z-10` cleared BlockNote's menus too, but also sat below
+all of that chrome, so a selection near it rendered the bubble invisible and unclickable (caught by
+the pre-PR code review).
 
 **Light mode:**
 
@@ -127,10 +134,9 @@ assignment with a nonzero token price and a nonzero balance (reverted after).
 
 ### Emoji grade picker's selected fill was a literal hex with no dark variant
 
-`#ffebc2` showed as a stark pale-yellow pill on a dark page; `var(--amber-bg-strong)` has a real
+`#ffebc2` showed as a stark pale-yellow pill on a dark page; `--amber-bg-strong` has a real
 dark-mode value, a step brighter than plain `--amber-bg` so a selected state still reads clearly.
-The light-mode difference is imperceptible (`#ffebc2` vs. the token's `#fbf1dc`), so only the dark
-before/after is shown.
+Light mode is pixel-identical to before (`--amber-bg-strong` keeps the original `#ffebc2` there).
 
 | Before (dark) | After (light) | After (dark) |
 | --- | --- | --- |
