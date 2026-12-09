@@ -128,12 +128,17 @@ export interface QuizzesLeftBehind {
   placed: number;
   /** In no module (and not of those repositories), when nothing copies quizzes. */
   inNoModule: number;
+  /**
+   * Every quiz, when the features settings copy the source's quizzes switch,
+   * which is off: leaving those settings out brings them (the others are 0).
+   */
+  switchedOff: number;
 }
 
 /**
  * What `quizzesToImport` leaves out of the source's quizzes, by cause. Null
- * when the import copies no quizzes whatever is picked (`importCopiesQuizzes`
- * says no): nothing in the selection would bring them.
+ * when quiz import is not offered here: nothing in the selection would bring
+ * them.
  */
 export const quizzesLeftBehind = ({
   source,
@@ -142,21 +147,33 @@ export const quizzesLeftBehind = ({
   modulesSelected,
   featuresSelected,
 }: Parameters<typeof quizzesToImport>[0]): QuizzesLeftBehind | null => {
+  if (!source || !quizzesOffered) return null;
+  const repositories = source.repositories ?? [];
+  const left: QuizzesLeftBehind = {
+    total: 0,
+    ofRepositoriesWithout: 0,
+    placed: 0,
+    inNoModule: 0,
+    switchedOff: 0,
+  };
   if (
-    !source ||
     !importCopiesQuizzes({
       quizzesOffered,
       featuresSelected,
       sourceQuizzesEnabled: source.quizzes_enabled,
     })
   ) {
-    return null;
+    // Only the copied switch says no here (quiz import is offered).
+    left.total =
+      repositories.reduce((sum, r) => sum + (r._count?.quizzes ?? 0), 0) +
+      (source.quizzes_in_no_module ?? 0) +
+      (source.placed_quizzes_without_repository ?? 0);
+    left.switchedOff = left.total;
+    return left;
   }
-  const repositories = source.repositories ?? [];
   const anyWithQuizzes = repositories.some(r => selectedModules.get(r.id)?.includeQuizzes === true);
   // Something copies quizzes: a repository picked with them, or the modules.
   const copiesAny = anyWithQuizzes || modulesSelected;
-  const left: QuizzesLeftBehind = { total: 0, ofRepositoriesWithout: 0, placed: 0, inNoModule: 0 };
   const leave = (placed: number, inNoModule: number) => {
     if (!modulesSelected) left.placed += placed;
     if (!copiesAny) left.inNoModule += inNoModule;

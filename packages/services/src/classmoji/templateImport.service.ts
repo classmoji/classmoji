@@ -277,7 +277,9 @@ export const unreadableTemplateWarning = (ref: TemplateRef, targetLogin: string)
  * What the template phase (`duplicateImportedTemplates`) can be told of from
  * the database alone, before it runs: the warning of each distinct template
  * no installation reads (`templateReaderFor`, the phase's own rule), in the
- * phase's order and under its cap, and how many it would read from Github.
+ * order of `rows` (the phase reads its rows unordered, so the two lists may
+ * differ in order, never in content) and under its cap, and how many it would
+ * read from Github.
  * Those it reads can still end in a warning only the copy finds (gone, too
  * many files, too large, no free name, a failed create).
  */

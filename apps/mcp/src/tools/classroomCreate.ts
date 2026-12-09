@@ -770,8 +770,10 @@ function dryRunAnswer(plan: CreatePlan, args: ClassroomCreateArgs, notes: string
  * A Github dry run for an organization Classmoji has not recorded yet: the
  * create would record it first (a write a dry run never makes), so its other
  * checks wait for the create. The import's plan reads the organization only
- * for its project template notes (an unrecorded one is not the source's), so
- * it is planned here by the same services the create runs
+ * for its project template notes (an unrecorded one is not the source's) and
+ * its login, where the template copies would go (`installation.login`, the
+ * login the create records), so it is planned here by the same services the
+ * create runs
  * (`classroomImport.prepare`, then `planImport`).
  */
 async function unrecordedOrganizationAnswer(

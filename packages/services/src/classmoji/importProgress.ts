@@ -647,10 +647,13 @@ export const SOURCE_SETTINGS_MISSING_NOTE =
 export const QUIZZES_LEFT_NOTE_PREFIX = 'Quizzes not copied: ';
 
 /**
- * The note an import that copies quizzes adds when its selection leaves some
- * of the source's quizzes behind (`quizzesLeftBehind` in `@classmoji/utils`,
- * the rule `quizzesToImport` counts by): how many, and for each cause what
- * would bring them. Null when it leaves none. Nothing failed, so it is a note.
+ * The note an import adds where quiz import is offered when its selection
+ * leaves some of the source's quizzes behind (`quizzesLeftBehind` in
+ * `@classmoji/utils`, the rule `quizzesToImport` counts by): how many, and for
+ * each cause what would bring them (a repository picked without its quizzes,
+ * the modules not copied, nothing that copies quizzes, or the source's
+ * quizzes switch copied off with the features settings). Null when it leaves
+ * none. Nothing failed, so it is a note.
  * Built from counts only, under the job view's 300-character cut.
  */
 export function quizzesLeftBehindNote(
@@ -659,10 +662,17 @@ export function quizzesLeftBehindNote(
     ofRepositoriesWithout: number;
     placed: number;
     inNoModule: number;
+    /** Absent counts as none. */
+    switchedOff?: number;
   } | null
 ): string | null {
   if (!left) return null;
+  const switchedOff = left.switchedOff ?? 0;
   const parts = [
+    switchedOff > 0
+      ? `${switchedOff} switched off by the source's quizzes switch ` +
+        '(leave out the features settings, which copy it)'
+      : null,
     left.ofRepositoriesWithout > 0
       ? `${left.ofRepositoriesWithout} on repositories picked without their quizzes ` +
         '(pick them with their quizzes)'
@@ -673,7 +683,7 @@ export function quizzesLeftBehindNote(
       : null,
   ].filter((part): part is string => part !== null);
   if (parts.length === 0) return null;
-  const count = left.ofRepositoriesWithout + left.placed + left.inNoModule;
+  const count = switchedOff + left.ofRepositoriesWithout + left.placed + left.inNoModule;
   return `${QUIZZES_LEFT_NOTE_PREFIX}${count} of the source's ${left.total}: ${parts.join('; ')}.`;
 }
 

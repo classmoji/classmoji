@@ -527,6 +527,23 @@ describe('planImport: the quizzes a selection leaves behind', () => {
     );
   });
 
+  it("says the features settings copy the source's quizzes switch off, when they do", async () => {
+    mocks.loadImportSource.mockResolvedValue({ ...SOURCE, quizzes_enabled: false });
+    const plan = await planOf(
+      state({ configSelections: { ...state().configSelections, features: true } })
+    );
+    expect(plan.counts.quizzes).toBe(0);
+    expect(plan.warnings).toContain(
+      quizzesLeftBehindNote({
+        total: 7,
+        ofRepositoriesWithout: 0,
+        placed: 0,
+        inNoModule: 0,
+        switchedOff: 7,
+      })
+    );
+  });
+
   it('says nothing when every quiz comes, or where the import copies no quizzes', async () => {
     const every = await planOf(
       state({

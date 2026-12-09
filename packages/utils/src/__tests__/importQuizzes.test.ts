@@ -89,6 +89,7 @@ describe('quizzesLeftBehind: what quizzesToImport leaves out, by cause', () => {
       ofRepositoriesWithout: 6,
       placed: 0,
       inNoModule: 0,
+      switchedOff: 0,
     });
   });
 
@@ -101,21 +102,33 @@ describe('quizzesLeftBehind: what quizzesToImport leaves out, by cause', () => {
       ofRepositoriesWithout: 3,
       placed: 4,
       inNoModule: 3,
+      switchedOff: 0,
     });
   });
 
-  it('none where the import copies no quizzes at all', () => {
+  it('none where quiz import is not offered: nothing in the selection would bring them', () => {
     const args = { source, selectedModules: picks([]), modulesSelected: true };
     expect(
       quizzesLeftBehind({ ...args, quizzesOffered: false, featuresSelected: false })
     ).toBeNull();
-    expect(
-      quizzesLeftBehind({
-        ...args,
-        quizzesOffered: true,
-        featuresSelected: true,
-        source: { ...source, quizzes_enabled: false },
-      })
-    ).toBeNull();
+  });
+
+  it("every quiz, when the features settings copy the source's quizzes switched off", () => {
+    const args = {
+      source: { ...source, quizzes_enabled: false },
+      selectedModules: picks([['R1', true]]),
+      modulesSelected: true,
+      quizzesOffered: true,
+    };
+    expect(quizzesToImport({ ...args, featuresSelected: true })).toBe(0);
+    expect(quizzesLeftBehind({ ...args, featuresSelected: true })).toEqual({
+      total: 10,
+      ofRepositoriesWithout: 0,
+      placed: 0,
+      inNoModule: 0,
+      switchedOff: 10,
+    });
+    // Without those settings the new class keeps quizzes on, and they come.
+    expect(quizzesLeftBehind({ ...args, featuresSelected: false })?.switchedOff).toBe(0);
   });
 });

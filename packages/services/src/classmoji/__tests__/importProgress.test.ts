@@ -55,6 +55,21 @@ describe('quizzesLeftBehindNote', () => {
     );
   });
 
+  it("says when the source's quizzes switch, copied with the features settings, leaves them all", () => {
+    expect(
+      quizzesLeftBehindNote({
+        total: 4,
+        ofRepositoriesWithout: 0,
+        placed: 0,
+        inNoModule: 0,
+        switchedOff: 4,
+      })
+    ).toBe(
+      "Quizzes not copied: 4 of the source's 4: 4 switched off by the source's quizzes switch " +
+        '(leave out the features settings, which copy it).'
+    );
+  });
+
   it('names only the causes that leave a quiz', () => {
     expect(
       quizzesLeftBehindNote({ total: 3, ofRepositoriesWithout: 0, placed: 2, inNoModule: 0 })
