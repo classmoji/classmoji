@@ -5,6 +5,8 @@
  */
 import { Form, Link, useLocation, useSearchParams } from 'react-router';
 import { IconInfoCircle, IconSearch } from '@tabler/icons-react';
+import { RoleTag, StatusChip } from '@classmoji/ui-components';
+import type { MembershipRole } from '@classmoji/ui-components';
 import { useDebouncedSearch } from '~/hooks/useDebouncedSearch';
 import { formatNumber } from '~/utils/time';
 
@@ -319,17 +321,6 @@ export const Avatar = ({
     </span>
   );
 
-// Owner=Rose, Teacher=Orchid, Assistant=Indigo, Student=Mint, Pending=Honey
-// (the chip color system's role mapping — matches the webapp's RoleChip and
-// pages' comment RoleBadge).
-const ROLE_STYLE: Record<string, string> = {
-  OWNER: 'chip chip-owner',
-  TEACHER: 'chip chip-teacher',
-  ASSISTANT: 'chip chip-assistant',
-  STUDENT: 'chip chip-student',
-  PENDING: 'chip chip-pending',
-};
-
 export const ROLE_LABEL: Record<string, string> = {
   OWNER: 'Owner',
   TEACHER: 'Teacher',
@@ -338,9 +329,22 @@ export const ROLE_LABEL: Record<string, string> = {
   PENDING: 'Pending',
 };
 
-export const RoleChip = ({ of }: { of: string }) => (
-  <span className={ROLE_STYLE[of] ?? 'chip chip-ghost'}>{ROLE_LABEL[of] ?? of}</span>
-);
+const KNOWN_ROLES = new Set<string>(['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT', 'PENDING']);
+const isKnownRole = (value: string): value is MembershipRole => KNOWN_ROLES.has(value);
+
+/**
+ * Owner=Rose, Teacher=Orchid, Assistant=Indigo, Student=Mint, Pending=Honey —
+ * the 5 membership roles delegate to the shared `RoleTag` (packages/
+ * ui-components), which already encodes that color mapping (matches the
+ * webapp's RoleChip and pages' comment RoleBadge). Any other value keeps the
+ * old neutral chip fallback.
+ */
+export const RoleChip = ({ of }: { of: string }) =>
+  isKnownRole(of) ? (
+    <RoleTag role={of} label={ROLE_LABEL[of]} />
+  ) : (
+    <span className="chip chip-ghost">{ROLE_LABEL[of] ?? of}</span>
+  );
 
 export const StatusChips = ({
   status,
@@ -352,10 +356,10 @@ export const StatusChips = ({
   isExample?: boolean;
 }) => (
   <>
-    {isArchived ? <span className="chip chip-ghost">Archived</span> : null}
-    {status === 'LOCKED' ? <span className="chip chip-locked">Locked</span> : null}
-    {status === 'UNPUBLISHED' ? <span className="chip chip-upcoming">Unpublished</span> : null}
-    {isExample ? <span className="chip chip-ghost">Example</span> : null}
+    {isArchived ? <StatusChip hue="neutral">Archived</StatusChip> : null}
+    {status === 'LOCKED' ? <StatusChip hue="neutral">Locked</StatusChip> : null}
+    {status === 'UNPUBLISHED' ? <StatusChip hue="neutral">Unpublished</StatusChip> : null}
+    {isExample ? <StatusChip hue="neutral">Example</StatusChip> : null}
   </>
 );
 

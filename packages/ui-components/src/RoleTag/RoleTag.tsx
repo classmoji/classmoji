@@ -33,12 +33,11 @@ const ROLE_TOKENS: Record<MembershipRole, { bg: string; ink: string; bord: strin
  * for the box model (padding/radius/font/line-height), with only the
  * per-role color applied inline — see packages/ui-components/DESIGN.md.
  * Shared by the webapp's landing cards; the admin app's RoleChip
- * (`apps/admin/app/components/ui.tsx`) reaches the same `.chip` base with
- * its own named `chip-owner`/`chip-teacher`/`chip-assistant`/`chip-student`/
- * `chip-pending` color classes instead of importing this component. Pages'
- * comment RoleBadge can't import a React component from here either (a
- * self-contained service) but reads the same `--orchid-*`/`--indigo-*`
- * tokens directly.
+ * (`apps/admin/app/components/ui.tsx`) delegates to this component for the
+ * 5 known `MembershipRole` values, keeping its own `of: string` prop and a
+ * neutral-chip fallback for anything else. Pages' comment RoleBadge can't
+ * import a React component from here either (a self-contained service) but
+ * reads the same `--orchid-*`/`--indigo-*` tokens directly.
  */
 export const RoleTag = forwardRef<HTMLSpanElement, RoleTagProps>(function RoleTag(
   { role, label, className, style, ...rest },
