@@ -1,6 +1,7 @@
 import { redirect, useNavigate, useFetcher, useSearchParams, useRevalidator } from 'react-router';
 import { GithubOutlined } from '@ant-design/icons';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import SegmentedControl from '~/components/ui/SegmentedControl';
 import { fallbackMode } from '~/utils/sessionMode.server';
 import { useState, useEffect, useRef } from 'react';
 import { useForm, FormProvider } from 'react-hook-form';
@@ -241,36 +242,34 @@ type CreateClassroomData = Extract<Route.ComponentProps['loaderData'], { require
 /** Github / Gitlab: which side the new classroom goes on. */
 const ProviderSwitch = ({ current }: { current: 'github' | 'gitlab' }) => {
   const navigate = useNavigate();
-  // Buttons, not links: the global link color would turn them blue.
-  const option = (value: 'github' | 'gitlab', label: React.ReactNode) => (
-    <button
-      type="button"
-      aria-pressed={current === value}
-      onClick={() => navigate(`/create-classroom?provider=${value}`, { replace: true })}
-      className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
-        current === value
-          ? 'bg-white dark:bg-neutral-800 text-gray-900 dark:text-gray-100 shadow-sm'
-          : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100'
-      }`}
-    >
-      {label}
-    </button>
-  );
+  // A plain switch between the two providers, not a tablist over page
+  // content: SegmentedControl's 'toggle' look (buttons, not links — the
+  // global link color would turn them blue).
   return (
-    <div className="mb-6 inline-flex gap-1 rounded-lg bg-stone-100 dark:bg-neutral-900 p-1">
-      {option(
-        'github',
-        <>
-          <GithubOutlined className="text-gray-900 dark:text-gray-100" /> Github
-        </>
-      )}
-      {option(
-        'gitlab',
-        <>
-          <GitlabLogo size={14} /> Gitlab
-        </>
-      )}
-    </div>
+    <SegmentedControl
+      variant="toggle"
+      className="mb-6"
+      activeKey={current}
+      onChange={value => navigate(`/create-classroom?provider=${value}`, { replace: true })}
+      items={[
+        {
+          key: 'github',
+          label: (
+            <>
+              <GithubOutlined className="text-gray-900 dark:text-gray-100" /> Github
+            </>
+          ),
+        },
+        {
+          key: 'gitlab',
+          label: (
+            <>
+              <GitlabLogo size={14} /> Gitlab
+            </>
+          ),
+        },
+      ]}
+    />
   );
 };
 

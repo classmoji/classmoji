@@ -15,6 +15,8 @@ import TypingIndicator from './ui/feedback/TypingIndicator';
 import MultiSelect from './ui/inputs/MultiSelect';
 import SearchInput from './ui/inputs/SearchInput';
 
+import SegmentedControl from './ui/SegmentedControl';
+
 import Countdown from './ui/display/Countdown';
 import Emoji from './ui/display/Emoji';
 import InfoTooltip from './ui/display/InfoTooltip';
@@ -30,6 +32,8 @@ import QuizEvaluation from './ui/display/QuizEvaluation';
 import SettingSection from './layout/containers/SettingSection';
 
 import CommonLayout from './layout/navigation/CommonLayout';
+import NavIconButton from './layout/navigation/NavIconButton';
+import ProfilePillTrigger from './layout/navigation/ProfilePillTrigger';
 import UserHeader from './layout/navigation/UserHeader';
 
 // Feature Components
@@ -87,6 +91,7 @@ export {
   // UI Components - Inputs
   MultiSelect,
   SearchInput,
+  SegmentedControl,
 
   // UI Components - Display
   Countdown,
@@ -101,6 +106,8 @@ export {
 
   // Layout Components
   CommonLayout,
+  NavIconButton,
+  ProfilePillTrigger,
   SettingSection,
   UserHeader,
 

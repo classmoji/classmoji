@@ -8,7 +8,7 @@ import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } fro
 import { useMemo, useState } from 'react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { SearchInput } from '~/components';
+import { SearchInput, SegmentedControl } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import GradesReleasedControl, {
   pendingGradeRelease,
@@ -86,7 +86,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // The forms screen lives in a separate app/origin, so it can't resolve
     // `from=<section>` itself — hand it the label and a (still-relative; the
     // forms splat route below makes it absolute) URL back instead.
-    throw redirect(withPagesBackLink(`/${rolePrefix}/${classSlug}/forms${slug}`, backLabel, backTo));
+    throw redirect(
+      withPagesBackLink(`/${rolePrefix}/${classSlug}/forms${slug}`, backLabel, backTo)
+    );
   }
   if (!assignment.repository) throw new Response('Assignment has no repository', { status: 404 });
 
@@ -162,21 +164,28 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   );
 
   // What the assignment modal needs to edit this assignment.
-  const [allAssignments, modules, repositories, candidates, students, quizzesVisible, primaryPages] =
-    await Promise.all([
-      ClassmojiService.assignment.listForClassroom(classroom.id),
-      ClassmojiService.module.findByClassroomSlug(classSlug!),
-      ClassmojiService.repository.findByClassroomId(classroom.id),
-      ClassmojiService.module.getCandidateContent(classroom.id),
-      ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['STUDENT']),
-      loadQuizzesVisible(classroom.id),
-      // Draft-inclusive, unlike the student instructions screen: an owner or
-      // teacher editing a not-yet-published instructions page still needs to
-      // reach it from here.
-      ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
-        classroomId: classroom.id,
-      }),
-    ]);
+  const [
+    allAssignments,
+    modules,
+    repositories,
+    candidates,
+    students,
+    quizzesVisible,
+    primaryPages,
+  ] = await Promise.all([
+    ClassmojiService.assignment.listForClassroom(classroom.id),
+    ClassmojiService.module.findByClassroomSlug(classSlug!),
+    ClassmojiService.repository.findByClassroomId(classroom.id),
+    ClassmojiService.module.getCandidateContent(classroom.id),
+    ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['STUDENT']),
+    loadQuizzesVisible(classroom.id),
+    // Draft-inclusive, unlike the student instructions screen: an owner or
+    // teacher editing a not-yet-published instructions page still needs to
+    // reach it from here.
+    ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
+      classroomId: classroom.id,
+    }),
+  ]);
   const instructionsPage = primaryPages[assignment.id] ?? null;
 
   // The creator's own Student view: listed like any student, tagged in the table.
@@ -583,31 +592,12 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
 
       {/* Toolbar */}
       <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
-        <div
-          role="tablist"
-          aria-label="Filter submissions"
-          className="flex gap-1 p-1 rounded-lg bg-stone-100 dark:bg-neutral-800"
-        >
-          {FILTERS.map(f => (
-            <button
-              key={f.key}
-              type="button"
-              role="tab"
-              aria-selected={filter === f.key}
-              onClick={() => setFilter(f.key)}
-              className={`h-7 px-2.5 rounded-md text-xs font-medium transition-colors ${
-                filter === f.key
-                  ? 'bg-white dark:bg-neutral-900 text-ink-1 ring-1 ring-line'
-                  : 'text-ink-2 hover:text-ink-1'
-              }`}
-            >
-              {f.label}
-              <span className="ml-1.5 tabular-nums text-gray-400 dark:text-gray-500">
-                {filterCounts[f.key]}
-              </span>
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          items={FILTERS.map(f => ({ key: f.key, label: f.label, count: filterCounts[f.key] }))}
+          activeKey={filter}
+          onChange={setFilter}
+          ariaLabel="Filter submissions"
+        />
         <SearchInput
           query={query}
           setQuery={setQuery}

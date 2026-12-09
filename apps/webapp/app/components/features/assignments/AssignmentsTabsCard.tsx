@@ -6,13 +6,11 @@ import { IconClipboardList, IconExternalLink } from '@tabler/icons-react';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import Emoji from '~/components/ui/display/Emoji';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
+import SegmentedControl from '~/components/ui/SegmentedControl';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import TokenExtensionPopover from '~/components/features/TokenExtensionPopover';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
-import {
-  CourseworkStatusPill,
-  opensLabel,
-} from '~/components/features/assignments/CourseworkTags';
+import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
 import type { CourseworkMaterial } from '~/components/features/assignments/CourseworkMaterials';
 import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
 import { POP_SPRING } from '~/utils/motion';
@@ -272,35 +270,14 @@ const AssignmentsTabsCard = ({
 
   return (
     <div className="h-full flex flex-col">
-      <div
-        data-tour="assignments-tabs"
-        role="tablist"
-        aria-label="Filter assignments"
-        className="flex gap-1 p-1 mb-3 rounded-lg bg-stone-100 dark:bg-neutral-800 w-fit"
-      >
-        {tabs.map(({ key, label }) => {
-          const isActive = key === active;
-          return (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setActive(key)}
-              className={`h-7 px-2.5 rounded-md text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
-                isActive
-                  ? 'bg-white dark:bg-neutral-900 text-ink-1 ring-1 ring-line'
-                  : 'text-ink-2 hover:text-ink-1'
-              }`}
-            >
-              {label}
-              <span className={`tabular-nums ${isActive ? 'text-ink-3' : 'text-ink-4'}`}>
-                {counts[key]}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <SegmentedControl
+        items={tabs.map(({ key, label }) => ({ key, label, count: counts[key] }))}
+        activeKey={active}
+        onChange={setActive}
+        ariaLabel="Filter assignments"
+        className="mb-3 w-fit"
+        dataTour="assignments-tabs"
+      />
 
       <section className="flex-1 rounded-2xl bg-panel ring-1 ring-line min-h-[calc(100vh-22rem)] flex flex-col">
         {filtered.length === 0 ? (
@@ -550,9 +527,10 @@ const AssignmentsTabsCard = ({
                       </td>
                       {showActions && (
                         <td className="pl-4 pr-6 py-3 text-right">
-                          {renderRowAction ? (
-                            renderRowAction(row)
-                          ) : row.teamHref ? (
+                          {
+                            renderRowAction ? (
+                              renderRowAction(row)
+                            ) : row.teamHref ? (
                               <Link
                                 to={row.teamHref}
                                 className="btn btn-sm btn-primary text-white! hover:text-white!"
