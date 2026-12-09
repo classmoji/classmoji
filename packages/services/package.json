@@ -12,6 +12,7 @@
     "./deck-thumbnail-contract": "./src/classmoji/deckThumbnail.contract.ts",
     "./flags": "./src/classmoji/repoAnalytics.flags.ts",
     "./form-contract": "./src/classmoji/formContract.ts",
+    "./scoped-id": "./src/classmoji/scopedId.ts",
     "./team-set-checks": "./src/classmoji/teamSetChecks.ts",
     "./team-set-config": "./src/classmoji/teamSetConfig.ts",
     "./team-set-explain": "./src/classmoji/teamSetExplain.ts",
