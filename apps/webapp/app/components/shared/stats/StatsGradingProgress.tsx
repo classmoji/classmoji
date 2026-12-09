@@ -30,23 +30,14 @@ interface StatsGradingProgressProps {
   indent?: boolean;
 }
 
+// Done=Mint, In progress=Indigo, Not started=Honey — the same hues
+// CourseworkTags.tsx's STATUS_PILL_STYLE uses for SUBMITTED/IN_PROGRESS/
+// NOT_STARTED, which this duplicated as literal pre-migration hex
+// (`#619462`/`#D4A289`) instead of reading the shared tokens.
 const statusForPct = (pct: number) => {
-  if (pct >= 100) {
-    return {
-      label: 'Done',
-      className: 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]',
-    };
-  }
-  if (pct > 0) {
-    return {
-      label: 'In progress',
-      className: 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]',
-    };
-  }
-  return {
-    label: 'Not started',
-    className: 'bg-stone-100 text-gray-600 dark:bg-neutral-800 dark:text-gray-300',
-  };
+  if (pct >= 100) return { label: 'Done', className: 'pill-mint' };
+  if (pct > 0) return { label: 'In progress', className: 'pill-indigo' };
+  return { label: 'Not started', className: 'pill-honey' };
 };
 
 const ProgressCell = ({ pct, color }: { pct: number; color: string }) => (
@@ -63,9 +54,7 @@ const ProgressCell = ({ pct, color }: { pct: number; color: string }) => (
 const StatusPill = ({ pct }: { pct: number }) => {
   const status = statusForPct(pct);
   return (
-    <span
-      className={`justify-self-end inline-flex w-24 items-center justify-center text-xs font-semibold px-2 py-0.5 rounded-full ${status.className}`}
-    >
+    <span className={`pill pill-capsule ${status.className} justify-self-end w-24 justify-center`}>
       {status.label}
     </span>
   );
