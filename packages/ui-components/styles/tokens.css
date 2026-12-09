@@ -90,6 +90,9 @@
   --rose-soft: var(--rose-bg);
   --amber: var(--amber-ink);
   --amber-soft: var(--amber-bg);
+  /* A brighter amber fill for an emphasized/selected state (EmojiGradeOptions'
+     selected pill) — in dark mode `--amber-bg` alone reads too subtle there. */
+  --amber-bg-strong: var(--amber-bg);
 
   /* Background surface aliases — keep utilities like bg-bg-0 working */
   --bg-0: var(--paper);
@@ -165,6 +168,7 @@ html[data-theme='dark'] {
   --amber-bg: #362710;
   --amber-bord: #523c1b;
   --amber-ink: #f3c76a;
+  --amber-bg-strong: var(--amber-bord);
   --rose-bg: #3a1222;
   --rose-bord: #571c36;
   --rose-ink: #ff9bb8;
