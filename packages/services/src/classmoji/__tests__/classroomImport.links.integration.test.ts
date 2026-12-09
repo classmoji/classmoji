@@ -200,6 +200,7 @@ describe.skipIf(!RUN)('an import copies the links between coursework and content
       state: prepared.state,
       classroom: { id: classroomId, slug: `c-${classroomId.slice(0, 6)}` },
       gitOrgLogin: `li-${suite}`,
+      target: { provider: 'GITHUB', organizationId: null },
       actor: { userId: owner, role: 'OWNER', tool: 'web:classroom.import' },
     });
   };

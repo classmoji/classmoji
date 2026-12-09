@@ -645,6 +645,7 @@ describe('the import', () => {
       state: STATE,
       classroom: { id: 'class-new', slug: 'web-dev', status: 'ACTIVE' },
       gitOrgLogin: 'cs52-org',
+      target: { provider: 'GITHUB', organizationId: 'org-1' },
       actor: { ...CREATOR, tool: 'web:classroom.import' },
       beforeBackground: expect.any(Function),
     });
@@ -699,6 +700,7 @@ describe('the import', () => {
       state: NO_IMPORT,
       classroom: { id: 'class-new', slug: 'web-dev', status: 'ACTIVE' },
       gitOrgLogin: 'school/cs',
+      target: { provider: 'GITLAB', organizationId: 'gl-org-1' },
       actor: { ...viewedAs, tool: 'web:classroom.import' },
     });
   });

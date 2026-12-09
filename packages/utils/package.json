@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./themes": "./src/themes.ts",
+    "./import-project-template": "./src/importProjectTemplate.ts",
     "./repo-limits": "./src/repoLimits.ts",
     "./repo-contributions": "./src/repoContributions.ts",
     "./return-path": "./src/returnPath.ts",
