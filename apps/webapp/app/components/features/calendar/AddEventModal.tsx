@@ -485,12 +485,7 @@ const AddEventModal = ({
           <Button onClick={handleCancel} type="text">
             Discard
           </Button>
-          <Button
-            type="primary"
-            loading={loading}
-            onClick={handleSubmit}
-            style={{ backgroundColor: '#1f883d', borderColor: '#1f883d' }}
-          >
+          <Button type="primary" loading={loading} onClick={handleSubmit}>
             Save
           </Button>
         </div>

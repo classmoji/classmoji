@@ -65,7 +65,7 @@
   /* The click burst's rays (@classmoji/ui-components/click-burst): the tick
      burst's green where page-sections.css is loaded (--pg-burst), the same
      values without it. */
-  --burst-color: var(--pg-burst, var(--color-primary, #1f883d));
+  --burst-color: var(--pg-burst, var(--color-primary, #21883d));
 }
 
 .dark {
@@ -116,17 +116,17 @@
   --radius-lg: 8px;
 
   /* Primary color palette (matching webapp) */
-  --color-primary: #1f883d;
+  --color-primary: #21883d;
   --color-primary-50: #e6f4ea;
-  --color-primary-100: #1f883d;
-  --color-primary-200: #1f883d;
-  --color-primary-300: #1f883d;
-  --color-primary-400: #1f883d;
-  --color-primary-500: #1f883d;
-  --color-primary-600: #1f883d;
-  --color-primary-700: #1f883d;
-  --color-primary-800: #1f883d;
-  --color-primary-900: #1f883d;
+  --color-primary-100: var(--color-primary);
+  --color-primary-200: var(--color-primary);
+  --color-primary-300: var(--color-primary);
+  --color-primary-400: var(--color-primary);
+  --color-primary-500: var(--color-primary);
+  --color-primary-600: var(--color-primary);
+  --color-primary-700: var(--color-primary);
+  --color-primary-800: var(--color-primary);
+  --color-primary-900: var(--color-primary);
 }
 
 /* Global styles - exactly match webapp */

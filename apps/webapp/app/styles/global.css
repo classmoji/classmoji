@@ -466,7 +466,7 @@ label {
 }
 
 .dark .text-green-500 {
-  color: #1f883d; /* primary-500 */
+  color: var(--accent);
 }
 
 .dark .text-blue-600 {
@@ -495,10 +495,6 @@ label {
 }
 
 .dark .border-gray-400 {
-  border-color: #4b5563; /* gray-600 */
-}
-
-.dark .border-iron {
   border-color: #4b5563; /* gray-600 */
 }
 
@@ -564,7 +560,7 @@ label {
 
 /* Focus */
 :focus-visible {
-  outline: 2px solid var(--violet);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 4px;
 }

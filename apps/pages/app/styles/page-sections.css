@@ -11,7 +11,7 @@
    `.dark` twin. Imported by BlockNoteViewer and PageEditor. */
 
 :root {
-  --pg-primary: var(--color-primary, #1f883d);
+  --pg-primary: var(--color-primary, #21883d);
   /* The tick burst's rays (viewer/sections/tickBurst.ts): 2px lines need a
      lighter green on a dark page. */
   --pg-burst: var(--pg-primary);

@@ -7,7 +7,6 @@
 
 @theme {
   --color-mist: #656d76;
-  --color-iron: #d0d7de;
   --color-white: #ffffff;
   --color-lightGray: #f9f9f9;
 
@@ -68,10 +67,6 @@
   --color-accent-ink: var(--accent-ink);
 
   /* Accent palettes — exposed as Tailwind utilities (bg-mint, text-peach-ink, etc.) */
-  --color-violet: var(--violet);
-  --color-violet-soft: var(--violet-soft);
-  --color-violet-ink: var(--violet-ink);
-
   --color-mint: var(--mint);
   --color-mint-soft: var(--mint-soft);
   --color-mint-ink: var(--mint-ink);

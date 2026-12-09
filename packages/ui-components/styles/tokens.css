@@ -26,13 +26,6 @@
      lighter green on a dark page (see .dark). */
   --burst-color: var(--accent);
 
-  /* Legacy aliases — keep working */
-  --violet: var(--accent);
-  --violet-hover: var(--accent-hover);
-  --violet-soft: var(--accent-soft);
-  --violet-soft-2: var(--accent-soft-2);
-  --violet-ink: var(--accent-ink);
-
   /* Light-blue sky neutrals */
   --paper: #eaf0fb;
   --paper-2: #dfe7f6;
@@ -97,6 +90,11 @@
   --rose-soft: var(--rose-bg);
   --amber: var(--amber-ink);
   --amber-soft: var(--amber-bg);
+  /* A brighter amber fill for an emphasized/selected state (EmojiGradeOptions'
+     selected pill) — in dark mode `--amber-bg` alone reads too subtle there.
+     Light mode keeps this component's own original fill (`#ffebc2`), which
+     was never broken, rather than `--amber-bg`'s paler `#fbf1dc`. */
+  --amber-bg-strong: #ffebc2;
 
   /* Background surface aliases — keep utilities like bg-bg-0 working */
   --bg-0: var(--paper);
@@ -172,6 +170,7 @@ html[data-theme='dark'] {
   --amber-bg: #362710;
   --amber-bord: #523c1b;
   --amber-ink: #f3c76a;
+  --amber-bg-strong: var(--amber-bord);
   --rose-bg: #3a1222;
   --rose-bord: #571c36;
   --rose-ink: #ff9bb8;
