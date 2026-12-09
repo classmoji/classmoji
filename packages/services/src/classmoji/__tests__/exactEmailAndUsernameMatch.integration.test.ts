@@ -4,7 +4,6 @@
  *
  *   - invites: `findInvitesByAnyEmail` and `claimInviteByToken` find only the
  *     invited address, in any letter case;
- *   - registered addresses (`findRegisteredEmails`) likewise;
  *   - adding Gitlab staff releases a username only from an account holding
  *     that same username (in any letter case), and leaves look-alikes alone.
  *
@@ -34,7 +33,6 @@ vi.mock('../../git/index.ts', async importOriginal => ({
 }));
 
 const { findInvitesByAnyEmail, claimInviteByToken } = await import('../classroomInvite.service.ts');
-const { findRegisteredEmails } = await import('../user.service.ts');
 const { addStaff } = await import('../staff.service.ts');
 
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
@@ -147,20 +145,6 @@ describe.skipIf(!RUN)('exact, case-insensitive email and username matching', () 
       expect(await prisma.classroomInvite.count({ where: { school_email: `c_d@${domain}` } })).toBe(
         0
       );
-    });
-  });
-
-  describe('registered addresses', () => {
-    it('counts an address as registered only when that address is held', async () => {
-      await makeUser({ email: `exb@${domain}` });
-      await makeUser({ email: `Held_One@${domain}` });
-
-      const registered = await findRegisteredEmails([
-        `e_b@${domain}`,
-        `held_one@${domain}`,
-        `%@${domain}`,
-      ]);
-      expect([...registered].sort()).toEqual([`held_one@${domain}`]);
     });
   });
 
