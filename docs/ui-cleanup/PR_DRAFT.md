@@ -80,6 +80,12 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
   insights, Grading) were still on the old `text-base font-semibold text-gray-600 dark:text-gray-400`
   convention while every other list page (26 routes) — and AGENTS.md's own Standard Page Layout spec
   — had already moved to `text-lg font-semibold text-ink-1` (see Screenshots).
+- The Gradebook's "Breakpoints" popover (`GradeSettings.tsx`) wrapped its Letter/Grade table in its
+  own `shadow-xl` antd `Card`, nested inside the antd `Popover`'s own shadowed panel — a visible
+  "shadowed card within a shadowed card" at narrower breakpoints (see Screenshots). Removed the inner
+  `Card`; the table now sits directly in the Popover. Also dropped the now-unneeded
+  `scroll={{ x: 'max-content' }}`, which forced a horizontal scrollbar inside the table once the
+  Card's padding (and the width it ate into) was gone.
 
 ## Why?
 
@@ -151,6 +157,15 @@ Grading) are the identical one-line change.
 | --- | --- |
 | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/list-page-title-migration/before.png" width="320"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/list-page-title-migration/after.png" width="320"> |
 
+### Gradebook breakpoints popover had a shadowed card nested inside the popover's own card
+
+The Letter/Grade table was wrapped in its own `shadow-xl` `Card`, which doubled up with the antd
+`Popover`'s own shadowed panel. Removed the inner card so the table sits directly in the popover.
+
+| Before | After (light) | After (dark) |
+| --- | --- | --- |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/gradebook-breakpoints-nested-card/before.png" width="240"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/gradebook-breakpoints-nested-card/after-light.png" width="240"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/gradebook-breakpoints-nested-card/after-dark.png" width="240"> |
+
 ## How to test
 
 1. Hover/click a "Save changes"/"Parse students"/"Add student(s)" button on the calendar event
@@ -166,6 +181,9 @@ Grading) are the identical one-line change.
    grade — its selected pill should be a warm dark amber, not a stark pale-yellow square.
 5. Open Pages, Repositories, Gradebook, Ask Moji insights (if enabled) and Grading — each page title
    should be the larger, darker-ink style every other list page already uses.
+6. Open the Gradebook and click "Breakpoints" — the Letter/Grade table should sit in a single
+   shadowed popover, not a shadowed card nested inside another, and the table itself shouldn't show
+   a horizontal scrollbar.
 
 ## Checklist
 
