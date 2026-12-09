@@ -439,6 +439,12 @@ export const importTemplatesTask = task({
         // Resume: templates a previous attempt already duplicated are relinked,
         // not made a second time.
         knownTemplateMap: job.progress.id_maps?.templates ?? {},
+        // Each copy is on the row before its rows are repointed, so a worker
+        // that dies mid-phase leaves the retry a record of every copy it made.
+        onCopied: async (sourceRef, newName) => {
+          writer.mergeIdMaps({ templates: { [sourceRef]: newName } });
+          await writer.flush();
+        },
       }
     );
 

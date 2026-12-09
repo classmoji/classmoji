@@ -98,8 +98,18 @@ export interface TemplateImportOptions {
    * RELINKED ONLY: the rows are repointed if they aren't already (a run that
    * died between the create and the relink left them stale), and no GitHub call
    * is made at all.
+   *
+   * A row already repointed at one of these copies (`<target owner>/<name>`)
+   * is done: it is left alone, never read as a template to copy.
    */
   knownTemplateMap?: Readonly<Record<string, string>>;
+  /**
+   * Called, and awaited, once a copy is committed and before any row is
+   * repointed at it, so the caller can record the pair where a retry reads
+   * `knownTemplateMap` from. A failure here is ignored: recording must never
+   * cost the copy.
+   */
+  onCopied?: (sourceRef: string, newName: string) => Promise<void>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -718,6 +728,15 @@ export const duplicateImportedTemplates = async (
   const targetProvider = getGitProvider(targetOrg);
   const targetNamespace = targetClassroom.content_namespace ?? '';
 
+  // The copies a previous attempt recorded, as the refs their rows were
+  // repointed to. A group spelled this way is one of this import's own copies,
+  // known from the job's record, not guessed from its name.
+  const knownCopyKeys = new Set(
+    Object.values(opts.knownTemplateMap ?? {})
+      .filter(Boolean)
+      .map(name => templateRefKey({ owner: targetOwner, name }))
+  );
+
   // Pacing is per RUN, not per template: the first create pays nothing, every
   // later one waits out REPO_CREATE_SPACING_MS first.
   let attemptedAnyCreate = false;
@@ -728,6 +747,10 @@ export const duplicateImportedTemplates = async (
     try {
       const sourceRef = formatTemplateRef(group.ref);
       const scope = `template ${sourceRef}`;
+
+      // Resume: these rows already point at a copy a previous attempt made and
+      // recorded. Nothing to copy, nothing to relink.
+      if (knownCopyKeys.has(templateRefKey(group.ref))) continue;
 
       // Resume: a previous attempt of THIS import already duplicated this
       // template. Repoint anything still stale (a run can die between the create
@@ -827,6 +850,16 @@ export const duplicateImportedTemplates = async (
             warn(scope, `left an empty ${newName} behind: ${errText(cleanupError)}`);
           }
           throw uploadError;
+        }
+
+        // Recorded before the relink: a retry finds a recorded copy whether
+        // or not its rows were repointed yet, and resumes either way.
+        if (opts.onCopied) {
+          try {
+            await opts.onCopied(sourceRef, newName);
+          } catch {
+            // ignore
+          }
         }
 
         summary.duplicated++;
