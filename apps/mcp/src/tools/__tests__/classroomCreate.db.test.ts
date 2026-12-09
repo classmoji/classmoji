@@ -21,7 +21,10 @@
  *     the commit's, the swap's rows carry the MCP's marks, and the same call
  *     again is answered with the classroom made;
  *   - a non-empty source: the dry run's counts and warnings are what the
- *     commit copies and says.
+ *     commit copies and says;
+ *   - a repository with a Github Project template, copied from another
+ *     organization: the dry run, the commit and `import_job_get` each say so,
+ *     naming it; copied within the organization, none does.
  *
  * Every case makes its own users and classrooms, so each runs alone.
  *
@@ -99,6 +102,8 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
   const userIds: string[] = [];
   let prisma: ReturnType<(typeof import('@classmoji/database'))['default']>;
   let orgId = '';
+  /** A second Github organization, for sources outside the test one. */
+  let otherOrgId = '';
   let serial = 0;
   const unique = (label: string) => `${label}-${suite}-${serial++}`;
 
@@ -232,6 +237,9 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     vi.unstubAllEnvs();
     if (!prisma) return;
     if (orgId) await prisma.gitOrganization.delete({ where: { id: orgId } }).catch(() => {});
+    if (otherOrgId) {
+      await prisma.gitOrganization.delete({ where: { id: otherOrgId } }).catch(() => {});
+    }
     if (userIds.length) await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   });
 
@@ -700,5 +708,141 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     });
     expect(made.json.import.warnings).toEqual(dry.json.import.warnings);
     expect(made.json.import.warnings).not.toContain('settings copy failed');
+  });
+  it('a Github Project template copied from another organization: every surface names the team repository', async () => {
+    // Two creators: the Free plan's one-active-class rule is on in this file.
+    const g = await makeUser('g');
+    const h = await makeUser('h');
+    const otherLogin = `other-org-${suite}`;
+    otherOrgId ||= (
+      await prisma.gitOrganization.create({
+        data: {
+          provider: 'GITHUB',
+          provider_id: `other-${suite}`,
+          login: otherLogin,
+          github_installation_id: '778',
+        },
+        select: { id: true },
+      })
+    ).id;
+    /**
+     * A source `ownerId` owns in `organizationId`, with a team repository and
+     * an individual one, both set up with a template (only teams get boards).
+     */
+    const sourceWithTemplate = async (ownerId: string, organizationId: string, login: string) => {
+      const slug = `create-${unique('tpl')}`;
+      const { id } = await prisma.classroom.create({
+        data: {
+          slug,
+          git_org_id: organizationId,
+          name: slug,
+          content_namespace: slug,
+          content_repo: `content-${slug}`,
+        },
+        select: { id: true },
+      });
+      await member(id, ownerId, 'OWNER');
+      await prisma.classroomSettings.create({ data: { classroom_id: id } });
+      const title = unique('Team Project');
+      const repositoryId = (
+        await prisma.repository.create({
+          data: {
+            classroom_id: id,
+            title,
+            slug: unique('team'),
+            template: 'org/t',
+            type: 'GROUP',
+            project_template_id: 'PVT_source_board',
+            project_template_title: 'Source board',
+          },
+          select: { id: true },
+        })
+      ).id;
+      const soloId = (
+        await prisma.repository.create({
+          data: {
+            classroom_id: id,
+            title: unique('Solo'),
+            slug: unique('solo'),
+            template: 'org/t',
+            type: 'INDIVIDUAL',
+            project_template_id: 'PVT_source_board',
+            project_template_title: 'Source board',
+          },
+          select: { id: true },
+        })
+      ).id;
+      return { ref: `${login}/${slug}`, repositoryId, soloId, title };
+    };
+    const { isProjectTemplateNote, projectTemplateNote, titleToIdentifier } =
+      await import('@classmoji/utils');
+    const templateNotes = (warnings: unknown[]) => warnings.filter(isProjectTemplateNote);
+
+    // From another organization: the pages switch on, so the import has a job.
+    const foreign = await sourceWithTemplate(g, otherOrgId, otherLogin);
+    const request = {
+      source: foreign.ref,
+      repositories: [{ id: foreign.repositoryId }, { id: foreign.soloId }],
+      content: {
+        pages: true,
+        slides: false,
+        modules: false,
+        duplicate_templates: false,
+      },
+    };
+    // One note, naming the team repository only.
+    const note = projectTemplateNote([titleToIdentifier(foreign.title)]);
+    const name = `Template ${unique('n')}`;
+    const dry = await call(
+      g,
+      'classroom_create',
+      createArgs(name, { dry_run: true, import: request })
+    );
+    expect(dry.isError).toBe(false);
+    expect(templateNotes(dry.json.import.warnings)).toEqual([note]);
+
+    const made = await call(g, 'classroom_create', createArgs(name, { import: request }));
+    expect(made.json.created).toBe(true);
+    expect(made.json.import.warnings).toEqual(dry.json.import.warnings);
+    // Said outright, not counted as a skipped item.
+    expect(made.json.message).toContain(note);
+    expect(made.json.message).not.toMatch(/skipped/);
+    // The copy keeps the template, as decided: only the note is new.
+    expect(
+      await prisma.repository.findFirst({
+        where: { classroom_id: made.json.classroom.id, type: 'GROUP' },
+        select: { project_template_id: true, project_template_title: true },
+      })
+    ).toEqual({
+      project_template_id: 'PVT_source_board',
+      project_template_title: 'Source board',
+    });
+    const got = await call(g, 'import_job_get', {
+      classroom: made.json.classroom.classroom,
+    });
+    expect(templateNotes(got.json.job.warnings)).toEqual([note]);
+
+    // Within the test organization: no note anywhere.
+    const local = await sourceWithTemplate(h, orgId, stub.orgLogin);
+    const localRequest = {
+      ...request,
+      source: local.ref,
+      repositories: [{ id: local.repositoryId }, { id: local.soloId }],
+    };
+    const localName = `Template ${unique('n')}`;
+    const localDry = await call(
+      h,
+      'classroom_create',
+      createArgs(localName, { dry_run: true, import: localRequest })
+    );
+    expect(localDry.isError).toBe(false);
+    expect(JSON.stringify(localDry.json.import.warnings)).not.toContain('Github Project template');
+    const localMade = await call(
+      h,
+      'classroom_create',
+      createArgs(localName, { import: localRequest })
+    );
+    expect(localMade.json.created).toBe(true);
+    expect(JSON.stringify(localMade.json.import.warnings)).not.toContain('Github Project template');
   });
 });

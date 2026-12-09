@@ -54,11 +54,11 @@ export default function InstallAppBanner({ orgLogin, githubAppName, classSlug }:
     <Alert
       type="info"
       showIcon
-      title="Connect this classroom to GitHub"
+      title="Connect this classroom to Github"
       description={
         <div className="flex flex-col gap-2">
           <span>
-            Install the Classmoji GitHub App on <span className="font-medium">{orgLogin}</span> to
+            Install the Classmoji Github App on <span className="font-medium">{orgLogin}</span> to
             enable live repository syncing, grading, and creating new assignments. Your imported
             roster and assignments are already here.
           </span>
@@ -69,7 +69,7 @@ export default function InstallAppBanner({ orgLogin, githubAppName, classSlug }:
                 banner still names the problem. */}
             {githubAppName && (
               <Button type="primary" onClick={openInstallPopup}>
-                Install GitHub App
+                Install Github App
               </Button>
             )}
             {/* A Form, not an onClick: with lazy route discovery the client

@@ -158,6 +158,7 @@ describe.skipIf(!RUN)('an import copies form definitions, never responses', () =
           state: prepared.state,
           classroom: { id: classroomId, slug: `c-${classroomId.slice(0, 6)}` },
           gitOrgLogin: `fm-${suite}`,
+          target: { provider: 'GITHUB', organizationId: null },
           actor: { userId: owner, role: 'OWNER', tool: 'web:classroom.import' },
         });
       });

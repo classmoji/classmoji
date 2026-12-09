@@ -10,6 +10,8 @@ export interface GitRepository {
   name: string;
   url: string;
   node_id?: string;
+  /** Github only: the repository is marked as a template. Gitlab has no such mark. */
+  is_template?: boolean;
 }
 
 export interface GitIssue {
