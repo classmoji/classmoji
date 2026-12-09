@@ -18,6 +18,7 @@
  * the caller-supplied imported row ids, and the duplicate is always a NEW repo.
  */
 
+import type { GitHubProvider } from '../git/GitHubProvider.ts';
 import type { GitLabProvider } from '../git/GitLabProvider.ts';
 import { reportError } from '@classmoji/utils/error-report';
 import getPrisma from '@classmoji/database';
@@ -93,9 +94,9 @@ export interface TemplateImportOptions {
    * Resume support. Duplicating a repo is not idempotent — a second run would
    * mint `lab1-template-2` beside the perfectly good `lab1-template` the first
    * run made, and burn a paced 15s create doing it. A ref listed here is
-   * RELINKED ONLY: the rows are repointed if they aren't already (a run that
-   * died between the create and the relink left them stale), and no GitHub call
-   * is made at all.
+   * RELINKED, not created again: the rows are repointed if they aren't already
+   * (a run that died between the create and the relink left them stale), and
+   * the copy gets the source's template mark if it lacks it. Nothing else.
    */
   knownTemplateMap?: Readonly<Record<string, string>>;
 }
@@ -522,6 +523,48 @@ export async function collectTemplateFiles({
   return files;
 }
 
+/**
+ * Give the copy the source's template mark: a copy of a repository marked as a
+ * template on Github is marked too, a copy of an unmarked one stays unmarked.
+ * Github only: Gitlab projects carry no such mark, so a Gitlab source has none
+ * to carry and a Gitlab copy none to take.
+ *
+ * Only ever SETS the mark, and setting it again is a no-op, so a resumed run
+ * can call this on a copy an earlier run made. A failure costs the mark, never
+ * the copy: it is warned under `scope` and swallowed.
+ */
+async function carryTemplateMark({
+  readerOrg,
+  source,
+  targetOrg,
+  targetProvider,
+  targetOwner,
+  newName,
+  scope,
+  warn,
+}: {
+  readerOrg: GitOrgRecord | null;
+  source: TemplateRef;
+  targetOrg: GitOrgRecord;
+  targetProvider: ReturnType<typeof getGitProvider>;
+  targetOwner: string;
+  newName: string;
+  scope: string;
+  warn: WarnFn;
+}): Promise<void> {
+  if (readerOrg?.provider !== 'GITHUB' || targetOrg.provider !== 'GITHUB') return;
+  try {
+    const reader = getGitProvider(readerOrg) as GitHubProvider;
+    if (!(await reader.isTemplateRepository(source.owner, source.name))) return;
+    await (targetProvider as GitHubProvider).markAsTemplate(targetOwner, newName);
+  } catch (error: unknown) {
+    warn(
+      scope,
+      `copied as ${newName}, but the template mark was not carried over: ${errText(error)}`
+    );
+  }
+}
+
 /** First candidate name free in the target org, or null when all are taken. */
 async function resolveFreeRepoName(
   provider: ReturnType<typeof getGitProvider>,
@@ -541,6 +584,7 @@ async function resolveFreeRepoName(
 /**
  * Duplicate the distinct template repos referenced by `importedRepositoryIds`
  * into the target classroom's org as PRIVATE repos, then repoint those rows.
+ * A copy of a source marked as a template on Github is marked too.
  *
  * Resilience: every failure mode is a warning that KEEPS the original ref —
  * an unreadable template, an oversized one, a name-collision exhaustion, a
@@ -678,10 +722,11 @@ export const duplicateImportedTemplates = async (
 
       // Resume: a previous attempt of THIS import already duplicated this
       // template. Repoint anything still stale (a run can die between the create
-      // and the relink) and move on — no GitHub call, no second copy, and none
-      // of the 15s create pacing. Counted as consumed by the `finally`, and
-      // reported in `template_map` so the caller's total stays right, but NOT
-      // as `duplicated`: this run did not duplicate it.
+      // and the relink), give the copy the source's template mark if the earlier
+      // run did not get to it, and move on — no second copy, and none of the 15s
+      // create pacing. Counted as consumed by the `finally`, and reported in
+      // `template_map` so the caller's total stays right, but NOT as
+      // `duplicated`: this run did not duplicate it.
       const knownName = lookupKnownTemplate(opts.knownTemplateMap, group.ref, targetOrg.login);
       if (knownName) {
         try {
@@ -690,6 +735,16 @@ export const duplicateImportedTemplates = async (
         } catch (error: unknown) {
           warn(scope, `relink of the existing duplicate failed: ${errText(error)}`);
         }
+        await carryTemplateMark({
+          readerOrg: readerFor(group.ref.owner),
+          source: group.ref,
+          targetOrg,
+          targetProvider,
+          targetOwner,
+          newName: knownName,
+          scope,
+          warn,
+        });
         continue;
       }
 
@@ -771,6 +826,17 @@ export const duplicateImportedTemplates = async (
           }
           throw uploadError;
         }
+        // The copy is complete; the mark is extra, and its failure only warns.
+        await carryTemplateMark({
+          readerOrg,
+          source: group.ref,
+          targetOrg,
+          targetProvider,
+          targetOwner,
+          newName,
+          scope,
+          warn,
+        });
 
         summary.duplicated++;
         summary.relinked += await relinkRows(group.rawRefs, newName);
