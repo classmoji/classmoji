@@ -2,7 +2,7 @@ import { Link, useLocation, useNavigate, useParams, Outlet, useFetcher } from 'r
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
 import { App, Table, Button, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Pill } from '@classmoji/ui-components';
 import { IconEye, IconClock, IconTrophy, IconChevronLeft } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { TrophyOutlined, PlayCircleOutlined, ClearOutlined } from '@ant-design/icons';
@@ -56,9 +56,9 @@ const LateCell = ({ hours, waived = false }: { hours: number | null; waived?: bo
 
 /** A student with an open regrade/resubmit request on this quiz. Indigo — shared with "In review". */
 const RegradeRequestedPill = () => (
-  <span data-testid="quiz-regrade-requested" className="pill pill-indigo">
+  <Pill data-testid="quiz-regrade-requested" hue="indigo">
     Regrade requested
-  </span>
+  </Pill>
 );
 
 /**
@@ -73,7 +73,7 @@ const CurrentScoreCell = ({ student }: { student: QuizStudent }) => {
   if (student.countsAsZero) {
     return (
       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span className="pill pill-rose">Missing</span>
+        <Pill hue="rose">Missing</Pill>
         {pill}
       </span>
     );
@@ -594,13 +594,13 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       width: 120,
       render: (_: unknown, record: QuizAttempt) => {
         if (record.completed_at) {
-          return <span className="pill pill-mint">Completed</span>;
+          return <Pill hue="mint">Completed</Pill>;
         }
         // An unfinished attempt from the retired ai-agent runtime never finishes.
         return record.open ? (
-          <span className="pill pill-indigo">In Progress</span>
+          <Pill hue="indigo">In Progress</Pill>
         ) : (
-          <span className="pill pill-neutral">Not finished</span>
+          <Pill hue="neutral">Not finished</Pill>
         );
       },
     },

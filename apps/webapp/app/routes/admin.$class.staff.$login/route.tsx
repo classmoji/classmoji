@@ -5,7 +5,7 @@ import { IconX, IconUserSearch, IconClock } from '@tabler/icons-react';
 
 import { useRouteDrawer, useDarkMode } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
-import { useCallout, StatusChip } from '@classmoji/ui-components';
+import { useCallout, StatusChip, Pill } from '@classmoji/ui-components';
 import { StatsCard, Emoji } from '~/components';
 import UserAvatar from '~/components/shared/UserAvatar';
 import { mayViewAs, requireClassroomAdmin } from '~/utils/routeAuth.server';
@@ -207,9 +207,9 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
         label: (
           <div className="flex items-center justify-between w-full pr-4">
             <span className="font-medium">{repository.name}</span>
-            <span className={`pill ${gradedCount === totalCount ? 'pill-mint' : 'pill-honey'}`}>
+            <Pill hue={gradedCount === totalCount ? 'mint' : 'honey'}>
               {gradedCount}/{totalCount} graded
-            </span>
+            </Pill>
           </div>
         ),
         children: (
@@ -225,14 +225,14 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
                 </div>
                 <div className="flex items-center gap-2 ml-2">
                   {assignment.isGraded ? (
-                    <span className="pill pill-mint">
+                    <Pill hue="mint">
                       <Emoji emoji={assignment.gradeEmoji ?? ''} fontSize={16} />
-                    </span>
+                    </Pill>
                   ) : (
-                    <span className="pill pill-honey">
+                    <Pill hue="honey">
                       <IconClock size={12} />
                       Needs Grading
-                    </span>
+                    </Pill>
                   )}
                 </div>
               </div>

@@ -17,6 +17,7 @@ import {
   type CaptureLimits,
   type SandboxCapture,
 } from '@classmoji/ui-components/sandpack';
+import { Pill } from '@classmoji/ui-components';
 import {
   MAX_CONSOLE_LINE_CHARS,
   MAX_CONSOLE_LINES,
@@ -393,12 +394,12 @@ function SandboxFooter({
     return (
       <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="quiz-sandbox-frozen">
         {submitted ? (
-          <span className="pill pill-mint inline-flex items-center gap-1">
+          <Pill hue="mint" className="inline-flex items-center gap-1">
             <LockOutlined />
             Attempt {submitted.attempt} submitted
-          </span>
+          </Pill>
         ) : (
-          <span className="pill pill-honey">Not submitted</span>
+          <Pill hue="honey">Not submitted</Pill>
         )}
         {seededFrom !== null ? (
           <span className="text-xs text-gray-500 dark:text-gray-400">

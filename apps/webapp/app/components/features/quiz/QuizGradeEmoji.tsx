@@ -1,4 +1,5 @@
 import { Tooltip } from 'antd';
+import { Pill } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 
 /**
@@ -33,9 +34,9 @@ const FONT_SIZE: Record<NonNullable<QuizGradeEmojiProps['size']>, number> = {
 
 /** The "adjusted" chip (D8). Orchid — shared with Late waived below. */
 export const AdjustedChip = () => (
-  <span data-testid="quiz-grade-adjusted" className="pill pill-orchid">
+  <Pill hue="orchid" data-testid="quiz-grade-adjusted">
     adjusted
-  </span>
+  </Pill>
 );
 
 /**
@@ -46,17 +47,17 @@ export const AdjustedChip = () => (
  */
 export const NeedsRemapChip = () => (
   <Tooltip title="This adjusted emoji is no longer on the grading scale. The AI's grade counts until the classroom owner remaps it in Grade settings.">
-    <span data-testid="quiz-grade-needs-remap" className="pill pill-rose">
+    <Pill hue="rose" data-testid="quiz-grade-needs-remap">
       needs remap
-    </span>
+    </Pill>
   </Tooltip>
 );
 
 /** How late an attempt completed, as the Assignments page says it. Amber. */
 export const LateChip = ({ hours }: { hours: number }) => (
-  <span data-testid="quiz-grade-late" className="pill pill-amber">
+  <Pill hue="amber" data-testid="quiz-grade-late">
     {hours}h late
-  </span>
+  </Pill>
 );
 
 /**
@@ -64,9 +65,9 @@ export const LateChip = ({ hours }: { hours: number }) => (
  * report's pill. Orchid — shared with Adjusted above.
  */
 export const LateWaivedChip = () => (
-  <span data-testid="quiz-late-waived" className="pill pill-orchid">
+  <Pill hue="orchid" data-testid="quiz-late-waived">
     Late waived
-  </span>
+  </Pill>
 );
 
 /**

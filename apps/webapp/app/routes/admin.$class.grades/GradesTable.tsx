@@ -12,6 +12,7 @@ import {
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
 import { mean } from 'simple-statistics';
+import { Pill } from '@classmoji/ui-components';
 
 import { UserThumbnailView } from '~/components';
 import GradeSettings from './GradeSettings';
@@ -619,7 +620,7 @@ const GradesTable = (props: GradesTableProps) => {
           body: (
             <span className="inline-flex items-center gap-1.5">
               {cell.body}
-              <span className="pill pill-orchid">waived</span>
+              <Pill hue="orchid">waived</Pill>
             </span>
           ),
           tint: cell.tint,
@@ -635,7 +636,7 @@ const GradesTable = (props: GradesTableProps) => {
     if (item?.counts_as_zero) {
       // Counts 0 in the totals; a running attempt past the deadline is one too.
       return {
-        body: <span className="pill pill-rose">Missing</span>,
+        body: <Pill hue="rose">Missing</Pill>,
         tint: MISSING_TINT,
       };
     }
@@ -657,20 +658,20 @@ const GradesTable = (props: GradesTableProps) => {
     if (!item && opensLater(assignment)) {
       return {
         body: (
-          <span className="pill pill-indigo" style={{ textTransform: 'none' }}>
+          <Pill hue="indigo" style={{ textTransform: 'none' }}>
             opens {dayjs(assignment.release_at).format('MMM D')}
-          </span>
+          </Pill>
         ),
         tint: '',
       };
     }
     const q = activity.quiz[assignment.id]?.[student.id];
     const body = !q ? (
-      <span className="pill pill-neutral">Not attempted</span>
+      <Pill hue="neutral">Not attempted</Pill>
     ) : !q.completed ? (
-      <span className="pill pill-indigo">In progress</span>
+      <Pill hue="indigo">In progress</Pill>
     ) : q.emoji === null ? (
-      <span className="pill pill-mint">Completed</span>
+      <Pill hue="mint">Completed</Pill>
     ) : (
       <QuizGradeEmoji emoji={q.emoji} orphaned={q.orphaned === true} />
     );
@@ -690,7 +691,7 @@ const GradesTable = (props: GradesTableProps) => {
           className="hover:underline underline-offset-2"
           data-testid="gradebook-quiz-regrade"
         >
-          <span className="pill pill-indigo">Regrade</span>
+          <Pill hue="indigo">Regrade</Pill>
         </Link>
       ) : null;
       const cell = href ? (
@@ -713,9 +714,9 @@ const GradesTable = (props: GradesTableProps) => {
     if (assignment.type === 'FORM') {
       const f = activity.form[assignment.id]?.[student.id];
       return f?.submitted ? (
-        <span className="pill pill-mint">Responded</span>
+        <Pill hue="mint">Responded</Pill>
       ) : (
-        <span className="pill pill-neutral">No response</span>
+        <Pill hue="neutral">No response</Pill>
       );
     }
     const hit = findSubmissionWithRepo(student, assignment.id);
@@ -742,7 +743,7 @@ const GradesTable = (props: GradesTableProps) => {
         );
       body = regradeOpen ? (
         <span className="inline-flex items-center gap-1.5">
-          <span className="pill pill-indigo">Regrade ·</span>
+          <Pill hue="indigo">Regrade ·</Pill>
           {grade}
         </span>
       ) : (
@@ -753,25 +754,25 @@ const GradesTable = (props: GradesTableProps) => {
         body = (
           <span className="inline-flex items-center gap-1.5">
             {body}
-            <span className="pill pill-orchid">waived</span>
+            <Pill hue="orchid">waived</Pill>
           </span>
         );
     } else if (regradeOpen) {
-      body = <span className="pill pill-indigo">Regrade</span>;
+      body = <Pill hue="indigo">Regrade</Pill>;
     } else if (isSubmitted(sub)) {
       body = (
-        <span className={`pill pill-${isLate(sub) ? 'amber' : 'indigo'}`}>
+        <Pill hue={isLate(sub) ? 'amber' : 'indigo'}>
           {isLate(sub) ? 'Late · to grade' : 'To grade'}
-        </span>
+        </Pill>
       );
       if (isLate(sub)) tint = LATE_TINT;
     } else if (sub.should_be_zero) {
-      body = <span className="pill pill-rose">Missing</span>;
+      body = <Pill hue="rose">Missing</Pill>;
       tint = MISSING_TINT;
     } else {
       // Honey everywhere "Not submitted" shows — see RepositoryAssignmentStatus.tsx,
       // SubmissionPanel.tsx and CourseworkTags.tsx's same convention.
-      body = <span className="pill pill-honey">Not submitted</span>;
+      body = <Pill hue="honey">Not submitted</Pill>;
     }
 
     // Grade right here with the same picker and API as the assignment page.
@@ -862,7 +863,7 @@ const GradesTable = (props: GradesTableProps) => {
                   className="cursor-pointer hover:underline underline-offset-2"
                   data-testid="gradebook-column-start"
                 >
-                  <span className="pill pill-indigo">{pending} to grade · Start</span>
+                  <Pill hue="indigo">{pending} to grade · Start</Pill>
                 </button>
               </span>
             )}

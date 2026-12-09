@@ -2,6 +2,7 @@ import { Modal, Button, Alert, Table, Input } from 'antd';
 import { useState, useMemo } from 'react';
 import { PlusOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { IconUserPlus } from '@tabler/icons-react';
+import { Pill } from '@classmoji/ui-components';
 
 import { useParams } from 'react-router';
 import { useGlobalFetcher, useRouteDrawer } from '~/hooks';
@@ -117,10 +118,10 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       title: 'Status',
       width: 80,
       render: () => (
-        <span className="pill pill-mint">
+        <Pill hue="mint">
           <CheckCircleOutlined />
           OK
-        </span>
+        </Pill>
       ),
     },
   ];
@@ -132,10 +133,10 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'reason',
       width: 180,
       render: (reason: string) => (
-        <span className="pill pill-rose" style={{ textTransform: 'none' }}>
+        <Pill hue="rose" style={{ textTransform: 'none' }}>
           <CloseCircleOutlined />
           {reason}
-        </span>
+        </Pill>
       ),
     },
   ];

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useFetcher, useParams } from 'react-router';
 import { Button, Input, Popconfirm, Select, Space, Switch, Tooltip } from 'antd';
 import { IconCrown, IconExternalLink } from '@tabler/icons-react';
+import { Pill, type ChipHue } from '@classmoji/ui-components';
 import { namedAction } from '~/utils/namedAction.server';
 
 import { ClassmojiService, FlyCertService, isFlyCertsConfigured } from '@classmoji/services';
@@ -435,12 +436,12 @@ const RowError = ({ fetcher }: { fetcher: { state: string; data?: ActionResult }
  * edit), unknown/manual=Neutral (nothing to report). A single settings-page
  * status badge, so Pill (not a Chip's bordered chip-status), matching the AI
  * settings page's own key-source badges. */
-const TONE_PILL: Record<string, string> = {
-  active: 'pill-mint',
-  issuing: 'pill-indigo',
-  pending: 'pill-amber',
-  unknown: 'pill-neutral',
-  manual: 'pill-neutral',
+const TONE_PILL: Record<string, ChipHue> = {
+  active: 'mint',
+  issuing: 'indigo',
+  pending: 'amber',
+  unknown: 'neutral',
+  manual: 'neutral',
 };
 
 /**
@@ -475,10 +476,10 @@ const DnsTable = ({ rows }: { rows: DnsRow[] }) => (
 
 /** The Pro badge on the locked row — Orchid, the "Pro"/"Maintainer" marker. */
 const ProPill = () => (
-  <span className="pill pill-orchid">
+  <Pill hue="orchid">
     <IconCrown size={12} />
     Pro
-  </span>
+  </Pill>
 );
 
 const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
@@ -971,9 +972,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
               ) : (
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="font-mono text-base text-ink-0">{claimedDomain}</span>
-                  <span className={`pill ${TONE_PILL[chip.tone] ?? TONE_PILL.unknown}`}>
-                    {chip.label}
-                  </span>
+                  <Pill hue={TONE_PILL[chip.tone] ?? TONE_PILL.unknown}>{chip.label}</Pill>
                   <Button
                     size="small"
                     loading={certFetcher.state !== 'idle'}

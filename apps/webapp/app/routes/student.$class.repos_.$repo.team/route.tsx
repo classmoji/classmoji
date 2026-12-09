@@ -5,7 +5,7 @@ import { useFetcher, Link } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
 import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider, isReservedSlug } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Pill } from '@classmoji/ui-components';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
@@ -615,13 +615,11 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     }
                     description={
                       <div className="flex items-center gap-3">
-                        <span
-                          className={`pill ${isFull(team) ? 'pill-amber' : 'pill-neutral'}`}
-                        >
+                        <Pill hue={isFull(team) ? 'amber' : 'neutral'}>
                           {team.memberships.length}
                           {maxTeamSize ? `/${maxTeamSize}` : ''} members
                           {isFull(team) && ' (Full)'}
-                        </span>
+                        </Pill>
                         <div className="flex items-center gap-2">
                           {team.memberships.map(m => (
                             <Avatar key={m.user_id} src={m.user.image ?? undefined} size={24}>
@@ -668,13 +666,17 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     key={team.id}
                     title={team.name}
                     description={
-                      <span
-                        className={`pill ${maxTeamSize && team.memberships.length >= maxTeamSize ? 'pill-amber' : 'pill-neutral'}`}
+                      <Pill
+                        hue={
+                          maxTeamSize && team.memberships.length >= maxTeamSize
+                            ? 'amber'
+                            : 'neutral'
+                        }
                       >
                         {team.memberships.length}
                         {maxTeamSize ? `/${maxTeamSize}` : ''} members
                         {maxTeamSize && team.memberships.length >= maxTeamSize && ' (Full)'}
-                      </span>
+                      </Pill>
                     }
                   />
                 ))}

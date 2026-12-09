@@ -1,6 +1,7 @@
 import { Button, Table } from 'antd';
 import { ReloadOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { Pill } from '@classmoji/ui-components';
 import Anomalies from './Anomalies';
 import HeuristicsChips from './HeuristicsChips';
 import CommitCount from './CommitCount';
@@ -13,7 +14,8 @@ function latestCommitSha(commits: CommitRecord[]): string | null {
   for (const c of commits) {
     if (typeof c?.sha !== 'string') continue;
     const t = new Date(String(c.ts ?? '')).getTime();
-    if (!best || (Number.isFinite(t) && t > best.t)) best = { sha: c.sha, t: Number.isFinite(t) ? t : -1 };
+    if (!best || (Number.isFinite(t) && t > best.t))
+      best = { sha: c.sha, t: Number.isFinite(t) ? t : -1 };
   }
   return best?.sha ?? null;
 }
@@ -130,9 +132,7 @@ const GitHubStatsPanel = ({
       dataIndex: 'additions',
       key: 'additions',
       render: (v: number) => (
-        <span className="tabular-nums text-green-600 dark:text-green-400">
-          +{formatNumber(v)}
-        </span>
+        <span className="tabular-nums text-green-600 dark:text-green-400">+{formatNumber(v)}</span>
       ),
     },
     {
@@ -181,9 +181,9 @@ const GitHubStatsPanel = ({
 
       <div className="flex items-center justify-end gap-2 mb-1">
         {stale && (
-          <span className="pill pill-amber" data-testid="stale-badge">
+          <Pill hue="amber" data-testid="stale-badge">
             Stale
-          </span>
+          </Pill>
         )}
         <span className="text-xs text-gray-400 dark:text-gray-500" data-testid="fetched-at">
           Updated {dayjs(fetched_at).fromNow()}

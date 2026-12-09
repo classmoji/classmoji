@@ -1,4 +1,5 @@
 import { Tooltip } from 'antd';
+import { Pill } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 
 interface RepositoryAssignmentStatusProps {
@@ -47,23 +48,21 @@ const RepositoryAssignmentStatus = ({
       <div className="flex flex-wrap gap-1">
         {repositoryAssignment?.status === 'CLOSED' && (
           <Tooltip title={submittedTip}>
-            <span className="pill pill-mint">Submitted</span>
+            <Pill hue="mint">Submitted</Pill>
           </Tooltip>
         )}
 
         {repositoryAssignment?.status === 'OPEN' && (
           <Tooltip title={isPushMode ? `No push to the ${web.terms.repo} yet` : undefined}>
-            <span className="pill pill-honey">Not submitted</span>
+            <Pill hue="honey">Not submitted</Pill>
           </Tooltip>
         )}
 
-        {isLate && <span className="pill pill-amber">Late</span>}
+        {isLate && <Pill hue="amber">Late</Pill>}
 
-        {hasLateHours && isLateOverride && (
-          <span className="pill pill-orchid">Late Excused</span>
-        )}
+        {hasLateHours && isLateOverride && <Pill hue="orchid">Late Excused</Pill>}
 
-        {isDropped && <span className="pill pill-indigo">Dropped</span>}
+        {isDropped && <Pill hue="indigo">Dropped</Pill>}
       </div>
 
       {/* Late Information - only show if late and not overridden */}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 import { App, Form, Switch, Input, Select, Button, Alert, Divider } from 'antd';
 import { IconInfoCircle } from '@tabler/icons-react';
+import { Pill } from '@classmoji/ui-components';
 
 import { namedAction } from '~/utils/namedAction.server';
 
@@ -313,7 +314,7 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
   const proTitle = (feature: string) => (
     <span className="inline-flex items-center gap-2">
       {feature}
-      <span className="pill pill-orchid">Pro</span>
+      <Pill hue="orchid">Pro</Pill>
     </span>
   );
 
@@ -379,9 +380,9 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
           title="API Key"
           extra={
             hasAnthropicKey ? (
-              <span className="pill pill-mint">Using classroom key</span>
+              <Pill hue="mint">Using classroom key</Pill>
             ) : (
-              <span className="pill pill-indigo">Using system defaults</span>
+              <Pill hue="indigo">Using system defaults</Pill>
             )
           }
         >

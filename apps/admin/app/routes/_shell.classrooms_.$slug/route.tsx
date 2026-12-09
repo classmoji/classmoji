@@ -1,5 +1,6 @@
 import { Form, Link, useFetcher, useLoaderData, useSearchParams } from 'react-router';
 import { IconAlertTriangle } from '@tabler/icons-react';
+import { Pill } from '@classmoji/ui-components';
 import {
   Avatar,
   Empty,
@@ -354,7 +355,7 @@ const ClassroomDetail = () => {
                 isArchived={classroom.isArchived}
                 isExample={classroom.isExample}
               />
-              {classroom.plan === 'Pro' ? <span className="pill pill-orchid">Pro</span> : null}
+              {classroom.plan === 'Pro' ? <Pill hue="orchid">Pro</Pill> : null}
             </span>
             <span className="block text-xs font-normal text-ink-3">
               {classroom.slug} · {org.provider === 'GITLAB' ? 'Gitlab' : 'Github'}{' '}

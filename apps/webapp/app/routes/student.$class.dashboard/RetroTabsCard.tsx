@@ -4,6 +4,7 @@ import { Avatar, Tooltip } from 'antd';
 import dayjs from 'dayjs';
 import { IconArrowRight, IconBrandGithub } from '@tabler/icons-react';
 import type { StudentGradeSummary } from '@classmoji/utils';
+import { Pill, type ChipHue } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
@@ -95,10 +96,10 @@ const STATUS_LABEL: Record<string, string> = {
 
 // Matches RegradeRequestsTable's Status column: In Review=Indigo,
 // Resolved/Approved=Mint, Denied=Rose.
-const STATUS_PILL_HUE: Record<string, string> = {
-  IN_REVIEW: 'pill-indigo',
-  APPROVED: 'pill-mint',
-  DENIED: 'pill-rose',
+const STATUS_PILL_HUE: Record<string, ChipHue> = {
+  IN_REVIEW: 'indigo',
+  APPROVED: 'mint',
+  DENIED: 'rose',
 };
 
 const fromNow = (date: string | Date) => {
@@ -401,9 +402,9 @@ const ResubmitsPanel = ({ items, classSlug }: { items: ResubmitItem[]; classSlug
                 {fromNow(item.createdAt)}
               </div>
             </div>
-            <span className={`pill ${STATUS_PILL_HUE[item.status] ?? 'pill-neutral'}`}>
+            <Pill hue={STATUS_PILL_HUE[item.status] ?? 'neutral'}>
               {STATUS_LABEL[item.status] ?? item.status}
-            </span>
+            </Pill>
           </li>
         ))}
       </ul>

@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router';
 import { motion, useReducedMotion } from 'framer-motion';
 import { IconClipboardList, IconExternalLink } from '@tabler/icons-react';
 import type { StudentCourseworkRow } from '@classmoji/services';
+import { Pill } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
@@ -439,14 +440,8 @@ const AssignmentsTabsCard = ({
                             ) : (
                               <CourseworkStatusPill status={row.status} />
                             )}
-                            {isLate && (
-                              <span className="pill pill-amber">
-                                {row.numLateHours}h late
-                              </span>
-                            )}
-                            {row.missing && (
-                              <span className="pill pill-rose">Missing</span>
-                            )}
+                            {isLate && <Pill hue="amber">{row.numLateHours}h late</Pill>}
+                            {row.missing && <Pill hue="rose">Missing</Pill>}
                           </div>
                         )}
                       </td>
@@ -457,15 +452,9 @@ const AssignmentsTabsCard = ({
                           row.gradesReleasedState === null ? (
                             <Dash />
                           ) : (
-                            <span
-                              className={`pill ${
-                                row.gradesReleasedState === 'RELEASED'
-                                  ? 'pill-mint'
-                                  : 'pill-neutral'
-                              }`}
-                            >
+                            <Pill hue={row.gradesReleasedState === 'RELEASED' ? 'mint' : 'neutral'}>
                               {row.gradesReleasedState === 'RELEASED' ? 'Released' : 'Hidden'}
-                            </span>
+                            </Pill>
                           )
                         ) : repo ? (
                           <div className="flex items-center gap-1">

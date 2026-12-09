@@ -6,6 +6,7 @@ import {
   RocketOutlined,
   ClockCircleOutlined,
 } from '@ant-design/icons';
+import { Pill } from '@classmoji/ui-components';
 import { formatDuration } from '~/utils/quizUtils';
 import Emoji from '~/components/ui/display/Emoji';
 import {
@@ -185,23 +186,19 @@ const QuizEvaluation = ({
                   <ClockCircleOutlined style={{ marginRight: 4 }} />
                   Time:
                 </Text>
-                <span className="pill pill-neutral">
-                  Total: {formatDuration(focusMetrics.totalMs)}
-                </span>
-                <span className="pill pill-mint">
-                  Focused: {formatDuration(focusMetrics.focusedMs)}
-                </span>
-                <span
-                  className={`pill pill-${
+                <Pill hue="neutral">Total: {formatDuration(focusMetrics.totalMs)}</Pill>
+                <Pill hue="mint">Focused: {formatDuration(focusMetrics.focusedMs)}</Pill>
+                <Pill
+                  hue={
                     focusMetrics.percentage > 98
                       ? 'mint'
                       : focusMetrics.percentage >= 90
                         ? 'amber'
                         : 'rose'
-                  }`}
+                  }
                 >
                   {focusMetrics.percentage}% Time on Page
-                </span>
+                </Pill>
               </Space>
             </Tooltip>
           </div>

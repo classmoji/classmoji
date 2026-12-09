@@ -1,4 +1,5 @@
 import { Card, Empty } from 'antd';
+import { Pill, type ChipHue } from '@classmoji/ui-components';
 import { CardHeader } from '~/components';
 import UserAvatar from '~/components/shared/UserAvatar';
 
@@ -16,10 +17,10 @@ interface MyDayQueueProps {
 }
 
 // >7d waiting = Rose (danger), >3d = Amber (warning), else Neutral.
-function slaColor(ageDays: number): { pillClass: string; label: string } {
-  if (ageDays > 7) return { pillClass: 'pill-rose', label: `${ageDays}d` };
-  if (ageDays > 3) return { pillClass: 'pill-amber', label: `${ageDays}d` };
-  return { pillClass: 'pill-neutral', label: `${ageDays}d` };
+function slaColor(ageDays: number): { hue: ChipHue; label: string } {
+  if (ageDays > 7) return { hue: 'rose', label: `${ageDays}d` };
+  if (ageDays > 3) return { hue: 'amber', label: `${ageDays}d` };
+  return { hue: 'neutral', label: `${ageDays}d` };
 }
 
 const MyDayQueue = ({ queue }: MyDayQueueProps) => {
@@ -53,9 +54,9 @@ const MyDayQueue = ({ queue }: MyDayQueueProps) => {
                   <div className="text-sm text-ink-0 truncate">{displayName}</div>
                   <div className="text-xs text-ink-3 truncate">{row.assignmentTitle}</div>
                 </div>
-                <span className={`pill ${sla.pillClass} flex-shrink-0 tabular-nums`}>
+                <Pill hue={sla.hue} className="flex-shrink-0 tabular-nums">
                   {sla.label}
-                </span>
+                </Pill>
               </li>
             );
           })}

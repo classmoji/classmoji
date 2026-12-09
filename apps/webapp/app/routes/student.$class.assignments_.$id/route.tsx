@@ -11,6 +11,7 @@ import {
   IconPresentation,
 } from '@tabler/icons-react';
 import { ClassmojiService } from '@classmoji/services';
+import { Pill } from '@classmoji/ui-components';
 import { openToStudents } from '@classmoji/utils';
 import type { Route } from './+types/route';
 import { assertClassroomAccess } from '~/utils/helpers';
@@ -140,9 +141,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // isn't repeated: it's already the content below.
   const linked = wantsPage
     ? courseworkMaterials(
-        (await ClassmojiService.studentCoursework.linkedMaterials(classroom.id, [assignment.id])).get(
-          assignment.id
-        ),
+        (
+          await ClassmojiService.studentCoursework.linkedMaterials(classroom.id, [assignment.id])
+        ).get(assignment.id),
         classSlug
       )
     : [];
@@ -399,7 +400,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
         {!blocked && (
           <span className="flex items-center gap-1.5">
             <CourseworkStatusPill status={status!} />
-            {isLate && <span className="pill pill-amber">{numLateHours}h late</span>}
+            {isLate && <Pill hue="amber">{numLateHours}h late</Pill>}
           </span>
         )}
         {assignment.isExtraCredit && <span className="text-ink-3">Extra credit</span>}
@@ -411,9 +412,9 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
                 baseline (which the outer span aligns to instead). */}
             <span className="inline-flex items-center gap-1">
               {hasReleasedGrade ? (
-                repo!.grades.slice(0, 4).map((g, idx) => (
-                  <Emoji key={g.id ?? idx} emoji={g.emoji} fontSize={16} />
-                ))
+                repo!.grades
+                  .slice(0, 4)
+                  .map((g, idx) => <Emoji key={g.id ?? idx} emoji={g.emoji} fontSize={16} />)
               ) : (
                 <span className="text-ink-1 font-medium">Pending</span>
               )}

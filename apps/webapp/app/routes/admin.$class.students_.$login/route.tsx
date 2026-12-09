@@ -6,6 +6,7 @@ import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { useEffect, useMemo, useState } from 'react';
 
 import { ClassmojiService } from '@classmoji/services';
+import { Pill } from '@classmoji/ui-components';
 import {
   gitUsername,
   calculateAssignmentGrade,
@@ -647,39 +648,39 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
     if (a.type === 'REPO') {
       const ra = byAssignment[a.id];
       if (!ra) {
-        status = <span className="pill pill-neutral">No {web.terms.repo} yet</span>;
+        status = <Pill hue="neutral">No {web.terms.repo} yet</Pill>;
       } else {
         const submitted = ra.status === 'CLOSED';
         const graded = (ra.grades?.length ?? 0) > 0;
         const late = ra.is_late && !ra.is_late_override;
         if (!submitted)
           status = ra.should_be_zero ? (
-            <span className="pill pill-rose">Missing</span>
+            <Pill hue="rose">Missing</Pill>
           ) : (
             // Honey everywhere "Not submitted" shows — see RepositoryAssignmentStatus.tsx,
             // SubmissionPanel.tsx and CourseworkTags.tsx's same convention.
-            <span className="pill pill-honey">Not submitted</span>
+            <Pill hue="honey">Not submitted</Pill>
           );
         else if (late)
           status = (
-            <span className="pill pill-amber">
+            <Pill hue="amber">
               {latePillText(ra.num_late_hours ?? 0, repoPointsLost(ra, mappings, orgSettings))}
-            </span>
+            </Pill>
           );
         else if (ra.is_late_override)
           // Orchid — the same hue as the quiz system's LateWaivedChip.
-          status = <span className="pill pill-orchid">Late waived</span>;
+          status = <Pill hue="orchid">Late waived</Pill>;
         else
           status = (
-            <span className="pill pill-mint" style={{ textTransform: 'none' }}>
+            <Pill hue="mint" style={{ textTransform: 'none' }}>
               submitted {fmt(ra.closed_at) ?? ''}
-            </span>
+            </Pill>
           );
         if (submitted && !graded)
           status = (
             <span className="inline-flex gap-1.5">
               {status}
-              <span className="pill pill-indigo">To grade</span>
+              <Pill hue="indigo">To grade</Pill>
             </span>
           );
 
@@ -748,35 +749,33 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
       const waived = quizWaived.has(a.id) || item?.late_waived === true;
       if (item?.counts_as_zero) {
         // Counts 0, whether or not an attempt is still running.
-        status = <span className="pill pill-rose">Missing</span>;
+        status = <Pill hue="rose">Missing</Pill>;
       } else if (item && item.late_hours > 0) {
         // Hours only: the points a quiz lost are a number, and quiz grades
         // show as emoji (E1).
-        status = (
-          <span className="pill pill-amber">{latePillText(item.late_hours, 0)}</span>
-        );
+        status = <Pill hue="amber">{latePillText(item.late_hours, 0)}</Pill>;
       } else if (waived && q?.completed) {
         // As a waived repo submission reads in place of "Submitted" — same
         // Orchid as the quiz system's LateWaivedChip.
-        status = <span className="pill pill-orchid">Late waived</span>;
+        status = <Pill hue="orchid">Late waived</Pill>;
       } else if (!item && unopened.has(a.id)) {
         // Indigo, matching CourseworkStatusPill's SCHEDULED; date casing
         // preserved the same way opensLabel()'s pill is.
         status = (
-          <span className="pill pill-indigo" style={{ textTransform: 'none' }}>
+          <Pill hue="indigo" style={{ textTransform: 'none' }}>
             opens {fmt(a.release_at) ?? ''}
-          </span>
+          </Pill>
         );
       } else {
         status = !q?.attempted ? (
-          <span className="pill pill-neutral">Not attempted</span>
+          <Pill hue="neutral">Not attempted</Pill>
         ) : q.completed ? (
-          <span className="pill pill-mint">Completed</span>
+          <Pill hue="mint">Completed</Pill>
         ) : q.inProgress ? (
-          <span className="pill pill-indigo">In progress</span>
+          <Pill hue="indigo">In progress</Pill>
         ) : (
           // Only unfinished attempts from the retired ai-agent runtime.
-          <span className="pill pill-neutral">Not finished</span>
+          <Pill hue="neutral">Not finished</Pill>
         );
       }
       // The late shield (#813): offered where the counting attempt is late,
@@ -830,12 +829,12 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
       const f = formStatus[a.id];
       href = `${base}/forms${a.form?.slug ? `/${encodeURIComponent(a.form.slug)}` : ''}`;
       status = f?.responded ? (
-        <span className="pill pill-mint">Responded</span>
+        <Pill hue="mint">Responded</Pill>
       ) : f?.draft ? (
         // Honey — matches Draft/started-not-submitted everywhere else.
-        <span className="pill pill-honey">Draft</span>
+        <Pill hue="honey">Draft</Pill>
       ) : (
-        <span className="pill pill-neutral">No response</span>
+        <Pill hue="neutral">No response</Pill>
       );
     }
 
@@ -914,12 +913,9 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             <>
               {Math.round(totals.finalNumericGrade * 10) / 10}
               {shownLetter && (
-                <span
-                  className="pill pill-mint align-middle ml-2.5"
-                  style={{ textTransform: 'none' }}
-                >
+                <Pill hue="mint" className="align-middle ml-2.5" style={{ textTransform: 'none' }}>
                   {shownLetter}
-                </span>
+                </Pill>
               )}
             </>
           ) : (

@@ -9,8 +9,12 @@
  * palette moved.
  */
 
+import { Pill } from '@classmoji/ui-components';
+
 const DraftPill = ({ className = '' }: { className?: string }) => (
-  <span className={`pill pill-honey shrink-0 ${className}`}>Draft</span>
+  <Pill hue="honey" className={`shrink-0 ${className}`}>
+    Draft
+  </Pill>
 );
 
 export default DraftPill;

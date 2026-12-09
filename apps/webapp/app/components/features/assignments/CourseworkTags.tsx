@@ -1,4 +1,6 @@
 import { IconCheck } from '@tabler/icons-react';
+import { Pill } from '@classmoji/ui-components';
+import type { ChipHue } from '@classmoji/ui-components';
 import type { CourseworkStatus, CourseworkType } from '@classmoji/services';
 
 /**
@@ -47,16 +49,20 @@ export const HONEY_PILL_CLASSES = 'pill-honey';
 // Preparing/Scheduled=Indigo, inactive (Closed)=Neutral. Published ("Open")
 // is Mint too — it means the same active/positive thing as Submitted, not
 // an informational/scheduled state.
-const STATUS_PILL_STYLE: Record<CourseworkStatus, string> = {
-  SCHEDULED: 'pill-indigo',
-  PREPARING: 'pill-indigo',
-  NOT_SUBMITTED: HONEY_PILL_CLASSES,
-  NOT_STARTED: HONEY_PILL_CLASSES,
-  IN_PROGRESS: 'pill-indigo',
-  SUBMITTED: MINT_PILL_CLASSES,
-  CLOSED: 'pill-neutral',
-  DRAFT: HONEY_PILL_CLASSES,
-  PUBLISHED: MINT_PILL_CLASSES,
+//
+// Kept as its own hue map (not reusing MINT_PILL_CLASSES/HONEY_PILL_CLASSES,
+// which stay raw class strings for studentTree.tsx's own duplicated pill) so
+// this file's own Pill can take a `hue` prop instead of a className.
+const STATUS_PILL_HUE: Record<CourseworkStatus, ChipHue> = {
+  SCHEDULED: 'indigo',
+  PREPARING: 'indigo',
+  NOT_SUBMITTED: 'honey',
+  NOT_STARTED: 'honey',
+  IN_PROGRESS: 'indigo',
+  SUBMITTED: 'mint',
+  CLOSED: 'neutral',
+  DRAFT: 'honey',
+  PUBLISHED: 'mint',
 };
 
 export const CourseworkStatusPill = ({
@@ -77,13 +83,10 @@ export const CourseworkStatusPill = ({
   // (COURSEWORK_STATUS_LABEL), not a caller's own pre-formatted `label` —
   // opensPillLabel()'s weekday/month/AM-PM casing matches every other date
   // display in the app, and forcing it through CSS lowercase broke that.
-  <span
-    className={`pill ${STATUS_PILL_STYLE[status]}`}
-    style={label ? { textTransform: 'none' } : undefined}
-  >
+  <Pill hue={STATUS_PILL_HUE[status]} style={label ? { textTransform: 'none' } : undefined}>
     {status === 'SUBMITTED' && <IconCheck size={12} stroke={3} />}
     {label ?? COURSEWORK_STATUS_LABEL[status]}
-  </span>
+  </Pill>
 );
 
 /**
