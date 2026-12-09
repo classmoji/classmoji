@@ -39,13 +39,13 @@
   --line-strong: #a7afbf;
   --line-cool: #e5e7ef;
 
-  /* .btn's default surface, pinned to antd's real default-button colors
-     (config/antd.ts's defaultBg/defaultBorderColor/defaultColor) rather than
-     --panel/--line-2/--ink-0, so the two systems render identically without
-     changing any other surface that reads those shared tokens. */
-  /* White rather than antd's literal #f7f8fa — against the page's own
-     background that gray tint read as a clash; border/text still match
-     antd exactly. */
+  /* .btn's border/text, pinned to antd's real default-button colors
+     (config/antd.ts's defaultBorderColor/defaultColor) rather than
+     --line-2/--ink-0, so the two systems render identically without
+     changing any other surface that reads those shared tokens. .btn itself
+     is transparent now (components.css), so --btn-bg only still matters
+     for a real antd Button on a white card/modal (components.css's
+     .ant-btn-color-default override). */
   --btn-bg: #ffffff;
   --btn-border: #d2d9e0;
   --btn-text: #000000;
@@ -217,4 +217,22 @@ html.dark .ant-btn-primary:not(.ant-btn-dangerous),
 html[data-theme='dark'] .btn-primary,
 html[data-theme='dark'] .ant-btn-primary:not(.ant-btn-dangerous) {
   --burst-color: #bbf7d0;
+}
+
+/* Undoes components.css's light-mode card/antd-surface hover tint: dark
+   surfaces aren't white, so a light gray hover fill there would be a clash,
+   not added contrast. Back to the plain dark --btn-hover-bg. */
+html.dark .card .btn,
+html.dark .panel .btn,
+html.dark .ant-modal-container .btn,
+html.dark .ant-drawer-section .btn,
+html.dark .ant-popover-container .btn,
+html.dark .ant-dropdown-menu .btn,
+html[data-theme='dark'] .card .btn,
+html[data-theme='dark'] .panel .btn,
+html[data-theme='dark'] .ant-modal-container .btn,
+html[data-theme='dark'] .ant-drawer-section .btn,
+html[data-theme='dark'] .ant-popover-container .btn,
+html[data-theme='dark'] .ant-dropdown-menu .btn {
+  --btn-hover-bg: #404040;
 }

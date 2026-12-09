@@ -1410,11 +1410,7 @@ const GradesTable = (props: GradesTableProps) => {
                 />
               }
             >
-              <button
-                type="button"
-                aria-label="Letter grade breakpoints"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-100 ring-1 ring-line hover:bg-nav-hover transition-colors"
-              >
+              <button type="button" aria-label="Letter grade breakpoints" className="btn btn-sm">
                 <IconAdjustmentsHorizontal size={16} />
                 Breakpoints
               </button>
@@ -1424,7 +1420,7 @@ const GradesTable = (props: GradesTableProps) => {
               href={`${base}/grades/export`}
               download
               data-tour="grades-export"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-sm font-medium whitespace-nowrap text-white bg-accent hover:bg-accent-hover transition-colors"
+              className="btn btn-sm"
             >
               <IconDownload size={16} />
               Export CSV

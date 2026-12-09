@@ -76,7 +76,7 @@ const FinalGradesControl = ({
               <button
                 type="button"
                 disabled={fetcher.state !== 'idle' || releaseBlocked}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-sm font-medium whitespace-nowrap text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-100 ring-1 ring-line hover:bg-nav-hover transition-colors disabled:opacity-60 disabled:pointer-events-none"
+                className="btn btn-sm disabled:opacity-60 disabled:pointer-events-none"
               >
                 {shownReleased ? 'Hide final grades' : 'Release final grades'}
               </button>

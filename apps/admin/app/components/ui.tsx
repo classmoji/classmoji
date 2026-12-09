@@ -4,7 +4,7 @@
  * Lists follow one pattern: filters and sort live in the URL, the server pages.
  */
 import { Form, Link, useLocation, useSearchParams } from 'react-router';
-import { IconInfoCircle, IconSearch } from '@tabler/icons-react';
+import { IconDownload, IconInfoCircle, IconSearch } from '@tabler/icons-react';
 import { useDebouncedSearch } from '~/hooks/useDebouncedSearch';
 import { formatNumber } from '~/utils/time';
 
@@ -271,7 +271,8 @@ export const ExportLink = () => {
   const [params] = useSearchParams();
   const href = withParams(params, { format: 'csv' });
   return (
-    <a href={href} download className={BTN_XS}>
+    <a href={href} download className="btn btn-sm">
+      <IconDownload size={16} />
       Export CSV
     </a>
   );

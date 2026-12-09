@@ -149,10 +149,13 @@ html[data-theme='dark'] .evt:hover {
   border-color: var(--accent-soft-2);
 }
 
-/* Buttons — default/primary metrics and default-surface colors matched
-   exactly to antd's real rendered Button (padding/font-size/line-height/
-   font-weight/border-radius; see the Button & Link Catalog), so the two
-   systems read as one component when mixed in a view. */
+/* Buttons — padding/font-size/line-height/radius matched to antd's real
+   rendered Button (see the Button & Link Catalog), so the two systems read
+   as one component when mixed in a view. Font-weight and fill deliberately
+   depart from antd (which is 400 and filled): secondary reads as a
+   bordered, see-through button — border/ring, no background, slightly
+   bolder text — so it sits correctly on any surface behind it without a
+   contextual override (see the removed per-surface tint this replaced). */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -162,9 +165,9 @@ html[data-theme='dark'] .evt:hover {
   border-radius: 6px;
   font-size: 14px;
   line-height: 22px;
-  font-weight: 400;
+  font-weight: 500;
   border: 1px solid var(--btn-border);
-  background: var(--btn-bg);
+  background: transparent;
   color: var(--btn-text);
   transition:
     background 100ms,
@@ -184,6 +187,26 @@ html[data-theme='dark'] .evt:hover {
   color: var(--btn-hover-text);
 }
 
+/* Hover/active fill, context-aware: on the page's own off-white background,
+   filling to plain white on hover reads as real feedback. On a surface
+   that's already white (a card/panel, or antd's own Modal/Drawer/Popover/
+   Dropdown — Table stays genuinely antd), filling to white is invisible, so
+   this uses antd's real gray tint there instead. Rest stays transparent
+   everywhere (.btn above); only --btn-hover-bg is overridden, so :hover and
+   :active pick it up without a second copy of their rule. Real container
+   classes confirmed live, not guessed: antd 6 renamed every one of these
+   from the v5 names (modal/drawer/popover "-content" -> "-container"/
+   "-section"). Dark-mode surfaces aren't white, so this is undone there
+   (tokens.css's dark block, back to the plain dark --btn-hover-bg). */
+.card .btn,
+.panel .btn,
+.ant-modal-container .btn,
+.ant-drawer-section .btn,
+.ant-popover-container .btn,
+.ant-dropdown-menu .btn {
+  --btn-hover-bg: #f7f8fa;
+}
+
 .btn-primary {
   background: var(--accent);
   color: #fff;
@@ -194,51 +217,49 @@ html[data-theme='dark'] .evt:hover {
   border-color: var(--accent-hover);
 }
 
-/* White text at the shared 400 weight read thin against a solid green fill;
-   bumped the primary variant alone, not the default/ghost surfaces. Comes
-   after .btn in the cascade (same specificity) so it wins over .btn's 400;
-   the antd pairing matches .btn-primary's own --burst-color rule in
-   tokens.css. */
-.btn-primary,
+/* .btn itself is already 500 (secondary's own weight, matched below); the
+   real antd primary button still needs its own bump, since it isn't built
+   on .btn — the antd pairing matches .btn-primary's own --burst-color rule
+   in tokens.css. */
 .ant-btn-primary:not(.ant-btn-dangerous) {
   font-weight: 500;
 }
 /* font-weight has no effect on an SVG icon; bump stroke-width instead so a
-   primary button's icon reads at the same heavier weight as its text.
-   antd's real icons here are @tabler/icons-react (stroke 2 by default); the
-   package's own icon set (this package's Button) defaults to 1.75 — bumped
-   to tabler's own 2, not matched 1:1, since +0.25 would barely register. */
+   button's icon reads at the same weight as its text. antd's real icons
+   here are @tabler/icons-react (stroke 2 by default); the package's own
+   icon set (this package's Button) defaults to 1.75 — bumped to tabler's
+   own 2, not matched 1:1, since +0.25 would barely register. Ghost stays
+   at the lighter weight (not bumped, see .btn-ghost below), so it's
+   excluded here too. */
 .ant-btn-primary:not(.ant-btn-dangerous) svg {
   stroke-width: 2.25;
 }
-.btn-primary svg {
+.btn:not(.btn-ghost) svg {
   stroke-width: 2;
 }
 
+/* The one variant kept at the original, lighter weight: ghost is a quiet,
+   low-emphasis action (icon-only buttons, Cancel-style links), not meant
+   to read with the same density as secondary/primary now that those are
+   bumped to 500. */
 .btn-ghost {
   background: transparent;
   border-color: transparent;
   color: var(--ink-1);
+  font-weight: 400;
 }
 .btn-ghost:hover {
   background: var(--nav-hover);
 }
 
-/* On a surface whose own background is already white (a card/panel, or
-   antd's own Modal/Drawer/Popover-Popconfirm/Dropdown), a plain-white
-   outline button has no separation from it — antd's real gray tint
-   restores contrast there. Everywhere else (the page's own off-white
-   background) stays plain white, per --btn-bg above. Real container
-   classes confirmed live, not guessed: antd 6 renamed every one of these
-   from the v5 names (modal/drawer/popover "-content" -> "-container"/
-   "-section"). Hover is untouched (--btn-hover-bg stays white in both
-   cases, matching antd's own real hover behavior). */
-.card .btn,
-.panel .btn,
-.ant-modal-container .btn,
-.ant-drawer-section .btn,
-.ant-popover-container .btn,
-.ant-dropdown-menu .btn,
+/* .btn is transparent everywhere now (see above), so it never needs this —
+   but a real antd Button (.ant-btn-color-default; Modal/Drawer/Popover/
+   Dropdown stay genuinely antd per the Design Language's surface split) is
+   still filled by antd's own theme, and that fill still needs antd's real
+   gray tint for separation on a surface that's already white. Real
+   container classes confirmed live, not guessed: antd 6 renamed every one
+   of these from the v5 names (modal/drawer/popover "-content" ->
+   "-container"/"-section"). */
 .card .ant-btn-color-default,
 .panel .ant-btn-color-default,
 .ant-modal-container .ant-btn-color-default,
@@ -249,11 +270,20 @@ html[data-theme='dark'] .evt:hover {
   background-color: #f7f8fa;
 }
 
+/* Small size — a compact secondary that reads as its own thing (toolbar
+   row actions like Export CSV, Release final grades, Breakpoints), not
+   just a shrunk default .btn: antd has no small-Button spec to match, so
+   these metrics were chosen directly against those three buttons' prior
+   ad hoc Tailwind classes (px-2.5 py-1 rounded-md text-sm font-medium
+   gap-1.5), which all three now replace. line-height is unitless so it
+   scales with font-size rather than pinning a px value. */
 .btn-sm {
-  padding: 3px 9px 2px;
-  min-height: 26px;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem;
+  min-height: 28px;
   font-size: 0.8125rem;
-  border-radius: 7px;
+  line-height: 1.4286;
+  border-radius: 0.375rem;
 }
 
 /* Progress bars */
