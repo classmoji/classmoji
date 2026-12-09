@@ -57,6 +57,11 @@ describe.skipIf(!RUN)('settings: an email held by another account', () => {
   }, 60_000);
 
   afterAll(async () => {
+    // The email change steps count each attempt in `verification` (emailChangeRate).
+    const { emailChangeStepKey } = await import('~/utils/emailChangeRate.server');
+    await prisma.verification.deleteMany({
+      where: { identifier: { in: userIds.map(emailChangeStepKey) } },
+    });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   });
 

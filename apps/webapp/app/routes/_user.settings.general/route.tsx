@@ -16,6 +16,7 @@ import {
   sendEmailVerificationCode,
   consumeEmailVerificationCode,
 } from '~/utils/emailVerification.server';
+import { allowEmailChangeStep, EMAIL_CHANGE_LIMIT_MESSAGE } from '~/utils/emailChangeRate.server';
 import { normalizeSchoolId, SCHOOL_ID_MAX_LENGTH } from '~/utils/schoolId';
 import { normalizeEmail, INVALID_EMAIL_MESSAGE } from '~/utils/email';
 import { ACCOUNT_DETAILS_IMPERSONATION_MESSAGE } from '~/utils/impersonationSession';
@@ -94,6 +95,15 @@ export const action = async ({ request }: Route.ActionArgs) => {
   const email = normalizeEmail(body.email);
   if (!email) {
     return { error: INVALID_EMAIL_MESSAGE };
+  }
+
+  // The two email change steps are rate limited per user, before either runs
+  // (emailChangeRate.server.ts).
+  if (
+    (body.intent === 'send-code' || body.intent === 'change-email') &&
+    !(await allowEmailChangeStep(userId))
+  ) {
+    return { error: EMAIL_CHANGE_LIMIT_MESSAGE };
   }
 
   if (body.intent === 'send-code') {

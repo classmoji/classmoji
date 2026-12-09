@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   userUpdate: vi.fn(),
   sendCode: vi.fn(),
   consumeCode: vi.fn(),
+  allowEmailChangeStep: vi.fn(),
 }));
 
 vi.mock('@classmoji/auth/server', () => ({
@@ -34,6 +35,12 @@ vi.mock('@classmoji/services', () => ({
 vi.mock('~/utils/emailVerification.server', () => ({
   sendEmailVerificationCode: (...a: unknown[]) => mocks.sendCode(...a),
   consumeEmailVerificationCode: (...a: unknown[]) => mocks.consumeCode(...a),
+}));
+// The per-user count itself is tested against a real database
+// (_user.settings.general/__tests__/emailChangeLimit.integration.test.ts).
+vi.mock('~/utils/emailChangeRate.server', () => ({
+  allowEmailChangeStep: (...a: unknown[]) => mocks.allowEmailChangeStep(...a),
+  EMAIL_CHANGE_LIMIT_MESSAGE: 'Too many attempts. Try again later.',
 }));
 vi.mock('~/store', () => ({ default: () => ({ user: null }) }));
 vi.mock('@classmoji/auth/request-impersonator', () => ({ requestImpersonator: async () => null }));
@@ -60,6 +67,7 @@ beforeEach(() => {
   mocks.userFindFirst.mockResolvedValue(null);
   mocks.consumeCode.mockResolvedValue(true);
   mocks.sendCode.mockResolvedValue({ sent: true });
+  mocks.allowEmailChangeStep.mockResolvedValue(true);
 });
 
 describe('settings.general action: change email', () => {
@@ -154,6 +162,34 @@ describe('settings.general action: change email', () => {
     expect(mocks.userUpdate).not.toHaveBeenCalled();
   });
 
+  it('counts each of the two email change steps for the signed-in user, and nothing else', async () => {
+    await post({ intent: 'send-code', email: 'new@school.edu' });
+    await post({ intent: 'change-email', email: 'new@school.edu', code: '123456' });
+    expect(mocks.allowEmailChangeStep.mock.calls).toEqual([['me'], ['me']]);
+
+    await post({ intent: 'send-code', email: 'not-an-email' });
+    await post({ intent: 'update-school-id', school_id: 'F004567' });
+    await post({ intent: 'nothing', email: 'new@school.edu' });
+    expect(mocks.allowEmailChangeStep).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { intent: 'send-code', email: 'taken@school.edu' },
+    { intent: 'send-code', email: 'new@school.edu' },
+    { intent: 'change-email', email: 'taken@school.edu', code: '123456' },
+    { intent: 'change-email', email: 'new@school.edu', code: '123456' },
+  ])('over the limit, refuses $intent for $email and runs nothing of it', async body => {
+    mocks.allowEmailChangeStep.mockResolvedValue(false);
+    mocks.userFindFirst.mockImplementation(async ({ where }: { where: { email: unknown } }) =>
+      JSON.stringify(where.email).includes('taken') ? { id: 'someone-else' } : null
+    );
+    expect(await post(body)).toEqual({ error: 'Too many attempts. Try again later.' });
+    expect(mocks.userFindFirst).not.toHaveBeenCalled();
+    expect(mocks.sendCode).not.toHaveBeenCalled();
+    expect(mocks.consumeCode).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
   it('requires a session', async () => {
     mocks.requireAuth.mockRejectedValue(new Response(null, { status: 401 }));
     await expect(post({ intent: 'send-code', email: 'new@school.edu' })).rejects.toBeInstanceOf(
@@ -189,6 +225,7 @@ describe('settings.general action: while viewing as another user', () => {
     expect(mocks.consumeCode).not.toHaveBeenCalled();
     expect(mocks.userUpdate).not.toHaveBeenCalled();
     expect(mocks.userFindFirst).not.toHaveBeenCalled();
+    expect(mocks.allowEmailChangeStep).not.toHaveBeenCalled();
   });
 
   it('asks with the request headers, after the session check', async () => {
