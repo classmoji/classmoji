@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ChevronDownIcon, ServerIcon } from 'lucide-react';
 import { authClient } from '@classmoji/auth/client';
+import { Button } from '@classmoji/ui-components';
 import { captureHandledError } from '~/utils/sentry.client';
 import GitLabIcon from '~/components/ui/display/gitlab.svg';
 import type { GitLabChoice, GitLabSignInOptions } from './gitlabSignIn.server';
@@ -260,13 +261,14 @@ export default function GitLabSignIn({
                         : 'border-line-2 focus:border-accent focus:ring-accent/25'
                     }`}
                   />
-                  <button
+                  <Button
                     type="submit"
+                    variant="primary"
                     disabled={busy || !hostInput.trim()}
-                    className="h-[32px] shrink-0 rounded-lg bg-accent px-3 text-sm font-semibold text-white transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-50 cursor-pointer disabled:cursor-default"
+                    className="shrink-0"
                   >
                     Continue
-                  </button>
+                  </Button>
                 </div>
 
                 {status?.kind === 'unknown' && (

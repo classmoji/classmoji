@@ -519,14 +519,10 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
             {error}
           </div>
         )}
-        <button
-          onClick={connect}
-          disabled={busy}
-          className="flex items-center justify-center gap-2 bg-gray-900 hover:bg-gray-800 dark:bg-white dark:hover:bg-gray-100 text-white dark:text-gray-900 disabled:opacity-60 font-medium rounded-lg px-5 py-2.5 transition-colors cursor-pointer"
-        >
-          <img src={GitHubIcon} alt="" className="w-5 h-5 dark:invert" />
+        <Button variant="primary" onClick={connect} disabled={busy}>
+          <img src={GitHubIcon} alt="" className="w-5 h-5" />
           {busy ? 'Redirecting to Github…' : 'Connect Github'}
-        </button>
+        </Button>
         <a
           href="/settings/connections"
           className="mt-3 text-sm text-gray-600 dark:text-gray-400 hover:underline"

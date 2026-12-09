@@ -1,5 +1,4 @@
 // UI Components
-import ButtonFilter from './ui/buttons/ButtonFilter';
 import ButtonNew from './ui/buttons/ButtonNew';
 import ExternalLink from './ui/buttons/ExternalLink';
 import LateOverrideButton, { QuizLateWaiverButton } from './ui/buttons/LateOverrideButton';
@@ -69,7 +68,6 @@ import RequireRole from './utils/hocs/RequireRole';
 
 export {
   // UI Components - Buttons
-  ButtonFilter,
   ButtonNew,
   ExternalLink,
   LateOverrideButton,

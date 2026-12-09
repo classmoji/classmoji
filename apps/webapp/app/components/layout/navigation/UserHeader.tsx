@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useRouteLoaderData } from 'react-router';
 import { useUser } from '~/hooks';
-import { Logo, IconDocs, IconChevron } from '@classmoji/ui-components';
+import { Button, Logo, IconDocs, IconChevron } from '@classmoji/ui-components';
 import ProfileDropdown from '~/components/features/profile/ProfileDropdown';
 import SupportModal from '~/components/features/support/SupportModal';
 import {
@@ -48,13 +48,13 @@ const UserHeader = () => {
           </Link>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
               onClick={() => setSupportOpen(true)}
-              className="inline-flex h-9 items-center rounded-lg border-none bg-transparent px-2.5 text-sm font-medium text-ink-2 hover:bg-nav-hover hover:text-ink-0 transition-colors cursor-pointer whitespace-nowrap"
+              className="btn-sm whitespace-nowrap"
             >
-              Help &amp; Feedback
-            </button>
+              Help & Feedback
+            </Button>
             <button
               type="button"
               title="Help & docs"
