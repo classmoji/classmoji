@@ -17,6 +17,7 @@ const db = vi.hoisted(() => ({
   termCount: vi.fn(),
   termCreate: vi.fn(),
   moduleFindFirst: vi.fn(),
+  useFindMany: vi.fn(),
   useDeleteMany: vi.fn(),
   useCreateMany: vi.fn(),
   transaction: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock('@classmoji/database', async () => {
     },
     module: { findFirst: (...a: unknown[]) => db.moduleFindFirst(...a) },
     lexiconTermUse: {
+      findMany: (...a: unknown[]) => db.useFindMany(...a),
       deleteMany: (...a: unknown[]) => db.useDeleteMany(...a),
       createMany: (...a: unknown[]) => db.useCreateMany(...a),
     },
@@ -266,6 +268,47 @@ describe('reads answer nothing for unusable input', () => {
     expect(db.termFindMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { classroom_id: CLASSROOM, id: { in: [T1, T2] } } })
     );
+  });
+});
+
+describe('listTerms paging', () => {
+  const reader = viewerLike({ role: 'STUDENT', acceptedRole: 'STUDENT', canRead: true });
+  const row = (id: string, term: string) => ({
+    id,
+    term,
+    aliases: [],
+    definition: 'd',
+    example: null,
+    module_id: null,
+    related_ids: [],
+    updated_at: new Date(0),
+    module: null,
+  });
+
+  it('orders terms that compare equal by id, so offset pages neither repeat nor skip one', async () => {
+    // The same word, composed and decomposed: localeCompare calls them equal.
+    const composed = row(T2, 'caf\u00e9');
+    const decomposed = row(T1, 'cafe\u0301');
+    expect(composed.term.localeCompare(decomposed.term)).toBe(0);
+    db.useFindMany.mockResolvedValue([]);
+    for (const order of [
+      [composed, decomposed],
+      [decomposed, composed],
+    ]) {
+      db.termFindMany.mockResolvedValue(order);
+      const ids: string[] = [];
+      for (const offset of [0, 1]) {
+        const { total, terms } = await lexicon.listTerms({
+          classroomId: CLASSROOM,
+          viewer: reader,
+          limit: 1,
+          offset,
+        });
+        expect(total).toBe(2);
+        ids.push(...terms.map(term => term.id));
+      }
+      expect(ids).toEqual([T1, T2]);
+    }
   });
 });
 

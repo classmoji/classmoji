@@ -7,12 +7,13 @@
  *
  *   - `savePageContent`: the document it is handed, against the content.json
  *     it replaces (on the branch it writes), read once and only when the
- *     document carries a mark;
- *   - `savePageContentWithMerge`: the posted document (theirs), against main
- *     as read for the write (ours), never the base, whose sha the client names;
- *   - `savePageContentFromOps`: the blocks the ops bring in (an update's
- *     block, an insert's or a replace_all's blocks), against main too;
- *   - both merge saves: the merged document they commit, against main.
+ *     document carries a mark; a save whose `expectedSha` (or create-only
+ *     precondition) that file no longer matches answers the write's 409
+ *     instead, so callers take their conflict path;
+ *   - `savePageContentWithMerge` and `savePageContentFromOps`: the merged
+ *     document they commit (resolutions applied), against main as read for
+ *     the write, never the base, whose sha the client names. A conflict is
+ *     reported before anything is refused.
  *
  * ContentService is mocked, as in pageContent.saveMerge.test.ts.
  */
@@ -215,6 +216,40 @@ describe('savePageContent', () => {
     expect(committed()).toMatchObject({ coverImage: COVER });
   });
 
+  it('answers a stale save 409, not a term refusal, even for a mark main dropped', async () => {
+    // Main dropped the mark since the caller read it: the save is stale.
+    primeStored([block('a', 'closure')]);
+    const stale = await refusalOf(
+      savePageContent(page, [termBlock('a')], { expectedSha: 'older-sha' })
+    );
+    expect(stale).not.toBeInstanceOf(PageTermsNotWritableError);
+    expect(stale).toMatchObject({ status: 409, message: 'File was modified by someone else' });
+
+    // Deleted since it was read, and a create-only write that finds a file.
+    primeStored(null);
+    expect(
+      await refusalOf(savePageContent(page, [termBlock('a')], { expectedSha: 'older-sha' }))
+    ).toMatchObject({ status: 409, message: 'File was deleted since it was read' });
+    primeStored([block('a', 'closure')]);
+    expect(
+      await refusalOf(savePageContent(page, [termBlock('a')], { createOnly: true }))
+    ).toMatchObject({
+      status: 409,
+      message: 'File already exists: pages/syllabus/content.json (create-only write refused)',
+    });
+    expect(putMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a new mark on a current save (its expectedSha matches)', async () => {
+    primeStored([block('a', 'closure')]);
+    const error = await refusalOf(
+      savePageContent(page, [termBlock('a')], { expectedSha: 'stored-sha' })
+    );
+    expect(error).toBeInstanceOf(PageTermsNotWritableError);
+    expect(error).toMatchObject({ status: 422 });
+    expect(putMock).not.toHaveBeenCalled();
+  });
+
   it('saves a document without marks', async () => {
     getContentMock.mockResolvedValue(null);
     await expect(savePageContent(page, [block('a', 'one')])).resolves.toMatchObject({
@@ -234,13 +269,58 @@ describe('savePageContentWithMerge', () => {
     expect(putMock).not.toHaveBeenCalled();
   });
 
-  it('refuses a mark the named base holds when main does not', async () => {
+  it("commits main's delete of a marked block the posted document carries unchanged", async () => {
     primeSave({ base: [block('a', 'one'), termBlock('b')], ours: [block('a', 'one')] });
-    const error = await refusalOf(
-      savePageContentWithMerge(page, [block('a', 'one'), termBlock('b')], { baseSha: BASE_SHA })
-    );
-    expect(error).toBeInstanceOf(PageTermsNotWritableError);
+    const result = await savePageContentWithMerge(page, [block('a', 'one MINE'), termBlock('b')], {
+      baseSha: BASE_SHA,
+    });
+    expect(result).toMatchObject({ merged: true, sha: 'new-sha' });
+    expect(putMock).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(committed())).not.toContain('"term"');
+  });
+
+  it("commits main's copy of a block whose mark main dropped", async () => {
+    primeSave({
+      base: [block('a', 'one'), termBlock('b')],
+      ours: [block('a', 'one'), block('b', 'closure')],
+    });
+    const result = await savePageContentWithMerge(page, [block('a', 'one MINE'), termBlock('b')], {
+      baseSha: BASE_SHA,
+    });
+    expect(result).toMatchObject({ merged: true, sha: 'new-sha' });
+    expect(committed().blocks).toEqual([block('a', 'one MINE'), block('b', 'closure')]);
+  });
+
+  it('reports a conflict whose posted side adds a mark, then lets the choice decide', async () => {
+    const base = [block('a', 'one')];
+    const ours = [block('a', 'one MAIN')];
+    const posted = [
+      { ...termBlock('a'), content: [{ type: 'text', text: 'one', styles: { term: TERM } }] },
+    ];
+    primeSave({ base, ours });
+    const report = await savePageContentWithMerge(page, posted, { baseSha: BASE_SHA });
+    expect(report).toMatchObject({ merged: false, conflict: true, ours_sha: 'ours-sha' });
+    const units = (report as { units: { id: string }[] }).units;
+    expect(units.map(unit => unit.id)).toEqual(['a']);
     expect(putMock).not.toHaveBeenCalled();
+
+    const theirs = await refusalOf(
+      savePageContentWithMerge(page, posted, {
+        baseSha: BASE_SHA,
+        resolutions: [{ id: 'a', choose: 'theirs' }] as never,
+        expectedOursSha: 'ours-sha',
+      })
+    );
+    expect(theirs).toBeInstanceOf(PageTermsNotWritableError);
+    expect(putMock).not.toHaveBeenCalled();
+
+    const kept = await savePageContentWithMerge(page, posted, {
+      baseSha: BASE_SHA,
+      resolutions: [{ id: 'a', choose: 'ours' }] as never,
+      expectedOursSha: 'ours-sha',
+    });
+    expect(kept).toMatchObject({ merged: true, sha: 'new-sha' });
+    expect(JSON.stringify(committed())).not.toContain('"term"');
   });
 
   it('commits a posted document keeping a mark main holds, whatever the base holds', async () => {
@@ -348,6 +428,23 @@ describe('savePageContentFromOps', () => {
         }
       }
     }
+  });
+
+  it("reports a conflict whose op adds a mark, and commits main's side when chosen", async () => {
+    primeSave({ base: [block('a', 'one')], ours: [block('a', 'one MAIN')] });
+    const ops = [{ op: 'update', id: 'a', block: termBlock('a') }] as never;
+    const report = await savePageContentFromOps(page, { baseSha: BASE_SHA, ops });
+    expect(report).toMatchObject({ merged: false, conflict: true, ours_sha: 'ours-sha' });
+    expect(putMock).not.toHaveBeenCalled();
+
+    const kept = await savePageContentFromOps(page, {
+      baseSha: BASE_SHA,
+      ops,
+      resolutions: [{ id: 'a', choose: 'ours' }] as never,
+      expectedOursSha: 'ours-sha',
+    });
+    expect(kept).toMatchObject({ merged: true, sha: 'new-sha' });
+    expect(committed().blocks).toEqual([block('a', 'one MAIN')]);
   });
 
   it('saves an op that keeps a mark main holds, and refuses a new id beside it', async () => {

@@ -3,7 +3,6 @@ import { z } from 'zod';
 import getPrisma from '@classmoji/database';
 import {
   addsTermMarks,
-  blocksOpsBringIn,
   collectBlockAssetRefs,
   hasTermStyles,
   mapBlockAssetRefs,
@@ -225,6 +224,24 @@ export class PageTermsNotWritableError extends Error {
  */
 function assertNoNewTermMarks(incoming: unknown, held: unknown): void {
   if (addsTermMarks(incoming, held)) throw new PageTermsNotWritableError();
+}
+
+/**
+ * The 409 `ContentService.put` answers a write whose precondition no longer
+ * holds, with its messages: the file at `path` moved or was deleted since
+ * `expectedSha` was read, or a create-only write finds one.
+ */
+function staleSaveConflict(
+  path: string,
+  stored: unknown,
+  createOnly: boolean
+): Error & { status: 409 } {
+  const message = createOnly
+    ? `File already exists: ${path} (create-only write refused)`
+    : stored
+      ? 'File was modified by someone else'
+      : 'File was deleted since it was read';
+  return Object.assign(new Error(message), { status: 409 as const });
 }
 
 /**
@@ -679,7 +696,8 @@ export async function writePageContent(
  *   one whose file will not parse proceeds without it — see the re-read in
  *   `preparePageContent`.
  * @param options.expectedSha - Optimistic-lock sha; mismatch → error with
- *   status 409 (propagated from ContentService.put).
+ *   status 409 (ContentService.put's; a document carrying a term mark gets
+ *   the same 409 from the read that checks its marks).
  * @param options.createOnly - The caller read NO content.json (a legacy
  *   index.html page, or no content file) and is creating one: a content.json
  *   that exists at write time — created since the read, or one too corrupt to
@@ -693,8 +711,9 @@ export async function writePageContent(
  *   that echoes its own input describes a document that may not exist: hand it
  *   a signed URL and the store holds a repo path.
  * @throws {PageTermsNotWritableError} `blocks` carries a lexicon term mark the
- *   content.json it replaces (on `branch` when given) does not; nothing is
- *   written.
+ *   content.json it replaces (on `branch` when given) does not, that file
+ *   being the version the caller read (a stale save answers 409 first);
+ *   nothing is written.
  */
 export async function savePageContent(
   page: PageWithContentRepo,
@@ -706,15 +725,24 @@ export async function savePageContent(
   // The marks this save keeps must be ones the file it replaces holds: one
   // fresh read of that file. A 404 holds none; a failed read stops the save.
   const { gitOrganization, repo } = contentRepoFor(page);
+  const path = `${page.content_path}/content.json`;
   const stored = await readContentFile({
     gitOrganization,
     repo,
-    path: `${page.content_path}/content.json`,
+    path,
     ...(options.branch ? { ref: options.branch } : {}),
     skipCache: true,
     caller: 'savePageContent',
     label: 'term marks read',
   });
+  // A save built on another version than this one is stale: it answers the
+  // write's own 409, which callers route to a merge or CONTENT_CONFLICT, never
+  // a term refusal decided against a version the caller did not read. Thrown
+  // here rather than left to the write, which would commit a document never
+  // checked if the file returned to `expectedSha` in between.
+  if (options.expectedSha ? stored?.sha !== options.expectedSha : options.createOnly && stored) {
+    throw staleSaveConflict(path, stored, options.createOnly === true);
+  }
   assertNoNewTermMarks(blocks, stored ? parseBlocksStrict(stored.content) : null);
   return commitPageContent(page, blocks, {
     ...options,
@@ -732,9 +760,10 @@ interface SavePageContentOptions {
 }
 
 /**
- * `savePageContent` without the term-mark check: for the documents this
- * service builds from what main or the preview branch already holds (a merge,
- * a post-merge repair), whose incoming side was checked at its entry.
+ * `savePageContent` without its term-mark read: for the documents this
+ * service builds from what main or the preview branch already holds. The
+ * editor save-merge checks its merged document against main before this; a
+ * preview accept's merge and the post-merge repair are not checked.
  */
 async function commitPageContent(
   page: PageWithContentRepo,
@@ -2903,8 +2932,9 @@ async function readSaveMergeBase(page: PageWithContentRepo, baseSha: string): Pr
  * per-unit report for the editor's conflict chooser. The client re-submits
  * the SAME posted blocks plus resolutions and the report's `ours_sha` pin.
  *
- * @throws {PageTermsNotWritableError} the posted document carries a lexicon
- *   term mark main does not; nothing is written.
+ * @throws {PageTermsNotWritableError} the merged document (after any
+ *   resolutions) carries a lexicon term mark main does not; nothing is
+ *   written.
  * @throws {PageSaveConflictError} fallback to the plain 409 reload flow.
  * @throws {PreviewResolutionError} CONTENT_CONFLICT (ours pin stale) /
  *   NOTHING_TO_RESOLVE / UNRESOLVED_CONFLICTS / UNKNOWN_RESOLUTIONS /
@@ -2916,12 +2946,7 @@ export async function savePageContentWithMerge(
   { baseSha, resolutions, expectedOursSha, message }: SavePageMergeArgs
 ): Promise<SavePageMergeResult> {
   const baseBlocks = await readSaveMergeBase(page, baseSha);
-  return runSaveMerge(page, theirs, baseBlocks, {
-    resolutions,
-    expectedOursSha,
-    message,
-    incoming: theirs,
-  });
+  return runSaveMerge(page, theirs, baseBlocks, { resolutions, expectedOursSha, message });
 }
 
 /**
@@ -2931,11 +2956,12 @@ export async function savePageContentWithMerge(
  * (the posted or materialized document), the resolutions validation, the
  * concurrent-change count, and the CAS'd commit with one retry.
  *
- * `incoming` is what the save brings (the posted document, or the blocks the
- * ops bring in): a term mark in it, or in the merged document about to be
- * committed, that ours does not hold is refused (`PageTermsNotWritableError`),
- * against main as read on each attempt, never the base, whose sha the client
- * names.
+ * The document about to be committed (merged, resolutions applied) may carry
+ * no term mark that ours, main as read on each attempt, does not hold
+ * (`PageTermsNotWritableError`); never checked against the base, whose sha
+ * the client names. So a block the merge takes from main keeps main's marks,
+ * and a conflict is reported before anything is refused: the person's choice
+ * decides what is committed.
  */
 async function runSaveMerge(
   page: PageWithContentRepo,
@@ -2945,10 +2971,7 @@ async function runSaveMerge(
     resolutions,
     expectedOursSha,
     message,
-    incoming,
-  }: Pick<SavePageMergeArgs, 'resolutions' | 'expectedOursSha' | 'message'> & {
-    incoming: unknown;
-  }
+  }: Pick<SavePageMergeArgs, 'resolutions' | 'expectedOursSha' | 'message'>
 ): Promise<SavePageMergeResult> {
   const { gitOrganization, repo } = contentRepoFor(page);
   const path = `${page.content_path}/content.json`;
@@ -2983,7 +3006,6 @@ async function runSaveMerge(
         'content.json no longer exists — reload the page before saving'
       );
     }
-    assertNoNewTermMarks(incoming, oursBlocks);
 
     if (chosen) {
       // The resolutions must exactly cover the CURRENT conflict set (same
@@ -3058,9 +3080,9 @@ async function runSaveMerge(
     // row). Normalize once, so the commit and the document handed back to the
     // client are the same blocks — the client adopts what main now holds.
     const merged = normalizeBlockStructure(merge.merged);
-    // What is written, too: a base block the save carries over (a chosen
-    // resolution, a child kept under an updated parent) never brings back a
-    // mark main does not hold.
+    // The term rule, on exactly what is written: whatever the save brings, a
+    // chosen resolution, or a base block it carries over (a child kept under
+    // an updated parent) adds no mark main does not hold.
     assertNoNewTermMarks(merged, oursBlocks);
 
     try {
@@ -3141,8 +3163,9 @@ export type SavePageOpsResult =
  * A conflict report's chooser re-submit carries the SAME ops plus
  * resolutions and the report's `ours_sha` pin.
  *
- * @throws {PageTermsNotWritableError} a block the ops bring in carries a
- *   lexicon term mark main does not; nothing is written.
+ * @throws {PageTermsNotWritableError} the merged document (after any
+ *   resolutions) carries a lexicon term mark main does not; nothing is
+ *   written.
  * @throws {PageOpsBaseMismatchError} the ops don't apply to the document at
  *   baseSha — the client falls back to one whole-document save.
  * @throws {PageSaveConflictError} unreadable base → the plain 409 reload flow.
@@ -3175,9 +3198,6 @@ export async function savePageContentFromOps(
     resolutions,
     expectedOursSha,
     message,
-    // Only what the ops bring in (an update's block, an insert's or a
-    // replace_all's blocks): the base's own marks are not this save's.
-    incoming: blocksOpsBringIn(ops),
   });
   if (!result.merged) return result;
 

@@ -967,8 +967,9 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
   } catch (error) {
     const status = (error as { status?: number }).status;
     // The save refused a lexicon term mark the file it replaces does not hold
-    // (a 422 too, never a race): nothing was written, and the registry answers
-    // it as TERMS_NOT_WRITABLE.
+    // (a 422 too), decided against the version this apply's sha names: a file
+    // that moved since answers 409 first. Nothing was written, and the
+    // registry answers it as TERMS_NOT_WRITABLE.
     const termsRefused = (error as { code?: unknown }).code === 'TERMS_NOT_WRITABLE';
     // 409 = optimistic-lock loss; 422 on a create = a concurrent creator won
     // the sha-less create race — both mean "re-read for a fresh sha".

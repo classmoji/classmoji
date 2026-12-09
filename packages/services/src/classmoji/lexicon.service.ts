@@ -197,8 +197,11 @@ type TermRow = {
   module: { id: string; title: string; is_published: boolean } | null;
 };
 
-const byTerm = (a: { term: string }, b: { term: string }) =>
-  a.term.localeCompare(b.term, undefined, { sensitivity: 'base' }) || a.term.localeCompare(b.term);
+/** A to Z, then by id: rows whose terms compare equal keep one order, so offset pages agree. */
+const byTerm = (a: { term: string; id: string }, b: { term: string; id: string }) =>
+  a.term.localeCompare(b.term, undefined, { sensitivity: 'base' }) ||
+  a.term.localeCompare(b.term) ||
+  a.id.localeCompare(b.id);
 
 /** id → term for the related ids of `rows` that are terms of `classroomId`. */
 async function relatedNames(
@@ -388,6 +391,13 @@ export const getTerm = async ({
 /**
  * The definition cards for `termIds`: one per id that is a term of this
  * classroom; any other id gets none.
+ *
+ * It checks no read rule (not even `canRead`): the caller does. Callers pass
+ * only the ids from the document THIS viewer is shipped (after
+ * `redactLockedSections` and every other redaction), never from the full
+ * page, so a card never names a term marked only inside a body the viewer
+ * does not get; and a non-null `viewer` is one the caller has gated for this
+ * classroom.
  *
  * `viewer` null gets the definitions only: no module title and no "Know it"
  * state. Otherwise the module title follows `moduleFor` (a published module,
