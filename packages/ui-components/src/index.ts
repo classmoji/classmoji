@@ -42,6 +42,9 @@ export type { StatusChipProps, ChipHue } from './StatusChip/index.ts';
 export { RoleTag } from './RoleTag/index.ts';
 export type { RoleTagProps, MembershipRole } from './RoleTag/index.ts';
 
+export { Pill } from './Pill/index.ts';
+export type { PillProps } from './Pill/index.ts';
+
 export { Button } from './Button/index.ts';
 export type { ButtonProps, ButtonVariant } from './Button/index.ts';
 
