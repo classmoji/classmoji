@@ -143,10 +143,11 @@ const RegradeRequestsTable = ({
       key: 'assignment',
       width: 260,
       render: (_: unknown, request: RegradeRequestRowData) => {
-        const TypeIcon = ASSIGNMENT_TYPE_META[request.quiz ? 'QUIZ' : 'REPO'].icon;
+        const meta = ASSIGNMENT_TYPE_META[request.quiz ? 'QUIZ' : 'REPO'];
+        const TypeIcon = meta.icon;
         return (
           <div className="flex items-center gap-2 min-w-0">
-            <TypeIcon size={18} className="text-gray-400 shrink-0" />
+            <TypeIcon size={18} className="text-gray-400 shrink-0" title={meta.label} />
             <span className="truncate font-medium text-ink-1">
               {request.quiz
                 ? quizRequestLabel(request.quiz)
