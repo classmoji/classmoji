@@ -1,4 +1,5 @@
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { isScopedId } from '@classmoji/services/scoped-id';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Outlet, useFetcher, useLoaderData } from 'react-router';
 import dayjs from 'dayjs';
@@ -156,9 +157,9 @@ export const action = async ({
   const body = (await request.json()) as { intent?: unknown; formId?: unknown; status?: unknown };
   const intent = body.intent;
   // A JSON body can carry any value here; a form id is a string.
-  const formId = typeof body.formId === 'string' ? body.formId : '';
+  const formId: unknown = body.formId;
 
-  if (!formId) return { error: 'Missing form id' };
+  if (!isScopedId(formId)) return { error: 'Missing form id' };
 
   await recordMutationRefusal(
     request,

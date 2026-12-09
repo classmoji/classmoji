@@ -209,7 +209,7 @@ describe.skipIf(!RUN)('ids in classroom-scoped form and assignment calls (integr
       ).toBeNull();
     });
 
-    it('finds the one assignment named, in its own classroom only', async () => {
+    it('finds the assignment named, and refuses an assignment id of another classroom', async () => {
       const found = await assignmentService.findByIdInClassroom(X.assignmentIds[0], X.classroomId);
       expect(found?.id).toBe(X.assignmentIds[0]);
       expect(
@@ -230,6 +230,28 @@ describe.skipIf(!RUN)('ids in classroom-scoped form and assignment calls (integr
     });
 
     it('refuses an instructions page id that is not a string', async () => {
+      // A page linked to the assignment, so the id check is what refuses it.
+      const user = await prisma.user.findFirstOrThrow({
+        where: { email: `sid-${suite}@example.test` },
+        select: { id: true },
+      });
+      const page = await prisma.page.create({
+        data: {
+          classroom_id: X.classroomId,
+          title: `Instructions ${suite}`,
+          content_path: `pages/instructions-${suite}`,
+          created_by: user.id,
+        },
+      });
+      await prisma.pageLink.create({
+        data: { page_id: page.id, assignment_id: X.assignmentIds[0] },
+      });
+      const links = () =>
+        prisma.pageLink.findMany({
+          where: { assignment_id: X.assignmentIds[0] },
+          select: { page_id: true, order: true },
+        });
+      const linksBefore = await links();
       const before = await assignmentRows(X);
       await expect(
         assignmentService.updateInClassroom(X.assignmentIds[0], X.classroomId, {
@@ -239,6 +261,7 @@ describe.skipIf(!RUN)('ids in classroom-scoped form and assignment calls (integr
       ).rejects.toThrow("The instructions page must be one of the assignment's linked pages");
       // Refused inside the update's transaction: the title did not change either.
       expect(await assignmentRows(X)).toEqual(before);
+      expect(await links()).toEqual(linksBefore);
     });
   });
 
@@ -254,6 +277,22 @@ describe.skipIf(!RUN)('ids in classroom-scoped form and assignment calls (integr
             title: `Created ${suite}`,
           } as never)
         ).rejects.toThrow('Target not found in classroom');
+      }
+      expect(await assignmentRows(X)).toEqual(before);
+    });
+
+    it('refuses an instructions page id that is not a string, and creates nothing', async () => {
+      const before = await assignmentRows(X);
+      for (const pageId of [{}, [], 42]) {
+        await expect(
+          assignmentService.createInClassroom(X.classroomId, {
+            module_id: X.moduleId,
+            type: 'REPO',
+            repository_id: X.repositoryId,
+            title: `Created ${suite}`,
+            instructions_page_id: pageId as never,
+          } as never)
+        ).rejects.toThrow("The instructions page must be one of the assignment's linked pages");
       }
       expect(await assignmentRows(X)).toEqual(before);
     });

@@ -91,8 +91,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   // A JSON body can carry any value: each intent checks the ids it uses (a
-  // string id, or a list of them) before it calls a service.
-  const data = (await request.json()) as {
+  // string id, or a list of them) before it calls a service. A `null` body
+  // reads as an empty one.
+  const data = ((await request.json()) ?? {}) as {
     id?: unknown;
     title?: string;
     description?: string | null;

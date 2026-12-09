@@ -1,7 +1,7 @@
 /**
  * The module functions that read or write by a caller's id inside a classroom,
  * against a REAL Postgres: each takes only a string id, and an ordering only
- * as a list of string ids. A refused call changes nothing in either classroom.
+ * as a list of string ids. A refused call changes nothing.
  *
  * Classroom X and classroom Y each hold two modules, and each module two form
  * items and two assignments.
@@ -213,6 +213,9 @@ describe.skipIf(!RUN)('ids in module calls (integration)', () => {
           null
         )
       ).rejects.toThrow('Module item not found in classroom');
+      await expect(
+        moduleService.moveItemToModuleEnd(id as string, X.moduleIds[1], X.classroomId, null)
+      ).rejects.toThrow('Module item not found in classroom');
     }
     expect(await snapshot()).toEqual(before);
   });
@@ -242,7 +245,7 @@ describe.skipIf(!RUN)('ids in module calls (integration)', () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  it('string ids still reorder, in their own classroom only', async () => {
+  it('reorders items and modules named by string ids', async () => {
     const before = await snapshot();
     await moduleService.reorderItems(
       X.moduleIds[0],

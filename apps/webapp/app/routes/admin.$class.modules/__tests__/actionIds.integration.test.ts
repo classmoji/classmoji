@@ -3,8 +3,8 @@
  * and assignment services: every intent takes only string ids, and an
  * ordering only as a list of string ids. Anything else is answered with the
  * line the screen shows for a failed change, before any service is called (so
- * nothing is logged as a failure), and no row in either classroom changes.
- * String ids still reorder, in the gate's classroom only.
+ * nothing is logged as a failure), and nothing changes. String ids still
+ * reorder.
  *
  * Only the gate is stood in for (it hands back classroom X, as the real one
  * does for its owner); audit actors are null, so no audit rows are written.
@@ -327,7 +327,33 @@ describe.skipIf(!RUN)('modules action ids (integration)', () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  it('string ids still reorder items and assignments, in the gate’s classroom only', async () => {
+  it('answers each intent its own line for a body that is null', async () => {
+    const before = await snapshot();
+    const lines: Record<string, string> = {
+      update: 'Failed to update module. Please try again.',
+      delete: 'Failed to delete module. Please try again.',
+      setPublished: 'Failed to update module visibility. Please try again.',
+      setPublic: 'Failed to update module site visibility. Please try again.',
+      addItem: 'Failed to add item. It may already be in this module.',
+      removeItem: 'Failed to remove item. Please try again.',
+      reorderItems: 'Failed to reorder items. Please try again.',
+      reorderAssignments: 'Failed to reorder assignments. Please try again.',
+      moveItem: 'Failed to move the item. Please try again.',
+      moveAssignment: 'Failed to move the assignment. Please try again.',
+      reorderModules: 'Failed to reorder modules. Please try again.',
+    };
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const [name, line] of Object.entries(lines)) {
+        expect(await post(name, null), name).toEqual({ error: line });
+      }
+    } finally {
+      logged.mockRestore();
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('reorders items and assignments named by string ids', async () => {
     const before = await snapshot();
     expect(
       await post('reorderItems', {

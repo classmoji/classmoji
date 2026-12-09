@@ -2,8 +2,8 @@
  * The assignments page's `update` and `delete` against a REAL Postgres,
  * through the real assignment service: the action takes only a string id.
  * The body is JSON, so `id` can arrive as any value; anything but a string is
- * answered as not found, and no assignment in either classroom changes. A
- * string id deletes that one assignment and writes its audit row.
+ * answered as not found, and no assignment changes. A string id deletes
+ * that one assignment and writes its audit row.
  *
  * Only the gate is stood in for (it hands back classroom X, as the real one
  * does for its owner), so the classroom the service scopes by is the gate's.
@@ -180,7 +180,7 @@ describe.skipIf(!RUN)('assignments action ids (integration)', () => {
     });
   });
 
-  it('delete of another classroom’s assignment changes nothing there', async () => {
+  it('refuses an assignment id of another classroom', async () => {
     const result = await post('delete', { id: Y.assignmentIds[0] });
     expect(result).toEqual({ error: 'Failed to delete assignment. Please try again.' });
     expect(await rows(Y)).toHaveLength(3);

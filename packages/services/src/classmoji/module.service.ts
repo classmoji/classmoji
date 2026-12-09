@@ -1010,6 +1010,7 @@ export const moveItemToModuleEnd = async (
   classroomId: string,
   actor: AuditActor | null
 ) => {
+  if (!isScopedId(moduleItemId)) throw new Error('Module item not found in classroom');
   await assertModuleInClassroom(toModuleId, classroomId);
 
   let item: { id: string; item_type: ModuleItemType; position: number; from_module_id: string };

@@ -986,6 +986,12 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
   for (const target of [input.repository_id, input.quiz_id, input.form_id]) {
     if (target && !isScopedId(target)) throw new Error('Target not found in classroom');
   }
+  // Checked here too, not only when it is pinned: the pin runs after the
+  // assignment is written.
+  const pagePin = input.instructions_page_id;
+  if (pagePin !== undefined && pagePin !== null && !isScopedId(pagePin)) {
+    throw new Error("The instructions page must be one of the assignment's linked pages");
+  }
   if (input.repository_id) {
     const repository = await prisma.repository.findFirst({
       where: { id: input.repository_id, classroom_id: classroomId },
