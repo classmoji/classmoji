@@ -3,7 +3,8 @@ import { namedAction } from '~/utils/namedAction.server';
 import invariant from 'tiny-invariant';
 import { tasks } from '@trigger.dev/sdk';
 import { useState, useMemo, useId } from 'react';
-import { LinkOutlined, PlusCircleOutlined } from '@ant-design/icons';
+import { LinkOutlined } from '@ant-design/icons';
+import { IconPlus } from '@tabler/icons-react';
 
 import { Button } from '@classmoji/ui-components';
 import { buildRemoveUserPayload, ClassmojiService } from '@classmoji/services';
@@ -246,8 +247,8 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
               variant="primary"
               data-tour="students-add"
             >
-              <PlusCircleOutlined />
-              Add Students
+              <IconPlus size={16} />
+              Add students
             </Button>
           )}
         </div>
