@@ -9,6 +9,7 @@ import { useCallout } from '@classmoji/ui-components';
 import { auth, isViewingAsAnotherUser, requireAuth } from '@classmoji/auth/server';
 import { authClient } from '@classmoji/auth/client';
 import getPrisma from '@classmoji/database';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { ClassmojiService } from '@classmoji/services';
 import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import {
@@ -21,6 +22,18 @@ import { ACCOUNT_DETAILS_IMPERSONATION_MESSAGE } from '~/utils/impersonationSess
 import type { Route } from './+types/route';
 
 const MIN_PASSWORD_LENGTH = 8;
+
+const EMAIL_IN_USE_MESSAGE = 'This email is already in use by another account.';
+
+/**
+ * Whether another account already holds `email`: exact, ignoring case
+ * (`email` is unique as typed, but two casings of one mailbox are one mailbox).
+ */
+const heldByAnotherAccount = async (email: string, userId: string): Promise<boolean> =>
+  !!(await getPrisma().user.findFirst({
+    where: { email: equalsIgnoringCase(email), NOT: { id: userId } },
+    select: { id: true },
+  }));
 
 /**
  * Account edits, all scoped to the signed-in user's own row (#343):
@@ -83,18 +96,9 @@ export const action = async ({ request }: Route.ActionArgs) => {
     return { error: INVALID_EMAIL_MESSAGE };
   }
 
-  // Refuse an address another account already holds, before spending a code
-  // on it. Case-insensitive: `email` is unique as typed, but two casings of
-  // one mailbox are one mailbox.
-  const taken = await getPrisma().user.findFirst({
-    where: { email: { equals: email, mode: 'insensitive' }, NOT: { id: userId } },
-    select: { id: true },
-  });
-  if (taken) {
-    return { error: 'This email is already in use by another account.' };
-  }
-
   if (body.intent === 'send-code') {
+    // Refuse an address another account already holds, before spending a code on it.
+    if (await heldByAnotherAccount(email, userId)) return { error: EMAIL_IN_USE_MESSAGE };
     const sent = await sendEmailVerificationCode(email, userId);
     // Throttled: say why, and keep the code step open while a code is live.
     if (!sent.sent) return { error: sent.error, ...(sent.codePending && { codeSent: true }) };
@@ -102,6 +106,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
   }
 
   if (body.intent === 'change-email') {
+    if (await heldByAnotherAccount(email, userId)) return { error: EMAIL_IN_USE_MESSAGE };
     const code = typeof body.code === 'string' ? body.code.trim() : '';
     if (!(await consumeEmailVerificationCode(email, code))) {
       return { error: 'Invalid or expired code. Try resending.' };

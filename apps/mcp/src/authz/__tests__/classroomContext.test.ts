@@ -107,6 +107,19 @@ describe('resolveClassroomContext ambiguity guard (A1)', () => {
   });
 });
 
+describe('the organization in a classroom reference', () => {
+  it('is matched exactly, ignoring case, with _ and % read literally', async () => {
+    findAll.mockResolvedValue([]);
+
+    await resolveClassroomContext(VIEWER, 'Dept_X%/winter-2025').catch(() => {});
+
+    expect(findAll).toHaveBeenCalledWith({
+      slug: 'winter-2025',
+      git_organization: { login: { equals: 'Dept\\_X\\%', mode: 'insensitive' } },
+    });
+  });
+});
+
 describe('deterministic multi-role resolution (U6)', () => {
   beforeEach(() => {
     findAll.mockResolvedValue([classroomRow('the-one')]);
