@@ -3,6 +3,7 @@ import type { Control, FieldValues } from 'react-hook-form';
 import { FormItem } from 'react-hook-form-antd';
 import { Select, Input, Spin } from 'antd';
 import { useDebounce } from '@uidotdev/usehooks';
+import { StatusChip } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { groupTemplateOptions, type TemplateRepository } from '~/utils/templateSearch';
 
@@ -109,7 +110,7 @@ const AsyncAutocomplete = ({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="font-medium">{d.full_name}</span>
-                    {d.private && <span className="chip chip-status chip-honey">Private</span>}
+                    {d.private && <StatusChip hue="honey">Private</StatusChip>}
                   </div>
                   <div className="flex items-center gap-2 text-xs text-gray-400">
                     {Number(d.stargazers_count) > 0 && <span>⭐{String(d.stargazers_count)}</span>}

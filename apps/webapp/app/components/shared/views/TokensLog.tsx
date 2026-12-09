@@ -2,13 +2,14 @@ import { Table, Button } from 'antd';
 import dayjs from 'dayjs';
 import { IconCoin } from '@tabler/icons-react';
 import { transactionAssignmentTitle } from '@classmoji/utils';
+import { StatusChip, type ChipHue } from '@classmoji/ui-components';
 
 import { useRole, useGlobalFetcher } from '~/hooks';
 import UserAvatar from '~/components/shared/UserAvatar';
 
 // GAIN and REFUND both add to the balance (Mint/Indigo); PURCHASE and REMOVAL
 // both spend it (Honey/Rose).
-const HUES: Record<string, string> = {
+const HUES: Record<string, ChipHue> = {
   PURCHASE: 'honey',
   GAIN: 'mint',
   REMOVAL: 'rose',
@@ -80,9 +81,9 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
         const type = record.type as string;
         return (
           <div className="flex items-center gap-2">
-            <span className={`chip chip-status chip-${HUES[type]}`}>
+            <StatusChip hue={HUES[type]}>
               {type.charAt(0).toUpperCase() + type.slice(1).toLowerCase()}
-            </span>
+            </StatusChip>
             {record.is_cancelled && <span className="text-red-500 text-xs">Cancelled</span>}
           </div>
         );

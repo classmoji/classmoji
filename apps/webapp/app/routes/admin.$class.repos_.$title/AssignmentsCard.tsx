@@ -1,4 +1,5 @@
 import dayjs from 'dayjs';
+import { StatusChip } from '@classmoji/ui-components';
 import {
   ASSIGNMENT_TYPE_META,
   type AssignmentRowData,
@@ -84,9 +85,9 @@ const AssignmentsCard = ({
                 <span className="text-xs text-ink-2 whitespace-nowrap">Grades released</span>
               )
             )}
-            <span className={`chip chip-status shrink-0 ${a.is_published ? 'chip-mint' : 'chip-honey'}`}>
+            <StatusChip hue={a.is_published ? 'mint' : 'honey'} className="shrink-0">
               {a.is_published ? 'Published' : 'Draft'}
-            </span>
+            </StatusChip>
             {canEdit && (
               <button
                 type="button"

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useFetcher, useLocation, useNavigate, useParams, Outlet } from 'react-router';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, StatusChip, type ChipHue } from '@classmoji/ui-components';
 import { Table, Button, Typography, Space, Tooltip, Popconfirm } from 'antd';
 import { IconSend, IconBook, IconTrash } from '@tabler/icons-react';
 import { IconCalendar } from '~/components/ui/display/tablerIcons';
@@ -572,14 +572,14 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 };
 
 // Published=Mint, Scheduled=Indigo, Draft=Honey, Closed=Neutral,
-// No module=Rose — the real `.chip`/`.chip-status`/`.chip-<hue>` classes
-// (components.css), not antd's own green/blue/orange/default/red presets.
-const STATUS_TAGS: Record<QuizListStatus, { hue: string; text: string }> = {
-  PUBLISHED: { hue: 'chip-mint', text: 'Published' },
-  SCHEDULED: { hue: 'chip-indigo', text: 'Scheduled' },
-  DRAFT: { hue: 'chip-honey', text: 'Draft' },
-  CLOSED: { hue: 'chip-neutral', text: 'Closed' },
-  NO_MODULE: { hue: 'chip-rose', text: 'No module' },
+// No module=Rose — the shared chip color system's hues (components.css),
+// not antd's own green/blue/orange/default/red presets.
+const STATUS_TAGS: Record<QuizListStatus, { hue: ChipHue; text: string }> = {
+  PUBLISHED: { hue: 'mint', text: 'Published' },
+  SCHEDULED: { hue: 'indigo', text: 'Scheduled' },
+  DRAFT: { hue: 'honey', text: 'Draft' },
+  CLOSED: { hue: 'neutral', text: 'Closed' },
+  NO_MODULE: { hue: 'rose', text: 'No module' },
 };
 
 export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
@@ -756,14 +756,11 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
         const config = STATUS_TAGS[status] ?? STATUS_TAGS.DRAFT;
         const scheduled = status === 'SCHEDULED';
         return (
-          // `.chip-status`'s lowercase styling is for the fixed status words,
-          // not scheduledLabel()'s own date formatting — see CourseworkStatusPill.
-          <span
-            className={`chip chip-status ${config.hue}`}
-            style={scheduled ? { textTransform: 'none' } : undefined}
-          >
+          // StatusChip's lowercase styling is for the fixed status words, not
+          // scheduledLabel()'s own date formatting — see CourseworkStatusPill.
+          <StatusChip hue={config.hue} style={scheduled ? { textTransform: 'none' } : undefined}>
             {scheduled ? scheduledLabel(record.releaseAt) : config.text}
-          </span>
+          </StatusChip>
         );
       },
     },

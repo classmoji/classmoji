@@ -17,7 +17,7 @@ import {
 
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, publicFormUrlFor } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, StatusChip } from '@classmoji/ui-components';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
@@ -425,9 +425,9 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       key: 'access',
       width: 95,
       render: (access: FormAccess) => (
-        <span className={`chip chip-status ${access === 'PUBLIC' ? 'chip-mint' : 'chip-indigo'}`}>
+        <StatusChip hue={access === 'PUBLIC' ? 'mint' : 'indigo'}>
           {access === 'PUBLIC' ? 'Public' : 'Classroom'}
-        </span>
+        </StatusChip>
       ),
     },
     {

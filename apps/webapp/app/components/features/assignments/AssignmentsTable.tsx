@@ -1,6 +1,7 @@
 import { Popconfirm, Table } from 'antd';
 import { Link } from 'react-router';
 import dayjs from 'dayjs';
+import { StatusChip } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { gitTerms } from '~/utils/gitWeb';
 import { withNavFrom } from '~/utils/navFrom';
@@ -233,9 +234,9 @@ const AssignmentsTable = ({
       key: 'status',
       width: 110,
       render: (_: unknown, a: AssignmentRowData) => (
-        <span className={`chip chip-status ${a.is_published ? 'chip-mint' : 'chip-honey'}`}>
+        <StatusChip hue={a.is_published ? 'mint' : 'honey'}>
           {a.is_published ? 'Published' : 'Draft'}
-        </span>
+        </StatusChip>
       ),
     },
     {

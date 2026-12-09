@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { StatusChip } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { FeedbackPlacePicker } from './SubmissionFeedback';
 import { useFetcher } from 'react-router';
@@ -799,7 +800,7 @@ const AssignmentFormModal = ({
                   <span className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2">
                       <span className="font-medium">{t.full_name}</span>
-                      {t.private && <span className="chip chip-status chip-honey">Private</span>}
+                      {t.private && <StatusChip hue="honey">Private</StatusChip>}
                     </span>
                     <span className="text-xs text-ink-3">
                       {Number(t.stargazers_count) > 0 && `⭐${t.stargazers_count} `}

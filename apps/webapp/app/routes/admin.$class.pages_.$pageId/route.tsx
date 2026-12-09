@@ -1,9 +1,16 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { IconChevronDown, IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
+import {
+  IconChevronDown,
+  IconChevronLeft,
+  IconEyeOff,
+  IconLock,
+  IconWorld,
+} from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { Dropdown, Select, Switch } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService } from '@classmoji/services';
+import { StatusChip } from '@classmoji/ui-components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
 import { RecentViewers } from '~/components';
@@ -143,9 +150,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 // Indigo (closest fit to its own real meaning — "restricted, not public" —
 // and the hue closest to the blue this used before).
 const STATUS_TAG = {
-  draft: { hue: 'chip-honey', label: 'Draft' },
-  private: { hue: 'chip-indigo', label: 'Private' },
-  public: { hue: 'chip-mint', label: 'Public' },
+  draft: { hue: 'honey', label: 'Draft' },
+  private: { hue: 'indigo', label: 'Private' },
+  public: { hue: 'mint', label: 'Public' },
 } as const;
 
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
@@ -426,9 +433,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       >
         {/* The header's text is in its final place and ink from the first frame, with or
             without a cover: it doesn't animate when one arrives. */}
-        <div
-          className={`cm-cover-glass relative z-10 w-full pt-1 pb-px ${cover ? 'px-4' : ''}`}
-        >
+        <div className={`cm-cover-glass relative z-10 w-full pt-1 pb-px ${cover ? 'px-4' : ''}`}>
           <div className="flex items-start justify-between gap-3">
             {/* Breadcrumb, as on a repository's detail page */}
             <nav
@@ -458,9 +463,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               <span className="font-semibold text-ink-1 truncate max-w-[28rem]">
                 {current.title}
               </span>
-              <span className={`chip chip-status ml-1 ${STATUS_TAG[status].hue}`}>
+              <StatusChip hue={STATUS_TAG[status].hue} className="ml-1">
                 {STATUS_TAG[status].label}
-              </span>
+              </StatusChip>
             </nav>
             {recentViewers && recentViewers.viewers.length >= 2 && (
               <div className="hidden sm:flex shrink-0 pt-1.5">

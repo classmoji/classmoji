@@ -2,6 +2,7 @@ import { forwardRef, useMemo, useState } from 'react';
 import { Dropdown, Table, Tooltip } from 'antd';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { titleToIdentifier } from '@classmoji/utils';
+import { StatusChip } from '@classmoji/ui-components';
 import type { MenuProps } from 'antd';
 import {
   IconDotsVertical,
@@ -367,9 +368,9 @@ const RepositoriesTable = ({
       key: 'status',
       width: 110,
       render: (_: unknown, record: TreeNode) => (
-        <span className={`chip chip-status ${record.is_published ? 'chip-mint' : 'chip-honey'}`}>
+        <StatusChip hue={record.is_published ? 'mint' : 'honey'}>
           {record.is_published ? 'Published' : 'Draft'}
-        </span>
+        </StatusChip>
       ),
     },
     {

@@ -16,6 +16,7 @@ import {
 } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
+import { StatusChip } from '@classmoji/ui-components';
 import FolderTabs from '~/components/ui/FolderTabs';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import AddContentItemModal from '~/components/features/modules/AddContentItemModal';
@@ -272,9 +273,9 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                     <span className="shrink-0 text-xs text-ink-3 whitespace-nowrap">{note}</span>
                   )}
                   <Tag className="shrink-0">{typeLabel(item.item_type)}</Tag>
-                  <span className={`chip chip-status shrink-0 ${published ? 'chip-mint' : 'chip-honey'}`}>
+                  <StatusChip hue={published ? 'mint' : 'honey'} className="shrink-0">
                     {published ? 'Published' : 'Draft'}
-                  </span>
+                  </StatusChip>
 
                   <Popconfirm
                     title="Remove from module"

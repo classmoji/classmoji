@@ -7,6 +7,7 @@ import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } fro
 import { useMemo, useState } from 'react';
 
 import { ClassmojiService } from '@classmoji/services';
+import { StatusChip } from '@classmoji/ui-components';
 import { SearchInput } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import GradesReleasedControl, {
@@ -85,7 +86,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // The forms screen lives in a separate app/origin, so it can't resolve
     // `from=<section>` itself — hand it the label and a (still-relative; the
     // forms splat route below makes it absolute) URL back instead.
-    throw redirect(withPagesBackLink(`/${rolePrefix}/${classSlug}/forms${slug}`, backLabel, backTo));
+    throw redirect(
+      withPagesBackLink(`/${rolePrefix}/${classSlug}/forms${slug}`, backLabel, backTo)
+    );
   }
   if (!assignment.repository) throw new Response('Assignment has no repository', { status: 404 });
 
@@ -161,21 +164,28 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   );
 
   // What the assignment modal needs to edit this assignment.
-  const [allAssignments, modules, repositories, candidates, students, quizzesVisible, primaryPages] =
-    await Promise.all([
-      ClassmojiService.assignment.listForClassroom(classroom.id),
-      ClassmojiService.module.findByClassroomSlug(classSlug!),
-      ClassmojiService.repository.findByClassroomId(classroom.id),
-      ClassmojiService.module.getCandidateContent(classroom.id),
-      ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['STUDENT']),
-      loadQuizzesVisible(classroom.id),
-      // Draft-inclusive, unlike the student instructions screen: an owner or
-      // teacher editing a not-yet-published instructions page still needs to
-      // reach it from here.
-      ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
-        classroomId: classroom.id,
-      }),
-    ]);
+  const [
+    allAssignments,
+    modules,
+    repositories,
+    candidates,
+    students,
+    quizzesVisible,
+    primaryPages,
+  ] = await Promise.all([
+    ClassmojiService.assignment.listForClassroom(classroom.id),
+    ClassmojiService.module.findByClassroomSlug(classSlug!),
+    ClassmojiService.repository.findByClassroomId(classroom.id),
+    ClassmojiService.module.getCandidateContent(classroom.id),
+    ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['STUDENT']),
+    loadQuizzesVisible(classroom.id),
+    // Draft-inclusive, unlike the student instructions screen: an owner or
+    // teacher editing a not-yet-published instructions page still needs to
+    // reach it from here.
+    ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
+      classroomId: classroom.id,
+    }),
+  ]);
   const instructionsPage = primaryPages[assignment.id] ?? null;
 
   // The creator's own Student view: listed like any student, tagged in the table.
@@ -443,9 +453,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           </>
         )}
         <span className="font-semibold text-ink-1">{assignment.title}</span>
-        <span className={`chip chip-status ml-1 ${assignment.is_published ? 'chip-mint' : 'chip-honey'}`}>
+        <StatusChip hue={assignment.is_published ? 'mint' : 'honey'} className="ml-1">
           {assignment.is_published ? 'Published' : 'Draft'}
-        </span>
+        </StatusChip>
       </nav>
 
       {/* Header: facts on the left, controls on the right */}
