@@ -1,4 +1,4 @@
-import { Switch, Table, Skeleton, Alert, Popover, Checkbox, Tooltip, Button } from 'antd';
+import { Switch, Table, Skeleton, Alert, Popover, Checkbox, Tooltip } from 'antd';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { Link, useLocation, useParams } from 'react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -19,6 +19,7 @@ import {
   IconAlertTriangle,
 } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
+import { Button } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import { withNavFrom } from '~/utils/navFrom';
@@ -1015,7 +1016,8 @@ const RepositoryAssignmentsTable = ({
       <div className="flex items-center justify-between gap-3 mt-2 mb-4 sm:min-h-8">
         <h1 className="text-lg font-semibold text-ink-1 shrink-0">Grading</h1>
         {(role === 'OWNER' || role === 'TEACHER') && (
-          <Button icon={<IconChartBar size={15} />} onClick={() => setStatsDrawerOpen(true)}>
+          <Button onClick={() => setStatsDrawerOpen(true)}>
+            <IconChartBar size={15} />
             View all stats
           </Button>
         )}

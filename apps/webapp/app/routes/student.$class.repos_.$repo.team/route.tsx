@@ -1,11 +1,11 @@
-import { Button, Card, Input, Avatar, Tag, Empty } from 'antd';
+import { Button as AntdButton, Card, Input, Avatar, Tag, Empty } from 'antd';
 import { IconUsers, IconUserPlus, IconLogout, IconPlus } from '@tabler/icons-react';
 import { useState, useEffect, useContext } from 'react';
 import { useFetcher, Link } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
 import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider, isReservedSlug } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { Button, useCallout } from '@classmoji/ui-components';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
@@ -527,7 +527,7 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
               </div>
             </div>
             {!deadlinePassed && (
-              <Button
+              <AntdButton
                 type="primary"
                 danger
                 icon={<IconLogout size={16} />}
@@ -535,7 +535,7 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                 loading={isSubmitting}
               >
                 Leave Team
-              </Button>
+              </AntdButton>
             )}
           </div>
         </Card>
@@ -564,19 +564,16 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                   onPressEnter={handleCreateTeam}
                   disabled={isSubmitting}
                 />
-                <Button type="primary" onClick={handleCreateTeam} loading={isSubmitting}>
+                <AntdButton type="primary" onClick={handleCreateTeam} loading={isSubmitting}>
                   Create
-                </Button>
+                </AntdButton>
                 <Button onClick={() => setShowCreateForm(false)} disabled={isSubmitting}>
                   Cancel
                 </Button>
               </div>
             ) : (
-              <Button
-                type="primary"
-                icon={<IconPlus size={16} />}
-                onClick={() => setShowCreateForm(true)}
-              >
+              <Button variant="primary" onClick={() => setShowCreateForm(true)}>
+                <IconPlus size={16} />
                 Create New Team
               </Button>
             )}
@@ -604,14 +601,14 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     key={team.id}
                     title={team.name}
                     action={
-                      <Button
+                      <AntdButton
                         type="primary"
                         onClick={() => handleJoinTeam(team.id)}
                         loading={isSubmitting}
                         disabled={isFull(team)}
                       >
                         {isFull(team) ? 'Full' : 'Join'}
-                      </Button>
+                      </AntdButton>
                     }
                     description={
                       <div className="flex items-center gap-3">
