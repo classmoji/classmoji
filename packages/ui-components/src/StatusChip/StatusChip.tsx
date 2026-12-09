@@ -41,9 +41,10 @@ const HUE_CLASS: Record<ChipHue, string> = {
  *
  * This does NOT render the borderless, fully-rounded Pill look (`.pill`)
  * used for one student's or one submission's own transient coursework
- * status, several packed densely into one row. Combine `.pill` + a
- * `.pill-<hue>` into `className` yourself for that case; this component has
- * zero real call sites, so nothing relies on it covering that shape too.
+ * status, several packed densely into one row — use `Pill` for that shape.
+ * Real call sites: assignments, repositories, teams, modules, the tokens
+ * ledger, staff/students, forms, quizzes, slides and the admin app's
+ * classroom/person chips.
  */
 export const StatusChip = forwardRef<HTMLSpanElement, StatusChipProps>(function StatusChip(
   { hue, children, className, style, ...rest },
