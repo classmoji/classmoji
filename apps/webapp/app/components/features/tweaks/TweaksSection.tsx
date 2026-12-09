@@ -1,4 +1,5 @@
 import { type CSSProperties, useEffect, useState } from 'react';
+import { Switch } from 'antd';
 import { IconSun, IconMoon, IconDeviceLaptop, IconCheck } from '@tabler/icons-react';
 
 import { useDarkMode } from '~/hooks';
@@ -243,22 +244,12 @@ const TweaksSection = () => {
         {/* Translucent sidebar toggle */}
         <div className="flex items-center justify-between gap-4">
           <div className="text-sm text-gray-700 dark:text-gray-200">Translucent sidebar</div>
-          <button
-            type="button"
-            role="switch"
+          <Switch
             data-tour="settings-translucent-sidebar"
-            aria-checked={translucentSidebar}
-            onClick={() => setTranslucentSidebar(!translucentSidebar)}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--accent)] focus:ring-offset-white dark:focus:ring-offset-neutral-900 ${
-              translucentSidebar ? 'bg-[var(--accent)]' : 'bg-stone-300 dark:bg-neutral-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                translucentSidebar ? 'translate-x-[22px]' : 'translate-x-0.5'
-              }`}
-            />
-          </button>
+            aria-label="Translucent sidebar"
+            checked={translucentSidebar}
+            onChange={setTranslucentSidebar}
+          />
         </div>
 
         {/* Pointer cursors toggle */}
@@ -269,21 +260,12 @@ const TweaksSection = () => {
               Use a pointer cursor on hover for clickable elements.
             </div>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={pointerCursors}
-            onClick={() => setPointerCursors(!pointerCursors)}
-            className={`mt-0.5 relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--accent)] focus:ring-offset-white dark:focus:ring-offset-neutral-900 ${
-              pointerCursors ? 'bg-[var(--accent)]' : 'bg-stone-300 dark:bg-neutral-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                pointerCursors ? 'translate-x-[22px]' : 'translate-x-0.5'
-              }`}
-            />
-          </button>
+          <Switch
+            className="mt-0.5"
+            aria-label="Use pointer cursors"
+            checked={pointerCursors}
+            onChange={setPointerCursors}
+          />
         </div>
 
         {/* Contrast slider */}
