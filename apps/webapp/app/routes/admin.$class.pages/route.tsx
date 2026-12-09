@@ -423,13 +423,9 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
             deleteConfirmDescription={`This will delete the page record. The content in ${web.label} will remain.`}
           />
         ) : (
-          <button
-            type="button"
-            onClick={() => navigate(`/${rolePrefix}/${classSlug}/pages/${record.id}`)}
-            className="text-sm font-medium text-ink-2! hover:text-ink-1! hover:underline underline-offset-2"
-          >
-            View
-          </button>
+          <TableActionButtons
+            onView={() => navigate(`/${rolePrefix}/${classSlug}/pages/${record.id}`)}
+          />
         ),
     },
   ];

@@ -5,9 +5,9 @@ import { Button, Modal, Select, Table, Tag } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import {
-  IconCopy,
   IconExternalLink,
   IconEyeOff,
+  IconLink,
   IconLock,
   IconPencil,
   IconPlus,
@@ -24,7 +24,7 @@ import {
   assertProTier,
   formMutationBlocked,
 } from '~/utils/helpers';
-import { SearchInput, TableActionButtons } from '~/components';
+import { SearchInput, TableActionButtons, RowActionButton } from '~/components';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 
@@ -516,20 +516,16 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
           // not mention the responses.
           skipDeleteConfirm
         >
-          <button
-            type="button"
-            onClick={() => copyLink(record)}
-            title="Copy the public link to this form"
-            aria-label={`Copy link to ${record.title}`}
-            className="flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 cursor-pointer bg-transparent border-0 p-0"
-          >
-            <IconCopy size={17} />
-            {/* "Copy link", not "Copy": next to Open and Edit, a bare verb reads
-                as "copy the form". */}
-            <span>Copy link</span>
-          </button>
+          {/* "Copy link", not "Copy": next to Open and Edit, a bare verb reads
+              as "copy the form". */}
+          <RowActionButton icon={IconLink} label="Copy link" onClick={() => copyLink(record)} />
           {/* The one link that opens a tab of its own: this is the respondent's
-              view on the course's public address, not a step in the staff task. */}
+              view on the course's public address, not a step in the staff task.
+              Kept a real anchor (not RowActionButton, which always renders a
+              div) so right-click/middle-click/new-tab keep working; styled to
+              match RowActionButton's look — the `!important` colors are
+              required for an anchor here, same reasoning as FormActionLink
+              below. */}
           <a
             href={record.publicUrl}
             target="_blank"

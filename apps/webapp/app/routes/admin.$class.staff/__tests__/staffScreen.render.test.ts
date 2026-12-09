@@ -25,6 +25,7 @@ import { describe, expect, it, vi } from 'vitest';
 // vitest.config.ts.
 vi.mock('~/components', async () => ({
   TableActionButtons: (await import('../../../components/ui/buttons/TableActionButtons')).default,
+  RowActionButton: (await import('../../../components/ui/buttons/RowActionButton')).default,
   UserThumbnailView: (await import('../../../components/features/profile/UserThumbnailView'))
     .default,
   SearchInput: () => null,

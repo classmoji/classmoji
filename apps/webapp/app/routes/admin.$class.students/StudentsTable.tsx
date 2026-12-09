@@ -1,6 +1,5 @@
 import { useLocation, useNavigate } from 'react-router';
-import { Table, Tag, Popconfirm, Tooltip } from 'antd';
-import { IconTrash } from '@tabler/icons-react';
+import { Table, Tag, Tooltip } from 'antd';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher } from '~/hooks';
@@ -183,19 +182,12 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
         // For invites, only show Remove action
         if (student._isInvite) {
           return (
-            <Popconfirm
-              title="Remove Invite"
-              description="Are you sure you want to remove this invite?"
-              onConfirm={() => removeStudent(student)}
-              okButtonProps={{ danger: true }}
-              okText="Remove"
-              cancelText="Cancel"
-            >
-              <div className="flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer">
-                <IconTrash size={16} />
-                <span>Remove</span>
-              </div>
-            </Popconfirm>
+            <TableActionButtons
+              onDelete={() => removeStudent(student)}
+              deleteLabel="Remove"
+              deleteConfirmTitle="Remove Invite"
+              deleteConfirmDescription="Are you sure you want to remove this invite?"
+            />
           );
         }
 
@@ -206,21 +198,11 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
                 navigate(`${pathname}/${student.login}`);
               } else callout.show({ variant: 'error', title: 'Student has not accepted invite.' });
             }}
-          >
-            <Popconfirm
-              title="Remove Student"
-              description="Are you sure you want to remove this student? This action cannot be undone."
-              onConfirm={() => removeStudent(student)}
-              okButtonProps={{ danger: true }}
-              okText="Remove"
-              cancelText="Cancel"
-            >
-              <div className="flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer">
-                <IconTrash size={16} />
-                <span>Remove</span>
-              </div>
-            </Popconfirm>
-          </TableActionButtons>
+            onDelete={() => removeStudent(student)}
+            deleteLabel="Remove"
+            deleteConfirmTitle="Remove Student"
+            deleteConfirmDescription="Are you sure you want to remove this student? This action cannot be undone."
+          />
         );
       },
     },

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFetcher, useRevalidator } from 'react-router';
 import { Table } from 'antd';
-import { IconUpload } from '@tabler/icons-react';
+import { IconDownload, IconUpload } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 
 import { ClassmojiService } from '@classmoji/services';
 import { Button } from '@classmoji/ui-components';
 import { uploadMultipart } from '@classmoji/ui-components/upload';
 
-import { TableActionButtons } from '~/components';
+import { TableActionButtons, RowActionButton } from '~/components';
 import MediaUploadDialog from '~/components/features/media/MediaUploadDialog';
 import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 import {
@@ -300,15 +300,15 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
           deleteConfirmDescription="Anything pointing at this file will show as missing. This cannot be undone."
         >
           {isActionable(row) && (
-            <button
-              type="button"
-              aria-label="Download"
-              disabled={downloadingId === row.id}
-              onClick={() => startDownload(row.id)}
-              className="cursor-pointer text-gray-600 hover:text-gray-800 disabled:cursor-wait dark:text-gray-300 dark:hover:text-gray-100"
-            >
-              {downloadingId === row.id ? 'Preparing…' : 'Download'}
-            </button>
+            <span className={downloadingId === row.id ? 'cursor-wait' : ''}>
+              <RowActionButton
+                icon={IconDownload}
+                label={downloadingId === row.id ? 'Preparing…' : 'Download'}
+                onClick={() => {
+                  if (downloadingId !== row.id) startDownload(row.id);
+                }}
+              />
+            </span>
           )}
         </TableActionButtons>
       ),
