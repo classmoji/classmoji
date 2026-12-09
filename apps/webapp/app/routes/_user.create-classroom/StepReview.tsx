@@ -13,6 +13,7 @@ import type {
   ImportableClassroom,
 } from './types';
 import { projectTemplateNotes, titleToIdentifier } from '@classmoji/utils';
+import { importPlanLines } from '@classmoji/services/import-plan-lines';
 import FreePlanCopyNotice from './FreePlanCopyNotice';
 import { quizzesToImport } from './utils';
 
@@ -27,6 +28,8 @@ interface StepReviewProps {
   importSelections?: ImportSelections;
   /** Quiz import is offered wherever the quiz runtime is configured; otherwise quizzes go unmentioned. */
   quizzesOffered: boolean;
+  /** The background service is configured here: the template copies run in it. */
+  backgroundAvailable: boolean;
   /** The creator is on Pro (so is the new class). Off: the Free-plan notice shows. */
   onPro: boolean;
 }
@@ -77,6 +80,7 @@ const StepReview = ({
   selectedModules,
   importSelections,
   quizzesOffered,
+  backgroundAvailable,
   onPro,
 }: StepReviewProps) => {
   const { git_org_id, name } = formValues;
@@ -120,6 +124,37 @@ const StepReview = ({
             })),
         })
       : [];
+
+  // The plan's other lines for this selection, from the function the dry run
+  // reads (`importPlanLines`): the quizzes it leaves behind and what would
+  // bring them, and the template copies' lines (which templates no
+  // installation of the import reads, and what only the copy can find).
+  const planLines =
+    importEnabled && sourceClassroom
+      ? importPlanLines({
+          source: sourceClassroom,
+          selectedModules,
+          quizzesOffered,
+          backgroundAvailable,
+          featuresSelected: !!importSelections?.features,
+          modulesSelected: !!importSelections?.modules,
+          // No organization picked yet: nowhere for the copies to go.
+          duplicateTemplates: !!importSelections?.duplicateTemplates && !!selectedOrg,
+          sourceOrg: sourceClassroom.git_organization
+            ? {
+                provider: sourceClassroom.git_organization.provider ?? '',
+                login: sourceClassroom.git_organization.login,
+              }
+            : null,
+          targetOrg: { provider: 'GITHUB', login: selectedOrg?.login ?? '' },
+        })
+      : { quizzesLeft: null, templateLines: [] };
+  // In the plan's order: the project template note, the quizzes, the templates.
+  const reviewNotes = [
+    ...templateNotes,
+    ...(planLines.quizzesLeft ? [planLines.quizzesLeft] : []),
+    ...planLines.templateLines,
+  ];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -165,12 +200,12 @@ const StepReview = ({
         <FreePlanCopyNotice quizzesOffered={quizzesOffered} />
       )}
 
-      {templateNotes.length > 0 && (
+      {reviewNotes.length > 0 && (
         <div
-          data-testid="project-template-notes"
-          className="rounded-lg border border-amber-bord bg-amber-bg px-3 py-2 text-xs text-amber-ink"
+          data-testid="review-notes"
+          className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-amber-bord bg-amber-bg px-3 py-2 text-xs text-amber-ink"
         >
-          {templateNotes.map(note => (
+          {reviewNotes.map(note => (
             <p key={note}>{note}</p>
           ))}
         </div>

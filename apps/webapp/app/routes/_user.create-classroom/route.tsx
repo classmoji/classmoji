@@ -9,6 +9,7 @@ import { App, Button, Card, Alert, Steps, Spin } from 'antd';
 import { getAuthSession, clearRevokedToken } from '@classmoji/auth/server';
 import { useGlobalFetcher, useGitHubAppInstallPopup } from '~/hooks';
 import { ClassmojiService, GitHubProvider } from '@classmoji/services';
+import { isTriggerConfigured } from '@classmoji/services/trigger-config';
 import { ActionTypes } from '~/constants';
 import getPrisma from '@classmoji/database';
 import { defaultContentRepoName, suggestContentNamespace } from '@classmoji/utils';
@@ -209,6 +210,9 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   // and off it the wizard says what needs Pro. The action re-decides the quiz
   // copy on the created classroom (`classroomImport.quizzesCopyable`).
   const quizzesOffered = ClassmojiService.entitlement.isQuizRuntimeConfigured();
+  // Where the template copies run: the Review step shows their lines only
+  // where they would (the plan's rule, `importPlanLines`).
+  const backgroundAvailable = isTriggerConfigured();
   const onPro =
     subscription.tier === 'PRO' && ClassmojiService.subscription.isSubscriptionActive(subscription);
 
@@ -231,6 +235,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     importableClassrooms,
     githubAppName: process.env.GITHUB_APP_NAME,
     quizzesOffered,
+    backgroundAvailable,
     onPro,
   };
 };
@@ -330,7 +335,14 @@ const CreateClassroomForm = ({
   loaderData: CreateClassroomData;
   providerSwitch: React.ReactNode;
 }) => {
-  const { gitOrgs, importableClassrooms, githubAppName, quizzesOffered, onPro } = loaderData;
+  const {
+    gitOrgs,
+    importableClassrooms,
+    githubAppName,
+    quizzesOffered,
+    backgroundAvailable,
+    onPro,
+  } = loaderData;
   const navigate = useNavigate();
   const { fetcher, notify } = useGlobalFetcher();
   const { message } = App.useApp();
@@ -642,6 +654,7 @@ const CreateClassroomForm = ({
                 selectedModules={selectedModules}
                 importSelections={importSelections}
                 quizzesOffered={quizzesOffered}
+                backgroundAvailable={backgroundAvailable}
                 onPro={onPro}
               />
             )}

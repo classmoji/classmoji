@@ -69,6 +69,7 @@ import {
 } from './classroomImportRequest.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
 import { loadImportSource } from './classroomCreateOptions.service.ts';
+import { importPlanLines } from './importPlanLines.ts';
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as entitlementService from './entitlement.service.ts';
 import * as formImportService from './formImport.service.ts';
@@ -86,18 +87,8 @@ const SOURCE_REFUSAL = 'You must own or teach the source classroom to import fro
 export const BACKGROUND_UNAVAILABLE_WARNING =
   'background import service unavailable — import not started';
 
-/**
- * The plan's one line when the template copies will read some templates
- * through an installation of the import (Github or Gitlab): what that reading
- * finds is not in the plan, and the examples do not pretend to be all of it.
- * Said of the templates the import can read, so it never doubles a forecast
- * "not readable" line. Plan only: the copy says what it found in the import's
- * warnings.
- */
-export const TEMPLATE_COPY_PLAN_NOTE =
-  'Each template this import can read may still end in a warning only the copy finds, for ' +
-  'example: the template repository is gone or too large, no free name is left for the copy, ' +
-  "or the copy fails or cannot be marked as a template. The import's warnings will list them.";
+/** The plan's one template line (`@classmoji/utils/import-templates`), for this service's callers. */
+export { TEMPLATE_COPY_PLAN_NOTE } from '@classmoji/utils';
 
 /**
  * The new classroom as the plan reads it: its provider and organization row
@@ -603,29 +594,23 @@ export async function planImport(
       hasProjectTemplate: repository.has_project_template,
     })),
   });
-  // The source's quizzes this selection leaves behind, and what would bring
-  // them (`quizzesLeftBehind`), as `run` says it: by the Modules switch as
-  // chosen (where the background cannot run, its own warning says so).
-  const quizzesLeftNote = quizzesLeftBehindNote(
-    quizzesLeftBehind({ ...quizSelection, modulesSelected: !!content.modules })
-  );
-  // The template copies, where they run (the background's templates phase,
-  // on the picked repositories): the warnings the database tells by the
-  // phase's own rule (`templateCopyForecast`), and one line when the copy
-  // reads templates through an installation, whose answers no plan has.
-  const templateCopy =
-    backgroundAvailable && backgroundPhases(content, picked.length).templates
-      ? templateImportService.templateCopyForecast({
-          rows: picked.map(({ repository }) => ({ template: repository.template })),
-          sourceOrg: source.git_organization
-            ? await getPrisma().gitOrganization.findUnique({
-                where: { id: source.git_organization.id },
-                select: { provider: true, login: true },
-              })
-            : null,
-          targetOrg: { provider: target.provider, login: target.login },
-        })
-      : { warnings: [], readable: 0 };
+  // The lines the create wizard's Review step shows too (`importPlanLines`):
+  // the quizzes this selection leaves behind and what would bring them, by
+  // the Modules switch as chosen (where the background cannot run, its own
+  // warning says so), as `run` says it; and where the template copies run,
+  // their lines (the plan's own one first, then the templates no
+  // installation reads, by the phase's own rule).
+  const planLines = importPlanLines({
+    source,
+    selectedModules: quizSelection.selectedModules,
+    quizzesOffered,
+    backgroundAvailable,
+    featuresSelected: !!settings.features,
+    modulesSelected: !!content.modules,
+    duplicateTemplates: !!content.duplicateTemplates,
+    sourceOrg: source.git_organization ?? null,
+    targetOrg: { provider: target.provider, login: target.login },
+  });
   const askMojiCopiedOn = !!settings.features && sourceSettings?.syllabus_bot_enabled === true;
   const freeLimits = PLAN_CONTENT_LIMITS.FREE;
   const needsPro =
@@ -668,11 +653,8 @@ export async function planImport(
           ? [REPOSITORIES_OUTSIDE_SOURCE_WARNING]
           : []),
         ...templateNotes,
-        ...(quizzesLeftNote ? [quizzesLeftNote] : []),
-        // The plan's own line before the forecast warnings, so a cut to the
-        // first 50 (the agent's view) never drops it.
-        ...(templateCopy.readable > 0 ? [TEMPLATE_COPY_PLAN_NOTE] : []),
-        ...templateCopy.warnings,
+        ...(planLines.quizzesLeft ? [planLines.quizzesLeft] : []),
+        ...planLines.templateLines,
         ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
       ],
       runsInBackground,

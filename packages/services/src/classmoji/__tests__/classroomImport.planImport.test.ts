@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
   mediaCount: vi.fn(),
   sourceSettings: vi.fn(),
   latestSubscription: vi.fn(),
-  sourceOrganization: vi.fn(),
 }));
 
 vi.mock('@classmoji/database', () => ({
@@ -24,7 +23,6 @@ vi.mock('@classmoji/database', () => ({
     mediaObject: { count: (...a: unknown[]) => mocks.mediaCount(...a) },
     classroomSettings: { findUnique: (...a: unknown[]) => mocks.sourceSettings(...a) },
     subscription: { findFirst: (...a: unknown[]) => mocks.latestSubscription(...a) },
-    gitOrganization: { findUnique: (...a: unknown[]) => mocks.sourceOrganization(...a) },
   }),
 }));
 vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
@@ -102,7 +100,7 @@ const SOURCE = {
   id: 'class-x',
   slug: 'cs1',
   name: 'CS 1',
-  git_organization: { id: 'org-x', login: 'school' },
+  git_organization: { id: 'org-x', login: 'school', provider: 'GITHUB' },
   quizzes_enabled: true,
   repositories: [
     {
@@ -150,8 +148,6 @@ beforeEach(() => {
   // The creator is on Pro unless a test says otherwise: no Free-plan note.
   mocks.latestSubscription.mockResolvedValue({ tier: 'PRO', ends_at: null });
   mocks.sourceSettings.mockResolvedValue({ syllabus_bot_enabled: false });
-  // The source's organization, as the template copies read it.
-  mocks.sourceOrganization.mockResolvedValue({ provider: 'GITHUB', login: 'school' });
 });
 
 const planOf = async (s: State, target: Target = OTHER_ORG) => {
@@ -628,7 +624,6 @@ describe('planImport: the template copies', () => {
       'a note',
       'background import service unavailable — import not started',
     ]);
-    expect(mocks.sourceOrganization).toHaveBeenCalledTimes(0);
   });
 });
 
@@ -689,5 +684,50 @@ describe('planImport: what reaches an agent, and what the commit also says', () 
     expect(
       (await planOf(state({ requestedRepos: [{ id: 'repo-1', includeQuizzes: true }] }))).warnings
     ).not.toContain(OUTSIDE);
+  });
+});
+
+describe('planImport and the Review step: one selection, the same lines', () => {
+  it("gives the lines `importPlanLines` gives the Review step, in the plan's order", async () => {
+    const { importPlanLines } = await import('../importPlanLines.ts');
+    const source = {
+      ...SOURCE,
+      repositories: SOURCE.repositories.map(r =>
+        r.id === 'repo-1' ? { ...r, template: 'elsewhere/hw1' } : r
+      ),
+    };
+    mocks.loadImportSource.mockResolvedValue(source);
+    const requestedRepos = [
+      { id: 'repo-1', includeQuizzes: true },
+      { id: 'repo-2', includeQuizzes: false },
+    ];
+    const plan = await planOf(
+      state({
+        importWarnings: [],
+        requestedRepos,
+        contentSelections: { duplicateTemplates: true },
+      })
+    );
+    // The Review step's arguments for the same selection.
+    const lines = importPlanLines({
+      source,
+      selectedModules: new Map(
+        requestedRepos.map(r => [r.id, { includeQuizzes: r.includeQuizzes }])
+      ),
+      quizzesOffered: true,
+      backgroundAvailable: true,
+      featuresSelected: false,
+      modulesSelected: false,
+      duplicateTemplates: true,
+      sourceOrg: { provider: 'GITHUB', login: 'school' },
+      targetOrg: { provider: 'GITHUB', login: 'other' },
+    });
+    // Not vacuous: a quizzes note, the plan's template line and one unreadable.
+    expect(lines.quizzesLeft).toMatch(/^Quizzes not copied: /);
+    expect(lines.templateLines).toEqual([
+      TEMPLATE_COPY_PLAN_NOTE,
+      'template elsewhere/hw1: not readable from other — keeping the original link',
+    ]);
+    expect(plan.warnings).toEqual([lines.quizzesLeft, ...lines.templateLines]);
   });
 });
