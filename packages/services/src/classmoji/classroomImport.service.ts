@@ -699,6 +699,10 @@ export async function run({
     quizzes: 0,
     idMap: {},
   };
+  /** The quizzes the modules phase brings beyond those this request copies. */
+  let quizzesWithModules = 0;
+  /** Whether the background run was handed the job (so its modules phase runs). */
+  let handedOff = false;
   /**
    * The background run copies pages, decks or modules: its last phase copies
    * every link between coursework and content, and every calendar link, once
@@ -839,6 +843,23 @@ export async function run({
         console.error('Error importing quizzes in no module:', error);
         importWarnings.push('quiz copy failed');
       }
+    }
+
+    // The quizzes the modules bring beyond those copied above, by the modules
+    // phase's rule, so the answer accounts for every quiz the job ends with.
+    // A failed count says nothing of them.
+    if (copyQuizzes && contentSelections.modules) {
+      quizzesWithModules = await classroomConfigImportService
+        .quizzesModulesBring(sourceClassroomId, {
+          alreadyCopied: { ...importResult?.idMaps.quizzes, ...noModuleQuizzes.idMap },
+          declinedQuizRepositoryIds: repoConfigs
+            .filter(r => r.includeQuizzes !== true)
+            .map(r => r.id),
+        })
+        .catch((error: unknown) => {
+          console.error('Count of the quizzes the modules bring failed:', error);
+          return 0;
+        });
     }
 
     // Forms after the repositories: a peer review scoped to a repository maps
@@ -1151,6 +1172,7 @@ export async function run({
           importJobId: job.id,
           auditActor: actor,
         } satisfies ClassroomImportPayload);
+        handedOff = true;
       }
     } catch (error: unknown) {
       // The classroom itself is fine and everything synchronous already landed,
@@ -1190,6 +1212,13 @@ export async function run({
     syncParts.length > 0
       ? `Classroom created with ${syncParts.join(', ')} imported!`
       : 'Classroom created successfully!';
+  // The quiz count above is what this request copied; the modules bring the
+  // rest, which the finished job counts too. Said only when they will run.
+  if (handedOff && wantsModules && quizzesWithModules > 0) {
+    successMessage +=
+      ` The modules bring ${quizzesWithModules}${syncCounts.quizzes ? ' more' : ''} ` +
+      `${quizzesWithModules === 1 ? 'quiz' : 'quizzes'}.`;
+  }
   // Stated outright, not folded into the generic "N items skipped" count: the
   // user selected content that will not be there, and has to know why.
   if (githubUnavailableNote) {

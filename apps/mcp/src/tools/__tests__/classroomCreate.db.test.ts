@@ -612,7 +612,8 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     const counts = dry.json.import.counts;
     expect(counts).toMatchObject({
       repositories: 1,
-      repository_assignments: 1,
+      // The job's name for the same count.
+      assignments: 1,
       quizzes: 1,
       forms: 1,
       calendar_events: 1,
@@ -625,7 +626,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     const inTarget = { classroom_id: target };
     expect({
       repositories: await prisma.repository.count({ where: inTarget }),
-      repository_assignments: await prisma.assignment.count({
+      assignments: await prisma.assignment.count({
         where: { type: 'REPO', repository: { classroom_id: target } },
       }),
       quizzes: await prisma.quiz.count({ where: inTarget }),
@@ -634,7 +635,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
       modules: await prisma.module.count({ where: inTarget }),
     }).toEqual({
       repositories: counts.repositories,
-      repository_assignments: counts.repository_assignments,
+      assignments: counts.assignments,
       quizzes: counts.quizzes,
       forms: counts.forms,
       calendar_events: counts.calendar_events,

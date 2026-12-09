@@ -696,7 +696,9 @@ const importPlanAnswer = (planned: ImportPlan) => ({
   content: toolSwitchNames(IMPORT_CONTENT, planned.content),
   counts: {
     repositories: planned.counts.repositories,
-    repository_assignments: planned.counts.repositoryAssignments,
+    // The job's name for the same count (`progress.counts.assignments`): the
+    // picked repositories' assignments, not quiz or form ones.
+    assignments: planned.counts.repositoryAssignments,
     quizzes: planned.counts.quizzes,
     forms: planned.counts.forms,
     pages: planned.counts.pages,
