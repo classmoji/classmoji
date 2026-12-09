@@ -1,10 +1,10 @@
-import { Input, InputNumber, Button, Table, Popconfirm, Space } from 'antd';
+import { Input, InputNumber, Button as AntdButton, Table, Popconfirm, Space } from 'antd';
 import { useState } from 'react';
 
 import { DeleteOutlined } from '@ant-design/icons';
 
 import { SettingSection } from '~/components';
-import { useCallout } from '@classmoji/ui-components';
+import { Button, useCallout } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
 
 interface LetterGradeMap {
@@ -165,7 +165,7 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
       key: 'actions',
       width: 48,
       render: (_: unknown, record: LetterGradeMap) => (
-        <Button
+        <AntdButton
           type="text"
           icon={<DeleteOutlined />}
           onClick={() => deleteMapping(record)}
@@ -202,7 +202,7 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
               okText="Yes, reset"
               cancelText="Cancel"
             >
-              <Button size="small">Populate Defaults</Button>
+              <AntdButton size="small">Populate Defaults</AntdButton>
             </Popconfirm>
           </div>
           <div className="flex flex-wrap items-end gap-3">
@@ -225,7 +225,7 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
               />
               <Space.Addon>%</Space.Addon>
             </Space.Compact>
-            <Button type="primary" onClick={createLetterGradeMapping}>
+            <Button variant="primary" onClick={createLetterGradeMapping}>
               Add
             </Button>
           </div>

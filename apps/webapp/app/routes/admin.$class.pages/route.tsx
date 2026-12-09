@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useFetcher, Link, Outlet, useSearchParams, useNavigate, useLocation } from 'react-router';
-import { Table, Button, Input, Select, Switch, Tooltip } from 'antd';
+import { Table, Input, Select, Switch, Tooltip } from 'antd';
 import {
   IconPlus,
   IconEyeOff,
@@ -16,7 +16,7 @@ import {
   type AuditMetadata,
 } from '~/utils/helpers';
 import { ClassmojiService } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Button } from '@classmoji/ui-components';
 import getPrisma from '@classmoji/database';
 import { TableActionButtons, RecentViewers } from '~/components';
 import { closeLivePageForDelete } from '~/utils/collab.server';
@@ -450,7 +450,8 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
           />
           {canEdit && (
             <Link to={`/${rolePrefix}/${classSlug}/pages/new`} data-tour="pages-new">
-              <Button type="primary" icon={<IconPlus size={16} />}>
+              <Button variant="primary">
+                <IconPlus size={16} />
                 New Page
               </Button>
             </Link>

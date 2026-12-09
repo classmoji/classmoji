@@ -1,5 +1,6 @@
 import { useParams } from 'react-router';
-import { App, Button, Form, Switch } from 'antd';
+import { App, Form, Switch } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import { IconExternalLink } from '@tabler/icons-react';
 
 import { namedAction } from '~/utils/namedAction.server';

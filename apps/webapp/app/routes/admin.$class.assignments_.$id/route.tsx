@@ -1,4 +1,5 @@
-import { Button, Dropdown, Tag, Tooltip } from 'antd';
+import { Dropdown, Tag, Tooltip } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
@@ -540,7 +541,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             >
               Assign graders
             </Button>
-            <Button type="primary" onClick={() => setEditing(true)}>
+            <Button variant="primary" onClick={() => setEditing(true)}>
               Edit assignment
             </Button>
             <Dropdown
@@ -548,7 +549,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
               placement="bottomRight"
               menu={{ items: moreItems, onClick: onMoreClick }}
             >
-              <Button aria-label="More actions" icon={<IconDotsVertical size={16} />} />
+              <Button aria-label="More actions">
+                <IconDotsVertical size={16} />
+              </Button>
             </Dropdown>
           </div>
         )}

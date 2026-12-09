@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
-import { App, Form, Switch, Input, Select, Button, Badge, Alert, Divider } from 'antd';
+import { App, Form, Switch, Input, Select, Badge, Alert, Divider, Button as AntButton } from 'antd';
 import { IconInfoCircle } from '@tabler/icons-react';
+import { Button } from '@classmoji/ui-components';
 
 import { namedAction } from '~/utils/namedAction.server';
 
@@ -407,9 +408,9 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
               <Form.Item name="anthropic_api_key" noStyle>
                 <Input.Password placeholder="sk-ant-..." visibilityToggle />
               </Form.Item>
-              <Button type="primary" htmlType="submit">
+              <AntButton type="primary" htmlType="submit">
                 Save
-              </Button>
+              </AntButton>
             </div>
           </Form.Item>
         </SettingSection>
@@ -455,9 +456,9 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
           </div>
 
           {/* Without a key the selects are disabled and a Save sends nothing. */}
-          <Button type="primary" htmlType="submit" disabled={!hasAnthropicKey}>
+          <AntButton type="primary" htmlType="submit" disabled={!hasAnthropicKey}>
             Save
-          </Button>
+          </AntButton>
         </SettingSection>
 
         <Divider />
@@ -490,9 +491,9 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
             </Form.Item>
           </div>
 
-          <Button type="primary" htmlType="submit" disabled={!hasAnthropicKey}>
+          <AntButton type="primary" htmlType="submit" disabled={!hasAnthropicKey}>
             Save
-          </Button>
+          </AntButton>
 
           {/* Not a Form.Item: the instructions save on their own, never with
               the model and effort choices above. */}
@@ -510,14 +511,14 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
               autoSize={{ minRows: 4, maxRows: 14 }}
             />
             <p className="mt-6 mb-3 text-xs text-ink-3">Only owners of this class see these.</p>
-            <Button
+            <AntButton
               type="primary"
               htmlType="button"
               onClick={handleSaveInstructions}
               disabled={instructions === savedInstructions}
             >
               Save instructions
-            </Button>
+            </AntButton>
           </div>
         </SettingSection>
       </Form>
@@ -527,7 +528,7 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
         <>
           <Divider />
           <SettingSection title="Reset">
-            <Button type="primary" onClick={handleClearSettings}>
+            <Button variant="primary" onClick={handleClearSettings}>
               Clear all AI settings
             </Button>
           </SettingSection>

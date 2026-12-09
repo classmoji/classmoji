@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFetcher, useRevalidator } from 'react-router';
-import { Button, Table } from 'antd';
+import { Table } from 'antd';
 import { IconUpload } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 
 import { ClassmojiService } from '@classmoji/services';
+import { Button } from '@classmoji/ui-components';
 import { uploadMultipart } from '@classmoji/ui-components/upload';
 
 import { TableActionButtons } from '~/components';
@@ -324,12 +325,8 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
           </p>
         </div>
         {canUpload && (
-          <Button
-            type="primary"
-            icon={<IconUpload size={16} />}
-            onClick={() => setDialogOpen(true)}
-            className="shrink-0"
-          >
+          <Button variant="primary" onClick={() => setDialogOpen(true)} className="shrink-0">
+            <IconUpload size={16} />
             Upload
           </Button>
         )}

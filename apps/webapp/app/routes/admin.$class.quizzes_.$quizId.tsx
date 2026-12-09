@@ -1,8 +1,8 @@
 import { Link, useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
-import { App, Table, Button, Tag, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
-import { useCallout } from '@classmoji/ui-components';
+import { App, Table, Tag, Tooltip, Badge, Space, Modal, Select, Spin, Button as AntButton } from 'antd';
+import { useCallout, Button } from '@classmoji/ui-components';
 import { IconEye, IconClock, IconTrophy, IconChevronLeft } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { TrophyOutlined, PlayCircleOutlined, ClearOutlined } from '@ant-design/icons';
@@ -701,14 +701,14 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       width: 120,
       render: (_: unknown, record: QuizAttempt) => (
         <Tooltip title="View Attempt">
-          <Button
+          <AntButton
             type="default"
             size="small"
             icon={<IconEye size={18} />}
             onClick={() => handleViewAttempt(record.id)}
           >
             View
-          </Button>
+          </AntButton>
         </Tooltip>
       ),
     },
@@ -890,12 +890,13 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <div className="flex items-center gap-2 min-w-0">
           <Button
-            type="text"
+            variant="ghost"
             className="text-gray-600! hover:text-gray-900! dark:text-gray-100! dark:hover:text-white!"
-            icon={<IconChevronLeft size={20} />}
             onClick={() => navigate(backTo)}
             aria-label={`Back to ${backLabel.toLowerCase()}`}
-          />
+          >
+            <IconChevronLeft size={20} />
+          </Button>
           <Link
             to={backTo}
             className="text-sm text-ink-2 hover:text-ink-1 shrink-0"
@@ -909,7 +910,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
         <Space>
           {adminAttempt && (
             <Tooltip title="Clear all your preview attempts for this quiz">
-              <Button
+              <AntButton
                 icon={<ClearOutlined />}
                 onClick={handleClearMyAttempts}
                 loading={
@@ -917,11 +918,12 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
                 }
               >
                 Clear My Attempts
-              </Button>
+              </AntButton>
             </Tooltip>
           )}
           <Tooltip title="Preview this quiz as a student">
-            <Button type="primary" icon={<PlayCircleOutlined />} onClick={handlePreviewQuiz}>
+            <Button variant="primary" onClick={handlePreviewQuiz}>
+              <PlayCircleOutlined />
               Preview Quiz
             </Button>
           </Tooltip>

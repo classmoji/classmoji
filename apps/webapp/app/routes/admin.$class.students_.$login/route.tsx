@@ -5,6 +5,7 @@ import { IconChevronLeft } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { useEffect, useMemo, useState } from 'react';
 
+import { Button as ClassmojiButton } from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
 import {
   gitUsername,
@@ -514,9 +515,9 @@ const SchoolIdField = ({ value, editable }: { value: string | null; editable: bo
       <Button size="small" type="primary" onClick={save} loading={fetcher.state !== 'idle'}>
         Save
       </Button>
-      <Button size="small" type="text" onClick={() => setEditing(false)}>
+      <ClassmojiButton variant="ghost" className="btn-sm" onClick={() => setEditing(false)}>
         Cancel
-      </Button>
+      </ClassmojiButton>
       {fetcher.data?.error && <span className="text-xs text-red-500">{fetcher.data.error}</span>}
     </span>
   );

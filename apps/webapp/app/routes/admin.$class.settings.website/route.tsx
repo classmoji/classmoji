@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useFetcher, useParams } from 'react-router';
-import { Button, Input, Popconfirm, Select, Space, Switch, Tooltip } from 'antd';
+import { Button as AntdButton, Input, Popconfirm, Select, Space, Switch, Tooltip } from 'antd';
 import { IconCrown, IconExternalLink } from '@tabler/icons-react';
 import { namedAction } from '~/utils/namedAction.server';
 
 import { ClassmojiService, FlyCertService, isFlyCertsConfigured } from '@classmoji/services';
+import { Button } from '@classmoji/ui-components';
 import { SettingSection } from '~/components';
 import {
   assertClassroomAccess,
@@ -699,17 +700,17 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                     : availability.message}
                 </span>
               )}
-              <Button
+              <AntdButton
                 type="primary"
                 disabled={!claimable}
                 loading={claimFetcher.state !== 'idle'}
                 onClick={claim}
               >
                 Claim
-              </Button>
+              </AntdButton>
               {site && (
                 <Button
-                  type="text"
+                  variant="ghost"
                   onClick={() => {
                     setSubdomain(site.subdomain);
                     setEditing(false);
@@ -732,7 +733,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                 {site!.subdomain}
                 <span className="text-ink-3">.{baseDomain}</span>
               </span>
-              <Button size="small" onClick={() => setEditing(true)}>
+              <Button className="btn-sm" onClick={() => setEditing(true)}>
                 Change
               </Button>
             </div>
@@ -764,7 +765,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
           </Tooltip>
 
           {site?.is_enabled && siteOrigin && (
-            <Button
+            <AntdButton
               size="small"
               href={siteOrigin}
               target="_blank"
@@ -772,7 +773,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
               icon={<IconExternalLink size={14} />}
             >
               View live site
-            </Button>
+            </AntdButton>
           )}
         </div>
         {!enableAllowed && site && (
@@ -914,9 +915,9 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                   cancelText="Cancel"
                   onConfirm={removeDomain}
                 >
-                  <Button size="small" danger loading={domainRemoveFetcher.state !== 'idle'}>
+                  <AntdButton size="small" danger loading={domainRemoveFetcher.state !== 'idle'}>
                     Disconnect domain
-                  </Button>
+                  </AntdButton>
                 </Popconfirm>
               </div>
               <RowError fetcher={domainRemoveFetcher} />
@@ -938,17 +939,17 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                       aria-label="Custom domain"
                       className="max-w-sm"
                     />
-                    <Button
+                    <AntdButton
                       type="primary"
                       disabled={!canSubmitDomain(domainVerdict, domainSubmitting)}
                       loading={domainSubmitting}
                       onClick={saveDomain}
                     >
                       {claimedDomain ? 'Save' : 'Connect'}
-                    </Button>
+                    </AntdButton>
                     {claimedDomain && (
                       <Button
-                        type="text"
+                        variant="ghost"
                         onClick={() => {
                           setDomainInput(claimedDomain);
                           setEditingDomain(false);
@@ -977,19 +978,19 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                   >
                     {chip.label}
                   </span>
-                  <Button
+                  <AntdButton
                     size="small"
                     loading={certFetcher.state !== 'idle'}
                     disabled={!flyConfigured}
                     onClick={checkCert}
                   >
                     Check status
-                  </Button>
-                  <Button size="small" onClick={() => setEditingDomain(true)}>
+                  </AntdButton>
+                  <Button className="btn-sm" onClick={() => setEditingDomain(true)}>
                     Change
                   </Button>
                   {domainState === 'verified' && (
-                    <Button
+                    <AntdButton
                       size="small"
                       href={`https://${claimedDomain}`}
                       target="_blank"
@@ -997,7 +998,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                       icon={<IconExternalLink size={14} />}
                     >
                       Visit
-                    </Button>
+                    </AntdButton>
                   )}
                 </div>
               )}
@@ -1138,9 +1139,13 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                       cancelText="Cancel"
                       onConfirm={removeDomain}
                     >
-                      <Button size="small" danger loading={domainRemoveFetcher.state !== 'idle'}>
+                      <AntdButton
+                        size="small"
+                        danger
+                        loading={domainRemoveFetcher.state !== 'idle'}
+                      >
                         Disconnect domain
-                      </Button>
+                      </AntdButton>
                     </Popconfirm>
                     <RowError fetcher={domainRemoveFetcher} />
                   </div>
@@ -1181,14 +1186,14 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                   background resolves to the app's green accent — red text on a
                   green fill. Solid is both the readable option and the one that
                   matches the destructive-action language elsewhere. */}
-              <Button
+              <AntdButton
                 type="primary"
                 danger
                 disabled={!site}
                 loading={removeFetcher.state !== 'idle'}
               >
                 Remove (frees the subdomain)
-              </Button>
+              </AntdButton>
             </Popconfirm>
             <RowError fetcher={removeFetcher} />
           </div>

@@ -1,10 +1,19 @@
-import { Input, InputNumber, Button, Table, Popconfirm, Alert, Select, Space } from 'antd';
+import {
+  Input,
+  InputNumber,
+  Button as AntdButton,
+  Table,
+  Popconfirm,
+  Alert,
+  Select,
+  Space,
+} from 'antd';
 import { useEffect, useRef, useState } from 'react';
 
 import { DeleteOutlined, WarningOutlined } from '@ant-design/icons';
 
 import { SettingSection, Emoji } from '~/components';
-import { useCallout } from '@classmoji/ui-components';
+import { Button, useCallout } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
 
 import tokenImage from '~/assets/images/token.png';
@@ -319,7 +328,7 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
       key: 'actions',
       width: 48,
       render: (_: unknown, record: EmojiMappingRecord) => (
-        <Button
+        <AntdButton
           type="text"
           icon={<DeleteOutlined />}
           onClick={() => deleteMapping(record)}
@@ -386,9 +395,8 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
                   ))}
                 </div>
                 <Button
-                  type="primary"
-                  size="small"
-                  className="mt-4"
+                  variant="primary"
+                  className="mt-4 btn-sm"
                   onClick={remapAllOrphans}
                   disabled={Object.keys(remapSelections).length === 0}
                 >
@@ -427,7 +435,7 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
                   okText="Yes, replace"
                   cancelText="Cancel"
                 >
-                  <Button size="small">Populate</Button>
+                  <AntdButton size="small">Populate</AntdButton>
                 </Popconfirm>
               </div>
             </div>
@@ -465,7 +473,7 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
                 onChange={e => setDescription(e.target.value)}
                 className="flex-1 !min-w-[140px]"
               />
-              <Button type="primary" onClick={createEmojiMapping}>
+              <Button variant="primary" onClick={createEmojiMapping}>
                 Add
               </Button>
             </div>

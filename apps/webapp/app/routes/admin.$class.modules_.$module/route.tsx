@@ -4,7 +4,7 @@ import {
 } from '~/components/features/assignments/useOrphanedRepositoryPrompt';
 import { useEffect, useState } from 'react';
 import { data, useFetcher, useNavigate, useParams } from 'react-router';
-import { Button, Tag, Popconfirm, Switch, Tooltip } from 'antd';
+import { Tag, Popconfirm, Switch, Tooltip, Button as AntButton } from 'antd';
 import {
   IconChevronLeft,
   IconStack2,
@@ -14,6 +14,7 @@ import {
   IconArrowDown,
   IconPlus,
 } from '@tabler/icons-react';
+import { Button } from '@classmoji/ui-components';
 
 import { ClassmojiService } from '@classmoji/services';
 import FolderTabs from '~/components/ui/FolderTabs';
@@ -177,7 +178,6 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
               with this module chosen. */}
           {quizzesVisible && (
             <Button
-              icon={<IconPlus size={16} />}
               onClick={() =>
                 navigate(
                   `/admin/${classSlug}/quizzes/form?moduleId=${encodeURIComponent(module.id)}`
@@ -185,16 +185,17 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
               }
               data-testid="module-new-quiz"
             >
+              <IconPlus size={16} />
               New quiz
             </Button>
           )}
           <Button
-            icon={<IconPlus size={16} />}
             onClick={() => {
               setEditingAssignment(null);
               setAssignmentModalOpen(true);
             }}
           >
+            <IconPlus size={16} />
             New assignment
           </Button>
         </div>
@@ -224,7 +225,8 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
       key: 'content',
       label: 'Content',
       extra: (
-        <Button icon={<IconPlus size={16} />} onClick={() => setAddOpen(true)}>
+        <Button onClick={() => setAddOpen(true)}>
+          <IconPlus size={16} />
           Add item
         </Button>
       ),
@@ -283,7 +285,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                     cancelText="Cancel"
                     onConfirm={() => removeItem(item.id)}
                   >
-                    <Button type="text" size="small" danger icon={<IconTrash size={15} />} />
+                    <AntButton type="text" size="small" danger icon={<IconTrash size={15} />} />
                   </Popconfirm>
                 </li>
               );
@@ -336,7 +338,8 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
               Visible to students
             </label>
           </Tooltip>
-          <Button icon={<IconPencil size={16} />} onClick={() => setEditOpen(true)}>
+          <Button onClick={() => setEditOpen(true)}>
+            <IconPencil size={16} />
             Edit
           </Button>
           {canOfferDelete && (
@@ -352,9 +355,9 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
               cancelText="Cancel"
               onConfirm={deleteModule}
             >
-              <Button danger icon={<IconTrash size={16} />}>
+              <AntButton danger icon={<IconTrash size={16} />}>
                 Delete
-              </Button>
+              </AntButton>
             </Popconfirm>
           )}
         </div>

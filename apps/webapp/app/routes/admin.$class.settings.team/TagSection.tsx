@@ -1,8 +1,8 @@
 import { useState } from 'react';
 
 import { SettingSection, TableActionButtons } from '~/components';
-import { Input, Button, Table, Tag } from 'antd';
-import { useCallout } from '@classmoji/ui-components';
+import { Input, Table, Tag } from 'antd';
+import { Button, useCallout } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
 
 interface Tag {
@@ -78,7 +78,7 @@ const TagSection = ({ tags }: TagSectionProps) => {
             placeholder="Enter a tag name"
           />
 
-          <Button type="primary" onClick={createTag}>
+          <Button variant="primary" onClick={createTag}>
             Create
           </Button>
         </div>
