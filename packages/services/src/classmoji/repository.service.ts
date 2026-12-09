@@ -10,6 +10,19 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { auditLabel } from './auditLabel.ts';
+import { isClassroomTag } from './organizationTag.service.ts';
+
+/**
+ * A `tag_id` about to be written is null (no tag) or one of the repository's
+ * own classroom's tags (`isClassroomTag`); anything else throws
+ * 'Tag not found in classroom' before the write. Every writer of the column
+ * here calls it, so the assignment form, the repository form and the MCP
+ * cannot drift apart.
+ */
+const assertTagInClassroom = async (tagId: unknown, classroomId: string) => {
+  if (tagId === null || tagId === undefined) return;
+  if (!(await isClassroomTag(tagId, classroomId))) throw new Error('Tag not found in classroom');
+};
 
 interface RepositoryQueryOptions {
   includeAssignments?: boolean;
@@ -239,11 +252,14 @@ export const findPublished = async (classroomId: string) => {
  * @param {string} data.title - Repository title
  * @param {string} data.template - Template repo name
  * @param {string} data.type - INDIVIDUAL or GROUP
- * @param {string} [data.tag_id] - Tag UUID
+ * @param {string} [data.tag_id] - Tag UUID: one of this classroom's tags, or
+ *   null ('Tag not found in classroom' otherwise, and nothing is written)
  * @param actor - who the create is recorded for: REPOSITORIES / CREATE on the
  *   new repository, with its `title` and `type` (`null`: no row)
  */
 export const create = async (data: RepositoryCreateInput, actor: AuditActor | null) => {
+  await assertTagInClassroom(data.tag_id, data.classroom_id);
+
   // Generate slug from title (set once, never updated)
   const slug = titleToIdentifier(data.title);
 
@@ -421,6 +437,9 @@ export const update = async (
   // title are what provisioned git repo names derive from).
   const data: Record<string, unknown> = { ...updates };
   for (const field of IMMUTABLE_REPOSITORY_FIELDS) delete data[field];
+  // A tag set here is one of this classroom's ('Tag not found in classroom'
+  // otherwise, nothing written); null clears it.
+  await assertTagInClassroom(data.tag_id, classroomId);
 
   return updateRecorded(id, classroomId, data as Prisma.RepositoryUncheckedUpdateManyInput, actor);
 };
@@ -509,13 +528,7 @@ export const updateFromForm = async (
   assertScopedIds(id, classroomId);
 
   const applyTag = values.type === 'GROUP' && Boolean(tag);
-  if (applyTag) {
-    const owned = await getPrisma().tag.findFirst({
-      where: { id: String(tag), classroom_id: classroomId },
-      select: { id: true },
-    });
-    if (!owned) throw new Error('Tag not found in classroom');
-  }
+  if (applyTag) await assertTagInClassroom(String(tag), classroomId);
 
   const data = {
     ...pickRepositoryFormFields(values),

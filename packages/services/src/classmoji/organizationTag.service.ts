@@ -60,6 +60,21 @@ export const findByClassroomId = async (classroomId: string) => {
 };
 
 /**
+ * Whether `tagId` is the id of one of this classroom's tags. A value that is
+ * not a non-empty string is not. The one rule for a tag a repository names:
+ * the repository service's writers enforce it, and the forms ask it first to
+ * answer in their own words.
+ */
+export const isClassroomTag = async (tagId: unknown, classroomId: string): Promise<boolean> => {
+  if (typeof tagId !== 'string' || !tagId) return false;
+  const tag = await getPrisma().tag.findFirst({
+    where: { id: tagId, classroom_id: classroomId },
+    select: { id: true },
+  });
+  return tag !== null;
+};
+
+/**
  * Every tag in the classroom with how many teams carry it and how many
  * repositories point at it, ordered by name.
  */
