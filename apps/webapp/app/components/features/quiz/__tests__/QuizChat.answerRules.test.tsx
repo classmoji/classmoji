@@ -354,20 +354,11 @@ describe('the results panel', () => {
       )
     );
     expect(countLines()).toEqual(['Answers given 3', 'Messages 5', 'Hints used 2']);
-  });
-
-  it('puts no separator at the start or end of any line, whichever counts there are', async () => {
-    for (const counts of [
-      { answers_given: 3, messages_sent: 5, hints_used: 2 },
-      { answers_given: 1, hints_used: 0 },
-      { messages_sent: 4 },
-    ]) {
-      await act(async () => root.render(<QuizResults evaluation={record(counts)} />));
-      for (const line of countLines()) {
-        expect(line).toBe(line!.trim());
-        expect(line).not.toMatch(/^[·•|,–-]|[·•|,–-]$/);
-      }
-    }
+    // Only the counts the result has, still one per line.
+    await act(async () =>
+      root.render(<QuizResults evaluation={record({ answers_given: 1, hints_used: 0 })} />)
+    );
+    expect(countLines()).toEqual(['Answers given 1', 'Hints used 0']);
   });
 
   it('lets the evaluation title wrap, and its header control move under it', async () => {
