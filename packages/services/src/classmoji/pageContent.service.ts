@@ -38,6 +38,7 @@ import {
 import { assertRepoTarget, type CapabilityClassroom } from '../media/uploadCapability.ts';
 import { lookupReadyMedia } from '../media/mediaLookup.ts';
 import { indexOneFile } from './contentIndex.service.ts';
+import { recordTermUsesFromContent } from './lexicon.service.ts';
 import {
   dedupeMergedTreeIds,
   indexResolutions,
@@ -761,6 +762,13 @@ export async function recordPageFile(
         `[pageContent.recordPageFile] Could not bump updated_at for page ${pageId}:`,
         error instanceof Error ? error.message : String(error)
       );
+    }
+
+    // Which lexicon terms the page marks ("Appears on"), from the bytes this
+    // save has in hand. Awaited, and it never throws, so it cannot fail the
+    // save. Only for the page's content.json: other files mark nothing.
+    if (content !== undefined && path.endsWith('/content.json')) {
+      await recordTermUsesFromContent({ classroomId, pageId, content });
     }
   }
 
@@ -2192,6 +2200,13 @@ async function mergePreviewIntoMain(
           sha: newSha,
           body: mergedContent,
           docHint: { kind: 'page', id: pageId, title: page.title },
+        });
+        // And the lexicon terms the merged page marks, for the same reason.
+        // Never throws.
+        await recordTermUsesFromContent({
+          classroomId: acceptClassroomId,
+          pageId,
+          content: mergedContent,
         });
       }
     }
