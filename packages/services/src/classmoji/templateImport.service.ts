@@ -704,7 +704,9 @@ export const duplicateImportedTemplates = async (
   const importedRows = await getPrisma().repository.findMany({
     where: { id: { in: importedRepositoryIds }, classroom_id: targetClassroomId },
     select: { id: true, template: true },
-    // A stable order, so every attempt groups the same rows the same way.
+    // The first row of a template decides which spelling names a new copy
+    // and its warnings, and the rows' order is the warnings' order: a fixed
+    // order keeps both the same from one attempt to the next.
     orderBy: { id: 'asc' },
   });
   const scopedIds = importedRows.map(row => row.id);
@@ -879,8 +881,20 @@ export const duplicateImportedTemplates = async (
         }
 
         summary.duplicated++;
-        summary.relinked += await relinkRows(group.rawRefs, newName);
         summary.template_map[sourceRef] = newName;
+        try {
+          summary.relinked += await relinkRows(group.rawRefs, newName);
+        } catch (relinkError: unknown) {
+          // The copy exists and is recorded; only the repointing failed, and
+          // the phase still ends done, so nothing repoints them later.
+          warn(
+            scope,
+            `copied as ${newName}, but this class's repositories still use the original ` +
+              `template; choose ${targetOwner}/${newName} as their template to use the copy`
+          );
+          reportError(relinkError, { surface: 'template_import.relink' });
+          continue;
+        }
 
         // Last, once the copy is relinked and recorded: a mark that waits out a
         // rate limit must not hold up that bookkeeping. Only Github reports

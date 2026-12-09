@@ -375,7 +375,7 @@ describe('import-templates without a retry', () => {
     ]);
   });
 
-  it('counts a copy recorded this run whose relink then failed', async () => {
+  it('counts a copy whose relink failed, and says its rows kept the original', async () => {
     // lab2 is copied and recorded; repointing its row fails.
     failAt = { step: 'relink', call: 2 };
 
@@ -386,7 +386,8 @@ describe('import-templates without a retry', () => {
     expect(progress().id_maps?.templates).toEqual(EVERY_COPY);
     expect(progress().counts?.duplicated_templates).toBe(3);
     expect(jobRow?.warnings).toEqual([
-      'template source-org/lab2: duplication failed: database unavailable',
+      "template source-org/lab2: copied as lab2, but this class's repositories still use " +
+        'the original template; choose target-org/lab2 as their template to use the copy',
     ]);
   });
 
