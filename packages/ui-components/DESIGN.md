@@ -1,6 +1,6 @@
 # Classmoji Design Language
 
-Snapshot as of 2026-12-07. Reference, not enforcement — nothing checks it against the code. A
+Reference, not enforcement — nothing checks it against the code. A
 token, component or variant change updates the matching entry here in the same PR. An illustrated,
 human-readable twin of this content (screenshots, Do/Don't pairs) lives in a separate artifact and
 is not kept in sync word-for-word with this file — this file is the terse agent-facing reference;
@@ -77,16 +77,14 @@ fit here is a real gap — extend the token file, don't borrow an unrelated hue 
 Three shapes read the same hues differently, all in `components.css`:
 
 - **Tag** — bordered rounded-rect, 5px radius, Title Case, weight 500. `.chip`/`.chip-*`; border at
-  40% opacity light / 45% dark (same hue/lightness/chroma as the bg, just the alpha changes). An
-  all-caps/bold/tracked version read as too heavy next to Pill and was replaced 2026-12-08: Tag now
-  shares Pill's exact box (padding, radius, font-size, weight) — only Pill's forced lowercase still
-  tells the two apart, not the box. For fixed/categorical labels: content kind, role, submission
-  mode.
+  40% opacity light / 45% dark (same hue/lightness/chroma as the bg, just the alpha changes). Tag
+  shares Pill's exact box (padding, radius, font-size, weight); only Pill's forced lowercase tells
+  the two apart, not the box. For fixed/categorical labels: content kind, role, submission mode.
 - **Pill** — the *same* bordered rounded-rect box as Tag, forced lowercase — not borderless.
   `.pill`/`.pill-<hue>`. For the thing's own entity-level state: a staff list of the things
   themselves, one row per item, the same value for every viewer (Published/Draft/Open/Closed/
   Scheduled, Public/Private, Archived, a membership's Active/Pending/No account).
-- **Pill, capsule** — the *original* Pill look: borderless, fully rounded, sentence case, 10%
+- **Pill, capsule** — borderless, fully rounded, sentence case, 10%
   opacity bg light / 15% dark. `.pill.pill-capsule.pill-<hue>` (`pill-capsule` overrides shape
   only; color still comes from `pill-<hue>`). For one student's or one submission's own coursework
   status, wherever several pack densely into one row (a quiz grading table's Late/Late
@@ -96,40 +94,39 @@ Three shapes read the same hues differently, all in `components.css`:
 No shared React component wraps any of these: every real call site is the bare CSS classes, or, in
 `apps/pages` (which can't load `components.css`, see its own `tailwind.css`), a local
 `BorderedPill` reading the same hue vars by hand. `StatusPill`
-(`packages/ui-components/src/StatusPill`) has zero real call sites — every real pill still draws
-its own classes rather than importing it — and its own docstring is stale (still describes Pill as
-borderless; that's Pill-capsule now). Don't revive it without fixing that first.
+(`packages/ui-components/src/StatusPill`) has zero real call sites — every real pill draws
+its own classes instead of importing it. Its docstring describes Pill as borderless, which belongs
+to Pill-capsule, not Pill — fix the docstring before reviving this component.
 
 | Hue | Token | Meaning |
 | --- | --- | --- |
-| Neutral | existing `--chip-neutral-bg/-border/-ink` (unchanged hex) | not active / default |
+| Neutral | `--chip-neutral-bg/-border/-ink` | not active / default |
 | Honey | `--honey-bg/-bord/-ink` | not submitted / draft-not-yet-committed / Pending role / (EventChip) Assessment / (TokensLog) Purchase |
 | Mint | `--mint-bg/-bord/-ink` | active / positive / done; (Tag) Quiz; Student role |
-| Amber | `--amber-bg/-bord/-ink` (absorbed Peach, retired) | warning + late (one hue now); (Tag) Assignment; (EventChip) Review Session |
+| Amber | `--amber-bg/-bord/-ink` | warning + late; (Tag) Assignment; (EventChip) Review Session |
 | Rose | `--rose-bg/-bord/-ink` | danger / error; (Tag) Project; Owner role; (EventChip) Deadline; (TokensLog) Removal |
-| Indigo | `--indigo-bg/-bord/-ink` (absorbed Sky, retired) | informational / scheduled / preparing / in-review / regrade-requested; (Tag) Lecture; Assistant role; (EventChip) Lecture; (TokensLog) Refund |
-| Orchid | `--orchid-bg/-bord/-ink` (renamed from `--lilac-*`) | special / Pro / Maintainer badge / adjusted / late-waived; (Tag) Form, Slides; Teacher role; (EventChip) Office Hours |
+| Indigo | `--indigo-bg/-bord/-ink` | informational / scheduled / preparing / in-review / regrade-requested; (Tag) Lecture; Assistant role; (EventChip) Lecture; (TokensLog) Refund |
+| Orchid | `--orchid-bg/-bord/-ink` | special / Pro / Maintainer badge / adjusted / late-waived; (Tag) Form, Slides; Teacher role; (EventChip) Office Hours |
 | Teal | `--teal-bg/-bord/-ink` | EventChip (calendar) only — Lab, Section. Never offered for Tag/Role/Status use. |
 
-Light mode: every hue's bg/bord is now a flat opaque color, not an alpha tint — each is its old
-alpha value blended once over `--panel` (white), so a chip reads pixel-identical on the plain app
-background but doesn't go translucent over a tinted card. Dark mode is untouched, still genuinely
-alpha-blended, and keeps each hue's own exception: standard is 13%, Amber 15% (its ink needed more
-contrast), Mint 18%, Honey 23% (highest — yellow's native lightness is nearly invisible at the
-standard recipe otherwise). Honey's *bordered* fill (Pill/Tag) is lightened a further notch past
-its own token in both modes — it still read a touch dark next to the shape's thin border — while
-Pill-capsule's Honey (`.pill-capsule.pill-honey`) and the EventChip colors keep the token
-unlightened, so several capsules packed into one row still read the same Honey as every other hue
-there. Mint runs the same bordered-vs-capsule split in the other direction: capsule's fill is a
-touch *darker* than bordered's, since the shared token (matched to antd's real "Published" green)
-reads almost white at that small borderless size.
+Light mode: every hue's bg/bord is a flat opaque color, not an alpha tint — the alpha value blended
+once over `--panel` (white) — so a chip reads pixel-identical on the plain app background but
+doesn't go translucent over a tinted card. Dark mode is genuinely alpha-blended, with each hue's
+own exception: standard 13%, Amber 15% (its ink needs more contrast), Mint 18%, Honey 23%
+(highest — yellow's native lightness is nearly invisible at the standard recipe otherwise). Honey's
+bordered fill (Pill/Tag) is a lighter shade than its own base token in both modes, since the base
+token reads too dark next to the shape's thin border; Pill-capsule's Honey
+(`.pill-capsule.pill-honey`) and the EventChip colors use the base token unlightened, so several
+capsules packed into one row read the same Honey as every other hue there. Mint runs the same
+bordered-vs-capsule split in the other direction: capsule's fill is a touch *darker* than
+bordered's, since the shared token (matched to antd's real "Published" green) reads almost white
+at that small borderless size.
 
-`--peach-*` and `--sky-*` are retired — no reference anywhere, and the token families themselves
-are deleted from `tokens.css`. Role badges (Owner=Rose, Teacher=Orchid, Assistant=Indigo,
-Student=Mint, Pending=Honey) are unified by color across the webapp (`RoleTag`,
-`packages/ui-components/src/RoleTag`), admin (`ui.tsx`'s `RoleChip`, the `.chip chip-owner/
--teacher/-assistant/-student/-pending` classes) and pages (`CommentItem.tsx`'s `RoleBadge`, which
-can't import a React component across the self-contained service boundary but reads the same vars).
+Role badges (Owner=Rose, Teacher=Orchid, Assistant=Indigo, Student=Mint, Pending=Honey) share one
+color mapping across the webapp (`RoleTag`, `packages/ui-components/src/RoleTag`), admin (`ui.tsx`'s
+`RoleChip`, the `.chip chip-owner/-teacher/-assistant/-student/-pending` classes) and pages
+(`CommentItem.tsx`'s `RoleBadge`, which can't import a React component across the self-contained
+service boundary but reads the same vars).
 
 ## Type
 
@@ -182,7 +179,7 @@ real, repeated styling pattern found across the app, not a component to import:
 **Title Case vs sentence case vs ALL CAPS**, the rule that actually holds: uppercase + letter-
 spacing is reserved for small (11–13px) structural or categorical labels — nav groups, stat labels
 — never for anything a person reads as a title, name or sentence. `.chip`/`.chip-*` (the chip color
-system's Tag shape) no longer forces uppercase: it's Title Case, like every other chip and pill.
+system's Tag shape) is Title Case, like every other chip and pill — never forced uppercase.
 Everything else (page titles, modal titles, table headers, form labels) stays Title Case or
 sentence case; there is no other legitimate ALL CAPS use.
 
@@ -203,14 +200,12 @@ sentence case; there is no other legitimate ALL CAPS use.
   the repo's CSS; it appears unstyled, confirm before reusing it.
 - **`StatusPill`** (`packages/ui-components/src/StatusPill`) — the chip color system's Pill shape
   as a component. `hue`: `neutral`\|`honey`\|`mint`\|`amber`\|`rose`\|`indigo`\|`orchid` (not Teal —
-  EventChip only). Replaces the old `Chip` component (deleted: it had zero real call sites, every
-  real usage applied the raw `chip chip-X` CSS classes directly instead). Most real pills still
-  draw their own classes/inline styles against the same tokens rather than importing this —
-  migrating them is unstarted.
+  EventChip only). Most real pills draw their own classes/inline styles against the same tokens
+  rather than importing this — migrating them is unstarted.
 - **`RoleTag`** (`packages/ui-components/src/RoleTag`) — a membership role as the Tag shape.
   `role`: `OWNER`\|`TEACHER`\|`ASSISTANT`\|`STUDENT`\|`PENDING`. Used by the webapp's landing cards;
   admin's `ui.tsx` `RoleChip` reaches the same colors through `.chip chip-owner/-teacher/
-  -assistant/-student/-pending` instead of importing this (it was already built on `.chip`); pages'
+  -assistant/-student/-pending` instead of importing this (it's built on `.chip`); pages'
   `CommentItem.tsx` `RoleBadge` can't import a React component across the self-contained service
   boundary (see Service Isolation, AGENTS.md) but reads the same tokens directly.
   `.chip`/`.chip-*` (`components.css`) is the Tag shape's CSS: `-quiz`/`-asgn`/`-lect`/`-proj`/
@@ -242,8 +237,8 @@ sentence case; there is no other legitimate ALL CAPS use.
   `size` (default 24). The component always sets size via inline style, which overrides the bare
   `.avatar` CSS class's own 28px default — use the `size` prop, don't rely on the class alone.
 - **`Breadcrumb`** — topbar breadcrumb trail. `classroomSlug`, `classroomHue?`, `trail`, `action?`.
-  Inline-styled, ported verbatim from the design source rather than Tailwind-ified yet; match its
-  existing look if extending it, don't introduce a third breadcrumb style.
+  Inline-styled, not yet Tailwind-ified; match its existing look if extending it, don't introduce a
+  third breadcrumb style.
 - **`StatusBadge`** — assignment-status pill in grading/assignment UI specifically; narrow,
   purpose-built (ported from one screen), not a general status-pill primitive. `state`:
   `graded`\|`open`\|`upcoming`, `emoji?`, `pct?`. Its "upcoming" state renders `chip chip-ghost`
