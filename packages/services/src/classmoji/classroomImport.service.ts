@@ -16,6 +16,7 @@ import getPrisma from '@classmoji/database';
 import {
   importCopiesQuizzes,
   projectTemplateNotes,
+  quizzesLeftBehind,
   quizzesToImport,
   titleToIdentifier,
   type ImportTargetOrganization,
@@ -37,6 +38,7 @@ import {
   importFinishedAuditData,
   isImportNote,
   MODULE_ORDER_WARNING,
+  quizzesLeftBehindNote,
   withCounts,
   withIdMaps,
   type ImportPhaseCounts,
@@ -516,18 +518,20 @@ export async function planImport(
         forms: !!content.forms,
       });
 
+  // What the quiz count reads; the quizzes it leaves behind are read from the same.
+  const quizSelection = {
+    source,
+    selectedModules: new Map(
+      picked.map(p => [p.repository.id, { includeQuizzes: p.includeQuizzes }])
+    ),
+    quizzesOffered,
+    modulesSelected: inBackground(content.modules),
+    featuresSelected: !!settings.features,
+  };
   const counts: ImportPlan['counts'] = {
     repositories: picked.length,
     repositoryAssignments: picked.reduce((sum, p) => sum + p.repository._count.assignments, 0),
-    quizzes: quizzesToImport({
-      source,
-      selectedModules: new Map(
-        picked.map(p => [p.repository.id, { includeQuizzes: p.includeQuizzes }])
-      ),
-      quizzesOffered,
-      modulesSelected: inBackground(content.modules),
-      featuresSelected: !!settings.features,
-    }),
+    quizzes: quizzesToImport(quizSelection),
     forms: counted(content.forms, source._count.forms),
     pages: counted(inBackground(content.pages), source._count.pages),
     slides: counted(inBackground(content.slides), source._count.slides),
@@ -567,6 +571,12 @@ export async function planImport(
       hasProjectTemplate: repository.has_project_template,
     })),
   });
+  // The source's quizzes this selection leaves behind, and what would bring
+  // them (`quizzesLeftBehind`), as `run` says it: by the Modules switch as
+  // chosen (where the background cannot run, its own warning says so).
+  const quizzesLeftNote = quizzesLeftBehindNote(
+    quizzesLeftBehind({ ...quizSelection, modulesSelected: !!content.modules })
+  );
   const askMojiCopiedOn = !!settings.features && sourceSettings?.syllabus_bot_enabled === true;
   const freeLimits = PLAN_CONTENT_LIMITS.FREE;
   const needsPro =
@@ -606,6 +616,7 @@ export async function planImport(
         ...state.importWarnings,
         ...(sourceSettingsMissing ? [SOURCE_SETTINGS_MISSING_NOTE] : []),
         ...templateNotes,
+        ...(quizzesLeftNote ? [quizzesLeftNote] : []),
         ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
       ],
       runsInBackground,
@@ -821,6 +832,28 @@ export async function run({
           })),
         })
       );
+    }
+
+    // The source's quizzes this selection leaves behind, said once with what
+    // would bring them (`quizzesLeftBehind`, read as the plan reads it). A
+    // failed read of the source says nothing: the note only explains.
+    if (entitlementService.isQuizRuntimeConfigured()) {
+      const source = await loadImportSource(user.id, sourceClassroomId).catch((error: unknown) => {
+        console.error('Source read for the quizzes-left note failed:', error);
+        return null;
+      });
+      const note = quizzesLeftBehindNote(
+        quizzesLeftBehind({
+          source,
+          selectedModules: new Map(
+            repoConfigs.map(r => [r.id, { includeQuizzes: r.includeQuizzes }])
+          ),
+          quizzesOffered: true,
+          modulesSelected: !!contentSelections.modules,
+          featuresSelected: !!configSelections.features,
+        })
+      );
+      if (note) importWarnings.push(note);
     }
 
     // The quizzes in no module (no assignment), wherever quizzes are copied,

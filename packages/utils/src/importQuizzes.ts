@@ -113,3 +113,67 @@ export const quizzesToImport = ({
   if (modulesSelected) total += source.placed_quizzes_without_repository ?? 0;
   return total;
 };
+
+/**
+ * The source quizzes an import that copies quizzes leaves behind, by what
+ * would bring them (`quizzesToImport`'s rule, from the other side): with
+ * `quizzesToImport`, they add up to every quiz of the source.
+ */
+export interface QuizzesLeftBehind {
+  /** Every quiz of the source. */
+  total: number;
+  /** All quizzes of the repositories picked without their quizzes. */
+  ofRepositoriesWithout: number;
+  /** Placed in a module (and not of those repositories), with the modules not copied. */
+  placed: number;
+  /** In no module (and not of those repositories), when nothing copies quizzes. */
+  inNoModule: number;
+}
+
+/**
+ * What `quizzesToImport` leaves out of the source's quizzes, by cause. Null
+ * when the import copies no quizzes whatever is picked (`importCopiesQuizzes`
+ * says no): nothing in the selection would bring them.
+ */
+export const quizzesLeftBehind = ({
+  source,
+  selectedModules,
+  quizzesOffered,
+  modulesSelected,
+  featuresSelected,
+}: Parameters<typeof quizzesToImport>[0]): QuizzesLeftBehind | null => {
+  if (
+    !source ||
+    !importCopiesQuizzes({
+      quizzesOffered,
+      featuresSelected,
+      sourceQuizzesEnabled: source.quizzes_enabled,
+    })
+  ) {
+    return null;
+  }
+  const repositories = source.repositories ?? [];
+  const anyWithQuizzes = repositories.some(r => selectedModules.get(r.id)?.includeQuizzes === true);
+  // Something copies quizzes: a repository picked with them, or the modules.
+  const copiesAny = anyWithQuizzes || modulesSelected;
+  const left: QuizzesLeftBehind = { total: 0, ofRepositoriesWithout: 0, placed: 0, inNoModule: 0 };
+  const leave = (placed: number, inNoModule: number) => {
+    if (!modulesSelected) left.placed += placed;
+    if (!copiesAny) left.inNoModule += inNoModule;
+  };
+  for (const repository of repositories) {
+    const all = repository._count?.quizzes ?? 0;
+    const inNoModule = repository.quizzes_in_no_module ?? 0;
+    left.total += all;
+    const picked = selectedModules.get(repository.id);
+    if (picked?.includeQuizzes === true) continue;
+    // Picked without its quizzes: the server's `includeQuizzes !== true`.
+    if (picked) left.ofRepositoriesWithout += all;
+    else leave(Math.max(all - inNoModule, 0), inNoModule);
+  }
+  const loose = source.quizzes_in_no_module ?? 0;
+  const placedWithoutRepository = source.placed_quizzes_without_repository ?? 0;
+  left.total += loose + placedWithoutRepository;
+  leave(placedWithoutRepository, loose);
+  return left;
+};

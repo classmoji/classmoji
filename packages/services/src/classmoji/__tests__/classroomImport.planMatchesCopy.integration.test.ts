@@ -324,6 +324,12 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
     expect(plan.counts.modules).toBe(copied.modules);
     expect(plan.counts.repositories).toBe(copied.repositories);
     expect(plan.counts.repositoryAssignments).toBe(copied.repositoryAssignments);
+    // The quizzes left behind, said the same way by both.
+    const quizzesLeft = (warnings: string[]) =>
+      warnings.filter(w => w.startsWith('Quizzes not copied: '));
+    expect(quizzesLeft(plan.warnings)).toEqual(quizzesLeft(copied.warnings));
+    // Six quizzes in the source: those not copied are named.
+    expect(quizzesLeft(plan.warnings)).toHaveLength(plan.counts.quizzes < 6 ? 1 : 0);
   });
 
   const EVERYTHING = (): Request => ({

@@ -21,6 +21,7 @@ import {
   FORM_SCOPE_WIDENED_NOTE,
   isImportNote,
   isMediaLibraryWarning,
+  quizzesLeftBehindNote,
   withImportNote,
   withMediaLibraryWarnings,
   importedSourceIds,
@@ -42,6 +43,43 @@ const allSelected = {
   slides: true,
   modules: true,
 };
+
+describe('quizzesLeftBehindNote', () => {
+  it('says how many quizzes stay, and for each cause what brings them', () => {
+    expect(
+      quizzesLeftBehindNote({ total: 14, ofRepositoriesWithout: 10, placed: 2, inNoModule: 1 })
+    ).toBe(
+      "Quizzes not copied: 13 of the source's 14: 10 on repositories picked without their " +
+        'quizzes (pick them with their quizzes); 2 placed in modules (copy the modules); ' +
+        '1 in no module (pick a repository with its quizzes, or copy the modules).'
+    );
+  });
+
+  it('names only the causes that leave a quiz', () => {
+    expect(
+      quizzesLeftBehindNote({ total: 3, ofRepositoriesWithout: 0, placed: 2, inNoModule: 0 })
+    ).toBe("Quizzes not copied: 2 of the source's 3: 2 placed in modules (copy the modules).");
+  });
+
+  it('is none when nothing is left, or the import copies no quizzes', () => {
+    expect(
+      quizzesLeftBehindNote({ total: 3, ofRepositoriesWithout: 0, placed: 0, inNoModule: 0 })
+    ).toBeNull();
+    expect(quizzesLeftBehindNote(null)).toBeNull();
+  });
+
+  it("stays under the job view's 300-character cut at its longest", () => {
+    const most = 9_999_999;
+    const note = quizzesLeftBehindNote({
+      total: most,
+      ofRepositoriesWithout: most,
+      placed: most,
+      inNoModule: most,
+    });
+    expect(note?.length).toBeGreaterThan(200);
+    expect(note?.length).toBeLessThanOrEqual(300);
+  });
+});
 
 describe('buildInitialProgress', () => {
   it('marks selected phases pending and unselected phases skipped', () => {
@@ -832,6 +870,22 @@ describe('importFinishedAuditData', () => {
     expect(importFinishedAuditData(job({ warnings: [note] }))).toMatchObject({
       status: 'completed',
       warnings: 1,
+      notes: 1,
+    });
+  });
+
+  it('counts a quizzes-left note as a note, told apart by how it starts', () => {
+    const note = quizzesLeftBehindNote({
+      total: 5,
+      ofRepositoriesWithout: 4,
+      placed: 0,
+      inNoModule: 0,
+    });
+    if (!note) throw new Error('expected a note');
+    expect(isImportNote(note)).toBe(true);
+    expect(isImportNote(`x${note}`)).toBe(false);
+    expect(importFinishedAuditData(job({ warnings: [note] }))).toMatchObject({
+      status: 'completed',
       notes: 1,
     });
   });
