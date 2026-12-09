@@ -1,4 +1,5 @@
 import { Button } from 'antd';
+import { Button as AppButton } from '@classmoji/ui-components';
 import { IconAlertTriangle, IconCheck, IconClock } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 import type { ReactNode } from 'react';
@@ -120,7 +121,7 @@ const ProBilling = ({
                 Your billing details could not be loaded right now. Try again in a moment.
               </div>
             </div>
-            <Button onClick={() => onPortal()}>Manage in Stripe</Button>
+            <AppButton onClick={() => onPortal()}>Manage in Stripe</AppButton>
           </div>
         )}
         <Included lines={proLines} />
@@ -153,9 +154,9 @@ const ProBilling = ({
               </div>
             </div>
           </div>
-          <Button type="primary" onClick={() => onPortal()}>
+          <AppButton variant="primary" onClick={() => onPortal()}>
             Keep Pro
-          </Button>
+          </AppButton>
         </div>
       )}
 
@@ -225,10 +226,10 @@ const ProBilling = ({
               : undefined
           }
         >
-          <Button onClick={() => onPortal('payment_method_update')}>Update card</Button>
+          <AppButton onClick={() => onPortal('payment_method_update')}>Update card</AppButton>
         </Item>
         <Item label="Receipts sent to" hint={billing.email ?? 'N/A'}>
-          <Button onClick={() => onPortal()}>Change</Button>
+          <AppButton onClick={() => onPortal()}>Change</AppButton>
         </Item>
         <Item label="Invoices" hint="Download any past receipt">
           <Button type="link" onClick={() => onPortal()}>

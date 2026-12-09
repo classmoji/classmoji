@@ -5,6 +5,7 @@ import { fallbackMode } from '~/utils/sessionMode.server';
 import { useState, useEffect, useRef } from 'react';
 import { useForm, FormProvider } from 'react-hook-form';
 import { App, Button, Card, Alert, Steps, Spin } from 'antd';
+import { Button as AppButton } from '@classmoji/ui-components';
 
 import { getAuthSession, clearRevokedToken } from '@classmoji/auth/server';
 import { useGlobalFetcher, useGitHubAppInstallPopup } from '~/hooks';
@@ -647,19 +648,19 @@ const CreateClassroomForm = ({
             )}
 
             <div className="flex justify-between mt-8">
-              <div>{currentStep > 0 && <Button onClick={handlePrev}>Previous</Button>}</div>
+              <div>{currentStep > 0 && <AppButton onClick={handlePrev}>Previous</AppButton>}</div>
               <div className="flex gap-3">
                 {currentStep === 0 && (
-                  <Button onClick={() => navigate('/select-organization')}>Cancel</Button>
+                  <AppButton onClick={() => navigate('/select-organization')}>Cancel</AppButton>
                 )}
                 {currentStep < 2 ? (
-                  <Button
-                    type="primary"
+                  <AppButton
+                    variant="primary"
                     onClick={handleNext}
                     disabled={currentStep === 0 && slugIsTaken}
                   >
                     Next
-                  </Button>
+                  </AppButton>
                 ) : (
                   <Button
                     type="primary"

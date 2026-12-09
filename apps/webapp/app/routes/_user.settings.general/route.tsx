@@ -5,7 +5,7 @@ import { MailOutlined, UserOutlined } from '@ant-design/icons';
 import { IconId } from '@tabler/icons-react';
 
 import useStore from '~/store';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Button as AppButton } from '@classmoji/ui-components';
 import { auth, isViewingAsAnotherUser, requireAuth } from '@classmoji/auth/server';
 import { authClient } from '@classmoji/auth/client';
 import getPrisma from '@classmoji/database';
@@ -398,9 +398,9 @@ const SettingsGeneral = () => {
                 )}
 
                 <div>
-                  <Button type="text" size="small" onClick={cancelEdit}>
+                  <AppButton variant="ghost" className="btn-sm" onClick={cancelEdit}>
                     Cancel
-                  </Button>
+                  </AppButton>
                 </div>
               </div>
             </div>

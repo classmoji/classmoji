@@ -1,7 +1,6 @@
 import { useOutlet } from 'react-router';
-import { Button } from 'antd';
 import type { Route } from './+types/route';
-import { Logo } from '@classmoji/ui-components';
+import { Logo, Button } from '@classmoji/ui-components';
 import { requireSetupWizard } from '~/utils/setupWizard.server';
 import { buildManifest } from './manifest.ts';
 
@@ -55,7 +54,7 @@ const SetupPage = ({ loaderData }: Route.ComponentProps) => {
 
         <form method="POST" action="https://github.com/settings/apps/new" className="w-full">
           <input type="hidden" name="manifest" value={manifest} />
-          <Button type="primary" htmlType="submit" block>
+          <Button variant="primary" type="submit" className="w-full">
             Create GitHub App on Github
           </Button>
         </form>

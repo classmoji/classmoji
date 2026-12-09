@@ -1,6 +1,7 @@
 import { Link, redirect, useNavigate } from 'react-router';
 import { useState, useEffect } from 'react';
 import { Card, Steps, Button, Alert } from 'antd';
+import { Button as AppButton } from '@classmoji/ui-components';
 
 import { getAuthSession } from '@classmoji/auth/server';
 import { useGlobalFetcher } from '~/hooks';
@@ -215,28 +216,28 @@ const ImportClassroom = () => {
         <div className="flex justify-between mt-8">
           <div>
             {currentStep > 0 && (
-              <Button onClick={() => setCurrentStep(s => s - 1)} disabled={submitting}>
+              <AppButton onClick={() => setCurrentStep(s => s - 1)} disabled={submitting}>
                 Previous
-              </Button>
+              </AppButton>
             )}
           </div>
           <div className="flex gap-3">
-            <Button onClick={() => navigate('/')} disabled={submitting}>
+            <AppButton onClick={() => navigate('/')} disabled={submitting}>
               Cancel
-            </Button>
+            </AppButton>
             {currentStep === 0 && (
-              <Button type="primary" disabled={!bundle} onClick={() => setCurrentStep(1)}>
+              <AppButton variant="primary" disabled={!bundle} onClick={() => setCurrentStep(1)}>
                 Next
-              </Button>
+              </AppButton>
             )}
             {currentStep === 1 && (
-              <Button
-                type="primary"
+              <AppButton
+                variant="primary"
                 disabled={selectedIds.size === 0}
                 onClick={() => setCurrentStep(2)}
               >
                 Next
-              </Button>
+              </AppButton>
             )}
             {currentStep === 2 && (
               <Button
