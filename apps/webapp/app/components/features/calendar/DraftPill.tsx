@@ -10,11 +10,7 @@
  */
 
 const DraftPill = ({ className = '' }: { className?: string }) => (
-  <span
-    className={`shrink-0 text-xs px-1.5 py-0.5 rounded bg-[var(--honey-bg)] text-[var(--honey-ink)] font-normal leading-none ${className}`}
-  >
-    Draft
-  </span>
+  <span className={`pill pill-honey shrink-0 ${className}`}>Draft</span>
 );
 
 export default DraftPill;
