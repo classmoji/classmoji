@@ -61,7 +61,13 @@ vi.mock('../subscription.service.ts', () => ({
 }));
 vi.mock('../classroomConfigImport.service.ts', () => ({
   importClassroomConfig: (...a: unknown[]) => mocks.importClassroomConfig(...a),
+  // The quizzes the modules bring: none here (the message's count is the
+  // tasks package's planMatchesModules test).
+  quizzesModulesBring: async () => 0,
 }));
+// The source, read for the quizzes-left note: unread here (the note is
+// planImport's and the MCP's database tests).
+vi.mock('../classroomCreateOptions.service.ts', () => ({ loadImportSource: async () => null }));
 vi.mock('../repositoryImport.service.ts', () => ({
   cloneModulesWithRelations: (...a: unknown[]) => mocks.cloneModulesWithRelations(...a),
   copyQuizzesInNoModule: (...a: unknown[]) => mocks.copyQuizzesInNoModule(...a),
@@ -89,6 +95,7 @@ vi.mock('../importProgress.ts', async importOriginal => {
     FREE_PLAN_COPY_NOTE: real.FREE_PLAN_COPY_NOTE,
     MODULE_ORDER_WARNING: real.MODULE_ORDER_WARNING,
     isImportNote: real.isImportNote,
+    quizzesLeftBehindNote: real.quizzesLeftBehindNote,
     applyPhaseUpdates: vi.fn(() => ({})),
     buildInitialProgress: vi.fn(() => ({})),
     buildSummaryParts: vi.fn(() => []),

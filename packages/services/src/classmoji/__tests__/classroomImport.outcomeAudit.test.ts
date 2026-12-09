@@ -44,7 +44,11 @@ vi.mock('../../helper/triggerConfig.ts', () => ({
 vi.mock('@trigger.dev/sdk', () => ({
   tasks: { trigger: (...a: unknown[]) => mocks.trigger(...a) },
 }));
-vi.mock('../entitlement.service.ts', () => ({ quizzesVisibleOrThrow: async () => true }));
+vi.mock('../entitlement.service.ts', () => ({
+  quizzesVisibleOrThrow: async () => true,
+  // No quiz runtime: the import copies no quizzes and says nothing of them.
+  isQuizRuntimeConfigured: () => false,
+}));
 // The real row builder; only the write is captured.
 vi.mock('../audit.service.ts', async importOriginal => ({
   ...(await importOriginal<typeof import('../audit.service.ts')>()),
