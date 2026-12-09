@@ -76,14 +76,16 @@ fit here is a real gap — extend the token file, don't borrow an unrelated hue 
 
 Three shapes read the same hues differently, all in `components.css`:
 
-- **Tag** — bordered rounded-rect, 5px radius, UPPERCASE with tracking. `.chip`/`.chip-*`; border
-  at 40% opacity light / 45% dark (same hue/lightness/chroma as the bg, just the alpha changes).
-  For fixed/categorical labels: content kind, role, submission mode.
-- **Pill** — bordered rounded-rect, 5px radius, lowercase, the *same* box model as Tag (just a
-  slightly larger font-size and 1px more bottom padding) — not borderless. `.pill`/`.pill-<hue>`.
-  For the thing's own entity-level state: a staff list of the things themselves, one row per item,
-  the same value for every viewer (Published/Draft/Open/Closed/Scheduled, Public/Private,
-  Archived, a membership's Active/Pending/No account).
+- **Tag** — bordered rounded-rect, 5px radius, Title Case, weight 500. `.chip`/`.chip-*`; border at
+  40% opacity light / 45% dark (same hue/lightness/chroma as the bg, just the alpha changes). An
+  all-caps/bold/tracked version read as too heavy next to Pill and was replaced 2026-12-08: Tag now
+  shares Pill's exact box (padding, radius, font-size, weight) — only Pill's forced lowercase still
+  tells the two apart, not the box. For fixed/categorical labels: content kind, role, submission
+  mode.
+- **Pill** — the *same* bordered rounded-rect box as Tag, forced lowercase — not borderless.
+  `.pill`/`.pill-<hue>`. For the thing's own entity-level state: a staff list of the things
+  themselves, one row per item, the same value for every viewer (Published/Draft/Open/Closed/
+  Scheduled, Public/Private, Archived, a membership's Active/Pending/No account).
 - **Pill, capsule** — the *original* Pill look: borderless, fully rounded, sentence case, 10%
   opacity bg light / 15% dark. `.pill.pill-capsule.pill-<hue>` (`pill-capsule` overrides shape
   only; color still comes from `pill-<hue>`). For one student's or one submission's own coursework
@@ -214,7 +216,9 @@ sentence case; there is no other legitimate ALL CAPS use.
   `.chip`/`.chip-*` (`components.css`) is the Tag shape's CSS: `-quiz`/`-asgn`/`-lect`/`-proj`/
   `-mod`/`-lab` are content-kind tones (quiz/assignment/lecture/project/module/lab);
   `-owner`/`-teacher`/`-assistant`/`-student`/`-pending` are the role tones;
-  `-pro`/`-form` are Orchid (Pro/Maintainer marker; Form content, sharing Orchid with Slides);
+  `-teacher`/`-form`/`-issue` share Orchid (Teacher role, Form content, the "issue" submission-mode
+  tag) — there is no `.chip-pro`: the Pro/Maintainer marker moved to `.pill-orchid` (a status, not a
+  fixed label);
   `-danger` is Rose (banned/declined/deleted — an admin-only generic indicator, never actually
   about lateness despite living next to `-submitted`); `-done`/`-locked`/`-upcoming`/`-inprog`/
   `-submitted`/`-ghost` are generic status tones (Mint/Neutral/Neutral/accent/Amber/Neutral), used
