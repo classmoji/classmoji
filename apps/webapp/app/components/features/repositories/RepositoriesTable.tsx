@@ -4,7 +4,6 @@ import { useLocation, useNavigate, useParams } from 'react-router';
 import { titleToIdentifier } from '@classmoji/utils';
 import type { MenuProps } from 'antd';
 import {
-  IconDotsVertical,
   IconFileText,
   IconGitPullRequest,
   IconRobot,
@@ -24,6 +23,7 @@ import { withNavFrom } from '~/utils/navFrom';
 import TreeExpandIcon from '~/components/ui/tables/TreeExpandIcon';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
+import IconMore from '~/components/ui/buttons/IconMore';
 
 // An Assignment belongs to a Repository (origin schema: Assignment.repository_id).
 interface AssignmentRow {
@@ -414,14 +414,7 @@ const RepositoriesTable = ({
                     },
                   }}
                 >
-                  <button
-                    type="button"
-                    aria-label="More actions"
-                    onClick={e => e.stopPropagation()}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-gray-200"
-                  >
-                    <IconDotsVertical size={18} />
-                  </button>
+                  <IconMore label="More actions" size={18} />
                 </Dropdown>
               )}
             </TableActionButtons>

@@ -1,6 +1,7 @@
 // UI Components
 import ButtonNew from './ui/buttons/ButtonNew';
 import ExternalLink from './ui/buttons/ExternalLink';
+import IconMore from './ui/buttons/IconMore';
 import LateOverrideButton, { QuizLateWaiverButton } from './ui/buttons/LateOverrideButton';
 import RowActionButton from './ui/buttons/RowActionButton';
 import TableActionButtons from './ui/buttons/TableActionButtons';
@@ -74,6 +75,7 @@ export {
   // UI Components - Buttons
   ButtonNew,
   ExternalLink,
+  IconMore,
   LateOverrideButton,
   QuizLateWaiverButton,
   RowActionButton,

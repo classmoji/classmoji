@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useFetcher, useLocation, useNavigate } from 'react-router';
 import {
   useOrphanedRepositoryPrompt,
@@ -12,7 +12,6 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconClipboardList,
-  IconDotsVertical,
   IconFileText,
   IconPencil,
   IconPlus,
@@ -40,6 +39,7 @@ import {
   assignmentTypeName,
   type AssignmentRowData,
 } from '~/components/features/assignments/AssignmentsTable';
+import IconMore from '~/components/ui/buttons/IconMore';
 import AddContentItemModal from './AddContentItemModal';
 import { mergeDragProps, type CourseworkCardDrag } from './useCourseworkDrag';
 import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
@@ -128,29 +128,6 @@ interface ModuleCardProps {
    */
   moveResult?: WriteResult;
 }
-
-// antd's Dropdown clones its trigger child to attach its own onClick and ref,
-// so the button must forward both; a bare component that ignores them never
-// opens the menu. The click still stops at the row so the card doesn't toggle.
-const IconMore = forwardRef<
-  HTMLButtonElement,
-  { label: string } & React.ButtonHTMLAttributes<HTMLButtonElement>
->(({ label, onClick, className: _className, ...rest }, ref) => (
-  <button
-    {...rest}
-    ref={ref}
-    type="button"
-    aria-label={label}
-    onClick={e => {
-      e.stopPropagation();
-      onClick?.(e);
-    }}
-    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-gray-200"
-  >
-    <IconDotsVertical size={16} />
-  </button>
-));
-IconMore.displayName = 'IconMore';
 
 /**
  * The grip that arms a drag. Dragging is armed from here rather than from the
