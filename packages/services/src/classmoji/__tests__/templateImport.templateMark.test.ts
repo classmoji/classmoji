@@ -226,4 +226,56 @@ describe('template mark on an import copy', () => {
     expect(mocks.createRepository).toHaveBeenCalledWith('target-group/templates', 'lab1', true);
     expect(mocks.markAsTemplate).not.toHaveBeenCalled();
   });
+  // Only a 404 means the source is gone: anything else is a failed read, and
+  // the template is reported as not duplicated rather than as deleted.
+  it.each([
+    ['a 403', Object.assign(new Error('Forbidden'), { status: 403 })],
+    ['a 5xx', Object.assign(new Error('Bad gateway'), { status: 502 })],
+    ['a network error', new Error('socket hang up')],
+  ])('treats %s on the source read as a failed duplication', async (_label, error) => {
+    setUp('GITHUB', 'GITHUB');
+    mocks.getRepository.mockRejectedValue(error);
+
+    const summary = await run();
+
+    expect(summary).toEqual({
+      duplicated: 0,
+      relinked: 0,
+      template_map: {},
+      warnings: [`template source-org/lab1: duplication failed: ${error.message}`],
+    });
+    expect(mocks.createRepository).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a 5xx', Object.assign(new Error('Bad gateway'), { status: 502 }), 502],
+    ['a network error', new Error('socket hang up'), undefined],
+  ])('reports a mark that fails with %s, as well as warning', async (_label, error, status) => {
+    const { sourceRef } = setUp('GITHUB', 'GITHUB');
+    mocks.markAsTemplate.mockRejectedValue(error);
+
+    const summary = await run();
+
+    expect(summary.template_map).toEqual({ [sourceRef]: 'lab1' });
+    expect(summary.warnings).toEqual([
+      `template source-org/lab1: copied as lab1, but could not mark it as a template: ${error.message}`,
+    ]);
+    expect(mocks.reportError).toHaveBeenCalledTimes(1);
+    expect(mocks.reportError).toHaveBeenCalledWith(error, {
+      surface: 'template_import.mark',
+      tags: { status },
+    });
+  });
+
+  it('does not report a mark Github refuses (a 4xx): the warning is the answer', async () => {
+    setUp('GITHUB', 'GITHUB');
+    mocks.markAsTemplate.mockRejectedValue(
+      Object.assign(new Error('Resource not accessible by integration'), { status: 403 })
+    );
+
+    const summary = await run();
+
+    expect(summary.warnings).toHaveLength(1);
+    expect(mocks.reportError).not.toHaveBeenCalled();
+  });
 });

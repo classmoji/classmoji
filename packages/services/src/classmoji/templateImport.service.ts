@@ -544,7 +544,9 @@ async function readSourceRepository(
 
 /**
  * Mark a Github copy as a template, as its source is. It only ever sets the
- * mark. A failure costs the mark, never the copy: it is warned under `scope`.
+ * mark. A failure costs the mark, never the copy: it is warned under `scope`,
+ * and reported too unless it is Github saying no (a 4xx), which is an answer,
+ * not a fault.
  */
 async function markCopyAsTemplate({
   targetProvider,
@@ -563,6 +565,12 @@ async function markCopyAsTemplate({
     await (targetProvider as GitHubProvider).markAsTemplate(targetOwner, newName);
   } catch (error: unknown) {
     warn(scope, `copied as ${newName}, but could not mark it as a template: ${errText(error)}`);
+    const status = (error as { status?: unknown } | null)?.status;
+    if (typeof status === 'number' && status >= 400 && status < 500) return;
+    reportError(error, {
+      surface: 'template_import.mark',
+      tags: { status: typeof status === 'number' ? status : undefined },
+    });
   }
 }
 
