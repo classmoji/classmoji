@@ -281,7 +281,7 @@ export const unreadableTemplateWarning = (ref: TemplateRef, targetLogin: string)
  * no installation reads (`templateReaderFor`, the phase's own rule), in the
  * order of `rows` (the phase reads its rows unordered, so the two lists may
  * differ in order, never in content) and under its cap, and how many it would
- * read from Github.
+ * read through an installation (Github or Gitlab).
  * Those it reads can still end in a warning only the copy finds (gone, too
  * many files, too large, no free name, a failed create, a copy it could not
  * mark as a template).

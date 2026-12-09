@@ -651,10 +651,13 @@ export const QUIZZES_LEFT_NOTE_PREFIX = 'Quizzes not copied: ';
  * leaves some of the source's quizzes behind (`quizzesLeftBehind` in
  * `@classmoji/utils`, the rule `quizzesToImport` counts by): how many, and for
  * each cause what would bring them (a repository picked without its quizzes,
- * the modules not copied, nothing that copies quizzes, or the source's
- * quizzes switch copied off with the features settings). Null when it leaves
- * none. Nothing failed, so it is a note.
- * Built from counts only, under the job view's 300-character cut.
+ * the modules not copied, nothing that copies quizzes). Those the rest of the
+ * selection would copy but did not get one reason: the source's quizzes
+ * switch, copied with its feature and appearance settings (the web's
+ * "Features & appearance", the MCP's `features`); quizzes switched off in the
+ * new class; or a copy that could not be made (`quizzesLeftForCommit`). Null
+ * when nothing is left. A note, not a skipped item. Built from counts only,
+ * under the job view's 300-character cut for any reachable combination.
  */
 export function quizzesLeftBehindNote(
   left: {
@@ -662,17 +665,23 @@ export function quizzesLeftBehindNote(
     ofRepositoriesWithout: number;
     placed: number;
     inNoModule: number;
-    /** Absent counts as none. */
+    /** Absent counts as none, as for the two after it. */
     switchedOff?: number;
+    classSwitchedOff?: number;
+    notCopied?: number;
   } | null
 ): string | null {
   if (!left) return null;
   const switchedOff = left.switchedOff ?? 0;
+  const classSwitchedOff = left.classSwitchedOff ?? 0;
+  const notCopied = left.notCopied ?? 0;
   const parts = [
     switchedOff > 0
-      ? `${switchedOff} switched off by the source's quizzes switch ` +
-        '(leave out the features settings, which copy it)'
+      ? `${switchedOff} kept off by the source's quizzes switch (leave out its feature ` +
+        'and appearance settings)'
       : null,
+    classSwitchedOff > 0 ? `${classSwitchedOff} because this class has quizzes switched off` : null,
+    notCopied > 0 ? `${notCopied} that could not be copied` : null,
     left.ofRepositoriesWithout > 0
       ? `${left.ofRepositoriesWithout} on repositories picked without their quizzes ` +
         '(pick them with their quizzes)'
@@ -683,7 +692,13 @@ export function quizzesLeftBehindNote(
       : null,
   ].filter((part): part is string => part !== null);
   if (parts.length === 0) return null;
-  const count = switchedOff + left.ofRepositoriesWithout + left.placed + left.inNoModule;
+  const count =
+    switchedOff +
+    classSwitchedOff +
+    notCopied +
+    left.ofRepositoriesWithout +
+    left.placed +
+    left.inNoModule;
   return `${QUIZZES_LEFT_NOTE_PREFIX}${count} of the source's ${left.total}: ${parts.join('; ')}.`;
 }
 

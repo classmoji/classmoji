@@ -283,10 +283,14 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
 
   const OUTSIDE = randomUUID();
 
-  it.each<[string, () => Request]>([
+  // The last column: whether the quizzes-left note is due (a repository of
+  // the source picked, or the modules copied, and some of the six left).
+  it.each<[string, () => Request, boolean]>([
     [
       'only a repository outside the source, with its quizzes',
       () => ({ repositories: [{ id: OUTSIDE, includeQuizzes: true }] }),
+      // No coursework of the source asked for: no note.
+      false,
     ],
     [
       'one outside with its quizzes, and one of the source without',
@@ -296,6 +300,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
           { id: repo.R1, includeQuizzes: false },
         ],
       }),
+      true,
     ],
     [
       'one with its quizzes, one without',
@@ -305,6 +310,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
           { id: repo.R2, includeQuizzes: false },
         ],
       }),
+      true,
     ],
     [
       // Read once; the later entry asking for quizzes turns them on.
@@ -315,13 +321,15 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
           { id: repo.R1, includeQuizzes: true },
         ],
       }),
+      true,
     ],
     [
       // Not `true`: no quizzes, in the plan and the copy alike.
       'includeQuizzes that is truthy but not true',
       () => ({ repositories: [{ id: repo.R1, includeQuizzes: 'yes' }] }),
+      true,
     ],
-  ])('quizzes: %s', async (_case, request) => {
+  ])('quizzes: %s', async (_case, request, noteDue) => {
     const plan = await planned(request());
     const copied = await imported(request());
     expect(plan.counts.quizzes).toBe(copied.quizzes);
@@ -332,8 +340,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
     const quizzesLeft = (warnings: string[]) =>
       warnings.filter(w => w.startsWith('Quizzes not copied: '));
     expect(quizzesLeft(plan.warnings)).toEqual(quizzesLeft(copied.warnings));
-    // Six quizzes in the source: those not copied are named.
-    expect(quizzesLeft(plan.warnings)).toHaveLength(plan.counts.quizzes < 6 ? 1 : 0);
+    expect(quizzesLeft(plan.warnings)).toHaveLength(noteDue ? 1 : 0);
   });
 
   const EVERYTHING = (): Request => ({

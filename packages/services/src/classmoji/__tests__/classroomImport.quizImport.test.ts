@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   orderImportedModuleAssignments: vi.fn(),
   importJobCreate: vi.fn(),
   trigger: vi.fn(),
+  loadImportSource: vi.fn(),
 }));
 
 // The background hand-off, where a test configures Trigger.
@@ -65,9 +66,10 @@ vi.mock('../classroomConfigImport.service.ts', () => ({
   // tasks package's planMatchesModules test).
   quizzesModulesBring: async () => 0,
 }));
-// The source, read for the quizzes-left note: unread here (the note is
-// planImport's and the MCP's database tests).
-vi.mock('../classroomCreateOptions.service.ts', () => ({ loadImportSource: async () => null }));
+// The source, read for the quizzes-left note: none unless a test gives one.
+vi.mock('../classroomCreateOptions.service.ts', () => ({
+  loadImportSource: (...a: unknown[]) => mocks.loadImportSource(...a),
+}));
 vi.mock('../repositoryImport.service.ts', () => ({
   cloneModulesWithRelations: (...a: unknown[]) => mocks.cloneModulesWithRelations(...a),
   copyQuizzesInNoModule: (...a: unknown[]) => mocks.copyQuizzesInNoModule(...a),
@@ -150,7 +152,7 @@ const call = async (
   return run({
     state: prepared.state,
     classroom: NEW_CLASSROOM,
-    gitOrgLogin: 'cs52-org',
+    gitOrgLogin: 'example-org',
     target: { provider: 'GITHUB', organizationId: null },
     actor: { userId: 'user-1', role: 'OWNER', tool: 'web:classroom.import', impersonatedBy: null },
   });
@@ -206,6 +208,7 @@ beforeEach(() => {
   });
   mocks.orderImportedModuleAssignments.mockResolvedValue({ modules: 0, assignments: 0 });
   mocks.importJobCreate.mockResolvedValue({ id: 'job-1' });
+  mocks.loadImportSource.mockResolvedValue(null);
 });
 
 describe('quizzesCopyable', () => {
@@ -669,5 +672,68 @@ describe('classroom import: the Free-plan note', () => {
 
     expect(result.successMessage).toBeDefined();
     expect(result.importWarnings).not.toContain(FREE_PLAN_COPY_NOTE);
+  });
+});
+
+describe('the quizzes-left note of a committed import: what was asked, and what was copied', () => {
+  // repo-1: three quizzes (one in no module); repo-2: two, both placed; on no
+  // repository, one in no module and one placed. Seven in all.
+  const SOURCE = {
+    quizzes_enabled: true,
+    repositories: [
+      { id: 'repo-1', _count: { quizzes: 3 }, quizzes_in_no_module: 1 },
+      { id: 'repo-2', _count: { quizzes: 2 }, quizzes_in_no_module: 0 },
+    ],
+    quizzes_in_no_module: 1,
+    placed_quizzes_without_repository: 1,
+  };
+  const warningsOf = async (
+    config: Record<string, boolean> = {},
+    source: Record<string, unknown> = SOURCE
+  ) => {
+    mocks.loadImportSource.mockResolvedValue(source);
+    const result = await call(REPOS, config);
+    return (result as { importWarnings: string[] }).importWarnings;
+  };
+  // repo-2 picked without its quizzes: its two stay, whatever happens.
+  const REPO_2 = '2 on repositories picked without their quizzes (pick them with their quizzes)';
+
+  it('names those the selection leaves behind, from the source read for it', async () => {
+    expect(await warningsOf()).toContain(`Quizzes not copied: 2 of the source's 7: ${REPO_2}.`);
+    expect(mocks.loadImportSource).toHaveBeenCalledWith('user-1', 'source-1');
+  });
+
+  it('a copy that could not tell whether the class takes quizzes: "could not be copied", never "picked without"', async () => {
+    mocks.settingsFindUnique.mockRejectedValue(new Error('database down'));
+    // repo-1's three, and the two on no repository (modules on), were asked for.
+    expect(await warningsOf()).toContain(
+      `Quizzes not copied: 7 of the source's 7: 5 that could not be copied; ${REPO_2}.`
+    );
+  });
+
+  it('the new class with quizzes off, not by the copied switch: says so', async () => {
+    mocks.settingsFindUnique.mockResolvedValue({ quizzes_enabled: false });
+    expect(await warningsOf()).toContain(
+      `Quizzes not copied: 7 of the source's 7: 5 because this class has quizzes switched off; ${REPO_2}.`
+    );
+  });
+
+  it("the source's switch, off, copied with its feature settings: the plan's clause", async () => {
+    mocks.importClassroomConfig.mockResolvedValue({
+      ...configSummary(),
+      settings_fields: ['quizzes_enabled'],
+    });
+    mocks.settingsFindUnique.mockResolvedValue({ quizzes_enabled: false });
+    expect(await warningsOf({ features: true }, { ...SOURCE, quizzes_enabled: false })).toContain(
+      "Quizzes not copied: 7 of the source's 7: 5 kept off by the source's quizzes switch " +
+        `(leave out its feature and appearance settings); ${REPO_2}.`
+    );
+  });
+
+  it('a settings copy that failed leaves the class on: the quizzes came, and no switch is named', async () => {
+    mocks.importClassroomConfig.mockRejectedValue(new Error('settings write failed'));
+    const warnings = await warningsOf({ features: true }, { ...SOURCE, quizzes_enabled: false });
+    expect(warnings).toContain(`Quizzes not copied: 2 of the source's 7: ${REPO_2}.`);
+    expect(JSON.stringify(warnings)).not.toContain('quizzes switch');
   });
 });

@@ -115,9 +115,9 @@ export const quizzesToImport = ({
 };
 
 /**
- * The source quizzes an import that copies quizzes leaves behind, by what
- * would bring them (`quizzesToImport`'s rule, from the other side): with
- * `quizzesToImport`, they add up to every quiz of the source.
+ * The source quizzes an import leaves behind, by what would bring them
+ * (`quizzesToImport`'s rule, from the other side): with `quizzesToImport`,
+ * they add up to every quiz of the source.
  */
 export interface QuizzesLeftBehind {
   /** Every quiz of the source. */
@@ -129,16 +129,20 @@ export interface QuizzesLeftBehind {
   /** In no module (and not of those repositories), when nothing copies quizzes. */
   inNoModule: number;
   /**
-   * Every quiz, when the features settings copy the source's quizzes switch,
-   * which is off: leaving those settings out brings them (the others are 0).
+   * When the features settings copy the source's quizzes switch, which is
+   * off: the quizzes the rest of the selection would copy with quizzes on
+   * (`quizzesToImport` with the switch on), which leaving those settings out
+   * brings. The causes above are counted as if the switch were on, so each
+   * one's advice holds either way.
    */
   switchedOff: number;
 }
 
 /**
  * What `quizzesToImport` leaves out of the source's quizzes, by cause. Null
- * when quiz import is not offered here: nothing in the selection would bring
- * them.
+ * when quiz import is not offered here (nothing in the selection would bring
+ * them), and when the selection asks for no coursework: no repository of the
+ * source picked and the modules not copied.
  */
 export const quizzesLeftBehind = ({
   source,
@@ -149,6 +153,7 @@ export const quizzesLeftBehind = ({
 }: Parameters<typeof quizzesToImport>[0]): QuizzesLeftBehind | null => {
   if (!source || !quizzesOffered) return null;
   const repositories = source.repositories ?? [];
+  if (!modulesSelected && !repositories.some(r => selectedModules.has(r.id))) return null;
   const left: QuizzesLeftBehind = {
     total: 0,
     ofRepositoriesWithout: 0,
@@ -156,21 +161,6 @@ export const quizzesLeftBehind = ({
     inNoModule: 0,
     switchedOff: 0,
   };
-  if (
-    !importCopiesQuizzes({
-      quizzesOffered,
-      featuresSelected,
-      sourceQuizzesEnabled: source.quizzes_enabled,
-    })
-  ) {
-    // Only the copied switch says no here (quiz import is offered).
-    left.total =
-      repositories.reduce((sum, r) => sum + (r._count?.quizzes ?? 0), 0) +
-      (source.quizzes_in_no_module ?? 0) +
-      (source.placed_quizzes_without_repository ?? 0);
-    left.switchedOff = left.total;
-    return left;
-  }
   const anyWithQuizzes = repositories.some(r => selectedModules.get(r.id)?.includeQuizzes === true);
   // Something copies quizzes: a repository picked with them, or the modules.
   const copiesAny = anyWithQuizzes || modulesSelected;
@@ -192,5 +182,21 @@ export const quizzesLeftBehind = ({
   const placedWithoutRepository = source.placed_quizzes_without_repository ?? 0;
   left.total += loose + placedWithoutRepository;
   leave(placedWithoutRepository, loose);
+  // The copied switch keeps out what the rest would bring.
+  if (
+    !importCopiesQuizzes({
+      quizzesOffered,
+      featuresSelected,
+      sourceQuizzesEnabled: source.quizzes_enabled,
+    })
+  ) {
+    left.switchedOff = quizzesToImport({
+      source,
+      selectedModules,
+      quizzesOffered,
+      modulesSelected,
+      featuresSelected: false,
+    });
+  }
   return left;
 };

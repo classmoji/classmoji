@@ -338,8 +338,9 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
             calendarEvents: 0,
             gradeMappings: 0,
           },
-          // User A is on the Free plan, and quizzes are copied.
-          warnings: [FREE_PLAN_COPY_NOTE],
+          // User A is on the Free plan, and quizzes are copied; the
+          // repository outside the source is skipped, as the commit says.
+          warnings: [FREE_PLAN_COPY_NOTE, classroomImport.REPOSITORIES_OUTSIDE_SOURCE_WARNING],
           runsInBackground: true,
           backgroundAvailable: true,
         },

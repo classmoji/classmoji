@@ -987,8 +987,9 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
 
     const both = await dryRun([elsewhere, own], true);
     expect(both.isError).toBe(false);
-    expect(both.json.import.warnings).toEqual([unreadable, TEMPLATE_COPY_PLAN_NOTE]);
-    // Only the unreadable one: nothing is read from Github, so no such line.
+    // The plan's own line first, then the template no installation reads.
+    expect(both.json.import.warnings).toEqual([TEMPLATE_COPY_PLAN_NOTE, unreadable]);
+    // Only the unreadable one: nothing is read through an installation, so no such line.
     expect((await dryRun([elsewhere], true)).json.import.warnings).toEqual([unreadable]);
     // Without the template copies, nothing about templates.
     expect((await dryRun([elsewhere, own], false)).json.import.warnings).toEqual([]);

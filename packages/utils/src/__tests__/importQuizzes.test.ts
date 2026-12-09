@@ -33,6 +33,11 @@ describe('quizzesLeftBehind: what quizzesToImport leaves out, by cause', () => {
   const picks = (entries: Array<[string, boolean]>) =>
     new Map(entries.map(([id, includeQuizzes]) => [id, { includeQuizzes }]));
 
+  /** The source with its quizzes switch off, copied by the features settings. */
+  const off = { source: { ...source, quizzes_enabled: false }, featuresSelected: true };
+  const sum = (left: NonNullable<ReturnType<typeof quizzesLeftBehind>>) =>
+    left.ofRepositoriesWithout + left.placed + left.inNoModule + left.switchedOff;
+
   it.each<[string, Array<[string, boolean]>, boolean]>([
     [
       'every repository without its quizzes, modules off',
@@ -66,18 +71,27 @@ describe('quizzesLeftBehind: what quizzesToImport leaves out, by cause', () => {
       ],
       true,
     ],
-    ['nothing picked, modules off', [], false],
     ['nothing picked, modules on', [], true],
     ['one picked with its quizzes, modules off', [['R1', true]], false],
-  ])('with %s, copied and left add up to every quiz', (_case, entries, modulesSelected) => {
-    const args = { source, selectedModules: picks(entries), modulesSelected, ...on };
-    const left = quizzesLeftBehind(args);
-    if (!left) throw new Error('expected the quizzes left');
-    expect(left.total).toBe(10);
-    expect(quizzesToImport(args) + left.ofRepositoriesWithout + left.placed + left.inNoModule).toBe(
-      10
-    );
-  });
+    ['one picked without its quizzes, modules off', [['R1', false]], false],
+  ])(
+    'with %s, copied and left add up to every quiz, the switch on or off',
+    (_case, entries, modulesSelected) => {
+      const args = { source, selectedModules: picks(entries), modulesSelected, ...on };
+      const left = quizzesLeftBehind(args);
+      if (!left) throw new Error('expected the quizzes left');
+      expect(left.total).toBe(10);
+      expect(left.switchedOff).toBe(0);
+      expect(quizzesToImport(args) + sum(left)).toBe(10);
+      // The switch copied off: nothing is copied, and the causes still add up.
+      const leftOff = quizzesLeftBehind({ ...args, ...off });
+      if (!leftOff) throw new Error('expected the quizzes left');
+      expect(quizzesToImport({ ...args, ...off })).toBe(0);
+      expect(sum(leftOff)).toBe(10);
+      // What the switch keeps out is exactly what the rest would copy.
+      expect(leftOff.switchedOff).toBe(quizzesToImport(args));
+    }
+  );
 
   it("every repository without its quizzes, modules on: only the repositories' quizzes stay", () => {
     const selectedModules = picks([
@@ -113,22 +127,61 @@ describe('quizzesLeftBehind: what quizzesToImport leaves out, by cause', () => {
     ).toBeNull();
   });
 
-  it("every quiz, when the features settings copy the source's quizzes switched off", () => {
-    const args = {
-      source: { ...source, quizzes_enabled: false },
-      selectedModules: picks([['R1', true]]),
-      modulesSelected: true,
-      quizzesOffered: true,
+  it('none for a selection that asks for no coursework: no repository picked, modules off', () => {
+    const args = { source, selectedModules: picks([]), modulesSelected: false };
+    expect(quizzesLeftBehind({ ...args, ...on })).toBeNull();
+    expect(quizzesLeftBehind({ ...args, quizzesOffered: true, ...off })).toBeNull();
+    // A repository outside the source asks for none of the source's.
+    expect(
+      quizzesLeftBehind({ ...args, selectedModules: picks([['elsewhere', true]]), ...on })
+    ).toBeNull();
+  });
+
+  describe("the source's quizzes switch copied off: credited only with what the rest would copy", () => {
+    // Six quizzes: R1 has three (one in no module, two placed); on no
+    // repository, two in no module and one placed.
+    const six = {
+      repositories: [{ id: 'R1', _count: { quizzes: 3 }, quizzes_in_no_module: 1 }],
+      quizzes_in_no_module: 2,
+      placed_quizzes_without_repository: 1,
+      quizzes_enabled: false,
     };
-    expect(quizzesToImport({ ...args, featuresSelected: true })).toBe(0);
-    expect(quizzesLeftBehind({ ...args, featuresSelected: true })).toEqual({
-      total: 10,
-      ofRepositoriesWithout: 0,
-      placed: 0,
-      inNoModule: 0,
-      switchedOff: 10,
+    const switchedOff = { source: six, quizzesOffered: true, featuresSelected: true };
+
+    it('R1 without its quizzes, modules off: leaving the settings out still copies none', () => {
+      expect(
+        quizzesLeftBehind({
+          ...switchedOff,
+          selectedModules: picks([['R1', false]]),
+          modulesSelected: false,
+        })
+      ).toEqual({ total: 6, ofRepositoriesWithout: 3, placed: 1, inNoModule: 2, switchedOff: 0 });
     });
-    // Without those settings the new class keeps quizzes on, and they come.
-    expect(quizzesLeftBehind({ ...args, featuresSelected: false })?.switchedOff).toBe(0);
+
+    it("R1 without its quizzes, modules on: leaving them out copies 3, and R1's 3 still stay", () => {
+      expect(
+        quizzesLeftBehind({
+          ...switchedOff,
+          selectedModules: picks([['R1', false]]),
+          modulesSelected: true,
+        })
+      ).toEqual({ total: 6, ofRepositoriesWithout: 3, placed: 0, inNoModule: 0, switchedOff: 3 });
+    });
+
+    it('R1 with its quizzes, modules off: leaving them out copies 5, and 1 placed one still stays', () => {
+      expect(
+        quizzesLeftBehind({
+          ...switchedOff,
+          selectedModules: picks([['R1', true]]),
+          modulesSelected: false,
+        })
+      ).toEqual({ total: 6, ofRepositoriesWithout: 0, placed: 1, inNoModule: 0, switchedOff: 5 });
+    });
+
+    it('nothing picked, modules off: no note at all (no coursework asked for)', () => {
+      expect(
+        quizzesLeftBehind({ ...switchedOff, selectedModules: picks([]), modulesSelected: false })
+      ).toBeNull();
+    });
   });
 });

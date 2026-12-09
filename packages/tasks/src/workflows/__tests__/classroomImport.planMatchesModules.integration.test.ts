@@ -65,11 +65,17 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
   type Request = {
     repositories: Array<{ id: string; includeQuizzes: boolean }>;
     content: Record<string, boolean>;
+    /** The source; `S` unless given. */
+    source?: string;
   };
 
-  const planned = async (request: Request) => {
+  /** The quizzes-left note among warnings, if any. */
+  const quizzesLeft = (warnings: string[]) =>
+    warnings.filter(w => w.startsWith('Quizzes not copied: '));
+
+  const planned = async ({ source = S, ...request }: Request) => {
     const prepared = await services.classroomImport.prepare(owner, {
-      sourceClassroomId: S,
+      sourceClassroomId: source,
       config: {},
       ...request,
     });
@@ -80,14 +86,14 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
       login: `pmods-${suite}`,
     });
     if ('error' in plan || !plan.plan) throw new Error('expected a plan');
-    return plan.plan.counts;
+    return { ...plan.plan.counts, warnings: plan.plan.warnings };
   };
 
   /** The create request, then the real modules task, as the orchestrator runs it. */
-  const imported = async (request: Request) => {
+  const imported = async ({ source = S, ...request }: Request) => {
     const target = await makeClassroom(`t${++serial}`);
     const prepared = await services.classroomImport.prepare(owner, {
-      sourceClassroomId: S,
+      sourceClassroomId: source,
       config: {},
       ...request,
     });
@@ -112,6 +118,7 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
       },
       /** The create's answer (the web's toast, the MCP's `message`). */
       message: result.successMessage,
+      warnings: result.importWarnings,
       /** The job's count once the modules phase is done (`import_job_get`, the banner). */
       jobQuizzes: (finished.progress as { counts?: { quizzes?: number } }).counts?.quizzes ?? 0,
     };
@@ -121,11 +128,14 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
    * Every quiz the create's message accounts for: those it says were
    * imported, and those it says the modules bring.
    */
-  const quizzesInMessage = (message: string) =>
-    [
-      /(\d+) quiz(?:zes)? imported/.exec(message)?.[1],
+  const quizzesInMessage = (message: string) => {
+    // The first sentence lists what was imported, in any order.
+    const imported = /^Classroom created with (.*?) imported!/.exec(message)?.[1] ?? '';
+    return [
+      /(?:^|, )(\d+) quiz(?:zes)?(?:,|$)/.exec(imported)?.[1],
       /modules bring (\d+)(?: more)? quiz/.exec(message)?.[1],
     ].reduce((sum, n) => sum + Number(n ?? 0), 0);
+  };
 
   beforeAll(async () => {
     vi.stubEnv('TRIGGER_SECRET_KEY', 'tr_dev_integration');
@@ -241,10 +251,14 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
       { quizzes: 6, modules: 2 },
     ],
   ])('%s', async (_case, request, expected) => {
-    const plan = await planned(request());
-    const { copied, message, jobQuizzes } = await imported(request());
+    const { warnings: planWarnings, ...plan } = await planned(request());
+    const { copied, message, warnings, jobQuizzes } = await imported(request());
     expect(copied).toEqual(expected);
     expect(plan).toMatchObject(expected);
+    // The quizzes-left note: there exactly when some of the six stay, and the
+    // same in the dry run and the commit.
+    expect(quizzesLeft(planWarnings)).toHaveLength(expected.quizzes < 6 ? 1 : 0);
+    expect(quizzesLeft(warnings)).toEqual(quizzesLeft(planWarnings));
     // The create's first answer, the finished job and the dry run agree on
     // the quizzes: the message names those the modules bring beside those
     // already copied.
@@ -266,11 +280,49 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
     expect(message).toContain('The modules bring 1 more quiz.');
   });
 
-  it('says nothing of the modules when they bring no quiz', async () => {
-    const { message } = await imported({
-      repositories: [{ id: repo.R1, includeQuizzes: true }],
-      content: { modules: false },
+  it('says nothing of the modules when, copied, they bring no quiz', async () => {
+    // A source whose one quiz is placed in a module and on its repository,
+    // which is picked with it: the modules run and bring nothing more.
+    const source = await makeClassroom('only');
+    const moduleId = (
+      await prisma.module.create({
+        data: { classroom_id: source, title: `Only ${suite}`, slug: `only-${suite}` },
+        select: { id: true },
+      })
+    ).id;
+    const repositoryId = (
+      await prisma.repository.create({
+        data: {
+          classroom_id: source,
+          title: `only-${suite}`,
+          slug: `only-${suite}`,
+          template: 'org/t',
+          type: 'INDIVIDUAL',
+        },
+        select: { id: true },
+      })
+    ).id;
+    const quiz = await prisma.quiz.create({
+      data: {
+        classroom_id: source,
+        repository_id: repositoryId,
+        name: `only ${suite}`,
+        rubric_prompt: 'Grade it.',
+        status: 'PUBLISHED',
+      },
+      select: { id: true },
     });
+    await prisma.assignment.create({
+      data: { module_id: moduleId, type: 'QUIZ', quiz_id: quiz.id, title: `Only ${suite}` },
+    });
+    const { message, jobQuizzes } = await imported({
+      source,
+      repositories: [{ id: repositoryId, includeQuizzes: true }],
+      content: { modules: true },
+    });
+    expect(message).toContain('1 quiz');
     expect(message).not.toContain('modules bring');
+    // The job did run its modules phase, and counts the one quiz.
+    expect(jobQuizzes).toBe(1);
   });
 });

@@ -55,18 +55,19 @@ describe('quizzesLeftBehindNote', () => {
     );
   });
 
-  it("says when the source's quizzes switch, copied with the features settings, leaves them all", () => {
-    expect(
-      quizzesLeftBehindNote({
-        total: 4,
-        ofRepositoriesWithout: 0,
-        placed: 0,
-        inNoModule: 0,
-        switchedOff: 4,
-      })
-    ).toBe(
-      "Quizzes not copied: 4 of the source's 4: 4 switched off by the source's quizzes switch " +
-        '(leave out the features settings, which copy it).'
+  it("names the reason the rest of the selection's quizzes were kept out, in words true on the web and the MCP", () => {
+    const base = { total: 6, ofRepositoriesWithout: 0, placed: 1, inNoModule: 0 };
+    expect(quizzesLeftBehindNote({ ...base, switchedOff: 5 })).toBe(
+      "Quizzes not copied: 6 of the source's 6: 5 kept off by the source's quizzes switch " +
+        '(leave out its feature and appearance settings); 1 placed in modules (copy the modules).'
+    );
+    expect(quizzesLeftBehindNote({ ...base, classSwitchedOff: 5 })).toBe(
+      "Quizzes not copied: 6 of the source's 6: 5 because this class has quizzes switched off; " +
+        '1 placed in modules (copy the modules).'
+    );
+    expect(quizzesLeftBehindNote({ ...base, notCopied: 5 })).toBe(
+      "Quizzes not copied: 6 of the source's 6: 5 that could not be copied; 1 placed in modules " +
+        '(copy the modules).'
     );
   });
 
@@ -83,16 +84,21 @@ describe('quizzesLeftBehindNote', () => {
     expect(quizzesLeftBehindNote(null)).toBeNull();
   });
 
-  it("stays under the job view's 300-character cut at its longest", () => {
+  it("stays under the job view's 300-character cut in every reachable combination", () => {
+    // In no module is left only when nothing copies quizzes, and a kept-out
+    // reason only when something does: never the two together.
     const most = 9_999_999;
-    const note = quizzesLeftBehindNote({
-      total: most,
-      ofRepositoriesWithout: most,
-      placed: most,
-      inNoModule: most,
-    });
-    expect(note?.length).toBeGreaterThan(200);
-    expect(note?.length).toBeLessThanOrEqual(300);
+    const reachable = [
+      { ofRepositoriesWithout: most, placed: most, inNoModule: most },
+      { ofRepositoriesWithout: most, placed: most, inNoModule: 0, switchedOff: most },
+      { ofRepositoriesWithout: most, placed: most, inNoModule: 0, classSwitchedOff: most },
+      { ofRepositoriesWithout: most, placed: most, inNoModule: 0, notCopied: most },
+    ];
+    for (const causes of reachable) {
+      const note = quizzesLeftBehindNote({ total: most, ...causes });
+      expect(note?.length).toBeGreaterThan(150);
+      expect(note?.length).toBeLessThanOrEqual(300);
+    }
   });
 });
 

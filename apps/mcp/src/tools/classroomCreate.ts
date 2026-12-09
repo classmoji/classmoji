@@ -712,11 +712,7 @@ const importPlanAnswer = (planned: ImportPlan) => ({
   },
   // As the job view hands them over (a forecast template warning names a
   // repository from the source's rows): at most so many, each cut.
-  warnings: planned.warnings
-    .slice(0, ClassmojiService.classroomImport.AGENT_JOB_WARNINGS_MAX)
-    .map(warning =>
-      providerText(warning, ClassmojiService.classroomImport.AGENT_JOB_WARNING_MAX_CHARS)
-    ),
+  warnings: ClassmojiService.classroomImport.agentWarnings(planned.warnings),
   runs_in_background: planned.runsInBackground,
   background_available: planned.backgroundAvailable,
 });
@@ -839,7 +835,8 @@ async function createdAnswer(
       ? {
           source: importSource,
           job,
-          warnings: outcome.importWarnings,
+          // Bounded as the dry run's are (`agentWarnings`).
+          warnings: ClassmojiService.classroomImport.agentWarnings(outcome.importWarnings),
           unreachable_source:
             outcome.unreachableSourceOrg === null
               ? null

@@ -87,14 +87,17 @@ export const BACKGROUND_UNAVAILABLE_WARNING =
   'background import service unavailable — import not started';
 
 /**
- * The plan's one line when the template copies will read templates from
- * Github: what that reading finds is not in the plan. Plan only: the copy
- * says what it found in the import's warnings.
+ * The plan's one line when the template copies will read some templates
+ * through an installation of the import (Github or Gitlab): what that reading
+ * finds is not in the plan, and the examples do not pretend to be all of it.
+ * Said of the templates the import can read, so it never doubles a forecast
+ * "not readable" line. Plan only: the copy says what it found in the import's
+ * warnings.
  */
 export const TEMPLATE_COPY_PLAN_NOTE =
-  'Copying the templates can add warnings only the copy can find (a template repository that ' +
-  'is gone, too large or unreadable, or a copy that could not be marked as a template); the ' +
-  "import's warnings will list them.";
+  'Each template this import can read may still end in a warning only the copy finds, for ' +
+  'example: the template repository is gone or too large, no free name is left for the copy, ' +
+  "or the copy fails or cannot be marked as a template. The import's warnings will list them.";
 
 /**
  * The new classroom as the plan reads it: its provider and organization row
@@ -102,6 +105,10 @@ export const TEMPLATE_COPY_PLAN_NOTE =
  * template copies go to (the Github organization, or the Gitlab group's path).
  */
 export type ImportPlanTarget = ImportTargetOrganization & { login: string };
+
+/** The warning for requested repositories that are not the source's (the plan says it too). */
+export const REPOSITORIES_OUTSIDE_SOURCE_WARNING =
+  'repositories outside the source classroom were skipped';
 
 /** The warning for links this request could not copy and no run will. */
 const LINK_COPY_FAILED = 'link copy failed';
@@ -460,13 +467,17 @@ export interface ImportPlan {
   /**
    * The notes `prepare` made (the API keys left out, a source it cannot
    * read), those the commit adds that can be known now (the Free plan, a
-   * source without settings, a project template that may not work in the new
-   * classroom's organization: `projectTemplateNotes`; the quizzes the
-   * selection leaves behind: `quizzesLeftBehindNote`), the template copies'
-   * warnings the database can tell (`templateCopyForecast`) and, when they
-   * read templates from Github, `TEMPLATE_COPY_PLAN_NOTE` (the plan's only
-   * line the commit never carries), and the background's unavailability when
-   * part of it needs it. In the order the commit's warnings take.
+   * source without settings, `REPOSITORIES_OUTSIDE_SOURCE_WARNING`, a project
+   * template that may not work in the new classroom's organization:
+   * `projectTemplateNotes`; the quizzes the selection leaves behind:
+   * `quizzesLeftBehindNote`), then, when the template copies read templates
+   * through an installation, `TEMPLATE_COPY_PLAN_NOTE` (the plan's only line
+   * the commit never carries, first so a cut to the first 50 keeps it), the
+   * template copies' warnings the database can tell (`templateCopyForecast`),
+   * and the background's unavailability when part of it needs it. In the
+   * order the commit's warnings take. Not known here: the note on forms whose
+   * peer review scope is widened (`FORM_SCOPE_WIDENED_NOTE`), which needs the
+   * forms' scopes read.
    */
   warnings: string[];
   /** Whether part of the import would run in the background after the create. */
@@ -601,7 +612,7 @@ export async function planImport(
   // The template copies, where they run (the background's templates phase,
   // on the picked repositories): the warnings the database tells by the
   // phase's own rule (`templateCopyForecast`), and one line when the copy
-  // reads templates from Github, whose answers no plan has.
+  // reads templates through an installation, whose answers no plan has.
   const templateCopy =
     backgroundAvailable && backgroundPhases(content, picked.length).templates
       ? templateImportService.templateCopyForecast({
@@ -653,16 +664,70 @@ export async function planImport(
         ...(freePlanNote ? [FREE_PLAN_COPY_NOTE] : []),
         ...state.importWarnings,
         ...(sourceSettingsMissing ? [SOURCE_SETTINGS_MISSING_NOTE] : []),
+        ...(state.requestedRepos.length > picked.length
+          ? [REPOSITORIES_OUTSIDE_SOURCE_WARNING]
+          : []),
         ...templateNotes,
         ...(quizzesLeftNote ? [quizzesLeftNote] : []),
-        ...templateCopy.warnings,
+        // The plan's own line before the forecast warnings, so a cut to the
+        // first 50 (the agent's view) never drops it.
         ...(templateCopy.readable > 0 ? [TEMPLATE_COPY_PLAN_NOTE] : []),
+        ...templateCopy.warnings,
         ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
       ],
       runsInBackground,
       backgroundAvailable,
     },
   };
+}
+
+/**
+ * The quizzes-left note of a committed import, from what the person asked for
+ * (`repositories` before a refused quiz copy cleared their quiz flags, and the
+ * Modules switch) and what was copied. Its causes are `quizzesLeftBehind`'s,
+ * counted as if quizzes were on; when quizzes were asked for and none were
+ * copied, those the selection would have copied get the real reason:
+ *   - `lookupFailed`: the copy could not tell whether the new class takes
+ *     quizzes, so it copied none ("could not be copied");
+ *   - `switchCopiedOff`: the features settings copied the source's switch,
+ *     which is off (the plan's own clause, so plan and commit agree);
+ *   - otherwise the new class has quizzes switched off.
+ * Where nothing failed this is the plan's note. Pure: the commit passes what
+ * it read.
+ */
+export function quizzesLeftForCommit({
+  source,
+  repositories,
+  modulesSelected,
+  quizzesCopied,
+  lookupFailed,
+  switchCopiedOff,
+}: {
+  source: Parameters<typeof quizzesLeftBehind>[0]['source'];
+  repositories: ReadonlyArray<{ id: string; includeQuizzes?: unknown }>;
+  modulesSelected: boolean;
+  quizzesCopied: boolean;
+  lookupFailed: boolean;
+  switchCopiedOff: boolean;
+}): string | null {
+  const selection = {
+    source,
+    selectedModules: new Map(
+      repositories.map(r => [r.id, { includeQuizzes: r.includeQuizzes === true }])
+    ),
+    quizzesOffered: true,
+    modulesSelected,
+    // As if quizzes were on: the reason they were not is named below.
+    featuresSelected: false,
+  };
+  const left = quizzesLeftBehind(selection);
+  if (!left) return null;
+  const askedFor = modulesSelected || repositories.some(r => r.includeQuizzes === true);
+  if (!askedFor || quizzesCopied) return quizzesLeftBehindNote(left);
+  const kept = quizzesToImport(selection);
+  if (lookupFailed) return quizzesLeftBehindNote({ ...left, notCopied: kept });
+  if (switchCopiedOff) return quizzesLeftBehindNote({ ...left, switchedOff: kept });
+  return quizzesLeftBehindNote({ ...left, classSwitchedOff: kept });
 }
 
 export interface ImportRunResult {
@@ -800,9 +865,14 @@ export async function run({
       );
       repoConfigs = requestedRepos.filter(r => sourceRepoIds.has(r.id));
       if (repoConfigs.length !== requestedRepos.length) {
-        importWarnings.push('repositories outside the source classroom were skipped');
+        importWarnings.push(REPOSITORIES_OUTSIDE_SOURCE_WARNING);
       }
     }
+
+    // What the person asked for, before a refused quiz copy clears the flags
+    // below: the quizzes-left note is built from it.
+    const askedRepos = repoConfigs;
+    let quizLookupFailed = false;
 
     // Quizzes are copied where the quiz runtime is configured and the new
     // classroom does not switch them off (`quizzesCopyable`), on any plan: a
@@ -818,6 +888,7 @@ export async function run({
     if (repoConfigs.some(r => r.includeQuizzes === true) || contentSelections.modules) {
       copyQuizzes = await quizzesCopyable(classroom.id).catch((error: unknown) => {
         console.error('Quiz copy lookup failed; copying no quizzes:', error);
+        quizLookupFailed = true;
         return false;
       });
     }
@@ -874,25 +945,26 @@ export async function run({
       );
     }
 
-    // The source's quizzes this selection leaves behind, said once with what
-    // would bring them (`quizzesLeftBehind`, read as the plan reads it). A
-    // failed read of the source says nothing: the note only explains.
+    // The source's quizzes this import leaves behind, said once with what
+    // would bring them: from what the person asked for and what was copied
+    // (`quizzesLeftForCommit`; the plan's note where nothing failed). A failed
+    // read of the source says nothing: the note only explains.
     if (entitlementService.isQuizRuntimeConfigured()) {
       const source = await loadImportSource(user.id, sourceClassroomId).catch((error: unknown) => {
         console.error('Source read for the quizzes-left note failed:', error);
         return null;
       });
-      const note = quizzesLeftBehindNote(
-        quizzesLeftBehind({
-          source,
-          selectedModules: new Map(
-            repoConfigs.map(r => [r.id, { includeQuizzes: r.includeQuizzes }])
-          ),
-          quizzesOffered: true,
-          modulesSelected: !!contentSelections.modules,
-          featuresSelected: !!configSelections.features,
-        })
-      );
+      const note = quizzesLeftForCommit({
+        source,
+        repositories: askedRepos,
+        modulesSelected: !!contentSelections.modules,
+        quizzesCopied: copyQuizzes,
+        lookupFailed: quizLookupFailed,
+        switchCopiedOff:
+          !!configSelections.features &&
+          source?.quizzes_enabled === false &&
+          (configSummary?.settings_fields.includes('quizzes_enabled') ?? false),
+      });
       if (note) importWarnings.push(note);
     }
 
@@ -1467,6 +1539,17 @@ export const agentText = (value: string, max: number) =>
       .trim(),
     max
   );
+
+/**
+ * An import's warnings as an agent is handed them outside the job view (the
+ * create's dry run and its committed answer): the first
+ * `AGENT_JOB_WARNINGS_MAX`, each through `agentText` to
+ * `AGENT_JOB_WARNING_MAX_CHARS`.
+ */
+export const agentWarnings = (warnings: readonly string[]): string[] =>
+  warnings
+    .slice(0, AGENT_JOB_WARNINGS_MAX)
+    .map(warning => agentText(warning, AGENT_JOB_WARNING_MAX_CHARS));
 
 /** The counts an agent is shown (`ImportSummaryCounts`), by name. */
 const AGENT_JOB_COUNT_KEYS = [
