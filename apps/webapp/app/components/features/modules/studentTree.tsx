@@ -90,7 +90,7 @@ const DRAFT_TAG = <CourseworkStatusPill status="DRAFT" />;
 export const submittedPill = (status?: string) => {
   const submitted = status === 'CLOSED';
   return (
-    <span className={`pill pill-capsule ${submitted ? MINT_PILL_CLASSES : HONEY_PILL_CLASSES}`}>
+    <span className={`pill ${submitted ? MINT_PILL_CLASSES : HONEY_PILL_CLASSES}`}>
       {submitted ? 'Submitted' : 'Not submitted'}
     </span>
   );

@@ -233,7 +233,7 @@ const AssignmentsTable = ({
       key: 'status',
       width: 110,
       render: (_: unknown, a: AssignmentRowData) => (
-        <span className={`pill ${a.is_published ? 'pill-mint' : 'pill-honey'}`}>
+        <span className={`chip chip-status ${a.is_published ? 'chip-mint' : 'chip-honey'}`}>
           {a.is_published ? 'Published' : 'Draft'}
         </span>
       ),
@@ -244,7 +244,7 @@ const AssignmentsTable = ({
       width: 100,
       render: (_: unknown, a: AssignmentRowData) =>
         a.type === 'REPO' ? (
-          <span className={`pill pill-capsule ${a.grades_released ? 'pill-mint' : 'pill-neutral'}`}>
+          <span className={`pill ${a.grades_released ? 'pill-mint' : 'pill-neutral'}`}>
             {a.grades_released ? 'Released' : 'Hidden'}
           </span>
         ) : (

@@ -53,7 +53,7 @@ const ProgressCell = ({ pct, color }: { pct: number; color: string }) => (
 
 const StatusPill = ({ pct }: { pct: number }) => {
   const status = statusForPct(pct);
-  return <span className={`pill pill-capsule ${status.className}`}>{status.label}</span>;
+  return <span className={`pill ${status.className}`}>{status.label}</span>;
 };
 
 // Fixed percentages, not content-based sizing, so the "Overall" table below lines up column-for-column regardless of either table's content; less than 25% on status clips the pill's right edge.

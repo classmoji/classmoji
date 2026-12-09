@@ -130,7 +130,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
           </button>
           <span className="text-ink-3">/</span>
           <span className="font-semibold text-ink-1">{repository!.title}</span>
-          <span className={`pill ml-1 ${repository!.is_published ? 'pill-mint' : 'pill-honey'}`}>
+          <span className={`chip chip-status ml-1 ${repository!.is_published ? 'chip-mint' : 'chip-honey'}`}>
             {repository!.is_published ? 'Published' : 'Draft'}
           </span>
         </div>

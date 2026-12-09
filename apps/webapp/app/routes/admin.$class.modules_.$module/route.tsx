@@ -272,7 +272,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                     <span className="shrink-0 text-xs text-ink-3 whitespace-nowrap">{note}</span>
                   )}
                   <Tag className="shrink-0">{typeLabel(item.item_type)}</Tag>
-                  <span className={`pill shrink-0 ${published ? 'pill-mint' : 'pill-honey'}`}>
+                  <span className={`chip chip-status shrink-0 ${published ? 'chip-mint' : 'chip-honey'}`}>
                     {published ? 'Published' : 'Draft'}
                   </span>
 

@@ -118,7 +118,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
     width: 110,
     render: (_: unknown, student: Student) => {
       if (student.has_accepted_invite) {
-        return <span className="pill pill-mint">Active</span>;
+        return <span className="chip chip-status chip-mint">Active</span>;
       }
       // An invite nobody can claim looks identical to one that is merely
       // waiting, which is what let a mistyped address sit pending for six
@@ -138,13 +138,13 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
               'Check the address, or ask the student which one they signed up with.'
             }
           >
-            <span className="pill pill-rose">
+            <span className="chip chip-status chip-rose">
               No account{days !== null && days > 0 ? ` · ${days}d` : ''}
             </span>
           </Tooltip>
         );
       }
-      return <span className="pill pill-honey">Pending</span>;
+      return <span className="chip chip-status chip-honey">Pending</span>;
     },
   };
 

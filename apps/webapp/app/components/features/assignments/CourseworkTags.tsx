@@ -78,7 +78,7 @@ export const CourseworkStatusPill = ({
   // opensPillLabel()'s weekday/month/AM-PM casing matches every other date
   // display in the app, and forcing it through CSS lowercase broke that.
   <span
-    className={`pill pill-capsule ${STATUS_PILL_STYLE[status]}`}
+    className={`pill ${STATUS_PILL_STYLE[status]}`}
     style={label ? { textTransform: 'none' } : undefined}
   >
     {status === 'SUBMITTED' && <IconCheck size={12} stroke={3} />}

@@ -25,7 +25,7 @@ const AutogradingResultPill = ({ result, org, repoName }: AutogradingResultPillP
   return (
     <>
       <span
-        className={`pill pill-capsule pill-${allPassed ? 'mint' : 'rose'} cursor-pointer`}
+        className={`pill pill-${allPassed ? 'mint' : 'rose'} cursor-pointer`}
         onClick={() => setOpen(true)}
       >
         {total > 0 ? `${passed}/${total}` : result.conclusion}

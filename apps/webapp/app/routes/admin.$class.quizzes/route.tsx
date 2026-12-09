@@ -572,14 +572,14 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 };
 
 // Published=Mint, Scheduled=Indigo, Draft=Honey, Closed=Neutral,
-// No module=Rose — the real `.pill`/`.pill-<hue>` classes (components.css),
-// not antd's own green/blue/orange/default/red presets.
+// No module=Rose — the real `.chip`/`.chip-status`/`.chip-<hue>` classes
+// (components.css), not antd's own green/blue/orange/default/red presets.
 const STATUS_TAGS: Record<QuizListStatus, { hue: string; text: string }> = {
-  PUBLISHED: { hue: 'pill-mint', text: 'Published' },
-  SCHEDULED: { hue: 'pill-indigo', text: 'Scheduled' },
-  DRAFT: { hue: 'pill-honey', text: 'Draft' },
-  CLOSED: { hue: 'pill-neutral', text: 'Closed' },
-  NO_MODULE: { hue: 'pill-rose', text: 'No module' },
+  PUBLISHED: { hue: 'chip-mint', text: 'Published' },
+  SCHEDULED: { hue: 'chip-indigo', text: 'Scheduled' },
+  DRAFT: { hue: 'chip-honey', text: 'Draft' },
+  CLOSED: { hue: 'chip-neutral', text: 'Closed' },
+  NO_MODULE: { hue: 'chip-rose', text: 'No module' },
 };
 
 export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
@@ -756,10 +756,10 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
         const config = STATUS_TAGS[status] ?? STATUS_TAGS.DRAFT;
         const scheduled = status === 'SCHEDULED';
         return (
-          // `.pill`'s lowercase styling is for the fixed status words, not
-          // scheduledLabel()'s own date formatting — see CourseworkStatusPill.
+          // `.chip-status`'s lowercase styling is for the fixed status words,
+          // not scheduledLabel()'s own date formatting — see CourseworkStatusPill.
           <span
-            className={`pill ${config.hue}`}
+            className={`chip chip-status ${config.hue}`}
             style={scheduled ? { textTransform: 'none' } : undefined}
           >
             {scheduled ? scheduledLabel(record.releaseAt) : config.text}

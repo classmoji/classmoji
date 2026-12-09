@@ -399,7 +399,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
         {!blocked && (
           <span className="flex items-center gap-1.5">
             <CourseworkStatusPill status={status!} />
-            {isLate && <span className="pill pill-capsule pill-amber">{numLateHours}h late</span>}
+            {isLate && <span className="pill pill-amber">{numLateHours}h late</span>}
           </span>
         )}
         {assignment.isExtraCredit && <span className="text-ink-3">Extra credit</span>}

@@ -401,7 +401,7 @@ const ResubmitsPanel = ({ items, classSlug }: { items: ResubmitItem[]; classSlug
                 {fromNow(item.createdAt)}
               </div>
             </div>
-            <span className={`pill pill-capsule ${STATUS_PILL_HUE[item.status] ?? 'pill-neutral'}`}>
+            <span className={`pill ${STATUS_PILL_HUE[item.status] ?? 'pill-neutral'}`}>
               {STATUS_LABEL[item.status] ?? item.status}
             </span>
           </li>

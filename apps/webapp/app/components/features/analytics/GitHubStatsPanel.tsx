@@ -181,7 +181,7 @@ const GitHubStatsPanel = ({
 
       <div className="flex items-center justify-end gap-2 mb-1">
         {stale && (
-          <span className="pill pill-capsule pill-amber" data-testid="stale-badge">
+          <span className="pill pill-amber" data-testid="stale-badge">
             Stale
           </span>
         )}

@@ -56,7 +56,7 @@ const LateCell = ({ hours, waived = false }: { hours: number | null; waived?: bo
 
 /** A student with an open regrade/resubmit request on this quiz. Indigo — shared with "In review". */
 const RegradeRequestedPill = () => (
-  <span data-testid="quiz-regrade-requested" className="pill pill-capsule pill-indigo">
+  <span data-testid="quiz-regrade-requested" className="pill pill-indigo">
     Regrade requested
   </span>
 );
@@ -73,7 +73,7 @@ const CurrentScoreCell = ({ student }: { student: QuizStudent }) => {
   if (student.countsAsZero) {
     return (
       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span className="pill pill-capsule pill-rose">Missing</span>
+        <span className="pill pill-rose">Missing</span>
         {pill}
       </span>
     );
@@ -594,13 +594,13 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       width: 120,
       render: (_: unknown, record: QuizAttempt) => {
         if (record.completed_at) {
-          return <span className="pill pill-capsule pill-mint">Completed</span>;
+          return <span className="pill pill-mint">Completed</span>;
         }
         // An unfinished attempt from the retired ai-agent runtime never finishes.
         return record.open ? (
-          <span className="pill pill-capsule pill-indigo">In Progress</span>
+          <span className="pill pill-indigo">In Progress</span>
         ) : (
-          <span className="pill pill-capsule pill-neutral">Not finished</span>
+          <span className="pill pill-neutral">Not finished</span>
         );
       },
     },

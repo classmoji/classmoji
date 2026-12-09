@@ -47,23 +47,23 @@ const RepositoryAssignmentStatus = ({
       <div className="flex flex-wrap gap-1">
         {repositoryAssignment?.status === 'CLOSED' && (
           <Tooltip title={submittedTip}>
-            <span className="pill pill-capsule pill-mint">Submitted</span>
+            <span className="pill pill-mint">Submitted</span>
           </Tooltip>
         )}
 
         {repositoryAssignment?.status === 'OPEN' && (
           <Tooltip title={isPushMode ? `No push to the ${web.terms.repo} yet` : undefined}>
-            <span className="pill pill-capsule pill-honey">Not submitted</span>
+            <span className="pill pill-honey">Not submitted</span>
           </Tooltip>
         )}
 
-        {isLate && <span className="pill pill-capsule pill-amber">Late</span>}
+        {isLate && <span className="pill pill-amber">Late</span>}
 
         {hasLateHours && isLateOverride && (
-          <span className="pill pill-capsule pill-orchid">Late Excused</span>
+          <span className="pill pill-orchid">Late Excused</span>
         )}
 
-        {isDropped && <span className="pill pill-capsule pill-indigo">Dropped</span>}
+        {isDropped && <span className="pill pill-indigo">Dropped</span>}
       </div>
 
       {/* Late Information - only show if late and not overridden */}

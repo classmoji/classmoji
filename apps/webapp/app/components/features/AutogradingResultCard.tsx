@@ -92,7 +92,7 @@ const AutogradingResultCard = ({
 
   // Compact pill for the instructor roster table.
   if (compact) {
-    const pill = <span className={`pill pill-capsule pill-${hue}`}>{label}</span>;
+    const pill = <span className={`pill pill-${hue}`}>{label}</span>;
     return url ? (
       <a href={url} target="_blank" rel="noreferrer" className="no-underline">
         <Tooltip title={`View run on ${web.label}`}>{pill}</Tooltip>
@@ -118,7 +118,7 @@ const AutogradingResultCard = ({
           so it never collides with the modal's close button. */}
       <div className="flex items-center gap-2">
         <span className="text-sm font-semibold text-ink-1">Autograding</span>
-        <span className={`pill pill-capsule pill-${hue}`}>{label} passing</span>
+        <span className={`pill pill-${hue}`}>{label} passing</span>
       </div>
       {meta && (
         <p className="mt-1 text-xs text-ink-4" title={exactWhen}>

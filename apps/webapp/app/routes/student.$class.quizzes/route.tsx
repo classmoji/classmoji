@@ -521,7 +521,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
                 <Text type="secondary" style={{ fontSize: '12px' }}>
                   {timeStr}
                 </Text>
-                <span className={`pill pill-capsule pill-${hue}`}>{clampedPercentage}%</span>
+                <span className={`pill pill-${hue}`}>{clampedPercentage}%</span>
               </Space>
             </Tooltip>
           );
@@ -601,12 +601,12 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           <span className="font-medium text-ink-1">{name}</span>
           {record.closed && (
             <Tooltip title="This quiz takes no new attempts">
-              <span className="pill pill-neutral">Closed</span>
+              <span className="chip chip-status chip-neutral">Closed</span>
             </Tooltip>
           )}
           {record.weight === 0 && (
             <Tooltip title="This quiz won't affect your grade">
-              <span className="pill pill-honey">Practice</span>
+              <span className="chip chip-status chip-honey">Practice</span>
             </Tooltip>
           )}
           {record.attemptCount > 0 && (

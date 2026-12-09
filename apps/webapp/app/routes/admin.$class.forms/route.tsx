@@ -425,7 +425,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       key: 'access',
       width: 95,
       render: (access: FormAccess) => (
-        <span className={`pill ${access === 'PUBLIC' ? 'pill-mint' : 'pill-indigo'}`}>
+        <span className={`chip chip-status ${access === 'PUBLIC' ? 'chip-mint' : 'chip-indigo'}`}>
           {access === 'PUBLIC' ? 'Public' : 'Classroom'}
         </span>
       ),

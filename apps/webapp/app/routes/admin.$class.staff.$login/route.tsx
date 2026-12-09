@@ -208,7 +208,7 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
           <div className="flex items-center justify-between w-full pr-4">
             <span className="font-medium">{repository.name}</span>
             <span
-              className={`pill pill-capsule ${gradedCount === totalCount ? 'pill-mint' : 'pill-honey'}`}
+              className={`pill ${gradedCount === totalCount ? 'pill-mint' : 'pill-honey'}`}
             >
               {gradedCount}/{totalCount} graded
             </span>
@@ -227,11 +227,11 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
                 </div>
                 <div className="flex items-center gap-2 ml-2">
                   {assignment.isGraded ? (
-                    <span className="pill pill-capsule pill-mint">
+                    <span className="pill pill-mint">
                       <Emoji emoji={assignment.gradeEmoji ?? ''} fontSize={16} />
                     </span>
                   ) : (
-                    <span className="pill pill-capsule pill-honey">
+                    <span className="pill pill-honey">
                       <IconClock size={12} />
                       Needs Grading
                     </span>
@@ -295,9 +295,9 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
                     {membership.role === 'TEACHER' ? 'Teacher' : 'Assistant'}
                   </span>
                   {membership?.has_accepted_invite !== false ? (
-                    <span className="pill pill-mint">Active</span>
+                    <span className="chip chip-status chip-mint">Active</span>
                   ) : (
-                    <span className="pill pill-honey">Pending</span>
+                    <span className="chip chip-status chip-honey">Pending</span>
                   )}
                   {membership?.is_grader && <span className="chip chip-assistant">Grader</span>}
                 </div>

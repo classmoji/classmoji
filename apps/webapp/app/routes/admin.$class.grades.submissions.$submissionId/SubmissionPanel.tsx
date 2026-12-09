@@ -242,7 +242,7 @@ const SubmissionPanel = ({ data, context }: SubmissionPanelProps) => {
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
               <span
-                className={`pill pill-capsule pill-${status.hue}`}
+                className={`pill pill-${status.hue}`}
                 data-testid="submission-panel-status"
               >
                 {status.text}

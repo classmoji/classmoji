@@ -307,7 +307,7 @@ function CodeSubmissionCard({
       {submission.errors.map((e, k) => (
         <div key={k} className="flex flex-col gap-1" data-testid="quiz-submission-error">
           <div>
-            <span className="pill pill-capsule pill-rose">
+            <span className="pill pill-rose">
               <CloseCircleOutlined />
               {e.title}
               {e.path

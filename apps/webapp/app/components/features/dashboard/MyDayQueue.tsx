@@ -53,7 +53,7 @@ const MyDayQueue = ({ queue }: MyDayQueueProps) => {
                   <div className="text-sm text-ink-0 truncate">{displayName}</div>
                   <div className="text-xs text-ink-3 truncate">{row.assignmentTitle}</div>
                 </div>
-                <span className={`pill pill-capsule ${sla.pillClass} flex-shrink-0 tabular-nums`}>
+                <span className={`pill ${sla.pillClass} flex-shrink-0 tabular-nums`}>
                   {sla.label}
                 </span>
               </li>

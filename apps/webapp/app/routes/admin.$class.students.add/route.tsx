@@ -117,7 +117,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       title: 'Status',
       width: 80,
       render: () => (
-        <span className="pill pill-capsule pill-mint">
+        <span className="pill pill-mint">
           <CheckCircleOutlined />
           OK
         </span>
@@ -132,7 +132,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'reason',
       width: 180,
       render: (reason: string) => (
-        <span className="pill pill-capsule pill-rose" style={{ textTransform: 'none' }}>
+        <span className="pill pill-rose" style={{ textTransform: 'none' }}>
           <CloseCircleOutlined />
           {reason}
         </span>

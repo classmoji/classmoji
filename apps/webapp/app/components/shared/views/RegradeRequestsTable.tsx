@@ -165,7 +165,7 @@ const RegradeRequestsTable = ({
         const labels = request.quiz ? QUIZ_STATUS_LABEL : STATUS_LABEL;
         return (
           <div>
-            <span className={`pill pill-capsule ${STATUS_PILL_HUE[status] ?? 'pill-neutral'}`}>
+            <span className={`pill ${STATUS_PILL_HUE[status] ?? 'pill-neutral'}`}>
               {labels[status] ?? status}
             </span>
             {request.quiz && status !== 'IN_REVIEW' && (

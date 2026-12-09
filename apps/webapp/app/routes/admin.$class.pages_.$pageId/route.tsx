@@ -143,9 +143,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 // Indigo (closest fit to its own real meaning — "restricted, not public" —
 // and the hue closest to the blue this used before).
 const STATUS_TAG = {
-  draft: { hue: 'pill-honey', label: 'Draft' },
-  private: { hue: 'pill-indigo', label: 'Private' },
-  public: { hue: 'pill-mint', label: 'Public' },
+  draft: { hue: 'chip-honey', label: 'Draft' },
+  private: { hue: 'chip-indigo', label: 'Private' },
+  public: { hue: 'chip-mint', label: 'Public' },
 } as const;
 
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
@@ -458,7 +458,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               <span className="font-semibold text-ink-1 truncate max-w-[28rem]">
                 {current.title}
               </span>
-              <span className={`pill ml-1 ${STATUS_TAG[status].hue}`}>
+              <span className={`chip chip-status ml-1 ${STATUS_TAG[status].hue}`}>
                 {STATUS_TAG[status].label}
               </span>
             </nav>

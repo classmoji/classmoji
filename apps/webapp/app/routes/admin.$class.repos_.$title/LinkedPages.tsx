@@ -56,7 +56,7 @@ const LinkedPages = ({ classSlug, pages }: LinkedPagesProps) => {
               </div>
             </div>
             <div className="flex items-center gap-3 shrink-0">
-              <span className={`pill ${p.isDraft ? 'pill-honey' : 'pill-mint'}`}>
+              <span className={`chip chip-status ${p.isDraft ? 'chip-honey' : 'chip-mint'}`}>
                 {p.isDraft ? 'Draft' : 'Published'}
               </span>
               <button

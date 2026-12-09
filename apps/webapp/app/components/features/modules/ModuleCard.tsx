@@ -248,7 +248,7 @@ const ItemRow = ({
         {note && <span className="ml-2 text-xs text-ink-3">{note}</span>}
       </span>
     </button>
-    <span className={`pill shrink-0 ${published ? 'pill-mint' : 'pill-honey'}`}>
+    <span className={`chip chip-status shrink-0 ${published ? 'chip-mint' : 'chip-honey'}`}>
       {published ? 'Published' : 'Draft'}
     </span>
     {canEdit &&
@@ -681,7 +681,9 @@ const ModuleCard = ({
         ) : (
           // Read-only: the state still matters to an assistant (a draft module
           // is one students cannot see yet), so it reads as a tag, not a switch.
-          !module.is_published && <span className="pill pill-honey shrink-0">Hidden</span>
+          !module.is_published && (
+            <span className="chip chip-status chip-honey shrink-0">Hidden</span>
+          )
         )}
         {canEdit && (
           <Dropdown

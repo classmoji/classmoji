@@ -616,7 +616,7 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     description={
                       <div className="flex items-center gap-3">
                         <span
-                          className={`pill pill-capsule ${isFull(team) ? 'pill-amber' : 'pill-neutral'}`}
+                          className={`pill ${isFull(team) ? 'pill-amber' : 'pill-neutral'}`}
                         >
                           {team.memberships.length}
                           {maxTeamSize ? `/${maxTeamSize}` : ''} members
@@ -669,7 +669,7 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     title={team.name}
                     description={
                       <span
-                        className={`pill pill-capsule ${maxTeamSize && team.memberships.length >= maxTeamSize ? 'pill-amber' : 'pill-neutral'}`}
+                        className={`pill ${maxTeamSize && team.memberships.length >= maxTeamSize ? 'pill-amber' : 'pill-neutral'}`}
                       >
                         {team.memberships.length}
                         {maxTeamSize ? `/${maxTeamSize}` : ''} members

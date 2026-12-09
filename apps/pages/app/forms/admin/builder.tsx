@@ -33,7 +33,7 @@ import FieldCard from '~/components/forms/builder/FieldCard.tsx';
 import { BackToClassroom } from '~/components/forms/BackToClassroom.tsx';
 import { FormAdminTabs } from '~/components/forms/FormAdminTabs.tsx';
 import { useCopyLink } from '~/components/forms/useCopyLink.ts';
-import { BorderedPill, HUE_TOKENS } from '~/components/forms/BorderedPill.tsx';
+import { BorderedChip, HUE_TOKENS } from '~/components/forms/BorderedChip.tsx';
 import { formsListUrl, publicFormUrlFor } from './adminLinks.server.ts';
 import type { ScopeChoices } from '~/components/forms/builder/FieldConfig.tsx';
 import { FIELD_TYPE_META, makeField } from '~/components/forms/fieldTypes.ts';
@@ -711,9 +711,9 @@ export default function FormBuilder() {
         <span className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
           Access
         </span>
-        <BorderedPill tokens={HUE_TOKENS[ACCESS_HUE[access]]}>
+        <BorderedChip tokens={HUE_TOKENS[ACCESS_HUE[access]]}>
           {access === 'PUBLIC' ? 'Public link' : 'Classroom'}
-        </BorderedPill>
+        </BorderedChip>
         <span className="text-xs text-gray-500 dark:text-gray-400">
           {access === 'PUBLIC'
             ? 'anyone with the link · identity is their email, verified by a link'

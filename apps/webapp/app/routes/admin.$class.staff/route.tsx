@@ -332,9 +332,9 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       width: 110,
       render: (_: unknown, member: StaffMember) => {
         return member.has_accepted_invite ? (
-          <span className="pill pill-mint">Active</span>
+          <span className="chip chip-status chip-mint">Active</span>
         ) : (
-          <span className="pill pill-honey">Pending</span>
+          <span className="chip chip-status chip-honey">Pending</span>
         );
       },
     },

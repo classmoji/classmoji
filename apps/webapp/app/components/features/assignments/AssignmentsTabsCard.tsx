@@ -440,12 +440,12 @@ const AssignmentsTabsCard = ({
                               <CourseworkStatusPill status={row.status} />
                             )}
                             {isLate && (
-                              <span className="pill pill-capsule pill-amber">
+                              <span className="pill pill-amber">
                                 {row.numLateHours}h late
                               </span>
                             )}
                             {row.missing && (
-                              <span className="pill pill-capsule pill-rose">Missing</span>
+                              <span className="pill pill-rose">Missing</span>
                             )}
                           </div>
                         )}
@@ -458,7 +458,7 @@ const AssignmentsTabsCard = ({
                             <Dash />
                           ) : (
                             <span
-                              className={`pill pill-capsule ${
+                              className={`pill ${
                                 row.gradesReleasedState === 'RELEASED'
                                   ? 'pill-mint'
                                   : 'pill-neutral'

@@ -25,7 +25,7 @@ import dayjs from 'dayjs';
 import {
   buildEventWindow,
   getEventTypeLabel,
-  getEventTypePillClass,
+  getEventTypeChipClass,
   meetingLinkRule,
 } from './utils';
 import EventLinks from './EventLinks';
@@ -504,7 +504,7 @@ const EditEventModal = ({
                 options={eventTypes.map(type => ({
                   value: type,
                   label: (
-                    <span className={`pill ${getEventTypePillClass(type)}`}>
+                    <span className={`chip chip-status ${getEventTypeChipClass(type)}`}>
                       {getEventTypeLabel(type)}
                     </span>
                   ),

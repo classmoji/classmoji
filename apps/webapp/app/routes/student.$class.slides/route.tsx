@@ -111,7 +111,7 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
             <SlideKindChip label={record.kindLabel} />
             <span className="font-medium">{title}</span>
             {record.is_draft && (
-              <span className="pill pill-honey">
+              <span className="chip chip-status chip-honey">
                 <IconEyeOff size={12} />
                 Draft
               </span>

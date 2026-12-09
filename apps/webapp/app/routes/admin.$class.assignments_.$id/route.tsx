@@ -443,7 +443,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           </>
         )}
         <span className="font-semibold text-ink-1">{assignment.title}</span>
-        <span className={`pill ml-1 ${assignment.is_published ? 'pill-mint' : 'pill-honey'}`}>
+        <span className={`chip chip-status ml-1 ${assignment.is_published ? 'chip-mint' : 'chip-honey'}`}>
           {assignment.is_published ? 'Published' : 'Draft'}
         </span>
       </nav>

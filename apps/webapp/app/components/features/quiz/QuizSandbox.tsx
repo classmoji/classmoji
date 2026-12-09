@@ -393,12 +393,12 @@ function SandboxFooter({
     return (
       <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="quiz-sandbox-frozen">
         {submitted ? (
-          <span className="pill pill-capsule pill-mint inline-flex items-center gap-1">
+          <span className="pill pill-mint inline-flex items-center gap-1">
             <LockOutlined />
             Attempt {submitted.attempt} submitted
           </span>
         ) : (
-          <span className="pill pill-capsule pill-honey">Not submitted</span>
+          <span className="pill pill-honey">Not submitted</span>
         )}
         {seededFrom !== null ? (
           <span className="text-xs text-gray-500 dark:text-gray-400">

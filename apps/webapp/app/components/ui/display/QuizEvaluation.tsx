@@ -185,14 +185,14 @@ const QuizEvaluation = ({
                   <ClockCircleOutlined style={{ marginRight: 4 }} />
                   Time:
                 </Text>
-                <span className="pill pill-capsule pill-neutral">
+                <span className="pill pill-neutral">
                   Total: {formatDuration(focusMetrics.totalMs)}
                 </span>
-                <span className="pill pill-capsule pill-mint">
+                <span className="pill pill-mint">
                   Focused: {formatDuration(focusMetrics.focusedMs)}
                 </span>
                 <span
-                  className={`pill pill-capsule pill-${
+                  className={`pill pill-${
                     focusMetrics.percentage > 98
                       ? 'mint'
                       : focusMetrics.percentage >= 90

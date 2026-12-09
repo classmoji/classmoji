@@ -799,7 +799,7 @@ const AssignmentFormModal = ({
                   <span className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2">
                       <span className="font-medium">{t.full_name}</span>
-                      {t.private && <span className="pill pill-honey">Private</span>}
+                      {t.private && <span className="chip chip-status chip-honey">Private</span>}
                     </span>
                     <span className="text-xs text-ink-3">
                       {Number(t.stargazers_count) > 0 && `⭐${t.stargazers_count} `}

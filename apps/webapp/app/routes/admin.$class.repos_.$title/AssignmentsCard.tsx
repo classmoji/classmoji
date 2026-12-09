@@ -84,7 +84,7 @@ const AssignmentsCard = ({
                 <span className="text-xs text-ink-2 whitespace-nowrap">Grades released</span>
               )
             )}
-            <span className={`pill shrink-0 ${a.is_published ? 'pill-mint' : 'pill-honey'}`}>
+            <span className={`chip chip-status shrink-0 ${a.is_published ? 'chip-mint' : 'chip-honey'}`}>
               {a.is_published ? 'Published' : 'Draft'}
             </span>
             {canEdit && (

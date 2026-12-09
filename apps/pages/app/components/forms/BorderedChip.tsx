@@ -4,14 +4,14 @@
  * lowercase, 0.7rem/500 — for a form's own Access and Status badges
  * (`forms/admin/list.tsx` and `forms/admin/builder.tsx`).
  *
- * Reads the shared hue tokens directly via `style`, not the real `.pill`
+ * Reads the shared hue tokens directly via `style`, not the real `.chip`
  * class: this app can't load components.css (see the tokens note in
  * app/styles/tailwind.css), so `HUE_TOKENS` below is the one place that maps
  * a hue name to its `var(--<hue>-*)` triple — add a hue here, not at each
  * call site.
  */
 
-export type PillTokens = { bg: string; ink: string; bord: string };
+export type ChipTokens = { bg: string; ink: string; bord: string };
 
 export const HUE_TOKENS = {
   mint: { bg: 'var(--mint-bg)', ink: 'var(--mint-ink)', bord: 'var(--mint-bord)' },
@@ -22,17 +22,17 @@ export const HUE_TOKENS = {
     ink: 'var(--chip-neutral-ink)',
     bord: 'var(--chip-neutral-border)',
   },
-} as const satisfies Record<string, PillTokens>;
+} as const satisfies Record<string, ChipTokens>;
 
 export type Hue = keyof typeof HUE_TOKENS;
 
-export function BorderedPill({
+export function BorderedChip({
   tokens,
   children,
   className = '',
   ...rest
 }: {
-  tokens: PillTokens;
+  tokens: ChipTokens;
   children: React.ReactNode;
   className?: string;
 } & React.HTMLAttributes<HTMLSpanElement>) {
@@ -47,4 +47,4 @@ export function BorderedPill({
   );
 }
 
-export default BorderedPill;
+export default BorderedChip;

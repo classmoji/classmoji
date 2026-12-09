@@ -430,7 +430,7 @@ export const getEventTypeLightBg = (eventType: string) => `event-bg-${eventTypeH
 export const getEventTypeDarkText = (eventType: string) => `event-ink-${eventTypeHue(eventType)}`;
 
 /**
- * The bordered `.pill-<hue>` variant for an event type (combine with the
- * base `.pill` class), for the legend/filter and the event-type picker.
+ * The bordered `.chip-<hue>` variant for an event type (combine with
+ * `chip chip-status`), for the legend/filter and the event-type picker.
  */
-export const getEventTypePillClass = (eventType: string) => `pill-${eventTypeHue(eventType)}`;
+export const getEventTypeChipClass = (eventType: string) => `chip-${eventTypeHue(eventType)}`;

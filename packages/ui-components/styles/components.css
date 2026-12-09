@@ -31,13 +31,14 @@
   box-shadow: var(--shadow-card);
 }
 
-/* Chip — the Tag shape of the chip color system: the same bordered
-   rounded-rect box as .pill (5px radius, weight 500), content shown in its
-   own case (Title Case, e.g. "Owner") instead of forced all-caps — the
-   original all-caps/bold/tracked version read as too heavy next to the two
-   Pill styles, so this lighter typographic treatment replaced it
-   2026-12-08. .pill still forces lowercase, so that's what tells the two
-   apart now, not the box. See packages/ui-components/DESIGN.md. */
+/* Chip — the bordered rounded-rect shape of the chip color system: 5px
+   radius, weight 500, border at 40%/45% opacity. Two case variants share
+   this one box: plain .chip shows its content's own case (Title Case, e.g.
+   "Owner") for a fixed/categorical label (content kind, role, submission
+   mode); .chip-status forces lowercase for the thing's own entity-level
+   state (Published/Draft, Public/Private, Archived, a membership's Active/
+   Pending/No account, a quiz's own no-new-attempts flag). See
+   packages/ui-components/DESIGN.md. */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -51,13 +52,21 @@
   white-space: nowrap;
   font-family: var(--font-sans);
 }
+.chip-status {
+  text-transform: lowercase;
+}
 .chip-quiz,
-.chip-extra-credit {
+.chip-extra-credit,
+.chip-done,
+.chip-student,
+.chip-mint {
   background: var(--mint-bg);
   color: var(--mint-ink);
   border-color: var(--mint-bord);
 }
-.chip-asgn {
+.chip-asgn,
+.chip-submitted,
+.chip-amber {
   background: var(--amber-bg);
   color: var(--amber-ink);
   border-color: var(--amber-bord);
@@ -66,125 +75,86 @@
    their own real hues, grouped with Lecture/Assistant and Teacher/Form below
    rather than invented. */
 .chip-lect,
-.chip-push {
+.chip-push,
+.chip-assistant,
+.chip-lab,
+.chip-indigo {
   background: var(--indigo-bg);
   color: var(--indigo-ink);
   border-color: var(--indigo-bord);
 }
-.chip-proj {
+.chip-proj,
+.chip-owner,
+.chip-danger,
+.chip-rose {
   background: var(--rose-bg);
   color: var(--rose-ink);
   border-color: var(--rose-bord);
 }
-.chip-mod {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border-color: var(--accent-soft-2);
-}
-.chip-lab {
-  background: var(--indigo-bg);
-  color: var(--indigo-ink);
-  border-color: var(--indigo-bord);
-}
-/* Role badges (Tag-shaped; Owner=Rose, Teacher=Orchid, Assistant=Indigo,
-   Student=Mint, Pending=Honey — shared with the webapp's RoleTag). */
-.chip-owner {
-  background: var(--rose-bg);
-  color: var(--rose-ink);
-  border-color: var(--rose-bord);
-}
-/* Teacher role, Form/Slides content and the "issue" submission-mode tag —
-   all Orchid, one rule. The "Pro"/"Maintainer" marker is Orchid too, but
-   Pill-shaped now (.pill-orchid, not .chip-pro — Plan/entitlement badges are
-   a status, not a fixed label). */
-.chip-teacher,
-.chip-form,
-.chip-issue {
-  background: var(--orchid-bg);
-  color: var(--orchid-ink);
-  border-color: var(--orchid-bord);
-}
-.chip-assistant {
-  background: var(--indigo-bg);
-  color: var(--indigo-ink);
-  border-color: var(--indigo-bord);
-}
-/* A danger/decline/delete indicator (banned, rejected, deleted) — one Rose
-   variant shared by every such use, not one named "late" (Warning and Late
-   merged into Amber; this admin-only variant was never actually about
-   lateness, see git history). */
-.chip-danger {
-  background: var(--rose-bg);
-  color: var(--rose-ink);
-  border-color: var(--rose-bord);
-}
-.chip-done,
-.chip-student {
-  background: var(--mint-bg);
-  color: var(--mint-ink);
-  border-color: var(--mint-bord);
-}
-.chip-locked {
-  background: var(--chip-neutral-bg);
-  color: var(--chip-neutral-ink);
-  border-color: var(--chip-neutral-border);
-}
-.chip-upcoming {
-  background: var(--chip-neutral-bg);
-  color: var(--chip-neutral-ink);
-  border-color: var(--chip-neutral-border);
-}
+.chip-mod,
 .chip-inprog {
   background: var(--accent-soft);
   color: var(--accent-ink);
   border-color: var(--accent-soft-2);
 }
-.chip-submitted {
-  background: var(--amber-bg);
-  color: var(--amber-ink);
-  border-color: var(--amber-bord);
+/* Teacher role, Form/Slides content and the "issue" submission-mode tag —
+   all Orchid, one rule. The "Pro"/"Maintainer" marker is Orchid too, as a
+   Pill (.pill-orchid, not a Chip — a status, not a fixed label). */
+.chip-teacher,
+.chip-form,
+.chip-issue,
+.chip-orchid {
+  background: var(--orchid-bg);
+  color: var(--orchid-ink);
+  border-color: var(--orchid-bord);
 }
-.chip-ghost {
+.chip-locked,
+.chip-upcoming,
+.chip-ghost,
+.chip-neutral {
   background: var(--chip-neutral-bg);
   color: var(--chip-neutral-ink);
   border-color: var(--chip-neutral-border);
 }
-/* Honey's bordered fill (.chip-pending, .pill-honey below) reads a touch dark
-   next to the Tag/Pill box's thin border — a hair lighter here than the
-   shared --honey-bg; .pill-capsule.pill-honey and the event-type colors
-   (--event-bg-honey) restore the unchanged shared token, see each below. */
-.chip-pending {
+/* Honey's fill here reads a touch dark next to Chip's thin border — a hair
+   lighter than the shared --honey-bg. Pill (below) and the event-type
+   colors (--event-bg-honey) read the unchanged token directly instead. */
+.chip-pending,
+.chip-honey {
   background: oklch(97.6% 0.036 90.9);
   color: var(--honey-ink);
   border-color: var(--honey-bord);
 }
-html.dark .chip-pending {
+html.dark .chip-pending,
+html.dark .chip-honey {
   background: oklch(85% 0.19 85 / 26%);
 }
+/* Teal is otherwise scoped to EventChip, never offered for Tag/Role/Status
+   use — this is that same calendar domain (the event-type picker and
+   legend), not a general-purpose 8th hue. */
+.chip-teal {
+  background: var(--teal-bg);
+  color: var(--teal-ink);
+  border-color: var(--teal-bord);
+}
 
-/* Pill — the bordered rounded-rect shape, shared with .chip (see its
-   comment): same box, same weight. Forced lowercase is now the only thing
-   that still sets the two apart (.chip shows its content's own case,
-   Title Case by convention). Still named .pill/.pill-<hue> for now, not
-   renamed (see UI cleanup plan). Color-only variants read the same tokens
-   .chip-* does, so a token edit updates both shapes from one place.
-   Reserved for single, coarse, per-row workflow states (Published/Draft/
-   Open/Closed/Scheduled) — a table with several of these packed into one
-   row (a quiz grading table's Late/Late waived/Adjusted/Regrade requested/
-   Missing) reads as too busy with this heavier bordered box; add
-   .pill-capsule below for those instead. */
+/* Pill — the borderless, fully-rounded shape of the chip color system, for
+   one student's or one submission's own coursework status: several packed
+   densely into one row (a quiz grading table's Late/Late waived/Adjusted/
+   Regrade requested/Missing) read as too busy in Chip's heavier bordered
+   box. `.pill` + `.pill-<hue>` — no Teal (EventChip/calendar only, and
+   always Chip-shaped there). See packages/ui-components/DESIGN.md. */
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 7px 4px;
-  border-radius: 5px;
+  padding: 1px 10px;
+  border-radius: 9999px;
+  border: none;
   font-size: 0.7rem;
-  font-weight: 500;
-  border: 1px solid transparent;
-  line-height: 1;
+  line-height: 1.6;
   text-transform: lowercase;
-  white-space: nowrap;
+  letter-spacing: normal;
   font-family: var(--font-sans);
 }
 .pill-neutral {
@@ -192,18 +162,23 @@ html.dark .chip-pending {
   color: var(--chip-neutral-ink);
   border-color: var(--chip-neutral-border);
 }
+/* The unlightened --honey-bg: several pills packed into one row should read
+   the same Honey as every other hue there (Chip's own fill is a touch
+   lighter, see above, since it reads dark next to Chip's thin border). */
 .pill-honey {
-  background: oklch(97.6% 0.036 90.9);
+  background: var(--honey-bg);
   color: var(--honey-ink);
   border-color: var(--honey-bord);
 }
-html.dark .pill-honey {
-  background: oklch(85% 0.19 85 / 26%);
-}
+/* The antd-matched --mint-bg reads almost white at this borderless size, so
+   Mint's fill is a touch darker here than Chip's own --mint-bg. */
 .pill-mint {
-  background: var(--mint-bg);
+  background: oklch(96.5% 0.035 128.7);
   color: var(--mint-ink);
   border-color: var(--mint-bord);
+}
+html.dark .pill-mint {
+  background: oklch(78% 0.184 133.5 / 18%);
 }
 .pill-amber {
   background: var(--amber-bg);
@@ -224,46 +199,6 @@ html.dark .pill-honey {
   background: var(--orchid-bg);
   color: var(--orchid-ink);
   border-color: var(--orchid-bord);
-}
-/* Teal is otherwise scoped to EventChip, never offered for Tag/Role/Status
-   use — this is that same calendar domain (the event-type picker and
-   legend), not a general-purpose 8th hue. */
-.pill-teal {
-  background: var(--teal-bg);
-  color: var(--teal-ink);
-  border-color: var(--teal-bord);
-}
-
-/* Pill, capsule shape — the ORIGINAL borderless, fully-rounded Pill look,
-   kept for dense/clustered status indicators: several in one table row
-   (Late, Late waived, Adjusted, Regrade requested, Missing on a quiz
-   grading table) read as too busy in .pill's heavier bordered box. Combine
-   with .pill and a .pill-<hue> exactly like .pill alone: `pill pill-capsule
-   pill-amber`. Overrides only shape — color still comes from .pill-<hue>. */
-.pill-capsule {
-  padding: 1px 10px;
-  border-radius: 9999px;
-  border: none;
-  font-size: 0.7rem;
-  line-height: 1.6;
-  text-transform: lowercase;
-  letter-spacing: normal;
-}
-/* Capsule-only: the antd-matched --mint-bg reads almost white at this
-   borderless size, so Mint's capsule fill is a touch darker here — the
-   bordered .pill-mint and .chip-mint keep the shared token untouched. */
-.pill-capsule.pill-mint {
-  background: oklch(96.5% 0.035 128.7);
-}
-html.dark .pill-capsule.pill-mint {
-  background: oklch(78% 0.184 133.5 / 18%);
-}
-/* Capsule-only: restores the shared --honey-bg, undoing .pill-honey's
-   bordered-only lightened fill above — several capsules packed into one row
-   (e.g. a quiz grading table) should still read the same Honey as every
-   other hue there. */
-.pill-capsule.pill-honey {
-  background: var(--honey-bg);
 }
 
 /* Event-type colors (calendar: EventCard's fill/border/text and the drag
