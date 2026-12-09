@@ -1,4 +1,3 @@
-import { Fragment } from 'react';
 import { Alert, Card, Space, Tag, Tooltip, Typography } from 'antd';
 import {
   BulbOutlined,
@@ -79,15 +78,12 @@ export function QuestionCounts({ result }: { result: QuestionResultView }) {
       className="mt-1 text-xs text-gray-500 dark:text-gray-400"
       data-testid="quiz-result-question-counts"
     >
-      {/* Each count stays on one line; the separators between them are where
-          the line breaks in a narrow question card. */}
-      {items.map(([label, value], i) => (
-        <Fragment key={label}>
-          {i > 0 ? ' · ' : ''}
-          <span className="whitespace-nowrap">
-            {label} {value}
-          </span>
-        </Fragment>
+      {/* One count per line, with no separators: a question card is about
+          140px wide, too narrow for two counts side by side. */}
+      {items.map(([label, value]) => (
+        <div key={label} className="whitespace-nowrap">
+          {label} {value}
+        </div>
       ))}
     </div>
   );

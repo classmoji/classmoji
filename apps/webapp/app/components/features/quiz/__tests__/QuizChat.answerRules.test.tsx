@@ -334,27 +334,40 @@ describe('the results panel', () => {
       ],
     }) as never;
 
-  it("shows staff each question's answers given, messages and hints used", async () => {
+  // The counts as the card lays them out: one line per block child. Text
+  // outside those lines (a separator between them) would fail the check
+  // that the lines make up all of the text.
+  const countLines = () => {
+    const counts = container.querySelector('[data-testid="quiz-result-question-counts"]')!;
+    const lines = [...counts.children].map(line => {
+      expect(line.tagName).toBe('DIV');
+      return line.textContent;
+    });
+    expect(counts.textContent).toBe(lines.join(''));
+    return lines;
+  };
+
+  it("shows staff each question's answers given, messages and hints used, one per line", async () => {
     await act(async () =>
       root.render(
         <QuizResults evaluation={record({ answers_given: 3, messages_sent: 5, hints_used: 2 })} />
       )
     );
-    expect(
-      container.querySelector('[data-testid="quiz-result-question-counts"]')?.textContent
-    ).toBe('Answers given 3 · Messages 5 · Hints used 2');
+    expect(countLines()).toEqual(['Answers given 3', 'Messages 5', 'Hints used 2']);
   });
 
-  it('breaks the counts between items, so a narrow question card holds them', async () => {
-    await act(async () =>
-      root.render(
-        <QuizResults evaluation={record({ answers_given: 3, messages_sent: 5, hints_used: 2 })} />
-      )
-    );
-    const counts = container.querySelector('[data-testid="quiz-result-question-counts"]')!;
-    const unbreakable = [...counts.querySelectorAll('.whitespace-nowrap')].map(s => s.textContent);
-    // One unbreakable piece per count; every separator sits between them.
-    expect(unbreakable).toEqual(['Answers given 3', 'Messages 5', 'Hints used 2']);
+  it('puts no separator at the start or end of any line, whichever counts there are', async () => {
+    for (const counts of [
+      { answers_given: 3, messages_sent: 5, hints_used: 2 },
+      { answers_given: 1, hints_used: 0 },
+      { messages_sent: 4 },
+    ]) {
+      await act(async () => root.render(<QuizResults evaluation={record(counts)} />));
+      for (const line of countLines()) {
+        expect(line).toBe(line!.trim());
+        expect(line).not.toMatch(/^[·•|,–-]|[·•|,–-]$/);
+      }
+    }
   });
 
   it('lets the evaluation title wrap, and its header control move under it', async () => {
