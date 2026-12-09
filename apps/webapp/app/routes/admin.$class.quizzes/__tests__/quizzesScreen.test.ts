@@ -40,6 +40,7 @@ vi.mock('react-router', async importOriginal => ({
 // cell and the New button reduced to markers.
 vi.mock('~/components', async () => ({
   TableActionButtons: (await import('../../../components/ui/buttons/TableActionButtons')).default,
+  RowActionButton: (await import('../../../components/ui/buttons/RowActionButton')).default,
   EditableCell: () => createElement('span', { 'data-testid': 'weight-editable' }),
   ButtonNew: ({ children }: { children?: React.ReactNode }) =>
     createElement('button', { type: 'button', 'data-testid': 'new-quiz' }, children),

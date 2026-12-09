@@ -34,7 +34,7 @@ const TableActionButtons = ({
   const size = 17;
 
   return (
-    <div className="flex gap-3 items-center whitespace-nowrap">
+    <div className="flex gap-4 items-center whitespace-nowrap">
       {onView && (
         // eslint-disable-next-line jsx-a11y/interactive-supports-focus -- pre-existing, kept as found when lint moved to oxlint
         <div

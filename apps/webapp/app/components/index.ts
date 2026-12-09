@@ -3,6 +3,7 @@ import ButtonFilter from './ui/buttons/ButtonFilter';
 import ButtonNew from './ui/buttons/ButtonNew';
 import ExternalLink from './ui/buttons/ExternalLink';
 import LateOverrideButton, { QuizLateWaiverButton } from './ui/buttons/LateOverrideButton';
+import RowActionButton from './ui/buttons/RowActionButton';
 import TableActionButtons from './ui/buttons/TableActionButtons';
 
 import CardContainer from './ui/cards/CardContainer';
@@ -73,6 +74,7 @@ export {
   ExternalLink,
   LateOverrideButton,
   QuizLateWaiverButton,
+  RowActionButton,
   TableActionButtons,
 
   // UI Components - Cards

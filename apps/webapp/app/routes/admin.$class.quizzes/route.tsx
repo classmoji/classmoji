@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
 import { useFetcher, useLocation, useNavigate, useParams, Outlet } from 'react-router';
 import { useCallout } from '@classmoji/ui-components';
-import { Table, Button, Typography, Tag, Space, Tooltip, Popconfirm } from 'antd';
+import { Table, Button, Typography, Tag, Space, Popconfirm } from 'antd';
 import { IconSend, IconBook, IconTrash } from '@tabler/icons-react';
 import { IconCalendar } from '~/components/ui/display/tablerIcons';
-import { TableActionButtons, EditableCell, ButtonNew } from '~/components';
+import { TableActionButtons, RowActionButton, EditableCell, ButtonNew } from '~/components';
 import { ClassmojiService, QuizAccessError } from '@classmoji/services';
 import {
   canAuthorQuiz,
@@ -33,7 +33,6 @@ import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import type { Route } from './+types/route';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import type React from 'react';
-import type { IconProps } from '@tabler/icons-react';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 const { Text } = Typography;
@@ -120,14 +119,6 @@ interface AdminQuiz {
   attemptStatus: string | null;
   userAttempt: Record<string, unknown> | null;
   [key: string]: unknown;
-}
-
-interface ActionButtonProps {
-  icon: React.ComponentType<IconProps>;
-  tooltip: string;
-  color?: string;
-  onClick?: () => void;
-  popconfirmProps?: Record<string, unknown>;
 }
 
 export async function loader({ params, request }: Route.LoaderArgs) {
@@ -647,35 +638,6 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
     navigate(`/${rolePrefix}/${classSlug}/quizzes/${quiz.id}`);
   };
 
-  const ActionButton = ({
-    icon: Icon,
-    tooltip,
-    color = 'gray',
-    onClick,
-    popconfirmProps,
-  }: ActionButtonProps) => {
-    const button = (
-      <Button
-        type="text"
-        icon={<Icon size={16} />}
-        onClick={onClick}
-        className={`hover:bg-${color}-50`}
-        style={{ color: `var(--${color}-500)` }}
-        size="small"
-      />
-    );
-
-    if (popconfirmProps) {
-      return (
-        <Popconfirm {...popconfirmProps} title={popconfirmProps.title as string}>
-          <Tooltip title={tooltip}>{button}</Tooltip>
-        </Popconfirm>
-      );
-    }
-
-    return <Tooltip title={tooltip}>{button}</Tooltip>;
-  };
-
   const columns = [
     {
       title: 'Quiz Name',
@@ -792,10 +754,9 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
           deleteConfirmDescription={deleteQuizCopy(record.moduleTitle)}
         >
           {canAuthor && record.status === 'DRAFT' && (
-            <ActionButton
+            <RowActionButton
               icon={IconSend}
-              tooltip="Publish Quiz"
-              color="green"
+              label="Publish"
               popconfirmProps={{
                 title: 'Publish Quiz',
                 description: publishQuizCopy(record.releaseAt),
