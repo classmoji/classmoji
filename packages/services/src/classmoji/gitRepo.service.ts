@@ -10,6 +10,7 @@ import {
   SUBMISSION_DELETE_TX,
   deletedSubmissionRowsAuditData,
 } from './gitRepoAssignment.service.ts';
+import { isScopedId } from './scopedId.ts';
 
 interface RepositoryCreatePayload {
   repositoryId: string;
@@ -262,9 +263,6 @@ export const deleteById = async (repoId: string) => {
     },
   });
 };
-
-/** A usable id for a scoped `where`: a non-empty string, nothing else. */
-const isScopedId = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
 /**
  * How many student and team repos one Repository has in a classroom: the repos

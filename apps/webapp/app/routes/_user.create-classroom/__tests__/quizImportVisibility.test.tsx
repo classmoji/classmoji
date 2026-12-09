@@ -182,6 +182,7 @@ describe('repository picker and review — quizzes without the runtime, the Free
         },
         selectedModules: new Map([['repo-1', { includeQuizzes: false }]]),
         quizzesOffered,
+        backgroundAvailable: false,
         onPro,
       })
     );
@@ -324,6 +325,7 @@ describe('the quiz count on both steps: what the server copies, a repository pic
           selectedModules,
           importSelections,
           quizzesOffered,
+          backgroundAvailable: false,
           onPro: true,
         })
       ),
@@ -460,6 +462,7 @@ describe('the Forms option (#1127: form definitions are copied, never responses)
         selectedModules: new Map(),
         importSelections: SELECTIONS,
         quizzesOffered: true,
+        backgroundAvailable: false,
         onPro: true,
       })
     );
@@ -475,6 +478,7 @@ describe('the Forms option (#1127: form definitions are copied, never responses)
         selectedModules: new Map(),
         importSelections: { ...SELECTIONS, forms: false },
         quizzesOffered: true,
+        backgroundAvailable: false,
         onPro: true,
       })
     );

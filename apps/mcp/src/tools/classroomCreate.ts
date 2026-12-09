@@ -536,6 +536,8 @@ async function resolveImport(
   const inSource = new Set(source.repositories.map(r => r.id));
   let repositories: ImportConfig['repositories'];
   if (input.repositories === 'all') {
+    // Without their quizzes, as the tool says; the plan's quizzes-left note
+    // counts them (`quizzesLeftBehind`).
     repositories = source.repositories.map(r => ({ id: r.id, includeQuizzes: false }));
   } else {
     const picked = input.repositories ?? [];
@@ -696,6 +698,8 @@ const importPlanAnswer = (planned: ImportPlan) => ({
   content: toolSwitchNames(IMPORT_CONTENT, planned.content),
   counts: {
     repositories: planned.counts.repositories,
+    // The picked repositories' assignments, not quiz or form ones: the count
+    // the job calls `assignments`. Its key stays as clients already read it.
     repository_assignments: planned.counts.repositoryAssignments,
     quizzes: planned.counts.quizzes,
     forms: planned.counts.forms,
@@ -706,7 +710,9 @@ const importPlanAnswer = (planned: ImportPlan) => ({
     calendar_events: planned.counts.calendarEvents,
     grade_mappings: planned.counts.gradeMappings,
   },
-  warnings: planned.warnings,
+  // As the job view hands them over (a forecast template warning names a
+  // repository from the source's rows): at most so many, each cut.
+  warnings: ClassmojiService.classroomImport.agentWarnings(planned.warnings),
   runs_in_background: planned.runsInBackground,
   background_available: planned.backgroundAvailable,
 });
@@ -760,8 +766,10 @@ function dryRunAnswer(plan: CreatePlan, args: ClassroomCreateArgs, notes: string
  * A Github dry run for an organization Classmoji has not recorded yet: the
  * create would record it first (a write a dry run never makes), so its other
  * checks wait for the create. The import's plan reads the organization only
- * for its project template notes (an unrecorded one is not the source's), so
- * it is planned here by the same services the create runs
+ * for its project template notes (an unrecorded one is not the source's) and
+ * its login, where the template copies would go (`installation.login`, the
+ * login the create records), so it is planned here by the same services the
+ * create runs
  * (`classroomImport.prepare`, then `planImport`).
  */
 async function unrecordedOrganizationAnswer(
@@ -785,6 +793,7 @@ async function unrecordedOrganizationAnswer(
     const plan = await ClassmojiService.classroomImport.planImport(prepared.state, userId, {
       provider: 'GITHUB',
       organizationId: null,
+      login,
     });
     if ('error' in plan) {
       throw await createRefusalError({ ok: false, reason: 'import_refused', message: plan.error });
@@ -826,7 +835,8 @@ async function createdAnswer(
       ? {
           source: importSource,
           job,
-          warnings: outcome.importWarnings,
+          // Bounded as the dry run's are (`agentWarnings`).
+          warnings: ClassmojiService.classroomImport.agentWarnings(outcome.importWarnings),
           unreachable_source:
             outcome.unreachableSourceOrg === null
               ? null
@@ -992,7 +1002,8 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
     'Classmoji app installed; for one Classmoji has not recorded yet, a dry run plans only ' +
     'the import. Gitlab: gitlab_group_id from the options. import.source is ' +
     "'org/slug' from import_sources. import.repositories defaults to none: ask the user " +
-    "which to bring (ids from classroom_create_options with source) or pass 'all'. Settings " +
+    "which to bring (ids from classroom_create_options with source) or pass 'all', which " +
+    'brings none of their quizzes: list each with include_quizzes: true for those. Settings ' +
     'default on except api_keys and calendar; content defaults on. A committed call returns ' +
     'the classroom and, with an import, its job: poll import_job_get until it ends. The same ' +
     'name again within 15 minutes returns the classroom already made (already_created); ' +
@@ -1074,7 +1085,8 @@ export const classroomCreateTool: ToolDefinition<ClassroomCreateArgs> = {
           ])
           .optional()
           .describe(
-            "Repositories to copy with their assignments: a list, or 'all'; none by default"
+            "Repositories to copy with their assignments: a list, or 'all' (without their " +
+              'quizzes); none by default'
           ),
         settings: switchesSchema(
           Object.keys(IMPORT_SETTINGS) as SettingName[],

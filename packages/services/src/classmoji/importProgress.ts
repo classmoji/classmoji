@@ -643,6 +643,78 @@ export const FORM_SCOPE_WIDENED_NOTE =
 export const SOURCE_SETTINGS_MISSING_NOTE =
   'The source classroom has no settings saved, so no settings were copied.';
 
+/** How every note of the quizzes an import leaves behind starts (`isImportNote` tells it by that). */
+export const QUIZZES_LEFT_NOTE_PREFIX = 'Quizzes not copied: ';
+
+/**
+ * The note an import adds where quiz import is offered when its selection
+ * leaves some of the source's quizzes behind (`quizzesLeftBehind` in
+ * `@classmoji/utils`, the rule `quizzesToImport` counts by): how many, and for
+ * each cause what would bring them. A repository picked without its quizzes
+ * (include them); placed in modules not copied (copy the modules); and when
+ * nothing in the selection copies quizzes, every one outside the picked
+ * repositories (copying the modules brings them all). Those the rest of the
+ * selection would copy but did not get one reason, first: the source's
+ * quizzes switch, copied with its feature and appearance settings (the web's
+ * "Features & appearance", the MCP's `features`); quizzes switched off in the
+ * new class; or a copy that could not be made (`quizzesLeftForCommit`). While
+ * the source's switch is copied off, the other causes' advice says "also":
+ * it brings nothing alone. Null when nothing is left. A note, not a skipped
+ * item. Built from counts only, under the job view's 300-character cut for
+ * any reachable combination.
+ */
+export function quizzesLeftBehindNote(
+  left: {
+    total: number;
+    ofRepositoriesWithout: number;
+    placed: number;
+    inNoModule: number;
+    /** Absent counts as none, as for the three after it. */
+    switchedOff?: number;
+    sourceSwitchOff?: boolean;
+    classSwitchedOff?: number;
+    notCopied?: number;
+  } | null
+): string | null {
+  if (!left) return null;
+  const switchedOff = left.switchedOff ?? 0;
+  const classSwitchedOff = left.classSwitchedOff ?? 0;
+  const notCopied = left.notCopied ?? 0;
+  const also = left.sourceSwitchOff ? 'also ' : '';
+  const outside = left.inNoModule > 0 ? left.placed + left.inNoModule : 0;
+  const others = [
+    left.ofRepositoriesWithout > 0
+      ? `${left.ofRepositoriesWithout} on repositories picked without their quizzes ` +
+        `(${also}include their quizzes)`
+      : null,
+    outside > 0
+      ? `${outside} outside the picked repositories (${also}copy the modules)`
+      : left.placed > 0
+        ? `${left.placed} placed in modules (${also}copy the modules)`
+        : null,
+  ].filter((part): part is string => part !== null);
+  const parts = [
+    switchedOff > 0
+      ? `${switchedOff} kept off by the source's quizzes switch (leave out its feature ` +
+        'and appearance settings)'
+      : left.sourceSwitchOff && others.length > 0
+        ? 'quizzes are off in the source (leave out its feature and appearance settings)'
+        : null,
+    classSwitchedOff > 0 ? `${classSwitchedOff} because this class has quizzes switched off` : null,
+    notCopied > 0 ? `${notCopied} that could not be copied` : null,
+    ...others,
+  ].filter((part): part is string => part !== null);
+  if (switchedOff + classSwitchedOff + notCopied === 0 && others.length === 0) return null;
+  const count =
+    switchedOff +
+    classSwitchedOff +
+    notCopied +
+    left.ofRepositoriesWithout +
+    left.placed +
+    left.inNoModule;
+  return `${QUIZZES_LEFT_NOTE_PREFIX}${count} of the source's ${left.total}: ${parts.join('; ')}.`;
+}
+
 /**
  * `FREE_PLAN_COPY_NOTE` as jobs stored it before forms were copied. Notes are
  * told apart by their exact text, so a job that holds this wording keeps it as
@@ -671,11 +743,13 @@ export const IMPORT_NOTES: readonly string[] = [
 /**
  * Whether a stored job warning is a note rather than an item that failed or
  * was skipped: one of `IMPORT_NOTES`, or a project template note
- * (`isProjectTemplateNote`), which names its repository and so is told apart
- * by how it starts.
+ * (`isProjectTemplateNote`) or a quizzes-left note (`quizzesLeftBehindNote`),
+ * which carry names or counts and so are told apart by how they start.
  */
 export const isImportNote = (warning: unknown): boolean =>
-  (typeof warning === 'string' && IMPORT_NOTES.includes(warning)) || isProjectTemplateNote(warning);
+  (typeof warning === 'string' &&
+    (IMPORT_NOTES.includes(warning) || warning.startsWith(QUIZZES_LEFT_NOTE_PREFIX))) ||
+  isProjectTemplateNote(warning);
 
 /**
  * `warnings` with `note` in it exactly once: kept where it is when already

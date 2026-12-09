@@ -13,16 +13,18 @@ vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
 vi.mock('../../content/ContentService.ts', () => ({ ContentService: {} }));
 vi.mock('../../git/index.ts', () => ({ getGitProvider: vi.fn() }));
 
+const { lookupKnownTemplate, templateNameCandidates, parseSecondaryRateLimit } =
+  await import('../templateImport.service.ts');
+// The rule the copy phase, the plan and the create wizard share.
 const {
   parseTemplateRef,
   formatTemplateRef,
   templateRefKey,
   groupTemplateRefs,
-  lookupKnownTemplate,
-  templateNameCandidates,
   formatWarning,
-  parseSecondaryRateLimit,
-} = await import('../templateImport.service.ts');
+  templateCopyForecast,
+  templateReaderFor,
+} = await import('@classmoji/utils/import-templates');
 
 describe('parseTemplateRef', () => {
   it('splits the canonical owner-qualified form the repo form writes', () => {
@@ -182,6 +184,63 @@ describe('formatWarning', () => {
   });
 });
 
+describe('templateReaderFor: whose installation reads a template', () => {
+  const target = { provider: 'GITHUB', login: 'Target-Org' };
+  const source = { provider: 'GITHUB', login: 'source-org' };
+
+  it("reads the target's or the source's own templates, whatever their case", () => {
+    expect(templateReaderFor('target-org', target, source)).toBe(target);
+    expect(templateReaderFor('SOURCE-ORG', target, source)).toBe(source);
+  });
+
+  it('reads nothing of a third organization or a personal account', () => {
+    expect(templateReaderFor('elsewhere', target, source)).toBeNull();
+    expect(templateReaderFor('elsewhere', target, null)).toBeNull();
+  });
+
+  it("reads a Gitlab template in a group under the organization's, as that group", () => {
+    const group = { provider: 'GITLAB', login: 'school' };
+    expect(templateReaderFor('school/templates', group, null)).toEqual({
+      provider: 'GITLAB',
+      login: 'school/templates',
+    });
+    // A Github organization reads no deeper path.
+    expect(templateReaderFor('source-org/sub', target, source)).toBeNull();
+  });
+});
+
+describe('templateCopyForecast: what the template phase says before Github', () => {
+  const targetOrg = { provider: 'GITHUB', login: 'target-org' };
+  const sourceOrg = { provider: 'GITHUB', login: 'source-org' };
+
+  it('warns once per template no installation reads, in the words the phase uses', () => {
+    expect(
+      templateCopyForecast({
+        rows: [
+          { template: 'elsewhere/lab' },
+          { template: 'Elsewhere/LAB' },
+          { template: 'source-org/hw' },
+          // Bare: the source's own (the phase's fallback owner).
+          { template: 'starter' },
+          { template: null },
+        ],
+        sourceOrg,
+        targetOrg,
+      })
+    ).toEqual({
+      warnings: [
+        'template elsewhere/lab: not readable from target-org — keeping the original link',
+      ],
+      readable: 2,
+    });
+  });
+
+  it('keeps no more warnings than the phase does', () => {
+    const rows = Array.from({ length: 60 }, (_, n) => ({ template: `elsewhere/t${n}` }));
+    expect(templateCopyForecast({ rows, sourceOrg, targetOrg }).warnings).toHaveLength(50);
+  });
+});
+
 /**
  * parseSecondaryRateLimit encodes the fix for a real production stall: creating
  * ~14 template duplicates back-to-back tripped GitHub's secondary content-
@@ -296,33 +355,71 @@ describe('parseSecondaryRateLimit', () => {
 
 describe('lookupKnownTemplate', () => {
   const ref = { owner: 'src-org', name: 'lab1-template' };
+  const known = (sourceRef: string, newName: string, relinked = false) => ({
+    sourceRef,
+    newName,
+    relinked,
+  });
 
   it('returns the duplicate a previous run already made', () => {
     expect(
-      lookupKnownTemplate({ 'src-org/lab1-template': 'lab1-template-26w' }, ref, 'tgt-org')
-    ).toBe('lab1-template-26w');
+      lookupKnownTemplate(
+        { 'src-org/lab1-template': 'lab1-template-26w' },
+        ref,
+        'tgt-org',
+        'tgt-org'
+      )
+    ).toEqual(known('src-org/lab1-template', 'lab1-template-26w'));
   });
 
-  it('matches case-insensitively — a missed match would duplicate the template twice', () => {
-    expect(lookupKnownTemplate({ 'SRC-ORG/Lab1-Template': 'lab1-26w' }, ref, 'tgt-org')).toBe(
-      'lab1-26w'
-    );
+  it('matches case-insensitively and hands back the key as recorded', () => {
+    expect(
+      lookupKnownTemplate({ 'SRC-ORG/Lab1-Template': 'lab1-26w' }, ref, 'tgt-org', 'tgt-org')
+    ).toEqual(known('SRC-ORG/Lab1-Template', 'lab1-26w'));
+  });
+
+  it('recognises a ref that already names the recorded copy, ignoring case', () => {
+    expect(
+      lookupKnownTemplate(
+        { 'src-org/lab1-template': 'Lab1-26w' },
+        { owner: 'TGT-ORG', name: 'lab1-26W' },
+        'tgt-org',
+        'tgt-org'
+      )
+    ).toEqual(known('src-org/lab1-template', 'Lab1-26w', true));
+    // A repository of that name under another owner is not the copy.
+    expect(
+      lookupKnownTemplate(
+        { 'src-org/lab1-template': 'lab1-26w' },
+        { owner: 'src-org', name: 'lab1-26w' },
+        'tgt-org',
+        'tgt-org'
+      )
+    ).toBeNull();
   });
 
   it('resolves a bare key against the fallback owner', () => {
-    expect(lookupKnownTemplate({ 'lab1-template': 'lab1-26w' }, ref, 'src-org')).toBe('lab1-26w');
+    expect(lookupKnownTemplate({ 'lab1-template': 'lab1-26w' }, ref, 'src-org', 'tgt-org')).toEqual(
+      known('lab1-template', 'lab1-26w')
+    );
     // Same bare key, but the fallback now names a different org — not a match.
-    expect(lookupKnownTemplate({ 'lab1-template': 'lab1-26w' }, ref, 'tgt-org')).toBeNull();
+    expect(
+      lookupKnownTemplate({ 'lab1-template': 'lab1-26w' }, ref, 'tgt-org', 'tgt-org')
+    ).toBeNull();
   });
 
   it('returns null for an unknown template, an absent map, or an empty name', () => {
-    expect(lookupKnownTemplate({ 'src-org/other': 'other-26w' }, ref, 'tgt-org')).toBeNull();
-    expect(lookupKnownTemplate(undefined, ref, 'tgt-org')).toBeNull();
-    expect(lookupKnownTemplate({}, ref, 'tgt-org')).toBeNull();
-    expect(lookupKnownTemplate({ 'src-org/lab1-template': '' }, ref, 'tgt-org')).toBeNull();
+    expect(
+      lookupKnownTemplate({ 'src-org/other': 'other-26w' }, ref, 'tgt-org', 'tgt-org')
+    ).toBeNull();
+    expect(lookupKnownTemplate(undefined, ref, 'tgt-org', 'tgt-org')).toBeNull();
+    expect(lookupKnownTemplate({}, ref, 'tgt-org', 'tgt-org')).toBeNull();
+    expect(
+      lookupKnownTemplate({ 'src-org/lab1-template': '' }, ref, 'tgt-org', 'tgt-org')
+    ).toBeNull();
   });
 
   it('ignores unusable keys instead of throwing', () => {
-    expect(lookupKnownTemplate({ '': 'x', 'a/b/c': 'y' }, ref, 'tgt-org')).toBeNull();
+    expect(lookupKnownTemplate({ '': 'x', 'a/b/c': 'y' }, ref, 'tgt-org', 'tgt-org')).toBeNull();
   });
 });

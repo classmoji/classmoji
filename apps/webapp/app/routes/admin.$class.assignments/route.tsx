@@ -9,6 +9,7 @@ import {
   type CourseworkType,
   type LinkedMaterial,
 } from '@classmoji/services';
+import { assignmentCreateIdsRefusal, isScopedId } from '@classmoji/services/scoped-id';
 import {
   requireClassroomAdmin,
   requireClassroomStaff,
@@ -260,7 +261,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const terms = gitTerms(classroom.git_organization?.provider === 'GITLAB');
 
-  const data = await request.json();
+  // A null body reads as an empty one; any other non-object has none of these
+  // fields.
+  const data = (await request.json()) ?? {};
 
   return namedAction(request, {
     // Tags are made where they are needed. A name that exists simply hands
@@ -290,6 +293,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         // creation, so update needs no matching check.
         if (assignmentData.type === 'QUIZ') {
           return { error: 'Add a quiz from the quiz form.' };
+        }
+        // An id that is not a string is refused before a repository is made
+        // below; the service checks the same rule again.
+        if (assignmentCreateIdsRefusal(assignmentData)) {
+          return { error: 'Failed to create assignment. Please try again.' };
         }
         // A feedback place the assignment cannot have is refused before
         // anything is made: a template or repository created below would
@@ -426,8 +434,10 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async update() {
+      // A JSON body can carry any value here; an assignment id is a string.
+      const id: unknown = data?.id;
+      if (!isScopedId(id)) return { error: 'Assignment not found.' };
       try {
-        const { id } = data;
         const updates = pickFields(data, UPDATE_FIELDS);
         // A quiz's assignment is written only where the classroom shows
         // quizzes; elsewhere this page lists none, so there is none to write.
@@ -478,9 +488,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async delete() {
+      const id: unknown = data?.id;
+      if (!isScopedId(id)) return { error: 'Assignment not found.' };
       try {
-        const target = await ClassmojiService.assignment.findByIdInClassroom(data.id, classroom.id);
-        await ClassmojiService.assignment.deleteInClassroom(data.id, classroom.id);
+        const target = await ClassmojiService.assignment.findByIdInClassroom(id, classroom.id);
+        await ClassmojiService.assignment.deleteInClassroom(id, classroom.id);
         await addClassroomAuditLog({
           request,
           classroomId: classroom.id,
@@ -488,7 +500,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           role: membership!.role,
           action: 'DELETE',
           resourceType: 'ASSIGNMENT',
-          resourceId: data.id,
+          resourceId: id,
           metadata: {
             tool: 'web:assignments.delete',
             title: target?.title ?? null,

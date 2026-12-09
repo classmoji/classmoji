@@ -59,6 +59,9 @@ export async function loadImportableClassrooms(
           // template may not work in another one (`projectTemplateNotes`).
           id: true,
           login: true,
+          // With the login, whose installation reads a template the import
+          // copies (`templateReaderFor`): the plan and the Review step read it.
+          provider: true,
         },
       },
       // Copied with the "features" settings group: when it says no, the new

@@ -503,6 +503,32 @@ export interface ImportModulesSummary {
 }
 
 /**
+ * How many quizzes `importModules` brings where quizzes are copied: those of
+ * the source modules' QUIZ assignments that `importBringsQuiz` keeps, less
+ * those an earlier phase copied (`alreadyCopied`, by source id). The create's
+ * answer says this number beside the quizzes it copied itself.
+ */
+export async function quizzesModulesBring(
+  sourceClassroomId: string,
+  {
+    alreadyCopied,
+    declinedQuizRepositoryIds,
+  }: { alreadyCopied: Record<string, string>; declinedQuizRepositoryIds: string[] }
+): Promise<number> {
+  const declined = new Set(declinedQuizRepositoryIds);
+  const assignments = await getPrisma().assignment.findMany({
+    where: { type: 'QUIZ', module: { classroom_id: sourceClassroomId } },
+    select: { quiz: { select: { id: true, repository_id: true } } },
+  });
+  const brought = new Set<string>();
+  for (const { quiz } of assignments) {
+    if (!quiz || !importBringsQuiz(quiz.repository_id, declined)) continue;
+    if (!Object.hasOwn(alreadyCopied, quiz.id)) brought.add(quiz.id);
+  }
+  return brought.size;
+}
+
+/**
  * Copy Module containers, their content items and their quizzes from a source
  * classroom into a target classroom. Modules are created unpublished. Item
  * ordering (position) is preserved. Items whose referenced resource was not

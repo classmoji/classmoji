@@ -64,6 +64,7 @@ vi.mock('@classmoji/services', async () => {
       classroomImport: {
         toAgentJobView: actual.ClassmojiService.classroomImport.toAgentJobView,
         agentText: actual.ClassmojiService.classroomImport.agentText,
+        agentWarnings: actual.ClassmojiService.classroomImport.agentWarnings,
         prepare: mocks.prepare,
         planImport: mocks.planImport,
       },
@@ -379,10 +380,12 @@ describe('classroom_create on Github', () => {
       'user-A',
       expect.objectContaining({ sourceClassroomId: 'x' })
     );
-    // An organization not recorded is not the source's (project template notes).
+    // An organization not recorded is not the source's (project template
+    // notes); its login is where the template copies go.
     expect(mocks.planImport).toHaveBeenCalledWith({ preparedFor: 'user-A' }, 'user-A', {
       provider: 'GITHUB',
       organizationId: null,
+      login: 'org-new',
     });
     expect(result).toMatchObject({
       would_create: null,
@@ -474,6 +477,30 @@ describe('classroom_create on Github', () => {
     const result = await callThroughRegistry(classroomCreateTool, github(), 'user-A');
     expect(result.isError).toBeFalsy();
     expect(resultJson(result)).toMatchObject({ created: true, audit_incomplete: true });
+  });
+
+  it("bounds the dry run's and the commit's warnings alike: at most 50, each cut", async () => {
+    // 60 warnings of 400 characters, one with a line break in it.
+    const many = Array.from({ length: 60 }, (_, n) => `w${n}\n${'x'.repeat(398)}`);
+    const bounded = (warnings: string[]) => {
+      expect(warnings).toHaveLength(50);
+      for (const warning of warnings) {
+        expect(Array.from(warning).length).toBeLessThanOrEqual(300);
+        expect(warning).not.toContain('\n');
+      }
+      expect(warnings[0].startsWith('w0 ')).toBe(true);
+    };
+    mocks.createGithub.mockResolvedValue({
+      ok: true,
+      dryRun: true,
+      plan: { ...plan, import: { ...PLANNED_IMPORT, warnings: many } },
+    });
+    bounded(
+      (await call('user-A', github({ dry_run: true, import: { source: 'org-a/x' } }))).import
+        .warnings
+    );
+    mocks.createGithub.mockResolvedValue(created({ importWarnings: many }));
+    bounded((await call('user-A', github({ import: { source: 'org-a/x' } }))).import.warnings);
   });
 
   it('a committed import answers its job, and what to poll', async () => {

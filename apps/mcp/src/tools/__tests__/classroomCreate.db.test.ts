@@ -845,4 +845,151 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     expect(localMade.json.created).toBe(true);
     expect(JSON.stringify(localMade.json.import.warnings)).not.toContain('Github Project template');
   });
+
+  it("repositories 'all' leaves their quizzes behind: the dry run, the commit and the job say how many", async () => {
+    const q = await makeUser('q');
+    const source = await ownedSource(q, 'quizzes');
+    const moduleId = (
+      await prisma.module.create({
+        data: { classroom_id: source.id, title: unique('Week'), slug: unique('week') },
+        select: { id: true },
+      })
+    ).id;
+    // On each of two repositories a quiz placed in the module and one in
+    // none; on no repository, one in no module. Five in all.
+    for (const label of ['r1', 'r2', null] as const) {
+      const repositoryId = label
+        ? (
+            await prisma.repository.create({
+              data: {
+                classroom_id: source.id,
+                title: unique(label),
+                slug: unique(label),
+                template: 'org/t',
+                type: 'INDIVIDUAL',
+              },
+              select: { id: true },
+            })
+          ).id
+        : null;
+      for (const placed of label ? [true, false] : [false]) {
+        const quiz = await prisma.quiz.create({
+          data: {
+            classroom_id: source.id,
+            repository_id: repositoryId,
+            name: unique('Quiz'),
+            rubric_prompt: 'Grade it.',
+            status: 'PUBLISHED',
+          },
+          select: { id: true, name: true },
+        });
+        if (placed) {
+          await prisma.assignment.create({
+            data: { module_id: moduleId, type: 'QUIZ', quiz_id: quiz.id, title: quiz.name },
+          });
+        }
+      }
+    }
+
+    const request = {
+      source: source.ref,
+      repositories: 'all',
+      content: { pages: false, slides: false, duplicate_templates: false, modules: true },
+    };
+    const note =
+      "Quizzes not copied: 4 of the source's 5: 4 on repositories picked without their " +
+      'quizzes (include their quizzes).';
+    const name = `Quizzes ${unique('n')}`;
+    const dry = await call(
+      q,
+      'classroom_create',
+      createArgs(name, { dry_run: true, import: request })
+    );
+    expect(dry.isError).toBe(false);
+    // Only the quiz on no repository comes.
+    expect(dry.json.import.counts.quizzes).toBe(1);
+    expect(dry.json.import.warnings).toContain(note);
+
+    const made = await call(q, 'classroom_create', createArgs(name, { import: request }));
+    expect(made.json.created).toBe(true);
+    expect(made.json.import.warnings).toEqual(dry.json.import.warnings);
+    // Said outright, not counted as a skipped item.
+    expect(made.json.message).toContain(note);
+    expect(made.json.message).not.toMatch(/skipped/);
+    const got = await call(q, 'import_job_get', { classroom: made.json.classroom.classroom });
+    expect(got.json.job.warnings).toContain(note);
+
+    // Each repository with its quizzes: all five come, and nothing is said.
+    // (Another creator, a teacher of the source: one active class each here.)
+    const r = await makeUser('r');
+    await member(source.id, r, 'TEACHER');
+    const ids = await prisma.repository.findMany({
+      where: { classroom_id: source.id },
+      select: { id: true },
+    });
+    const withQuizzes = await call(
+      r,
+      'classroom_create',
+      createArgs(`Quizzes ${unique('n')}`, {
+        dry_run: true,
+        import: {
+          ...request,
+          repositories: ids.map(row => ({ id: row.id, include_quizzes: true })),
+        },
+      })
+    );
+    expect(withQuizzes.isError).toBe(false);
+    expect(withQuizzes.json.import.counts.quizzes).toBe(5);
+    expect(JSON.stringify(withQuizzes.json.import.warnings)).not.toContain('Quizzes not copied');
+  });
+
+  it('template copies: the dry run names a template no copy can read, and says once what only the copy finds', async () => {
+    const t = await makeUser('t');
+    const source = await ownedSource(t, 'templates');
+    const repository = (template: string) =>
+      prisma.repository
+        .create({
+          data: {
+            classroom_id: source.id,
+            title: unique('hw'),
+            slug: unique('hw'),
+            template,
+            type: 'INDIVIDUAL',
+          },
+          select: { id: true },
+        })
+        .then(row => row.id);
+    // One from an organization neither class is in; one of the source's own.
+    const elsewhere = await repository('elsewhere-org/starter');
+    const own = await repository(`${stub.orgLogin}/starter`);
+    const { TEMPLATE_COPY_PLAN_NOTE } = await import('@classmoji/utils/import-templates');
+    const dryRun = (ids: string[], templates: boolean) =>
+      call(
+        t,
+        'classroom_create',
+        createArgs(`Templates ${unique('n')}`, {
+          dry_run: true,
+          import: {
+            source: source.ref,
+            repositories: ids.map(id => ({ id })),
+            content: {
+              pages: false,
+              slides: false,
+              modules: false,
+              duplicate_templates: templates,
+            },
+          },
+        })
+      );
+    const unreadable = `template elsewhere-org/starter: not readable from ${stub.orgLogin} — keeping the original link`;
+
+    const both = await dryRun([elsewhere, own], true);
+    expect(both.isError).toBe(false);
+    // The plan's own line first, then the template no installation reads.
+    expect(both.json.import.warnings).toEqual([TEMPLATE_COPY_PLAN_NOTE, unreadable]);
+    // Only the unreadable one: nothing is read through an installation, so no such line.
+    expect((await dryRun([elsewhere], true)).json.import.warnings).toEqual([unreadable]);
+    // Without the template copies, nothing about templates.
+    expect((await dryRun([elsewhere, own], false)).json.import.warnings).toEqual([]);
+  });
 });
