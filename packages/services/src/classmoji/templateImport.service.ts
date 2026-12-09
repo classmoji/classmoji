@@ -108,8 +108,18 @@ export interface TemplateImportOptions {
    * RELINKED ONLY: the rows are repointed if they aren't already (a run that
    * died between the create and the relink left them stale), and no GitHub call
    * is made at all.
+   *
+   * A row already repointed at one of these copies (`<target owner>/<name>`)
+   * is done: it is left alone, never read as a template to copy.
    */
   knownTemplateMap?: Readonly<Record<string, string>>;
+  /**
+   * Called, and awaited, once a copy is committed and before any row is
+   * repointed at it, so the caller can record the pair where a retry reads
+   * `knownTemplateMap` from. A failure here is ignored: recording must never
+   * cost the copy.
+   */
+  onCopied?: (sourceRef: string, newName: string) => Promise<void>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -120,25 +130,44 @@ export interface TemplateImportOptions {
 // `@classmoji/utils/import-templates`: the plan and the create wizard read it
 // too.
 
+/** A copy an earlier attempt of this import made and recorded. */
+export interface KnownTemplateCopy {
+  /** The key it is recorded under (the source ref as that attempt spelled it). */
+  sourceRef: string;
+  /** The copy's name in the target org. */
+  newName: string;
+  /** `ref` names the copy itself: its rows were already repointed at it. */
+  relinked: boolean;
+}
+
 /**
- * The already-made duplicate's name for `ref`, or null when this template has
- * not been duplicated yet.
+ * The copy an earlier attempt of this import recorded for `ref`, or null when
+ * this template has not been copied yet. `ref` may name the source template,
+ * or the copy itself (`<copyOwner>/<name>`) once the rows were repointed.
  *
  * Matched on `templateRefKey`, not on raw string equality: the map is written
  * from `formatTemplateRef` output, but the rows it will be compared against can
  * spell the same template with different casing (GitHub is case-insensitive),
- * and a missed match would duplicate the template a second time.
+ * and a missed match would duplicate the template a second time. The recorded
+ * key comes back with the name, so the caller reuses that spelling.
  */
 export function lookupKnownTemplate(
   knownTemplateMap: Readonly<Record<string, string>> | undefined,
   ref: TemplateRef,
-  fallbackOwner: string
-): string | null {
+  fallbackOwner: string,
+  copyOwner: string
+): KnownTemplateCopy | null {
   if (!knownTemplateMap) return null;
   const wanted = templateRefKey(ref);
   for (const [knownRef, newName] of Object.entries(knownTemplateMap)) {
+    if (!newName) continue;
     const parsed = parseTemplateRef(knownRef, fallbackOwner);
-    if (parsed && templateRefKey(parsed) === wanted) return newName || null;
+    if (parsed && templateRefKey(parsed) === wanted) {
+      return { sourceRef: knownRef, newName, relinked: false };
+    }
+    if (templateRefKey({ owner: copyOwner, name: newName }) === wanted) {
+      return { sourceRef: knownRef, newName, relinked: true };
+    }
   }
   return null;
 }
@@ -588,6 +617,10 @@ export const duplicateImportedTemplates = async (
   const importedRows = await getPrisma().repository.findMany({
     where: { id: { in: importedRepositoryIds }, classroom_id: targetClassroomId },
     select: { id: true, template: true },
+    // The first row of a template decides which spelling names a new copy
+    // and its warnings, and the rows' order is the warnings' order: a fixed
+    // order keeps both the same from one attempt to the next.
+    orderBy: { id: 'asc' },
   });
   const scopedIds = importedRows.map(row => row.id);
   if (scopedIds.length === 0) return summary;
@@ -642,17 +675,25 @@ export const duplicateImportedTemplates = async (
       const sourceRef = formatTemplateRef(group.ref);
       const scope = `template ${sourceRef}`;
 
-      // Resume: a previous attempt of THIS import already duplicated this
-      // template. Repoint anything still stale (a run can die between the create
-      // and the relink) and move on — no GitHub call, no second copy, and none
-      // of the 15s create pacing. Counted as consumed by the `finally`, and
-      // reported in `template_map` so the caller's total stays right, but NOT
-      // as `duplicated`: this run did not duplicate it.
-      const knownName = lookupKnownTemplate(opts.knownTemplateMap, group.ref, targetOrg.login);
-      if (knownName) {
+      // Resume: a previous attempt of THIS import already copied this
+      // template. Repoint anything still stale (a run can die between the
+      // record and the relink) and move on: no Github call, no second copy,
+      // and none of the 15s create pacing. Rows already pointing at the copy
+      // need nothing. Counted as consumed by the `finally`, and reported in
+      // `template_map` under the key it was recorded with, so the caller's
+      // total stays right, but NOT as `duplicated`: this run did not copy it.
+      const known = lookupKnownTemplate(
+        opts.knownTemplateMap,
+        group.ref,
+        targetOrg.login,
+        targetOwner
+      );
+      if (known) {
         try {
-          summary.relinked += await relinkRows(group.rawRefs, knownName);
-          summary.template_map[sourceRef] = knownName;
+          if (!known.relinked) {
+            summary.relinked += await relinkRows(group.rawRefs, known.newName);
+          }
+          summary.template_map[known.sourceRef] = known.newName;
         } catch (error: unknown) {
           warn(scope, `relink of the existing duplicate failed: ${errText(error)}`);
         }
@@ -745,9 +786,31 @@ export const duplicateImportedTemplates = async (
           throw uploadError;
         }
 
+        // Recorded before the relink: a retry finds a recorded copy whether
+        // or not its rows were repointed yet, and resumes either way.
+        if (opts.onCopied) {
+          try {
+            await opts.onCopied(sourceRef, newName);
+          } catch {
+            // ignore
+          }
+        }
+
         summary.duplicated++;
-        summary.relinked += await relinkRows(group.rawRefs, newName);
         summary.template_map[sourceRef] = newName;
+        try {
+          summary.relinked += await relinkRows(group.rawRefs, newName);
+        } catch (relinkError: unknown) {
+          // The copy exists and is recorded; only the repointing failed, and
+          // the phase still ends done, so nothing repoints them later.
+          warn(
+            scope,
+            `copied as ${newName}, but this class's repositories still use the original ` +
+              `template; choose ${targetOwner}/${newName} as their template to use the copy`
+          );
+          reportError(relinkError, { surface: 'template_import.relink' });
+          continue;
+        }
 
         // Last, once the copy is relinked and recorded: a mark that waits out a
         // rate limit must not hold up that bookkeeping. Only Github reports
