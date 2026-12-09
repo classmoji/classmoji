@@ -39,6 +39,9 @@ export type { CardProps } from './Card/index.ts';
 export { StatusChip } from './StatusChip/index.ts';
 export type { StatusChipProps, ChipHue } from './StatusChip/index.ts';
 
+export { Chip } from './Chip/index.ts';
+export type { ChipProps } from './Chip/index.ts';
+
 export { RoleTag } from './RoleTag/index.ts';
 export type { RoleTagProps, MembershipRole } from './RoleTag/index.ts';
 
