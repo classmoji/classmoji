@@ -7,7 +7,8 @@
  * and whatever advances it run server-side, while the progress UI renders the
  * same JSON in the browser. One definition is what stops them drifting.
  *
- * Everything here is PURE — no DB, no GitHub, no clock, and no imports at all,
+ * Everything here is PURE — no DB, no GitHub, no clock, and no imports but the
+ * dependency-free project template note rule (`@classmoji/utils/import-project-template`),
  * so it is safe to pull into a client bundle (exported as
  * `@classmoji/services/import-progress`; the package root barrel drags octokit
  * and cheerio in and must not be imported from a component).
@@ -26,6 +27,8 @@
  * the source's media library, copied after the content) and `links` are their
  * own column values; `links` is the run's last phase, after modules.
  */
+
+import { isProjectTemplateNote } from '@classmoji/utils/import-project-template';
 
 /** Per-phase lifecycle. `skipped` means the user never selected that phase. */
 export type ImportPhaseStatus = 'pending' | 'running' | 'done' | 'skipped' | 'failed';
@@ -665,9 +668,14 @@ export const IMPORT_NOTES: readonly string[] = [
   SOURCE_SETTINGS_MISSING_NOTE,
 ];
 
-/** Whether a stored job warning is a note rather than an item that failed or was skipped. */
+/**
+ * Whether a stored job warning is a note rather than an item that failed or
+ * was skipped: one of `IMPORT_NOTES`, or a project template note
+ * (`isProjectTemplateNote`), which names its repository and so is told apart
+ * by how it starts.
+ */
 export const isImportNote = (warning: unknown): boolean =>
-  typeof warning === 'string' && IMPORT_NOTES.includes(warning);
+  (typeof warning === 'string' && IMPORT_NOTES.includes(warning)) || isProjectTemplateNote(warning);
 
 /**
  * `warnings` with `note` in it exactly once: kept where it is when already

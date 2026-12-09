@@ -196,6 +196,7 @@ describe.skipIf(!RUN)('an import copies the media library, unused files included
       state: prepared.state,
       classroom: { id: classroomId, slug: `c-${classroomId.slice(0, 6)}` },
       gitOrgLogin: `ml-${suite}`,
+      target: { provider: 'GITHUB', organizationId: null },
       actor: { userId: owner, role: 'OWNER', tool: 'web:classroom.import' },
     });
   };

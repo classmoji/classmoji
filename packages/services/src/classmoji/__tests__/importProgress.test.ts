@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { projectTemplateNote } from '@classmoji/utils';
 import {
   buildInitialProgress,
   applyPhaseUpdate,
@@ -822,6 +823,17 @@ describe('importFinishedAuditData', () => {
     expect(isImportNote(`${API_KEYS_STRIPPED_NOTE} `)).toBe(false);
     expect(isImportNote('pages: one skipped')).toBe(false);
     expect(isImportNote({ text: API_KEYS_STRIPPED_NOTE })).toBe(false);
+  });
+
+  it('counts a project template note as a note, told apart by how it starts', () => {
+    const note = projectTemplateNote(['project']);
+    expect(isImportNote(note)).toBe(true);
+    expect(isImportNote(`x${note}`)).toBe(false);
+    expect(importFinishedAuditData(job({ warnings: [note] }))).toMatchObject({
+      status: 'completed',
+      warnings: 1,
+      notes: 1,
+    });
   });
 
   it('counts the Free-plan note as a note: a complete import with it stays completed', () => {
