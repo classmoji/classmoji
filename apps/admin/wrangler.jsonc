@@ -64,12 +64,7 @@
 
     "staging": {
       "name": "classmoji-admin-staging",
-      // Run next to the database (Hyperdrive's pool and the staging Neon
-      // endpoint are in AWS us-east-1): a page makes several database round
-      // trips, and Smart Placement never moved this low-traffic Worker off
-      // the visitor's nearest location. A region hint is used alone, without
-      // "mode".
-      "placement": { "region": "aws:us-east-1" },
+      "placement": { "mode": "smart" },
       "routes": [
         {
           "pattern": "admin.staging.classmoji.io",
