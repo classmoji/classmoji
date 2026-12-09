@@ -301,8 +301,9 @@ export async function copyFormsForImport({
             type: 'FORM',
             form_id: result.idMaps.forms[formId],
             title: source.title,
-            // Derived from the title, as creating an assignment does.
-            slug: titleToIdentifier(source.title),
+            // The source's; one that has none gets the title's, as creating
+            // an assignment does.
+            slug: source.slug ?? titleToIdentifier(source.title),
             position: last ? last.position + 1 : 0,
             weight: source.weight,
             is_extra_credit: source.is_extra_credit,

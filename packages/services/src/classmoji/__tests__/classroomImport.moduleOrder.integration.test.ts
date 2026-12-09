@@ -449,6 +449,7 @@ describe.skipIf(!RUN)("an import keeps each module's assignments in the source's
       state: prepared.state,
       classroom: { id: X, slug: slugOf[X] },
       gitOrgLogin: `mo-${suite}`,
+      target: { provider: 'GITHUB', organizationId: null },
       actor: { userId: ownerA, role: 'OWNER', tool: 'web:classroom.import' },
     });
     afterRequest = await listed(X);
@@ -671,6 +672,7 @@ describe.skipIf(!RUN)("an import keeps each module's assignments in the source's
         state: prepared.state,
         classroom: { id: T, slug: slugOf[T] },
         gitOrgLogin: `mo-${suite}`,
+        target: { provider: 'GITHUB', organizationId: null },
         actor: { userId: ownerA, role: 'OWNER', tool: 'web:classroom.import' },
       });
     };

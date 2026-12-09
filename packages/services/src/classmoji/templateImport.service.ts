@@ -18,7 +18,9 @@
  * the caller-supplied imported row ids, and the duplicate is always a NEW repo.
  */
 
+import type { GitHubProvider } from '../git/GitHubProvider.ts';
 import type { GitLabProvider } from '../git/GitLabProvider.ts';
+import type { GitRepository } from '../git/GitProvider.ts';
 import { reportError } from '@classmoji/utils/error-report';
 import getPrisma from '@classmoji/database';
 import { REPO_REST_MAX_BYTES, formatMegabytes, repoFileSkippedWarning } from '@classmoji/utils';
@@ -522,6 +524,56 @@ export async function collectTemplateFiles({
   return files;
 }
 
+/**
+ * The source template, or null when it no longer exists. One read answers
+ * both, and on Github it also carries the template mark (`is_template`). Both
+ * providers reject a missing repository with `status: 404`.
+ */
+async function readSourceRepository(
+  provider: ReturnType<typeof getGitProvider>,
+  owner: string,
+  name: string
+): Promise<GitRepository | null> {
+  try {
+    return await provider.getRepository(owner, name);
+  } catch (error: unknown) {
+    if ((error as { status?: unknown } | null)?.status === 404) return null;
+    throw error;
+  }
+}
+
+/**
+ * Mark a Github copy as a template, as its source is. It only ever sets the
+ * mark. A failure costs the mark, never the copy: it is warned under `scope`,
+ * and reported too unless it is Github saying no (a 4xx), which is an answer,
+ * not a fault.
+ */
+async function markCopyAsTemplate({
+  targetProvider,
+  targetOwner,
+  newName,
+  scope,
+  warn,
+}: {
+  targetProvider: ReturnType<typeof getGitProvider>;
+  targetOwner: string;
+  newName: string;
+  scope: string;
+  warn: WarnFn;
+}): Promise<void> {
+  try {
+    await (targetProvider as GitHubProvider).markAsTemplate(targetOwner, newName);
+  } catch (error: unknown) {
+    warn(scope, `copied as ${newName}, but could not mark it as a template: ${errText(error)}`);
+    const status = (error as { status?: unknown } | null)?.status;
+    if (typeof status === 'number' && status >= 400 && status < 500) return;
+    reportError(error, {
+      surface: 'template_import.mark',
+      tags: { status: typeof status === 'number' ? status : undefined },
+    });
+  }
+}
+
 /** First candidate name free in the target org, or null when all are taken. */
 async function resolveFreeRepoName(
   provider: ReturnType<typeof getGitProvider>,
@@ -541,6 +593,7 @@ async function resolveFreeRepoName(
 /**
  * Duplicate the distinct template repos referenced by `importedRepositoryIds`
  * into the target classroom's org as PRIVATE repos, then repoint those rows.
+ * A copy of a source marked as a template on Github is marked too.
  *
  * Resilience: every failure mode is a warning that KEEPS the original ref —
  * an unreadable template, an oversized one, a name-collision exhaustion, a
@@ -705,8 +758,12 @@ export const duplicateImportedTemplates = async (
       try {
         // Distinguish a DELETED template from an empty one — a dangling ref is
         // the exact failure this feature exists to stop repeating, so say so.
-        const readerProvider = getGitProvider(readerOrg);
-        if (!(await readerProvider.repositoryExists(group.ref.owner, group.ref.name))) {
+        const source = await readSourceRepository(
+          getGitProvider(readerOrg),
+          group.ref.owner,
+          group.ref.name
+        );
+        if (!source) {
           warn(scope, 'skipped — template repository no longer exists');
           continue;
         }
@@ -775,6 +832,13 @@ export const duplicateImportedTemplates = async (
         summary.duplicated++;
         summary.relinked += await relinkRows(group.rawRefs, newName);
         summary.template_map[sourceRef] = newName;
+
+        // Last, once the copy is relinked and recorded: a mark that waits out a
+        // rate limit must not hold up that bookkeeping. Only Github reports
+        // the mark (a Gitlab source has none) or takes it (a Gitlab copy).
+        if (source.is_template === true && !targetIsGitLab) {
+          await markCopyAsTemplate({ targetProvider, targetOwner, newName, scope, warn });
+        }
       } catch (error: unknown) {
         warn(scope, `duplication failed: ${errText(error)}`);
         reportError(error, { surface: 'template_import.duplicate' });

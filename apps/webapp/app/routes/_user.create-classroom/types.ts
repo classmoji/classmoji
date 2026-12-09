@@ -21,6 +21,8 @@ export interface ClassroomModule {
   };
   /** Of its quizzes, those with no assignment (in no module). */
   quizzes_in_no_module?: number;
+  /** Whether it has a Github Project template (its copy keeps it). */
+  has_project_template?: boolean;
 }
 
 /**
@@ -36,6 +38,8 @@ export interface ImportableClassroom {
   name: string;
   is_owner: boolean;
   git_organization?: {
+    /** Its `GitOrganization` row id, compared with the new classroom's. */
+    id?: string;
     login: string;
     avatar_url?: string | null;
     [key: string]: unknown;
