@@ -13,16 +13,18 @@ vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
 vi.mock('../../content/ContentService.ts', () => ({ ContentService: {} }));
 vi.mock('../../git/index.ts', () => ({ getGitProvider: vi.fn() }));
 
+const { lookupKnownTemplate, templateNameCandidates, parseSecondaryRateLimit } =
+  await import('../templateImport.service.ts');
+// The rule the copy phase, the plan and the create wizard share.
 const {
   parseTemplateRef,
   formatTemplateRef,
   templateRefKey,
   groupTemplateRefs,
-  lookupKnownTemplate,
-  templateNameCandidates,
   formatWarning,
-  parseSecondaryRateLimit,
-} = await import('../templateImport.service.ts');
+  templateCopyForecast,
+  templateReaderFor,
+} = await import('@classmoji/utils/import-templates');
 
 describe('parseTemplateRef', () => {
   it('splits the canonical owner-qualified form the repo form writes', () => {
@@ -179,6 +181,63 @@ describe('formatWarning', () => {
 
   it('leaves detail at the limit untouched', () => {
     expect(formatWarning('scope', 'x'.repeat(200))).toBe(`scope: ${'x'.repeat(200)}`);
+  });
+});
+
+describe('templateReaderFor: whose installation reads a template', () => {
+  const target = { provider: 'GITHUB', login: 'Target-Org' };
+  const source = { provider: 'GITHUB', login: 'source-org' };
+
+  it("reads the target's or the source's own templates, whatever their case", () => {
+    expect(templateReaderFor('target-org', target, source)).toBe(target);
+    expect(templateReaderFor('SOURCE-ORG', target, source)).toBe(source);
+  });
+
+  it('reads nothing of a third organization or a personal account', () => {
+    expect(templateReaderFor('elsewhere', target, source)).toBeNull();
+    expect(templateReaderFor('elsewhere', target, null)).toBeNull();
+  });
+
+  it("reads a Gitlab template in a group under the organization's, as that group", () => {
+    const group = { provider: 'GITLAB', login: 'school' };
+    expect(templateReaderFor('school/templates', group, null)).toEqual({
+      provider: 'GITLAB',
+      login: 'school/templates',
+    });
+    // A Github organization reads no deeper path.
+    expect(templateReaderFor('source-org/sub', target, source)).toBeNull();
+  });
+});
+
+describe('templateCopyForecast: what the template phase says before Github', () => {
+  const targetOrg = { provider: 'GITHUB', login: 'target-org' };
+  const sourceOrg = { provider: 'GITHUB', login: 'source-org' };
+
+  it('warns once per template no installation reads, in the words the phase uses', () => {
+    expect(
+      templateCopyForecast({
+        rows: [
+          { template: 'elsewhere/lab' },
+          { template: 'Elsewhere/LAB' },
+          { template: 'source-org/hw' },
+          // Bare: the source's own (the phase's fallback owner).
+          { template: 'starter' },
+          { template: null },
+        ],
+        sourceOrg,
+        targetOrg,
+      })
+    ).toEqual({
+      warnings: [
+        'template elsewhere/lab: not readable from target-org — keeping the original link',
+      ],
+      readable: 2,
+    });
+  });
+
+  it('keeps no more warnings than the phase does', () => {
+    const rows = Array.from({ length: 60 }, (_, n) => ({ template: `elsewhere/t${n}` }));
+    expect(templateCopyForecast({ rows, sourceOrg, targetOrg }).warnings).toHaveLength(50);
   });
 });
 

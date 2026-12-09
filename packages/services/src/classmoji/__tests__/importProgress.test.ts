@@ -21,6 +21,7 @@ import {
   FORM_SCOPE_WIDENED_NOTE,
   isImportNote,
   isMediaLibraryWarning,
+  quizzesLeftBehindNote,
   withImportNote,
   withMediaLibraryWarnings,
   importedSourceIds,
@@ -42,6 +43,90 @@ const allSelected = {
   slides: true,
   modules: true,
 };
+
+describe('quizzesLeftBehindNote', () => {
+  it('says how many quizzes stay, and for each cause what brings them', () => {
+    // Something copies quizzes: those placed in modules stay without the modules.
+    expect(
+      quizzesLeftBehindNote({ total: 14, ofRepositoriesWithout: 10, placed: 2, inNoModule: 0 })
+    ).toBe(
+      "Quizzes not copied: 12 of the source's 14: 10 on repositories picked without their " +
+        'quizzes (include their quizzes); 2 placed in modules (copy the modules).'
+    );
+    // Nothing copies quizzes: every one outside the picked repositories comes
+    // with the modules, placed or not.
+    expect(
+      quizzesLeftBehindNote({ total: 14, ofRepositoriesWithout: 10, placed: 2, inNoModule: 1 })
+    ).toBe(
+      "Quizzes not copied: 13 of the source's 14: 10 on repositories picked without their " +
+        'quizzes (include their quizzes); 3 outside the picked repositories (copy the modules).'
+    );
+  });
+
+  it("while the source's switch is copied off, says the other causes need it left out too", () => {
+    const base = { total: 6, ofRepositoriesWithout: 3, placed: 0, inNoModule: 0 };
+    expect(quizzesLeftBehindNote({ ...base, switchedOff: 3, sourceSwitchOff: true })).toBe(
+      "Quizzes not copied: 6 of the source's 6: 3 kept off by the source's quizzes switch " +
+        '(leave out its feature and appearance settings); 3 on repositories picked without ' +
+        'their quizzes (also include their quizzes).'
+    );
+    // Nothing the rest would copy: the switch is still named, with no count.
+    expect(
+      quizzesLeftBehindNote({ ...base, placed: 1, inNoModule: 2, sourceSwitchOff: true })
+    ).toBe(
+      "Quizzes not copied: 6 of the source's 6: quizzes are off in the source (leave out its " +
+        'feature and appearance settings); 3 on repositories picked without their quizzes ' +
+        '(also include their quizzes); 3 outside the picked repositories (also copy the modules).'
+    );
+  });
+
+  it("names the reason the rest of the selection's quizzes were kept out, in words true on the web and the MCP", () => {
+    const base = { total: 6, ofRepositoriesWithout: 0, placed: 1, inNoModule: 0 };
+    expect(quizzesLeftBehindNote({ ...base, switchedOff: 5, sourceSwitchOff: true })).toBe(
+      "Quizzes not copied: 6 of the source's 6: 5 kept off by the source's quizzes switch " +
+        '(leave out its feature and appearance settings); 1 placed in modules (also copy the ' +
+        'modules).'
+    );
+    expect(quizzesLeftBehindNote({ ...base, classSwitchedOff: 5 })).toBe(
+      "Quizzes not copied: 6 of the source's 6: 5 because this class has quizzes switched off; " +
+        '1 placed in modules (copy the modules).'
+    );
+    expect(quizzesLeftBehindNote({ ...base, notCopied: 5 })).toBe(
+      "Quizzes not copied: 6 of the source's 6: 5 that could not be copied; 1 placed in modules " +
+        '(copy the modules).'
+    );
+  });
+
+  it('names only the causes that leave a quiz', () => {
+    expect(
+      quizzesLeftBehindNote({ total: 3, ofRepositoriesWithout: 0, placed: 2, inNoModule: 0 })
+    ).toBe("Quizzes not copied: 2 of the source's 3: 2 placed in modules (copy the modules).");
+  });
+
+  it('is none when nothing is left, or the import copies no quizzes', () => {
+    expect(
+      quizzesLeftBehindNote({ total: 3, ofRepositoriesWithout: 0, placed: 0, inNoModule: 0 })
+    ).toBeNull();
+    expect(quizzesLeftBehindNote(null)).toBeNull();
+  });
+
+  it("stays under the job view's 300-character cut in every reachable combination", () => {
+    // In no module is left only when nothing copies quizzes, and a kept-out
+    // reason only when something does: never the two together.
+    const most = 9_999_999;
+    const reachable = [
+      { ofRepositoriesWithout: most, placed: most, inNoModule: most },
+      { ofRepositoriesWithout: most, placed: most, inNoModule: 0, switchedOff: most },
+      { ofRepositoriesWithout: most, placed: most, inNoModule: 0, classSwitchedOff: most },
+      { ofRepositoriesWithout: most, placed: most, inNoModule: 0, notCopied: most },
+    ];
+    for (const causes of reachable) {
+      const note = quizzesLeftBehindNote({ total: most, ...causes });
+      expect(note?.length).toBeGreaterThan(150);
+      expect(note?.length).toBeLessThanOrEqual(300);
+    }
+  });
+});
 
 describe('buildInitialProgress', () => {
   it('marks selected phases pending and unselected phases skipped', () => {
@@ -832,6 +917,22 @@ describe('importFinishedAuditData', () => {
     expect(importFinishedAuditData(job({ warnings: [note] }))).toMatchObject({
       status: 'completed',
       warnings: 1,
+      notes: 1,
+    });
+  });
+
+  it('counts a quizzes-left note as a note, told apart by how it starts', () => {
+    const note = quizzesLeftBehindNote({
+      total: 5,
+      ofRepositoriesWithout: 4,
+      placed: 0,
+      inNoModule: 0,
+    });
+    if (!note) throw new Error('expected a note');
+    expect(isImportNote(note)).toBe(true);
+    expect(isImportNote(`x${note}`)).toBe(false);
+    expect(importFinishedAuditData(job({ warnings: [note] }))).toMatchObject({
+      status: 'completed',
       notes: 1,
     });
   });

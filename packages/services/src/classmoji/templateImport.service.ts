@@ -24,6 +24,17 @@ import type { GitRepository } from '../git/GitProvider.ts';
 import { reportError } from '@classmoji/utils/error-report';
 import getPrisma from '@classmoji/database';
 import { REPO_REST_MAX_BYTES, formatMegabytes, repoFileSkippedWarning } from '@classmoji/utils';
+import {
+  formatTemplateRef,
+  formatWarning,
+  groupTemplateRefs,
+  parseTemplateRef,
+  TEMPLATE_WARNINGS_MAX,
+  templateReaderFor,
+  templateRefKey,
+  unreadableTemplateWarning,
+  type TemplateRef,
+} from '@classmoji/utils/import-templates';
 import { ContentService } from '../content/ContentService.ts';
 import { getGitProvider } from '../git/index.ts';
 
@@ -38,9 +49,8 @@ const MAX_TEMPLATE_FILES = 200;
  */
 export const MAX_TEMPLATE_TOTAL_BYTES = 200 * 1024 * 1024;
 
-/** Cap on retained warnings and on per-warning detail length (bounded output). */
-const MAX_WARNINGS = 50;
-const WARNING_DETAIL_MAX = 200;
+/** Cap on retained warnings (bounded output): the forecast's own. */
+const MAX_WARNINGS = TEMPLATE_WARNINGS_MAX;
 
 /** GitHub repository names are capped at 100 characters. */
 const MAX_REPO_NAME_LENGTH = 100;
@@ -116,81 +126,9 @@ export interface TemplateImportOptions {
 // Pure helpers (unit-tested — no DB/GitHub)
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface TemplateRef {
-  owner: string;
-  name: string;
-}
-
-/**
- * Parse a stored `Repository.template`. The canonical form is owner-qualified
- * (`owner/name` — the repo-form autocomplete writes GitHub's `full_name`, and
- * three consumers do `template.split('/')`), but `repo_create` over MCP accepts
- * a bare name, so bare rows exist: those resolve against `fallbackOwner`.
- * Returns null for empty/unusable refs.
- */
-export function parseTemplateRef(
-  ref: string | null | undefined,
-  fallbackOwner: string
-): TemplateRef | null {
-  const segments = (ref ?? '')
-    .split('/')
-    .map(segment => segment.trim())
-    .filter(Boolean);
-  if (segments.length === 1) {
-    return fallbackOwner ? { owner: fallbackOwner, name: segments[0]! } : null;
-  }
-  // A URL (`https://…`) is not a ref.
-  if (segments.some(segment => segment.includes(':'))) return null;
-  if (segments.length >= 2) {
-    // Split on the LAST slash: a GitLab template sits in a (nested) group,
-    // `group/templates/name`. Github owners never contain a slash.
-    return { owner: segments.slice(0, -1).join('/'), name: segments[segments.length - 1]! };
-  }
-  // Empty — unusable.
-  return null;
-}
-
-/** Canonical `owner/name`, the format every `template.split('/')` consumer needs. */
-export function formatTemplateRef(ref: TemplateRef): string {
-  return `${ref.owner}/${ref.name}`;
-}
-
-/** Grouping key for a template ref — GitHub logins and repo names are case-insensitive. */
-export function templateRefKey(ref: TemplateRef): string {
-  return `${ref.owner.toLowerCase()}/${ref.name.toLowerCase()}`;
-}
-
-/** One distinct template plus every raw `template` string that resolved to it. */
-export interface TemplateRefGroup {
-  ref: TemplateRef;
-  /** the exact stored strings — relinks match on these, never on the canonical form */
-  rawRefs: string[];
-}
-
-/**
- * Collapse the imported rows' `template` values into distinct templates. Bare
- * and owner-qualified spellings of the same repo group together, so a template
- * shared by several rows is duplicated ONCE and every spelling gets relinked.
- */
-export function groupTemplateRefs(
-  rows: ReadonlyArray<{ template: string | null }>,
-  fallbackOwner: string
-): TemplateRefGroup[] {
-  const groups = new Map<string, TemplateRefGroup>();
-  for (const row of rows) {
-    const ref = parseTemplateRef(row.template, fallbackOwner);
-    if (!ref) continue;
-    const key = templateRefKey(ref);
-    const existing = groups.get(key);
-    const raw = row.template as string;
-    if (existing) {
-      if (!existing.rawRefs.includes(raw)) existing.rawRefs.push(raw);
-      continue;
-    }
-    groups.set(key, { ref, rawRefs: [raw] });
-  }
-  return [...groups.values()];
-}
+// The rule for which installation reads a template, and its warnings, is
+// `@classmoji/utils/import-templates`: the plan and the create wizard read it
+// too.
 
 /** A copy an earlier attempt of this import made and recorded. */
 export interface KnownTemplateCopy {
@@ -260,13 +198,6 @@ export function templateNameCandidates(
     push(namespaced.slice(0, MAX_REPO_NAME_LENGTH - suffix.length) + suffix);
   }
   return candidates.slice(0, limit);
-}
-
-/** Format one warning with truncated detail: `scope: detail…`. */
-export function formatWarning(scope: string, detail: string): string {
-  const trimmed =
-    detail.length > WARNING_DETAIL_MAX ? `${detail.slice(0, WARNING_DETAIL_MAX)}…` : detail;
-  return `${scope}: ${trimmed}`;
 }
 
 /** Case-insensitive header read — octokit lowercases, other error shapes may not. */
@@ -681,24 +612,6 @@ export const duplicateImportedTemplates = async (
   const targetWriter: GitOrgRecord = { ...targetOrg, login: targetOwner };
   const sourceOrg = sourceClassroom?.git_organization as GitOrgRecord | null | undefined;
 
-  /**
-   * The org record that can read `owner`'s repos: the target's or the source
-   * classroom's connection, `login` set to the owner itself (a GitLab
-   * template's owner is a group path under the top group). Null for anything
-   * else (a third org, a personal account).
-   */
-  const readerFor = (owner: string): GitOrgRecord | null => {
-    const lower = owner.toLowerCase();
-    for (const org of [targetOrg, sourceOrg]) {
-      if (!org?.login || (org.provider !== 'GITHUB' && org.provider !== 'GITLAB')) continue;
-      const login = org.login.toLowerCase();
-      if (lower === login) return org;
-      if (org.provider === 'GITLAB' && lower.startsWith(`${login}/`))
-        return { ...org, login: owner };
-    }
-    return null;
-  };
-
   // Scope to the target classroom as well as the id list — the relink queries
   // below inherit this scope, which is what keeps SOURCE rows untouched.
   const importedRows = await getPrisma().repository.findMany({
@@ -789,10 +702,13 @@ export const duplicateImportedTemplates = async (
 
       // Readable only through an installation this flow holds: the target org's,
       // or the source classroom's. Anything else (a third org, a personal
-      // account) stays linked to the original.
-      const readerOrg = readerFor(group.ref.owner);
+      // account) stays linked to the original. The plan forecasts this warning
+      // by the same rule (`templateCopyForecast`).
+      const readerOrg = templateReaderFor(group.ref.owner, targetOrg, sourceOrg);
       if (!readerOrg) {
-        warn(scope, `not readable from ${targetOrg.login} — keeping the original link`);
+        if (warnings.length < MAX_WARNINGS) {
+          warnings.push(unreadableTemplateWarning(group.ref, targetOrg.login));
+        }
         continue;
       }
 

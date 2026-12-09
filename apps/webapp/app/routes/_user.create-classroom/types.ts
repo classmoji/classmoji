@@ -41,6 +41,8 @@ export interface ImportableClassroom {
     /** Its `GitOrganization` row id, compared with the new classroom's. */
     id?: string;
     login: string;
+    /** Its provider (`GITHUB` / `GITLAB`): whose installation reads a template. */
+    provider?: string;
     avatar_url?: string | null;
     [key: string]: unknown;
   } | null;
