@@ -169,42 +169,43 @@ html[data-theme='dark'] .evt:hover {
   border: 1px solid var(--btn-border);
   background: transparent;
   color: var(--btn-text);
+  /* The wave ring (see below) starts at 0 width/alpha so there's nothing to
+     see until :active sets it; its 500ms fade-out is declared here (the
+     rule that applies once :active lets go) rather than on :active itself
+     (which declares its own near-instant transition, so the ring snaps IN
+     fast and fades OUT slow — antd's real click feedback, two speeds from
+     one property). */
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--burst-color) 35%, transparent);
   transition:
     background 100ms,
-    border-color 100ms;
+    border-color 100ms,
+    box-shadow 500ms ease-out;
   cursor: pointer;
   white-space: nowrap;
   min-height: 32px;
 }
-.btn:hover {
-  background: var(--btn-hover-bg);
-  border-color: var(--btn-hover-border);
-  color: var(--btn-hover-text);
-}
+/* Quiet hover: a faint gray fill and a slightly darker border, no color
+   change — the sign-in page's provider buttons' own look (signInStyles.ts),
+   now shared. No per-surface tint needed: unlike the filled antd gray this
+   replaced, a fill this close to transparent/white doesn't clash on a plain
+   page background either. */
+.btn:hover,
 .btn:active {
   background: var(--btn-hover-bg);
   border-color: var(--btn-hover-border);
-  color: var(--btn-hover-text);
 }
-
-/* Hover/active fill, context-aware: on the page's own off-white background,
-   filling to plain white on hover reads as real feedback. On a surface
-   that's already white (a card/panel, or antd's own Modal/Drawer/Popover/
-   Dropdown — Table stays genuinely antd), filling to white is invisible, so
-   this uses antd's real gray tint there instead. Rest stays transparent
-   everywhere (.btn above); only --btn-hover-bg is overridden, so :hover and
-   :active pick it up without a second copy of their rule. Real container
-   classes confirmed live, not guessed: antd 6 renamed every one of these
-   from the v5 names (modal/drawer/popover "-content" -> "-container"/
-   "-section"). Dark-mode surfaces aren't white, so this is undone there
-   (tokens.css's dark block, back to the plain dark --btn-hover-bg). */
-.card .btn,
-.panel .btn,
-.ant-modal-container .btn,
-.ant-drawer-section .btn,
-.ant-popover-container .btn,
-.ant-dropdown-menu .btn {
-  --btn-hover-bg: #f7f8fa;
+/* The wave: a brief, wide ring in the accent (--burst-color, so a filled
+   primary still gets the darker ink version if this is ever extended to
+   it) — antd's real click feedback on its own Button, lost when a button
+   moved off antd onto .btn (plain CSS has no equivalent), restored here for
+   every secondary. Not ghost (meant to stay quiet) or primary (already gets
+   a background change on click). */
+.btn:active:not(.btn-ghost):not(.btn-primary) {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--burst-color) 35%, transparent);
+  transition:
+    background 100ms,
+    border-color 100ms,
+    box-shadow 0ms;
 }
 
 .btn-primary {
@@ -248,8 +249,13 @@ html[data-theme='dark'] .evt:hover {
   color: var(--ink-1);
   font-weight: 400;
 }
-.btn-ghost:hover {
+/* Reasserts border-color against .btn:hover/:active's new darker border
+   (same specificity, but this comes later): ghost stays borderless at
+   every state. */
+.btn-ghost:hover,
+.btn-ghost:active {
   background: var(--nav-hover);
+  border-color: transparent;
 }
 
 /* .btn is transparent everywhere now (see above), so it never needs this —

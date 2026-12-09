@@ -49,11 +49,12 @@
   --btn-bg: #ffffff;
   --btn-border: #d2d9e0;
   --btn-text: #000000;
-  /* antd's default-button hover/active highlight toward the accent, not a
-     gray darken — bg actually goes pure white, border+text go accent. */
-  --btn-hover-bg: #ffffff;
-  --btn-hover-border: var(--accent);
-  --btn-hover-text: var(--accent);
+  /* Quiet hover, no color change — the sign-in page's provider buttons' own
+     look (signInStyles.ts's optionButton), shared here rather than antd's
+     own accent-tinted hover. The accent still shows up, but only as the
+     brief click wave (components.css's --burst-color box-shadow). */
+  --btn-hover-bg: var(--panel-hover);
+  --btn-hover-border: var(--line-strong);
 
   --ink-0: #14151a;
   --ink-1: #2b2d35;
@@ -157,14 +158,8 @@ html[data-theme='dark'] {
   --btn-bg: #262626;
   --btn-border: #404040;
   --btn-text: #e5e5e5;
-  /* antd's dark-mode default-button hover is a plain gray lighten, not
-     accent-tinted like light mode (confirmed live) — kept as a separate
-     literal rather than reusing --accent, which would be wrong here. Text
-     stays --btn-text rather than antd's own dark-hover color (#000, the
-     same primaryColor: BRAND_TEXT contrast bug logged in the Tracker). */
-  --btn-hover-bg: #404040;
-  --btn-hover-border: #525252;
-  --btn-hover-text: var(--btn-text);
+  --btn-hover-bg: var(--panel-hover);
+  --btn-hover-border: var(--line-strong);
   --ink-0: #f1f2f6;
   --ink-1: #d9dbe3;
   --ink-2: #a4a9b8;
@@ -217,22 +212,4 @@ html.dark .ant-btn-primary:not(.ant-btn-dangerous),
 html[data-theme='dark'] .btn-primary,
 html[data-theme='dark'] .ant-btn-primary:not(.ant-btn-dangerous) {
   --burst-color: #bbf7d0;
-}
-
-/* Undoes components.css's light-mode card/antd-surface hover tint: dark
-   surfaces aren't white, so a light gray hover fill there would be a clash,
-   not added contrast. Back to the plain dark --btn-hover-bg. */
-html.dark .card .btn,
-html.dark .panel .btn,
-html.dark .ant-modal-container .btn,
-html.dark .ant-drawer-section .btn,
-html.dark .ant-popover-container .btn,
-html.dark .ant-dropdown-menu .btn,
-html[data-theme='dark'] .card .btn,
-html[data-theme='dark'] .panel .btn,
-html[data-theme='dark'] .ant-modal-container .btn,
-html[data-theme='dark'] .ant-drawer-section .btn,
-html[data-theme='dark'] .ant-popover-container .btn,
-html[data-theme='dark'] .ant-dropdown-menu .btn {
-  --btn-hover-bg: #404040;
 }
