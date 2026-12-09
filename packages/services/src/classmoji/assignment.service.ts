@@ -28,7 +28,12 @@ import {
 } from './audit.service.ts';
 import { reorderAuditData } from './orderAudit.ts';
 import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
-import { assignmentIdsRefusal, isScopedId, isScopedIdList } from './scopedId.ts';
+import {
+  assignmentCreateIdsRefusal,
+  assignmentIdsRefusal,
+  isScopedId,
+  isScopedIdList,
+} from './scopedId.ts';
 import {
   QUIZ_ASSIGNMENT_CREATE_REFUSAL,
   QUIZ_ASSIGNMENT_DELETE_REFUSAL,
@@ -971,14 +976,10 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
   if (input.type === 'QUIZ') {
     throw new QuizAssignmentError('quiz_assignment', QUIZ_ASSIGNMENT_CREATE_REFUSAL);
   }
-  // Prisma drops an undefined id from a `where`, which would turn this scoped
-  // lookup into "any module in the classroom". Refuse up front.
-  if (typeof input.module_id !== 'string' || !input.module_id) {
-    throw new Error('A module is required');
-  }
-  // Every id it names is checked before anything is read or written: the
-  // links and the page pin are written after the assignment itself.
-  const idsRefusal = assignmentIdsRefusal(input);
+  // Every id it names, the module's first, is checked before anything is read
+  // or written: the links and the page pin are written after the assignment
+  // itself.
+  const idsRefusal = assignmentCreateIdsRefusal(input);
   if (idsRefusal) throw new Error(idsRefusal);
   const module = await prisma.module.findFirst({
     where: { id: input.module_id, classroom_id: classroomId },

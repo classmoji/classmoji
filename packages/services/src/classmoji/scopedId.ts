@@ -35,10 +35,19 @@ export const assignmentIdsRefusal = (input: {
     return "The instructions page must be one of the assignment's linked pages";
   }
   if (input.page_ids !== undefined && !isScopedIdList(input.page_ids)) {
-    return 'Linked page not found in classroom';
+    return 'Linked pages must be a list of page ids';
   }
   if (input.slide_ids !== undefined && !isScopedIdList(input.slide_ids)) {
-    return 'Linked slide deck not found in classroom';
+    return 'Linked slide decks must be a list of deck ids';
   }
   return null;
 };
+
+/**
+ * `assignmentIdsRefusal` for a new assignment, which also names its module:
+ * a module id that is missing or not a string is refused first.
+ */
+export const assignmentCreateIdsRefusal = (
+  input: Parameters<typeof assignmentIdsRefusal>[0] & { module_id?: unknown }
+): string | null =>
+  isScopedId(input.module_id) ? assignmentIdsRefusal(input) : 'A module is required';

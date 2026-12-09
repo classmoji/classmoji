@@ -154,7 +154,8 @@ export const action = async ({
     }
   );
 
-  // A body that is not an object reads as an empty one.
+  // A null body reads as an empty one; any other non-object has none of these
+  // fields.
   const body = ((await request.json()) ?? {}) as {
     intent?: unknown;
     formId?: unknown;

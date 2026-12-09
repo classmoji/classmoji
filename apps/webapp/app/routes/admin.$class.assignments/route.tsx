@@ -9,7 +9,7 @@ import {
   type CourseworkType,
   type LinkedMaterial,
 } from '@classmoji/services';
-import { assignmentIdsRefusal, isScopedId } from '@classmoji/services/scoped-id';
+import { assignmentCreateIdsRefusal, isScopedId } from '@classmoji/services/scoped-id';
 import {
   requireClassroomAdmin,
   requireClassroomStaff,
@@ -261,7 +261,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const terms = gitTerms(classroom.git_organization?.provider === 'GITLAB');
 
-  // A body that is not an object reads as an empty one.
+  // A null body reads as an empty one; any other non-object has none of these
+  // fields.
   const data = (await request.json()) ?? {};
 
   return namedAction(request, {
@@ -295,7 +296,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         }
         // An id that is not a string is refused before a repository is made
         // below; the service checks the same rule again.
-        if (assignmentIdsRefusal(assignmentData)) {
+        if (assignmentCreateIdsRefusal(assignmentData)) {
           return { error: 'Failed to create assignment. Please try again.' };
         }
         // A feedback place the assignment cannot have is refused before

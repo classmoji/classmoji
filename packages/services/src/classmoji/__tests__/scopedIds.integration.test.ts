@@ -29,10 +29,10 @@ const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
 // Ids that are not strings (and the empty string, which is no id either).
 const NOT_IDS: unknown[] = [{}, [], 42, null, ''];
 // Lists that are not lists of string ids.
-const NOT_ID_LISTS: unknown[] = [{}, 'abc', 42, [{}], [42], [null]];
+const NOT_ID_LISTS: unknown[] = [null, {}, 'abc', 42, [{}], [42], [null]];
 const LINK_REFUSALS = {
-  page_ids: 'Linked page not found in classroom',
-  slide_ids: 'Linked slide deck not found in classroom',
+  page_ids: 'Linked pages must be a list of page ids',
+  slide_ids: 'Linked slide decks must be a list of deck ids',
 } as const;
 
 describe('isScopedId', () => {
@@ -293,6 +293,22 @@ describe.skipIf(!RUN)('ids in classroom-scoped form and assignment calls (integr
     });
   });
 
+  describe('assignment.updateInClassroom links', () => {
+    it('leaves the links alone when no list is given, and removes them all for an empty list', async () => {
+      const links = () => prisma.pageLink.count({ where: { assignment_id: X.assignmentIds[0] } });
+      const linked = await links();
+      expect(linked).toBeGreaterThan(0);
+      await assignmentService.updateInClassroom(X.assignmentIds[0], X.classroomId, {
+        description: `Unchanged links ${suite}`,
+      });
+      expect(await links()).toBe(linked);
+      await assignmentService.updateInClassroom(X.assignmentIds[0], X.classroomId, {
+        page_ids: [],
+      });
+      expect(await links()).toBe(0);
+    });
+  });
+
   describe('assignment.createInClassroom', () => {
     it('refuses a target id that is not a string, and creates nothing', async () => {
       const before = await assignmentRows(X);
@@ -321,6 +337,21 @@ describe.skipIf(!RUN)('ids in classroom-scoped form and assignment calls (integr
             instructions_page_id: pageId as never,
           } as never)
         ).rejects.toThrow("The instructions page must be one of the assignment's linked pages");
+      }
+      expect(await assignmentRows(X)).toEqual(before);
+    });
+
+    it('refuses a module id that is missing or not a string, and creates nothing', async () => {
+      const before = await assignmentRows(X);
+      for (const moduleId of [undefined, ...NOT_IDS]) {
+        await expect(
+          assignmentService.createInClassroom(X.classroomId, {
+            module_id: moduleId,
+            type: 'REPO',
+            repository_id: X.repositoryId,
+            title: `Created ${suite}`,
+          } as never)
+        ).rejects.toThrow('A module is required');
       }
       expect(await assignmentRows(X)).toEqual(before);
     });

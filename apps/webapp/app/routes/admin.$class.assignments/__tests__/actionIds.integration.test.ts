@@ -184,6 +184,10 @@ describe.skipIf(!RUN)('assignments action ids (integration)', () => {
       { repository_id: 0 },
       { repository_id: false },
       { repository_id: '' },
+      { module_id: undefined },
+      { module_id: null },
+      { module_id: 42 },
+      { module_id: '' },
     ];
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
