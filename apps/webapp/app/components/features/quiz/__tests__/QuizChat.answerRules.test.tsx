@@ -61,6 +61,7 @@ Element.prototype.scrollIntoView ??= () => {};
 
 const { default: QuizChat, answerCounterOf, openQuestionOf } = await import('../QuizChat');
 const { default: QuizResults } = await import('../QuizResults');
+const { QuizResultProvider } = await import('../QuizResultContext');
 
 const msg = (id: string, role: 'user' | 'assistant', parts: unknown[], metadata?: unknown) =>
   ({ id, role, parts, ...(metadata ? { metadata } : {}) }) as unknown as QuizUIMessage;
@@ -333,15 +334,58 @@ describe('the results panel', () => {
       ],
     }) as never;
 
-  it("shows staff each question's answers given, messages and hints used", async () => {
+  // The counts as the card lays them out: one line per block child. Text
+  // outside those lines (a separator between them) would fail the check
+  // that the lines make up all of the text.
+  const countLines = () => {
+    const counts = container.querySelector('[data-testid="quiz-result-question-counts"]')!;
+    const lines = [...counts.children].map(line => {
+      expect(line.tagName).toBe('DIV');
+      return line.textContent;
+    });
+    expect(counts.textContent).toBe(lines.join(''));
+    return lines;
+  };
+
+  it("shows staff each question's answers given, messages and hints used, one per line", async () => {
     await act(async () =>
       root.render(
         <QuizResults evaluation={record({ answers_given: 3, messages_sent: 5, hints_used: 2 })} />
       )
     );
-    expect(
-      container.querySelector('[data-testid="quiz-result-question-counts"]')?.textContent
-    ).toBe('Answers given 3 · Messages 5 · Hints used 2');
+    expect(countLines()).toEqual(['Answers given 3', 'Messages 5', 'Hints used 2']);
+    // Only the counts the result has, still one per line.
+    await act(async () =>
+      root.render(<QuizResults evaluation={record({ answers_given: 1, hints_used: 0 })} />)
+    );
+    expect(countLines()).toEqual(['Answers given 1', 'Hints used 0']);
+    await act(async () => root.render(<QuizResults evaluation={record({ messages_sent: 4 })} />));
+    expect(countLines()).toEqual(['Messages 4']);
+  });
+
+  it('lets the evaluation title wrap, and its header control move under it', async () => {
+    await act(async () =>
+      root.render(
+        <QuizResultProvider value={{ grade: null, headerExtra: <button>Request</button> }}>
+          <QuizResults
+            evaluation={{
+              v: 2,
+              source: 'server',
+              evaluation: 'UNSATISFACTORY',
+              question_results: [],
+            }}
+          />
+        </QuizResultProvider>
+      )
+    );
+    const title = container.querySelector<HTMLElement>('.ant-card-head-title')!;
+    expect(title.textContent).toBe('Quiz Evaluation: UNSATISFACTORY');
+    expect(title.style.whiteSpace).toBe('normal');
+    expect(title.style.overflow).toBe('visible');
+    // The row holding the title and the control wraps (antd's never does).
+    const head = title.closest('.ant-card-head')!;
+    expect(head.classList.contains('[&>.ant-card-head-wrapper]:flex-wrap')).toBe(true);
+    expect(head.querySelector('.ant-card-extra')?.textContent).toBe('Request');
   });
 
   it("shows none on a student's record, or a result recorded before they were counted", async () => {

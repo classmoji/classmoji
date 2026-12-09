@@ -74,7 +74,10 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
       ...request,
     });
     if ('error' in prepared) throw new Error(prepared.error);
-    const plan = await services.classroomImport.planImport(prepared.state, owner);
+    const plan = await services.classroomImport.planImport(prepared.state, owner, {
+      provider: 'GITHUB',
+      organizationId: null,
+    });
     if ('error' in plan || !plan.plan) throw new Error('expected a plan');
     return plan.plan.counts;
   };
@@ -92,6 +95,7 @@ describe.skipIf(!RUN)('the dry run counts what the modules phase copies', () => 
       state: prepared.state,
       classroom: { id: target, slug: `planmods-t${serial}-${suite}` },
       gitOrgLogin: `pmods-${suite}`,
+      target: { provider: 'GITHUB', organizationId: null },
       actor: { userId: owner, role: 'OWNER', tool: 'test:classroom.import' },
     });
     const job = await prisma.importJob.findUniqueOrThrow({ where: { classroom_id: target } });

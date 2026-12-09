@@ -101,9 +101,15 @@ const classroomRow = (id: string, slug: string) => ({
   git_organization: gitOrganization,
 });
 
-const sourcePage = (id: string, title: string, contentPath: string) => ({
+const sourcePage = (
+  id: string,
+  title: string,
+  contentPath: string,
+  slug: string | null = null
+) => ({
   id,
   title,
+  slug,
   content_path: contentPath,
   width: 'normal',
   show_in_student_menu: false,
@@ -160,6 +166,25 @@ describe('contentImport page rows: a slug conflict is not a warning', () => {
     const summary = await run();
     expect(summary.pages).toBe(2);
     expect(summary.warnings).toEqual([]);
+  });
+
+  it("hands the walker each source page's slug to keep, and the others' to avoid", async () => {
+    pageFindMany.mockImplementation(({ where }: { where: { classroom_id: string } }) =>
+      where.classroom_id === 'source-class'
+        ? [
+            sourcePage('src-1', 'Lab 1', 'pages/lab-1', 'lab-one'),
+            sourcePage('src-2', 'Lab 2', 'pages/lab-2'),
+          ]
+        : []
+    );
+
+    await run();
+
+    const avoid = new Set(['lab-one']);
+    expect(createWithUniquePageSlug.mock.calls.map(call => call[2])).toEqual([
+      { keep: 'lab-one', avoid },
+      { keep: null, avoid },
+    ]);
   });
 
   it('throws out of importClassroomContent on a slug P2002 instead of dropping the page', async () => {

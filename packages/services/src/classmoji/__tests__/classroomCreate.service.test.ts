@@ -291,7 +291,7 @@ describe('createGithub: the installation guard', () => {
         ok: false,
         reason: 'github_org_renamed',
         message:
-          'The GitHub organization for this classroom has changed name; reload and try again.',
+          'The Github organization for this classroom has changed name; reload and try again.',
       });
     }
   );
@@ -301,7 +301,7 @@ describe('createGithub: the installation guard', () => {
     expect(refusal(await guarded())).toEqual({
       ok: false,
       reason: 'github_rate_limited',
-      message: 'GitHub is rate limiting installation checks; try again in 37 seconds.',
+      message: 'Github is rate limiting installation checks; try again in 37 seconds.',
     });
   });
 
@@ -311,7 +311,7 @@ describe('createGithub: the installation guard', () => {
       expect(refusal(await guarded())).toEqual({
         ok: false,
         reason: 'github_app_not_connected',
-        message: 'Connect the Classmoji GitHub app to cs52-org before creating a classroom.',
+        message: 'Connect the Classmoji Github app to cs52-org before creating a classroom.',
       });
     }
   });
@@ -645,6 +645,7 @@ describe('the import', () => {
       state: STATE,
       classroom: { id: 'class-new', slug: 'web-dev', status: 'ACTIVE' },
       gitOrgLogin: 'cs52-org',
+      target: { provider: 'GITHUB', organizationId: 'org-1' },
       actor: { ...CREATOR, tool: 'web:classroom.import' },
       beforeBackground: expect.any(Function),
     });
@@ -699,6 +700,7 @@ describe('the import', () => {
       state: NO_IMPORT,
       classroom: { id: 'class-new', slug: 'web-dev', status: 'ACTIVE' },
       gitOrgLogin: 'school/cs',
+      target: { provider: 'GITLAB', organizationId: 'gl-org-1' },
       actor: { ...viewedAs, tool: 'web:classroom.import' },
     });
   });
@@ -720,7 +722,7 @@ describe('createGithub refusals', () => {
   it.each([
     ['user_not_found', 'Unauthorized', () => mocks.findUserById.mockResolvedValue(null), {}],
     ['name_required', 'Classroom name is required', () => {}, { name: '' }],
-    ['git_org_not_found', 'GitHub organization not found', () => {}, { gitOrgId: 'nope' }],
+    ['git_org_not_found', 'Github organization not found', () => {}, { gitOrgId: 'nope' }],
     [
       'content_repo_taken',
       "Content repo 'content-web-dev' is already used by classroom 'other' in this organization — pick a different name",
@@ -751,7 +753,7 @@ describe('createGithub refusals', () => {
     expect(refusal(await github())).toEqual({
       ok: false,
       reason: 'git_org_not_found',
-      message: 'GitHub organization not found',
+      message: 'Github organization not found',
     });
     expect(mocks.graphql).not.toHaveBeenCalled();
     expect(mocks.repairInstallation).not.toHaveBeenCalled();
@@ -1242,7 +1244,7 @@ describe('createGithub reads each field by its type', () => {
       expect(refusal(await github({ gitOrgId }))).toEqual({
         ok: false,
         reason: 'git_org_not_found',
-        message: 'GitHub organization not found',
+        message: 'Github organization not found',
       });
       expect(mocks.gitOrgFindUnique).not.toHaveBeenCalled();
       expect(mocks.graphql).not.toHaveBeenCalled();
