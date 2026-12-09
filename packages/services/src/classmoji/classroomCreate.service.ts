@@ -694,7 +694,7 @@ export async function createGithub({
   // A Github organization row is named by its text id; anything else is
   // answered as a missing one.
   if (typeof gitOrgId !== 'string' || !gitOrgId) {
-    return refuse('git_org_not_found', 'GitHub organization not found');
+    return refuse('git_org_not_found', 'Github organization not found');
   }
 
   // Get GitOrganization. Reassigned by the installation guard below, which may
@@ -705,7 +705,7 @@ export async function createGithub({
 
   // A row that is not a Github organization is answered as a missing one.
   if (!gitOrg || gitOrg.provider !== 'GITHUB') {
-    return refuse('git_org_not_found', 'GitHub organization not found');
+    return refuse('git_org_not_found', 'Github organization not found');
   }
   // The row's own id from here on: the one the lookup above matched.
   const orgId = gitOrg.id;
@@ -752,7 +752,7 @@ export async function createGithub({
       if (!repair.org?.github_installation_id) {
         return refuse(
           'github_app_not_connected',
-          `Connect the Classmoji GitHub app to ${gitOrg.login} before creating a classroom.`
+          `Connect the Classmoji Github app to ${gitOrg.login} before creating a classroom.`
         );
       }
 
@@ -764,7 +764,7 @@ export async function createGithub({
       if (repair.org.login !== gitOrg.login) {
         return refuse(
           'github_org_renamed',
-          'The GitHub organization for this classroom has changed name; reload and try again.'
+          'The Github organization for this classroom has changed name; reload and try again.'
         );
       }
 
@@ -775,12 +775,12 @@ export async function createGithub({
       // is allowed to name GitHub — which is what it always claimed.
       return refuse(
         'github_rate_limited',
-        `GitHub is rate limiting installation checks; try again in ${repair.retryAfterSeconds} seconds.`
+        `Github is rate limiting installation checks; try again in ${repair.retryAfterSeconds} seconds.`
       );
     } else {
       return refuse(
         'github_app_not_connected',
-        `Connect the Classmoji GitHub app to ${gitOrg.login} before creating a classroom.`
+        `Connect the Classmoji Github app to ${gitOrg.login} before creating a classroom.`
       );
     }
   }
