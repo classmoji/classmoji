@@ -75,7 +75,7 @@ export const CourseworkStatusPill = ({
   //
   // `.pill`'s lowercase styling is meant for the fixed status words
   // (COURSEWORK_STATUS_LABEL), not a caller's own pre-formatted `label` —
-  // opensLabel()'s weekday/month/AM-PM casing matches every other date
+  // opensPillLabel()'s weekday/month/AM-PM casing matches every other date
   // display in the app, and forcing it through CSS lowercase broke that.
   <span
     className={`pill pill-capsule ${STATUS_PILL_STYLE[status]}`}
@@ -87,16 +87,15 @@ export const CourseworkStatusPill = ({
 );
 
 /**
- * "opens Tue, Nov 10, 2:00 PM": when a scheduled assignment opens, in the
- * reader's own time zone. The Assignments and Modules pages both use it.
- * Lowercase "opens" matches every other pill's sentence case; the date/time
- * itself keeps the same casing used everywhere else in the app.
+ * "Opens Tue, Nov 10, 2:00 PM": when a scheduled assignment opens, in the
+ * reader's own time zone. Normal sentence case — for plain text (a heading,
+ * an inline note). Use `opensPillLabel` instead inside a `.pill`.
  */
 export const opensLabel = (opensAt: string | Date | null | undefined, now = new Date()) => {
   if (!opensAt) return 'Scheduled';
   const date = new Date(opensAt);
   const sameYear = date.getFullYear() === now.getFullYear();
-  return `opens ${date.toLocaleString(undefined, {
+  return `Opens ${date.toLocaleString(undefined, {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
@@ -104,4 +103,15 @@ export const opensLabel = (opensAt: string | Date | null | undefined, now = new 
     hour: 'numeric',
     minute: '2-digit',
   })}`;
+};
+
+/**
+ * `opensLabel`, lowercased to match a Pill's sentence-case convention — for
+ * the two real call sites that pass it as `CourseworkStatusPill`'s `label`
+ * (which overrides the Pill's own lowercase CSS to keep the date/time's own
+ * casing, so the leading word needs to already be lowercase in the string).
+ */
+export const opensPillLabel = (opensAt: string | Date | null | undefined, now = new Date()) => {
+  const label = opensLabel(opensAt, now);
+  return label.charAt(0).toLowerCase() + label.slice(1);
 };

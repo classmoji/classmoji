@@ -56,7 +56,7 @@ export const MEDIA_STATE_CHIP: Record<MediaState, string> = {
   uploading: 'bg-indigo-bg text-indigo-ink !border-indigo-bord',
   optimising: 'bg-amber-bg text-amber-ink !border-amber-bord',
   optimised: 'bg-mint-bg text-mint-ink !border-mint-bord',
-  failed: 'bg-amber-bg text-amber-ink !border-amber-bord',
+  failed: 'bg-rose-bg text-rose-ink !border-rose-bord',
 };
 
 /**

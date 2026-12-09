@@ -60,7 +60,7 @@ const RepositoryAssignmentStatus = ({
         {isLate && <span className="pill pill-capsule pill-amber">Late</span>}
 
         {hasLateHours && isLateOverride && (
-          <span className="pill pill-capsule pill-orchid">Late Excused</span>
+          <span className="pill pill-capsule pill-neutral">Late Excused</span>
         )}
 
         {isDropped && <span className="pill pill-capsule pill-indigo">Dropped</span>}

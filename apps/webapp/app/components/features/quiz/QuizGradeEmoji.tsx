@@ -31,7 +31,8 @@ const FONT_SIZE: Record<NonNullable<QuizGradeEmojiProps['size']>, number> = {
   lg: 32,
 };
 
-/** The "adjusted" chip (D8). Orchid — shared with Late waived below. */
+/** The "adjusted" chip (D8). Orchid — special/Pro's own hue; no longer shared
+ * with Late waived below, which reverted to Neutral. */
 export const AdjustedChip = () => (
   <span data-testid="quiz-grade-adjusted" className="pill pill-capsule pill-orchid">
     adjusted

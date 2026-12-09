@@ -619,7 +619,7 @@ const GradesTable = (props: GradesTableProps) => {
           body: (
             <span className="inline-flex items-center gap-1.5">
               {cell.body}
-              <span className="pill pill-capsule pill-orchid">waived</span>
+              <span className="pill pill-capsule pill-neutral">waived</span>
             </span>
           ),
           tint: cell.tint,
@@ -753,7 +753,7 @@ const GradesTable = (props: GradesTableProps) => {
         body = (
           <span className="inline-flex items-center gap-1.5">
             {body}
-            <span className="pill pill-capsule pill-orchid">waived</span>
+            <span className="pill pill-capsule pill-neutral">waived</span>
           </span>
         );
     } else if (regradeOpen) {

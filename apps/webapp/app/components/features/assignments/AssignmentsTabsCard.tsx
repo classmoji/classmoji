@@ -11,7 +11,7 @@ import TokenExtensionPopover from '~/components/features/TokenExtensionPopover';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import {
   CourseworkStatusPill,
-  opensLabel,
+  opensPillLabel,
 } from '~/components/features/assignments/CourseworkTags';
 import type { CourseworkMaterial } from '~/components/features/assignments/CourseworkMaterials';
 import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
@@ -430,7 +430,10 @@ const AssignmentsTabsCard = ({
                                 <CourseworkStatusPill status={row.status} />
                               </motion.span>
                             ) : row.status === 'SCHEDULED' ? (
-                              <CourseworkStatusPill status={row.status} label={opensLabel(row.opensAt)} />
+                              <CourseworkStatusPill
+                                status={row.status}
+                                label={opensPillLabel(row.opensAt)}
+                              />
                             ) : row.status === 'PREPARING' && row.teamHref ? (
                               <CourseworkStatusPill status={row.status} label="Needs a team" />
                             ) : (
@@ -441,7 +444,9 @@ const AssignmentsTabsCard = ({
                                 {row.numLateHours}h late
                               </span>
                             )}
-                            {row.missing && <span className="pill pill-capsule pill-rose">Missing</span>}
+                            {row.missing && (
+                              <span className="pill pill-capsule pill-rose">Missing</span>
+                            )}
                           </div>
                         )}
                       </td>
@@ -454,7 +459,9 @@ const AssignmentsTabsCard = ({
                           ) : (
                             <span
                               className={`pill pill-capsule ${
-                                row.gradesReleasedState === 'RELEASED' ? 'pill-mint' : 'pill-neutral'
+                                row.gradesReleasedState === 'RELEASED'
+                                  ? 'pill-mint'
+                                  : 'pill-neutral'
                               }`}
                             >
                               {row.gradesReleasedState === 'RELEASED' ? 'Released' : 'Hidden'}
@@ -541,9 +548,10 @@ const AssignmentsTabsCard = ({
                       </td>
                       {showActions && (
                         <td className="pl-4 pr-6 py-3 text-right">
-                          {renderRowAction ? (
-                            renderRowAction(row)
-                          ) : row.teamHref ? (
+                          {
+                            renderRowAction ? (
+                              renderRowAction(row)
+                            ) : row.teamHref ? (
                               <Link
                                 to={row.teamHref}
                                 className="btn btn-sm btn-primary text-white! hover:text-white!"

@@ -667,8 +667,8 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             </span>
           );
         else if (ra.is_late_override)
-          // Orchid — the same hue as the quiz system's LateWaivedChip.
-          status = <span className="pill pill-capsule pill-orchid">Late waived</span>;
+          // Neutral — the same hue as the quiz system's LateWaivedChip.
+          status = <span className="pill pill-capsule pill-neutral">Late waived</span>;
         else
           status = (
             <span className="pill pill-capsule pill-mint" style={{ textTransform: 'none' }}>
@@ -757,8 +757,8 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         );
       } else if (waived && q?.completed) {
         // As a waived repo submission reads in place of "Submitted" — same
-        // Orchid as the quiz system's LateWaivedChip.
-        status = <span className="pill pill-capsule pill-orchid">Late waived</span>;
+        // Neutral as the quiz system's LateWaivedChip.
+        status = <span className="pill pill-capsule pill-neutral">Late waived</span>;
       } else if (!item && unopened.has(a.id)) {
         // Indigo, matching CourseworkStatusPill's SCHEDULED; date casing
         // preserved the same way opensLabel()'s pill is.
