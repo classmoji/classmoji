@@ -21,7 +21,7 @@ const LoginCallback = () => {
       </head>
       <body>
         <div style={{ fontFamily: 'system-ui', padding: '40px', textAlign: 'center' }}>
-          <h2>GitHub App Installed Successfully!</h2>
+          <h2>Github App Installed Successfully!</h2>
           <p>Closing this window...</p>
         </div>
         <script

@@ -268,7 +268,7 @@ export function ClassroomsLandingScreen({
             <Link to="/import-classroom" data-onboarding="import">
               <Button>
                 <IconGithub size={14} className="text-gray-900 dark:text-gray-100" /> Import from
-                GitHub Classroom
+                Github Classroom
               </Button>
             </Link>
           )}

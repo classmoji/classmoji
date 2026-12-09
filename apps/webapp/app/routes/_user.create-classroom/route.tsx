@@ -578,11 +578,11 @@ const CreateClassroomForm = ({
         ) : (
           <Alert
             type="warning"
-            title="No GitHub Organizations Available"
+            title="No Github Organizations Available"
             description={
               <div>
                 <p className="mb-4">
-                  You need to install the Classmoji GitHub App on a GitHub organization before you
+                  You need to install the Classmoji Github App on a Github organization before you
                   can create a classroom.
                 </p>
                 <Button
@@ -591,7 +591,7 @@ const CreateClassroomForm = ({
                   loading={isRefreshing}
                   className="p-0"
                 >
-                  Install GitHub App on an Organization
+                  Install Github App on an Organization
                 </Button>
               </div>
             }
@@ -678,7 +678,7 @@ const CreateClassroomForm = ({
       {gitOrgs.length > 0 && (
         <div className="mt-6 text-center">
           <Button type="link" onClick={openInstallPopup} loading={isRefreshing} className="text-sm">
-            Install GitHub App on another organization
+            Install Github App on another organization
           </Button>
         </div>
       )}
