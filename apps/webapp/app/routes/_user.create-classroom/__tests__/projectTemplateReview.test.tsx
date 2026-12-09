@@ -8,7 +8,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { projectTemplateNote } from '@classmoji/utils';
+import { projectTemplateNote, projectTemplateNotes } from '@classmoji/utils';
 import StepReview from '../StepReview.tsx';
 
 const REPOSITORIES = [
@@ -59,10 +59,22 @@ describe('create wizard Review step: a copied Github Project template', () => {
     expect(html).toContain(shown(['team-project']));
   });
 
-  it('is one note for several team repositories', () => {
-    const html = review({ targetOrgId: 'org-new', picked: ['repo-1', 'repo-3', 'repo-4'] });
-    expect(html).toContain(shown(['team-project', 'capstone']));
+  it('is one note for several team repositories, naming the ones the import names', () => {
+    // Ticked in another order than the source lists them: the plan and the
+    // import get them in the ticked order, and the rule sorts by title.
+    const html = review({ targetOrgId: 'org-new', picked: ['repo-4', 'repo-3', 'repo-1'] });
     expect(html.match(/Github Project template/g)).toHaveLength(1);
+    const asImported = projectTemplateNotes({
+      sourceOrganizationId: 'org-source',
+      target: { provider: 'GITHUB', organizationId: 'org-new' },
+      repositories: [
+        { title: 'capstone', type: 'GROUP', hasProjectTemplate: true },
+        { title: 'solo', type: 'INDIVIDUAL', hasProjectTemplate: true },
+        { title: 'team-project', type: 'GROUP', hasProjectTemplate: true },
+      ],
+    });
+    expect(asImported).toEqual([projectTemplateNote(['capstone', 'team-project'])]);
+    expect(html).toContain(asImported[0].replaceAll("'", '&#x27;'));
   });
 
   it('says nothing in the same organization, or with no team repository with a template picked', () => {

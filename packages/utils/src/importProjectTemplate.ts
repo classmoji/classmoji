@@ -17,13 +17,15 @@
  * the rule knows: the template came from a class in another organization and
  * may not belong to this one.
  *
- * Known limits, all from the owner not being stored:
+ * Known limits (the first three because the owner is not stored):
  *   - Missed: a copy within one organization whose source was itself copied
  *     from another one (X in org A to Y in org B, then Y to Z in org B) keeps
  *     org A's template and gets no note.
  *   - Said needlessly: copied back into the template's own organization (Y in
  *     org B back to org A), the template works; and a source class on Gitlab
  *     can still hold a template from an earlier Github import.
+ *   - Missed: an individual repository's template is copied without a note,
+ *     and comes into use if the repository is later changed to a team one.
  */
 
 /** How every project template note starts: what tells it apart (`isProjectTemplateNote`). */
@@ -99,11 +101,15 @@ export const projectTemplateNote = (titles: readonly string[]): string => {
 export const isProjectTemplateNote = (warning: unknown): boolean =>
   typeof warning === 'string' && warning.startsWith(PROJECT_TEMPLATE_NOTE_PREFIX);
 
+/** Title order by code unit, so every caller names the same repositories. */
+const byTitle = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
  * The note for the repositories an import copies, as a list of none or one:
- * the team repositories with a project template, in their order, when the
- * template may not work in the target (`projectTemplateMayBeForeign`).
- * `title` is the repository's title in the new classroom.
+ * the team repositories with a project template, in title order (whatever
+ * order the caller has them in), when the template may not work in the target
+ * (`projectTemplateMayBeForeign`). `title` is the repository's title in the
+ * new classroom.
  */
 export const projectTemplateNotes = ({
   sourceOrganizationId,
@@ -117,6 +123,7 @@ export const projectTemplateNotes = ({
   if (!projectTemplateMayBeForeign(sourceOrganizationId, target)) return [];
   const titles = repositories
     .filter(r => r.type === 'GROUP' && r.hasProjectTemplate)
-    .map(r => r.title);
+    .map(r => r.title)
+    .sort(byTitle);
   return titles.length > 0 ? [projectTemplateNote(titles)] : [];
 };

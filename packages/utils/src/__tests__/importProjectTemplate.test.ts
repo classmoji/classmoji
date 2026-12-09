@@ -43,8 +43,27 @@ describe('projectTemplateNotes', () => {
   const notesFor = (target: ReturnType<typeof github> | ReturnType<typeof gitlab>) =>
     projectTemplateNotes({ sourceOrganizationId: 'org-x', target, repositories });
 
-  it('is one note naming the team repositories with a template, in order', () => {
-    expect(notesFor(github('org-y'))).toEqual([projectTemplateNote(['project', 'capstone'])]);
+  it('is one note naming the team repositories with a template, in title order', () => {
+    expect(notesFor(github('org-y'))).toEqual([projectTemplateNote(['capstone', 'project'])]);
+  });
+
+  it('names the same repositories whatever order it is handed them in', () => {
+    // As ticked on the web (the plan and the import) and as the picker lists them.
+    const ticked = ['zeta', 'mid', 'alpha'].map(title => ({
+      title,
+      type: 'GROUP',
+      hasProjectTemplate: true,
+    }));
+    const listed = [...ticked].reverse();
+    const note = (repositories: typeof ticked) =>
+      projectTemplateNotes({
+        sourceOrganizationId: 'org-x',
+        target: github('org-y'),
+        repositories,
+      });
+    expect(note(ticked)).toEqual(note(listed));
+    expect(note(ticked)).toEqual([projectTemplateNote(['alpha', 'mid', 'zeta'])]);
+    expect(note(ticked)[0]).toContain("'alpha', 'mid' and 1 more");
   });
 
   it('says nothing for an individual repository with a template', () => {
