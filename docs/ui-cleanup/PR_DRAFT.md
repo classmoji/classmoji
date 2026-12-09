@@ -27,64 +27,22 @@ duplicate) onto one shared, token-driven color and shape system in `packages/ui-
   requested), Orchid renamed from Lilac (special/Pro/adjusted); Neutral also covers late-waived
   (reverted from Orchid after review — a waiver isn't that kind of state); `--peach-*`/`--sky-*`
   retired entirely, absorbed into Amber/Indigo.
-- Migrated every real call site found in the Chip Catalog review (role badges, Pro/Maintainer
-  markers, content-kind chips, status/workflow pills, draft/preview pills, the admin activity
-  log's `ACTION_CHIP` map, every calendar `EventChip` kind) plus a second pass of antd `<Tag>`
-  call sites the first sweep missed (`AutogradingResultCard`/`AutogradingResultPill`, the quiz
-  focus-time cluster, `StudentsTable`, `TokensLog`, `SubmissionPanel`, and the gradebook's and
-  student report's own locally-duplicated Tailwind-literal `Pill`/`Chip` wrapper components,
-  which are now deleted).
-- "Not submitted" is Honey everywhere it shows, a cross-cutting consistency rule applied to every
-  call site found across the app.
-- Light-mode hue fills are now flat/opaque (matched to antd's real "Published" green preset for
-  Mint) instead of alpha tints, for visual consistency across hues; dark mode is unchanged.
-- Fixed a regression the `EventChip` migration itself introduced: `calendar/utils.ts` built its
-  Tailwind classes at runtime from a lookup table (e.g. `` `bg-[${EVENT_TYPE_INK[eventType]}]` ``),
-  which Tailwind's JIT scanner can never see as a literal in the source, so none of those classes
-  matched any generated CSS — every calendar event (the legend dots, the event cards' fill/border/
-  text, month-view badges) rendered with no color at all. Replaced with real
-  `.event-ink-/-dot-/-border-/-bg-<hue>` classes in `components.css`, still reading the same
-  `tokens.css` vars from one place.
-- The calendar's event-type labels (the legend/filter, the Add/Edit Event modals' type picker, and
-  `EventCard`'s own type badge) now show the bordered `.pill-<hue>` system instead of a colored
-  dot next to plain text, consistent with every other chip/pill surface. Adds `.pill-teal`
-  (Teal is otherwise scoped to `EventChip` only, but this is that same calendar domain). Also
-  fixes the Add/Edit Event modals' icon vertical alignment, now that the event-type row holds a
-  pill instead of plain text (`InlineRow`'s `iconMarginTop`, measured against each row's actual
-  rendered center); removes the now-dead `getEventTypeDotColor` and `.event-dot-*`.
-- `RegradeRequestsTable.tsx` (shared by admin/teacher/assistant and the student regrade-requests
-  page) had two more misses the first sweep didn't reach: the Assignment column's QUIZ/REPOSITORY
-  `KindChip`s had an inline style crushing them to half the height of every other `.chip` in the
-  app, replaced outright with the Assignments table's own type icon; and the per-request Status
-  column was still a raw antd `<Tag>` (orange/green/red), now `pill pill-capsule`
-  (In Review=Indigo, Resolved/Approved=Mint, Denied=Rose). The dashboard's Regrade/Resubmit tab
-  (`RetroTabsCard.tsx`) was a third, independent reimplementation of the same status badge with
-  its own raw-Tailwind map; migrated to the same mapping and labels.
-- Team tags (`TeamsTagTable.tsx`) moved off antd `<Tag>` entirely onto `pill pill-indigo`, rather
-  than just swapping the antd color preset — the one antd-Tag holdout once everything else here
-  reads the shared tokens.
-- The Extension Tokens ledger's Type column (`TokensLog.tsx`) is now a bordered `pill` (a fixed
-  transaction category, not a per-row transient state) instead of a capsule, and Purchase moved
-  from Amber to Honey (Amber was shared with Removal even though the two mean different things).
-- Honey's own bordered fill (`.chip-pending`, `.pill-honey`) is lightened a touch — it read dark
-  against the Tag/Pill box's thin border next to the other hues — while the capsule shape
-  (`.pill-capsule.pill-honey`) keeps the original, unlightened token, so several capsules packed
-  into one row still read the same Honey as every other hue there.
-- The AI settings page's "Using classroom key"/"Using system defaults" API-key badges were antd
-  `Badge` components abused to render arbitrary raw-Tailwind capsules, and its "Pro" marker on AI
-  Quizzes was its own one-off amber capsule; all three are now `.pill-mint`/`.pill-indigo`/
-  `.pill-orchid`, the last matching `ProPill`/`MaintainerBadge` elsewhere.
-- The forms app (`apps/pages`, a separate origin from the webapp) had its own raw-Tailwind-literal
-  capsules for a form's Access badge (builder and list pages) and the list's Status select — none
-  of them reading the shared tokens, since this app can't load `components.css` and only copies a
-  hand-picked subset of hue tokens locally. Migrated both to the bordered-pill recipe and added
-  the missing Mint/Indigo/Honey/chip-neutral tokens to that local copy (which, as a side effect,
-  also fixes `CommentItem.tsx`'s "TA" role badge — silently broken the same way). Extracted the
-  repeated markup into a shared `BorderedPill` component. The Status select further needed its
-  real `<select>` made invisible and purely functional, with a plain pill span painting the look:
-  Chromium reserves internal space for its own (removed) dropdown arrow that CSS padding can't
-  reach, and Mantine's unlayered form-control reset beats any Tailwind utility class regardless of
-  import order.
+- Migrated every real chip/pill/badge call site the Chip Catalog review found — role badges,
+  Pro/Maintainer markers, content-kind chips, status/workflow and draft/preview pills, the admin
+  activity log, every calendar `EventChip` kind, a second sweep's antd `<Tag>` holdouts
+  (autograding, quiz focus-time, students table, tokens ledger, regrade requests, team tags), and
+  the forms app's own duplicated pill styles (`apps/pages`, which can't share `components.css`).
+  Replaces several already-drifted reimplementations of the same states along the way (a
+  hand-copied `LateChip`, three separate pass/fail-badge implementations, a second status-badge
+  map duplicating `RegradeRequestsTable`'s). "Not submitted" is Honey everywhere it shows, applied
+  as one cross-cutting rule. Full surface-by-surface list: see "How to test" below.
+- Light-mode hue fills are now flat/opaque (matched to antd's real "Published" green) instead of
+  alpha tints; dark mode is unchanged.
+- Fixed two real bugs found along the way: the calendar's event colors (legend, event cards,
+  month view) were silently rendering with no color at all, because `calendar/utils.ts` built its
+  Tailwind classes at runtime from a lookup table — a pattern Tailwind's JIT scanner can never see
+  as a literal, so none of it ever matched generated CSS; and the Tokens ledger's Purchase type
+  shared Amber with Removal despite meaning something different (moved to Honey).
 
 ## Why?
 
