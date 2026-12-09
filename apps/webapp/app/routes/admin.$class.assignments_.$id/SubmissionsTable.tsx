@@ -628,6 +628,7 @@ const SubmissionsTable = ({
                     adding: 'Waiving late penalty',
                     removing: 'Restoring late penalty',
                   }}
+                  activeFill="orchid"
                   tooltip
                 />
               </div>
