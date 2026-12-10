@@ -5,13 +5,14 @@ import { IconUpload } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 
 import { ClassmojiService } from '@classmoji/services';
+import { StatusChip } from '@classmoji/ui-components';
 import { uploadMultipart } from '@classmoji/ui-components/upload';
 
 import { TableActionButtons } from '~/components';
 import MediaUploadDialog from '~/components/features/media/MediaUploadDialog';
 import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 import {
-  MEDIA_STATE_CHIP,
+  MEDIA_STATE_HUE,
   MEDIA_STATE_LABEL,
   ORIGINAL_NOT_KEPT_LABEL,
   isActionable,
@@ -245,9 +246,9 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate font-medium text-ink-0">{filename}</span>
                 {state && (
-                  <span className={`chip shrink-0 ${MEDIA_STATE_CHIP[state]}`}>
+                  <StatusChip hue={MEDIA_STATE_HUE[state]} className="shrink-0">
                     {MEDIA_STATE_LABEL[state]}
-                  </span>
+                  </StatusChip>
                 )}
               </div>
               {state === 'failed' && row.processingError && (
