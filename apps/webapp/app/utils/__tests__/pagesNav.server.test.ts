@@ -63,6 +63,13 @@ describe('loadPagesNav', () => {
     expect(nav.siteSlugByPageId).toEqual({});
   });
 
+  it('gives a public page with an id-shaped slug no entry, so it opens in the app', async () => {
+    const uuid = '0b6f3c2a-5d1e-4f7a-9c2b-8e4d1a7f3b90';
+    mocks.findMany.mockResolvedValue([page('p-7', uuid), page('p-8', `${uuid}-2`)]);
+    const nav = await loadPagesNav('class-1');
+    expect(nav.siteSlugByPageId).toEqual({ 'p-8': `${uuid}-2` });
+  });
+
   it.each(['health', 'assets', 'Schedule'])(
     'gives a public page whose slug is the reserved %s no entry, so it opens in the app',
     async slug => {

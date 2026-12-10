@@ -16,7 +16,7 @@
 
 import getPrisma from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
-import { isReservedPageSlug } from '@classmoji/utils';
+import { isUsableSitePageSlug } from '@classmoji/utils';
 // The one place a ClassroomSite row becomes a browser-facing origin
 // (dev http://{sub}.{base}:{port}, prod https://{sub}.{base}). Imported rather
 // than re-derived so SITE_BASE_DOMAIN/PAGES_URL are read in a single place.
@@ -69,10 +69,10 @@ export async function loadPagesNav(classroomId: string): Promise<PagesNavData> {
   const siteSlugByPageId: Record<string, string> = {};
   if (siteOrigin) {
     for (const page of pages) {
-      // A page with no slug, or one the site answers with its own path
-      // (RESERVED_PAGE_SLUGS), gets no entry and opens in the app, which is
-      // always that page: an id address can be another page's slug.
-      if (page.is_public && page.slug && !isReservedPageSlug(page.slug.toLowerCase())) {
+      // A page with no slug, or a slug no page may be addressed by (one of
+      // the site's own paths, or a page id: `isUsableSitePageSlug`), gets no
+      // entry and opens in the app.
+      if (page.is_public && isUsableSitePageSlug(page.slug)) {
         siteSlugByPageId[page.id] = page.slug;
       }
     }
