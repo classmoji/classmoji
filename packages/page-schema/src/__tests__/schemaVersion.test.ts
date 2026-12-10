@@ -42,6 +42,9 @@ const RECORDED_FINGERPRINTS: Record<number, string> = {
   6: '8295da221de0e30063f0fc83b5c8823828ab400a5d6d436fadf220e9a6729233',
   // heading gains `step` (no default): numbered, connected steps on H1 and H2.
   7: '65ae81d92626d71c4d21fa3d2a9570672b0e864a72c0634b8920f67bab28eaf4',
+  // New `term` style (a string, the lexicon term's id), in the annotation
+  // group: inline code does not exclude it.
+  8: '252c50de952247ee0845b016158aa7c727d86a5aab1621cdf574721c942abf31',
 };
 
 /** Sorted-key JSON; functions and undefined are left out (they are not shape). */

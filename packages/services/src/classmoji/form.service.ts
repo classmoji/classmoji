@@ -1,6 +1,7 @@
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { titleToIdentifier, withLogin } from '@classmoji/utils';
 import { uniqueViolationTarget } from './uniqueViolation.ts';
+import { isScopedId } from './scopedId.ts';
 import {
   DEFINITION_VERSION,
   FORM_DEFINITION_TOO_LARGE,
@@ -840,6 +841,9 @@ export async function quickUpdate(
   updates: { status?: FormStatus },
   scope: { classroomId?: string } = {}
 ) {
+  if (!isScopedId(formId) || (scope.classroomId !== undefined && !isScopedId(scope.classroomId))) {
+    throw serviceError(FORM_NOT_FOUND, 'Form not found');
+  }
   const classroomScope = scope.classroomId ? { classroom_id: scope.classroomId } : {};
 
   if (updates.status === 'OPEN') {
@@ -884,6 +888,9 @@ export async function quickUpdate(
  * request body must never be enough on its own.
  */
 export async function deleteForm(formId: string, scope: { classroomId?: string } = {}) {
+  if (!isScopedId(formId) || (scope.classroomId !== undefined && !isScopedId(scope.classroomId))) {
+    throw serviceError(FORM_NOT_FOUND, 'Form not found');
+  }
   if (!scope.classroomId) {
     return getPrisma().form.delete({ where: { id: formId } });
   }

@@ -9,6 +9,7 @@ import { App, Button, Card, Alert, Steps, Spin } from 'antd';
 import { getAuthSession, clearRevokedToken } from '@classmoji/auth/server';
 import { useGlobalFetcher, useGitHubAppInstallPopup } from '~/hooks';
 import { ClassmojiService, GitHubProvider } from '@classmoji/services';
+import { isTriggerConfigured } from '@classmoji/services/trigger-config';
 import { ActionTypes } from '~/constants';
 import getPrisma from '@classmoji/database';
 import { defaultContentRepoName, suggestContentNamespace } from '@classmoji/utils';
@@ -209,6 +210,9 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   // and off it the wizard says what needs Pro. The action re-decides the quiz
   // copy on the created classroom (`classroomImport.quizzesCopyable`).
   const quizzesOffered = ClassmojiService.entitlement.isQuizRuntimeConfigured();
+  // Where the template copies run: the Review step shows their lines only
+  // where they would (the plan's rule, `importPlanLines`).
+  const backgroundAvailable = isTriggerConfigured();
   const onPro =
     subscription.tier === 'PRO' && ClassmojiService.subscription.isSubscriptionActive(subscription);
 
@@ -231,6 +235,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     importableClassrooms,
     githubAppName: process.env.GITHUB_APP_NAME,
     quizzesOffered,
+    backgroundAvailable,
     onPro,
   };
 };
@@ -330,7 +335,14 @@ const CreateClassroomForm = ({
   loaderData: CreateClassroomData;
   providerSwitch: React.ReactNode;
 }) => {
-  const { gitOrgs, importableClassrooms, githubAppName, quizzesOffered, onPro } = loaderData;
+  const {
+    gitOrgs,
+    importableClassrooms,
+    githubAppName,
+    quizzesOffered,
+    backgroundAvailable,
+    onPro,
+  } = loaderData;
   const navigate = useNavigate();
   const { fetcher, notify } = useGlobalFetcher();
   const { message } = App.useApp();
@@ -421,6 +433,7 @@ const CreateClassroomForm = ({
     slides: true,
     modules: true,
     forms: true,
+    lexicon: true,
     duplicateTemplates: true,
   });
 
@@ -524,7 +537,8 @@ const CreateClassroomForm = ({
     let importConfig = null;
     const anySelection = selectedModules.size > 0 || Object.values(importSelections).some(Boolean);
     if (importEnabled && sourceClassroomId && anySelection) {
-      const { pages, slides, modules, forms, duplicateTemplates, ...config } = importSelections;
+      const { pages, slides, modules, forms, lexicon, duplicateTemplates, ...config } =
+        importSelections;
       importConfig = {
         sourceClassroomId,
         repositories: Array.from(selectedModules.entries()).map(([id, cfg]) => ({
@@ -532,7 +546,7 @@ const CreateClassroomForm = ({
           includeQuizzes: cfg.includeQuizzes || false,
         })),
         config,
-        content: { pages, slides, modules, forms, duplicateTemplates },
+        content: { pages, slides, modules, forms, lexicon, duplicateTemplates },
       };
     }
 
@@ -578,11 +592,11 @@ const CreateClassroomForm = ({
         ) : (
           <Alert
             type="warning"
-            title="No GitHub Organizations Available"
+            title="No Github Organizations Available"
             description={
               <div>
                 <p className="mb-4">
-                  You need to install the Classmoji GitHub App on a GitHub organization before you
+                  You need to install the Classmoji Github App on a Github organization before you
                   can create a classroom.
                 </p>
                 <Button
@@ -591,7 +605,7 @@ const CreateClassroomForm = ({
                   loading={isRefreshing}
                   className="p-0"
                 >
-                  Install GitHub App on an Organization
+                  Install Github App on an Organization
                 </Button>
               </div>
             }
@@ -642,6 +656,7 @@ const CreateClassroomForm = ({
                 selectedModules={selectedModules}
                 importSelections={importSelections}
                 quizzesOffered={quizzesOffered}
+                backgroundAvailable={backgroundAvailable}
                 onPro={onPro}
               />
             )}
@@ -678,7 +693,7 @@ const CreateClassroomForm = ({
       {gitOrgs.length > 0 && (
         <div className="mt-6 text-center">
           <Button type="link" onClick={openInstallPopup} loading={isRefreshing} className="text-sm">
-            Install GitHub App on another organization
+            Install Github App on another organization
           </Button>
         </div>
       )}

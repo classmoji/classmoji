@@ -36,6 +36,7 @@ import {
 } from './contentAssets.service.ts';
 import { enqueueDeckThumbnail } from './deckThumbnail.service.ts';
 import { indexOneFile } from './contentIndex.service.ts';
+import { recordTermUsesFromContent } from './lexicon.service.ts';
 import { getGitProvider } from '../git/index.ts';
 import * as contentManifestService from './contentManifest.service.ts';
 import { contentAllowance, skippedOverLimitText, slidesWithinAllowance } from './planLimits.ts';
@@ -56,6 +57,7 @@ export {
   ownHostsOf,
   remapInternalUrl,
   rewriteImportedLinks,
+  termIdsInPageContent,
   type ImportLinkContext,
   type ImportLinkFileKind,
 } from './contentImportLinks.ts';
@@ -1547,6 +1549,9 @@ async function importPages({
 
   // DB rows AFTER the commit (GitHub-first, mirroring createPage).
   let created = 0;
+  // The slugs the staged pages keep: a page that falls back to its title's
+  // slugs takes none of these while it has another (`pageSlugCandidates`).
+  const keptSlugs = new Set(staged.flatMap(item => (item.source.slug ? [item.source.slug] : [])));
   for (const item of staged) {
     try {
       // Slug allocation goes through the shared walker, not a bare
@@ -1555,38 +1560,42 @@ async function importPages({
       // derived value straight in would make the second page 23505 and be
       // swallowed by the warn below — an import that silently drops a page.
       // It also returns '' for a title with no usable characters, which the
-      // unique index treats as an ordinary, collidable value.
-      const row = await createWithUniquePageSlug(item.targetTitle, slug =>
-        getPrisma().page.create({
-          data: {
-            classroom_id: target.classroomId,
-            title: item.targetTitle,
-            slug,
-            content_path: item.targetContentPath,
-            created_by: createdByUserId,
-            is_draft: true,
-            is_public: false,
-            width: item.source.width,
-            show_in_student_menu: item.source.show_in_student_menu,
-            menu_order: item.source.menu_order,
-            // Same source→target URL repoint as the file contents get.
-            header_image_url: item.source.header_image_url
-              ? rewriteContentUrls(item.source.header_image_url, {
-                  sourceLogin: source.login,
-                  sourceRepo: source.repo,
-                  sourcePath: item.source.content_path,
-                  targetLogin: target.login,
-                  targetRepo: target.repo,
-                  targetPath: item.targetContentPath,
-                  shaPaths,
-                  targetHasPath,
-                  onUncopiedRef,
-                  rewriteMedia: media?.rewrite,
-                })
-              : item.source.header_image_url,
-            header_image_position: item.source.header_image_position,
-          } satisfies Prisma.PageUncheckedCreateInput,
-        })
+      // unique index treats as an ordinary, collidable value. The source page's
+      // slug goes first (`keep`), so the copy keeps its address where it is free.
+      const row = await createWithUniquePageSlug(
+        item.targetTitle,
+        slug =>
+          getPrisma().page.create({
+            data: {
+              classroom_id: target.classroomId,
+              title: item.targetTitle,
+              slug,
+              content_path: item.targetContentPath,
+              created_by: createdByUserId,
+              is_draft: true,
+              is_public: false,
+              width: item.source.width,
+              show_in_student_menu: item.source.show_in_student_menu,
+              menu_order: item.source.menu_order,
+              // Same source→target URL repoint as the file contents get.
+              header_image_url: item.source.header_image_url
+                ? rewriteContentUrls(item.source.header_image_url, {
+                    sourceLogin: source.login,
+                    sourceRepo: source.repo,
+                    sourcePath: item.source.content_path,
+                    targetLogin: target.login,
+                    targetRepo: target.repo,
+                    targetPath: item.targetContentPath,
+                    shaPaths,
+                    targetHasPath,
+                    onUncopiedRef,
+                    rewriteMedia: media?.rewrite,
+                  })
+                : item.source.header_image_url,
+              header_image_position: item.source.header_image_position,
+            } satisfies Prisma.PageUncheckedCreateInput,
+          }),
+        { keep: item.source.slug, avoid: keptSlugs }
       );
       idMap[item.source.id] = row.id;
       created++;
@@ -1611,6 +1620,14 @@ async function importPages({
           docHint: { kind: 'page', id: row.id, title: item.targetTitle },
         });
       }
+
+      // The lexicon terms the copied page marks: only ids that are terms of
+      // the target classroom count. Never throws, so it cannot fail the import.
+      await recordTermUsesFromContent({
+        classroomId: target.classroomId,
+        pageId: row.id,
+        content: importedBodies.get(jsonPath),
+      });
     } catch (error: unknown) {
       // A slug collision must never be downgraded to a warning. The walker
       // above already absorbs every 23505 it can act on and exhausts into

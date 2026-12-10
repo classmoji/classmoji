@@ -72,6 +72,7 @@ vi.mock('@classmoji/services', () => ({
     organizationTag: {
       findOrCreate: (...a: unknown[]) => mocks.tagFindOrCreate(...a),
       findByClassroomId: (...a: unknown[]) => mocks.tagsByClassroom(...a),
+      isClassroomTag: async () => true,
     },
     repository: {
       findByClassroomSlugAndModuleSlug: (...a: unknown[]) => mocks.repositoryBySlugs(...a),

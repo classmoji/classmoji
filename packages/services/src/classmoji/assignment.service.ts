@@ -29,6 +29,12 @@ import {
 import { reorderAuditData } from './orderAudit.ts';
 import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 import {
+  assignmentCreateIdsRefusal,
+  assignmentIdsRefusal,
+  isScopedId,
+  isScopedIdList,
+} from './scopedId.ts';
+import {
   QUIZ_ASSIGNMENT_CREATE_REFUSAL,
   QUIZ_ASSIGNMENT_DELETE_REFUSAL,
   QuizAssignmentError,
@@ -204,6 +210,7 @@ export const listForClassroom = async (
  * when it is not in this classroom. Feeds the assignment page.
  */
 export const findByIdInClassroom = async (id: string, classroomId: string) => {
+  if (!isScopedId(id) || !isScopedId(classroomId)) return null;
   return getPrisma().assignment.findFirst({
     where: { id, module: { classroom_id: classroomId } },
     include: LIST_INCLUDE,
@@ -930,6 +937,9 @@ export const pinInstructionsPage = async (
   prisma: Db = getPrisma()
 ) => {
   if (instructionsPageId === undefined) return;
+  if (instructionsPageId !== null && !isScopedId(instructionsPageId)) {
+    throw new Error("The instructions page must be one of the assignment's linked pages");
+  }
   await prisma.pageLink.updateMany({
     where: { assignment_id: assignmentId, order: { lt: 0 } },
     data: { order: 0 },
@@ -966,11 +976,11 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
   if (input.type === 'QUIZ') {
     throw new QuizAssignmentError('quiz_assignment', QUIZ_ASSIGNMENT_CREATE_REFUSAL);
   }
-  // Prisma drops an undefined id from a `where`, which would turn this scoped
-  // lookup into "any module in the classroom". Refuse up front.
-  if (typeof input.module_id !== 'string' || !input.module_id) {
-    throw new Error('A module is required');
-  }
+  // Every id it names, the module's first, is checked before anything is read
+  // or written: the links and the page pin are written after the assignment
+  // itself.
+  const idsRefusal = assignmentCreateIdsRefusal(input);
+  if (idsRefusal) throw new Error(idsRefusal);
   const module = await prisma.module.findFirst({
     where: { id: input.module_id, classroom_id: classroomId },
     select: { id: true },
@@ -1045,6 +1055,11 @@ export const updateInClassroom = async (
     Omit<AssignmentWriteInput, 'module_id' | 'type' | 'repository_id' | 'quiz_id' | 'form_id'>
   >
 ) => {
+  if (!isScopedId(id) || !isScopedId(classroomId)) {
+    throw new Error('Assignment not found in classroom');
+  }
+  const idsRefusal = assignmentIdsRefusal(input);
+  if (idsRefusal) throw new Error(idsRefusal);
   const prisma = getPrisma();
   const previous = await prisma.assignment.findFirst({
     where: { id, module: { classroom_id: classroomId } },
@@ -1198,6 +1213,12 @@ export const reorderInModuleTx = async (
   orderedAssignmentIds: string[],
   classroomId: string
 ) => {
+  if (!isScopedId(moduleId) || !isScopedId(classroomId)) {
+    throw new Error('Module not found in classroom');
+  }
+  if (!isScopedIdList(orderedAssignmentIds)) {
+    throw new Error('Ordered assignment ids must match the module assignments');
+  }
   const module = await tx.module.findFirst({
     where: { id: moduleId, classroom_id: classroomId },
     select: { id: true },
@@ -1304,6 +1325,13 @@ export const moveToModuleTx = async (
   orderedAssignmentIds: string[],
   classroomId: string
 ) => {
+  if (!isScopedId(toModuleId) || !isScopedId(classroomId)) {
+    throw new Error('Module not found in classroom');
+  }
+  if (!isScopedId(assignmentId)) throw new Error('Assignment not found in classroom');
+  if (!isScopedIdList(orderedAssignmentIds)) {
+    throw new Error('Ordered assignment ids must match the module assignments');
+  }
   const target = await tx.module.findFirst({
     where: { id: toModuleId, classroom_id: classroomId },
     select: { id: true },
@@ -1393,6 +1421,10 @@ export const moveToModuleEndTx = async (
   toModuleId: string,
   classroomId: string
 ): Promise<{ moved: boolean; fromModuleId: string }> => {
+  if (!isScopedId(toModuleId) || !isScopedId(classroomId)) {
+    throw new Error('Module not found in classroom');
+  }
+  if (!isScopedId(assignmentId)) throw new Error('Assignment not found in classroom');
   const target = await tx.module.findFirst({
     where: { id: toModuleId, classroom_id: classroomId },
     select: { id: true },
@@ -1467,6 +1499,9 @@ const refuseQuizAssignmentDelete = async (where: Prisma.AssignmentWhereInput) =>
 };
 
 export const deleteInClassroom = async (id: string, classroomId: string) => {
+  if (!isScopedId(id) || !isScopedId(classroomId)) {
+    throw new Error('Assignment not found in classroom');
+  }
   await refuseQuizAssignmentDelete({ id, module: { classroom_id: classroomId } });
   const { count } = await getPrisma().assignment.deleteMany({
     where: { id, module: { classroom_id: classroomId }, type: { not: 'QUIZ' } },

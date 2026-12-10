@@ -61,6 +61,15 @@ export const readerPayloadDeps: ReaderPayloadDeps = {
     const counts = await ClassmojiService.pageComments.countsForViewer(context);
     return readerCommentsFor({ signedIn: true, access: context.access, impersonated, counts });
   },
+  lexiconCards: ({ classroomId, termIds, viewer, userId }) =>
+    ClassmojiService.lexicon.cardsForPage({
+      classroomId,
+      termIds,
+      // The service's own rule, read off the same reader rule (only the
+      // role type is narrower there).
+      viewer: viewer as Parameters<typeof ClassmojiService.lexicon.cardsForPage>[0]['viewer'],
+      userId,
+    }),
 };
 
 /**

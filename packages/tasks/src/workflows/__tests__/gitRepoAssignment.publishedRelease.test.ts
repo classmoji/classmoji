@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   ensureGitInstallation: vi.fn(),
   openAssignmentInExistingRepos: vi.fn(),
   createRepositoriesTriggerAndWait: vi.fn(),
+  findByTagId: vi.fn(),
 }));
 
 vi.mock('@trigger.dev/sdk', () => ({
@@ -47,7 +48,7 @@ vi.mock('@classmoji/services', () => ({
       updateWithPrevious: vi.fn(async () => ({ previous: { is_published: false }, updated: {} })),
     },
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
-    organizationTag: { findTeamsByTag: vi.fn() },
+    team: { findByTagId: (...a: unknown[]) => mocks.findByTagId(...a) },
   },
   HelperService: {},
   getGitProvider: vi.fn(),
@@ -269,6 +270,21 @@ describe('hourly release cron: published assignments reaching their release date
       assignmentId: 'asg-published',
       now: expect.any(Date),
     });
+  });
+
+  it("reads a team repository's teams inside its own classroom, by its tag", async () => {
+    const row = assignmentRow('asg-team', { published: false, repoPublished: false });
+    mocks.findReadyForRelease.mockResolvedValue([
+      { ...row, repository: { ...row.repository, type: 'GROUP', tag_id: 'tag-1' } },
+    ]);
+    mocks.findByTagId.mockResolvedValue([{ id: 't-1', slug: 'team-red' }]);
+
+    await runCron();
+
+    expect(mocks.findByTagId).toHaveBeenCalledExactlyOnceWith('class-1', 'tag-1');
+    expect(mocks.createRepositoriesTriggerAndWait).toHaveBeenCalledWith(
+      expect.objectContaining({ logins: ['team-red'] })
+    );
   });
 
   it('does nothing more when no published assignment is in the window', async () => {

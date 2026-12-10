@@ -54,13 +54,7 @@ const misses = () => logged.mock.calls.filter((call: unknown[]) => call[0] === '
 beforeEach(() => {
   vi.clearAllMocks();
   client.platformAuditLog.create.mockImplementation(({ data }: any) => Promise.resolve(data));
-  for (const model of [
-    'oauthRefreshToken',
-    'oauthAccessToken',
-    'oauthConsent',
-    'legacyOauthAccessToken',
-    'legacyOauthConsent',
-  ]) {
+  for (const model of ['oauthRefreshToken', 'oauthAccessToken', 'oauthConsent']) {
     client[model].deleteMany.mockResolvedValue({ count: 0 });
   }
   logged = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -91,8 +85,6 @@ describe('revokeOAuthGrants: the ended app connections', () => {
           refreshTokens: 2,
           accessTokens: 0,
           consents: 1,
-          legacyTokens: 0,
-          legacyConsents: 0,
         },
       },
     ]);

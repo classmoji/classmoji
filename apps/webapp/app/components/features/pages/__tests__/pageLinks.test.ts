@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   INITIAL_PEEK_STATE,
+  LEXICON_TITLE,
   buildEmbedUrl,
   inAppPageUrl,
+  lexiconPageUrl,
   originOf,
   peekReducer,
   readPagesMessage,
@@ -99,6 +101,23 @@ describe('inAppPageUrl', () => {
   it('builds the reader URL for each role prefix', () => {
     expect(inAppPageUrl('/student', 'cs52', 'p1')).toBe('/student/cs52/pages/p1');
     expect(inAppPageUrl('assistant', 'cs52', 'p1')).toBe('/assistant/cs52/pages/p1');
+  });
+});
+
+describe('lexiconPageUrl', () => {
+  it("is the class's Lexicon page on the pages host, whatever the trailing slash", () => {
+    expect(lexiconPageUrl(PAGES_URL, 'cs52')).toBe(`${PAGES_ORIGIN}/cs52/lexicon`);
+    expect(lexiconPageUrl(`${PAGES_URL}/`, 'cs 52')).toBe(`${PAGES_ORIGIN}/cs%2052/lexicon`);
+  });
+
+  it("carries the view's role ceiling, as the docked reader does", () => {
+    expect(lexiconPageUrl(PAGES_URL, 'cs52', 'STUDENT')).toBe(
+      `${PAGES_ORIGIN}/cs52/lexicon?roleCeiling=STUDENT`
+    );
+    expect(lexiconPageUrl(PAGES_URL, 'cs52', 'ASSISTANT')).toBe(
+      `${PAGES_ORIGIN}/cs52/lexicon?roleCeiling=ASSISTANT`
+    );
+    expect(lexiconPageUrl(PAGES_URL, 'cs52', undefined)).toBe(`${PAGES_ORIGIN}/cs52/lexicon`);
   });
 });
 
@@ -223,6 +242,59 @@ describe('readPagesMessage', () => {
   });
 });
 
+describe('the Lexicon nav message', () => {
+  const frameWindow = { name: 'frame' };
+  const ctx = { pagesOrigin: PAGES_ORIGIN, frameWindow, classSlug: 'cs52' };
+  const lexiconNav = { type: 'classmoji:lexicon-nav', classroomSlug: 'cs52', title: 'Lexicon' };
+
+  it('accepts it from the pages origin, our own frame and this classroom', () => {
+    expect(
+      readPagesMessage({ origin: PAGES_ORIGIN, data: lexiconNav, source: frameWindow }, ctx)
+    ).toEqual(lexiconNav);
+  });
+
+  it('refuses it from another origin, another window or another classroom', () => {
+    expect(
+      readPagesMessage(
+        { origin: 'https://evil.example', data: lexiconNav, source: frameWindow },
+        ctx
+      )
+    ).toBeNull();
+    expect(
+      readPagesMessage({ origin: PAGES_ORIGIN, data: lexiconNav, source: { name: 'other' } }, ctx)
+    ).toBeNull();
+    expect(
+      readPagesMessage(
+        {
+          origin: PAGES_ORIGIN,
+          data: { ...lexiconNav, classroomSlug: 'other' },
+          source: frameWindow,
+        },
+        ctx
+      )
+    ).toBeNull();
+  });
+
+  it('needs a classroom, and names the Lexicon when it sends no title', () => {
+    expect(
+      readPagesMessage(
+        { origin: PAGES_ORIGIN, data: { type: 'classmoji:lexicon-nav' }, source: frameWindow },
+        ctx
+      )
+    ).toBeNull();
+    expect(
+      readPagesMessage(
+        {
+          origin: PAGES_ORIGIN,
+          data: { type: 'classmoji:lexicon-nav', classroomSlug: 'cs52', title: 7 },
+          source: frameWindow,
+        },
+        ctx
+      )
+    ).toEqual({ type: 'classmoji:lexicon-nav', classroomSlug: 'cs52', title: LEXICON_TITLE });
+  });
+});
+
 describe('peekReducer', () => {
   it('opens on a page and tracks it as both anchor and current', () => {
     const state = peekReducer(INITIAL_PEEK_STATE, {
@@ -246,6 +318,24 @@ describe('peekReducer', () => {
       currentPageId: 'p2',
       title: 'Resources',
     });
+  });
+
+  it('names the drawer after the Lexicon while the frame shows it, and a page again after', () => {
+    const opened = peekReducer(INITIAL_PEEK_STATE, {
+      type: 'open',
+      pageId: 'p1',
+      title: 'Lab 1',
+    });
+    const onLexicon = peekReducer(opened, { type: 'lexicon', title: 'Lexicon' });
+    expect(onLexicon).toEqual({ ...opened, title: 'Lexicon' });
+    expect(peekReducer(opened, { type: 'lexicon', title: '' }).title).toBe('Lexicon');
+    expect(peekReducer(onLexicon, { type: 'nav', pageId: 'p2', title: 'Resources' }).title).toBe(
+      'Resources'
+    );
+    // Stale from a closed drawer: never reopens it.
+    expect(peekReducer(INITIAL_PEEK_STATE, { type: 'lexicon', title: 'Lexicon' })).toBe(
+      INITIAL_PEEK_STATE
+    );
   });
 
   it('keeps the previous title when a nav ping carries none', () => {

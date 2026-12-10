@@ -22,7 +22,7 @@ import {
   lockedSectionConfig,
 } from '@classmoji/page-schema';
 
-import { pageBlockSpecs } from '~/components/editor/blocks/index.tsx';
+import { pageBlockSpecs, appStyleSpecs } from '~/components/editor/blocks/index.tsx';
 import { readerCanShowMedia } from '~/components/editor/blocks/readOnlyGates.ts';
 import { useResolvedFileUrl } from '~/components/editor/blocks/useResolvedFileUrl.ts';
 import { useMediaDownloadHref } from '~/hooks/useMediaDownloads.ts';
@@ -228,4 +228,5 @@ export const viewerSchema = BlockNoteSchema.create({
     audio: DownloadableAudio(),
     lockedSection: ReaderLockedSection(),
   } as SchemaOptions['blockSpecs'],
+  styleSpecs: appStyleSpecs,
 });

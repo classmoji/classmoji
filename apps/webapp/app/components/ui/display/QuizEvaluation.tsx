@@ -103,6 +103,13 @@ const QuizEvaluation = ({
           </Space>
         }
         extra={slots?.headerExtra}
+        // As the chat runtime's card (QuizResults): the title wraps instead of
+        // being cut, and the student's regrade control moves under it.
+        classNames={{ header: '[&>.ant-card-head-wrapper]:flex-wrap' }}
+        styles={{
+          title: { whiteSpace: 'normal', overflow: 'visible', paddingBlock: 8 },
+          extra: { paddingBlock: 8 },
+        }}
         style={{ marginBottom: 16 }}
       >
         <QuizGradeHero band={band} />
