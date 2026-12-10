@@ -52,3 +52,4 @@ export * from './lateness.ts';
 export * from './tokenDescription.ts';
 export * from './avatar.ts';
 export * from './proPrice.ts';
+export * from './lexicon.ts';

@@ -1110,18 +1110,23 @@ describe('coded service refusals are reported, not swallowed (S5)', () => {
   // `FileRefusedError` (a content-repo upload's type, extension or name) and
   // `RepoFileTooLargeError` — the refusals the HTTP routes answer 415/400/413.
   // …and `MediaRoutingError` (`USE_MEDIA`), a file the storage router sends to media,
-  // and `PageContentFormatError` (`PAGE_CONTENT_UNREADABLE`), a page whose
-  // saved content.json does not parse.
-  it.each(['FILE_REFUSED', 'REPO_FILE_TOO_LARGE', 'USE_MEDIA', 'PAGE_CONTENT_UNREADABLE'])(
-    'maps a refused content upload (%s) to invalid_params',
-    async code => {
-      const client = await connectClient(makeViewer(['read']));
+  // `PageContentFormatError` (`PAGE_CONTENT_UNREADABLE`), a page whose
+  // saved content.json does not parse, and `PageTermsNotWritableError`
+  // (`TERMS_NOT_WRITABLE`), a page save bringing a lexicon term mark the
+  // stored page does not hold.
+  it.each([
+    'FILE_REFUSED',
+    'REPO_FILE_TOO_LARGE',
+    'USE_MEDIA',
+    'PAGE_CONTENT_UNREADABLE',
+    'TERMS_NOT_WRITABLE',
+  ])('maps a refused content upload (%s) to invalid_params', async code => {
+    const client = await connectClient(makeViewer(['read']));
 
-      const parsed = parseErrorResult(await callTool(client, 't_service_refusal', { code }));
-      expect(parsed.error).toBe('invalid_params');
-      expect(parsed.code).toBe(code);
-    }
-  );
+    const parsed = parseErrorResult(await callTool(client, 't_service_refusal', { code }));
+    expect(parsed.error).toBe('invalid_params');
+    expect(parsed.code).toBe(code);
+  });
 
   it('finds the refusal when a service wrapped it as a cause', async () => {
     const client = await connectClient(makeViewer(['read']));

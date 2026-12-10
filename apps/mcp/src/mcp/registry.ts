@@ -288,6 +288,9 @@ const CALLER_ERROR_CODES = new Map<string, ToolErrorKind>([
   // A page whose saved content.json exists but does not parse
   // (`PageContentFormatError`): the message names the file.
   ['PAGE_CONTENT_UNREADABLE', 'invalid_params'],
+  // A page save bringing a lexicon term mark the stored page does not hold
+  // (`PageTermsNotWritableError`): nothing was written.
+  ['TERMS_NOT_WRITABLE', 'invalid_params'],
 ]);
 
 /**

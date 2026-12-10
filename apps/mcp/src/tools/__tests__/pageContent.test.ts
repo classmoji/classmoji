@@ -837,6 +837,46 @@ describe('page_content_apply', () => {
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
+  it('a save refusing a term mark is not a conflict, and drops the fresh preview', async () => {
+    mocks.ensurePreviewBranch.mockResolvedValue({ branch: PREVIEW_BRANCH, created: true });
+    mocks.savePageContent.mockRejectedValue(
+      Object.assign(new Error("Nothing was saved: term marks can't be added to pages yet."), {
+        status: 422,
+        code: 'TERMS_NOT_WRITABLE',
+      })
+    );
+    await expect(pageContentApplyTool.handler(APPLY_ARGS, CTX)).rejects.toMatchObject({
+      code: 'TERMS_NOT_WRITABLE',
+    });
+    expect(mocks.discardPreview).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('on a create, a term refusal is not read as the create race', async () => {
+    mocks.loadPageContent.mockResolvedValue({
+      format: 'none',
+      blocks: null,
+      coverImage: null,
+      sha: null,
+    });
+    mocks.savePageContent.mockRejectedValue(
+      Object.assign(new Error("Nothing was saved: term marks can't be added to pages yet."), {
+        status: 422,
+        code: 'TERMS_NOT_WRITABLE',
+      })
+    );
+    await expect(
+      pageContentApplyTool.handler(
+        {
+          ...APPLY_ARGS,
+          commit: 'direct' as const,
+          ops: [{ op: 'replace_all' as const, blocks: [] }],
+        },
+        CTX
+      )
+    ).rejects.toMatchObject({ code: 'TERMS_NOT_WRITABLE' });
+  });
+
   it('a 422 when content DID exist is not swallowed as a conflict', async () => {
     mocks.savePageContent.mockRejectedValue(
       Object.assign(new Error('Validation Failed'), { status: 422 })
@@ -1231,6 +1271,137 @@ describe('page_content_apply refuses content the page editor cannot open', () =>
       )
     );
     expect(payload.success).toBe(true);
+  });
+});
+
+// ─── page_content_apply: lexicon term marks ──────────────────────────────────
+
+describe('page_content_apply refuses term marks the page does not hold', () => {
+  const TERM_ID = '0b6d7a52-3c1e-4d8f-9a2b-6f1e2d3c4b5a';
+  const OTHER_TERM_ID = '1c7e8b63-4d2f-4e9a-8b3c-7a2f3e4d5c6b';
+  const run = (text: string, styles: Record<string, unknown> = {}) => ({
+    type: 'text',
+    text,
+    styles,
+  });
+
+  /** The refusal: an invalid-input error, nothing written or audited. */
+  async function refused(args: Record<string, unknown>) {
+    const error = await pageContentApplyTool
+      .handler(
+        { classroom: 'org/x', page_id: PAGE_ID, expected_sha: 'sha-1', ...args } as never,
+        CTX
+      )
+      .then(
+        () => null,
+        (e: unknown) => e as { kind: string; code: string; message: string }
+      );
+    expect(error).toMatchObject({ kind: 'invalid_params', code: 'TERMS_NOT_WRITABLE' });
+    expect(error?.message).toBe("Nothing was written: term marks can't be added to pages yet.");
+    expect(mocks.ensurePreviewBranch).not.toHaveBeenCalled();
+    expect(mocks.savePageContent).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  }
+
+  it('an update whose block marks a term', async () => {
+    await refused({
+      ops: [
+        {
+          op: 'update',
+          id: 'h1',
+          block: { type: 'paragraph', content: [run('A '), run('closure', { term: TERM_ID })] },
+        },
+      ],
+    });
+  });
+
+  it('inserted blocks: a term inside a link, in a child, in a table cell, with any value', async () => {
+    const cases: unknown[] = [
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'link', href: 'https://react.dev', content: [run('hook', { term: TERM_ID })] },
+        ],
+      },
+      {
+        type: 'bulletListItem',
+        content: [run('top')],
+        children: [{ type: 'paragraph', content: [run('x', { term: 'not-a-uuid' })] }],
+      },
+      {
+        type: 'table',
+        content: {
+          type: 'tableContent',
+          rows: [{ cells: [{ type: 'tableCell', content: [run('state', { term: TERM_ID })] }] }],
+        },
+      },
+    ];
+    for (const block of cases) {
+      await refused({
+        mode: 'live',
+        ops: [{ op: 'insert', position: { at: 'end' }, blocks: [block] }],
+      });
+    }
+  });
+
+  it('a replace_all, behind ops that bring none', async () => {
+    await refused({
+      ops: [
+        { op: 'move', id: 'h1', position: { at: 'end' } },
+        {
+          op: 'replace_all',
+          blocks: [{ type: 'paragraph', content: [run('t', { term: TERM_ID })] }],
+        },
+      ],
+    });
+  });
+
+  it('a term already on the page does not block an edit that brings none', async () => {
+    mocks.loadPageContent.mockResolvedValue(
+      jsonContent([
+        ...DOC(),
+        { id: 'old', type: 'paragraph', content: [run('t', { term: TERM_ID })] },
+      ])
+    );
+    const payload = parse(await pageContentApplyTool.handler(APPLY_ARGS, CTX));
+    expect(payload.success).toBe(true);
+  });
+
+  describe('a page that already marks a term', () => {
+    const marked = (termId: string) => ({
+      type: 'paragraph',
+      content: [run('A '), run('closure', { term: termId })],
+    });
+    beforeEach(() => {
+      mocks.loadPageContent.mockResolvedValue(
+        jsonContent([...DOC(), { id: 'old', ...marked(TERM_ID) }])
+      );
+    });
+
+    it('writes an edit that keeps the mark, on main and on a new preview', async () => {
+      for (const mode of ['live', 'preview'] as const) {
+        mocks.savePageContent.mockClear();
+        const payload = parse(
+          await pageContentApplyTool.handler(
+            {
+              ...APPLY_ARGS,
+              mode,
+              ops: [
+                { op: 'update', id: 'old', block: marked(TERM_ID) },
+                { op: 'insert', position: { at: 'end' }, blocks: [marked(TERM_ID)] },
+              ],
+            } as never,
+            CTX
+          )
+        );
+        expect(payload.success).toBe(true);
+        expect(mocks.savePageContent).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it('refuses a term id it does not mark', async () => {
+      await refused({ ops: [{ op: 'update', id: 'old', block: marked(OTHER_TERM_ID) }] });
+    });
   });
 });
 

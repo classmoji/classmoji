@@ -59,6 +59,7 @@ import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition, ToolResult } from '../mcp/registry.ts';
 import { renderAfterPageApply } from './pageRender.ts';
 import {
+  assertNoNewTermMarks,
   assertWritablePageContent,
   invalidContentError,
   newContentProblems,
@@ -649,6 +650,8 @@ async function applyLive(
   const priorBlocks = ClassmojiService.pageContent.ensureBlockIds(
     snapshot.content.blocks as BlockNode[]
   ) as BlockNode[];
+  // A term mark the live page does not hold is refused before anything is sent.
+  assertNoNewTermMarks(args.ops, priorBlocks);
   const idRemints: Array<{ op_index: number; from: string; to: string }> = [];
   const structureRepairs: Array<{ kind: string; id?: string }> = [];
   let newBlocks: unknown[];
@@ -884,6 +887,10 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
       : [];
   const priorCount = countBlocks(priorBlocks);
 
+  // A term mark the document read above does not hold is refused before a
+  // preview branch is made; the save service checks the whole document again.
+  assertNoNewTermMarks(args.ops, priorBlocks);
+
   // Client-supplied ids that collide with existing ids (or each other) are
   // re-minted deterministically inside applyBlockOps — collected here so the
   // result/audit report the re-mints.
@@ -959,9 +966,15 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
     });
   } catch (error) {
     const status = (error as { status?: number }).status;
+    // The save refused a lexicon term mark the file it replaces does not hold
+    // (a 422 too), decided against the version this apply's sha names: a file
+    // that moved since answers 409 first. Nothing was written, and the
+    // registry answers it as TERMS_NOT_WRITABLE.
+    const termsRefused = (error as { code?: unknown }).code === 'TERMS_NOT_WRITABLE';
     // 409 = optimistic-lock loss; 422 on a create = a concurrent creator won
     // the sha-less create race — both mean "re-read for a fresh sha".
-    if (status === 409 || (isCreate && status === 422)) {
+    const conflict = status === 409 || (isCreate && status === 422 && !termsRefused);
+    if (conflict || termsRefused) {
       // The branch was created by THIS apply and the save failed — delete
       // the fresh (empty) branch so it doesn't strand the page in preview
       // mode with no pending edits. Best-effort.
@@ -976,7 +989,7 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
           );
         }
       }
-      throw contentConflict(conflictAt);
+      if (conflict) throw contentConflict(conflictAt);
     }
     throw error;
   }

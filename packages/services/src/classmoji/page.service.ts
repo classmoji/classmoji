@@ -12,6 +12,7 @@ import {
   shouldCreatePrivateContentRepo,
 } from './contentDelivery.service.ts';
 import { indexOneFile } from './contentIndex.service.ts';
+import { recordTermUsesFromContent } from './lexicon.service.ts';
 import * as contentManifestService from './contentManifest.service.ts';
 import * as notificationService from './notification.service.ts';
 import { assertCanCreateContent } from './planLimits.ts';
@@ -761,6 +762,14 @@ export async function createPage({
         docHint: { kind: 'page', id: page.id, title },
       });
     }
+
+    // The lexicon terms the new page marks, from the content.json it
+    // committed. Never throws, so it cannot fail the create.
+    await recordTermUsesFromContent({
+      classroomId: ctx.classroom.id,
+      pageId: page.id,
+      content: bodies.get(jsonPath),
+    });
 
     return page;
   } catch (dbError) {

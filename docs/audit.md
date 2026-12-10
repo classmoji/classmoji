@@ -278,6 +278,14 @@ Rows that belong to one feature. The rules a gate or feature author must follow 
 - An owner's or teacher's delete of someone else's comment is recorded as `moderated`.
 - Reads are not audited.
 
+### Lexicon
+- Term writes (MCP `lexicon_term_create`, `lexicon_term_update`, `lexicon_term_delete`) record CREATE / UPDATE / DELETE rows on `LEXICON` through the service (`recordForActor`): ids, field lengths and counts; a create row carries the term, bounded. Never the definition or example text.
+- A delete row counts what went with the term: `used_on_pages`, `knows_removed` (its "Know it" ticks) and `related_terms_updated` (other terms whose "See also" it left).
+- "Know it" (`lexicon_know_set`) records CREATE / DELETE only when the tick changed, as section ticks do.
+- `lexicon_list` is not audited (class content plus the reader's own ticks), except under View as: a list that carries the viewed user's ticks writes one VIEW row (resource type `LEXICON`, the classroom id as resource id, `tool: 'lexicon_list'`, the viewed user's accepted role, `term_count` = the number of terms returned, and the module id; never the search text).
+- Refusals (ACCESS_DENIED, through the MCP registry): a write under View as (`impersonating`); a pending invite writing a term or ticking "Know it" (`role`, `INVITE_NOT_ACCEPTED`); a term write in a LOCKED classroom (`classroom_locked`; `lexicon_know_set` is allowed while LOCKED); a term, module or "See also" id of another classroom (`other_classroom`, answered as a missing one).
+- Each refusal row carries the role the lexicon viewer read (the accepted role, or the pending one when there is none), except a View as refusal and the registry's own LOCKED gate, which carry the registry's role.
+
 ### The MCP's OAuth
 - A consent approval that issues a code writes a PlatformAuditLog row (`oauth.consent.grant`).
 - The admin on audit rows written during a View as turn comes from the Ask Moji token minted under View as.
