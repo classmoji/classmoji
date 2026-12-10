@@ -529,6 +529,7 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
               <AntdButton
                 type="primary"
                 danger
+                className="btn btn-danger"
                 icon={<IconLogout size={16} />}
                 onClick={handleLeaveTeam}
                 loading={isSubmitting}
