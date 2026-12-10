@@ -4326,7 +4326,8 @@ export default function SlideViewer() {
                   onConfirm={handleDoneEditing}
                   okText="Discard"
                   cancelText="Keep editing"
-                  okButtonProps={{ danger: true }}
+                  okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                  cancelButtonProps={{ className: 'btn btn-sm' }}
                 >
                   <Tooltip title="Cancel editing">
                     <button className="p-2 text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-gray-700 rounded-md hover:bg-gray-200 dark:hover:bg-gray-600">
