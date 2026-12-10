@@ -107,7 +107,10 @@ const TableActionButtons = ({
             // (.btn/.btn-sm/.btn-danger), not antd's `size="small"` — which
             // is visually cramped (0 vertical padding, 24px tall).
             styles={{ root: { maxWidth: 300 } }}
-            okButtonProps={{ className: 'btn btn-sm btn-danger' }}
+            // `danger` keeps antd's own classes on its dangerous (red)
+            // variant instead of its primary (green, this app's accent) one
+            // — otherwise antd's own :hover background (not ours) wins.
+            okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
             cancelButtonProps={{ className: 'btn btn-sm' }}
             okText={deleteLabel}
             cancelText="Cancel"
