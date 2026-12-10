@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { LexiconPageTerm } from './types.ts';
 import { studyDeck } from './lexiconView.ts';
@@ -20,6 +20,9 @@ export interface StudyViewProps {
 /** The keys the deck takes, wherever focus is (LexiconPage reads them too). */
 export const STUDY_KEYS: readonly string[] = [' ', 'Spacebar', 'ArrowLeft', 'ArrowRight'];
 
+/** The card a move shows slides this far in from the side it travels from. */
+const SLIDE_PX = 16;
+
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
@@ -34,6 +37,10 @@ const isTyping = (target: EventTarget | null) =>
  * Going through them all, ← and → stay on the cards (→ on the last card does
  * nothing); only the buttons end the round, and ← from "All done" goes back
  * to the last card.
+ *
+ * A move slides the next card in from the side it travels from (from the
+ * right going forward, from the left going back), except under reduced
+ * motion or while an arrow key is held down; a flip only fades the face in.
  */
 export function StudyView({
   terms,
@@ -48,6 +55,12 @@ export function StudyView({
   const [position, setPosition] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const cardRef = useRef<HTMLButtonElement | null>(null);
+  // The way the next card change travels (1 forward, -1 back), set only by a
+  // move that changes the card; any other change (the module, a refused
+  // tick) shows the card without a slide, and so does a held arrow key's
+  // repeats (a slide restarted every few frames would keep the card faded).
+  const travel = useRef<1 | -1 | null>(null);
+  const slide = useRef<Animation | null>(null);
 
   const deck = studyDeck(terms, moduleId, known, again);
   // Going through them all (again, or no ticks kept) ends after the last
@@ -61,14 +74,42 @@ export function StudyView({
   const scope = studyDeck(terms, moduleId, known, true);
   const knownCount = scope.filter(term => known(term.id)).length;
 
-  const move = (step: number) => {
+  // What the card shows: every move changes it (the deck of unknown terms
+  // coming round to the same term included), and "All done" shows none.
+  const shown = current ? `${position}:${current.id}` : null;
+  const shownBefore = useRef(shown);
+  useLayoutEffect(() => {
+    const step = travel.current;
+    travel.current = null;
+    if (shown === shownBefore.current) return;
+    shownBefore.current = shown;
+    // From "All done" the card is a new element; otherwise this cancels the
+    // last slide, so holding → does not stack them.
+    slide.current?.cancel();
+    slide.current = null;
+    const card = cardRef.current;
+    if (!step || !card || typeof card.animate !== 'function') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    slide.current = card.animate(
+      [
+        { opacity: 0, transform: `translateX(${step * SLIDE_PX}px)` },
+        { opacity: 1, transform: 'none' },
+      ],
+      { id: 'lxp-slide', duration: 200, easing: 'ease-out' }
+    );
+  });
+
+  const move = (step: 1 | -1, glide = true) => {
     setFlipped(false);
+    if (glide && position + step >= 0) travel.current = step;
     setPosition(p => Math.max(0, p + step));
   };
+  // A new round comes in going forward.
   const restart = () => {
     setAgain(true);
     setPosition(0);
     setFlipped(false);
+    travel.current = 1;
   };
 
   // A module change starts the deck over.
@@ -79,9 +120,9 @@ export function StudyView({
 
   // ← and →: the deck of unknown terms comes round again; going through
   // them all stays on the cards (from "All done", ← goes back to the last).
-  const arrow = (step: number) => {
+  const arrow = (step: 1 | -1, glide: boolean) => {
     if (!again) {
-      move(step);
+      move(step, glide);
       return;
     }
     if (deck.length === 0) return;
@@ -89,6 +130,7 @@ export function StudyView({
     const next = done ? (step < 0 ? last : position) : Math.min(last, Math.max(0, position + step));
     if (next === position) return;
     setFlipped(false);
+    if (glide) travel.current = next > position ? 1 : -1;
     setPosition(next);
   };
 
@@ -117,10 +159,10 @@ export function StudyView({
         flip();
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
-        go(1);
+        go(1, !event.repeat);
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        go(-1);
+        go(-1, !event.repeat);
       }
     };
     document.addEventListener('keydown', onKey);
@@ -196,13 +238,16 @@ export function StudyView({
             {index + 1} / {deck.length}
           </span>
         </span>
-        {/* Keyed by card and side, so the face fades in afresh on a flip and on a move. */}
+        {/* Keyed by side, so the face fades in whenever it mounts: with the
+            card, on a flip, and on a move off the definition (inside the
+            card's slide). A move from the term side keeps the face, and only
+            the card slides. */}
         {flipped ? (
-          <span key={`${current.id}:definition`} className="lxp-face lxp-face-def">
+          <span key="definition" className="lxp-face lxp-face-def">
             {current.definition}
           </span>
         ) : (
-          <span key={`${current.id}:term`} className="lxp-face">
+          <span key="term" className="lxp-face">
             <span className="lxp-face-term">{current.term}</span>
             <span className="lxp-face-hint">Click or press Space to see the definition</span>
           </span>
@@ -238,6 +283,7 @@ export function StudyView({
             title={knowBlocked ?? undefined}
             onClick={() => {
               setFlipped(false);
+              travel.current = 1;
               if (canTick) {
                 onKnow(current.id);
                 // The term leaves the deck; the next one takes its place.
