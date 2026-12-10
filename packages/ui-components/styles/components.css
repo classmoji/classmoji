@@ -169,43 +169,89 @@ html[data-theme='dark'] .evt:hover {
   border: 1px solid var(--btn-border);
   background: transparent;
   color: var(--btn-text);
-  /* The wave ring (see below) starts at 0 width/alpha so there's nothing to
-     see until :active sets it; its 500ms fade-out is declared here (the
-     rule that applies once :active lets go) rather than on :active itself
-     (which declares its own near-instant transition, so the ring snaps IN
-     fast and fades OUT slow — antd's real click feedback, two speeds from
-     one property). */
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--burst-color) 35%, transparent);
+  /* The wave ring (see below) rests at 6px/0%-alpha — same fully-invisible
+     state as any other width/alpha-0 combination, but chosen so :active's
+     own 0px/20%-alpha jump has somewhere to transition TO once it lets go:
+     releasing animates both values at once, from a small near-the-edge
+     ring at low alpha out to a wide, fully-faded one, over 650ms (slowed
+     from an initial 450ms, asked for live as "a bit too fast") — a
+     growing, dissolving ripple, the same idea as antd's own real Wave
+     (0 → 6px, 0.2 → 0 opacity, ~0.4s ease-out-circ) but unhurried, rather
+     than a shrinking, flat-opacity pulse back down to the edge. */
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--burst-color) 0%, transparent);
   transition:
     background 100ms,
     border-color 100ms,
-    box-shadow 500ms ease-out;
+    box-shadow 650ms cubic-bezier(0.08, 0.82, 0.17, 1);
   cursor: pointer;
   white-space: nowrap;
   min-height: 32px;
 }
-/* Quiet hover: a faint gray fill and a slightly darker border, no color
-   change — the sign-in page's provider buttons' own look (signInStyles.ts),
-   now shared. No per-surface tint needed: unlike the filled antd gray this
-   replaced, a fill this close to transparent/white doesn't clash on a plain
-   page background either. */
+/* Hover: --btn-hover-bg/-border now share the exact sign-in page provider
+   buttons' own values (signInStyles.ts's optionButton), asked for live after
+   comparing the two side by side — a visible light-gray fill, not the
+   near-invisible warm tint this replaced (see tokens.css's own note on the
+   correction). */
 .btn:hover,
 .btn:active {
   background: var(--btn-hover-bg);
   border-color: var(--btn-hover-border);
 }
-/* The wave: a brief, wide ring in the accent (--burst-color, so a filled
-   primary still gets the darker ink version if this is ever extended to
-   it) — antd's real click feedback on its own Button, lost when a button
-   moved off antd onto .btn (plain CSS has no equivalent), restored here for
+/* The wave: a brief ring in the accent (--burst-color, so a filled primary
+   still gets the darker ink version if this is ever extended to it) —
+   antd's real click feedback on its own Button, lost when a button moved
+   off antd onto .btn (plain CSS has no equivalent), restored here for
    every secondary. Not ghost (meant to stay quiet), primary or danger
-   (both already get a background change on click). */
+   (both already get a background change on click). Low alpha (20%, matching
+   antd's own 0.2 opacity) and 0 width: press jumps here instantly (0ms),
+   then release's transition (declared on the base rule above) carries it
+   out to a wide, fully-transparent ring — the width and the fade happen
+   together, which is what the ring growing out from near-nothing is for. */
 .btn:active:not(.btn-ghost):not(.btn-primary):not(.btn-danger) {
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--burst-color) 35%, transparent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--burst-color) 20%, transparent);
   transition:
     background 100ms,
     border-color 100ms,
     box-shadow 0ms;
+}
+
+/* The same wave, on a search bar: asked for live after tuning the button's
+   own version above, so it shares that exact recipe (0 → 6px, 20% → 0%
+   alpha, 650ms, same easing) rather than inventing a second one. A real
+   antd focus ring is a sustained box-shadow for as long as focus holds,
+   not a one-shot click release like .btn's :active — so this can't reuse
+   .btn's transition-on-release trick (there's no "release" event to carry
+   it, and animating the wrapper's own box-shadow would fight antd's own
+   focus ring on that exact property). A `::after` overlay sidesteps both
+   problems: it owns a box-shadow antd never touches, and a CSS `animation`
+   (not `transition`) restarts every time the wrapper's focused class is
+   re-applied, which a plain state-change transition can't do for a state
+   that's re-entered many times without ever fully leaving the DOM. Scoped
+   to `.search-wave` (SearchInput's own wrapper class) rather than every
+   antd Input app-wide — asked for on "a search bar" specifically, not
+   every text field (a password/email/form field re-dropping and re-
+   gaining focus on every tab-through is a different, noisier case). */
+@keyframes input-wave {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--burst-color) 20%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--burst-color) 0%, transparent);
+  }
+}
+.search-wave {
+  position: relative;
+}
+.search-wave::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.search-wave.ant-input-affix-wrapper-focused::after,
+.search-wave.ant-input-focused::after {
+  animation: input-wave 650ms cubic-bezier(0.08, 0.82, 0.17, 1);
 }
 
 .btn-primary {

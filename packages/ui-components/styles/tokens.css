@@ -55,20 +55,18 @@
   --btn-bg: #ffffff;
   --btn-border: #d2d9e0;
   --btn-text: #000000;
-  /* Quiet hover, no color change — the sign-in page's provider buttons'
-     general idea (signInStyles.ts's optionButton: a faint fill, a slightly
-     darker border), but its own warm-neutral (stone) tones rather than
-     --panel-hover/--line-strong's cool "sky" ones: a button mostly sits on
-     --bg-page, itself stone-50, so its hover should warm the same way
-     instead of tinting blue. The accent still shows up, but only as the
-     brief click wave (components.css's --burst-color box-shadow).
-     Translucent (stone-900 at low alpha), not a fixed opaque stone — a
-     solid color tuned to look right on --bg-page read as too dark on a
-     white card; a translucent tint instead darkens *whatever* is behind
-     it by the same relative amount, so it looks right on both without a
-     second, per-surface value. */
-  --btn-hover-bg: rgb(28 25 23 / 2.5%); /* stone-900 */
-  --btn-hover-border: rgb(28 25 23 / 30%); /* stone-900 */
+  /* Quiet hover, no color change — now the exact same values as the sign-in
+     page's provider buttons (signInStyles.ts's optionButton:
+     hover:bg-panel-hover hover:border-line-strong), matching dark mode's own
+     --btn-hover-bg/-border below rather than diverging from them. A prior
+     version of this token used its own warm-neutral (stone), near-invisible
+     translucent tint instead, reasoned as friendlier to a button sitting
+     directly on --bg-page — corrected after comparing live against the
+     sign-in buttons' own look, asked for by name as the one to match. The
+     accent still shows up too, but only as the brief click wave
+     (components.css's --burst-color box-shadow). */
+  --btn-hover-bg: var(--panel-hover);
+  --btn-hover-border: var(--line-strong);
 
   --ink-0: #14151a;
   --ink-1: #2b2d35;
