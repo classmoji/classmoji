@@ -13,7 +13,10 @@ import {
   Select,
   Spin,
 } from 'antd';
-import { CheckCircleOutlined, PlayCircleOutlined, TrophyOutlined } from '@ant-design/icons';
+import { PlayCircleOutlined, TrophyOutlined } from '@ant-design/icons';
+import { IconCheck, IconEye, IconPlayerPlay } from '@tabler/icons-react';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import dayjs from 'dayjs';
 import type { Route } from './+types/route';
 import { Countdown } from '~/components';
@@ -338,7 +341,8 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
   // it still shows, same as before. Rendering nothing for the tagged case
   // isn't a cross-fade into the real destination, but it beats showing a page
   // the student never asked for.
-  const quizDrawerOpen = /\/quizzes\/[^/]+/.test(location.pathname) && !!navFromItem(location.search);
+  const quizDrawerOpen =
+    /\/quizzes\/[^/]+/.test(location.pathname) && !!navFromItem(location.search);
 
   // Fetch available repos from GitHub org
   const fetchRepos = async () => {
@@ -560,24 +564,27 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
         render: (_: unknown, record: QuizAttempt) => {
           // Resume only a running attempt; an unfinished one from the retired
           // ai-agent runtime opens its read-only transcript.
-          const buttonText =
+          const buttonLabel =
             record.status === 'completed'
               ? 'Review'
               : record.status === 'in_progress'
                 ? 'Resume'
                 : 'View';
           const buttonIcon =
-            record.status === 'in_progress' ? <PlayCircleOutlined /> : <CheckCircleOutlined />;
+            record.status === 'in_progress'
+              ? IconPlayerPlay
+              : record.status === 'completed'
+                ? IconCheck
+                : IconEye;
 
           return (
-            <Button
-              type="link"
-              size="small"
-              icon={buttonIcon}
-              onClick={() => handleAttemptClick(quiz, record)}
-            >
-              {buttonText}
-            </Button>
+            <TableActionButtons>
+              <RowActionButton
+                icon={buttonIcon}
+                label={buttonLabel}
+                onClick={() => handleAttemptClick(quiz, record)}
+              />
+            </TableActionButtons>
           );
         },
       },

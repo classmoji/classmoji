@@ -313,7 +313,7 @@ const AssignmentsTabsCard = ({
                     Due
                   </th>
                   {showActions && (
-                    <th className="text-right pl-4 pr-6 py-3 font-semibold w-44">Actions</th>
+                    <th className="text-left pl-4 pr-6 py-3 font-semibold w-44">Actions</th>
                   )}
                 </tr>
               </thead>
@@ -528,7 +528,7 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showActions && (
-                        <td className="pl-4 pr-6 py-3 text-right">
+                        <td className="pl-4 pr-6 py-3">
                           {
                             renderRowAction ? (
                               renderRowAction(row)
@@ -545,7 +545,7 @@ const AssignmentsTabsCard = ({
                               // get (and more, with Extend beside it), so each
                               // control gets its own line rather than fighting
                               // the other for horizontal room.
-                              <span className="flex flex-col items-end gap-2">
+                              <span className="flex flex-col items-start gap-2">
                                 {extendTarget && (
                                   <TokenExtensionPopover
                                     target={extendTarget}
@@ -566,7 +566,7 @@ const AssignmentsTabsCard = ({
                                         title: row.title,
                                       },
                                     }}
-                                    className="block w-full text-right text-xs font-medium text-ink-1! hover:text-ink-0! hover:underline underline-offset-2 break-words"
+                                    className="block w-full text-left text-xs font-medium text-ink-1! hover:text-ink-0! hover:underline underline-offset-2 break-words"
                                   >
                                     Regrade/
                                     <wbr />
@@ -574,8 +574,9 @@ const AssignmentsTabsCard = ({
                                   </Link>
                                 )}
                               </span>
-                            ) : null /* No header names this column: nothing to do reads as
-                                       blank, not a dash that implies a value is missing. */
+                            ) : null /* The Actions header always shows; nothing to do
+                                       for this row reads as blank, not a dash that
+                                       implies a value is missing. */
                           }
                         </td>
                       )}
