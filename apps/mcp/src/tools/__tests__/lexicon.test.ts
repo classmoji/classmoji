@@ -993,6 +993,8 @@ describe('lexicon_term_update', () => {
     expect(missing.refusal).toBeUndefined();
     expect(byId(terms, TERM_B).definition).toBe('The meaning of Closure.');
     expect(auditRows).toEqual([]);
+    // The service's own refusal says which it was: the tool reads nothing more.
+    expect(prismaCallsFor('lexiconTerm', 'findUnique')).toHaveLength(0);
   });
 
   it("answers another classroom's module like a missing one, and changes nothing", async () => {
@@ -1055,6 +1057,8 @@ describe('lexicon_term_delete', () => {
     expect(missing.refusal).toBeUndefined();
     expect(terms.some(t => t.id === TERM_B)).toBe(true);
     expect(auditRows).toEqual([]);
+    // A delete gets no error to read: one id-only read per refusal tells them apart.
+    expect(prismaCallsFor('lexiconTerm', 'findUnique')).toHaveLength(2);
   });
 
   it('refuses a pending teaching-team invite', async () => {
@@ -1139,6 +1143,8 @@ describe('lexicon_know_set', () => {
     expect(foreign).toMatchObject({ error: 'not_found', refusal: 'other_classroom' });
     expect({ ...foreign, refusal: undefined }).toEqual({ ...missing, refusal: undefined });
     expect(knows).toEqual([]);
+    // The service's own refusal says which it was: the tool reads nothing more.
+    expect(prismaCallsFor('lexiconTerm', 'findUnique')).toHaveLength(0);
   });
 
   it('marks the call when its audit row could not be written (the tick stands)', async () => {

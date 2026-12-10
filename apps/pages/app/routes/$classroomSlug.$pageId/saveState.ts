@@ -122,6 +122,24 @@ export function isCodeFallbackRefusal(data: SaveFetcherData | undefined): boolea
 }
 
 /**
+ * A save refused for a term mark (`notWritable`): the editor first looks for
+ * words marked with a term no longer in the class's lexicon and offers to
+ * unmark them; the server's sentence shows only when it finds none.
+ */
+export function isTermMarkRefusal(data: SaveFetcherData | undefined): boolean {
+  return data?.notWritable === true && !data.code;
+}
+
+/**
+ * After the marks of deleted terms come off: true when the document is the
+ * saved one again (those marks were the only change), so the page reads as
+ * saved and nothing is posted; false when there is still something to save.
+ */
+export function nothingLeftToSave(baseline: SaveBaseline | null, current: string | null): boolean {
+  return baseline != null && current != null && baseline.content === current;
+}
+
+/**
  * The sentence to show beside the failed status when a save was refused for
  * its size (`tooLarge`) or for what it carries (`notWritable`): the server's
  * own. Null for any other answer, whose text comes from wherever the save

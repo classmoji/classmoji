@@ -1,11 +1,13 @@
 export { default as PageViewPanel } from './PageViewPanel';
 export { default as PagePeekProvider, usePagePeek } from './PagePeekProvider';
 export { default as PageLink } from './PageLink';
+export { default as LexiconLink } from './LexiconLink';
 export { nearestScroller } from './domScroll';
 export {
   buildEmbedUrl,
   buildViewportMessage,
   inAppPageUrl,
+  lexiconPageUrl,
   originOf,
   readPagesMessage,
   resolveOpenTarget,

@@ -139,6 +139,12 @@ export function inAppPageUrl(rolePath: string, classSlug: string, pageId: string
   return `${prefix}/${classSlug}/pages/${pageId}`;
 }
 
+/** The class's Lexicon page in the pages app, e.g. `https://pages…/cs52/lexicon`. */
+export function lexiconPageUrl(pagesUrl: string, classSlug: string): string {
+  const base = String(pagesUrl ?? '').replace(/\/+$/, '');
+  return `${base}/${encodeURIComponent(classSlug)}/lexicon`;
+}
+
 /**
  * Where the ↗ button opens.
  *

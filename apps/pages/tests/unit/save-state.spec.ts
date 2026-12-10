@@ -20,6 +20,8 @@ import {
   deriveSaveMergeReport,
   deriveSaveConflict,
   isCodeFallbackRefusal,
+  isTermMarkRefusal,
+  nothingLeftToSave,
   saveRefusalNotice,
   type SaveBaseline,
   type SaveFetcherData,
@@ -137,5 +139,32 @@ test.describe('saveRefusalNotice', () => {
     // No code: the editor does not retry it as a whole-document save.
     expect(isCodeFallbackRefusal(refused)).toBe(false);
     expect(saveRefusalNotice({ notWritable: true })).toBeNull();
+  });
+
+  test('a term-mark refusal is the one the editor first offers to repair', () => {
+    expect(isTermMarkRefusal({ error: 'x', notWritable: true })).toBe(true);
+    // Size, a fallback in flight, a conflict, success: not one.
+    expect(isTermMarkRefusal({ error: 'x', tooLarge: true })).toBe(false);
+    expect(isTermMarkRefusal({ error: 'x', notWritable: true, code: 'OPS_MALFORMED' })).toBe(false);
+    expect(isTermMarkRefusal({ conflict: true })).toBe(false);
+    expect(isTermMarkRefusal({ success: true })).toBe(false);
+    expect(isTermMarkRefusal(undefined)).toBe(false);
+  });
+});
+
+test.describe('nothingLeftToSave (after the marks of deleted terms come off)', () => {
+  const saved: SaveBaseline = { sha: 'sha-1', content: '[{"id":"a"}]' };
+
+  test('the saved document again: nothing to post, the page reads as saved', () => {
+    expect(nothingLeftToSave(saved, '[{"id":"a"}]')).toBe(true);
+  });
+
+  test('other changes remain: save them', () => {
+    expect(nothingLeftToSave(saved, '[{"id":"a"},{"id":"b"}]')).toBe(false);
+  });
+
+  test('no baseline or no editor yet: save (the save decides)', () => {
+    expect(nothingLeftToSave(null, '[]')).toBe(false);
+    expect(nothingLeftToSave(saved, null)).toBe(false);
   });
 });

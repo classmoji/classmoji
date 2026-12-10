@@ -3,6 +3,7 @@ import {
   INITIAL_PEEK_STATE,
   buildEmbedUrl,
   inAppPageUrl,
+  lexiconPageUrl,
   originOf,
   peekReducer,
   readPagesMessage,
@@ -99,6 +100,13 @@ describe('inAppPageUrl', () => {
   it('builds the reader URL for each role prefix', () => {
     expect(inAppPageUrl('/student', 'cs52', 'p1')).toBe('/student/cs52/pages/p1');
     expect(inAppPageUrl('assistant', 'cs52', 'p1')).toBe('/assistant/cs52/pages/p1');
+  });
+});
+
+describe('lexiconPageUrl', () => {
+  it("is the class's Lexicon page on the pages host, whatever the trailing slash", () => {
+    expect(lexiconPageUrl(PAGES_URL, 'cs52')).toBe(`${PAGES_ORIGIN}/cs52/lexicon`);
+    expect(lexiconPageUrl(`${PAGES_URL}/`, 'cs 52')).toBe(`${PAGES_ORIGIN}/cs%2052/lexicon`);
   });
 });
 

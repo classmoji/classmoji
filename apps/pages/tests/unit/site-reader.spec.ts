@@ -1749,10 +1749,12 @@ test.describe('the class lexicon: cards, "Know it" and the editor’s terms', ()
   test('the pages app: a member gets their own "Know it" state and may tick; a signed-out reader the definitions', async () => {
     const reader = (await appPage('student-x')).reader as Lexicon;
     expect(reader.terms?.[TERM_X]).toMatchObject({ known: true, moduleTitle: 'Week 1' });
-    expect(reader.lexicon).toEqual({ canKnow: true });
+    expect(reader.lexicon).toEqual({ canKnow: true, canOpenPage: true });
     const signedOut = (await appPage(null)).reader as Lexicon;
     expect(signedOut.terms?.[TERM_X]).toMatchObject({ moduleTitle: null });
     expect(signedOut.terms?.[TERM_X]).not.toHaveProperty('known');
+    // The Lexicon page is for members: a signed-out reader gets no way there.
+    expect(signedOut.lexicon).toEqual({ canKnow: false, canOpenPage: false });
   });
 
   test('the editor: every term of the classroom, canDefine and its modules; a reader gets no editor list', async () => {
@@ -1779,7 +1781,7 @@ test.describe('the class lexicon: cards, "Know it" and the editor’s terms', ()
   test('View as: the viewed user’s "Know it" state, every control inert, and still one VIEW row', async () => {
     const reader = (await appPage('imp-student-x')).reader as Lexicon;
     expect(reader.terms?.[TERM_X]).toMatchObject({ known: true });
-    expect(reader.lexicon).toEqual({ canKnow: false });
+    expect(reader.lexicon).toEqual({ canKnow: false, canOpenPage: true });
     expect(fakes.audits).toEqual([
       expect.objectContaining({
         user_id: 'student-x',
@@ -1802,7 +1804,7 @@ test.describe('the class lexicon: cards, "Know it" and the editor’s terms', ()
       const payload = island.payload as Lexicon;
       expect(payload.terms?.[TERM_X], String(who)).toMatchObject({ moduleTitle: null });
       expect(payload.terms?.[TERM_X], String(who)).not.toHaveProperty('known');
-      expect(payload.lexicon, String(who)).toEqual({ canKnow: false });
+      expect(payload.lexicon, String(who)).toEqual({ canKnow: false, canOpenPage: false });
       expect(fakes.lexiconAsked, String(who)).toEqual([{ viewer: null, userId: null }]);
     }
   });

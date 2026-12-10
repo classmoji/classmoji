@@ -510,6 +510,20 @@ export const listCards = async ({
   return rows.map(row => cardOf(row, names, viewer, null));
 };
 
+/**
+ * Whether the classroom has at least one term (one indexed row read). For a
+ * link to the Lexicon page shown only when there is something on it; the
+ * caller's own gate decides who sees the link.
+ */
+export const hasTerms = async ({ classroomId }: { classroomId: string }): Promise<boolean> => {
+  if (!isRowId(classroomId)) return false;
+  const row = await getPrisma().lexiconTerm.findFirst({
+    where: { classroom_id: classroomId },
+    select: { id: true },
+  });
+  return row !== null;
+};
+
 // ── Input ──────────────────────────────────────────────────────────────────
 
 /**

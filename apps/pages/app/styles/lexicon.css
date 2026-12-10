@@ -208,12 +208,24 @@
 
 .lx-chip:focus-visible,
 .lx-know:focus-visible,
+.lx-card-open:focus-visible,
 .lx-sheet-close:focus-visible {
   outline: 2px solid var(--lx-green);
   outline-offset: 2px;
 }
 
-/* A "See also" term not on this page: a label, not a control. */
+/* A "See also" term not on this page, for a member in the app: a link to its
+   entry on the Lexicon page, drawn as a chip. */
+.lx-chip-link {
+  display: inline-block;
+  text-decoration: none;
+}
+
+.lx-chip-link:hover {
+  color: var(--lx-green);
+}
+
+/* A "See also" term not on this page for anyone else: a label, not a control. */
 .lx-see-label {
   font-size: 12.5px;
   line-height: 1.5;
@@ -230,6 +242,22 @@
   padding-top: 9px;
   font-size: 12.5px;
   color: var(--lx-ink2);
+}
+
+/* "Open in lexicon": the term's entry on the class's Lexicon page. */
+.lx-card-open {
+  margin-left: auto;
+  color: var(--lx-green);
+  font-weight: 600;
+  text-decoration: none;
+  line-height: 1.4;
+  padding: 2px 0;
+  border-radius: 3px;
+}
+
+.lx-card-open:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .lx-know {
@@ -344,6 +372,13 @@
 
 .lx-sheet .lx-see-label {
   font-size: 14px;
+}
+
+.lx-sheet .lx-card-open {
+  font-size: 14px;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
 }
 
 /* A term over a link: the link, repeated where a tap can reach it. */

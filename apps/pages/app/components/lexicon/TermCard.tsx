@@ -23,7 +23,11 @@ export function BookIcon({ size = 14 }: { size?: number }) {
 
 export interface TermCardBodyProps {
   card: LexiconCard;
-  /** The page's cards: a "See also" term among them is a chip that opens it; any other is plain text. */
+  /**
+   * The page's cards: a "See also" term among them is a chip that opens it;
+   * any other links to its entry on the Lexicon page when `lexiconHref` is
+   * given, and is plain text otherwise.
+   */
   cards: LexiconCards;
   /** Id of the term's name, for the dialog's label. */
   titleId: string;
@@ -36,6 +40,12 @@ export interface TermCardBodyProps {
     /** Drawn but inert (View as: the viewed reader's tick, which no one may change). */
     disabled?: boolean;
   } | null;
+  /**
+   * A term's entry on the class's Lexicon page, for a reader who may open it
+   * (a member, in the app): the card's "Open in lexicon" and the links of
+   * "See also" terms not on this page. Absent: neither is drawn.
+   */
+  lexiconHref?: ((termId: string) => string | null) | null;
 }
 
 /**
@@ -43,7 +53,15 @@ export interface TermCardBodyProps {
  * sheet alike: the lexicon label (with the module), the term, its other
  * names, the definition, the example, "See also", and "Know it".
  */
-export function TermCardBody({ card, cards, titleId, onSeeAlso, know = null }: TermCardBodyProps) {
+export function TermCardBody({
+  card,
+  cards,
+  titleId,
+  onSeeAlso,
+  know = null,
+  lexiconHref = null,
+}: TermCardBodyProps) {
+  const openHref = lexiconHref ? lexiconHref(card.id) : null;
   return (
     <>
       <div className="lx-card-label">
@@ -65,39 +83,54 @@ export function TermCardBody({ card, cards, titleId, onSeeAlso, know = null }: T
       {card.related.length > 0 ? (
         <div className="lx-card-chips" role="group" aria-label="See also">
           <span className="lx-card-see">See also</span>
-          {card.related.map(related =>
-            cards[related.id] ? (
-              <button
-                key={related.id}
-                type="button"
-                className="lx-chip"
-                onClick={() => onSeeAlso(related.id)}
-              >
+          {card.related.map(related => {
+            if (cards[related.id]) {
+              return (
+                <button
+                  key={related.id}
+                  type="button"
+                  className="lx-chip"
+                  onClick={() => onSeeAlso(related.id)}
+                >
+                  {related.term}
+                </button>
+              );
+            }
+            const href = lexiconHref ? lexiconHref(related.id) : null;
+            return href ? (
+              <a key={related.id} className="lx-chip lx-chip-link" href={href}>
                 {related.term}
-              </button>
+              </a>
             ) : (
               <span key={related.id} className="lx-see-label">
                 {related.term}
               </span>
-            )
-          )}
+            );
+          })}
         </div>
       ) : null}
-      {know ? (
+      {know || openHref ? (
         <div className="lx-card-foot">
-          <button
-            type="button"
-            className="lx-know"
-            aria-pressed={know.known}
-            disabled={know.disabled}
-            onClick={know.onToggle}
-          >
-            <span className="lx-know-box" aria-hidden="true">
-              {know.known ? '✓' : ''}
-            </span>
-            Know it
-          </button>
-          {know.error ? (
+          {know ? (
+            <button
+              type="button"
+              className="lx-know"
+              aria-pressed={know.known}
+              disabled={know.disabled}
+              onClick={know.onToggle}
+            >
+              <span className="lx-know-box" aria-hidden="true">
+                {know.known ? '✓' : ''}
+              </span>
+              Know it
+            </button>
+          ) : null}
+          {openHref ? (
+            <a className="lx-card-open" href={openHref}>
+              Open in lexicon
+            </a>
+          ) : null}
+          {know?.error ? (
             <span className="lx-card-error" role="alert">
               {know.error}
             </span>

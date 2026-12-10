@@ -643,6 +643,21 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     ).toEqual([]);
   });
 
+  it("says whether a classroom has a term, reading that classroom's terms only", async () => {
+    expect(await lexicon.hasTerms({ classroomId: X.classroomId })).toBe(true);
+    // A classroom with no term of its own is not answered by X's or Y's.
+    const empty = await makeClassroom('none');
+    expect(await lexicon.hasTerms({ classroomId: empty.classroomId })).toBe(false);
+    const t = await lexicon.createTerm({
+      classroomId: empty.classroomId,
+      input: { term: `Only ${suite}`, definition: 'd' },
+      actor: null,
+    });
+    expect(await lexicon.hasTerms({ classroomId: empty.classroomId })).toBe(true);
+    await lexicon.deleteTerm({ classroomId: empty.classroomId, termId: t.id, actor: null });
+    expect(await lexicon.hasTerms({ classroomId: empty.classroomId })).toBe(false);
+  });
+
   it('searches term, other names and definition as plain text, A to Z', async () => {
     const make = (term: string, definition: string, aliases: string[] = []) =>
       lexicon.createTerm({

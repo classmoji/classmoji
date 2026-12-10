@@ -64,6 +64,15 @@ export interface ReaderLexiconAccess {
    * under View as. Exactly `readerSections.canCheck` on the app surface.
    */
   canKnow: boolean;
+  /**
+   * May follow a term to the class's Lexicon page (`/{classroomSlug}/lexicon`,
+   * which admits every member): a member of the page's classroom, pending
+   * invites included, reading in the app. Never on a class site or a render,
+   * nor for a reader with no role in the class. With it the card offers
+   * "Open in lexicon", and a "See also" term with no card on the page links
+   * to its entry there; without it that term is a plain label.
+   */
+  canOpenPage: boolean;
 }
 
 /** Everything `PageReader` needs for one viewer of one page. */

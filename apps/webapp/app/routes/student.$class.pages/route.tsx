@@ -3,10 +3,12 @@ import { Link } from 'react-router';
 import { IconFileText } from '@tabler/icons-react';
 import type { Route } from './+types/route';
 import getPrisma from '@classmoji/database';
+import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
 import { loadPagesNav } from '~/utils/pagesNav.server';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import {
+  LexiconLink,
   PageViewPanel,
   inAppPageUrl,
   resolveOpenTarget,
@@ -32,7 +34,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // owners routinely browse /student/... to see what their class sees.
   const { classroom } = await requireClassroomMember(request, classSlug);
 
-  const pagesNav = await loadPagesNav(classroom.id);
+  // The Lexicon link shows when the class has a term: every member reads them.
+  const [pagesNav, hasLexicon] = await Promise.all([
+    loadPagesNav(classroom.id),
+    ClassmojiService.lexicon.hasTerms({ classroomId: classroom.id }),
+  ]);
 
   // The home page is what makes this a docked reader rather than a list, and it
   // counts whether or not the site is switched on — publishing to the web and
@@ -59,12 +65,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
     siteOrigin: pagesNav.siteOrigin,
     siteSlugByPageId: pagesNav.siteSlugByPageId,
+    hasLexicon,
     rolePath: new URL(request.url).pathname.startsWith('/assistant') ? '/assistant' : '/student',
   };
 };
 
 const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
-  const { homePage, pages, pagesUrl, siteOrigin, siteSlugByPageId, rolePath } = loaderData;
+  const { homePage, pages, pagesUrl, siteOrigin, siteSlugByPageId, hasLexicon, rolePath } =
+    loaderData;
   const classSlug = params.class!;
 
   // Follows the reader as it moves through the hub, so the header title and the
@@ -85,7 +93,8 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
 
   const Title = (
     <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-      <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Pages</h1>
+      <h1 className="text-base font-semibold text-ink-2">Pages</h1>
+      {hasLexicon && <LexiconLink pagesUrl={pagesUrl} classSlug={classSlug} />}
     </div>
   );
 
@@ -99,7 +108,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
     return (
       <div className="min-h-full relative">
         {Title}
-        <div className="min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+        <div className="min-h-[420px] overflow-hidden rounded-2xl bg-panel ring-1 ring-line">
           <PageViewPanel
             variant="docked"
             pagesUrl={pagesUrl}
@@ -121,18 +130,18 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
   return (
     <div className="min-h-full relative">
       {Title}
-      <div className="rounded-2xl bg-white dark:bg-neutral-900 ring-1 ring-stone-200 dark:ring-neutral-800 p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         {pages.length === 0 ? (
-          <div className="text-center py-12 text-gray-500">
+          <div className="text-center py-12 text-ink-3">
             <div className="font-medium">No pages yet</div>
             <div className="text-sm">Your instructor hasn&apos;t published any pages.</div>
           </div>
         ) : (
           <>
-            <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
+            <p className="mb-4 text-sm text-ink-3">
               Your instructor hasn&apos;t chosen a front page for this class yet.
             </p>
-            <ul className="divide-y divide-stone-200 dark:divide-neutral-800">
+            <ul className="divide-y divide-line">
               {pages.map(page => {
                 const fallback = inAppPageUrl(rolePath, classSlug, page.id);
                 const target = resolveOpenTarget({
@@ -145,14 +154,14 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
                   <li key={page.id}>
                     <Link
                       to={fallback}
-                      className="flex items-center gap-2.5 px-1 py-2.5 text-sm text-gray-700 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+                      className="flex items-center gap-2.5 px-1 py-2.5 text-sm text-ink-1 hover:text-ink-0"
                       data-cm-page-row={page.id}
                       data-cm-page-site={target.isSite ? 'true' : undefined}
                     >
                       <IconFileText
                         size={18}
                         strokeWidth={1.75}
-                        className="shrink-0 text-gray-400"
+                        className="shrink-0 text-ink-4"
                       />
                       <span className="truncate">{page.title}</span>
                     </Link>

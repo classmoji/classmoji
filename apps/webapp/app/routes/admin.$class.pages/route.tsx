@@ -19,6 +19,7 @@ import { ClassmojiService } from '@classmoji/services';
 import { useCallout } from '@classmoji/ui-components';
 import getPrisma from '@classmoji/database';
 import { TableActionButtons, RecentViewers } from '~/components';
+import { LexiconLink } from '~/components/features/pages';
 import { closeLivePageForDelete } from '~/utils/collab.server';
 import { useGitWeb } from '~/hooks';
 import { adminLoader } from './loader.server';
@@ -214,7 +215,7 @@ function getPageStatus(page: PageRecord) {
 }
 
 export default function AdminPages({ loaderData }: Route.ComponentProps) {
-  const { classSlug, pages, pageViewers } = loaderData;
+  const { classSlug, pages, pageViewers, hasLexicon, pagesUrl } = loaderData;
   const fetcher = useFetcher();
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchText, setSearchText] = useState('');
@@ -441,6 +442,9 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <h1 className="text-lg font-semibold text-ink-1">Pages</h1>
         <div className="flex items-center gap-2">
+          {hasLexicon && classSlug ? (
+            <LexiconLink pagesUrl={pagesUrl} classSlug={classSlug} />
+          ) : null}
           <Input
             prefix={<IconSearch size={16} />}
             placeholder="Search page..."

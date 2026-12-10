@@ -1178,7 +1178,7 @@ test.describe('lexicon cards in the reader payload', () => {
       deps
     );
     expect(a.terms?.[T_PUBLIC]).toMatchObject({ known: true, moduleTitle: 'Week 1' });
-    expect(a.lexicon).toEqual({ canKnow: true });
+    expect(a.lexicon).toEqual({ canKnow: true, canOpenPage: true });
     expect(calls.lexicon[0].userId).toBe('stu-a');
     // User B's ticks are B's: A's never reach them.
     const b = await buildReaderPayload(
@@ -1196,7 +1196,8 @@ test.describe('lexicon cards in the reader payload', () => {
     );
     expect(calls.lexicon[0].viewer?.canKnow).toBe(false);
     expect(payload.terms?.[T_PUBLIC]).not.toHaveProperty('known');
-    expect(payload.lexicon).toEqual({ canKnow: false });
+    // A member all the same: the Lexicon page is theirs to open.
+    expect(payload.lexicon).toEqual({ canKnow: false, canOpenPage: true });
   });
 
   test('View as: the viewed user\'s "Know it" state ships, every control inert', async () => {
@@ -1206,7 +1207,7 @@ test.describe('lexicon cards in the reader payload', () => {
       deps
     );
     expect(payload.terms?.[T_PUBLIC]).toMatchObject({ known: true });
-    expect(payload.lexicon).toEqual({ canKnow: false });
+    expect(payload.lexicon).toEqual({ canKnow: false, canOpenPage: true });
   });
 
   test('the class site: definitions only (no module title, no "Know it"), no controls, even for a member', async () => {
@@ -1221,7 +1222,7 @@ test.describe('lexicon cards in the reader payload', () => {
     expect(calls.lexicon[0]).toMatchObject({ viewer: null, userId: null });
     expect(payload.terms?.[T_PUBLIC]).toMatchObject({ moduleTitle: null });
     expect(payload.terms?.[T_PUBLIC]).not.toHaveProperty('known');
-    expect(payload.lexicon).toEqual({ canKnow: false });
+    expect(payload.lexicon).toEqual({ canKnow: false, canOpenPage: false });
   });
 
   test('a signed-out reader in the app: definitions only', async () => {
@@ -1229,7 +1230,31 @@ test.describe('lexicon cards in the reader payload', () => {
     const payload = await buildReaderPayload(input(null, { blocks: lexiconDocument() }), deps);
     expect(calls.lexicon[0]).toMatchObject({ viewer: null, userId: null });
     expect(Object.keys(payload.terms ?? {})).toEqual([T_PUBLIC]);
-    expect(payload.lexicon).toEqual({ canKnow: false });
+    expect(payload.lexicon).toEqual({ canKnow: false, canOpenPage: false });
+  });
+
+  test('a signed-in reader with no role in the class (a public page in the app): no way to the Lexicon page', async () => {
+    const { deps, calls } = fakes();
+    const payload = await buildReaderPayload(
+      input(viewer('stranger', access({})), { blocks: lexiconDocument() }),
+      deps
+    );
+    expect(calls.lexicon[0]).toMatchObject({ viewer: null, userId: null });
+    expect(payload.lexicon).toEqual({ canKnow: false, canOpenPage: false });
+  });
+
+  test('the render (MCP page_render): no way to the Lexicon page, even for a member', async () => {
+    const { deps } = fakes();
+    for (const who of [viewer('stu-a', STUDENT), viewer('own-1', STAFF)]) {
+      const payload = await buildReaderPayload(
+        input(who, {
+          blocks: lexiconDocument(),
+          options: { tier: 'week', previewActive: false, surface: 'render' },
+        }),
+        deps
+      );
+      expect(payload.lexicon).toEqual({ canKnow: false, canOpenPage: false });
+    }
   });
 
   test('the reader never says whether its viewer may define terms (the editor loader does)', async () => {
@@ -1238,7 +1263,7 @@ test.describe('lexicon cards in the reader payload', () => {
       input(viewer('own-1', STAFF), { blocks: lexiconDocument() }),
       deps
     );
-    expect(payload.lexicon).toEqual({ canKnow: true });
+    expect(payload.lexicon).toEqual({ canKnow: true, canOpenPage: true });
   });
 
   test('no marks: no lookup; a failed lookup costs the cards, never the page', async () => {

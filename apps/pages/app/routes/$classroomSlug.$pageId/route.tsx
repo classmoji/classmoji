@@ -91,6 +91,8 @@ import {
   deriveSaveMergeReport,
   deriveSaveConflict,
   fetcherMatchesPage,
+  isTermMarkRefusal,
+  nothingLeftToSave,
   saveRefusalNotice,
   type SaveBaseline,
   type SaveFetcherData,
@@ -631,6 +633,20 @@ const PageRoute = () => {
       { method: 'POST', encType: 'application/json' }
     );
   }, [saveEnabled, fetcher, contentToken, page.id]);
+  // After a term-mark refusal, once the marks of deleted terms are off: save
+  // again, or, when those marks were the only change, the page is saved as it
+  // stands. Held by ref: the completion effect calls it after the dialog.
+  const saveAfterTermRepair = useCallback(() => {
+    const current = editorRef.current ? JSON.stringify(editorRef.current.getContent()) : null;
+    if (nothingLeftToSave(savedBaselineRef.current, current)) {
+      setHasUnsavedChanges(false);
+      setSaveStatus('saved');
+      return;
+    }
+    handleSave();
+  }, [handleSave]);
+  const saveAfterTermRepairRef = useRef(saveAfterTermRepair);
+  saveAfterTermRepairRef.current = saveAfterTermRepair;
 
   // Apply the save-merge chooser's decisions (Phase 7.5): re-submit the SAME
   // posted content with one {id, choose} per conflict and the report's
@@ -863,11 +879,23 @@ const PageRoute = () => {
       // effect above — keep showing 'saving' for the recovery round-trip, not
       // 'error' (the two effects fire in the same commit).
       if (fetcher.data?.code && !fetcher.data?.conflict) return;
-      // A save refused for its size or its content says so, beside the failed status.
+      // A save refused for its size or its content says so, beside the failed
+      // status. One refused for a term mark first offers to unmark the words
+      // whose term was deleted, and saves again once they are unmarked.
       const notice = saveRefusalNotice(fetcher.data);
       if (notice && toastedSaveRef.current !== fetcher.data) {
         toastedSaveRef.current = fetcher.data;
-        toast.error(notice);
+        const recover = isTermMarkRefusal(fetcher.data)
+          ? editorRef.current?.recoverUnknownTerms
+          : undefined;
+        if (recover) {
+          void recover().then(outcome => {
+            if (outcome === 'removed') saveAfterTermRepairRef.current();
+            else if (outcome === 'unavailable') toast.error(notice);
+          });
+        } else {
+          toast.error(notice);
+        }
       }
       // Conflict (409) keeps hasUnsavedChanges true — the chooser/banner
       // offers a way out; the editor content is preserved until the user

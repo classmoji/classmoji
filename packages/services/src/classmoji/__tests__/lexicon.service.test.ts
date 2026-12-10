@@ -240,6 +240,22 @@ describe('reads answer nothing for unusable input', () => {
     expect(db.termFindMany).not.toHaveBeenCalled();
   });
 
+  it('hasTerms: one row of that classroom, nothing read for a bad id', async () => {
+    db.termFindFirst.mockResolvedValue({ id: T1 });
+    expect(await lexicon.hasTerms({ classroomId: CLASSROOM })).toBe(true);
+    expect(db.termFindFirst).toHaveBeenCalledWith({
+      where: { classroom_id: CLASSROOM },
+      select: { id: true },
+    });
+    db.termFindFirst.mockResolvedValue(null);
+    expect(await lexicon.hasTerms({ classroomId: CLASSROOM })).toBe(false);
+    db.termFindFirst.mockClear();
+    for (const bad of ['', { not: '' }, null]) {
+      expect(await lexicon.hasTerms({ classroomId: bad as string })).toBe(false);
+    }
+    expect(db.termFindFirst).not.toHaveBeenCalled();
+  });
+
   it('getTerm: a non-uuid term id', async () => {
     for (const bad of ['', 'x', 42, { contains: '' }, null]) {
       expect(

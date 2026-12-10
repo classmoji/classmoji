@@ -7,7 +7,7 @@ import { asLexiconCard, type LexiconCard } from './types.ts';
  * reaches the host's error page.
  *
  * - `POST /api/lexicon-know` `{ pageId, term_id, known }` → `{ known, changed }`
- * - `GET /api/lexicon?pageId=&q=` → `{ terms }` (at most 50)
+ * - `GET /api/lexicon?pageId=&all=1` → `{ terms }` (every term of the class)
  * - `POST /api/lexicon` `{ pageId, intent: 'create' | 'update', … }` → `{ term }`
  *
  * The page names the classroom: the server reads it from the page, never
@@ -82,9 +82,12 @@ export async function setTermKnown(
   return typeof body.known === 'boolean' ? body.known : known;
 }
 
-/** The class's terms (the first ones A to Z, as many as the server sends). */
+/**
+ * Every term of the class, A to Z (`all=1`: up to the classroom's cap, so the
+ * whole lexicon): a term missing from the answer is no longer in it.
+ */
 export async function listLexiconTerms(apiBase: string, pageId: string): Promise<LexiconCard[]> {
-  const params = new URLSearchParams({ pageId });
+  const params = new URLSearchParams({ pageId, all: '1' });
   const body = await send(
     `${apiBase}${LEXICON_PATH}?${params.toString()}`,
     { method: 'GET', headers: { accept: 'application/json' } },

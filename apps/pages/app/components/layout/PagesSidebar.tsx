@@ -1,6 +1,7 @@
 import { Link, useFetcher } from 'react-router';
 import {
   IconLayoutSidebarLeftCollapse,
+  IconBook2,
   IconFileText,
   IconPlus,
   IconPencil,
@@ -23,8 +24,11 @@ import { toast } from 'react-toastify';
  * - onToggleCollapse: Function - toggle callback
  * - mobileOpen: Boolean - whether sidebar is open on mobile
  * - onMobileClose: Function - close callback for mobile
+ * - lexicon: the pinned "Lexicon" row (`lexiconSidebarRow`), or null for none
+ * - lexiconActive: Boolean - the Lexicon page is open
  */
 import type { PageSummary, ClassroomSummary } from '~/types/pages.ts';
+import type { LexiconSidebarRow } from '~/utils/lexiconSidebar.ts';
 
 interface PagesSidebarProps {
   pages: PageSummary[];
@@ -35,6 +39,8 @@ interface PagesSidebarProps {
   onToggleCollapse: () => void;
   mobileOpen: boolean;
   onMobileClose: () => void;
+  lexicon?: LexiconSidebarRow | null;
+  lexiconActive?: boolean;
 }
 
 const PagesSidebar = ({
@@ -46,6 +52,8 @@ const PagesSidebar = ({
   onToggleCollapse,
   mobileOpen,
   onMobileClose,
+  lexicon = null,
+  lexiconActive = false,
 }: PagesSidebarProps) => {
   const fetcher = useFetcher<{ error?: string }>();
   const isCreating = fetcher.state !== 'idle';
@@ -122,6 +130,40 @@ const PagesSidebar = ({
 
         {/* Content area - page list */}
         <div className="flex-1 overflow-y-auto px-2 pb-2">
+          {/* The class lexicon, pinned above the pages. */}
+          {lexicon && (
+            <>
+              <Link
+                to={`/${classroom.slug}/lexicon`}
+                onClick={() => onMobileClose && onMobileClose()}
+                aria-current={lexiconActive ? 'page' : undefined}
+                className={`flex items-center gap-2 px-3 py-2 rounded-md transition-colors ${
+                  collapsed ? 'justify-center' : ''
+                } ${
+                  lexiconActive
+                    ? 'bg-gray-200 dark:bg-gray-800 text-gray-900 dark:text-white'
+                    : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
+                }`}
+                title={collapsed ? 'Lexicon' : undefined}
+                aria-label={collapsed ? 'Lexicon' : undefined}
+              >
+                <IconBook2
+                  size={16}
+                  className="flex-shrink-0 text-gray-400 dark:text-gray-500"
+                  aria-hidden="true"
+                />
+                {!collapsed && (
+                  <>
+                    <span className="truncate text-sm font-medium flex-1">Lexicon</span>
+                    <span className="text-xs tabular-nums text-gray-400 dark:text-gray-500">
+                      {lexicon.termCount}
+                    </span>
+                  </>
+                )}
+              </Link>
+              <hr className="my-2 mx-1 border-gray-200 dark:border-gray-800" />
+            </>
+          )}
           {pages.length === 0 ? (
             <div className="text-gray-500 dark:text-gray-400 text-sm text-center py-8">
               {collapsed ? (

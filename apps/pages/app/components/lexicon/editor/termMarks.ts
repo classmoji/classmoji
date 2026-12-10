@@ -303,3 +303,57 @@ export function applyTermMarks(
   });
   return ranges.length;
 }
+
+export interface MarkedWord {
+  id: string;
+  from: number;
+  to: number;
+  text: string;
+}
+
+/**
+ * The marked words whose term id `resolves` does not know, in document order:
+ * one entry per run of the same id (adjacent text nodes, bold in the middle
+ * of a word say, are one word).
+ */
+export function unresolvedTermMarks(
+  state: EditorState,
+  resolves: (termId: string) => boolean
+): MarkedWord[] {
+  const type = termType(state);
+  if (!type) return [];
+  const out: MarkedWord[] = [];
+  state.doc.descendants((node, pos) => {
+    if (!node.isText || !node.text) return true;
+    const mark = type.isInSet(node.marks);
+    const id = mark && typeof mark.attrs.stringValue === 'string' ? mark.attrs.stringValue : '';
+    if (!mark || resolves(id)) return false;
+    const last = out[out.length - 1];
+    if (last && last.id === id && last.to === pos) {
+      last.to = pos + node.nodeSize;
+      last.text += node.text;
+    } else {
+      out.push({ id, from: pos, to: pos + node.nodeSize, text: node.text });
+    }
+    return false;
+  });
+  return out;
+}
+
+/**
+ * Take the term mark off every word marked with an id `resolves` does not
+ * know (the words stay), in one change. How many words it unmarked.
+ */
+export function removeUnresolvedTermMarks(
+  editor: TermMarkEditor,
+  resolves: (termId: string) => boolean
+): number {
+  const state = editor.prosemirrorState;
+  const type = termType(state);
+  const words = unresolvedTermMarks(state, resolves);
+  if (!type || words.length === 0) return 0;
+  editor.transact(tr => {
+    for (const word of words) tr.removeMark(word.from, word.to, type);
+  });
+  return words.length;
+}
