@@ -28,7 +28,7 @@ import { useGlobalFetcher } from '~/hooks';
 
 import { useRepositoryFormStore } from './store';
 import { gitTerms } from '~/utils/gitWeb';
-import { SectionHeader } from '~/components';
+import { ModalCloseButton, SectionHeader } from '~/components';
 import AutogradingTestsTable from './AutogradingTestsTable';
 import FormAutogradingTest, {
   emptyAutogradingTest,
@@ -748,21 +748,7 @@ const FormModule = ({
             <span className="text-sm font-semibold text-ink-0">
               {editingTestIndex === null ? 'Add autograding test' : 'Edit autograding test'}
             </span>
-            <button
-              type="button"
-              onClick={closeAgModal}
-              aria-label="Close"
-              className="p-1 rounded hover:bg-line text-ink-3 transition-colors"
-            >
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                <path
-                  d="M4 4l8 8M12 4l-8 8"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </button>
+            <ModalCloseButton onClick={closeAgModal} />
           </div>
 
           <div className="max-h-[70vh] overflow-y-auto px-5 py-4">

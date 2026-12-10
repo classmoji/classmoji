@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { ModalCloseButton } from '~/components';
 import { Modal, Form, Input, Select, DatePicker, TimePicker, Checkbox, Button, Radio } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import {
@@ -229,21 +230,7 @@ const AddEventModal = ({
         {/* Gmail-style header */}
         <div className="flex items-center justify-between gap-3 px-5 py-3 bg-stone-50 dark:bg-neutral-800/60 border-b border-line">
           <span className="text-sm font-semibold text-ink-0">New event</span>
-          <button
-            type="button"
-            onClick={handleCancel}
-            aria-label="Close"
-            className="p-1 rounded hover:bg-line text-ink-3 transition-colors"
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M4 4l8 8M12 4l-8 8"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
+          <ModalCloseButton onClick={handleCancel} />
         </div>
 
         {/* Body */}

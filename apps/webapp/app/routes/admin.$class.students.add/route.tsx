@@ -6,7 +6,7 @@ import { IconUserPlus } from '@tabler/icons-react';
 import { useParams } from 'react-router';
 import { useGlobalFetcher, useRouteDrawer } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
-import { SectionHeader } from '~/components';
+import { ModalCloseButton, SectionHeader } from '~/components';
 import { action } from './action';
 import { parseStudentInput } from './utils';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
@@ -167,21 +167,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
             <div className="text-xs text-ink-3 truncate">Bulk add students to your class</div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={close}
-          aria-label="Close"
-          className="p-1 rounded hover:bg-line text-ink-3 transition-colors"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-            <path
-              d="M4 4l8 8M12 4l-8 8"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
+        <ModalCloseButton onClick={close} />
       </div>
 
       {/* Body */}

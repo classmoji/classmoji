@@ -4,6 +4,7 @@ import ExternalLink from './ui/buttons/ExternalLink';
 import IconButtonSquare from './ui/buttons/IconButtonSquare';
 import IconMore from './ui/buttons/IconMore';
 import LateOverrideButton, { QuizLateWaiverButton } from './ui/buttons/LateOverrideButton';
+import ModalCloseButton from './ui/buttons/ModalCloseButton';
 import RowActionButton from './ui/buttons/RowActionButton';
 import TableActionButtons from './ui/buttons/TableActionButtons';
 
@@ -79,6 +80,7 @@ export {
   IconButtonSquare,
   IconMore,
   LateOverrideButton,
+  ModalCloseButton,
   QuizLateWaiverButton,
   RowActionButton,
   TableActionButtons,
