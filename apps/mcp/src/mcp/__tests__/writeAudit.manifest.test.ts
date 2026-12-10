@@ -204,6 +204,12 @@ const WRITES: Record<string, Entry> = {
   deck_preview_discard: { kind: 'service', fn: 'discardDeckPreview', actor: 'serviceActor' },
   slide_create: { kind: 'service', fn: 'slideService.createSlide', actor: 'serviceActor' },
   slide_delete: { kind: 'service', fn: 'slideService.deleteSlide', actor: 'serviceActor' },
+  // ── the class lexicon: the lexicon service writes the LEXICON row for the
+  // actor (the caller as their accepted role), only when something changed ──
+  lexicon_term_create: { kind: 'service', fn: 'lexicon.createTerm', actor: 'serviceActor' },
+  lexicon_term_update: { kind: 'service', fn: 'lexicon.updateTerm', actor: 'serviceActor' },
+  lexicon_term_delete: { kind: 'service', fn: 'lexicon.deleteTerm', actor: 'serviceActor' },
+  lexicon_know_set: { kind: 'service', fn: 'lexicon.setKnown', actor: 'serviceActor' },
   // ── the tool writes its own row ──
   // One GRADES row per changed field (override value; the note as `cleared` only).
   student_grade_update: TOOL,

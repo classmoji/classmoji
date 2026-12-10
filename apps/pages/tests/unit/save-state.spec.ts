@@ -20,7 +20,7 @@ import {
   deriveSaveMergeReport,
   deriveSaveConflict,
   isCodeFallbackRefusal,
-  saveTooLargeNotice,
+  saveRefusalNotice,
   type SaveBaseline,
   type SaveFetcherData,
 } from '../../app/routes/$classroomSlug.$pageId/saveState.ts';
@@ -108,23 +108,34 @@ test.describe('isCodeFallbackRefusal (P9)', () => {
   });
 });
 
-// ─── A save refused for its size shows the server's sentence ─────────────────
+// ─── A save refused for its size or content shows the server's sentence ──────
 
-test.describe('saveTooLargeNotice', () => {
+test.describe('saveRefusalNotice', () => {
   const SENTENCE = 'This page is larger than the 4 MB a page can hold.';
 
   test('the sentence of a save refused for its size', () => {
-    expect(saveTooLargeNotice({ error: SENTENCE, tooLarge: true })).toBe(SENTENCE);
+    expect(saveRefusalNotice({ error: SENTENCE, tooLarge: true })).toBe(SENTENCE);
   });
 
   test('nothing for any other failure, a fallback in flight, or success', () => {
     // A failure without the flag keeps the header's status alone: its text
     // comes from wherever the save failed.
-    expect(saveTooLargeNotice({ error: 'Request failed' })).toBeNull();
-    expect(saveTooLargeNotice({ error: 'x', code: 'OPS_MALFORMED' })).toBeNull();
-    expect(saveTooLargeNotice({ conflict: true, message: 'changed' })).toBeNull();
-    expect(saveTooLargeNotice({ tooLarge: true })).toBeNull();
-    expect(saveTooLargeNotice({ success: true, sha: 'sha-1' })).toBeNull();
-    expect(saveTooLargeNotice(undefined)).toBeNull();
+    expect(saveRefusalNotice({ error: 'Request failed' })).toBeNull();
+    expect(saveRefusalNotice({ error: 'x', code: 'OPS_MALFORMED' })).toBeNull();
+    expect(saveRefusalNotice({ conflict: true, message: 'changed' })).toBeNull();
+    expect(saveRefusalNotice({ tooLarge: true })).toBeNull();
+    expect(saveRefusalNotice({ success: true, sha: 'sha-1' })).toBeNull();
+    expect(saveRefusalNotice(undefined)).toBeNull();
+  });
+
+  test('the sentence of a save refused for a lexicon term mark, never a fallback', () => {
+    const refused = {
+      error: 'Nothing was saved: lexicon terms cannot be written.',
+      notWritable: true,
+    };
+    expect(saveRefusalNotice(refused)).toBe(refused.error);
+    // No code: the editor does not retry it as a whole-document save.
+    expect(isCodeFallbackRefusal(refused)).toBe(false);
+    expect(saveRefusalNotice({ notWritable: true })).toBeNull();
   });
 });

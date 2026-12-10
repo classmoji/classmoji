@@ -15,6 +15,7 @@
 
 import { HEADING_LEVEL_PROBLEM } from '@classmoji/page-schema/sections';
 import type { PageContentProblem } from '@classmoji/page-schema/server';
+import { addsTermMarks, blocksOpsBringIn } from '@classmoji/utils';
 import { ToolError } from '../mcp/errors.ts';
 
 type Validate = (blocks: unknown) => PageContentProblem[];
@@ -174,4 +175,21 @@ export async function assertWritablePageContent(prior: unknown[], next: unknown[
   const problems = await newContentProblems(prior, next);
   if (problems.length === 0) return;
   throw invalidContentError(problems, 'Fix the blocks named and retry.');
+}
+
+/**
+ * Refuse (TERMS_NOT_WRITABLE, nothing written) ops whose blocks bring a
+ * lexicon term mark (`styles.term`) that `base`, the document the apply read
+ * and the ops were applied to, does not hold: the shared page save service's
+ * rule (`addsTermMarks`). Marks the page already holds pass. A service whose
+ * page schema lacks the style empties the whole block when it reads one from
+ * a live document.
+ */
+export function assertNoNewTermMarks(ops: readonly unknown[], base: unknown): void {
+  if (!addsTermMarks(blocksOpsBringIn(ops), base)) return;
+  throw new ToolError(
+    'invalid_params',
+    "Nothing was written: term marks can't be added to pages yet.",
+    'TERMS_NOT_WRITABLE'
+  );
 }

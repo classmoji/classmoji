@@ -14,7 +14,7 @@ import {
   createReactBlockSpec,
 } from '@blocknote/react';
 
-import { pageBlockSpecs, type schema } from './index.tsx';
+import { pageBlockSpecs, appStyleSpecs, type schema } from './index.tsx';
 import { createEditorCheckListItemSpec, createEditorHeadingSpec } from './checkableBadge.ts';
 import { EditorLockedSection } from './LockedSectionBlock.tsx';
 
@@ -105,4 +105,5 @@ export const editingSchema = BlockNoteSchema.create({
     checkListItem: createEditorCheckListItemSpec(),
     lockedSection: EditorLockedSection(),
   } as SchemaOptions['blockSpecs'],
+  styleSpecs: appStyleSpecs,
 }) as unknown as typeof schema;
