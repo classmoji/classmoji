@@ -222,21 +222,29 @@ labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS
   `_shell.classrooms*`, `_shell.people_.$id`) as a 7-ish-color categorical tag, detached from any
   one literal status meaning — check the call site's actual intent before reusing one.
 - **`Button`** — any button outside a genuine antd surface. `variant`: `default`\|`primary`\|
-  `ghost`. No `size` prop — pass `className="btn-sm"` for the compact size (an orthogonal size
-  modifier, stackable on any variant, not a fourth variant). Default (secondary) is transparent
+  `ghost`\|`danger`. No `size` prop — pass `className="btn-sm"` for the compact size (an orthogonal
+  size modifier, stackable on any variant, not a fourth variant). Default (secondary) is transparent
   fill both at rest and on hover; hover adds a translucent warm-dark tint to fill and border
   (`--btn-hover-bg`/`--btn-hover-border`, alpha-based so it self-adapts to the page background vs.
   a white card without per-surface overrides), text color never changes on hover. `.btn-primary`
-  sets `--burst-color` to a dark ink so the click-burst animation stays visible on the filled green
-  background; every `.btn` restores a CSS-only "wave" ring on `:active` (antd's own native Wave
-  effect is lost once a button migrates off real antd `<Button>`).
+  and `.btn-danger` are the two solid-fill variants (white text, 1px border the same color as the
+  fill) — `danger` is for a standalone destructive action with no antd surface to carry it (a
+  settings-page "Delete account", not a table row's Delete, which stays on
+  `TableActionButtons`/`RowActionButton`'s own hardcoded red, and not an outlined/non-solid danger
+  look, which this variant doesn't cover — leave that case on real antd `Button danger` for now).
+  Both set `--burst-color` to a dark ink (light mode) / a light one (dark mode) so the click-burst
+  animation stays visible against the filled background — primary in the brand green family,
+  danger in Tailwind's red-900/red-200; every `.btn` restores a CSS-only "wave" ring on `:active`
+  (antd's own native Wave effect is lost once a button migrates off real antd `<Button>`), except
+  `.btn-primary`/`.btn-danger` themselves, which already get a background change on click.
 
   **antd's own `<Button>` is reserved for a genuine antd surface**: a Modal body/footer, a Form
   (lexically — `Form.Item` layout alone counts, no `onFinish`/validation required), a Drawer, a
   Popconfirm trigger, a Popover, a Table `render`, a Select `popupRender` footer. Everywhere else,
-  use this component. Three accepted exceptions, not violations: an `href`-rendered anchor (this
-  component can't render `<a>`), and `danger`/`loading`/`size="large"` (props this component
-  doesn't support). antd's Button and Input read this package's own CSS variables rather than
+  use this component. Accepted exceptions, not violations: an `href`-rendered anchor (this
+  component can't render `<a>`), `loading`/`size="large"` (props this component doesn't support),
+  and an outlined/non-solid `danger` look (this component's own `danger` variant is solid-fill
+  only — see below). antd's Button and Input read this package's own CSS variables rather than
   duplicated literals (`styles/antd.css`'s `.ant-btn-color-default`/`.ant-btn-color-primary`/
   `.ant-input-outlined` rules point antd's internal tokens at `--btn-*`/`--accent-hover`) — one
   source of truth for both systems' hover/active colors, not two to keep in sync by hand.
@@ -244,6 +252,39 @@ labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS
   without being destroyed (an assignment unlinked from a module, a class site detached from its
   subdomain); "Delete" is for an entity actually destroyed. Not about reversibility or how the verb
   sounds — about what the target is and whether it still exists afterward.
+- **`TextLink`** (`apps/webapp/app/components/ui/links/TextLink.tsx`, app-local, barrel-exported) —
+  plain inline "clickable text that isn't a button": a stand-alone link, not a row's own name/title
+  (see `RowTitleLink` below). Polymorphic like `IconButtonSquare`: a real `<Link>` given `to`, a
+  real `<a>` given `href`, otherwise a `<button>` for a non-navigating action styled the same way.
+  `text-accent` at rest, underline appears on hover — one rule for every plain text link in the app,
+  replacing at least four previously-unreconciled families (literal blue, ink-at-rest, always-on
+  underline, hover-only underline). `important` applies the color with `!important`, for the rare
+  antd-table context whose own unlayered `a { color }` rule would otherwise win (most don't need
+  it — check live before assuming a given table does). Two cases are deliberately **not**
+  `text-accent`: a link inside an amber/warning banner (clashes with the banner's own tone — use
+  `text-ink-1 underline underline-offset-2 hover:text-ink-0`, permanent underline since it no longer
+  inherits link styling from surrounding prose) and the breadcrumb trail beside a `BackButton`
+  chevron (nav chrome is its own category, matching the chevron's own color rather than the link
+  family).
+- **`RowTitleLink`** (same folder) — a row's own name/title, standing in for a separate View
+  action: same polymorphic shape as `TextLink`, but plain `text-ink-1`, no hover underline — the
+  row's own background hover (antd's row hover in a table, a card's own `hover:bg`) is the "this
+  opens something" cue instead. Exports `rowClickProps(onClick)` for a compound click target (an
+  avatar+name block, say) too wide for the text-wrapping shape itself. Not interchangeable with a
+  genuine stand-alone link (`TextLink`) or with `PageLink` (a page's peek-vs-new-tab behavior,
+  styling-agnostic — pass `RowTitleLink`'s classes into its `className` for this look). The
+  underlying rule, settled once and applied app-wide: **a row's name is the View action** wherever
+  nothing else already claims a click there (no expand toggle, no dropdown) — an explicit View
+  button beside it is then redundant and should go. Where a row genuinely has more than one
+  possible destination with no single clean mapping (e.g. a regrade row whose View opens either a
+  quiz-attempt drawer or the submission on Github/Gitlab, not "the assignment" the title names),
+  keep the title plain and give each destination its own labeled control instead of forcing one
+  onto the name.
+- **Action anchors needing a real `<a>` inside other markup** (`FormActionLink`/`SlideActionLink`,
+  each app-local, near-byte-identical, not yet consolidated) — for a link that must be a true
+  navigable/middle-clickable anchor wrapping non-text markup, not just the plain-text case
+  `TextLink` covers. Still two separate one-off components as of this writing; worth merging into
+  one shared "action anchor" eventually, not done yet.
 - **Toggle switch** — always antd's own `Switch`, themed to the app accent
   (`apps/webapp/app/config/antd.ts`/`antdDark.ts`). `size="small"` for an inline/list-row toggle,
   default size for a standalone settings-panel row. Don't hand-roll a custom toggle.
