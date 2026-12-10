@@ -800,8 +800,10 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
             description="This will delete all your quiz attempts across all quizzes. This cannot be undone."
             onConfirm={handleClearMyAttempts}
             okText="Clear All"
-            okButtonProps={{ danger: true }}
+            okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+            cancelButtonProps={{ className: 'btn btn-sm' }}
             cancelText="Cancel"
+            styles={{ root: { maxWidth: 300 } }}
           >
             <Button icon={<IconTrash size={16} />}>Clear My Attempts</Button>
           </Popconfirm>

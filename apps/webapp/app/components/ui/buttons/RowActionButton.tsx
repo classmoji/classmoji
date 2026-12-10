@@ -8,9 +8,11 @@ interface RowActionButtonProps {
   popconfirmProps?: Record<string, unknown>;
   /** 'positive' is for an action that completes/approves something (e.g.
    * "Resolve") — the same green used by RegradeRequestsTable's own resolve
-   * links. Delete's red stays hardcoded on TableActionButtons; don't add
-   * more colors than these two. */
-  color?: 'default' | 'positive';
+   * links. 'danger' is for a delete/remove-like action that can't go
+   * through TableActionButtons' own `onDelete` slot (it needs its own
+   * trigger logic, e.g. a custom confirmation dialog) — same look as
+   * TableActionButtons' Delete: plain red text, darkening on hover. */
+  color?: 'default' | 'positive' | 'danger';
   /** For a call site that needs to find this exact action in a test. */
   testId?: string;
 }
@@ -18,6 +20,7 @@ interface RowActionButtonProps {
 const COLOR_CLASSES: Record<NonNullable<RowActionButtonProps['color']>, string> = {
   default: 'text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100',
   positive: 'text-green-600 hover:text-green-700 dark:text-green-500 dark:hover:text-green-400',
+  danger: 'text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300',
 };
 
 /** A custom row action to sit alongside TableActionButtons' View/Edit/Delete
@@ -58,8 +61,27 @@ const RowActionButton = ({
   );
 
   if (popconfirmProps) {
+    // Same width cap and shared small-button classes as TableActionButtons'
+    // own delete Popconfirm, merged under whatever the caller passes (a
+    // caller's own styles/okButtonProps/cancelButtonProps win on conflict).
+    // okButtonProps's className defaults to primary unless the caller's own
+    // okButtonProps already flags `danger`.
+    const callerOkButtonProps = popconfirmProps.okButtonProps as Record<string, unknown> | undefined;
+    const callerCancelButtonProps = popconfirmProps.cancelButtonProps as
+      | Record<string, unknown>
+      | undefined;
+    const danger = Boolean(callerOkButtonProps?.danger);
     return (
-      <Popconfirm {...popconfirmProps} title={popconfirmProps.title as string}>
+      <Popconfirm
+        styles={{ root: { maxWidth: 300 } }}
+        {...popconfirmProps}
+        title={popconfirmProps.title as string}
+        okButtonProps={{
+          className: danger ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary',
+          ...callerOkButtonProps,
+        }}
+        cancelButtonProps={{ className: 'btn btn-sm', ...callerCancelButtonProps }}
+      >
         {button}
       </Popconfirm>
     );
