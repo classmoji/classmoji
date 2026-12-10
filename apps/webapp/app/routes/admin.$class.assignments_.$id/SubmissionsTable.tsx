@@ -846,7 +846,7 @@ const SubmissionsTable = ({
           <div className="flex items-center gap-1.5 min-w-0">
             <Popover trigger="click" placement="bottomLeft" content={picker}>
               {assigned.length === 0 ? (
-                <GradingCallToAction>unassigned</GradingCallToAction>
+                <GradingCallToAction>to assign</GradingCallToAction>
               ) : (
                 <button type="button" className="cursor-pointer text-left">
                   {names}
