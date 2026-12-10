@@ -11,13 +11,13 @@ import {
   IconBrandGithub,
   IconCheck,
   IconLayoutKanban,
-  IconTrash,
 } from '@tabler/icons-react';
 import {
   UserThumbnailView,
   TeamThumbnailView,
   EmojiGrader,
   GradingCallToAction,
+  TableActionButtons,
   TextLink,
 } from '~/components';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
@@ -870,14 +870,10 @@ const SubmissionsTable = ({
               const s = repo.submission;
               if (!s) return null;
               return (
-                <button
-                  type="button"
-                  onClick={() => confirmDeleteSubmission(repo, s)}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-900/20"
-                >
-                  <IconTrash size={16} />
-                  <span>Delete</span>
-                </button>
+                <TableActionButtons
+                  onDelete={() => confirmDeleteSubmission(repo, s)}
+                  skipDeleteConfirm
+                />
               );
             },
           },
