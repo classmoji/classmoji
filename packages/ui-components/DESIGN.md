@@ -280,11 +280,14 @@ labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS
   quiz-attempt drawer or the submission on Github/Gitlab, not "the assignment" the title names),
   keep the title plain and give each destination its own labeled control instead of forcing one
   onto the name.
-- **Action anchors needing a real `<a>` inside other markup** (`FormActionLink`/`SlideActionLink`,
-  each app-local, near-byte-identical, not yet consolidated) — for a link that must be a true
-  navigable/middle-clickable anchor wrapping non-text markup, not just the plain-text case
-  `TextLink` covers. Still two separate one-off components as of this writing; worth merging into
-  one shared "action anchor" eventually, not done yet.
+- **`RowActionAnchor`** (`apps/webapp/app/components/ui/buttons/RowActionAnchor.tsx`, app-local) —
+  a row action that must be a real `<a>`, not `RowActionButton`'s `<div role="button">`: a download,
+  or a route on another app's own origin (slides, pages), where right-click/middle-click/new-tab
+  need to keep working. Same look as `RowActionButton` (icon left of label, gray-to-ink), `!important`
+  colors for the same reason `TextLink`'s `important` prop exists. `newTab` adds
+  `target="_blank" rel="noopener noreferrer"` for a link to another app's origin; omit it for a
+  same-tab in-app navigation. Replaced the previously-separate, near-byte-identical
+  `FormActionLink`/`SlideActionLink` one-offs.
 - **Toggle switch** — always antd's own `Switch`, themed to the app accent
   (`apps/webapp/app/config/antd.ts`/`antdDark.ts`). `size="small"` for an inline/list-row toggle,
   default size for a standalone settings-panel row. Don't hand-roll a custom toggle.
