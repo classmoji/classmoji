@@ -50,7 +50,6 @@ import EmojiGrader from './features/grading/EmojiGrader';
 import EmojisDisplay from './features/grading/EmojisDisplay';
 import GradeBadge from './features/grading/GradeBadge';
 import GradeLabel from './features/grading/GradeLabel';
-import GradingCallToAction from './features/grading/GradingCallToAction';
 
 import ProfileDropdown from './features/profile/ProfileDropdown';
 import UserThumbnailView from './features/profile/UserThumbnailView';
@@ -135,7 +134,6 @@ export {
   EmojisDisplay,
   GradeBadge,
   GradeLabel,
-  GradingCallToAction,
 
   // Feature Components - Profile
   ProfileDropdown,

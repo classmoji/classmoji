@@ -11,15 +11,17 @@ import {
   IconBrandGithub,
   IconCheck,
   IconLayoutKanban,
+  IconRotate,
 } from '@tabler/icons-react';
+import { useLocation, useNavigate } from 'react-router';
 import {
   UserThumbnailView,
   TeamThumbnailView,
   EmojiGrader,
-  GradingCallToAction,
   TableActionButtons,
   TextLink,
 } from '~/components';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import UserAvatar from '~/components/shared/UserAvatar';
 import { ActionTypes } from '~/constants';
@@ -168,6 +170,8 @@ interface SubmissionsTableProps {
   canWriteFeedback?: boolean;
   /** Unfiltered row count, for the footer. */
   total: number;
+  /** Open (IN_REVIEW) regrade requests, by submission id — the same classroom-wide lookup the gradebook reads. */
+  openRegrades?: Record<string, string>;
 }
 
 /** For a secondary row action like "Show analytics". */
@@ -192,10 +196,17 @@ const SubmissionsTable = ({
   canDeleteSubmissions,
   canWriteFeedback = false,
   total,
+  openRegrades = {},
 }: SubmissionsTableProps) => {
   const { fetcher, notify } = useGlobalFetcher();
   const { modal } = App.useApp();
   const { classroom } = useStore();
+  const navigate = useNavigate();
+  // Served under /admin, /teacher and /assistant alike; the Regrade/Resubmit
+  // link lives at the same prefix as this page.
+  const rolePrefix = useLocation().pathname.split('/')[1] || 'admin';
+  const regradeRequestHref = (requestId: string) =>
+    `/${rolePrefix}/${classroom?.slug}/regrade-requests?resolve=${encodeURIComponent(requestId)}`;
   // Github org or GitLab class subgroup, whichever this classroom is on.
   const gitCtx = gitContextFor(classroom as ClassroomLike | null);
   const web = gitWeb(gitCtx);
@@ -693,6 +704,8 @@ const SubmissionsTable = ({
           ) : null;
         const grades = s.grades ?? [];
         const isGraded = grades.length > 0;
+        // Same open-regrade lookup the gradebook's own Grade cell reads.
+        const regradeOpen = Boolean(openRegrades[s.id]);
         const hasLateHours = (s.num_late_hours ?? 0) > 0;
         const isExcused = Boolean(s.is_late_override);
         // Must match the condition the Late column's shield button reads.
@@ -734,6 +747,13 @@ const SubmissionsTable = ({
               {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
             </div>
             {feedback && <span className="inline-flex shrink-0">{feedback}</span>}
+            {regradeOpen && (
+              <RowActionButton
+                icon={IconRotate}
+                label="Regrade"
+                onClick={() => navigate(regradeRequestHref(openRegrades[s.id]))}
+              />
+            )}
           </div>
         );
         return <CenteredCell main={main} />;
@@ -757,7 +777,15 @@ const SubmissionsTable = ({
         const assigned = s.graders ?? [];
         const names =
           assigned.length === 0 ? (
-            <span className="text-ink-3">—</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="rounded-full bg-gray-200/70 dark:bg-gray-700/70 flex-shrink-0"
+                style={{ width: 22, height: 22 }}
+              />
+              <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                none assigned
+              </span>
+            </div>
           ) : (
             (() => {
               const first = assigned[0].grader;
@@ -845,13 +873,9 @@ const SubmissionsTable = ({
         const main = (
           <div className="flex items-center gap-1.5 min-w-0">
             <Popover trigger="click" placement="bottomLeft" content={picker}>
-              {assigned.length === 0 ? (
-                <GradingCallToAction>to assign</GradingCallToAction>
-              ) : (
-                <button type="button" className="cursor-pointer text-left">
-                  {names}
-                </button>
-              )}
+              <button type="button" className="cursor-pointer text-left">
+                {names}
+              </button>
             </Popover>
             {overdueIcon}
           </div>

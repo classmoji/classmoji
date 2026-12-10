@@ -17,12 +17,14 @@ import {
   IconChevronRight,
   IconBrandGithub,
   IconAlertTriangle,
+  IconRotate,
 } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { Button } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import { withNavFrom } from '~/utils/navFrom';
 import {
   IssueFeedbackIcon,
@@ -38,7 +40,7 @@ import {
 import dayjs from 'dayjs';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import useStore from '~/store';
-import { EmojiGrader, GradingCallToAction, SearchInput, UserThumbnailView } from '~/components';
+import { EmojiGrader, SearchInput, UserThumbnailView } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
@@ -145,6 +147,8 @@ interface RepositoryAssignmentsTableProps {
   graderPool: EligibleGrader[];
   /** Same mutation rule as the per-assignment roster: a LOCKED/UNPUBLISHED classroom is read-only for non-owners, and View as never writes. */
   canWriteFeedback?: boolean;
+  /** Open (IN_REVIEW) regrade requests, by submission id — the same classroom-wide lookup the gradebook reads. */
+  openRegrades?: Record<string, string>;
 }
 
 /**
@@ -248,6 +252,7 @@ const RepositoryAssignmentsTable = ({
   lateRepoAssignments,
   graderPool,
   canWriteFeedback = false,
+  openRegrades = {},
 }: RepositoryAssignmentsTableProps) => {
   const web = useGitWeb();
   const { classroom, role } = useStore();
@@ -301,6 +306,8 @@ const RepositoryAssignmentsTable = ({
   // Served under /assistant and /teacher; links stay under the same prefix.
   const rolePrefix = useLocation().pathname.split('/')[1] || 'assistant';
   const navigate = useNavigate();
+  const regradeRequestHref = (requestId: string) =>
+    `/${rolePrefix}/${classSlug}/regrade-requests?resolve=${encodeURIComponent(requestId)}`;
 
   // Inline GitHub-analytics drawer — row-level lazy load + cache.
   type AnalyticsData = {
@@ -788,6 +795,8 @@ const RepositoryAssignmentsTable = ({
           repository: record.git_repo,
         };
         const isGraded = Boolean(grades && grades.length > 0);
+        // Same open-regrade lookup the gradebook's own Grade cell reads.
+        const regradeOpen = Boolean(openRegrades[record.id]);
         const hasLateHours = (record.num_late_hours ?? 0) > 0;
         const isExcused = Boolean(record.is_late_override);
         // Counts against the grade only while not waived — same condition the Late column's shield button reads.
@@ -850,6 +859,13 @@ const RepositoryAssignmentsTable = ({
               {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
             </div>
             {feedback && <span className="inline-flex shrink-0">{feedback}</span>}
+            {regradeOpen && (
+              <RowActionButton
+                icon={IconRotate}
+                label="Regrade"
+                onClick={() => navigate(regradeRequestHref(openRegrades[record.id]))}
+              />
+            )}
           </div>
         );
         return <CenteredCell main={main} />;
@@ -871,7 +887,15 @@ const RepositoryAssignmentsTable = ({
         const assigned = record.graders ?? [];
         const names =
           assigned.length === 0 ? (
-            <span className="text-ink-3">—</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="rounded-full bg-gray-200/70 dark:bg-gray-700/70 flex-shrink-0"
+                style={{ width: 22, height: 22 }}
+              />
+              <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                none assigned
+              </span>
+            </div>
           ) : (
             (() => {
               const first = assigned[0].grader;
@@ -950,13 +974,9 @@ const RepositoryAssignmentsTable = ({
         const main = (
           <div className="flex items-center gap-1.5 min-w-0">
             <Popover trigger="click" placement="bottomLeft" content={picker}>
-              {assigned.length === 0 ? (
-                <GradingCallToAction>to assign</GradingCallToAction>
-              ) : (
-                <button type="button" className="cursor-pointer text-left">
-                  {names}
-                </button>
-              )}
+              <button type="button" className="cursor-pointer text-left">
+                {names}
+              </button>
             </Popover>
             {overdueIcon}
           </div>

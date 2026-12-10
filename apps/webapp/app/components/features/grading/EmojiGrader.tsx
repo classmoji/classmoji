@@ -1,13 +1,13 @@
 import { useState } from 'react';
-import { Popover } from 'antd';
+import { Popover, Tooltip } from 'antd';
+import { IconGhost2 } from '@tabler/icons-react';
 
 import EmojiGradeOptions, { type GraderRepositoryAssignment } from './EmojiGradeOptions';
-import GradingCallToAction from './GradingCallToAction';
 
 interface EmojiGraderProps {
   repositoryAssignment: GraderRepositoryAssignment;
   emojiMappings: Record<string, unknown>;
-  /** Custom trigger for the popover; omit for the default "to grade" link. */
+  /** Custom trigger for the popover; omit for the default ungraded icon. */
   children?: React.ReactNode;
 }
 
@@ -16,6 +16,10 @@ interface EmojiGraderProps {
  * `EmojisDisplay`'s own per-badge popovers instead. */
 const EmojiGrader = ({ repositoryAssignment, emojiMappings, children }: EmojiGraderProps) => {
   const [show, setShow] = useState(false);
+  // Controlled so it can be forced shut once the popover opens — otherwise
+  // the mouse is still over the trigger (it was just clicked) and the "Grade"
+  // tooltip lingers alongside the open popover.
+  const [tooltipOpen, setTooltipOpen] = useState(false);
 
   return (
     <Popover
@@ -39,7 +43,15 @@ const EmojiGrader = ({ repositoryAssignment, emojiMappings, children }: EmojiGra
         </span>
       ) : (
         <span data-testid="emoji-grade-trigger" className="inline-block">
-          <GradingCallToAction>to grade</GradingCallToAction>
+          <Tooltip title="Grade" open={show ? false : tooltipOpen} onOpenChange={setTooltipOpen}>
+            <button
+              type="button"
+              aria-label="Grade"
+              className="flex items-center cursor-pointer text-gray-300 dark:text-gray-600 hover:text-gray-400 dark:hover:text-gray-500"
+            >
+              <IconGhost2 size={20} />
+            </button>
+          </Tooltip>
         </span>
       )}
     </Popover>

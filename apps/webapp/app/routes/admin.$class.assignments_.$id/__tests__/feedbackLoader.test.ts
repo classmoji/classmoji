@@ -60,6 +60,9 @@ vi.mock('@classmoji/services', () => ({
     submissionFeedback: {
       findManyForStaff: (...a: unknown[]) => mocks.findManyForStaff(...a),
     },
+    regradeRequest: {
+      openForGradebook: vi.fn(async () => ({ submissions: {}, quizzes: {} })),
+    },
   },
   HelperService: {},
 }));

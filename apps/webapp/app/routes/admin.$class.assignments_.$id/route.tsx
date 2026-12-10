@@ -189,6 +189,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   ]);
   const instructionsPage = primaryPages[assignment.id] ?? null;
 
+  // Classroom-wide, like the gradebook's own read: ids only, so the Grade
+  // column can show "regrade" beside a submission with an open request.
+  const openRegrades = (
+    await ClassmojiService.regradeRequest.openForGradebook(classroom.id, {
+      includeQuizzes: false,
+    })
+  ).submissions;
+
   // The creator's own Student view: listed like any student, tagged in the table.
   const testStudentIds = new Set(students.filter(s => s.is_test_student).map(s => s.id));
   return {
@@ -224,6 +232,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     candidates: quizzesVisible ? candidates : { ...candidates, quizzes: [] },
     boundFormIds: allAssignments.map(a => a.form_id).filter(Boolean) as string[],
     instructionsPage,
+    openRegrades,
   };
 };
 
@@ -259,6 +268,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     boundFormIds,
     canWriteFeedback,
     instructionsPage,
+    openRegrades,
   } = loaderData;
   const classSlug = classroom.slug;
   useAskMojiViewing({ kind: 'assignment', id: params.id, title: assignment.title });
@@ -616,6 +626,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           canDeleteSubmissions={canManage}
           canWriteFeedback={canWriteFeedback}
           total={rows.length}
+          openRegrades={openRegrades}
         />
       </div>
 

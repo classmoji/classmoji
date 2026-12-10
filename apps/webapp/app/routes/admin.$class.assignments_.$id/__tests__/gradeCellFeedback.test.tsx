@@ -20,6 +20,8 @@ vi.mock('react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('react-router')>()),
   useParams: () => ({ class: 'cs52' }),
   useFetcher: () => ({ submit: vi.fn(), state: 'idle', data: undefined }),
+  useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: '/admin/cs52/assignments/a-1' }),
 }));
 vi.mock('@classmoji/ui-components', () => ({
   useCallout: () => ({ show: vi.fn(), update: vi.fn(), dismiss: vi.fn() }),
