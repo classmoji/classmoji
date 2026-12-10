@@ -21,7 +21,7 @@ const BOARD_OPTIONS = [
 ];
 
 const optionClass =
-  'flex items-center justify-between gap-3 rounded-xl ring-1 ring-line px-4 py-3 no-underline hover:bg-nav-hover transition-colors';
+  'flex items-center justify-between gap-3 rounded-md support-option px-4 py-3 no-underline transition-colors';
 
 const GroupTitle = ({ label, chip, tone }: { label: string; chip: string; tone: string }) => (
   <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
@@ -52,7 +52,7 @@ const SupportModal = ({ open, onClose }: SupportModalProps) => {
             rel="noopener noreferrer"
             className={optionClass}
           >
-            <span className="font-semibold text-ink-0">{option.title}</span>
+            <span className="text-ink-0">{option.title}</span>
             <IconExternalLink size={18} strokeWidth={1.75} className="shrink-0 text-ink-3" />
           </a>
         ))}
@@ -66,7 +66,7 @@ const SupportModal = ({ open, onClose }: SupportModalProps) => {
         />
         {/* mailto opens the mail client, so it stays in this tab. */}
         <a href={`mailto:${SUPPORT_EMAIL}`} onClick={onClose} className={optionClass}>
-          <span className="font-semibold text-ink-0">Email us</span>
+          <span className="text-ink-0">Email us</span>
           <IconMail size={18} strokeWidth={1.75} className="shrink-0 text-ink-3" />
         </a>
       </div>

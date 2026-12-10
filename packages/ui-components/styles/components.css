@@ -353,6 +353,20 @@ html[data-theme='dark'] .evt:hover {
   padding-left: 0.4375rem;
 }
 
+/* The support modal's own option rows (SupportModal.tsx): a taller, full-
+   width, icon-trailing shape .btn itself doesn't cover, but folded into the
+   same secondary-button system for border/hover/weight rather than its own
+   ad hoc ring/fill — asked for live, keeping the row's own sizing and icon
+   alignment exactly as they were. */
+.support-option {
+  border: 1px solid var(--btn-border);
+  font-weight: 500;
+}
+.support-option:hover {
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border);
+}
+
 /* Progress bars */
 .bar {
   height: 6px;
