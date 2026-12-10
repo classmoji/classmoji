@@ -274,15 +274,7 @@ export function NotificationBell({ initialItems, initialUnreadCount, membershipR
                       e.stopPropagation();
                       dismiss(n.id);
                     }}
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--ink-3)',
-                      cursor: 'pointer',
-                      padding: 4,
-                      fontSize: 14,
-                      lineHeight: 1,
-                    }}
+                    className="rounded border-none bg-transparent p-1 leading-none text-ink-3 transition-colors hover:bg-nav-hover cursor-pointer"
                   >
                     <IconX size={14} />
                   </button>
