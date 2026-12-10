@@ -38,7 +38,7 @@ import {
 import dayjs from 'dayjs';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import useStore from '~/store';
-import { EmojiGrader, SearchInput, UserThumbnailView } from '~/components';
+import { EmojiGrader, GradingCallToAction, SearchInput, UserThumbnailView } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
@@ -227,10 +227,7 @@ const emptyStates: Record<TabKey, EmptyState> = {
 };
 
 const OWNER_COLUMN_WIDTH = 185;
-/** Shared "text, not a box" action style for Grade/Assign grader. */
-const textActionClass =
-  'text-sm font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
-/** Same, at the smaller size "See distribution" (the grade popover trigger) uses. */
+/** "See distribution" (the grade popover trigger)'s own "text, not a box" style. */
 const smallTextActionClass =
   'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
 // A row dropped by the active tab's filter lingers then fades, instead of
@@ -954,9 +951,7 @@ const RepositoryAssignmentsTable = ({
           <div className="flex items-center gap-1.5 min-w-0">
             <Popover trigger="click" placement="bottomLeft" content={picker}>
               {assigned.length === 0 ? (
-                <button type="button" className={textActionClass}>
-                  Assign
-                </button>
+                <GradingCallToAction>unassigned</GradingCallToAction>
               ) : (
                 <button type="button" className="cursor-pointer text-left">
                   {names}

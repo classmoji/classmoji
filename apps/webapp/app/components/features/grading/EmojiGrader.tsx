@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Popover } from 'antd';
 
 import EmojiGradeOptions, { type GraderRepositoryAssignment } from './EmojiGradeOptions';
+import GradingCallToAction from './GradingCallToAction';
 
 interface EmojiGraderProps {
   repositoryAssignment: GraderRepositoryAssignment;
   emojiMappings: Record<string, unknown>;
-  /** Custom trigger for the popover; omit for a default "Grade" link. */
+  /** Custom trigger for the popover; omit for the default "to grade" link. */
   children?: React.ReactNode;
 }
 
@@ -37,13 +38,9 @@ const EmojiGrader = ({ repositoryAssignment, emojiMappings, children }: EmojiGra
           {children}
         </span>
       ) : (
-        <button
-          type="button"
-          data-testid="emoji-grade-trigger"
-          className="text-sm font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer"
-        >
-          Grade
-        </button>
+        <span data-testid="emoji-grade-trigger" className="inline-block">
+          <GradingCallToAction>to grade</GradingCallToAction>
+        </span>
       )}
     </Popover>
   );

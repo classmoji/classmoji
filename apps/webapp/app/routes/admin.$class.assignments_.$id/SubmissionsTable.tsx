@@ -13,7 +13,13 @@ import {
   IconLayoutKanban,
   IconTrash,
 } from '@tabler/icons-react';
-import { UserThumbnailView, TeamThumbnailView, EmojiGrader, TextLink } from '~/components';
+import {
+  UserThumbnailView,
+  TeamThumbnailView,
+  EmojiGrader,
+  GradingCallToAction,
+  TextLink,
+} from '~/components';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import UserAvatar from '~/components/shared/UserAvatar';
 import { ActionTypes } from '~/constants';
@@ -164,10 +170,7 @@ interface SubmissionsTableProps {
   total: number;
 }
 
-/** Matches the Grading table's own action-link style. */
-const textActionClass =
-  'text-sm font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
-/** Smaller variant, for secondary rows like "Show analytics". */
+/** For a secondary row action like "Show analytics". */
 const smallTextActionClass =
   'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
 
@@ -843,9 +846,7 @@ const SubmissionsTable = ({
           <div className="flex items-center gap-1.5 min-w-0">
             <Popover trigger="click" placement="bottomLeft" content={picker}>
               {assigned.length === 0 ? (
-                <button type="button" className={textActionClass}>
-                  Assign
-                </button>
+                <GradingCallToAction>unassigned</GradingCallToAction>
               ) : (
                 <button type="button" className="cursor-pointer text-left">
                   {names}
