@@ -1,4 +1,4 @@
-import { Button, Card, Input, Avatar, Tag, Empty } from 'antd';
+import { Button, Card, Input, Avatar, Empty } from 'antd';
 import { IconUsers, IconUserPlus, IconLogout, IconPlus } from '@tabler/icons-react';
 import { useState, useEffect, useContext } from 'react';
 import { useFetcher, Link } from 'react-router';
@@ -510,10 +510,11 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
             <div>
               <div className="flex items-center gap-2 mb-4">
                 <h3 className="text-base font-semibold m-0">{userTeam.name}</h3>
-                <Tag color="blue" className="m-0">
+                <Pill hue={isFull(userTeam) ? 'amber' : 'neutral'} className="m-0">
                   {userTeam.memberships.length}
                   {maxTeamSize ? `/${maxTeamSize}` : ''} members
-                </Tag>
+                  {isFull(userTeam) && ' (Full)'}
+                </Pill>
               </div>
               <div className="flex gap-3">
                 {userTeam.memberships.map(membership => (
