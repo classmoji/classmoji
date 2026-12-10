@@ -95,8 +95,8 @@ const GradesReleasedControl = ({
             aria-label="More ways to release grades"
             className={
               pill
-                ? 'flex items-center justify-center h-full px-2 border-l border-line rounded-r-lg text-ink-3 hover:text-ink-1 hover:bg-panel-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 disabled:opacity-50'
-                : 'flex items-center justify-center h-5 w-5 rounded text-ink-3 hover:text-ink-1 hover:bg-panel-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 disabled:opacity-50'
+                ? 'flex items-center justify-center h-full px-2 border-l border-line rounded-r-lg text-ink-3 hover:text-ink-1 hover:bg-panel-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50'
+                : 'flex items-center justify-center h-5 w-5 rounded text-ink-3 hover:text-ink-1 hover:bg-panel-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50'
             }
           >
             <IconChevronDown size={14} />

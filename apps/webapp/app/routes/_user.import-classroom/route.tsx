@@ -1,7 +1,8 @@
-import { Link, redirect, useNavigate } from 'react-router';
+import { redirect, useNavigate } from 'react-router';
 import { useState, useEffect } from 'react';
 import { Card, Steps, Button, Alert } from 'antd';
 import { Button as AppButton } from '@classmoji/ui-components';
+import TextLink from '~/components/ui/links/TextLink';
 
 import { getAuthSession } from '@classmoji/auth/server';
 import { useGlobalFetcher } from '~/hooks';
@@ -189,12 +190,9 @@ const ImportClassroom = () => {
                   const warnings = r.warnings ?? [];
                   return (
                     <li key={r.classroomSlug}>
-                      <Link
-                        to={`/admin/${r.classroomSlug}/dashboard`}
-                        className="font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                      >
+                      <TextLink to={`/admin/${r.classroomSlug}/dashboard`} className="font-medium">
                         {r.classroomName}
-                      </Link>
+                      </TextLink>
                       {warnings.length > 0 && (
                         <ul className="list-disc ml-5 mt-1 text-sm">
                           {warnings.slice(0, MAX_SHOWN_WARNINGS).map((w, i) => (

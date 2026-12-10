@@ -14,7 +14,7 @@ import {
 import { ALLOWED_MODELS, isAllowedModel } from '@classmoji/utils/ai-models';
 import { ASK_MOJI_AVAILABILITY_COPY } from '@classmoji/utils/ask-moji/copy';
 import { INSTRUCTIONS_MAX_CHARS } from '@classmoji/utils/ask-moji/limits';
-import { SettingSection } from '~/components';
+import { SettingSection, TextLink } from '~/components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher } from '~/hooks';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
@@ -325,13 +325,7 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
       <IconInfoCircle size={16} className="mt-0.5 shrink-0" />
       <span>
         {feature} is available on the Pro plan.{' '}
-        <a
-          href="/settings/billing"
-          className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-        >
-          Upgrade to enable it
-        </a>
-        .
+        <TextLink href="/settings/billing">Upgrade to enable it</TextLink>.
       </span>
     </div>
   );

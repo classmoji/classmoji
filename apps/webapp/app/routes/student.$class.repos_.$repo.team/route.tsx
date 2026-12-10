@@ -1,11 +1,12 @@
 import { Button as AntdButton, Card, Input, Avatar, Tag, Empty } from 'antd';
 import { IconUsers, IconUserPlus, IconLogout, IconPlus } from '@tabler/icons-react';
 import { useState, useEffect, useContext } from 'react';
-import { useFetcher, Link } from 'react-router';
+import { useFetcher } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
 import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider, isReservedSlug } from '@classmoji/services';
 import { Button, useCallout } from '@classmoji/ui-components';
+import TextLink from '~/components/ui/links/TextLink';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
@@ -471,12 +472,9 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <Link
-        to={`/student/${classSlug}/dashboard`}
-        className="text-blue-600 hover:underline mb-4 inline-block"
-      >
+      <TextLink to={`/student/${classSlug}/dashboard`} className="mb-4 inline-block">
         ← Back to dashboard
-      </Link>
+      </TextLink>
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <h1 className="text-lg font-semibold text-ink-1 truncate">
