@@ -166,11 +166,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
                       data-cm-page-row={page.id}
                       data-cm-page-site={target.isSite ? 'true' : undefined}
                     >
-                      <IconFileText
-                        size={18}
-                        strokeWidth={1.75}
-                        className="shrink-0 text-ink-4"
-                      />
+                      <IconFileText size={18} strokeWidth={1.75} className="shrink-0 text-ink-4" />
                       <span className="truncate">{page.title}</span>
                     </Link>
                   </li>
