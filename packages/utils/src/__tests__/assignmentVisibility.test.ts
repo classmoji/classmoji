@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   isClosed,
+  needsTeamTag,
   openToStudents,
   releasedToRepos,
   type AssignmentVisibilityInput,
@@ -228,5 +229,36 @@ describe('studentReposDue: repos are made at the first release', () => {
         NOW
       )
     ).toBe(true);
+  });
+});
+
+describe('needsTeamTag', () => {
+  const repo = (
+    over: Partial<{ type: string; team_formation_mode: string | null; tag_id: string | null }>
+  ) => ({
+    type: 'GROUP',
+    team_formation_mode: 'INSTRUCTOR',
+    tag_id: null,
+    ...over,
+  });
+
+  it('refuses an instructor-assigned team repository with no tag and no team repositories', async () => {
+    expect(await needsTeamTag(repo({}), () => 0)).toBe(true);
+    // A team repository with no mode stored is instructor-assigned too.
+    expect(await needsTeamTag(repo({ team_formation_mode: null }), async () => 0)).toBe(true);
+  });
+
+  it('lets one with team repositories through: they still get its assignments', async () => {
+    expect(await needsTeamTag(repo({}), () => 3)).toBe(false);
+  });
+
+  it('never asks for the count when the tag is not needed', async () => {
+    const count = vi.fn(() => 0);
+    expect(await needsTeamTag(repo({ tag_id: 'tag-1' }), count)).toBe(false);
+    expect(await needsTeamTag(repo({ team_formation_mode: 'SELF_FORMED' }), count)).toBe(false);
+    expect(await needsTeamTag(repo({ type: 'INDIVIDUAL', team_formation_mode: null }), count)).toBe(
+      false
+    );
+    expect(count).not.toHaveBeenCalled();
   });
 });

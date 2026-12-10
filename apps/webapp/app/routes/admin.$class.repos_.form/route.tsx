@@ -223,12 +223,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       : [];
 
   /** A tag id is usable only if it is one of this classroom's tags (or absent). */
-  const isClassroomTag = async (tagId: unknown) => {
-    if (!tagId) return true;
-    if (typeof tagId !== 'string') return false;
-    const tags = await ClassmojiService.organizationTag.findByClassroomId(classroom.id);
-    return tags.some(t => t.id === tagId);
-  };
+  const isClassroomTag = async (tagId: unknown) =>
+    !tagId || ClassmojiService.organizationTag.isClassroomTag(tagId, classroom.id);
 
   /** Repository titles are unique per classroom ([classroom_id, title]). */
   const isTitleTaken = (error: unknown) => (error as { code?: unknown } | null)?.code === 'P2002';

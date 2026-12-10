@@ -331,6 +331,24 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
               error: `A ${terms.repo} named "${repoTitle}" already exists. Pick it under "Existing ${terms.repo}", or use another name.`,
             };
           }
+          // Team config comes from the assignment form; provisioning is
+          // per-repository, so it has to land on the repository we create here.
+          // The tag is checked before the blank template is made: instructor-
+          // assigned teams (the default mode) need one, and it must be one of
+          // this classroom's tags (the repository service checks again at the
+          // write).
+          const isTeam = repository_type === 'GROUP';
+          const teamMode = team_formation_mode ?? 'INSTRUCTOR';
+          const tagId = isTeam && tag_id ? tag_id : null;
+          if (isTeam && teamMode === 'INSTRUCTOR' && !tagId) {
+            return { error: `Pick the team tag whose teams each get a ${terms.repo}.` };
+          }
+          if (
+            tagId !== null &&
+            !(await ClassmojiService.organizationTag.isClassroomTag(tagId, classroom.id))
+          ) {
+            return { error: 'Please choose a team tag from this classroom.' };
+          }
           // No template picked: make a blank one in the classroom's own org
           // rather than refusing or reaching for a shared default. It is the
           // instructor's to fill in before the assignment is published.
@@ -357,12 +375,6 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
               };
             }
           }
-          // Team config comes from the assignment form; provisioning is
-          // per-repository, so it has to land on the repository we create here.
-          const isTeam = repository_type === 'GROUP';
-          if (isTeam && team_formation_mode === 'INSTRUCTOR' && !tag_id) {
-            return { error: `Pick the team tag whose teams each get a ${terms.repo}.` };
-          }
           // The repository service records the repository it made; the
           // assignment's own row below names it (repository_id).
           const { repository } = await ClassmojiService.repository.create(
@@ -372,9 +384,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
               type: isTeam ? 'GROUP' : 'INDIVIDUAL',
               classroom_id: classroom.id,
               ...(isTeam && {
-                team_formation_mode: team_formation_mode ?? 'INSTRUCTOR',
+                team_formation_mode: teamMode,
                 max_team_size: max_team_size ?? null,
-                tag_id: tag_id ?? null,
+                tag_id: tagId,
               }),
             },
             await auditActor(request, gate, 'web:assignments.create')

@@ -60,6 +60,22 @@ export const findByClassroomId = async (classroomId: string) => {
 };
 
 /**
+ * Whether `tagId` is the id of one of this classroom's tags. A value that is
+ * not a non-empty string is not. The one rule for a tag a repository names:
+ * the repository service's writers enforce it, and the assignment form, the
+ * repository form and the MCP repo tools ask it first to answer in their own
+ * words.
+ */
+export const isClassroomTag = async (tagId: unknown, classroomId: string): Promise<boolean> => {
+  if (typeof tagId !== 'string' || !tagId) return false;
+  const tag = await getPrisma().tag.findFirst({
+    where: { id: tagId, classroom_id: classroomId },
+    select: { id: true },
+  });
+  return tag !== null;
+};
+
+/**
  * Every tag in the classroom with how many teams carry it and how many
  * repositories point at it, ordered by name.
  */
@@ -141,23 +157,4 @@ export const findOrCreate = async (classroomId: string, name: string, actor: Aud
     data: { name: tag.name, value: tag.name },
   });
   return { tag, created: true, audit };
-};
-
-export const findTeamsByTag = async (tagId: string) => {
-  const tag = await getPrisma().tag.findUnique({
-    where: { id: tagId },
-    include: {
-      teams: {
-        include: {
-          team: true,
-        },
-      },
-    },
-  });
-
-  if (!tag) return [];
-
-  return tag.teams.map(
-    ({ team }: { team: Prisma.TeamTagGetPayload<{ include: { team: true } }>['team'] }) => team
-  );
 };
