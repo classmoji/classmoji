@@ -1,6 +1,6 @@
 import { Switch, Table, Skeleton, Alert, Popover, Checkbox, Tooltip } from 'antd';
 import { useGitWeb } from '~/hooks/useGitWeb';
-import { Link, useLocation, useParams } from 'react-router';
+import { useLocation, useParams, useNavigate } from 'react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useGlobalFetcher } from '~/hooks';
 import { ActionTypes } from '~/constants';
@@ -22,6 +22,7 @@ import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { Button } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import { withNavFrom } from '~/utils/navFrom';
 import {
   IssueFeedbackIcon,
@@ -302,6 +303,7 @@ const RepositoryAssignmentsTable = ({
   const classSlug = params.class as string | undefined;
   // Served under /assistant and /teacher; links stay under the same prefix.
   const rolePrefix = useLocation().pathname.split('/')[1] || 'assistant';
+  const navigate = useNavigate();
 
   // Inline GitHub-analytics drawer — row-level lazy load + cache.
   type AnalyticsData = {
@@ -1138,23 +1140,25 @@ const RepositoryAssignmentsTable = ({
                     </span>
                     {/* Plain text, not a link: this row's own click already
                         toggles the group, so the title can't double as a
-                        navigation target. "View assignment" carries that
+                        navigation target. The View action carries that
                         instead. */}
                     <span className="min-w-0 flex-1 truncate font-semibold text-ink-1">
                       {group.title}
                     </span>
                     {classSlug && (
                       <>
-                        <Link
-                          to={withNavFrom(
-                            `/${rolePrefix}/${classSlug}/assignments/${group.assignmentId}`,
-                            'grading'
-                          )}
-                          onClick={e => e.stopPropagation()}
-                          className={`${smallTextActionClass} shrink-0`}
-                        >
-                          View assignment
-                        </Link>
+                        <div className="shrink-0" onClick={e => e.stopPropagation()}>
+                          <TableActionButtons
+                            onView={() =>
+                              navigate(
+                                withNavFrom(
+                                  `/${rolePrefix}/${classSlug}/assignments/${group.assignmentId}`,
+                                  'grading'
+                                )
+                              )
+                            }
+                          />
+                        </div>
                         <span className="text-ink-3">·</span>
                       </>
                     )}
