@@ -15,6 +15,8 @@
  * module-level snapshot would pin a stale value for the life of the server.
  */
 
+import { isReservedPageSlug } from '@classmoji/utils';
+
 import * as siteService from './site.service.ts';
 import * as subscriptionService from './subscription.service.ts';
 import type { SiteWithClassroom } from './site.service.ts';
@@ -236,4 +238,47 @@ export async function publicFormUrlFor(
   if (origin) return formSlug => `${origin}/forms/${formSlug}`;
   // The canonical pages route, which is where the bridge redirects to anyway.
   return formSlug => `${fallbackOrigin}/${classroomSlug}/forms/${formSlug}`;
+}
+
+/**
+ * The URL a page should be shared as, or null for a draft (no one but staff
+ * reads a draft, and staff read it in the app).
+ *
+ * The hostname follows forms (`publicFormUrlFor`): the class site's canonical
+ * origin when the site serves this classroom, else the pages app (PAGES_URL).
+ * The path follows the site's own address rule (`sitePageAddress` in
+ * apps/pages):
+ *
+ * - On a serving site, a public page with a slug: `{siteOrigin}/{slug}`.
+ * - On a serving site, any other page (members-only, no slug, or a slug that is
+ *   one of the site's own paths, `RESERVED_PAGE_SLUGS`): `{siteOrigin}/{pageId}`.
+ *   A members-only link may reach someone outside the class, and its id names
+ *   nothing; the site answers sign-in or 403 there for anyone who may not read
+ *   the page, as at the slug.
+ * - With no serving site: the pages app's `{PAGES_URL}/{classroomSlug}/{pageId}`,
+ *   which shows a public page to anyone and a members-only one to members.
+ *
+ * Returns a builder for the same reason `publicFormUrlFor` does: the hostname
+ * is a property of the classroom, so it is resolved once and each page row is
+ * mapped through a pure function.
+ */
+export async function pageShareUrlFor(
+  classroom: { id: string; status?: string; is_archived?: boolean },
+  classroomSlug: string
+): Promise<
+  (page: { id: string; slug: string | null; is_draft: boolean; is_public: boolean }) => string | null
+> {
+  const origin = await servingSiteOrigin(classroom);
+  return page => {
+    if (page.is_draft) return null;
+    if (!origin) {
+      return `${pagesUrl()}/${encodeURIComponent(classroomSlug)}/${encodeURIComponent(page.id)}`;
+    }
+    // Static site segments match in any case, so the reserved test does too.
+    const segment =
+      page.is_public && page.slug && !isReservedPageSlug(page.slug.toLowerCase())
+        ? page.slug
+        : page.id;
+    return `${origin}/${encodeURIComponent(segment)}`;
+  };
 }

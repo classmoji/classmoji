@@ -68,6 +68,10 @@ describe('reserved registries', () => {
   it('refuses the platform-owned first path segments', () => {
     expect(isReservedPageSlug('schedule')).toBe(true);
     expect(isReservedPageSlug('sign-in')).toBe(true);
+    // Answered by the pages server before the site rewrite: the health probe
+    // and the client build.
+    expect(isReservedPageSlug('health')).toBe(true);
+    expect(isReservedPageSlug('assets')).toBe(true);
     expect(isReservedPageSlug('week-1')).toBe(false);
   });
 
@@ -112,7 +116,7 @@ describe('cross-file registry agreement', () => {
    * Adding an entry to the registry means adding a migration here too.
    */
   it('RESERVED_PAGE_SLUGS matches the migration that evicted pages holding them', () => {
-    expect(reservedArrayIn('20260902180000_reserve_forms_page_slug')).toEqual(
+    expect(reservedArrayIn('20261210120000_reserve_health_assets_page_slugs')).toEqual(
       new Set(RESERVED_PAGE_SLUGS)
     );
   });
@@ -123,8 +127,11 @@ describe('cross-file registry agreement', () => {
    * from the registry but still appears in one of them would mean a page was
    * evicted from a path that is free again, which nothing else would catch.
    */
-  it('the first eviction migration lists only slugs still reserved today', () => {
-    for (const slug of reservedArrayIn('20260821003300_page_slug_backfill_and_unique')) {
+  it.each([
+    '20260821003300_page_slug_backfill_and_unique',
+    '20260902180000_reserve_forms_page_slug',
+  ])('the earlier eviction migration %s lists only slugs still reserved today', migration => {
+    for (const slug of reservedArrayIn(migration)) {
       expect(RESERVED_PAGE_SLUGS.has(slug), `${slug} was evicted but is no longer reserved`).toBe(
         true
       );
