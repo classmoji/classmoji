@@ -21,16 +21,12 @@ type AsButton = CommonProps &
 
 export type RowTitleLinkProps = AsRouterLink | AsAnchor | AsButton;
 
-/** The hover half of the convention on its own, for a compound element (an
- * avatar + name block) where only part of the markup can carry the
- * "this is a link" cue — the rest of its look is the element's own. */
-export const ROW_LINK_HOVER_UNDERLINE = 'hover:underline underline-offset-2';
-const CLASSES = `text-ink-1 ${ROW_LINK_HOVER_UNDERLINE}`;
+const CLASSES = 'text-ink-1';
 
 /** Role/keyboard props for a non-native-button element acting as a row's
  * click target (the compound case above, where the clickable region is
  * bigger than the text `RowTitleLink` itself would wrap). Spread onto the
- * wrapping element alongside `ROW_LINK_HOVER_UNDERLINE` on its title text. */
+ * wrapping element. */
 export const rowClickProps = (onClick: () => void) => ({
   role: 'button' as const,
   tabIndex: 0,
@@ -45,9 +41,11 @@ export const rowClickProps = (onClick: () => void) => ({
 
 /** A row's own name/title, standing in for a separate View action: a real
  * `<Link>`/`<a>` when given `to`/`href`, otherwise a `<button>` for a
- * synthetic click (a `navigate()` call, say). Ink at rest, underline on
- * hover — the "page link" convention, distinct from `TextLink`'s accent
- * family used for genuine stand-alone links. */
+ * synthetic click (a `navigate()` call, say). Plain ink text, no hover
+ * underline — the row's own background hover (antd's row hover inside a
+ * table, or a card's own hover:bg) is the "this opens something" cue,
+ * distinct from `TextLink`'s accent-on-hover family for a genuine
+ * stand-alone link. */
 const RowTitleLink = forwardRef<HTMLAnchorElement | HTMLButtonElement, RowTitleLinkProps>(
   function RowTitleLink({ children, className, to, href, ...rest }, ref) {
     const classes = [CLASSES, className].filter(Boolean).join(' ');

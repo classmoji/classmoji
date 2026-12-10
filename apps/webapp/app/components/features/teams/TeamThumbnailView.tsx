@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import _ from 'lodash';
 import { isPlaceholderAvatar } from '@classmoji/utils';
-import { rowClickProps, ROW_LINK_HOVER_UNDERLINE } from '~/components/ui/links/RowTitleLink';
+import { rowClickProps } from '~/components/ui/links/RowTitleLink';
 
 interface TeamThumbnailViewProps {
   team: {
@@ -49,9 +49,7 @@ const TeamThumbnailView = ({ team, onClick }: TeamThumbnailViewProps) => {
       )}
 
       <div className="min-w-0">
-        <div className={`text-sm font-bold ${onClick ? ROW_LINK_HOVER_UNDERLINE : ''}`}>
-          {_.capitalize(name)}
-        </div>
+        <div className="text-sm font-bold">{_.capitalize(name)}</div>
         {memberships ? (
           <div className="text-xs text-ink-3 truncate" title={members.join(', ')}>
             {members.length ? (more > 0 ? `${shown} +${more} more` : shown) : 'No members'}

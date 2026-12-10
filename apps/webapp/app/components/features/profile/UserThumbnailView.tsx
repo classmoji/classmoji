@@ -1,5 +1,5 @@
 import UserAvatar from '~/components/shared/UserAvatar';
-import { rowClickProps, ROW_LINK_HOVER_UNDERLINE } from '~/components/ui/links/RowTitleLink';
+import { rowClickProps } from '~/components/ui/links/RowTitleLink';
 
 interface UserThumbnailViewProps {
   user?: {
@@ -29,7 +29,7 @@ const UserThumbnailView = ({ user, truncate = false, onClick }: UserThumbnailVie
 
       <div className={`flex flex-col gap-[2px] ${truncate ? 'min-w-0 flex-1' : ''}`}>
         <div
-          className={`text-xs font-bold dark:text-gray-200 ${truncate ? 'truncate' : ''} ${onClick ? ROW_LINK_HOVER_UNDERLINE : ''}`}
+          className={`text-xs font-bold dark:text-gray-200 ${truncate ? 'truncate' : ''}`}
           title={truncate ? (user?.name ?? undefined) : undefined}
         >
           {user?.name}
