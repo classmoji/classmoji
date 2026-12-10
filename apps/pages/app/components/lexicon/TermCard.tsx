@@ -1,0 +1,109 @@
+import type { LexiconCard, LexiconCards } from './types.ts';
+
+/** The book glyph of the card's label and the editor's Define button. */
+export function BookIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M4 19.5V5a2 2 0 0 1 2-2h13v16H6.5A2.5 2.5 0 0 0 4 21.5" />
+      <path d="M8 7h7" />
+    </svg>
+  );
+}
+
+export interface TermCardBodyProps {
+  card: LexiconCard;
+  /** The page's cards: a "See also" term among them is a chip that opens it; any other is plain text. */
+  cards: LexiconCards;
+  /** Id of the term's name, for the dialog's label. */
+  titleId: string;
+  onSeeAlso: (termId: string) => void;
+  /** Present only for a reader who may tick "Know it". */
+  know?: {
+    known: boolean;
+    error: string | null;
+    onToggle: () => void;
+    /** Drawn but inert (View as: the viewed reader's tick, which no one may change). */
+    disabled?: boolean;
+  } | null;
+}
+
+/**
+ * What a definition card says, in the reader's hover card and in the phone's
+ * sheet alike: the lexicon label (with the module), the term, its other
+ * names, the definition, the example, "See also", and "Know it".
+ */
+export function TermCardBody({ card, cards, titleId, onSeeAlso, know = null }: TermCardBodyProps) {
+  return (
+    <>
+      <div className="lx-card-label">
+        <BookIcon />
+        <span>{card.moduleTitle ? `Lexicon · ${card.moduleTitle}` : 'Lexicon'}</span>
+      </div>
+      <div className="lx-card-term" id={titleId}>
+        {card.term}
+      </div>
+      {card.aliases.length > 0 ? (
+        <div className="lx-card-aka">Also: {card.aliases.join(', ')}</div>
+      ) : null}
+      <p className="lx-card-def">{card.definition}</p>
+      {card.example ? (
+        <pre className="lx-card-example">
+          <code>{card.example}</code>
+        </pre>
+      ) : null}
+      {card.related.length > 0 ? (
+        <div className="lx-card-chips" role="group" aria-label="See also">
+          <span className="lx-card-see">See also</span>
+          {card.related.map(related =>
+            cards[related.id] ? (
+              <button
+                key={related.id}
+                type="button"
+                className="lx-chip"
+                onClick={() => onSeeAlso(related.id)}
+              >
+                {related.term}
+              </button>
+            ) : (
+              <span key={related.id} className="lx-see-label">
+                {related.term}
+              </span>
+            )
+          )}
+        </div>
+      ) : null}
+      {know ? (
+        <div className="lx-card-foot">
+          <button
+            type="button"
+            className="lx-know"
+            aria-pressed={know.known}
+            disabled={know.disabled}
+            onClick={know.onToggle}
+          >
+            <span className="lx-know-box" aria-hidden="true">
+              {know.known ? '✓' : ''}
+            </span>
+            Know it
+          </button>
+          {know.error ? (
+            <span className="lx-card-error" role="alert">
+              {know.error}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}

@@ -1,5 +1,11 @@
 import { normalizeCodeBlockContent } from '@classmoji/page-schema';
-import { collectBlockAssetRefs, mapBlockAssetRefs } from '@classmoji/utils';
+import {
+  collectBlockAssetRefs,
+  lexiconViewerFromSection,
+  mapBlockAssetRefs,
+  termIdsInBlocks,
+  type LexiconCard,
+} from '@classmoji/utils';
 
 import type { ReaderComments } from '~/components/comments/types.ts';
 import type { FrameHosts } from '~/components/editor/blocks/safeFrame.ts';
@@ -52,7 +58,10 @@ import {
  *      resolution itself runs alongside the link lookup, on the
  *      section-redacted document);
  *   5. the URL, srcset, download and links maps, cut to what the final
- *      document (and cover) references, and the description.
+ *      document (and cover) references, and the description;
+ *   6. the lexicon cards: the terms the final document marks, and only those
+ *      (a mark inside a locked body this reader did not get, or inside a
+ *      code block, names no card).
  * Every step is non-mutating: the content read may be a shared cache entry.
  */
 
@@ -96,6 +105,9 @@ export interface ReaderLinkPolicy {
   href(page: LinkedPageRow): string;
 }
 
+/** Who reads the lexicon cards (`lexiconViewerFromSection`); null: definitions only. */
+export type ReaderLexiconViewer = ReturnType<typeof lexiconViewerFromSection<string>>;
+
 /** The I/O the builder needs. */
 export interface ReaderPayloadDeps {
   /** The resolve context for this classroom and lifetime, or null where nothing can be signed. */
@@ -120,6 +132,19 @@ export interface ReaderPayloadDeps {
     unlockedSectionIds: string[];
     impersonated: boolean;
   }): Promise<ReaderComments | undefined>;
+  /**
+   * The definition cards for `termIds`, terms of this classroom only
+   * (`ClassmojiService.lexicon.cardsForPage`): with `viewer` null the
+   * definitions only (no module title, no "Know it", and "See also" names
+   * only terms among these cards); `known` only for a
+   * viewer who may tick (`canKnow`) with `userId`.
+   */
+  lexiconCards(args: {
+    classroomId: string;
+    termIds: string[];
+    viewer: ReaderLexiconViewer | null;
+    userId: string | null;
+  }): Promise<Record<string, LexiconCard>>;
 }
 
 export interface BuildReaderPayloadInput {
@@ -357,9 +382,36 @@ export async function buildReaderPayload(
     viewer && viewer.access.role && options.offerDownloads !== false && ctx
       ? downloadMapRole(viewer.access.acceptedRole, page.is_draft)
       : null;
+  // 6. Lexicon cards for the terms the SHIPPED document marks. In the app a
+  //    member gets them as their role sees them (the module title by the
+  //    draft rule; "Know it" state when accepted, so under View as the viewed
+  //    user's); anyone else, and every reader on the class site or the
+  //    render, gets the definitions only. A failed lookup costs the cards
+  //    (marks draw as plain text), never the page.
+  const lexiconViewer =
+    options.surface === 'app' && viewer && viewer.access.role !== null
+      ? lexiconViewerFromSection(viewer.access)
+      : null;
+  const termIds = termIdsInBlocks(finalBlocks);
+  // Started before the downloads are read, awaited after: the two reads overlap.
+  const termsPending: Promise<Record<string, LexiconCard>> =
+    termIds.length > 0
+      ? deps
+          .lexiconCards({
+            classroomId: page.classroom_id,
+            termIds,
+            viewer: lexiconViewer,
+            userId: lexiconViewer ? (viewer?.userId ?? null) : null,
+          })
+          .catch(error => {
+            console.warn('[pages] lexicon cards unavailable:', error);
+            return {};
+          })
+      : Promise.resolve({});
   const mediaDownloads: MediaDownloads = downloadRole
     ? await deps.loadMediaDownloads(classroom.id, finalBlocks, downloadRole)
     : {};
+  const terms = await termsPending;
 
   const readerComments = commentsPending ? await commentsPending : undefined;
 
@@ -376,5 +428,11 @@ export async function buildReaderPayload(
     scheduleHref,
     description: describeBlocks(finalBlocks),
     frameHosts: input.frameHosts,
+    terms,
+    lexicon: {
+      // Exactly the section ticks' rule: an accepted member, classroom open
+      // to them, not under View as; in the app only.
+      canKnow: options.surface === 'app' && readerSections.canCheck,
+    },
   };
 }

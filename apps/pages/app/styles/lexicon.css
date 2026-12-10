@@ -1,0 +1,819 @@
+/* ==========================================================================
+   The class lexicon: term marks, the reader's definition card and phone
+   sheet, and the editor's Define panel (components/lexicon).
+
+   A term is a dotted grey underline, unlike a link (blue, solid) and a
+   comment highlight (yellow, 2px solid border), so all three read apart on
+   one word. Only a term whose id resolves (`data-lx-defined`) is drawn; any
+   other `span.lx-term` is plain text. The hover look changes colours only,
+   never the box, so nothing moves.
+
+   Light and dark: `.dark` on <html> (the pages app, the class site and the
+   MCP render all set it), as everywhere in this app.
+   ========================================================================== */
+
+.lx-term[data-lx-defined] {
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: rgba(55, 53, 47, 0.5);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+  border-radius: 2px;
+}
+
+.dark .lx-term[data-lx-defined] {
+  text-decoration-color: rgba(255, 255, 255, 0.45);
+}
+
+/* The reader: a control. */
+.page-reader .lx-term[data-lx-defined] {
+  cursor: help;
+  transition: background-color 0.12s;
+  outline: none;
+}
+
+.page-reader .lx-term[data-lx-defined]:hover,
+.page-reader .lx-term[data-lx-defined]:focus-visible {
+  background-color: rgba(55, 53, 47, 0.06);
+  text-decoration-color: rgba(55, 53, 47, 0.65);
+}
+
+.dark .page-reader .lx-term[data-lx-defined]:hover,
+.dark .page-reader .lx-term[data-lx-defined]:focus-visible {
+  background-color: rgba(255, 255, 255, 0.08);
+  text-decoration-color: rgba(255, 255, 255, 0.55);
+}
+
+.page-reader .lx-term[data-lx-defined]:focus-visible {
+  box-shadow: 0 0 0 2px #1f883d;
+}
+
+.dark .page-reader .lx-term[data-lx-defined]:focus-visible {
+  box-shadow: 0 0 0 2px #3fb950;
+}
+
+/* A term over a link: the link's own blue solid underline stays the one on
+   the text; the term's dots sit under it. */
+.lx-term[data-lx-defined] a {
+  text-underline-offset: 2px;
+}
+
+/* The editor draws the same underline (the base rule) and nothing else. */
+
+@media (prefers-reduced-motion: reduce) {
+  .page-reader .lx-term[data-lx-defined] {
+    transition: none;
+  }
+}
+
+/* --- the definition card (and the sheet's content) ----------------------- */
+
+.lx-card,
+.lx-sheet {
+  --lx-bg: #fff;
+  --lx-subtle: #f7f7f5;
+  --lx-ink: #37352f;
+  --lx-ink2: rgba(55, 53, 47, 0.65);
+  --lx-ink3: rgba(55, 53, 47, 0.42);
+  --lx-line: rgba(0, 0, 0, 0.08);
+  --lx-line2: rgba(0, 0, 0, 0.14);
+  --lx-green: #1f883d;
+  --lx-code-bg: #f5f5f5;
+  --lx-code-fg: #36464e;
+  --lx-danger: #b42318;
+  --lx-link: #0b6bcb;
+  --lx-shadow: 0 4px 8px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12);
+  color: var(--lx-ink);
+  background: var(--lx-bg);
+  font-family: 'Noto Sans', Inter, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  text-align: left;
+  -webkit-font-smoothing: antialiased;
+}
+
+.dark .lx-card,
+.dark .lx-sheet {
+  --lx-bg: #191919;
+  --lx-subtle: #252525;
+  --lx-ink: rgba(255, 255, 255, 0.9);
+  --lx-ink2: rgba(255, 255, 255, 0.55);
+  --lx-ink3: rgba(255, 255, 255, 0.36);
+  --lx-line: rgba(255, 255, 255, 0.08);
+  --lx-line2: rgba(255, 255, 255, 0.15);
+  --lx-green: #3fb950;
+  --lx-code-bg: #141414;
+  --lx-code-fg: #fff;
+  --lx-danger: #ff8a80;
+  --lx-link: #58a6ff;
+  --lx-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+}
+
+.lx-card {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1000;
+  width: min(340px, calc(100vw - 24px));
+  max-height: min(70vh, 480px);
+  overflow: auto;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--lx-line2), var(--lx-shadow);
+  padding: 14px 16px 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.lx-card:focus,
+.lx-sheet:focus {
+  outline: none;
+}
+
+.lx-card-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lx-ink2);
+  margin-bottom: 6px;
+}
+
+.lx-card-label svg {
+  color: var(--lx-green);
+  flex: none;
+}
+
+.lx-card-term {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.lx-card-aka {
+  font-size: 12.5px;
+  color: var(--lx-ink2);
+  margin: 2px 0 0;
+}
+
+.lx-card-def {
+  margin: 6px 0 8px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lx-card-example {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--lx-line);
+  background: var(--lx-code-bg);
+  color: var(--lx-code-fg);
+  font: 12.5px/1.6 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lx-card-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.lx-card-see {
+  font-size: 12px;
+  color: var(--lx-ink2);
+  margin-right: 2px;
+}
+
+.lx-chip {
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--lx-ink);
+  background: var(--lx-subtle);
+  border: 1px solid var(--lx-line);
+  border-radius: 999px;
+  padding: 2px 9px;
+  cursor: pointer;
+}
+
+.lx-chip:hover {
+  border-color: var(--lx-line2);
+}
+
+.lx-chip:focus-visible,
+.lx-know:focus-visible,
+.lx-sheet-close:focus-visible {
+  outline: 2px solid var(--lx-green);
+  outline-offset: 2px;
+}
+
+/* A "See also" term not on this page: a label, not a control. */
+.lx-see-label {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--lx-ink2);
+  padding: 2px 2px;
+}
+
+.lx-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  border-top: 1px solid var(--lx-line);
+  padding-top: 9px;
+  font-size: 12.5px;
+  color: var(--lx-ink2);
+}
+
+.lx-know {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--lx-ink2);
+  padding: 2px 0;
+  min-height: 24px;
+}
+
+.lx-know-box {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1.5px solid var(--lx-ink3);
+  display: inline-grid;
+  place-items: center;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.lx-know[aria-pressed='true'] {
+  color: var(--lx-green);
+}
+
+.lx-know[aria-pressed='true'] .lx-know-box {
+  background: var(--lx-green);
+  border-color: var(--lx-green);
+  color: #fff;
+}
+
+.lx-card-error {
+  color: var(--lx-danger);
+  font-size: 12px;
+}
+
+/* --- the phone sheet ------------------------------------------------------ */
+
+.lx-sheet-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+}
+
+.lx-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.22);
+  animation: lx-fade 0.2s ease;
+}
+
+.lx-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 80vh;
+  overflow: auto;
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -1px 0 var(--lx-line2), 0 -12px 30px rgba(0, 0, 0, 0.18);
+  padding: 8px 20px calc(26px + env(safe-area-inset-bottom, 0px));
+  font-size: 15px;
+  line-height: 1.55;
+  animation: lx-rise 0.22s ease;
+}
+
+.lx-sheet .lx-card-term {
+  font-size: 20px;
+  padding-right: 36px;
+}
+
+.lx-sheet-grab {
+  width: 38px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--lx-line2);
+  margin: 0 auto 12px;
+}
+
+.lx-sheet-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: var(--lx-subtle);
+  color: var(--lx-ink2);
+  cursor: pointer;
+}
+
+.lx-sheet .lx-know {
+  font-size: 14px;
+  min-height: 36px;
+}
+
+.lx-sheet .lx-chip {
+  font-size: 14px;
+  padding: 4px 12px;
+}
+
+.lx-sheet .lx-see-label {
+  font-size: 14px;
+}
+
+/* A term over a link: the link, repeated where a tap can reach it. */
+.lx-sheet-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin-top: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--lx-line2);
+  background: var(--lx-subtle);
+  color: var(--lx-link);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.lx-sheet-link:focus-visible {
+  outline: 2px solid var(--lx-green);
+  outline-offset: 2px;
+}
+
+@keyframes lx-rise {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes lx-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lx-sheet,
+  .lx-scrim {
+    animation: none;
+  }
+}
+
+.lx-know:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+/* --- the editor: Define in the toolbar, the panel, the term menu ---------- */
+
+.lx-define-button {
+  font-weight: 600;
+}
+
+.lx-pop,
+.lx-term-menu {
+  --lx-bg: #fff;
+  --lx-subtle: #f7f7f5;
+  --lx-hover: #f0f0ee;
+  --lx-ink: #37352f;
+  --lx-ink2: rgba(55, 53, 47, 0.65);
+  --lx-ink3: rgba(55, 53, 47, 0.42);
+  --lx-line: rgba(0, 0, 0, 0.08);
+  --lx-line2: rgba(0, 0, 0, 0.14);
+  --lx-green: #1f883d;
+  /* The primary button's fill: white text on it is at least 4.5:1. */
+  --lx-primary: #1a7f37;
+  --lx-danger: #b42318;
+  --lx-shadow: 0 4px 8px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12);
+  color: var(--lx-ink);
+  background: var(--lx-bg);
+  font-family: 'Noto Sans', Inter, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  text-align: left;
+}
+
+.dark .lx-pop,
+.dark .lx-term-menu {
+  --lx-bg: #191919;
+  --lx-subtle: #252525;
+  --lx-hover: rgba(255, 255, 255, 0.07);
+  --lx-ink: rgba(255, 255, 255, 0.9);
+  --lx-ink2: rgba(255, 255, 255, 0.55);
+  --lx-ink3: rgba(255, 255, 255, 0.36);
+  --lx-line: rgba(255, 255, 255, 0.08);
+  --lx-line2: rgba(255, 255, 255, 0.15);
+  --lx-green: #3fb950;
+  --lx-primary: #238636;
+  --lx-danger: #ff8a80;
+  --lx-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
+}
+
+.lx-pop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 60;
+  width: min(350px, calc(100% - 8px));
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--lx-line2), var(--lx-shadow);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow: hidden;
+}
+
+.lx-pop-search {
+  margin: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--lx-line2);
+  border-radius: 7px;
+  padding: 0 10px;
+}
+
+.lx-pop-search:focus-within {
+  border-color: var(--lx-green);
+  box-shadow: 0 0 0 1px var(--lx-green);
+}
+
+.lx-pop-search svg {
+  color: var(--lx-ink3);
+  flex: none;
+}
+
+.lx-pop-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--lx-ink);
+  font: inherit;
+  padding: 7px 0;
+}
+
+.lx-pop-list {
+  max-height: 280px;
+  overflow: auto;
+  padding-bottom: 4px;
+}
+
+.lx-pop-group {
+  display: block;
+  font-size: 12px;
+  color: var(--lx-ink2);
+  font-weight: 500;
+}
+
+.lx-pop-item {
+  padding: 8px 14px;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.lx-pop-item.is-saving small {
+  font-style: italic;
+}
+
+.lx-pop-list[aria-busy='true'] .lx-pop-item {
+  cursor: progress;
+}
+
+.lx-pop-notice {
+  margin: 0;
+  padding: 0 14px 10px;
+  font-size: 12.5px;
+  color: var(--lx-ink);
+}
+
+.lx-pop-item.is-active {
+  background: var(--lx-hover);
+}
+
+.lx-pop-item b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lx-pop-item small,
+.lx-pop-marked small {
+  display: block;
+  color: var(--lx-ink2);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.lx-pop-item svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--lx-ink3);
+}
+
+.lx-pop-note {
+  margin: 0;
+  padding: 8px 14px 10px;
+  font-size: 13px;
+  color: var(--lx-ink2);
+}
+
+.lx-pop-hint {
+  border-top: 1px solid var(--lx-line);
+  padding: 8px 14px;
+  font-size: 12px;
+  color: var(--lx-ink2);
+}
+
+.lx-pop-marked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--lx-line);
+}
+
+.lx-pop-marked-text {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.lx-pop-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lx-pop-error {
+  margin: 0;
+  padding: 0 14px 10px;
+}
+
+.lx-form {
+  padding: 12px 16px 14px;
+  display: grid;
+  gap: 10px;
+}
+
+.lx-form-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--lx-ink2);
+}
+
+.lx-form-head b {
+  color: var(--lx-ink);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.lx-field {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--lx-ink2);
+  display: grid;
+  gap: 4px;
+}
+
+.lx-input {
+  border: 1px solid var(--lx-line2);
+  border-radius: 7px;
+  padding: 7px 10px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--lx-ink);
+  background: var(--lx-bg);
+  min-height: 36px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.lx-input:focus {
+  outline: none;
+  border-color: var(--lx-green);
+  box-shadow: 0 0 0 1px var(--lx-green);
+}
+
+.lx-textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.lx-field-help {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--lx-ink3);
+}
+
+.lx-select {
+  appearance: auto;
+  cursor: pointer;
+}
+
+.lx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  cursor: text;
+}
+
+.lx-chips:focus-within {
+  border-color: var(--lx-green);
+  box-shadow: 0 0 0 1px var(--lx-green);
+}
+
+.lx-chip-list {
+  display: contents;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lx-name-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px 2px 2px 8px;
+  border-radius: 999px;
+  background: var(--lx-subtle);
+  box-shadow: inset 0 0 0 1px var(--lx-line2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.lx-name-chip span {
+  overflow-wrap: anywhere;
+}
+
+.lx-name-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0;
+  background: none;
+  color: var(--lx-ink2);
+  cursor: pointer;
+}
+
+.lx-name-chip-remove:hover {
+  background: var(--lx-hover);
+  color: var(--lx-ink);
+}
+
+.lx-name-chip-remove:focus-visible {
+  outline: 2px solid var(--lx-green);
+  outline-offset: 0;
+}
+
+.lx-chips-input {
+  flex: 1 1 80px;
+  min-width: 80px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--lx-ink);
+  font: inherit;
+  font-size: 14px;
+  padding: 3px 4px;
+}
+
+.lx-mono {
+  font: 13px/1.5 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.lx-form-error {
+  color: var(--lx-danger);
+  font-size: 12.5px;
+  margin: 0;
+}
+
+.lx-form-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.lx-btn {
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  border-radius: 6px;
+  padding: 6px 12px;
+  border: 0;
+  cursor: pointer;
+  color: var(--lx-ink);
+  background: none;
+  min-height: 32px;
+}
+
+.lx-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.lx-btn:focus-visible,
+.lx-term-menu-button:focus-visible,
+.lx-pop-item:focus-visible {
+  outline: 2px solid var(--lx-green);
+  outline-offset: 1px;
+}
+
+.lx-btn-primary {
+  background: var(--lx-primary);
+  color: #fff;
+}
+
+.lx-btn-ghost {
+  box-shadow: inset 0 0 0 1px var(--lx-line2);
+}
+
+.lx-btn-ghost:hover:not(:disabled) {
+  background: var(--lx-hover);
+}
+
+.lx-term-menu {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px var(--lx-line2), var(--lx-shadow);
+  font-size: 13px;
+  max-width: calc(100% - 8px);
+}
+
+.lx-term-menu-name {
+  padding: 0 8px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 160px;
+}
+
+.lx-term-menu-button {
+  font-family: inherit;
+  font-size: 13px;
+  border: 0;
+  background: none;
+  color: var(--lx-ink2);
+  border-radius: 5px;
+  padding: 4px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lx-term-menu-button:hover {
+  background: var(--lx-hover);
+  color: var(--lx-ink);
+}

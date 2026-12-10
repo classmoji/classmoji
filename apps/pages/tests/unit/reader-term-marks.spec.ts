@@ -4,8 +4,9 @@
  * render mount).
  *
  * The term is the first mark in every schema, so a term over bold or linked
- * text draws as ONE `span.lx-term` around them, not one per run. The span is
- * all there is: no underline, no card.
+ * text draws as ONE `span.lx-term` around them, not one per run. With no card
+ * for its id in the payload (here: no `terms` at all) the span is all there
+ * is: no underline, no card (`reader-lexicon-card.spec.ts` has the cards).
  */
 import { test, expect } from '@playwright/test';
 

@@ -48,6 +48,7 @@ import type { ClassroomStatus, Role } from '@classmoji/database/client';
 
 import { reportError } from '@classmoji/utils/error-report';
 import { checkOrigin, readCappedBody } from './originCheck.server.ts';
+import { isRowId } from './rowId.ts';
 
 // ── Shared shapes ──────────────────────────────────────────────────────────
 
@@ -179,13 +180,9 @@ const INTENTS: ReadonlySet<string> = new Set(['check', 'uncheck', 'unlock']);
 
 /** A BlockNote block id, the same shape the service accepts (uuid in practice). */
 const BLOCK_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
-const ROW_ID_MAX_LENGTH = 255;
 
 export const isSectionBlockId = (value: unknown): value is string =>
   typeof value === 'string' && BLOCK_ID_PATTERN.test(value);
-
-const isRowId = (value: unknown): value is string =>
-  typeof value === 'string' && value !== '' && value.length <= ROW_ID_MAX_LENGTH;
 
 const hasOwn = (record: Record<string, unknown>, key: string) =>
   Object.prototype.hasOwnProperty.call(record, key);

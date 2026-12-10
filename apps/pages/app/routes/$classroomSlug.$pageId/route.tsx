@@ -79,6 +79,7 @@ import {
 import { LIVE_PAGE_MESSAGE } from '~/utils/liveGates.ts';
 import { createAssetResolver } from '~/utils/liveAssets.ts';
 import type { PageEditorHandle } from '~/components/editor/PageEditor.tsx';
+import type { EditorLexicon } from '~/components/lexicon/types.ts';
 import { LegacyPageNotice } from '~/components/LegacyPageNotice.tsx';
 import {
   hasPreviewChanges,
@@ -312,6 +313,10 @@ function CoverAdder({
 }
 
 const PageRoute = () => {
+  const loaderData = useLoaderData<typeof import('./route.server.ts').loader>();
+  // The class's lexicon for the editors (staff editors only; absent for a
+  // reader, whose terms come in the reader payload).
+  const editorLexicon = (loaderData as { lexicon?: EditorLexicon | null }).lexicon ?? null;
   const {
     page,
     classroom,
@@ -343,7 +348,7 @@ const PageRoute = () => {
     // absent otherwise, and then nothing comment-related is drawn). The
     // reader's are in its payload.
     readerComments,
-  } = useLoaderData<typeof import('./route.server.ts').loader>();
+  } = loaderData;
   // Loading the page again: the reader's refresh (after an unlock, or once on
   // an expired signature) and the editors' asset retry. Resolves once the new
   // loader data is in.
@@ -1771,6 +1776,7 @@ const PageRoute = () => {
                       classroomSlug={classroom.slug}
                       embedParentOrigin={embedParentOrigin}
                       viewportTracking={viewportTracking}
+                      lexicon={editorLexicon}
                     />
                   </Suspense>
                 ) : (
@@ -1826,6 +1832,7 @@ const PageRoute = () => {
                     classroomSlug={classroom.slug}
                     embedParentOrigin={embedParentOrigin}
                     viewportTracking={viewportTracking}
+                    lexicon={editorLexicon}
                   />
                 </Suspense>
               )}

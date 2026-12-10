@@ -12,14 +12,15 @@
  * The document is the default below, or the blocks a spec passes in the
  * `blocks` query parameter (JSON).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as Y from 'yjs';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
 import { FRAGMENT } from '@classmoji/page-schema/constants';
 import { pageContentToYDoc } from '@classmoji/page-schema/server';
 
-import PageEditor from '~/components/editor/PageEditor.tsx';
+import PageEditor, { type PageEditorHandle } from '~/components/editor/PageEditor.tsx';
+import type { EditorLexicon } from '~/components/lexicon/types.ts';
 
 const params = new URLSearchParams(location.search);
 const text = (t: string) => [{ type: 'text', text: t, styles: {} }];
@@ -41,6 +42,10 @@ const defaultBlocks = [
   },
 ];
 const blocks: unknown[] = params.has('blocks') ? JSON.parse(params.get('blocks')!) : defaultBlocks;
+// The class's lexicon, as the editor's loader hands it (the `lexicon` parameter, JSON).
+const lexicon: EditorLexicon | null = params.has('lexicon')
+  ? (JSON.parse(params.get('lexicon')!) as EditorLexicon)
+  : null;
 
 const live = params.get('collab') === '1';
 const collab = live
@@ -101,6 +106,10 @@ if (collab) {
 
 function Page() {
   const [renders, setRenders] = useState(0);
+  // The editor's document as the page route would save it (`getContent`).
+  const editorRef = useRef<PageEditorHandle | null>(null);
+  (window as unknown as { __content: () => unknown }).__content = () =>
+    editorRef.current?.getContent();
   (window as unknown as { __rerender: () => void }).__rerender = () => setRenders(n => n + 1);
   // With live editing the page route re-renders the editor on every awareness
   // change (the collab session's peers, `useCollabSession`): the cursor moves,
@@ -116,10 +125,12 @@ function Page() {
   return (
     <div className="site-article" style={{ width: 700, padding: 40 }} data-renders={renders}>
       <PageEditor
+        ref={editorRef}
         initialContent={live ? null : blocks}
         pageId="page-1"
-        darkMode={false}
+        darkMode={document.documentElement.classList.contains('dark')}
         collab={collab as never}
+        lexicon={lexicon}
       />
     </div>
   );

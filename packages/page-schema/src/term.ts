@@ -31,7 +31,8 @@ type TermStyleSpec = StyleSpec<typeof termStyleConfig>;
  *   text (the code mark excludes every mark outside that group; without it,
  *   making a term's text code would delete the term);
  * - not inclusive, so typing at a term's end does not extend it;
- * - no HTML parse rule: nothing pasted or imported becomes a term.
+ * - no HTML parse rule: nothing imported or converted on the server becomes a
+ *   term (the pages editor adds its own rule for paste).
  */
 export function withTermMark<T extends TermStyleSpec>(spec: T): T {
   const mark = spec.implementation.mark;

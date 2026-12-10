@@ -6,6 +6,7 @@
  * Types and pure helpers only, so the server builder, the client reader and
  * the unit suite can all import it.
  */
+import type { LexiconCard } from '@classmoji/utils';
 import type { ReaderComments } from '~/components/comments/types.ts';
 import type { FrameHosts } from '~/components/editor/blocks/safeFrame.ts';
 import type { MediaDownloads } from './mediaDownloads.ts';
@@ -52,6 +53,19 @@ export interface ReaderSectionsPayload {
   unlocked: Record<string, string>;
 }
 
+/** A lexicon term's definition card (`ClassmojiService.lexicon.cardsForPage`). */
+export type { LexiconCard };
+
+/** What this reader may do with the class lexicon. */
+export interface ReaderLexiconAccess {
+  /**
+   * May tick "Know it" (`POST /api/lexicon-know`): an accepted member, in the
+   * app (never on a class site or a render), classroom open to them, not
+   * under View as. Exactly `readerSections.canCheck` on the app surface.
+   */
+  canKnow: boolean;
+}
+
 /** Everything `PageReader` needs for one viewer of one page. */
 export interface ReaderPayload {
   /** The document as this viewer may receive it (locked bodies, links, code, media done). */
@@ -75,6 +89,18 @@ export interface ReaderPayload {
   description: string | null;
   /** Our own hosts, for the frame rule (`decideFrame`); the same for every reader. */
   frameHosts: FrameHosts | null;
+  /**
+   * `termId → card` for the lexicon terms the SHIPPED document marks (after
+   * locked bodies and code blocks are taken out), terms of the page's own
+   * classroom only: a mark whose id is not here draws as plain text. `known`
+   * only in the app for an accepted member (under View as: the viewed user's);
+   * `moduleTitle` and `moduleId` only in the app for a member, never on a
+   * class site.
+   * `buildReaderPayload` always sets both fields; optional for payloads
+   * written by hand (test fixtures), which read as no cards and no controls.
+   */
+  terms?: Record<string, LexiconCard>;
+  lexicon?: ReaderLexiconAccess;
 }
 
 // ── Link rendering decisions (pure, so the suite pins them without React) ──

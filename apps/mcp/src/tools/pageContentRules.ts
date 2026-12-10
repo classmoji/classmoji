@@ -15,7 +15,8 @@
 
 import { HEADING_LEVEL_PROBLEM } from '@classmoji/page-schema/sections';
 import type { PageContentProblem } from '@classmoji/page-schema/server';
-import { addsTermMarks, blocksOpsBringIn } from '@classmoji/utils';
+import { ClassmojiService } from '@classmoji/services';
+import { blocksOpsBringIn } from '@classmoji/utils';
 import { ToolError } from '../mcp/errors.ts';
 
 type Validate = (blocks: unknown) => PageContentProblem[];
@@ -125,6 +126,23 @@ export async function writableConvertedBlocks(blocks: unknown[]): Promise<unknow
   return cleanPageBlocks(blocks).blocks;
 }
 
+const UNKNOWN_STYLE = "unknown text style '";
+/** Longest style name read for the term hint: the name is the caller's text. */
+const TERM_GUESS_MAX_NAME = 64;
+
+/**
+ * Whether `problem` names an unknown text style that reads like a guess at the
+ * lexicon's `term` style. Plain string checks on a bounded name, never a
+ * pattern over the caller's text.
+ */
+function isTermStyleGuess(problem: string): boolean {
+  if (!problem.startsWith(UNKNOWN_STYLE) || !problem.endsWith("'")) return false;
+  const name = problem.slice(UNKNOWN_STYLE.length, -1);
+  if (name.length > TERM_GUESS_MAX_NAME) return false;
+  const lower = name.toLowerCase();
+  return ['term', 'lexicon', 'gloss', 'defin'].some(word => lower.includes(word));
+}
+
 /** How to fix what the problems name: only the hints that apply. */
 function hints(problems: PageContentProblem[]): string[] {
   const out: string[] = [];
@@ -138,6 +156,11 @@ function hints(problems: PageContentProblem[]): string[] {
     out.push(
       "A link is an inline item { type: 'link', href, content: [text runs] }, never an " +
         'href text style.'
+    );
+  }
+  if (problems.some(p => isTermStyleGuess(p.problem))) {
+    out.push(
+      "A lexicon term is the text style term, its value a term id from lexicon_list: { term: '<id>' }."
     );
   }
   return out;
@@ -177,19 +200,52 @@ export async function assertWritablePageContent(prior: unknown[], next: unknown[
   throw invalidContentError(problems, 'Fix the blocks named and retry.');
 }
 
+/** The code of the page save service's term refusal (`PageTermNotInClassroomError`). */
+export const UNKNOWN_TERM = 'UNKNOWN_TERM';
+
+/** Where an agent finds the ids a term mark may name. */
+export const UNKNOWN_TERM_FIX = "lexicon_list lists this class's term ids.";
+
 /**
- * Refuse (TERMS_NOT_WRITABLE, nothing written) ops whose blocks bring a
- * lexicon term mark (`styles.term`) that `base`, the document the apply read
- * and the ops were applied to, does not hold: the shared page save service's
- * rule (`addsTermMarks`). Marks the page already holds pass. A service whose
- * page schema lacks the style empties the whole block when it reads one from
- * a live document.
+ * The page save service's term refusal (`PageTermNotInClassroomError`, told
+ * by its code and status) as the tool's answer: `invalid_params`
+ * `UNKNOWN_TERM` with the service's sentence and where to find this class's
+ * term ids, the same for an id of no term and an id of another classroom's
+ * term, the second recorded as `other_classroom`. Anything else is returned
+ * unchanged.
  */
-export function assertNoNewTermMarks(ops: readonly unknown[], base: unknown): void {
-  if (!addsTermMarks(blocksOpsBringIn(ops), base)) return;
-  throw new ToolError(
+export function termRefusal(error: unknown): unknown {
+  const refused = error as { code?: unknown; status?: unknown; otherClassroom?: unknown } | null;
+  if (refused?.code !== UNKNOWN_TERM || refused.status !== 422) return error;
+  return new ToolError(
     'invalid_params',
-    "Nothing was written: term marks can't be added to pages yet.",
-    'TERMS_NOT_WRITABLE'
+    `${(error as Error).message} ${UNKNOWN_TERM_FIX}`,
+    UNKNOWN_TERM,
+    undefined,
+    refused.otherClassroom === true ? { refusal: 'other_classroom' } : undefined
   );
+}
+
+/**
+ * Refuse (UNKNOWN_TERM, nothing written) ops whose blocks bring a lexicon term
+ * mark (`styles.term`) that `base`, the document the apply read and the ops
+ * were applied to, does not hold, unless it is the id of a term of
+ * `classroomId`, the page's classroom: the shared page save service's rule
+ * (`ClassmojiService.lexicon.assertTermMarksAddable`). Marks the page already
+ * holds pass, whatever they name.
+ */
+export async function assertTermMarksAddable(
+  ops: readonly unknown[],
+  base: unknown,
+  classroomId: string
+): Promise<void> {
+  try {
+    await ClassmojiService.lexicon.assertTermMarksAddable({
+      classroomId,
+      incoming: blocksOpsBringIn(ops),
+      held: base,
+    });
+  } catch (error) {
+    throw termRefusal(error);
+  }
 }

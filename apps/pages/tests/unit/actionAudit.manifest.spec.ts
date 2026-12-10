@@ -94,6 +94,12 @@ const ACTIONS: Record<string, ActionAuditEntry> = {
   'api.page-sections#*': 'route:page_section_check',
   'api.page-comments#*': 'route:page_comment',
 
+  // ── the class lexicon: the lexicon service writes each change's row for the
+  // actor its handler builds (lexiconApi.server.ts dispatches create and
+  // update, both bound in lexiconApiDeps.server.ts; pinned below) ──
+  'api.lexicon#*': 'service:lexicon.createTerm',
+  'api.lexicon-know#*': 'service:lexicon.setKnown',
+
   // ── media: the shared handlers (@classmoji/auth/media-http) ──
   'api.media.$mediaId#*': 'service:media.deleteMedia',
   'api.media.uploads_.$mediaId.complete#*': 'service:media.completeUpload',
@@ -135,6 +141,9 @@ const WRITER_IN: Record<string, string> = {
   // The editor's upload wrapper hands the actor to the page content service.
   '$classroomSlug.$pageId#upload-header-image': 'apps/pages/app/utils/content.server.ts',
   'api.upload#*': 'apps/pages/app/utils/content.server.ts',
+  // The lexicon routes hand the service calls and the actor in as deps.
+  'api.lexicon#*': 'apps/pages/app/utils/lexiconApiDeps.server.ts',
+  'api.lexicon-know#*': 'apps/pages/app/utils/lexiconApiDeps.server.ts',
   'forms/admin/responses#set-status': 'apps/pages/app/forms/admin/responsesData.server.ts',
   'forms/admin/responses#set-note': 'apps/pages/app/forms/admin/responsesData.server.ts',
   'forms/admin/responses#delete': 'apps/pages/app/forms/admin/responsesData.server.ts',
@@ -316,6 +325,36 @@ test.describe('pages action audit manifest', () => {
       const found = actionIntents(reachableText(module, handler), module).map(i => i.intent);
       expect(found, key).toEqual(listed);
     }
+  });
+
+  test('the lexicon handler dispatches create and update, each to its own service write and tool', () => {
+    const module = read('apps/pages/app/utils/lexiconApi.server.ts');
+    const found = actionIntents(reachableText(module, 'handleLexiconPost'), module).map(
+      i => i.intent
+    );
+    expect([...found].sort()).toEqual(['*', 'create', 'update']);
+    expect(module).toContain(
+      "intent === 'create' ? 'pages:lexicon.create' : 'pages:lexicon.update'"
+    );
+    expect(module).toContain("'pages:lexicon.know'");
+    for (const call of [
+      'deps.createTerm(',
+      'deps.updateTerm(',
+      'deps.setKnown(',
+      'deps.auditActor(',
+    ]) {
+      expect(module).toContain(call);
+    }
+    const deps = read('apps/pages/app/utils/lexiconApiDeps.server.ts');
+    for (const call of [
+      'ClassmojiService.lexicon.createTerm(',
+      'ClassmojiService.lexicon.updateTerm(',
+      'ClassmojiService.lexicon.setKnown(',
+    ]) {
+      expect(deps).toContain(call);
+    }
+    // The handler writes no row of its own: every row is the service's.
+    expect(FUNNEL.test(module)).toBe(false);
   });
 
   test('classifies every handler the Express server registers outside the routes', () => {

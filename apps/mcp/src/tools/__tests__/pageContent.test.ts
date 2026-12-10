@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   auditCreate: vi.fn(),
   classroomFindAll: vi.fn(),
   findByClassroomAndUser: vi.fn(),
+  assertTermMarksAddable: vi.fn(),
 }));
 
 // Stub ContentService BEFORE the real pageContent.service module loads, so
@@ -91,6 +92,7 @@ vi.mock('@classmoji/services', async () => {
       },
       pageContent: {
         // Real pure helpers — the tools' semantics depend on them.
+        pageBlockOpSchema: pure.pageBlockOpSchema,
         previewBranchName: pure.previewBranchName,
         ensureBlockIds: pure.ensureBlockIds,
         applyBlockOps: pure.applyBlockOps,
@@ -108,6 +110,9 @@ vi.mock('@classmoji/services', async () => {
         uploadPageAsset: async (...a: unknown[]) => withAudit(await mocks.uploadPageAsset(...a)),
         resolvePageAssetUrl: (...a: unknown[]) => mocks.resolvePageAssetUrl(...a),
         canonicalizePageCoverRef: (...a: unknown[]) => mocks.canonicalizePageCoverRef(...a),
+      },
+      lexicon: {
+        assertTermMarksAddable: (...a: unknown[]) => mocks.assertTermMarksAddable(...a),
       },
       audit: {
         create: (...a: unknown[]) => mocks.auditCreate(...a),
@@ -133,6 +138,38 @@ const {
   pagePreviewAcceptTool,
   pagePreviewDiscardTool,
 } = await import('../pageContent.ts');
+const { invalidContentError } = await import('../pageContentRules.ts');
+
+const { PageTermNotInClassroomError } = await vi.importActual<
+  typeof import('../../../../../packages/services/src/classmoji/pageContent.service.ts')
+>('../../../../../packages/services/src/classmoji/pageContent.service.ts');
+const { addedTermMarks } = await import('@classmoji/utils');
+
+/** A term of this page's classroom (class-1) and one of another classroom. */
+const OWN_TERM_ID = '2d8f9c74-5e3a-4fab-9c4d-8b3a4f5e6d7c';
+const FOREIGN_TERM_ID = '3e9a0d85-6f4b-4abc-8d5e-9c4b5a6f7e8d';
+const TERM_CLASSROOM = new Map([
+  [OWN_TERM_ID, 'class-1'],
+  [FOREIGN_TERM_ID, 'class-2'],
+]);
+
+/**
+ * The shared save rule (`ClassmojiService.lexicon.assertTermMarksAddable`)
+ * over TERM_CLASSROOM: a mark `held` holds passes; one it adds must be a term
+ * of `classroomId`, else `PageTermNotInClassroomError`, flagged when the id is
+ * another classroom's term.
+ */
+function fakeTermRule(args: { classroomId: unknown; incoming: unknown; held: unknown }) {
+  const unknown = addedTermMarks(args.incoming, args.held).filter(
+    id => TERM_CLASSROOM.get(id as string) !== args.classroomId
+  );
+  if (unknown.length === 0) return Promise.resolve();
+  return Promise.reject(
+    new PageTermNotInClassroomError({
+      otherClassroom: unknown.some(id => TERM_CLASSROOM.has(id as string)),
+    })
+  );
+}
 
 /**
  * The actor the tools hand the services that write their own row: the
@@ -159,6 +196,9 @@ const CTX: ToolContext = {
 } as unknown as ToolContext;
 
 const PAGE_ID = '11111111-1111-4111-8111-111111111111';
+/** `page_content_apply`'s answer to a term mark the save service refuses. */
+const TERM_REFUSAL =
+  "This page names a term that isn't in this class's lexicon. lexicon_list lists this class's term ids.";
 const PREVIEW_BRANCH = 'preview/pages/syllabus';
 
 /** Published page (is_draft false) — applies default to the preview branch. */
@@ -217,6 +257,7 @@ function parse(result: { content: Array<{ text: string }> }) {
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
   mocks.pageFindById.mockResolvedValue(PAGE);
+  mocks.assertTermMarksAddable.mockImplementation(fakeTermRule);
   mocks.getPreviewStatus.mockResolvedValue({ exists: false });
   mocks.loadPageContent.mockResolvedValue(jsonContent());
   // The service returns the cover AS STORED; identity by default, overridden in
@@ -839,14 +880,11 @@ describe('page_content_apply', () => {
 
   it('a save refusing a term mark is not a conflict, and drops the fresh preview', async () => {
     mocks.ensurePreviewBranch.mockResolvedValue({ branch: PREVIEW_BRANCH, created: true });
-    mocks.savePageContent.mockRejectedValue(
-      Object.assign(new Error("Nothing was saved: term marks can't be added to pages yet."), {
-        status: 422,
-        code: 'TERMS_NOT_WRITABLE',
-      })
-    );
+    mocks.savePageContent.mockRejectedValue(new PageTermNotInClassroomError());
     await expect(pageContentApplyTool.handler(APPLY_ARGS, CTX)).rejects.toMatchObject({
-      code: 'TERMS_NOT_WRITABLE',
+      kind: 'invalid_params',
+      code: 'UNKNOWN_TERM',
+      message: TERM_REFUSAL,
     });
     expect(mocks.discardPreview).toHaveBeenCalledTimes(1);
     expect(mocks.auditCreate).not.toHaveBeenCalled();
@@ -860,10 +898,7 @@ describe('page_content_apply', () => {
       sha: null,
     });
     mocks.savePageContent.mockRejectedValue(
-      Object.assign(new Error("Nothing was saved: term marks can't be added to pages yet."), {
-        status: 422,
-        code: 'TERMS_NOT_WRITABLE',
-      })
+      new PageTermNotInClassroomError({ otherClassroom: true })
     );
     await expect(
       pageContentApplyTool.handler(
@@ -874,7 +909,11 @@ describe('page_content_apply', () => {
         },
         CTX
       )
-    ).rejects.toMatchObject({ code: 'TERMS_NOT_WRITABLE' });
+    ).rejects.toMatchObject({
+      kind: 'invalid_params',
+      code: 'UNKNOWN_TERM',
+      refusal: 'other_classroom',
+    });
   });
 
   it('a 422 when content DID exist is not swallowed as a conflict', async () => {
@@ -1224,6 +1263,55 @@ describe('page_content_apply refuses content the page editor cannot open', () =>
     ]);
   });
 
+  it('a guessed term style names the term style and lexicon_list; any other unknown style does not', async () => {
+    const hint =
+      "A lexicon term is the text style term, its value a term id from lexicon_list: { term: '<id>' }.";
+    for (const style of ['lexicon', 'termId', 'glossaryTerm']) {
+      mocks.ensurePreviewBranch.mockClear();
+      const error = await refused({
+        ops: [
+          {
+            op: 'update',
+            id: 'h1',
+            block: { type: 'paragraph', content: [run('closure', { [style]: 'id-1' })] },
+          },
+        ],
+      });
+      expect(error.data.problems, style).toEqual([
+        expect.objectContaining({ problem: `unknown text style '${style}'` }),
+      ]);
+      expect(error.message, style).toContain(hint);
+    }
+    const other = await refused({
+      ops: [
+        {
+          op: 'update',
+          id: 'h1',
+          block: { type: 'paragraph', content: [run('red', { colour: 'red' })] },
+        },
+      ],
+    });
+    expect(other.message).not.toContain('lexicon_list');
+  });
+
+  it('a very long unknown style name gets no term hint, and is judged quickly', () => {
+    const problem = (name: string) => ({
+      blockId: 'h1',
+      blockType: 'paragraph',
+      problem: `unknown text style '${name}'`,
+    });
+    const long = `${'term'.repeat(50_000)}'x`;
+    const started = performance.now();
+    const error = invalidContentError([problem(long)], 'Fix the blocks named and retry.');
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(error.message).not.toContain('lexicon_list');
+
+    const short = invalidContentError([problem('termId')], 'Fix the blocks named and retry.');
+    expect(short.message).toContain(
+      "A lexicon term is the text style term, its value a term id from lexicon_list: { term: '<id>' }."
+    );
+  });
+
   it('a replace_all is judged as a whole', async () => {
     const error = await refused({ ops: [{ op: 'replace_all', blocks: [boldCode] }] });
     expect(error.data.problems).toHaveLength(1);
@@ -1276,7 +1364,7 @@ describe('page_content_apply refuses content the page editor cannot open', () =>
 
 // ─── page_content_apply: lexicon term marks ──────────────────────────────────
 
-describe('page_content_apply refuses term marks the page does not hold', () => {
+describe("page_content_apply: term marks it adds must be terms of the page's classroom", () => {
   const TERM_ID = '0b6d7a52-3c1e-4d8f-9a2b-6f1e2d3c4b5a';
   const OTHER_TERM_ID = '1c7e8b63-4d2f-4e9a-8b3c-7a2f3e4d5c6b';
   const run = (text: string, styles: Record<string, unknown> = {}) => ({
@@ -1294,16 +1382,19 @@ describe('page_content_apply refuses term marks the page does not hold', () => {
       )
       .then(
         () => null,
-        (e: unknown) => e as { kind: string; code: string; message: string }
+        (e: unknown) => e as { kind: string; code: string; message: string; refusal?: string }
       );
-    expect(error).toMatchObject({ kind: 'invalid_params', code: 'TERMS_NOT_WRITABLE' });
-    expect(error?.message).toBe("Nothing was written: term marks can't be added to pages yet.");
+    expect(error).toMatchObject({ kind: 'invalid_params', code: 'UNKNOWN_TERM' });
+    // The same answer for an id of no term and another classroom's, naming
+    // where this class's term ids are.
+    expect(error?.message).toBe(TERM_REFUSAL);
     expect(mocks.ensurePreviewBranch).not.toHaveBeenCalled();
     expect(mocks.savePageContent).not.toHaveBeenCalled();
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+    return error;
   }
 
-  it('an update whose block marks a term', async () => {
+  it('an update whose block marks an id that is no term', async () => {
     await refused({
       ops: [
         {
@@ -1353,6 +1444,75 @@ describe('page_content_apply refuses term marks the page does not hold', () => {
           blocks: [{ type: 'paragraph', content: [run('t', { term: TERM_ID })] }],
         },
       ],
+    });
+  });
+
+  it("writes a mark of a term of the page's own classroom, asking with the page row's classroom", async () => {
+    const block = {
+      type: 'paragraph',
+      content: [run('A '), run('closure', { term: OWN_TERM_ID })],
+    };
+    const payload = parse(
+      await pageContentApplyTool.handler(
+        { ...APPLY_ARGS, ops: [{ op: 'update', id: 'h1', block }] } as never,
+        CTX
+      )
+    );
+    expect(payload.success).toBe(true);
+    expect(mocks.assertTermMarksAddable).toHaveBeenCalledWith(
+      expect.objectContaining({ classroomId: PAGE.classroom_id })
+    );
+    expect(mocks.savePageContent).toHaveBeenCalledTimes(1);
+  });
+
+  it("another classroom's term answers exactly as an id of no term, marked other_classroom", async () => {
+    const ops = (termId: string) => [
+      {
+        op: 'update',
+        id: 'h1',
+        block: { type: 'paragraph', content: [run('closure', { term: termId })] },
+      },
+    ];
+    const foreign = await refused({ ops: ops(FOREIGN_TERM_ID) });
+    const missing = await refused({ ops: ops(TERM_ID) });
+    expect(foreign?.message).toBe(missing?.message);
+    expect(foreign?.code).toBe(missing?.code);
+    expect(foreign?.refusal).toBe('other_classroom');
+    expect(missing?.refusal).toBeUndefined();
+  });
+
+  it('through the registry: the same answer, and one other_classroom row for the foreign id only', async () => {
+    const args = (termId: string) => ({
+      classroom: 'org/x',
+      page_id: PAGE_ID,
+      expected_sha: 'sha-1',
+      ops: [
+        {
+          op: 'update',
+          id: 'h1',
+          block: { type: 'paragraph', content: [run('closure', { term: termId })] },
+        },
+      ],
+    });
+    const missing = await callThroughRegistry(pageContentApplyTool, args(TERM_ID), 'teacher-1');
+    expect(missing.isError).toBe(true);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+
+    const foreign = await callThroughRegistry(
+      pageContentApplyTool,
+      args(FOREIGN_TERM_ID),
+      'teacher-1'
+    );
+    expect(foreign.isError).toBe(true);
+    expect(foreign.content[0].text).toBe(missing.content[0].text);
+    expect(mocks.savePageContent).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      action: 'ACCESS_DENIED',
+      resource_type: 'CLASSROOM',
+      resource_id: 'class-1',
+      role: 'TEACHER',
+      data: expect.objectContaining({ tool: 'page_content_apply', reason: 'other_classroom' }),
     });
   });
 

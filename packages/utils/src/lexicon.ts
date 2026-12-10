@@ -130,24 +130,50 @@ export function hasTermStyles(blocks: unknown): boolean {
 const termMarkKey = (value: unknown): string => JSON.stringify(value) ?? 'undefined';
 
 /**
- * Whether `incoming` carries a `term` style value that `held` does not: a term
- * id `held` does not mark, or any other (malformed) value `held` does not
- * carry either. Values compare exactly as written. A save that brings only
- * marks the document it replaces already holds adds none.
+ * The `term` style values `incoming` carries that `held` does not, each once,
+ * in order of first appearance: a term id `held` does not mark, or any other
+ * (malformed) value `held` does not carry either. Values compare exactly as
+ * written (`'A1…'` is not `'a1…'`). A save that brings only marks the document
+ * it replaces already holds adds none, whatever those marks name.
  */
-export function addsTermMarks(incoming: unknown, held: unknown): boolean {
-  if (!hasTermStyles(incoming)) return false;
+export function addedTermMarks(incoming: unknown, held: unknown): unknown[] {
+  if (!hasTermStyles(incoming)) return [];
   const heldKeys = new Set<string>();
   walkTermStyles(held, value => {
     heldKeys.add(termMarkKey(value));
   });
-  let adds = false;
+  const added = new Map<string, unknown>();
   walkTermStyles(incoming, value => {
-    if (heldKeys.has(termMarkKey(value))) return false;
-    adds = true;
-    return true;
+    const key = termMarkKey(value);
+    if (!heldKeys.has(key) && !added.has(key)) added.set(key, value);
   });
-  return adds;
+  return [...added.values()];
+}
+
+/**
+ * What a page reader's definition card shows, for one term of the page's own
+ * classroom (`ClassmojiService.lexicon.cardsForPage` builds it).
+ */
+export interface LexiconCard {
+  id: string;
+  term: string;
+  /** Other names, in the order the author set. */
+  aliases: string[];
+  definition: string;
+  /** Code, or null. */
+  example: string | null;
+  /**
+   * The term's module title: a published module, or any module for a viewer
+   * who sees drafts. Null for a reader who is not a member (or on a class
+   * site), and for a term with no module.
+   */
+  moduleTitle: string | null;
+  /** The id of the module `moduleTitle` names: null exactly when it is. */
+  moduleId: string | null;
+  /** "See also", in the order the author set: terms of the same classroom only. */
+  related: { id: string; term: string }[];
+  /** Whether this reader ticked "Know it". Absent unless the reader may tick it. */
+  known?: boolean;
 }
 
 /**
@@ -162,4 +188,38 @@ export function blocksOpsBringIn(ops: unknown): unknown[] {
     const { block, blocks } = op as { block?: unknown; blocks?: unknown };
     return [...(block === undefined ? [] : [block]), ...(Array.isArray(blocks) ? blocks : [])];
   });
+}
+
+/**
+ * What a user may do with a classroom's lexicon, read off the page sections
+ * reader rule (`ClassmojiService.pageSections.sectionViewer`, or the class
+ * site's accepted-only equivalent): every surface maps it the same way.
+ *
+ * - `canRead`: any member role, pending invites included: reads every term.
+ * - `canWrite`: the accepted teaching team (OWNER, TEACHER, ASSISTANT).
+ * - `canKnow`: an accepted member of any role: ticks "Know it".
+ * - `seesDrafts`: `canViewDrafts` (pending staff included): draft pages and
+ *   unpublished modules.
+ */
+export function lexiconViewerFromSection<R extends string>(section: {
+  role: R | null;
+  acceptedRole: R | null;
+  teachingTeam: boolean;
+  canViewDrafts: boolean;
+}): {
+  role: R | null;
+  acceptedRole: R | null;
+  canRead: boolean;
+  canWrite: boolean;
+  canKnow: boolean;
+  seesDrafts: boolean;
+} {
+  return {
+    role: section.role,
+    acceptedRole: section.acceptedRole,
+    canRead: section.role !== null,
+    canWrite: section.teachingTeam,
+    canKnow: section.acceptedRole !== null,
+    seesDrafts: section.canViewDrafts,
+  };
 }

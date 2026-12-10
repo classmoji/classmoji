@@ -6,6 +6,10 @@ import { PageDiscussion } from '~/components/comments/PageDiscussion.tsx';
 import { usePageCommentsController } from '~/components/comments/usePageCommentsController.ts';
 import { useAssetMap, useAssetRetry } from '~/hooks/useAssetMap.ts';
 import { useReaderSectionsState } from '~/hooks/useReaderSections.tsx';
+import { ReaderTerms } from '~/components/lexicon/ReaderTerms.tsx';
+import { TermRenderContext, type TermRenderValue } from '~/components/lexicon/termRender.ts';
+import type { LexiconCards } from '~/components/lexicon/types.ts';
+import { useLexiconKnown } from '~/components/lexicon/useLexiconKnown.ts';
 import { hashTarget } from '~/utils/headingAnchors.ts';
 import type { ReaderPayload, ReaderSurfaceKind } from '~/utils/readerPayload.ts';
 import { toastNotify, type ReaderNotify } from './notify.ts';
@@ -14,6 +18,10 @@ import { ReaderCover } from './ReaderCover.tsx';
 import { ReaderSurfaceContext, type ReaderSurfaceValue } from './readerSurface.ts';
 
 import '~/styles/page-reader.css';
+import '~/styles/lexicon.css';
+
+/** A payload without `terms` (a hand-written fixture): no cards, one stable object. */
+const NO_TERMS: LexiconCards = Object.freeze({}) as LexiconCards;
 
 const BlockNoteViewer = lazy(() => import('~/components/viewer/BlockNoteViewer.tsx'));
 
@@ -175,6 +183,20 @@ export function PageReader({
     notify,
   });
 
+  // The lexicon: the cards of the terms the shipped document marks (a mark
+  // whose id is not among them draws as plain text), and this reader's
+  // "Know it" ticks. Read from `current`: an unlock's refresh brings the
+  // terms of the body it adds.
+  const lexiconCards = current.terms ?? NO_TERMS;
+  const canKnow = current.lexicon?.canKnow === true;
+  const known = useLexiconKnown(page.id, lexiconCards, canKnow, { apiBase, notify });
+  const termRender = useMemo<TermRenderValue>(
+    () => ({ mode: 'reader', terms: lexiconCards }),
+    [lexiconCards]
+  );
+  const hasTerms = Object.keys(lexiconCards).length > 0;
+  const [readerRoot, setReaderRoot] = useState<HTMLDivElement | null>(null);
+
   // BlockNote's theme follows the `dark` CLASS on <html> (the boot script's
   // and the host's, from the OS or a `?theme=`), the signal every `dark:`
   // utility around the reader keys on too.
@@ -236,113 +258,121 @@ export function PageReader({
 
   return (
     <ReaderSurfaceContext.Provider value={surfaceValue}>
-      {renderHeader ? renderHeader(embedded ? null : commentsButton) : null}
-      {floatingButton && comments && (
-        <CommentsButton controller={comments} floating viewportTracking={viewportTracking} />
-      )}
-      {comments && (
-        <CommentsPanel controller={comments} embedded={embedded} viewportTracking={viewportTracking} />
-      )}
-      {notices}
-
-      <div
-        className="page-reader"
-        data-reader-surface={surface}
-        {...(ready ? { 'data-reader-ready': 'true' } : {})}
-      >
-        {coverUrl && !bodyOnly && (
-          <ReaderCover
-            imageUrl={coverUrl}
-            position={cover?.position ?? 50}
-            highlighted={Boolean(preview?.coverChanged)}
+      <TermRenderContext.Provider value={termRender}>
+        {renderHeader ? renderHeader(embedded ? null : commentsButton) : null}
+        {floatingButton && comments && (
+          <CommentsButton controller={comments} floating viewportTracking={viewportTracking} />
+        )}
+        {comments && (
+          <CommentsPanel
+            controller={comments}
+            embedded={embedded}
+            viewportTracking={viewportTracking}
           />
         )}
+        {notices}
 
         <div
-          className={
-            // In the embedded, autoHeight card (the webapp's own window around
-            // this reader) the text sits a little left of centre, matching the
-            // owner/teacher editor window: room is reserved on the right for
-            // the page outline menu, so the column centres in what is left —
-            // see the same comment, in more detail, on the editor's wrapper in
-            // $classroomSlug.$pageId/route.tsx. Not for bodyOnly (the class
-            // site draws its own chrome) or the peek drawer / class site /
-            // MCP render (none of them report viewportTracking).
-            viewportTracking && !bodyOnly
-              ? comments?.panelOpen
-                ? 'pl-4'
-                : 'pl-4 pr-[min(7rem,8vw)]'
-              : undefined
-          }
+          ref={setReaderRoot}
+          className="page-reader"
+          data-reader-surface={surface}
+          {...(ready ? { 'data-reader-ready': 'true' } : {})}
         >
-        <div
-          className={
-            bodyOnly
-              ? undefined
-              : `mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${comments?.panelOpen ? '' : pageWidthClass(page.width)} ${coverUrl ? 'mt-12' : 'mt-16'}`
-          }
-        >
-          {!bodyOnly && (
-            <div>
-              <h1 className="text-5xl font-bold text-gray-900 dark:text-white mb-6">
-                {page.title || 'Untitled'}
-              </h1>
-            </div>
-          )}
-
-          {page.is_draft && !bodyOnly && (
-            <span className="inline-block px-2 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 rounded-full mb-2">
-              Draft
-            </span>
-          )}
-
-          {/* The page's own open threads (page-level), above the document. */}
-          {comments && (
-            <PageDiscussion
-              controller={comments}
-              pageLevelOnLoad={current.readerComments?.pageLevel ?? 0}
+          {coverUrl && !bodyOnly && (
+            <ReaderCover
+              imageUrl={coverUrl}
+              position={cover?.position ?? 50}
+              highlighted={Boolean(preview?.coverChanged)}
             />
           )}
 
-          <div className={bodyOnly ? undefined : 'mt-2'}>
-            {!isClient ? (
-              /* SSR placeholder — BlockNote requires browser APIs */
-              <LoadingContent />
-            ) : (
-              <Suspense fallback={<LoadingContent />}>
-                {preview?.css && <style>{preview.css}</style>}
-                <div className={preview?.css ? 'preview-highlight' : undefined}>
-                  <BlockNoteViewer
-                    // The epoch rebuilds the viewer after a 403 retry — BlockNote
-                    // asks for a file URL once per mount, so a refreshed map only
-                    // reaches it through a remount. Safe here and only here: the
-                    // viewer holds no unsaved state, the editor does.
-                    key={`${page.id}:${assetEpoch}`}
-                    content={current.content}
-                    darkMode={darkMode}
-                    resolveFileUrl={assets.resolveFileUrl}
-                    srcSets={current.srcSets}
-                    displayUrl={assets.displayUrl}
-                    pageId={page.id}
-                    mediaDownloads={current.mediaDownloads}
-                    downloadOrigin={downloadOrigin}
-                    readerSections={sections}
-                    comments={comments?.bridge ?? null}
-                    headingAnchors
-                    // The MCP's page render shows every toggle's body.
-                    togglesOpen={surface === 'render'}
-                    onMounted={handleMounted}
-                    classroomSlug={classroomSlug ?? undefined}
-                    embedParentOrigin={embedParentOrigin}
-                    viewportTracking={viewportTracking}
-                  />
+          <div
+            className={
+              // In the embedded, autoHeight card (the webapp's own window around
+              // this reader) the text sits a little left of centre, matching the
+              // owner/teacher editor window: room is reserved on the right for
+              // the page outline menu, so the column centres in what is left —
+              // see the same comment, in more detail, on the editor's wrapper in
+              // $classroomSlug.$pageId/route.tsx. Not for bodyOnly (the class
+              // site draws its own chrome) or the peek drawer / class site /
+              // MCP render (none of them report viewportTracking).
+              viewportTracking && !bodyOnly
+                ? comments?.panelOpen
+                  ? 'pl-4'
+                  : 'pl-4 pr-[min(7rem,8vw)]'
+                : undefined
+            }
+          >
+            <div
+              className={
+                bodyOnly
+                  ? undefined
+                  : `mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${comments?.panelOpen ? '' : pageWidthClass(page.width)} ${coverUrl ? 'mt-12' : 'mt-16'}`
+              }
+            >
+              {!bodyOnly && (
+                <div>
+                  <h1 className="text-5xl font-bold text-gray-900 dark:text-white mb-6">
+                    {page.title || 'Untitled'}
+                  </h1>
                 </div>
-              </Suspense>
-            )}
+              )}
+
+              {page.is_draft && !bodyOnly && (
+                <span className="inline-block px-2 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 rounded-full mb-2">
+                  Draft
+                </span>
+              )}
+
+              {/* The page's own open threads (page-level), above the document. */}
+              {comments && (
+                <PageDiscussion
+                  controller={comments}
+                  pageLevelOnLoad={current.readerComments?.pageLevel ?? 0}
+                />
+              )}
+
+              <div className={bodyOnly ? undefined : 'mt-2'}>
+                {!isClient ? (
+                  /* SSR placeholder — BlockNote requires browser APIs */
+                  <LoadingContent />
+                ) : (
+                  <Suspense fallback={<LoadingContent />}>
+                    {preview?.css && <style>{preview.css}</style>}
+                    <div className={preview?.css ? 'preview-highlight' : undefined}>
+                      <BlockNoteViewer
+                        // The epoch rebuilds the viewer after a 403 retry — BlockNote
+                        // asks for a file URL once per mount, so a refreshed map only
+                        // reaches it through a remount. Safe here and only here: the
+                        // viewer holds no unsaved state, the editor does.
+                        key={`${page.id}:${assetEpoch}`}
+                        content={current.content}
+                        darkMode={darkMode}
+                        resolveFileUrl={assets.resolveFileUrl}
+                        srcSets={current.srcSets}
+                        displayUrl={assets.displayUrl}
+                        pageId={page.id}
+                        mediaDownloads={current.mediaDownloads}
+                        downloadOrigin={downloadOrigin}
+                        readerSections={sections}
+                        comments={comments?.bridge ?? null}
+                        headingAnchors
+                        // The MCP's page render shows every toggle's body.
+                        togglesOpen={surface === 'render'}
+                        onMounted={handleMounted}
+                        classroomSlug={classroomSlug ?? undefined}
+                        embedParentOrigin={embedParentOrigin}
+                        viewportTracking={viewportTracking}
+                      />
+                    </div>
+                  </Suspense>
+                )}
+              </div>
+            </div>
           </div>
         </div>
-        </div>
-      </div>
+        {hasTerms && <ReaderTerms container={readerRoot} cards={lexiconCards} known={known} />}
+      </TermRenderContext.Provider>
     </ReaderSurfaceContext.Provider>
   );
 }
