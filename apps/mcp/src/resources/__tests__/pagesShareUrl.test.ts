@@ -2,8 +2,8 @@
  * The pages resource (and `list_pages`, which mirrors it): an owner's or
  * teacher's rows carry `share_url`, the address the web editor's Copy link
  * gives, built by the one shared rule (`pageShareUrlFor`) from the AUTHORIZED
- * classroom's id, status, archive flag and slug, with PAGES_URL as the fallback
- * origin; null for a draft. Assistant and student rows are unchanged.
+ * classroom's id, status, archive flag and slug, and each row's slug, draft
+ * and public flags; null for a draft. Assistant and student rows are unchanged.
  *
  * `pageShareUrlFor` is faked here: what it decides is pinned in
  * packages/services/…/siteLinks.pageShareUrl.test.ts. This file pins the wiring.
@@ -81,7 +81,6 @@ beforeEach(() => {
     .mockResolvedValue((p: { id: string; is_draft: boolean }) =>
       p.is_draft ? null : `https://share.test/${p.id}`
     );
-  vi.stubEnv('PAGES_URL', 'https://pages.test/');
 });
 
 afterEach(() => {
@@ -105,24 +104,21 @@ describe('pages resource share_url', () => {
     }
   );
 
-  it('builds it from the authorized classroom and PAGES_URL, once per classroom', async () => {
+  it('builds it from the authorized classroom, once per classroom, from each row', async () => {
+    const build = vi.fn(() => 'https://share.test/x');
+    pageShareUrlFor.mockResolvedValue(build);
     await pagesResource.handler(VARS, ctxFor('OWNER'), URI);
     expect(pageShareUrlFor).toHaveBeenCalledTimes(1);
     expect(pageShareUrlFor).toHaveBeenCalledWith(
       { id: 'class-1', status: 'ACTIVE', is_archived: false },
-      'https://pages.test',
       'cs52-26f'
     );
-  });
-
-  it('is null on every row in production without PAGES_URL', async () => {
-    vi.stubEnv('PAGES_URL', '');
-    vi.stubEnv('NODE_ENV', 'production');
-    const result = (await pagesResource.handler(VARS, ctxFor('OWNER'), URI)) as {
-      pages: StaffRow[];
-    };
-    expect(result.pages.every(p => p.share_url === null)).toBe(true);
-    expect(pageShareUrlFor).not.toHaveBeenCalled();
+    expect(build).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'p-priv', is_draft: false, is_public: false })
+    );
+    expect(build).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'p-pub', is_draft: false, is_public: true })
+    );
   });
 
   it.each([['ASSISTANT'], ['STUDENT']] as const)(

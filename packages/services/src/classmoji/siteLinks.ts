@@ -245,17 +245,18 @@ export async function publicFormUrlFor(
  * reads a draft, and staff read it in the app).
  *
  * The hostname follows forms (`publicFormUrlFor`): the class site's canonical
- * origin when the site serves this classroom, else `fallbackOrigin`, the host
- * that serves the pages app.
+ * origin when the site serves this classroom, else the pages app (PAGES_URL).
+ * The path follows the site's own address rule (`sitePageAddress` in
+ * apps/pages):
  *
- * - With a serving site and a slug: the site's own page address,
- *   `{siteOrigin}/{slug}`. It serves a public page to anyone and a
- *   members-only one to members, sending anyone else to sign in.
- * - Otherwise, the pages app's canonical page address,
- *   `{fallbackOrigin}/{classroomSlug}/{pageId}`, with the same rule. That
- *   covers a page with no slug and one whose slug is a site path of the
- *   platform's own (`RESERVED_PAGE_SLUGS`, answered by a static site route,
- *   never by the page).
+ * - On a serving site, a public page with a slug: `{siteOrigin}/{slug}`.
+ * - On a serving site, any other page (members-only, no slug, or a slug that is
+ *   one of the site's own paths, `RESERVED_PAGE_SLUGS`): `{siteOrigin}/{pageId}`.
+ *   A members-only link may reach someone outside the class, and its id names
+ *   nothing; the site answers sign-in or 403 there for anyone who may not read
+ *   the page, as at the slug.
+ * - With no serving site: the pages app's `{PAGES_URL}/{classroomSlug}/{pageId}`,
+ *   which shows a public page to anyone and a members-only one to members.
  *
  * Returns a builder for the same reason `publicFormUrlFor` does: the hostname
  * is a property of the classroom, so it is resolved once and each page row is
@@ -263,17 +264,21 @@ export async function publicFormUrlFor(
  */
 export async function pageShareUrlFor(
   classroom: { id: string; status?: string; is_archived?: boolean },
-  fallbackOrigin: string,
   classroomSlug: string
-): Promise<(page: { id: string; slug: string | null; is_draft: boolean }) => string | null> {
+): Promise<
+  (page: { id: string; slug: string | null; is_draft: boolean; is_public: boolean }) => string | null
+> {
   const origin = await servingSiteOrigin(classroom);
-  const fallback = fallbackOrigin.replace(/\/+$/, '');
   return page => {
     if (page.is_draft) return null;
-    // Static site segments match in any case, so the reserved test does too.
-    if (origin && page.slug && !isReservedPageSlug(page.slug.toLowerCase())) {
-      return `${origin}/${encodeURIComponent(page.slug)}`;
+    if (!origin) {
+      return `${pagesUrl()}/${encodeURIComponent(classroomSlug)}/${encodeURIComponent(page.id)}`;
     }
-    return `${fallback}/${encodeURIComponent(classroomSlug)}/${encodeURIComponent(page.id)}`;
+    // Static site segments match in any case, so the reserved test does too.
+    const segment =
+      page.is_public && page.slug && !isReservedPageSlug(page.slug.toLowerCase())
+        ? page.slug
+        : page.id;
+    return `${origin}/${encodeURIComponent(segment)}`;
   };
 }

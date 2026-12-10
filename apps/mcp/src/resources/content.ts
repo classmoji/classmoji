@@ -107,18 +107,6 @@ interface PageRow {
   updated_at?: Date;
 }
 
-/**
- * The pages app's origin, the host of a page's canonical address. PAGES_URL is
- * read at call time; outside production it defaults to the local pages app.
- * Null in production without it, and then no page has a `share_url`.
- */
-function pagesAppOrigin(): string | null {
-  const base =
-    process.env.PAGES_URL?.trim() ||
-    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:7100');
-  return base ? base.replace(/\/+$/, '') : null;
-}
-
 export const pagesResource: ResourceDefinition = {
   name: 'pages',
   uriTemplate: 'classmoji://{org}/{slug}/pages',
@@ -139,13 +127,12 @@ export const pagesResource: ResourceDefinition = {
         slug?: string | null;
         is_archived?: boolean;
       };
-      const origin = pagesAppOrigin();
       const [pages, shareUrlFor] = await Promise.all([
         ClassmojiService.page.findByClassroomId(classroomId) as Promise<PageRow[]>,
         // The editor's Copy link rule (`pageShareUrlFor`), resolved once for
         // the classroom and applied per row.
-        origin && classroomSlug
-          ? pageShareUrlFor({ id: classroomId, status, is_archived }, origin, classroomSlug)
+        classroomSlug
+          ? pageShareUrlFor({ id: classroomId, status, is_archived }, classroomSlug)
           : null,
       ]);
       return {
@@ -160,7 +147,12 @@ export const pagesResource: ResourceDefinition = {
           menu_order: p.menu_order ?? null,
           updated_at: p.updated_at ?? null,
           share_url: shareUrlFor
-            ? shareUrlFor({ id: p.id, slug: p.slug ?? null, is_draft: p.is_draft ?? false })
+            ? shareUrlFor({
+                id: p.id,
+                slug: p.slug ?? null,
+                is_draft: p.is_draft ?? false,
+                is_public: p.is_public ?? false,
+              })
             : null,
         })),
       };

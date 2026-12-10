@@ -139,8 +139,13 @@ describe('page editor window loader', () => {
     vi.stubEnv('PAGES_URL', 'https://pages.test');
     mocks.findById.mockResolvedValue({ ...BASE_PAGE, slug: 'syllabus' });
     const data = await call(loader);
-    expect(mocks.pageShareUrlFor).toHaveBeenCalledWith(CLASSROOM, 'https://pages.test', 'cs1');
-    expect(mocks.shareUrl).toHaveBeenCalledWith({ id: 'p-1', slug: 'syllabus', is_draft: false });
+    expect(mocks.pageShareUrlFor).toHaveBeenCalledWith(CLASSROOM, 'cs1');
+    expect(mocks.shareUrl).toHaveBeenCalledWith({
+      id: 'p-1',
+      slug: 'syllabus',
+      is_draft: false,
+      is_public: true,
+    });
     expect(data.page.shareUrl).toBe('https://cs1.site.test/p-1');
     expect(data.pagesUrl).toBe('https://pages.test');
   });
@@ -149,7 +154,12 @@ describe('page editor window loader', () => {
     mocks.findById.mockResolvedValue({ ...BASE_PAGE, slug: null, is_draft: true });
     const data = await call(loader);
     expect(data.page.status).toBe('draft');
-    expect(mocks.shareUrl).toHaveBeenCalledWith({ id: 'p-1', slug: null, is_draft: false });
+    expect(mocks.shareUrl).toHaveBeenCalledWith({
+      id: 'p-1',
+      slug: null,
+      is_draft: false,
+      is_public: true,
+    });
     expect(data.page.shareUrl).toBe('https://cs1.site.test/p-1');
   });
 

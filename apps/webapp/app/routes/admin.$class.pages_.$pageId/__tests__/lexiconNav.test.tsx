@@ -173,6 +173,21 @@ describe('the page editor window on the Lexicon page', () => {
     expect(avatars()).not.toBeNull();
   });
 
+  it("hides Copy link while the frame is on another page this loader has not caught up with", async () => {
+    await mount();
+    expect(copyLink()).not.toBeNull();
+    send({
+      type: 'classmoji:page-nav',
+      classroomSlug: 'cs52',
+      pageId: 'p-2',
+      pageSlug: null,
+      title: 'Week 2',
+    });
+    expect(crumb()).toBe('Week 2');
+    // The loader data still names p-1: its link is not Week 2's.
+    expect(copyLink()).toBeNull();
+  });
+
   it("ignores another classroom's Lexicon nav", async () => {
     await mount();
     send({ ...LEXICON_NAV, classroomSlug: 'cs99' });

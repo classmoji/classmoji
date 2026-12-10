@@ -137,9 +137,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // rule the MCP's `share_url` reads too). Built as if published: the button
   // shows by the status the header displays, which changes before this loader
   // runs again, so a page switched from Draft has its link at once.
-  const pagesUrl = process.env.PAGES_URL || 'http://localhost:7100';
-  const shareUrlFor = await pageShareUrlFor(classroom, pagesUrl, classroom.slug);
-  const shareUrl = shareUrlFor({ id: page.id, slug: page.slug ?? null, is_draft: false });
+  const shareUrlFor = await pageShareUrlFor(classroom, classroom.slug);
+  const shareUrl = shareUrlFor({
+    id: page.id,
+    slug: page.slug ?? null,
+    is_draft: false,
+    is_public: page.is_public,
+  });
 
   return {
     page: {
@@ -152,7 +156,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       createdBy: page.creator?.name ?? null,
       linkedTo,
     },
-    pagesUrl,
+    pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
     module: assignment ? null : module,
     assignment,
   };
@@ -202,10 +206,6 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       ? pending('show_in_student_menu') === 'true'
       : page.showInStudentMenu;
 
-  // The page's shareable address: the browser's address bar shows this admin
-  // screen, not the page. Shown for a Public or Private page (Private copies
-  // the members-only link), never for a Draft, by the status displayed above.
-  const shareUrl = status === 'draft' ? null : page.shareUrl;
   const callout = useCallout();
   const copyLink = async (url: string) => {
     try {
@@ -273,6 +273,13 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   useEffect(() => setLexiconTitle(null), [page.id]);
   const onLexicon = lexiconTitle !== null;
   useAskMojiViewing(onLexicon ? null : { kind: 'page', id: current.pageId, title: current.title });
+
+  // The page's shareable address: the browser's address bar shows this admin
+  // screen, not the page. Shown for a Public or Private page (Private copies
+  // the members-only link), never for a Draft, by the status displayed above;
+  // and not while the frame has moved to another page and this loader has not
+  // caught up, when it would still be the last page's.
+  const shareUrl = status === 'draft' || current.pageId !== page.id ? null : page.shareUrl;
 
   // The page's cover, drawn behind the whole screen's chrome. The editor frame
   // owns it (add, change, reposition, remove) and sends it out.
