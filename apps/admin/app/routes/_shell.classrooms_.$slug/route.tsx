@@ -1,6 +1,7 @@
 import { Form, Link, useFetcher, useLoaderData, useSearchParams } from 'react-router';
 import { IconAlertTriangle } from '@tabler/icons-react';
-import { Pill } from '@classmoji/ui-components';
+import { Chip, Pill } from '@classmoji/ui-components';
+import type { ChipHue } from '@classmoji/ui-components';
 import {
   Avatar,
   Empty,
@@ -250,10 +251,10 @@ const PeopleTab = ({ data }: { data: Extract<Data, { people: unknown }> }) => {
   );
 };
 
-const TYPE_CHIP: Record<string, string> = {
-  REPO: 'chip chip-asgn',
-  QUIZ: 'chip chip-quiz',
-  FORM: 'chip chip-form',
+const TYPE_HUE: Record<string, ChipHue> = {
+  REPO: 'amber',
+  QUIZ: 'mint',
+  FORM: 'orchid',
 };
 const TYPE_LABEL: Record<string, string> = {
   REPO: 'Repo',
@@ -280,9 +281,9 @@ const CourseworkTab = ({ data }: { data: Extract<Data, { coursework: unknown }> 
                 {m.assignments.map(a => (
                   <tr key={a.id} className="border-t border-line">
                     <td className="py-1.5 pr-3 w-16">
-                      <span className={TYPE_CHIP[a.type] ?? 'chip chip-ghost'}>
+                      <Chip hue={TYPE_HUE[a.type] ?? 'neutral'}>
                         {TYPE_LABEL[a.type] ?? a.type}
-                      </span>
+                      </Chip>
                     </td>
                     <td className="py-1.5 pr-3 text-ink-1">
                       {a.title}
