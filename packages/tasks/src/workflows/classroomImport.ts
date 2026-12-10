@@ -526,8 +526,8 @@ export const importLexiconTask = task({
  * (`ImportLinkContext.terms`), from the job's lexicon phase:
  *  - absent (a job made before the lexicon was copied): undefined, and the
  *    marks are pushed as they were;
- *  - skipped (the lexicon not asked for): an empty map, so every mark is
- *    dropped and its text kept;
+ *  - skipped (the lexicon not asked for, or a source with no terms): an
+ *    empty map, so every mark is dropped and its text kept;
  *  - otherwise the copied terms (`id_maps.lexicon_terms`, keys lower case).
  */
 export function importTermMap(progress: ImportProgress): ReadonlyMap<string, string> | undefined {
@@ -740,7 +740,7 @@ export const importContentTask = task({
         });
         // "Appears on" for the copied terms, from the pushed pages.
         if (job.progress.phases.lexicon?.status === 'done' && clone.termUses && pagePlan) {
-          await recordImportedTermUses({
+          await recordCopiedPageTermUses({
             classroomId: job.classroom_id,
             sourcePages: pagePlan.sourceRows,
             pages: writer.progress.id_maps?.pages ?? {},
@@ -1257,16 +1257,22 @@ export async function importPageRows({
   return created;
 }
 
+/** The warning when the copied pages' term uses could not be recorded. */
+export const TERM_USES_WARNING = 'lexicon: the pages each copied term appears on were not recorded';
+
+/** The warning when the copied terms' modules could not be filled in. */
+export const TERM_MODULES_WARNING = 'lexicon: the modules of some copied terms were not filled in';
+
 /**
  * The copied pages' term uses ("Appears on"), from the term ids each pushed
  * page marks (`clone.termUses`, by `content_path`): every source page with a
  * row in the new class, those an earlier attempt made included, since that
  * attempt may have stopped before it recorded them. Each page's uses are
  * replaced (`ClassmojiService.lexiconImport.recordImportedTermUses`). A
- * failure is one warning: the pages are copied, and a page's uses are written
- * again at its next save.
+ * failure is one warning, in fixed text: the pages are copied, and a page's
+ * uses are written again at its next save.
  */
-export async function recordImportedTermUses({
+export async function recordCopiedPageTermUses({
   classroomId,
   sourcePages,
   pages,
@@ -1287,7 +1293,7 @@ export async function recordImportedTermUses({
     await ClassmojiService.lexiconImport.recordImportedTermUses({ classroomId, uses });
   } catch (error: unknown) {
     logger.error('import: term uses not recorded', { classroomId, error: errText(error) });
-    warn(`lexicon: the pages each copied term appears on were not recorded: ${errText(error)}`);
+    warn(TERM_USES_WARNING);
   }
 }
 
@@ -1529,16 +1535,25 @@ export const importModulesTask = task({
     writer.mergeIdMaps(summary.id_maps);
     // The copied terms whose module had no copy when the lexicon phase ran:
     // now every copied module does. Only the import's own terms, and only
-    // those still without one (idempotent).
+    // those still without one (idempotent). A failure is one warning, in
+    // fixed text, and the modules phase still finishes.
     const lexiconTerms = job.progress.id_maps?.lexicon_terms ?? {};
     if (Object.keys(lexiconTerms).length > 0) {
-      await ClassmojiService.lexiconImport.placeImportedTermModules({
-        sourceClassroomId: job.source_classroom_id,
-        targetClassroomId: job.classroom_id,
-        terms: lexiconTerms,
-        modules: writer.progress.id_maps?.modules ?? {},
-        deriveId: sourceId => importedContentId(job.id, 'term', sourceId),
-      });
+      try {
+        await ClassmojiService.lexiconImport.placeImportedTermModules({
+          sourceClassroomId: job.source_classroom_id,
+          targetClassroomId: job.classroom_id,
+          terms: lexiconTerms,
+          modules: writer.progress.id_maps?.modules ?? {},
+          deriveId: sourceId => importedContentId(job.id, 'term', sourceId),
+        });
+      } catch (error: unknown) {
+        logger.error('import: copied terms’ modules not filled in', {
+          classroomId: job.classroom_id,
+          error: errText(error),
+        });
+        writer.addWarnings([TERM_MODULES_WARNING]);
+      }
     }
     if (summary.quizzes > 0) {
       writer.mergeCounts({ quizzes: (writer.progress.counts?.quizzes ?? 0) + summary.quizzes });

@@ -71,7 +71,8 @@ vi.mock('@classmoji/services', async () => {
   };
 });
 
-const { importContentTask, importTermMap } = await import('../classroomImport.ts');
+const { importContentTask, importTermMap, TERM_USES_WARNING } =
+  await import('../classroomImport.ts');
 const { importedContentId } = await import('../../helpers/importContentPlan.ts');
 
 const runTask = (importContentTask as unknown as { run: (p: unknown) => Promise<unknown> }).run;
@@ -239,6 +240,30 @@ describe('importContentTask: the pages\u2019 term marks', () => {
         { pageId: importedContentId('job-1', 'page', 'page-2'), termIds: [] },
       ],
     });
+  });
+
+  it('a failed record is one warning in fixed text, and the pages are still copied', async () => {
+    jobWith({
+      phases: { lexicon: { status: 'done' } },
+      id_maps: { lexicon_terms: { [TERM]: COPY } },
+    });
+    clone.cloneContentRepo.mockResolvedValue({
+      pushed: true,
+      rewritten: 1,
+      files: 3,
+      copied: new Set<string>(),
+      termUses: new Map([['pages/example-page', [COPY]]]),
+    });
+    lexiconImport.recordImportedTermUses.mockRejectedValue(
+      new Error('connection to db-internal.example refused')
+    );
+
+    await runTask({ importJobId: 'job-1' });
+
+    const written = JSON.stringify(db.importJob.update.mock.calls);
+    expect(written).toContain(TERM_USES_WARNING);
+    expect(written).not.toContain('db-internal.example');
+    expect(db.page.create).toHaveBeenCalledTimes(2);
   });
 
   it('drops every mark when the lexicon is not copied, even with no target slug', async () => {

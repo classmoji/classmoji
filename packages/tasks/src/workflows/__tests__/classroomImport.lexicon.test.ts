@@ -70,6 +70,7 @@ const {
   importLexiconTask,
   importModulesTask,
   importLinksTask,
+  TERM_MODULES_WARNING,
 } = await import('../classroomImport.ts');
 const { importedContentId } = await import('../../helpers/importContentPlan.ts');
 
@@ -118,7 +119,7 @@ const jobWith = (
 const progressOf = () =>
   jobRow?.progress as {
     phases: Record<string, { status: string; summary?: string }>;
-    id_maps?: { lexicon_terms?: Record<string, string> };
+    id_maps?: { lexicon_terms?: Record<string, string>; modules?: Record<string, string> };
     counts?: Record<string, number>;
   };
 
@@ -245,6 +246,25 @@ describe('import-modules: the copied terms’ modules', () => {
       modules: { 'm-1': 'm-1-copy', 'm-2': 'm-2-copy' },
     });
     expect(args.deriveId('t-1')).toBe(importedContentId('job-1', 'term', 't-1'));
+  });
+
+  it('a failed fill-in is one warning in fixed text, and the modules phase still finishes', async () => {
+    jobRow = jobWith(
+      withIdMaps(buildInitialProgress({ modules: true }), {
+        modules: { 'm-1': 'm-1-copy' },
+        lexicon_terms: { 't-1': 'c-1' },
+      })
+    );
+    importModules.mockResolvedValue(summary);
+    lexiconImport.placeImportedTermModules.mockRejectedValueOnce(
+      new Error('connection to db-internal.example refused')
+    );
+
+    await run(importModulesTask, { importJobId: 'job-1' });
+
+    expect(jobRow?.warnings).toEqual([TERM_MODULES_WARNING]);
+    expect(progressOf().phases.modules).toMatchObject({ status: 'done' });
+    expect(progressOf().id_maps?.modules).toEqual({ 'm-1': 'm-1-copy', 'm-2': 'm-2-copy' });
   });
 
   it('does nothing for a job that copied no terms', async () => {

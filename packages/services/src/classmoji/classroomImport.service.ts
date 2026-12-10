@@ -71,7 +71,7 @@ import {
 } from './classroomImportRequest.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
 import { loadImportSource } from './classroomCreateOptions.service.ts';
-import { importPlanLines } from './importPlanLines.ts';
+import { importPlanLines, lexiconLeftNoteDue } from './importPlanLines.ts';
 import { groupTemplateRefs } from '@classmoji/utils/import-templates';
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as entitlementService from './entitlement.service.ts';
@@ -340,17 +340,20 @@ export async function prepare(
 /**
  * The phases an import hands to the background task, from what it copies:
  * template copies only when repositories were actually cloned (there is
- * nothing to duplicate or relink otherwise), the lexicon, pages, decks and
- * modules whenever they were asked for. The media library's phase has no switch of
- * its own: it comes with the pages or decks (`run` sizes it from the source's
- * library), so it never starts a run alone.
+ * nothing to duplicate or relink otherwise), the lexicon only from a source
+ * with terms (`sourceHasTerms`), pages, decks and modules whenever they were
+ * asked for. The media library's phase has no switch of its own: it comes
+ * with the pages or decks (`run` sizes it from the source's library), so it
+ * never starts a run alone. The plan and the commit both read it, so the dry
+ * run predicts the job.
  */
 export const backgroundPhases = (
   contentSelections: Record<string, boolean>,
-  repositoriesCopied: number
+  repositoriesCopied: number,
+  sourceHasTerms: boolean
 ) => ({
   templates: !!contentSelections.duplicateTemplates && repositoriesCopied > 0,
-  lexicon: !!contentSelections.lexicon,
+  lexicon: !!contentSelections.lexicon && sourceHasTerms,
   pages: !!contentSelections.pages,
   slides: !!contentSelections.slides,
   modules: !!contentSelections.modules,
@@ -531,7 +534,9 @@ export async function planImport(
   // only by the background run: none where it cannot run.
   const backgroundAvailable = isTriggerConfigured();
   const inBackground = (selected: boolean | undefined) => backgroundAvailable && !!selected;
-  const runsInBackground = Object.values(backgroundPhases(content, picked.length)).some(Boolean);
+  const runsInBackground = Object.values(
+    backgroundPhases(content, picked.length, source._count.lexicon_terms > 0)
+  ).some(Boolean);
   // The media phase comes with the pages or decks (`run` sizes it so).
   const mediaFiles =
     inBackground(content.pages) || inBackground(content.slides)
@@ -834,6 +839,14 @@ export async function run({
   let linkCopyFailed = false;
   /** Whether this request's own ordering failed (the links phase may redo it). */
   let moduleOrderFailed = false;
+  /**
+   * The source's lexicon terms, read when the Lexicon switch is on: the
+   * lexicon phase runs only for a source with some (`backgroundPhases`).
+   * Null when the read failed: the phase runs then, and copies what there is.
+   */
+  let sourceTerms: number | null = 0;
+  /** The source's pages, when the lexicon note read them (reused to size the bar). */
+  let sourcePageCount: number | null = null;
 
   if (importRequested && sourceClassroomId) {
     if (anyConfigSelected) {
@@ -968,17 +981,39 @@ export async function run({
       if (note) importWarnings.push(note);
     }
 
-    // Pages copied without the lexicon lose their term marks (the content
-    // phase drops them): said where the plan says it (`importPlanLines`), for
-    // a source with terms. A failed count says nothing: the note only explains.
-    if (contentSelections.pages && !contentSelections.lexicon && isTriggerConfigured()) {
-      const sourceTerms = await getPrisma()
+    // The source's lexicon, read once for its two rules. With the switch on,
+    // the phase runs only for a source with terms. With it off, pages copied
+    // lose their term marks (the content phase drops them), said by the
+    // plan's rule (`lexiconLeftNoteDue`); a failed read says nothing there:
+    // the note only explains.
+    if (contentSelections.lexicon) {
+      sourceTerms = await getPrisma()
         .lexiconTerm.count({ where: { classroom_id: sourceClassroomId } })
         .catch((error: unknown) => {
-          console.error('Term count for the lexicon note failed:', error);
-          return 0;
+          console.error('Term count for the lexicon phase failed:', error);
+          return null;
         });
-      if (sourceTerms > 0) importWarnings.push(LEXICON_LEFT_NOTE);
+    } else if (contentSelections.pages && isTriggerConfigured()) {
+      const counts = await Promise.all([
+        getPrisma().lexiconTerm.count({ where: { classroom_id: sourceClassroomId } }),
+        getPrisma().page.count({ where: { classroom_id: sourceClassroomId } }),
+      ]).catch((error: unknown) => {
+        console.error('Counts for the lexicon note failed:', error);
+        return null;
+      });
+      if (counts) sourcePageCount = counts[1];
+      if (
+        counts &&
+        lexiconLeftNoteDue({
+          backgroundAvailable: isTriggerConfigured(),
+          pagesSelected: !!contentSelections.pages,
+          lexiconSelected: !!contentSelections.lexicon,
+          sourceTerms: counts[0],
+          sourcePages: counts[1],
+        })
+      ) {
+        importWarnings.push(LEXICON_LEFT_NOTE);
+      }
     }
 
     // The quizzes in no module (no assignment), wherever quizzes are copied,
@@ -1149,7 +1184,11 @@ export async function run({
     pages: wantsPages,
     slides: wantsSlides,
     modules: wantsModules,
-  } = backgroundPhases(contentSelections, importResult?.repositories.length ?? 0);
+  } = backgroundPhases(
+    contentSelections,
+    importResult?.repositories.length ?? 0,
+    sourceTerms !== 0
+  );
   const hasBackgroundWork =
     importRequested &&
     !!sourceClassroomId &&
@@ -1181,7 +1220,8 @@ export async function run({
     // re-reports the real total when each phase begins.
     const [sourcePages, sourceSlides, sourceMedia, templateRows] = await Promise.all([
       wantsPages
-        ? getPrisma().page.count({ where: { classroom_id: sourceClassroomId } })
+        ? (sourcePageCount ??
+          getPrisma().page.count({ where: { classroom_id: sourceClassroomId } }))
         : Promise.resolve(0),
       wantsSlides
         ? getPrisma().slide.count({ where: { classroom_id: sourceClassroomId } })

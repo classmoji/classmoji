@@ -667,6 +667,17 @@ describe('rewriteImportedLinks: term marks', () => {
     expect(termIdsInBlocks(blocksOf(out))).toEqual([COPY_A]);
   });
 
+  it('reads no ids, and never throws, for a page too deeply nested to walk', () => {
+    const depth = 20_000;
+    const open = '{"type":"paragraph","props":{},"content":[],"children":[';
+    const deep =
+      `{"blocks":[${open.repeat(depth)}${JSON.stringify(page().blocks[0])}` +
+      `${']}'.repeat(depth)}]}`;
+    expect(termIdsInPageContent(deep)).toEqual([]);
+    // Not a page document either way.
+    expect(termIdsInPageContent('{"term": 1')).toEqual([]);
+  });
+
   it('never reads a deck for term marks', () => {
     const deck = JSON.stringify({ slides: [{ html: '<p>"term": 1</p>' }] });
     expect(

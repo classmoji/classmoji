@@ -31,8 +31,8 @@ export interface ImportPlanLinesSelection {
     repositories?: ReadonlyArray<
       NonNullable<ImportQuizCountSource['repositories']>[number] & { template?: string | null }
     >;
-    /** The source's counts: its lexicon terms (absent counts as none) among them. */
-    _count?: { lexicon_terms?: number; [kind: string]: number | undefined };
+    /** The source's counts: its pages and lexicon terms (absent counts as none) among them. */
+    _count?: { pages?: number; lexicon_terms?: number; [kind: string]: number | undefined };
   };
   /** The picked repositories of the source, by id, in the order picked. */
   selectedModules: ReadonlyMap<string, { includeQuizzes?: boolean }>;
@@ -57,10 +57,31 @@ export interface ImportPlanLinesSelection {
 }
 
 /**
+ * Whether an import says `LEXICON_LEFT_NOTE`: it copies pages (switched on,
+ * the background available, the source has some) without the lexicon, from a
+ * source that has terms. The one rule the plan (`importPlanLines`) and the
+ * commit (`classroomImport.run`) read.
+ */
+export function lexiconLeftNoteDue(selection: {
+  backgroundAvailable: boolean;
+  pagesSelected: boolean;
+  lexiconSelected: boolean;
+  sourcePages: number;
+  sourceTerms: number;
+}): boolean {
+  return (
+    selection.backgroundAvailable &&
+    selection.pagesSelected &&
+    selection.sourcePages > 0 &&
+    !selection.lexiconSelected &&
+    selection.sourceTerms > 0
+  );
+}
+
+/**
  * The quizzes-left note (none for a selection that asks for no coursework, or
- * where quiz import is not offered); the lexicon note, where the pages are
- * copied (switched on, the background available) without the lexicon from a
- * source that has terms; and, where the template copies run
+ * where quiz import is not offered); the lexicon note (`lexiconLeftNoteDue`);
+ * and, where the template copies run
  * (switched on, a repository of the source picked, the background
  * available): the general line when at least one template is read through an
  * installation (`templateNote`), and the warning of each template none reads
@@ -96,13 +117,15 @@ export function importPlanLines(selection: ImportPlanLinesSelection): {
         featuresSelected: selection.featuresSelected,
       })
     ),
-    lexiconLeft:
-      selection.backgroundAvailable &&
-      selection.pagesSelected &&
-      !selection.lexiconSelected &&
-      (source._count?.lexicon_terms ?? 0) > 0
-        ? LEXICON_LEFT_NOTE
-        : null,
+    lexiconLeft: lexiconLeftNoteDue({
+      backgroundAvailable: selection.backgroundAvailable,
+      pagesSelected: selection.pagesSelected,
+      lexiconSelected: selection.lexiconSelected,
+      sourcePages: source._count?.pages ?? 0,
+      sourceTerms: source._count?.lexicon_terms ?? 0,
+    })
+      ? LEXICON_LEFT_NOTE
+      : null,
     templateNote: forecast.readable > 0 ? TEMPLATE_COPY_PLAN_NOTE : null,
     templateLines: forecast.warnings,
   };

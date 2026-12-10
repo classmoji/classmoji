@@ -16,7 +16,8 @@
  * the repo-URL and media rewrites.
  */
 import { remapPageReferences } from '@classmoji/page-schema/references';
-import { hasTermStyles, isTermId, remapTermMarks, termIdsInBlocks } from '@classmoji/utils';
+import { isTermId, remapTermMarks, termIdsInBlocks } from '@classmoji/utils';
+import { parseBlocksStrict } from './pageContentJson.ts';
 
 export interface ImportLinkContext {
   /**
@@ -41,7 +42,8 @@ export interface ImportLinkContext {
    * uuids). Set, every page's term marks are rewritten: a mark naming a term
    * in it is repointed, every other mark (a term not copied, a malformed
    * value) is dropped and its text kept, since a term id resolves only in its
-   * own classroom. Empty drops every mark (pages copied without the lexicon).
+   * own classroom. Empty drops every mark (pages copied without the lexicon,
+   * or from a source with no terms).
    * Absent: marks are pushed as they were (a job made before the lexicon was
    * copied).
    */
@@ -470,22 +472,19 @@ export function rewriteImportedLinks(
 
 /**
  * The term ids a pushed page document marks (`termIdsInBlocks` over its
- * blocks, the `{ blocks }` wrapper or a bare array), as written; none for
- * text that is not a page document. What the import records as the copied
- * page's term uses.
+ * blocks, the `{ blocks }` wrapper or a bare array, read by
+ * `parseBlocksStrict`), as written. None for text that is not a page
+ * document, and none for one too deeply nested to walk: never throws. What
+ * the import records as the copied page's term uses.
  */
 export function termIdsInPageContent(text: string): string[] {
   if (!TERM_KEY_RE.test(text)) return [];
-  let parsed: unknown;
+  const blocks = parseBlocksStrict(text);
+  if (!blocks) return [];
   try {
-    parsed = JSON.parse(text);
+    return termIdsInBlocks(blocks);
   } catch {
+    // Nested past the stack: no uses, and the page is copied as it is.
     return [];
   }
-  const blocks = Array.isArray(parsed)
-    ? parsed
-    : isObject(parsed) && Array.isArray(parsed.blocks)
-      ? parsed.blocks
-      : null;
-  return blocks && hasTermStyles(blocks) ? termIdsInBlocks(blocks) : [];
 }
