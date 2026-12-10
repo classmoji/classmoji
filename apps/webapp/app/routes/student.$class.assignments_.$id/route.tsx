@@ -4,7 +4,6 @@ import { Link, redirect, useLocation, useNavigate } from 'react-router';
 import { Dropdown } from 'antd';
 import { navFromItem } from '~/utils/navFrom';
 import {
-  IconChevronLeft,
   IconChevronDown,
   IconExternalLink,
   IconFileText,
@@ -13,6 +12,7 @@ import {
 import { ClassmojiService } from '@classmoji/services';
 import { openToStudents } from '@classmoji/utils';
 import type { Route } from './+types/route';
+import { BackButton } from '~/components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { gitContextFor } from '~/utils/gitWeb';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -140,9 +140,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // isn't repeated: it's already the content below.
   const linked = wantsPage
     ? courseworkMaterials(
-        (await ClassmojiService.studentCoursework.linkedMaterials(classroom.id, [assignment.id])).get(
-          assignment.id
-        ),
+        (
+          await ClassmojiService.studentCoursework.linkedMaterials(classroom.id, [assignment.id])
+        ).get(assignment.id),
         classSlug
       )
     : [];
@@ -324,14 +324,12 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
         aria-label="Breadcrumb"
         className="flex items-center gap-1.5 mt-2 mb-3 text-sm text-gray-500 dark:text-gray-400 flex-wrap"
       >
-        <button
-          type="button"
+        <BackButton
           onClick={() => navigate(backTo)}
+          label={`Back to ${backLabel}`}
+          size={16}
           className="hover:text-gray-800 dark:hover:text-gray-200"
-          aria-label={`Back to ${backLabel}`}
-        >
-          <IconChevronLeft size={16} className="shrink-0" />
-        </button>
+        />
         <Link to={backTo} className="hover:text-gray-800 dark:hover:text-gray-200">
           {backLabel}
         </Link>
@@ -415,9 +413,9 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
                 baseline (which the outer span aligns to instead). */}
             <span className="inline-flex items-center gap-1">
               {hasReleasedGrade ? (
-                repo!.grades.slice(0, 4).map((g, idx) => (
-                  <Emoji key={g.id ?? idx} emoji={g.emoji} fontSize={16} />
-                ))
+                repo!.grades
+                  .slice(0, 4)
+                  .map((g, idx) => <Emoji key={g.id ?? idx} emoji={g.emoji} fontSize={16} />)
               ) : (
                 <span className="text-ink-1 font-medium">Pending</span>
               )}

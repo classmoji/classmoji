@@ -1,14 +1,25 @@
 import { Link, useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
-import { App, Table, Tag, Tooltip, Badge, Space, Modal, Select, Spin, Button as AntButton } from 'antd';
+import {
+  App,
+  Table,
+  Tag,
+  Tooltip,
+  Badge,
+  Space,
+  Modal,
+  Select,
+  Spin,
+  Button as AntButton,
+} from 'antd';
 import { useCallout, Button } from '@classmoji/ui-components';
-import { IconEye, IconClock, IconTrophy, IconChevronLeft } from '@tabler/icons-react';
+import { IconEye, IconClock, IconTrophy } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { TrophyOutlined, PlayCircleOutlined, ClearOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
-import { UserThumbnailView, SectionHeader, QuizLateWaiverButton } from '~/components';
+import { BackButton, UserThumbnailView, SectionHeader, QuizLateWaiverButton } from '~/components';
 import Emoji from '~/components/ui/display/Emoji';
 import {
   CountedEmoji,
@@ -889,18 +900,11 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <div className="flex items-center gap-2 min-w-0">
-          <Button
-            variant="ghost"
-            className="text-gray-600! hover:text-gray-900! dark:text-gray-100! dark:hover:text-white!"
+          <BackButton
             onClick={() => navigate(backTo)}
-            aria-label={`Back to ${backLabel.toLowerCase()}`}
-          >
-            <IconChevronLeft size={20} />
-          </Button>
-          <Link
-            to={backTo}
-            className="text-sm text-ink-2 hover:text-ink-1 shrink-0"
-          >
+            label={`Back to ${backLabel.toLowerCase()}`}
+          />
+          <Link to={backTo} className="text-sm text-ink-2 hover:text-ink-1 shrink-0">
             {backLabel}
           </Link>
           <span className="text-ink-3 shrink-0">/</span>

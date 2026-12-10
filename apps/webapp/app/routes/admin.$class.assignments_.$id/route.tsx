@@ -3,13 +3,13 @@ import { Button } from '@classmoji/ui-components';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconEyeOff, IconRobot } from '@tabler/icons-react';
+import { IconEyeOff, IconRobot } from '@tabler/icons-react';
 import IconMore from '~/components/ui/buttons/IconMore';
 import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { SearchInput, SegmentedControl } from '~/components';
+import { BackButton, SearchInput, SegmentedControl } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import GradesReleasedControl, {
   pendingGradeRelease,
@@ -432,14 +432,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
         aria-label="Breadcrumb"
         className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
       >
-        <button
-          type="button"
-          onClick={() => navigate(backTo)}
-          className="hover:text-ink-1"
-          aria-label={`Back to ${backLabel.toLowerCase()}`}
-        >
-          <IconChevronLeft size={18} />
-        </button>
+        <BackButton onClick={() => navigate(backTo)} label={`Back to ${backLabel.toLowerCase()}`} />
         <Link to={backTo} className="hover:text-ink-1">
           {backLabel}
         </Link>

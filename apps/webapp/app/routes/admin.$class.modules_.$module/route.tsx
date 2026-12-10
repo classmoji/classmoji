@@ -6,7 +6,6 @@ import { useEffect, useState } from 'react';
 import { data, useFetcher, useNavigate, useParams } from 'react-router';
 import { Tag, Popconfirm, Switch, Tooltip, Button as AntButton } from 'antd';
 import {
-  IconChevronLeft,
   IconStack2,
   IconPencil,
   IconTrash,
@@ -17,6 +16,7 @@ import {
 import { Button } from '@classmoji/ui-components';
 
 import { ClassmojiService } from '@classmoji/services';
+import { BackButton } from '~/components';
 import FolderTabs from '~/components/ui/FolderTabs';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import AddContentItemModal from '~/components/features/modules/AddContentItemModal';
@@ -310,14 +310,10 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
       {/* Header */}
       <div className="flex items-center justify-between mt-2 mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-2 text-ink-2">
-          <button
-            type="button"
+          <BackButton
             onClick={() => navigate(`/admin/${classSlug}/modules`)}
-            className="hover:text-ink-1"
-            aria-label="Back to modules"
-          >
-            <IconChevronLeft size={18} />
-          </button>
+            label="Back to modules"
+          />
           <IconStack2 size={18} className="text-gray-400" />
           <button
             type="button"

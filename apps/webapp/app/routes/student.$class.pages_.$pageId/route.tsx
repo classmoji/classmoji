@@ -1,10 +1,11 @@
 import { useCallback, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
+import { IconChevronRight } from '@tabler/icons-react';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
 import { loadPagesNav } from '~/utils/pagesNav.server';
+import { BackButton } from '~/components';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import { PageViewPanel, sitePageUrl, type PageNavMessage } from '~/components/features/pages';
 
@@ -105,7 +106,8 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
     ? `/${rolePrefix}/${classSlug}/assignments/${assignment.id}${assignment.from ? `?from=${assignment.from}` : ''}`
     : null;
   const crumbPath =
-    assignmentPath ?? (module ? `/${rolePrefix}/${classSlug}/modules` : `/${rolePrefix}/${classSlug}/pages`);
+    assignmentPath ??
+    (module ? `/${rolePrefix}/${classSlug}/modules` : `/${rolePrefix}/${classSlug}/pages`);
 
   const [current, setCurrent] = useState({ pageId: page.id, title: page.title });
   const onNav = useCallback(
@@ -130,15 +132,16 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
         aria-label="Breadcrumb"
         className="flex items-center gap-1.5 mt-2 mb-4 text-sm text-gray-500 dark:text-gray-400 flex-wrap"
       >
-        <button
-          type="button"
+        <BackButton
           onClick={() => navigate(crumbPath)}
+          label={assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'}
+          size={16}
           className="hover:text-gray-800 dark:hover:text-gray-200"
-          aria-label={assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'}
+        />
+        <Link
+          to={crumbPath}
+          className="hover:text-gray-800 dark:hover:text-gray-200 truncate max-w-[16rem]"
         >
-          <IconChevronLeft size={16} className="shrink-0" />
-        </button>
-        <Link to={crumbPath} className="hover:text-gray-800 dark:hover:text-gray-200 truncate max-w-[16rem]">
           {assignment ? assignment.title : module ? 'Modules' : 'Pages'}
         </Link>
         {!assignment && module && (

@@ -1,12 +1,12 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { IconChevronDown, IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
+import { IconChevronDown, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { Dropdown, Select, Switch, Tag } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
-import { RecentViewers } from '~/components';
+import { BackButton, RecentViewers } from '~/components';
 import { RecentViewersContext } from '~/components/layout/navigation/CommonLayout';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import {
@@ -423,25 +423,19 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       >
         {/* The header's text is in its final place and ink from the first frame, with or
             without a cover: it doesn't animate when one arrives. */}
-        <div
-          className={`cm-cover-glass relative z-10 w-full pt-1 pb-px ${cover ? 'px-4' : ''}`}
-        >
+        <div className={`cm-cover-glass relative z-10 w-full pt-1 pb-px ${cover ? 'px-4' : ''}`}>
           <div className="flex items-start justify-between gap-3">
             {/* Breadcrumb, as on a repository's detail page */}
             <nav
               aria-label="Breadcrumb"
               className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
             >
-              <button
-                type="button"
+              <BackButton
                 onClick={() => navigate(crumbPath)}
-                className="hover:text-ink-1"
-                aria-label={
+                label={
                   assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'
                 }
-              >
-                <IconChevronLeft size={18} />
-              </button>
+              />
               <Link to={crumbPath} className="hover:text-ink-1 truncate max-w-[16rem]">
                 {assignment ? assignment.title : module ? 'Modules' : 'Pages'}
               </Link>

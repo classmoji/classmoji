@@ -1,4 +1,5 @@
 // UI Components
+import BackButton from './ui/buttons/BackButton';
 import ButtonNew from './ui/buttons/ButtonNew';
 import ExternalLink from './ui/buttons/ExternalLink';
 import IconButtonSquare from './ui/buttons/IconButtonSquare';
@@ -75,6 +76,7 @@ import RequireRole from './utils/hocs/RequireRole';
 
 export {
   // UI Components - Buttons
+  BackButton,
   ButtonNew,
   ExternalLink,
   IconButtonSquare,
