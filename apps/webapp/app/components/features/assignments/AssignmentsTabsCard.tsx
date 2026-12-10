@@ -313,7 +313,7 @@ const AssignmentsTabsCard = ({
                     Due
                   </th>
                   {showActions && (
-                    <th className="text-right pl-4 pr-6 py-3 font-semibold w-24">Actions</th>
+                    <th className="text-right pl-4 pr-6 py-3 font-semibold w-44">Actions</th>
                   )}
                 </tr>
               </thead>
