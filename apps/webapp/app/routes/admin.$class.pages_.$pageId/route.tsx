@@ -134,9 +134,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
   // The address the header's "Copy link" copies: the class site's when the
   // site serves this classroom, else the pages app's (`pageShareUrlFor`, the
-  // rule the MCP's `share_url` reads too). Built as if published: the button
-  // shows by the status the header displays, which changes before this loader
-  // runs again, so a page switched from Draft has its link at once.
+  // rule the MCP's `share_url` reads too). Built as if published: whether
+  // the button shows is the header's decision, by the status it displays.
   const shareUrlFor = await pageShareUrlFor(classroom, classroom.slug);
   const shareUrl = shareUrlFor({
     id: page.id,
@@ -278,8 +277,13 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   // screen, not the page. Shown for a Public or Private page (Private copies
   // the members-only link), never for a Draft, by the status displayed above;
   // and not while the frame has moved to another page and this loader has not
-  // caught up, when it would still be the last page's.
-  const shareUrl = status === 'draft' || current.pageId !== page.id ? null : page.shareUrl;
+  // caught up, when it would still be the last page's; nor while a status
+  // change is saving, since the link differs between Public (the slug) and
+  // Private (the id) and this loader has not run again yet.
+  const shareUrl =
+    status === 'draft' || pending('status') !== null || current.pageId !== page.id
+      ? null
+      : page.shareUrl;
 
   // The page's cover, drawn behind the whole screen's chrome. The editor frame
   // owns it (add, change, reposition, remove) and sends it out.
