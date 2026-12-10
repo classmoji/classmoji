@@ -90,6 +90,10 @@ import {
 import { PageFormattingToolbar } from '~/components/lexicon/editor/PageFormattingToolbar.tsx';
 import { LexiconEditorLayer } from '~/components/lexicon/editor/LexiconEditorLayer.tsx';
 import { termPasteExtension } from '~/components/lexicon/editor/termPaste.ts';
+import {
+  useStaleTermRecovery,
+  type RecoverUnknownTerms,
+} from '~/components/lexicon/editor/staleTerms.tsx';
 
 import '~/styles/page-sections.css';
 import '~/styles/lexicon.css';
@@ -131,6 +135,13 @@ const PageSideMenu = () => (
 export interface PageEditorHandle {
   getContent: () => unknown;
   getMarkdown?: () => string;
+  /**
+   * After a save refused for a term mark: find the words this save marks,
+   * against the save baseline given (failing those, every word), with a term
+   * no longer in the class's lexicon and ask whether to unmark them
+   * (`useStaleTermRecovery`). `removed` means save again.
+   */
+  recoverUnknownTerms?: RecoverUnknownTerms;
 }
 
 /**
@@ -436,6 +447,11 @@ const PageEditor = forwardRef(function PageEditor(
 
   editorRef.current = editor;
 
+  // The lexicon: which term ids resolve (their marks draw underlined), and
+  // the Define controls' state.
+  const lexiconEditor = useLexiconEditorState(lexicon, pageId);
+  const staleTerms = useStaleTermRecovery(editor, lexiconEditor.refresh);
+
   // Expose getContent() to parent via ref
   useImperativeHandle(
     ref,
@@ -443,8 +459,9 @@ const PageEditor = forwardRef(function PageEditor(
       getContent: () => editor.document,
       // Plain text a person can paste anywhere (lossy by design).
       getMarkdown: () => editor.blocksToMarkdownLossy(editor.document),
+      recoverUnknownTerms: staleTerms.recover,
     }),
-    [editor]
+    [editor, staleTerms.recover]
   );
 
   // Baseline capture (P2): hand the parent this editor's normalized document
@@ -475,9 +492,6 @@ const PageEditor = forwardRef(function PageEditor(
   // The circles and lines of any step headings, read off the live document.
   const stepCss = useEditorStepStyles(editor as never);
 
-  // The lexicon: which term ids resolve (their marks draw underlined), and
-  // the Define controls' state.
-  const lexiconEditor = useLexiconEditorState(lexicon, pageId);
   useEffect(() => {
     knownTermIds.current = new Set(Object.keys(lexiconEditor.terms));
   }, [lexiconEditor.terms]);
@@ -628,6 +642,7 @@ const PageEditor = forwardRef(function PageEditor(
               <DoneChips editor={editor} />
             </BlockNoteView>
             {editable ? <LexiconEditorLayer editor={editor} container={container} /> : null}
+            {staleTerms.dialog}
           </SectionStatsContext.Provider>
         </AssetDisplayUrlContext.Provider>
       </AssetSrcSetContext.Provider>

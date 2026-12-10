@@ -564,18 +564,14 @@ export const loader = async ({
             return [];
           })
       : null;
-  // The Define form's module choices: the classroom's modules in display
-  // order, drafts included, only for a viewer who may define terms (the
-  // accepted teaching team, who see drafts); everyone else gets none.
+  // The Define form's module choices (`lexicon.moduleChoices`: the
+  // classroom's modules in display order, drafts included), only for a viewer
+  // who may define terms (the accepted teaching team, who see drafts);
+  // everyone else gets none.
   const editorModulesPending: Promise<Array<{ id: string; title: string }>> | null =
     !readerShown && canEdit && canDefine
-      ? ClassmojiService.module
-          .findByClassroomSlug(page.classroom.slug)
-          .then(modules =>
-            modules
-              .filter(module => module.classroom_id === page.classroom.id)
-              .map(module => ({ id: module.id, title: module.title }))
-          )
+      ? ClassmojiService.lexicon
+          .moduleChoices({ classroomId: page.classroom.id })
           .catch(error => {
             console.warn('[pages] modules for the Define form unavailable:', error);
             return [];

@@ -20,7 +20,10 @@ import {
   deriveSaveMergeReport,
   deriveSaveConflict,
   isCodeFallbackRefusal,
+  isTermMarkRefusal,
   saveRefusalNotice,
+  saveStart,
+  termRecoveryBaseline,
   type SaveBaseline,
   type SaveFetcherData,
 } from '../../app/routes/$classroomSlug.$pageId/saveState.ts';
@@ -137,5 +140,41 @@ test.describe('saveRefusalNotice', () => {
     // No code: the editor does not retry it as a whole-document save.
     expect(isCodeFallbackRefusal(refused)).toBe(false);
     expect(saveRefusalNotice({ notWritable: true })).toBeNull();
+  });
+
+  test('a term-mark refusal is the one the editor first offers to repair', () => {
+    expect(isTermMarkRefusal({ error: 'x', notWritable: true })).toBe(true);
+    // Size, a fallback in flight, a conflict, success: not one.
+    expect(isTermMarkRefusal({ error: 'x', tooLarge: true })).toBe(false);
+    expect(isTermMarkRefusal({ error: 'x', notWritable: true, code: 'OPS_MALFORMED' })).toBe(false);
+    expect(isTermMarkRefusal({ conflict: true })).toBe(false);
+    expect(isTermMarkRefusal({ success: true })).toBe(false);
+    expect(isTermMarkRefusal(undefined)).toBe(false);
+  });
+});
+
+test.describe('saveStart (a save with nothing to post)', () => {
+  const saved: SaveBaseline = { sha: 'sha-1', content: '[{"id":"a"}]' };
+
+  test('the saved document again (the marks a refused save added taken off): the page reads as saved', () => {
+    expect(saveStart(saved, '[{"id":"a"}]', false)).toBe('saved');
+  });
+
+  test('the saved document again while a save is on its way: nothing posted, that answer decides', () => {
+    expect(saveStart(saved, '[{"id":"a"}]', true)).toBe('wait');
+  });
+
+  test('other changes remain, or there is no baseline yet: post', () => {
+    expect(saveStart(saved, '[{"id":"a"},{"id":"b"}]', false)).toBe('post');
+    expect(saveStart(saved, '[{"id":"a"},{"id":"b"}]', true)).toBe('post');
+    expect(saveStart(null, '[]', false)).toBe('post');
+  });
+});
+
+test.describe('termRecoveryBaseline', () => {
+  test("the baseline's blocks, or null when there is none", () => {
+    expect(termRecoveryBaseline({ sha: 'sha-1', content: '[{"id":"a"}]' })).toEqual([{ id: 'a' }]);
+    expect(termRecoveryBaseline({ sha: null, content: '[]' })).toEqual([]);
+    expect(termRecoveryBaseline(null)).toBeNull();
   });
 });

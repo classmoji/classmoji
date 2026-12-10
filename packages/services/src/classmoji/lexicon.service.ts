@@ -510,6 +510,49 @@ export const listCards = async ({
   return rows.map(row => cardOf(row, names, viewer, null));
 };
 
+/**
+ * Whether the classroom has at least one term (one indexed row read). For a
+ * link to the Lexicon page shown only when there is something on it; the
+ * caller's own gate decides who sees the link.
+ */
+export const hasTerms = async ({ classroomId }: { classroomId: string }): Promise<boolean> => {
+  if (!isRowId(classroomId)) return false;
+  const row = await getPrisma().lexiconTerm.findFirst({
+    where: { classroom_id: classroomId },
+    select: { id: true },
+  });
+  return row !== null;
+};
+
+/**
+ * How many terms the classroom has (one indexed count), for the pages
+ * sidebar's Lexicon row. The caller's own gate decides who sees it.
+ */
+export const countTerms = async ({ classroomId }: { classroomId: string }): Promise<number> => {
+  if (!isRowId(classroomId)) return 0;
+  return getPrisma().lexiconTerm.count({
+    where: { classroom_id: classroomId },
+  });
+};
+
+/**
+ * The module choices of a term's form: every module of the classroom, drafts
+ * included, in display order. For a caller who may define terms (the accepted
+ * teaching team, who see drafts); the caller's own gate decides that.
+ */
+export const moduleChoices = async ({
+  classroomId,
+}: {
+  classroomId: string;
+}): Promise<{ id: string; title: string }[]> => {
+  if (!isRowId(classroomId)) return [];
+  return getPrisma().module.findMany({
+    where: { classroom_id: classroomId },
+    select: { id: true, title: true },
+    orderBy: [{ position: 'asc' }, { created_at: 'asc' }],
+  });
+};
+
 // ── Input ──────────────────────────────────────────────────────────────────
 
 /**
@@ -794,7 +837,11 @@ export const updateTerm = async ({
   termId: string;
   input: Partial<LexiconTermInput>;
   actor: AuditActor | null;
-}): Promise<{ term: LexiconTermView; changed: boolean; audit: ServiceAudit }> => {
+}): Promise<{
+  term: LexiconTermView;
+  changed: boolean;
+  audit: ServiceAudit;
+}> => {
   if (!isRowId(classroomId) || !isTermId(termId)) {
     throw new LexiconError('NOT_FOUND', 'Term not found');
   }
@@ -877,14 +924,21 @@ export const updateTerm = async ({
     action: 'UPDATE',
     data: { term_id: termId, fields: [...fields], ...auditShape(next) },
   });
-  return { term: await loadView(classroomId, termId, actor), changed: true, audit };
+  return {
+    term: await loadView(classroomId, termId, actor),
+    changed: true,
+    audit,
+  };
 };
 
 /**
  * Delete a term: its marks on pages then render as plain text. `usedOnPages`
  * is how many pages marked it. The term's "Know it" ticks go with it, and it
  * leaves other terms' "See also"; the audit row counts both. `deleted: false`
- * (and no row) when there was no such term in this classroom.
+ * (and no row) when there was no such term in this classroom, with
+ * `otherClassroom: true` when the id names a term of another classroom (one
+ * id-only read, on that path only), so a caller records it and answers it
+ * exactly as a missing one.
  */
 export const deleteTerm = async ({
   classroomId,
@@ -894,7 +948,12 @@ export const deleteTerm = async ({
   classroomId: string;
   termId: string;
   actor: AuditActor | null;
-}): Promise<{ deleted: boolean; usedOnPages: number; audit: ServiceAudit }> => {
+}): Promise<{
+  deleted: boolean;
+  usedOnPages: number;
+  otherClassroom?: true;
+  audit: ServiceAudit;
+}> => {
   if (!isRowId(classroomId) || !isTermId(termId)) {
     return { deleted: false, usedOnPages: 0, audit: NO_SERVICE_AUDIT };
   }
@@ -906,13 +965,23 @@ export const deleteTerm = async ({
   const [uses, knows, { count }, relatedUpdated] = await prisma.$transaction([
     prisma.lexiconTermUse.deleteMany({ where }),
     prisma.lexiconTermKnow.deleteMany({ where }),
-    prisma.lexiconTerm.deleteMany({ where: { id: termId, classroom_id: classroomId } }),
+    prisma.lexiconTerm.deleteMany({
+      where: { id: termId, classroom_id: classroomId },
+    }),
     prisma.$executeRaw`
       UPDATE "lexicon_terms"
          SET "related_ids" = array_remove("related_ids", ${termId})
        WHERE "classroom_id" = ${classroomId} AND ${termId} = ANY("related_ids")`,
   ]);
-  if (count === 0) return { deleted: false, usedOnPages: 0, audit: NO_SERVICE_AUDIT };
+  if (count === 0) {
+    const { otherClassroom } = await termNotFound(termId, classroomId);
+    return {
+      deleted: false,
+      usedOnPages: 0,
+      ...(otherClassroom ? { otherClassroom } : {}),
+      audit: NO_SERVICE_AUDIT,
+    };
+  }
   const usedOnPages = uses.count;
 
   const audit = await recordForActor(actor, {

@@ -111,7 +111,7 @@ export function siteIslandData(blocks: unknown[]): ReaderIslandData {
       description: null,
       frameHosts: null,
       terms: {},
-      lexicon: { canKnow: false },
+      lexicon: { canKnow: false, canOpenPage: false },
     },
   };
 }

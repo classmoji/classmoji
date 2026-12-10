@@ -190,6 +190,7 @@ for (const live of [false, true]) {
       definition: 'One run of a component function.',
       aliases: [],
       example: '<App />',
+      related_ids: [],
     });
     await expect.poll(() => termRuns(page, 'p1', RENDER)).toEqual(['render']);
 
@@ -675,6 +676,7 @@ test('a new term takes other names as chips and a module', async ({ page }) => {
     aliases: ['rerender', 'draw'],
     example: null,
     module_id: 'm-state',
+    related_ids: [],
   });
 });
 
@@ -992,4 +994,154 @@ test("an edit sends only what the person changed, whatever the class's list says
     term_id: EFFECT,
     aliases: ['side effect', 'useEffect'],
   });
+});
+
+const HOOK = '7c9e1f20-5a4b-4c3d-8e2f-1a0b9c8d7e6f';
+test('Esc in an open "See also" list closes the list only; the next Esc leaves the form', async ({
+  page,
+}) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
+  await mockApi(page);
+  await select(page, 'render');
+  await defineButton(page).click();
+  await panel(page)
+    .getByRole('option', { name: /New term/ })
+    .click();
+  const form = panel(page).locator('form');
+  await form.getByLabel('Definition').fill('One run of a component function.');
+  const seeAlso = form.getByRole('combobox', { name: 'See also' });
+  await seeAlso.fill('eff');
+  await expect(form.getByRole('listbox')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(form.getByRole('listbox')).toHaveCount(0);
+  await expect(seeAlso).toHaveAttribute('aria-expanded', 'false');
+  await expect(seeAlso).toHaveValue('');
+  await expect(seeAlso).toBeFocused();
+  // The form and what was typed in it stay.
+  await expect(form.getByLabel('Definition')).toHaveValue('One run of a component function.');
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+  await expect(panel(page).getByRole('combobox')).toBeFocused();
+});
+
+const HOOK_CARD = {
+  id: HOOK,
+  term: 'Hook',
+  aliases: ['useState'],
+  definition: 'A function whose name starts with use, called at the top of a component.',
+  example: null,
+  moduleTitle: null,
+  moduleId: null,
+  related: [],
+};
+
+test('"See also": picked from the class’s terms as you type, sent with a new term', async ({
+  page,
+}) => {
+  const terms = [EFFECT_CARD, HOOK_CARD];
+  await mountEditor(page, { blocks: BLOCKS, lexicon: { terms, canDefine: true } });
+  const posts: Record<string, unknown>[] = [];
+  await page.route('**/api/lexicon?**', route => route.fulfill({ json: { terms } }));
+  await page.route('**/api/lexicon', route => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    posts.push(body);
+    return route.fulfill({
+      json: {
+        term: {
+          ...EFFECT_CARD,
+          id: RENDER,
+          term: body.term,
+          definition: body.definition,
+          aliases: [],
+          related: [],
+        },
+      },
+    });
+  });
+  await select(page, 'render');
+  await defineButton(page).click();
+  await panel(page)
+    .getByRole('option', { name: /New term “render”/ })
+    .click();
+  const form = panel(page).locator('form');
+  const seeAlso = form.getByRole('combobox', { name: 'See also' });
+
+  // Another name finds its term; Enter adds the highlighted one and never submits.
+  await seeAlso.fill('side');
+  await expect(form.getByRole('listbox')).toHaveCount(1);
+  await expect(form.getByRole('option')).toHaveText(['Effect']);
+  await seeAlso.press('Enter');
+  await expect(form.getByRole('button', { name: 'Remove “Effect” from See also' })).toBeVisible();
+  await expect(seeAlso).toHaveValue('');
+  await expect(seeAlso).toBeFocused();
+  // A term already picked is not offered again.
+  await seeAlso.fill('eff');
+  await expect(form.getByText('No other term matches.')).toBeVisible();
+  // A click picks too, and focus stays in the box.
+  await seeAlso.fill('ho');
+  await form.getByRole('option', { name: 'Hook' }).click();
+  await expect(seeAlso).toBeFocused();
+  await expect(form.getByRole('button', { name: /from See also$/ })).toHaveCount(2);
+  // Backspace in the empty box takes the last off.
+  await seeAlso.press('Backspace');
+  await expect(form.getByRole('button', { name: 'Remove “Hook” from See also' })).toHaveCount(0);
+  expect(posts).toHaveLength(0);
+
+  await form.getByLabel('Definition').fill('One run of a component function.');
+  await form.getByRole('button', { name: 'Save term' }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toMatchObject({ intent: 'create', term: 'render', related_ids: [EFFECT] });
+});
+
+test('"See also" on an edit: the term itself is never offered; sent only when it changes', async ({
+  page,
+}) => {
+  const blocks = [
+    {
+      id: 'p1',
+      type: 'paragraph',
+      props: {},
+      content: [text('Keep each '), text('effect', { term: EFFECT }), text(' small.')],
+      children: [],
+    },
+  ];
+  const terms = [EFFECT_CARD, HOOK_CARD];
+  await mountEditor(page, { blocks, lexicon: { terms, canDefine: true } });
+  const posts: Record<string, unknown>[] = [];
+  await page.route('**/api/lexicon?**', route => route.fulfill({ json: { terms } }));
+  await page.route('**/api/lexicon', route => {
+    posts.push(route.request().postDataJSON() as Record<string, unknown>);
+    return route.fulfill({ json: { term: EFFECT_CARD } });
+  });
+  const term = page.locator(`.bn-editor span.lx-term[data-term-id="${EFFECT}"]`);
+  const box = (await term.boundingBox())!;
+  const openEdit = async () => {
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page
+      .getByRole('toolbar', { name: 'Term' })
+      .getByRole('button', { name: 'Edit definition' })
+      .click();
+  };
+  await openEdit();
+  const form = panel(page).locator('form');
+  const seeAlso = form.getByRole('combobox', { name: 'See also' });
+  await seeAlso.fill('effect');
+  await expect(form.getByText('No other term matches.')).toBeVisible();
+  await seeAlso.fill('use');
+  await seeAlso.press('ArrowDown');
+  await seeAlso.press('Enter');
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({
+    pageId: 'page-1',
+    intent: 'update',
+    term_id: EFFECT,
+    related_ids: [HOOK],
+  });
+
+  await openEdit();
+  await form.getByLabel('Definition').fill('Code that runs after a render.');
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => posts.length).toBe(2);
+  expect(posts[1]).not.toHaveProperty('related_ids');
 });

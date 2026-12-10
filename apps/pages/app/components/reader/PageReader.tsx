@@ -10,6 +10,7 @@ import { ReaderTerms } from '~/components/lexicon/ReaderTerms.tsx';
 import { TermRenderContext, type TermRenderValue } from '~/components/lexicon/termRender.ts';
 import type { LexiconCards } from '~/components/lexicon/types.ts';
 import { useLexiconKnown } from '~/components/lexicon/useLexiconKnown.ts';
+import { buildEmbeddedLexiconHref } from '~/routes/$classroomSlug/embedBridge.ts';
 import { hashTarget } from '~/utils/headingAnchors.ts';
 import type { ReaderPayload, ReaderSurfaceKind } from '~/utils/readerPayload.ts';
 import { toastNotify, type ReaderNotify } from './notify.ts';
@@ -189,12 +190,28 @@ export function PageReader({
   // terms of the body it adds.
   const lexiconCards = current.terms ?? NO_TERMS;
   const canKnow = current.lexicon?.canKnow === true;
-  const known = useLexiconKnown(page.id, lexiconCards, canKnow, { apiBase, notify });
+  const known = useLexiconKnown({ pageId: page.id }, lexiconCards, canKnow, { apiBase, notify });
   const termRender = useMemo<TermRenderValue>(
     () => ({ mode: 'reader', terms: lexiconCards }),
     [lexiconCards]
   );
   const hasTerms = Object.keys(lexiconCards).length > 0;
+  // A term's entry on the Lexicon page, for a member in the app (the payload
+  // decides who: never a class site, a render or a reader with no role),
+  // keeping the embed context of this address as page links do. Built when a
+  // card draws it, in the browser.
+  const lexiconHref = useMemo(
+    () =>
+      surface === 'app' && current.lexicon?.canOpenPage === true && classroomSlug
+        ? (termId: string) =>
+            buildEmbeddedLexiconHref(
+              classroomSlug,
+              typeof window === 'undefined' ? '' : window.location.search,
+              termId
+            )
+        : null,
+    [surface, current.lexicon?.canOpenPage, classroomSlug]
+  );
   const [readerRoot, setReaderRoot] = useState<HTMLDivElement | null>(null);
 
   // BlockNote's theme follows the `dark` CLASS on <html> (the boot script's
@@ -371,7 +388,14 @@ export function PageReader({
             </div>
           </div>
         </div>
-        {hasTerms && <ReaderTerms container={readerRoot} cards={lexiconCards} known={known} />}
+        {hasTerms && (
+          <ReaderTerms
+            container={readerRoot}
+            cards={lexiconCards}
+            known={known}
+            lexiconHref={lexiconHref}
+          />
+        )}
       </TermRenderContext.Provider>
     </ReaderSurfaceContext.Provider>
   );

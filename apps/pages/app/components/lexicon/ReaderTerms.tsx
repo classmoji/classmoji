@@ -127,9 +127,14 @@ export interface ReaderTermsProps {
   container: HTMLElement | null;
   cards: LexiconCards;
   known: LexiconKnown;
+  /**
+   * A term's entry on the class's Lexicon page, for a reader who may open it
+   * (`TermCardBody`'s `lexiconHref`); null for everyone else.
+   */
+  lexiconHref?: ((termId: string) => string | null) | null;
 }
 
-export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
+export function ReaderTerms({ container, cards, known, lexiconHref = null }: ReaderTermsProps) {
   const [open, setOpen] = useState<OpenCard | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
@@ -450,6 +455,7 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
       cards={cards}
       titleId={titleId}
       onSeeAlso={seeAlso}
+      lexiconHref={lexiconHref}
       know={
         // A reader who may tick it; or, under View as, the viewed reader's
         // tick, drawn inert. Nobody else has one (`known` is absent).

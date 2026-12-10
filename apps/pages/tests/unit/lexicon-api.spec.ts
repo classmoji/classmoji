@@ -16,11 +16,14 @@ import { canMutateClassroom } from '@classmoji/auth/predicates';
 import type { LexiconCard } from '@classmoji/utils';
 
 import {
+  LEXICON_ALL_LIMIT,
   LEXICON_SEARCH_LIMIT,
   canDefineTerms,
+  canKnowTerms,
   handleLexiconGet,
   handleLexiconKnowPost,
   handleLexiconPost,
+  knowTermsRefusal,
   type LexiconApiDeps,
   type LexiconApiPage,
   type LexiconApiServiceError,
@@ -143,6 +146,9 @@ function setup(over: Partial<State> = {}) {
       };
     },
     findPage: async pageId => pages[pageId] ?? null,
+    // The Lexicon page names its classroom by slug.
+    findClassroomBySlug: async slug =>
+      ({ 'slug-x': pages['page-x'].classroom, 'slug-y': pages['page-y'].classroom })[slug] ?? null,
     lexiconViewer: async ({ userId, classroomId }) => viewerFor(userId, classroomId),
     async listCards(args) {
       state.calls.push({ fn: 'listCards', args });
@@ -168,6 +174,13 @@ function setup(over: Partial<State> = {}) {
       if (state.throwOnWrite) throw state.throwOnWrite;
       assertTermHere(args.termId, args.classroomId);
       return card(args.termId, 'Closure');
+    },
+    // As the real deps: nothing deleted, and the id-only read says whose term it was.
+    async deleteTerm(args) {
+      state.calls.push({ fn: 'deleteTerm', args });
+      const owner = termClassroom[args.termId];
+      if (owner === args.classroomId) return { deleted: true, usedOnPages: 2 };
+      return { deleted: false, usedOnPages: 0, otherClassroom: Boolean(owner) };
     },
     async setKnown(args) {
       state.calls.push({ fn: 'setKnown', args });
@@ -298,6 +311,52 @@ test.describe('canDefineTerms', () => {
   });
 });
 
+test.describe('canKnowTerms', () => {
+  const student = { canKnow: true, acceptedRole: 'STUDENT', role: 'STUDENT' } as const;
+  test('an accepted member, in a classroom open to their role, not under View as', () => {
+    expect(canKnowTerms({ viewer: student, classroomStatus: 'ACTIVE', impersonated: false })).toBe(
+      true
+    );
+    // Reader state: allowed while LOCKED.
+    expect(canKnowTerms({ viewer: student, classroomStatus: 'LOCKED', impersonated: false })).toBe(
+      true
+    );
+  });
+
+  test('a pending invite and a non-member: refused on their role', () => {
+    for (const viewer of [
+      { canKnow: false, acceptedRole: null, role: 'STUDENT' },
+      { canKnow: false, acceptedRole: null, role: 'TEACHER' },
+      { canKnow: false, acceptedRole: null, role: null },
+      // Whatever `canKnow` says, no accepted role is no tick.
+      { canKnow: true, acceptedRole: null, role: 'STUDENT' },
+    ] as const) {
+      const args = { viewer, classroomStatus: 'ACTIVE' as const, impersonated: false };
+      expect(canKnowTerms(args), JSON.stringify(viewer)).toBe(false);
+      expect(knowTermsRefusal(args), JSON.stringify(viewer)).toBe('role');
+    }
+  });
+
+  test('UNPUBLISHED refuses a student; View as refuses everyone; the role is read first', () => {
+    expect(
+      knowTermsRefusal({ viewer: student, classroomStatus: 'UNPUBLISHED', impersonated: false })
+    ).toBe('classroom_unpublished');
+    expect(
+      knowTermsRefusal({ viewer: student, classroomStatus: 'ACTIVE', impersonated: true })
+    ).toBe('impersonating');
+    expect(
+      knowTermsRefusal({
+        viewer: { canKnow: false, acceptedRole: null, role: 'STUDENT' },
+        classroomStatus: 'UNPUBLISHED',
+        impersonated: true,
+      })
+    ).toBe('role');
+    expect(
+      knowTermsRefusal({ viewer: student, classroomStatus: 'UNPUBLISHED', impersonated: true })
+    ).toBe('classroom_unpublished');
+  });
+});
+
 // ── GET /api/lexicon ─────────────────────────────────────────────────────────
 
 test.describe('GET /api/lexicon', () => {
@@ -366,6 +425,56 @@ test.describe('GET /api/lexicon', () => {
     expect(state.refusals).toEqual([]);
     // Staff see drafts.
     expect((await handleLexiconGet(get('teacher', 'pageId=page-x'), deps)).status).toBe(200);
+  });
+
+  test('all=1: the whole lexicon (at most the classroom cap), for the same teaching team', async () => {
+    const { deps, state } = setup();
+    expect(LEXICON_ALL_LIMIT).toBe(500);
+    const whole = await answer(await handleLexiconGet(get('teacher', 'pageId=page-x&all=1'), deps));
+    expect(whole.status).toBe(200);
+    // The whole list says so, so the editor may replace its terms with it.
+    expect(whole.body.complete).toBe(true);
+    expect(state.calls[0].args).toMatchObject({
+      classroomId: X,
+      q: null,
+      limit: LEXICON_ALL_LIMIT,
+    });
+    // Any other value is the search page, which claims nothing.
+    const search = await answer(
+      await handleLexiconGet(get('teacher', 'pageId=page-x&all=true'), deps)
+    );
+    expect(state.calls[1].args).toMatchObject({ limit: LEXICON_SEARCH_LIMIT });
+    expect(search.body).not.toHaveProperty('complete');
+    // A search, even with all=1, is not the whole lexicon.
+    const filtered = await answer(
+      await handleLexiconGet(get('teacher', 'pageId=page-x&all=1&q=eff'), deps)
+    );
+    expect(filtered.status).toBe(200);
+    expect(state.calls[2].args).toMatchObject({ q: 'eff', limit: LEXICON_ALL_LIMIT });
+    expect(filtered.body).not.toHaveProperty('complete');
+    // A blank search is none.
+    const blank = await answer(
+      await handleLexiconGet(get('teacher', 'pageId=page-x&all=1&q=%20'), deps)
+    );
+    expect(blank.body.complete).toBe(true);
+    // Still the teaching team only.
+    expect((await handleLexiconGet(get('student', 'pageId=page-x&all=1'), deps)).status).toBe(403);
+    expect(reasons(state)).toEqual([`${X}:STUDENT:pages.lexicon:role`]);
+  });
+
+  test('the classroom by slug (the Lexicon page): the same rule; both locators, or neither, is a 400', async () => {
+    const { deps, state } = setup();
+    expect((await handleLexiconGet(get('ta', 'classroom=slug-x'), deps)).status).toBe(200);
+    expect(state.calls[0].args).toMatchObject({ classroomId: X });
+    expect((await handleLexiconGet(get('student', 'classroom=slug-x'), deps)).status).toBe(403);
+    expect((await handleLexiconGet(get('teacher-y', 'classroom=slug-x'), deps)).status).toBe(403);
+    expect(state.nonMember).toHaveLength(1);
+    expect((await handleLexiconGet(get('teacher', 'classroom=nope'), deps)).status).toBe(404);
+    expect(
+      (await handleLexiconGet(get('teacher', 'classroom=slug-x&pageId=page-x'), deps)).status
+    ).toBe(400);
+    expect((await handleLexiconGet(get('teacher', ''), deps)).status).toBe(400);
+    expect(state.calls).toHaveLength(1);
   });
 });
 
@@ -492,6 +601,131 @@ test.describe('POST /api/lexicon', () => {
     const res = await answer(await handleLexiconPost(post('/api/lexicon', 'ta', create()), deps));
     expect(res.body.code).toBe('CLASSROOM_UNPUBLISHED');
     expect(reasons(state)).toEqual([`${X}:ASSISTANT:pages.lexicon:classroom_unpublished`]);
+  });
+
+  const remove = (termId: string, locator: Record<string, string> = { classroom: 'slug-x' }) => ({
+    ...locator,
+    intent: 'delete',
+    term_id: termId,
+  });
+
+  test('delete: the classroom’s term, the service’s actor, how many pages used it', async () => {
+    for (const [who, role] of [
+      ['owner', 'OWNER'],
+      ['teacher', 'TEACHER'],
+      ['ta', 'ASSISTANT'],
+    ] as const) {
+      const { deps, state } = setup();
+      const res = await answer(
+        await handleLexiconPost(post('/api/lexicon', who, remove(TERM_X)), deps)
+      );
+      expect(res, who).toEqual({
+        status: 200,
+        body: { deleted: true, term_id: TERM_X, used_on_pages: 2 },
+      });
+      expect(state.calls, who).toEqual([
+        { fn: 'deleteTerm', args: expect.objectContaining({ classroomId: X, termId: TERM_X }) },
+      ]);
+      expect(state.actors, who).toEqual([`${who}:${role}:pages:lexicon.delete`]);
+      expect(state.refusals, who).toEqual([]);
+    }
+    // By a page of the classroom too (the editor's way).
+    const { deps } = setup();
+    expect(
+      (
+        await handleLexiconPost(
+          post('/api/lexicon', 'teacher', remove(TERM_X, { pageId: 'page-x' })),
+          deps
+        )
+      ).status
+    ).toBe(200);
+  });
+
+  test('delete, classroom X vs Y: Y’s term answers exactly as a missing one, recorded as other_classroom', async () => {
+    const { deps, state } = setup();
+    const foreign = await answer(
+      await handleLexiconPost(post('/api/lexicon', 'teacher', remove(TERM_Y)), deps)
+    );
+    const missing = await answer(
+      await handleLexiconPost(post('/api/lexicon', 'teacher', remove(TERM_GONE)), deps)
+    );
+    expect(foreign).toEqual(missing);
+    expect(foreign).toEqual({ status: 404, body: { error: 'Term not found', code: 'NOT_FOUND' } });
+    expect(reasons(state)).toEqual([`${X}:TEACHER:pages.lexicon:other_classroom`]);
+    // Y's teacher, naming Y, cannot delete X's term either.
+    const fromY = await answer(
+      await handleLexiconPost(
+        post('/api/lexicon', 'teacher-y', remove(TERM_X, { classroom: 'slug-y' })),
+        deps
+      )
+    );
+    expect(fromY.status).toBe(404);
+    expect(reasons(state)).toEqual([
+      `${X}:TEACHER:pages.lexicon:other_classroom`,
+      `${Y}:TEACHER:pages.lexicon:other_classroom`,
+    ]);
+    // And naming X, Y's teacher is a stranger there: nothing reaches the service.
+    const calls = state.calls.length;
+    expect(
+      (await handleLexiconPost(post('/api/lexicon', 'teacher-y', remove(TERM_X)), deps)).status
+    ).toBe(403);
+    expect(state.nonMember).toHaveLength(1);
+    expect(state.calls).toHaveLength(calls);
+  });
+
+  test('delete, refused: student, pending teacher, pending student, View as, a LOCKED classroom', async () => {
+    const { deps, state } = setup();
+    for (const who of ['student', 'pending-teacher', 'pending-student', 'imp-owner']) {
+      const res = await answer(
+        await handleLexiconPost(post('/api/lexicon', who, remove(TERM_X)), deps)
+      );
+      expect(res.status, who).toBe(403);
+      expect(res.body.code, who).toBe(who === 'imp-owner' ? 'IMPERSONATED' : 'FORBIDDEN');
+    }
+    expect(reasons(state)).toEqual([
+      `${X}:STUDENT:pages.lexicon:role`,
+      `${X}:TEACHER:pages.lexicon:role`,
+      `${X}:STUDENT:pages.lexicon:role`,
+      `${X}:OWNER:pages.lexicon:impersonating`,
+    ]);
+    expect(state.calls).toEqual([]);
+
+    const locked = setup({ status: 'LOCKED' });
+    const res = await answer(
+      await handleLexiconPost(post('/api/lexicon', 'teacher', remove(TERM_X)), locked.deps)
+    );
+    expect(res.body.code).toBe('CLASSROOM_LOCKED');
+    expect(reasons(locked.state)).toEqual([`${X}:TEACHER:pages.lexicon:classroom_locked`]);
+    expect(locked.state.calls).toEqual([]);
+    expect(
+      (await handleLexiconPost(post('/api/lexicon', 'owner', remove(TERM_X)), locked.deps)).status
+    ).toBe(200);
+  });
+
+  test('delete needs a term id; a locator is one of pageId or classroom', async () => {
+    const { deps, state } = setup();
+    for (const body of [
+      { classroom: 'slug-x', intent: 'delete' },
+      { classroom: 'slug-x', intent: 'delete', term_id: '' },
+      { classroom: 'slug-x', pageId: 'page-x', intent: 'delete', term_id: TERM_X },
+      { intent: 'delete', term_id: TERM_X },
+      { classroom: 42, intent: 'delete', term_id: TERM_X },
+    ]) {
+      expect(
+        (await handleLexiconPost(post('/api/lexicon', 'teacher', body), deps)).status,
+        JSON.stringify(body)
+      ).toBe(400);
+    }
+    expect(
+      (
+        await handleLexiconPost(
+          post('/api/lexicon', 'teacher', remove(TERM_X, { classroom: 'nope' })),
+          deps
+        )
+      ).status
+    ).toBe(404);
+    expect(state.calls).toEqual([]);
+    expect(state.refusals).toEqual([]);
   });
 
   test('the service’s refusals: their sentence and code; a foreign module or "See also" id recorded', async () => {
@@ -635,6 +869,33 @@ test.describe('POST /api/lexicon-know', () => {
     expect(state.nonMember).toHaveLength(1);
   });
 
+  test('by classroom slug (the Lexicon page): the same rule as by page', async () => {
+    const { deps, state } = setup({ status: 'LOCKED' });
+    const body = { classroom: 'slug-x', term_id: TERM_X, known: true };
+    expect(
+      (await handleLexiconKnowPost(post('/api/lexicon-know', 'student', body), deps)).status
+    ).toBe(200);
+    expect(state.calls[0]).toEqual({
+      fn: 'setKnown',
+      args: expect.objectContaining({ classroomId: X, termId: TERM_X, userId: 'student' }),
+    });
+    for (const who of ['pending-student', 'imp-student']) {
+      expect(
+        (await handleLexiconKnowPost(post('/api/lexicon-know', who, body), deps)).status,
+        who
+      ).toBe(403);
+    }
+    expect(reasons(state)).toEqual([
+      `${X}:STUDENT:pages.lexicon.know:role`,
+      `${X}:STUDENT:pages.lexicon.know:impersonating`,
+    ]);
+    const foreign = { classroom: 'slug-x', term_id: TERM_Y, known: true };
+    expect(
+      (await handleLexiconKnowPost(post('/api/lexicon-know', 'student', foreign), deps)).status
+    ).toBe(404);
+    expect(reasons(state)).toContain(`${X}:STUDENT:pages.lexicon.know:other_classroom`);
+  });
+
   test('bad input is a 400 before any lookup', async () => {
     const { deps, state } = setup();
     for (const body of [
@@ -693,7 +954,9 @@ test.describe('the routes', () => {
       'ClassmojiService.lexicon.createTerm(',
       'ClassmojiService.lexicon.updateTerm(',
       'ClassmojiService.lexicon.setKnown(',
+      'ClassmojiService.lexicon.deleteTerm(',
       'ClassmojiService.lexicon.lexiconViewer(',
+      'ClassmojiService.classroom.findBySlug(',
       // The answer's card is the service's own (`cardOfView`), never rebuilt here.
       'ClassmojiService.lexicon.cardOfView(',
       'auditActor(',

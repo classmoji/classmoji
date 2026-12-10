@@ -40,6 +40,11 @@ export function lexiconApiDeps(): LexiconApiDeps {
       return (page as unknown as LexiconApiPage | null) ?? null;
     },
 
+    async findClassroomBySlug(slug) {
+      const classroom = await ClassmojiService.classroom.findBySlug(slug);
+      return classroom ? { id: classroom.id, status: classroom.status } : null;
+    },
+
     lexiconViewer: args => ClassmojiService.lexicon.lexiconViewer(args),
 
     listCards: ({ classroomId, viewer, q, limit }) =>
@@ -65,6 +70,8 @@ export function lexiconApiDeps(): LexiconApiDeps {
       ClassmojiService.lexicon.cardOfView(
         (await ClassmojiService.lexicon.updateTerm({ classroomId, termId, input, actor })).term
       ),
+
+    deleteTerm: args => ClassmojiService.lexicon.deleteTerm(args),
 
     setKnown: args => ClassmojiService.lexicon.setKnown(args),
 

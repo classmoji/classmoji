@@ -7,7 +7,8 @@
  * puts a collaborator's caret at character `n` of the first paragraph, the
  * awareness update a peer's caret move delivers; `window.__remoteSetAttribute`
  * changes a block's attribute in the live document as a peer's update would,
- * and `window.__liveAttributes` reads them back.
+ * and `window.__liveAttributes` reads them back. `window.__recoverUnknownTerms`
+ * is the editor's answer to a save refused for a term mark.
  *
  * The document is the default below, or the blocks a spec passes in the
  * `blocks` query parameter (JSON).
@@ -110,6 +111,11 @@ function Page() {
   const editorRef = useRef<PageEditorHandle | null>(null);
   (window as unknown as { __content: () => unknown }).__content = () =>
     editorRef.current?.getContent();
+  // What the page route calls after a save refused for a term mark.
+  // `baseline`: the document the last save or load held (the route's save baseline).
+  (
+    window as unknown as { __recoverUnknownTerms: (baseline: unknown) => Promise<unknown> }
+  ).__recoverUnknownTerms = baseline => editorRef.current!.recoverUnknownTerms!(baseline);
   (window as unknown as { __rerender: () => void }).__rerender = () => setRenders(n => n + 1);
   // With live editing the page route re-renders the editor on every awareness
   // change (the collab session's peers, `useCollabSession`): the cursor moves,

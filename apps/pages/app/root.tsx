@@ -28,6 +28,7 @@ import { prisma, getAuthSession, GIT_IDENTITY } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
 import { isImpersonatedSession } from '~/utils/pageSections.server.ts';
 import { classifyFormsPath } from '~/utils/formsPaths.ts';
+import { LEXICON_SEGMENT } from '~/routes/$classroomSlug/embedBridge.ts';
 import { VIEW_PENDING_ATTRIBUTE } from '@classmoji/services/render-contract';
 import { isRenderDataRequest, renderDataRequestRefusal } from '~/render/headers.server.ts';
 import useStore from '~/store';
@@ -179,7 +180,9 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
   // Allow public pages to be viewed without authentication
   const pageViewMatch = formsRoute === null ? url.pathname.match(/^\/([^/]+)\/([^/]+)$/) : null;
 
-  if (pageViewMatch) {
+  // `/{class}/lexicon` has that shape too, but it is no page: members only,
+  // through the standard check below.
+  if (pageViewMatch && pageViewMatch[2] !== LEXICON_SEGMENT) {
     const [, , pageId] = pageViewMatch;
 
     try {

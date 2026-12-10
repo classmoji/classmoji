@@ -91,7 +91,10 @@ import {
   deriveSaveMergeReport,
   deriveSaveConflict,
   fetcherMatchesPage,
+  isTermMarkRefusal,
   saveRefusalNotice,
+  saveStart,
+  termRecoveryBaseline,
   type SaveBaseline,
   type SaveFetcherData,
 } from './saveState.ts';
@@ -576,7 +579,14 @@ const PageRoute = () => {
     const currentContentStr = JSON.stringify(currentContent);
 
     const baseline = savedBaselineRef.current;
-    if (baseline && baseline.content === currentContentStr) return;
+    const start = saveStart(baseline, currentContentStr, fetcher.state !== 'idle');
+    if (start !== 'post') {
+      if (start === 'saved') {
+        setHasUnsavedChanges(false);
+        setSaveStatus('saved');
+      }
+      return;
+    }
 
     // Preserved for the save-merge chooser and the whole-doc fallback: a
     // conflict re-submit must carry the SAME document that produced the report.
@@ -631,6 +641,11 @@ const PageRoute = () => {
       { method: 'POST', encType: 'application/json' }
     );
   }, [saveEnabled, fetcher, contentToken, page.id]);
+  // Held by ref: after a term-mark refusal the completion effect saves again
+  // once the person has taken the marks off (when those marks were the only
+  // change, that save finds nothing to post and the page reads as saved).
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
 
   // Apply the save-merge chooser's decisions (Phase 7.5): re-submit the SAME
   // posted content with one {id, choose} per conflict and the report's
@@ -863,11 +878,25 @@ const PageRoute = () => {
       // effect above — keep showing 'saving' for the recovery round-trip, not
       // 'error' (the two effects fire in the same commit).
       if (fetcher.data?.code && !fetcher.data?.conflict) return;
-      // A save refused for its size or its content says so, beside the failed status.
+      // A save refused for its size or its content says so, beside the failed
+      // status. One refused for a term mark first offers to unmark the words
+      // whose term was deleted, and saves again once they are unmarked.
       const notice = saveRefusalNotice(fetcher.data);
       if (notice && toastedSaveRef.current !== fetcher.data) {
         toastedSaveRef.current = fetcher.data;
-        toast.error(notice);
+        const recover = isTermMarkRefusal(fetcher.data)
+          ? editorRef.current?.recoverUnknownTerms
+          : undefined;
+        if (recover) {
+          // The marks this save adds, against the document the last
+          // successful save or load holds, are looked for first.
+          void recover(termRecoveryBaseline(savedBaselineRef.current)).then(outcome => {
+            if (outcome === 'removed') handleSaveRef.current();
+            else if (outcome === 'unavailable') toast.error(notice);
+          });
+        } else {
+          toast.error(notice);
+        }
       }
       // Conflict (409) keeps hasUnsavedChanges true — the chooser/banner
       // offers a way out; the editor content is preserved until the user

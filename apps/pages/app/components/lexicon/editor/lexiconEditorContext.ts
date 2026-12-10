@@ -4,10 +4,12 @@ import { listLexiconTerms } from '../lexiconApi.ts';
 import type { EditorLexicon, LexiconCard, LexiconCards, LexiconModuleOption } from '../types.ts';
 
 /**
- * The page editor's lexicon: the class's terms (the loader's, refreshed when
- * the Define panel opens, plus those written in this visit), the class's
- * modules (for a term's module), whether this editor may define terms, and
- * the Define panel's open request.
+ * The page editor's lexicon: the class's terms (the loader's plus those
+ * written in this visit, replaced by the class's whole list whenever it is
+ * loaded again: as the Define panel opens, and when a save is refused for a
+ * term mark; an answer that is not the whole list is merged in instead), the
+ * class's modules (for a term's module), whether this editor may define
+ * terms, and the Define panel's open request.
  *
  * Handed down by context: the formatting toolbar is passed to BlockNote by
  * reference (`PageFormattingToolbar`), so its Define button reads it here.
@@ -27,10 +29,18 @@ export interface LexiconEditorValue {
   terms: LexiconCards;
   /** The classroom's modules in their order (empty unless `canDefine`). */
   modules: readonly LexiconModuleOption[];
-  /** Merge cards the API sent (a write, a refresh). */
+  /** Merge cards the API sent for a write. */
   upsert: (cards: LexiconCard | readonly LexiconCard[]) => void;
-  /** Load the class's terms again, merged in (a failure keeps what is there). */
-  refresh: () => Promise<void>;
+  /**
+   * Load the class's whole list again. The whole list (`complete`) replaces
+   * the terms here, so a term deleted elsewhere stops resolving (its marks
+   * draw as plain text); a term written here while the list was on its way
+   * stays. Resolves with the terms now in effect, or null when the list could
+   * not be loaded, this editor may not load it (what is here is kept), or the
+   * answer was not the whole list (its terms are merged in, none removed, and
+   * no term can be taken for deleted).
+   */
+  refresh: () => Promise<LexiconCards | null>;
   request: DefineRequest | null;
   open: (request: DefineRequest) => void;
   close: () => void;
@@ -71,9 +81,15 @@ export function useLexiconEditorState(
     [canDefine, loadedModules]
   );
 
+  // Cards written while a refresh is on its way: the list it brings may
+  // predate them, so they are put back on top of it.
+  const writtenDuringRefresh = useRef<Map<string, LexiconCard> | null>(null);
+
   const upsert = useCallback((cards: LexiconCard | readonly LexiconCard[]) => {
     const list = Array.isArray(cards) ? cards : [cards as LexiconCard];
     if (list.length === 0) return;
+    const pending = writtenDuringRefresh.current;
+    if (pending) for (const card of list) pending.set(card.id, card);
     setTerms(prev => {
       const next = { ...prev };
       for (const card of list) next[card.id] = card;
@@ -81,19 +97,36 @@ export function useLexiconEditorState(
     });
   }, []);
 
-  const inFlight = useRef<Promise<void> | null>(null);
+  const inFlight = useRef<Promise<LexiconCards | null> | null>(null);
   const refresh = useCallback(() => {
-    if (!canDefine || !pageId) return Promise.resolve();
-    inFlight.current ??= listLexiconTerms(apiBase, pageId)
-      .then(upsert)
-      .catch(() => {
-        // Keep the terms already here; the panel still works with them.
-      })
-      .finally(() => {
-        inFlight.current = null;
-      });
+    if (!canDefine || !pageId) return Promise.resolve(null);
+    if (!inFlight.current) {
+      const written = new Map<string, LexiconCard>();
+      writtenDuringRefresh.current = written;
+      inFlight.current = listLexiconTerms(apiBase, pageId)
+        .then(({ terms: list, complete }) => {
+          if (!complete) {
+            // Only some of the terms (a server that caps the list): add them,
+            // drop nothing.
+            setTerms(prev => ({ ...prev, ...cardsOf(list), ...Object.fromEntries(written) }));
+            return null;
+          }
+          const next = cardsOf(list);
+          for (const [id, card] of written) next[id] = card;
+          setTerms(next);
+          return next;
+        })
+        .catch(() => {
+          // Keep the terms already here; the panel still works with them.
+          return null;
+        })
+        .finally(() => {
+          if (writtenDuringRefresh.current === written) writtenDuringRefresh.current = null;
+          inFlight.current = null;
+        });
+    }
     return inFlight.current;
-  }, [apiBase, canDefine, pageId, upsert]);
+  }, [apiBase, canDefine, pageId]);
 
   const open = useCallback(
     (next: DefineRequest) => {

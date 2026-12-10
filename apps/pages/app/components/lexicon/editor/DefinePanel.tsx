@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ShowSelectionExtension } from '@blocknote/core/extensions';
+import { IconPlus, IconSearch } from '@tabler/icons-react';
 import { TextSelection } from 'prosemirror-state';
 
 import { LEXICON_LIMITS } from '@classmoji/utils';
@@ -17,7 +18,7 @@ import {
   type DefineRequest,
   type LexiconEditorValue,
 } from './lexiconEditorContext.ts';
-import { TermForm, type TermFormValues } from './TermForm.tsx';
+import { TermForm, termInputOf, type TermFormValues } from './TermForm.tsx';
 import {
   applyTermMark,
   otherMentionCount,
@@ -219,6 +220,8 @@ function OpenPanel({
   const alive = useRef(true);
   const ids = useId();
   const { close, refresh, upsert, terms, modules, pageId, apiBase } = lexicon;
+  const locator = useMemo(() => ({ pageId }), [pageId]);
+  const relatedOptions = useMemo(() => Object.values(terms), [terms]);
 
   useEffect(() => {
     alive.current = true;
@@ -367,7 +370,7 @@ function OpenPanel({
     const card = item.card;
     setBusy(true);
     setSavingKey(item.key);
-    updateLexiconTerm(apiBase, pageId, card.id, {
+    updateLexiconTerm(apiBase, locator, card.id, {
       aliases: [...card.aliases, target.range.text],
     }).then(saved => {
       upsert(saved);
@@ -385,13 +388,7 @@ function OpenPanel({
   const createTerm = (values: TermFormValues) => {
     setBusy(true);
     setError(null);
-    createLexiconTerm(apiBase, pageId, {
-      term: values.term.trim(),
-      definition: values.definition.trim(),
-      aliases: values.aliases,
-      example: values.example.trim() ? values.example : null,
-      ...(values.moduleId ? { module_id: values.moduleId } : {}),
-    }).then(saved => {
+    createLexiconTerm(apiBase, locator, termInputOf(values)).then(saved => {
       upsert(saved);
       if (!alive.current) return;
       setBusy(false);
@@ -407,20 +404,25 @@ function OpenPanel({
   };
 
   const editTerm = (card: LexiconCard, values: TermFormValues) => {
+    // Only what this person changed from the card the form opened on.
+    const input = termInputOf(values);
     const change: TermUpdateInput = {};
-    if (values.term.trim() !== card.term) change.term = values.term.trim();
-    if (values.definition.trim() !== card.definition) change.definition = values.definition.trim();
-    const example = values.example.trim() ? values.example : null;
-    if (example !== card.example) change.example = example;
+    if (input.term !== card.term) change.term = input.term;
+    if (input.definition !== card.definition) change.definition = input.definition;
+    if (input.example !== card.example) change.example = input.example;
     if (values.aliases.join('\n') !== card.aliases.join('\n')) change.aliases = values.aliases;
-    if (values.moduleId !== undefined) change.module_id = values.moduleId;
+    if (input.module_id !== undefined) change.module_id = input.module_id;
+    const relatedIds = input.related_ids ?? [];
+    if (relatedIds.join('\n') !== card.related.map(item => item.id).join('\n')) {
+      change.related_ids = relatedIds;
+    }
     if (Object.keys(change).length === 0) {
       done();
       return;
     }
     setBusy(true);
     setError(null);
-    updateLexiconTerm(apiBase, pageId, card.id, change).then(saved => {
+    updateLexiconTerm(apiBase, locator, card.id, change).then(saved => {
       upsert(saved);
       if (alive.current) done();
     }, fail);
@@ -492,8 +494,16 @@ function OpenPanel({
       {view === 'new' ? (
         <TermForm
           title="New term"
-          initial={{ term: formTerm, aliases: [], definition: '', example: '', moduleId: null }}
+          initial={{
+            term: formTerm,
+            aliases: [],
+            definition: '',
+            example: '',
+            moduleId: null,
+            related: [],
+          }}
           modules={modules}
+          relatedOptions={relatedOptions}
           submitLabel="Save term"
           busy={busy}
           error={error}
@@ -510,8 +520,11 @@ function OpenPanel({
               definition: editCard.definition,
               example: editCard.example ?? '',
               moduleId: moduleIdFor(editCard, modules),
+              related: editCard.related,
             }}
             modules={modules}
+            relatedOptions={relatedOptions}
+            termId={editCard.id}
             keptModule={editCard.moduleTitle}
             submitLabel="Save"
             busy={busy}
@@ -553,18 +566,7 @@ function OpenPanel({
             </div>
           ) : null}
           <div className="lx-pop-search">
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="7" />
-              <path d="m20 20-3.5-3.5" />
-            </svg>
+            <IconSearch size={15} stroke={2} aria-hidden="true" />
             <input
               ref={inputRef}
               value={query}
@@ -611,17 +613,7 @@ function OpenPanel({
                   }}
                 >
                   {item.kind === 'new' ? (
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      aria-hidden="true"
-                    >
-                      <path d="M12 5v14M5 12h14" />
-                    </svg>
+                    <IconPlus size={15} stroke={2} aria-hidden="true" />
                   ) : (
                     <BookIcon size={15} />
                   )}

@@ -1,22 +1,31 @@
 /**
- * The class lexicon's pages API: the editor's term picker and term form, and
- * the reader's "Know it" tick.
+ * The class lexicon's pages API: the editor's term picker and term form, the
+ * reader's "Know it" tick, and the Lexicon page's term list.
  *
- *   GET  /api/lexicon?pageId=&q=                 → `{ terms: LexiconCard[] }` (≤ 50)
+ *   GET  /api/lexicon?pageId=&q=&all=1           → `{ terms: LexiconCard[] }`
+ *                            (≤ 50; with `all=1`, at most
+ *                            `LEXICON_LIMITS.maxTermsPerClassroom`, and with
+ *                            no `q` too, every term and `complete: true`)
  *   POST /api/lexicon        `{ pageId, intent: 'create', term, definition,
  *                               aliases?, example?, module_id?, related_ids? }`
  *                            `{ pageId, intent: 'update', term_id, …fields }`
  *                                                 → `{ term: LexiconCard }`
+ *                            `{ pageId, intent: 'delete', term_id }`
+ *                                                 → `{ deleted: true, term_id, used_on_pages }`
  *   POST /api/lexicon-know   `{ pageId, term_id, known }` → `{ known, changed }`
+ *
+ * Each call names its classroom by `pageId` (a page of it: the editor and the
+ * reader) or by `classroom`, its slug (the Lexicon page, which belongs to no
+ * page), never both. Either is read on the server; a classroom id the client
+ * sends is never used.
  *
  * Every refusal is `{ error: <sentence>, code }`, `code` one of
  * DUPLICATE_TERM, INVALID, LIMIT, NOT_FOUND, CLASSROOM_LOCKED (or
  * CLASSROOM_UNPUBLISHED), IMPERSONATED, FORBIDDEN; anything unexpected is a
  * 500 with code INTERNAL.
  *
- * The classroom is the PAGE's (`pageId`, read on the server), never an id the
- * client sends: a term id of another classroom answers NOT_FOUND, exactly as
- * a missing one, and is recorded as `other_classroom`. The rule itself is
+ * A term id of another classroom answers NOT_FOUND, exactly as a missing
+ * one, and is recorded as `other_classroom`. The rule itself is
  * `ClassmojiService.lexicon.lexiconViewer` (read off the page sections rule):
  *   - the term list and term writes: the ACCEPTED teaching team, a draft page
  *     only for those who see drafts; writes also under the mutation rule (a
@@ -27,7 +36,8 @@
  * Every member refusal writes its ACCESS_DENIED row (`recordRefusal`, or the
  * non-member's daily row); a visibility 404 (a draft) and bad input write
  * none. The service writes each change's row for the actor built here
- * (`pages:lexicon.create` / `.update` / `.know`); a no-op writes none.
+ * (`pages:lexicon.create` / `.update` / `.delete` / `.know`); a no-op writes
+ * none.
  *
  * Pages host only: these paths are not in the class site's `SITE_API_PATHS`,
  * so a site subdomain never routes here, and a custom domain carries no
@@ -37,7 +47,7 @@
  * `LexiconApiDeps` (the route modules bind the real ones), so the unit suite
  * drives every role and status with fakes.
  */
-import type { LexiconCard, lexiconViewerFromSection } from '@classmoji/utils';
+import { LEXICON_LIMITS, type LexiconCard, type lexiconViewerFromSection } from '@classmoji/utils';
 import { canMutateClassroom, type ClassroomStatusInput } from '@classmoji/auth/predicates';
 import type { RefusedCaller, RefusalRow } from '@classmoji/auth/refusal-audit';
 import type { AuditActor } from '@classmoji/services/audit';
@@ -55,12 +65,25 @@ import { isRowId } from './rowId.ts';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
+/** The classroom a call is about, with its status (the page's, or the named one's). */
+export interface LexiconApiClassroom {
+  id: string;
+  status: string;
+}
+
 /** The page row the handlers read (with its classroom's status). */
 export interface LexiconApiPage {
   id: string;
   classroom_id: string;
   is_draft: boolean;
-  classroom: { id: string; status: string };
+  classroom: LexiconApiClassroom;
+}
+
+/** What a call resolved to: its classroom, and whether it came through a draft page. */
+interface LexiconApiTarget {
+  classroom_id: string;
+  is_draft: boolean;
+  classroom: LexiconApiClassroom;
 }
 
 /** The signed-in user (and, when an admin is viewing as them, who). */
@@ -88,6 +111,8 @@ export interface LexiconApiDeps<P extends LexiconApiPage = LexiconApiPage> {
   getSession(request: Request): Promise<LexiconApiSession | null>;
   /** The page by id (with its classroom), or null. */
   findPage(pageId: string): Promise<P | null>;
+  /** The classroom by slug, or null (the Lexicon page's calls). */
+  findClassroomBySlug(slug: string): Promise<LexiconApiClassroom | null>;
   /** The one lexicon rule (`ClassmojiService.lexicon.lexiconViewer`). */
   lexiconViewer(args: { userId: string; classroomId: string }): Promise<LexiconApiViewer>;
   listCards(args: {
@@ -109,6 +134,16 @@ export interface LexiconApiDeps<P extends LexiconApiPage = LexiconApiPage> {
     input: LexiconApiTermInput;
     actor: AuditActor;
   }): Promise<LexiconCard>;
+  /**
+   * Delete a term of this classroom (`ClassmojiService.lexicon.deleteTerm`).
+   * Nothing deleted: `otherClassroom` (the service's) says whether the id
+   * names another classroom's term.
+   */
+  deleteTerm(args: { classroomId: string; termId: string; actor: AuditActor }): Promise<{
+    deleted: boolean;
+    usedOnPages: number;
+    otherClassroom?: boolean;
+  }>;
   setKnown(args: {
     classroomId: string;
     termId: string;
@@ -161,17 +196,52 @@ export function canDefineTerms({
   if (!viewer.teachingTeam || viewer.acceptedRole === null || impersonated) return false;
   return Boolean(
     classroomStatus &&
-      canMutateClassroom({
-        status: classroomStatus as ClassroomStatusInput['status'],
-        role: viewer.acceptedRole as ClassroomStatusInput['role'],
-      })
+    canMutateClassroom({
+      status: classroomStatus as ClassroomStatusInput['status'],
+      role: viewer.acceptedRole as ClassroomStatusInput['role'],
+    })
   );
 }
+
+/** Why "Know it" is refused, as the ACCESS_DENIED row's reason; null when it is allowed. */
+export type KnowTermsRefusal = 'role' | 'classroom_unpublished' | 'impersonating';
+
+/**
+ * The "Know it" rule, in the order `POST /api/lexicon-know` refuses: an
+ * accepted member (any role, `canKnow`), the classroom open to them (the
+ * entry rule, `classroomOpenFor`: allowed while LOCKED), not under View as.
+ */
+export function knowTermsRefusal({
+  viewer,
+  classroomStatus,
+  impersonated,
+}: {
+  viewer: Pick<LexiconApiViewer, 'canKnow' | 'acceptedRole' | 'role'>;
+  classroomStatus: string | null | undefined;
+  impersonated: boolean;
+}): KnowTermsRefusal | null {
+  if (!viewer.canKnow || viewer.acceptedRole === null) return 'role';
+  if (!classroomOpenFor({ status: classroomStatus, viewer })) return 'classroom_unpublished';
+  if (impersonated) return 'impersonating';
+  return null;
+}
+
+/**
+ * May this viewer tick "Know it" here (`knowTermsRefusal` refuses nothing)?
+ * Read by the Lexicon page loader for its `canKnow`, so the page never offers
+ * a tick the API refuses.
+ */
+export const canKnowTerms = (args: Parameters<typeof knowTermsRefusal>[0]): boolean =>
+  knowTermsRefusal(args) === null;
 
 // ── Transport ──────────────────────────────────────────────────────────────
 
 /** Most cards one GET answers. */
 export const LEXICON_SEARCH_LIMIT = 50;
+/** Most cards a GET with `all=1` answers: the whole lexicon. */
+export const LEXICON_ALL_LIMIT = LEXICON_LIMITS.maxTermsPerClassroom;
+/** The longest classroom slug a call may name. */
+const CLASSROOM_SLUG_MAX_LENGTH = 200;
 /** The biggest POST read: a full term is under 6 KB even in four-byte characters. */
 export const LEXICON_REQUEST_MAX_BYTES = 16 * 1024;
 
@@ -223,22 +293,63 @@ function termInput(body: Record<string, unknown>): LexiconApiTermInput {
 const DEFINE_TOOL = 'pages.lexicon';
 const KNOW_TOOL = 'pages.lexicon.know';
 
-/** The page, the session and the viewer every call starts from, or the answer that ends it. */
-type Resolved<P> =
-  | { ok: true; session: LexiconApiSession; page: P; viewer: LexiconApiViewer }
+/** The tool each term write's row names (the service writes it for this actor). */
+const WRITE_TOOLS = {
+  create: 'pages:lexicon.create',
+  update: 'pages:lexicon.update',
+  delete: 'pages:lexicon.delete',
+} as const;
+type WriteIntent = keyof typeof WRITE_TOOLS;
+
+/** How a call names its classroom: `pageId` or `classroom` (a slug), as sent. */
+interface Locator {
+  pageId: unknown;
+  classroom: unknown;
+}
+
+const sent = (value: unknown) => value !== undefined && value !== null;
+
+/** The classroom (and draft flag) a locator names, or the answer refusing it. */
+async function resolveTarget<P extends LexiconApiPage>(
+  deps: LexiconApiDeps<P>,
+  { pageId, classroom }: Locator
+): Promise<{ ok: true; target: LexiconApiTarget } | { ok: false; response: Response }> {
+  if (sent(pageId) === sent(classroom)) {
+    return { ok: false, response: fail(400, 'INVALID', 'Invalid request') };
+  }
+  if (sent(pageId)) {
+    if (!isRowId(pageId)) return { ok: false, response: fail(400, 'INVALID', 'Invalid request') };
+    const page = await deps.findPage(pageId);
+    return page ? { ok: true, target: page } : { ok: false, response: notFound() };
+  }
+  if (
+    typeof classroom !== 'string' ||
+    classroom === '' ||
+    classroom.length > CLASSROOM_SLUG_MAX_LENGTH
+  ) {
+    return { ok: false, response: fail(400, 'INVALID', 'Invalid request') };
+  }
+  const found = await deps.findClassroomBySlug(classroom);
+  if (!found) return { ok: false, response: notFound() };
+  return { ok: true, target: { classroom_id: found.id, is_draft: false, classroom: found } };
+}
+
+/** The classroom, the session and the viewer every call starts from, or the answer that ends it. */
+type Resolved =
+  | { ok: true; session: LexiconApiSession; page: LexiconApiTarget; viewer: LexiconApiViewer }
   | { ok: false; response: Response };
 
 async function resolveCaller<P extends LexiconApiPage>(
   request: Request,
   deps: LexiconApiDeps<P>,
-  pageId: unknown,
+  locator: Locator,
   tool: string
-): Promise<Resolved<P>> {
+): Promise<Resolved> {
   const session = await deps.getSession(request);
   if (!session) return { ok: false, response: fail(401, 'FORBIDDEN', 'Sign in to continue') };
-  if (!isRowId(pageId)) return { ok: false, response: fail(400, 'INVALID', 'Invalid request') };
-  const page = await deps.findPage(pageId);
-  if (!page) return { ok: false, response: notFound() };
+  const resolved = await resolveTarget(deps, locator);
+  if (!resolved.ok) return resolved;
+  const page = resolved.target;
   const viewer = await deps.lexiconViewer({
     userId: session.userId,
     classroomId: page.classroom_id,
@@ -261,7 +372,7 @@ async function resolveCaller<P extends LexiconApiPage>(
 /** A member the handler refused: who, where, and the role the refusing check read. */
 interface RefusedMember {
   session: LexiconApiSession;
-  page: LexiconApiPage;
+  page: LexiconApiTarget;
   role: string | null;
 }
 
@@ -296,6 +407,12 @@ async function refuse(
   return response;
 }
 
+/** How a POST body names its classroom. */
+const locatorOf = (body: Record<string, unknown>): Locator => ({
+  pageId: body.pageId,
+  classroom: body.classroom,
+});
+
 /** Read a JSON POST body (origin, type and size checked first), or the answer refusing it. */
 async function readJsonBody(
   request: Request
@@ -328,12 +445,13 @@ async function readJsonBody(
 // ── GET /api/lexicon ───────────────────────────────────────────────────────
 
 /**
- * `?pageId=&q=`: the classroom's terms as cards, A to Z, at most
- * `LEXICON_SEARCH_LIMIT`, for the editor's term picker. The accepted teaching
- * team (any classroom status: a read). Not audited: the classroom's own
- * terms, no one's data. A request the browser marks as set off by another
- * site (`Sec-Fetch-Site` present and not same-origin) is refused before
- * anything is read or recorded.
+ * `?pageId=&q=` (or `?classroom=`): the classroom's terms as cards, A to Z,
+ * at most `LEXICON_SEARCH_LIMIT`, for the editor's term picker; with `all=1`,
+ * at most `LEXICON_ALL_LIMIT` (the whole lexicon: the editor's refresh). The
+ * accepted teaching team (any classroom status: a read). Not audited: the
+ * classroom's own terms, no one's data. A request the browser marks as set
+ * off by another site (`Sec-Fetch-Site` present and not same-origin) is
+ * refused before anything is read or recorded.
  */
 export function handleLexiconGet<P extends LexiconApiPage>(
   request: Request,
@@ -345,7 +463,7 @@ export function handleLexiconGet<P extends LexiconApiPage>(
     const resolved = await resolveCaller(
       request,
       deps,
-      url.searchParams.get('pageId'),
+      { pageId: url.searchParams.get('pageId'), classroom: url.searchParams.get('classroom') },
       DEFINE_TOOL
     );
     if (!resolved.ok) return resolved.response;
@@ -359,19 +477,24 @@ export function handleLexiconGet<P extends LexiconApiPage>(
         fail(403, 'FORBIDDEN', 'Only the teaching team can define terms')
       );
     }
+    const all = url.searchParams.get('all') === '1';
+    const q = url.searchParams.get('q');
     const terms = await deps.listCards({
       classroomId: page.classroom_id,
       viewer,
-      q: url.searchParams.get('q'),
-      limit: LEXICON_SEARCH_LIMIT,
+      q,
+      limit: all ? LEXICON_ALL_LIMIT : LEXICON_SEARCH_LIMIT,
     });
-    return json({ terms });
+    // `complete`: this answer is the whole lexicon (every term, no search),
+    // so a term missing from it is no longer in it.
+    const whole = all && !q?.trim();
+    return json(whole ? { terms, complete: true } : { terms });
   });
 }
 
 // ── POST /api/lexicon ──────────────────────────────────────────────────────
 
-/** Create or update one term of the page's classroom. */
+/** Create, update or delete one term of the classroom. */
 export function handleLexiconPost<P extends LexiconApiPage>(
   request: Request,
   deps: LexiconApiDeps<P>
@@ -381,14 +504,14 @@ export function handleLexiconPost<P extends LexiconApiPage>(
     if (!read.ok) return read.response;
     const { body } = read;
     const intent = body.intent;
-    if (intent !== 'create' && intent !== 'update') {
+    if (intent !== 'create' && intent !== 'update' && intent !== 'delete') {
       return fail(400, 'INVALID', 'Invalid request');
     }
-    if (intent === 'update' && !isRowId(body.term_id)) {
+    if ((intent === 'update' || intent === 'delete') && !isRowId(body.term_id)) {
       return fail(400, 'INVALID', 'Invalid request');
     }
 
-    const resolved = await resolveCaller(request, deps, body.pageId, DEFINE_TOOL);
+    const resolved = await resolveCaller(request, deps, locatorOf(body), DEFINE_TOOL);
     if (!resolved.ok) return resolved.response;
     const { session, page, viewer } = resolved;
 
@@ -439,8 +562,27 @@ export function handleLexiconPost<P extends LexiconApiPage>(
     const actor = await deps.auditActor(
       request,
       { userId: session.userId, membership: { role } },
-      intent === 'create' ? 'pages:lexicon.create' : 'pages:lexicon.update'
+      WRITE_TOOLS[intent as WriteIntent]
     );
+    if (intent === 'delete') {
+      const termId = body.term_id as string;
+      const { deleted, usedOnPages, otherClassroom } = await deps.deleteTerm({
+        classroomId: page.classroom_id,
+        termId,
+        actor,
+      });
+      if (!deleted) {
+        // Another classroom's term answers exactly as a missing one, recorded.
+        if (otherClassroom) {
+          await recordMember(request, deps, caller, {
+            tool: DEFINE_TOOL,
+            reason: 'other_classroom',
+          });
+        }
+        return termNotFound();
+      }
+      return json({ deleted: true, term_id: termId, used_on_pages: usedOnPages });
+    }
     try {
       const term =
         intent === 'create'
@@ -507,8 +649,8 @@ async function lexiconRefusal<P extends LexiconApiPage>(
 // ── POST /api/lexicon-know ─────────────────────────────────────────────────
 
 /**
- * `{ pageId, term_id, known }`: tick or untick "Know it" for the signed-in
- * reader. An accepted member of the page's classroom; allowed while LOCKED
+ * `{ pageId | classroom, term_id, known }`: tick or untick "Know it" for the
+ * signed-in reader. An accepted member of the classroom; allowed while LOCKED
  * (it is their own reader state, not an edit), refused in an UNPUBLISHED
  * classroom for non-owners (the entry rule) and under View as.
  */
@@ -524,11 +666,16 @@ export function handleLexiconKnowPost<P extends LexiconApiPage>(
       return fail(400, 'INVALID', 'Invalid request');
     }
 
-    const resolved = await resolveCaller(request, deps, body.pageId, KNOW_TOOL);
+    const resolved = await resolveCaller(request, deps, locatorOf(body), KNOW_TOOL);
     if (!resolved.ok) return resolved.response;
     const { session, page, viewer } = resolved;
 
-    if (!viewer.canKnow || viewer.acceptedRole === null) {
+    const refusal = knowTermsRefusal({
+      viewer,
+      classroomStatus: page.classroom.status,
+      impersonated: session.impersonated,
+    });
+    if (refusal === 'role' || viewer.acceptedRole === null) {
       // A pending invite: a member, refused on their (pending) role.
       return refuse(
         request,
@@ -540,7 +687,7 @@ export function handleLexiconKnowPost<P extends LexiconApiPage>(
     }
     const role = viewer.acceptedRole;
     const caller = { session, page, role };
-    if (!classroomOpenFor({ status: page.classroom.status, viewer })) {
+    if (refusal === 'classroom_unpublished') {
       return refuse(
         request,
         deps,
@@ -549,7 +696,7 @@ export function handleLexiconKnowPost<P extends LexiconApiPage>(
         fail(403, 'CLASSROOM_UNPUBLISHED', 'This classroom is not open yet')
       );
     }
-    if (session.impersonated) {
+    if (refusal === 'impersonating') {
       return refuse(
         request,
         deps,

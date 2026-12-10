@@ -433,6 +433,9 @@ export async function buildReaderPayload(
       // Exactly the section ticks' rule: an accepted member, classroom open
       // to them, not under View as; in the app only.
       canKnow: options.surface === 'app' && readerSections.canCheck,
+      // The Lexicon page's own rule (any member, pending invites included),
+      // in the app only: the readers who get the member's cards above.
+      canOpenPage: lexiconViewer?.canRead === true,
     },
   };
 }

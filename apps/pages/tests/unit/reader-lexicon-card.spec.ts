@@ -7,6 +7,9 @@
  * the server refuses it. A term whose id is not in `terms` stays plain text.
  * A term over a link leaves the link the control: it keeps its click on a
  * fine pointer, and on a touch screen the sheet offers it as "Open link".
+ * A member in the app (`lexicon.canOpenPage`) also gets "Open in lexicon",
+ * and a "See also" term with no card on the page links to its entry on the
+ * Lexicon page; every other reader gets neither.
  */
 import { test, expect, type Page } from '@playwright/test';
 
@@ -73,11 +76,16 @@ const TERMS = {
   },
 };
 
-function lexiconData(canKnow: boolean, surface: ReaderIslandData['surface'] = 'app') {
+function lexiconData(
+  canKnow: boolean,
+  surface: ReaderIslandData['surface'] = 'app',
+  canOpenPage = false
+) {
   const data = siteIslandData(BLOCKS);
   return {
     ...data,
     surface,
+    classroomSlug: 'cs-x',
     payload: {
       ...data.payload,
       terms: Object.fromEntries(
@@ -86,10 +94,13 @@ function lexiconData(canKnow: boolean, surface: ReaderIslandData['surface'] = 'a
           canKnow ? { ...card, known } : card,
         ])
       ),
-      lexicon: { canKnow },
+      lexicon: { canKnow, canOpenPage },
     },
   } as ReaderIslandData;
 }
+
+/** The Lexicon page at a term's entry, as the in-app reader links it. */
+const entryHref = (termId: string) => `/cs-x/lexicon#term-${termId}`;
 
 const effect = (page: Page) =>
   page.locator(`span.lx-term[data-term-id="${EFFECT}"]`, { hasText: 'an effect' });
@@ -446,6 +457,99 @@ test.describe('desktop', () => {
     await expect(know).toHaveAttribute('aria-pressed', 'false');
   });
 
+  test('a member in the app: "Open in lexicon", and "See also" off the page links to its entry', async ({
+    page,
+  }) => {
+    await mountReader(page, BLOCKS, { data: lexiconData(true, 'app', true) });
+    await effect(page).click();
+    const box = card(page);
+    const open = box.getByRole('link', { name: 'Open in lexicon' });
+    await expect(open).toHaveAttribute('href', entryHref(EFFECT));
+    // On this page: still the chip that swaps the card. Off it: a link.
+    await expect(box.getByRole('button', { name: 'Hook' })).toBeVisible();
+    const render = box.getByRole('link', { name: 'Render' });
+    await expect(render).toHaveAttribute('href', entryHref(RENDER));
+    await expect(box.locator('.lx-see-label')).toHaveCount(0);
+    // A plain link (same tab, in the frame when embedded), nothing opened elsewhere.
+    expect(await open.getAttribute('target')).toBeNull();
+    expect(await render.getAttribute('target')).toBeNull();
+
+    // The keyboard reaches every control in order, then goes back to the term.
+    await effect(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(box.getByRole('button', { name: 'Hook' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(render).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(box.getByRole('button', { name: 'Know it' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(open).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(box).toHaveCount(0);
+    expect(await hasFocus(effect(page))).toBe(true);
+
+    // Another term's card links to that term's entry.
+    await hook(page).click();
+    await expect(card(page).getByRole('link', { name: 'Open in lexicon' })).toHaveAttribute(
+      'href',
+      entryHref(HOOK)
+    );
+  });
+
+  test('a pending invite (a member who keeps no ticks): "Open in lexicon" without "Know it"', async ({
+    page,
+  }) => {
+    await mountReader(page, BLOCKS, { data: lexiconData(false, 'app', true) });
+    await effect(page).click();
+    const box = card(page);
+    await expect(box.getByRole('button', { name: 'Know it' })).toHaveCount(0);
+    await expect(box.getByRole('link', { name: 'Open in lexicon' })).toHaveAttribute(
+      'href',
+      entryHref(EFFECT)
+    );
+  });
+
+  test('no way to the Lexicon page without the payload’s say-so, or off the app', async ({
+    page,
+  }) => {
+    // In the app with no role (or signed out): neither link.
+    await mountReader(page, BLOCKS, { data: lexiconData(false, 'app', false) });
+    await effect(page).click();
+    await expect(card(page).getByRole('link')).toHaveCount(0);
+    await expect(card(page).locator('.lx-see-label')).toHaveText('Render');
+    await expect(card(page).locator('.lx-card-foot')).toHaveCount(0);
+
+    // A class site or a render never draws them, whatever the payload says.
+    for (const surface of ['site', 'render'] as const) {
+      await mountReader(page, BLOCKS, { data: lexiconData(false, surface, true) });
+      await effect(page).click();
+      await expect(card(page)).toBeVisible();
+      await expect(card(page).getByRole('link')).toHaveCount(0);
+      await expect(card(page).locator('.lx-see-label')).toHaveText('Render');
+    }
+  });
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`the Lexicon links read as links in ${theme} mode`, async ({ page }) => {
+      await mountReader(page, BLOCKS, { data: lexiconData(true, 'app', true) });
+      if (theme === 'dark') {
+        await page.evaluate(() => document.documentElement.classList.add('dark'));
+      }
+      await effect(page).click();
+      const open = card(page).getByRole('link', { name: 'Open in lexicon' });
+      const colours = await open.evaluate(a => getComputedStyle(a).color);
+      expect(colours).toBe(theme === 'dark' ? 'rgb(63, 185, 80)' : 'rgb(31, 136, 61)');
+      // The chip link is drawn as the chips are.
+      const chip = await card(page)
+        .getByRole('link', { name: 'Render' })
+        .evaluate(a => {
+          const c = getComputedStyle(a);
+          return { radius: c.borderTopLeftRadius, decoration: c.textDecorationLine };
+        });
+      expect(chip).toEqual({ radius: '999px', decoration: 'none' });
+    });
+  }
+
   test('dark mode draws the card dark', async ({ page }) => {
     await mountReader(page, BLOCKS, { data: lexiconData(true) });
     await page.evaluate(() => document.documentElement.classList.add('dark'));
@@ -479,6 +583,18 @@ test.describe('touch', () => {
 
     await page.locator('.lx-scrim').tap({ position: { x: 20, y: 20 } });
     await expect(sheet).toHaveCount(0);
+  });
+
+  test('the sheet offers "Open in lexicon" to a member in the app', async ({ page }) => {
+    await mountReader(page, BLOCKS, { width: 360, data: lexiconData(true, 'app', true) });
+    await effect(page).tap();
+    const sheet = page.locator('.lx-sheet');
+    const open = sheet.getByRole('link', { name: 'Open in lexicon' });
+    await expect(open).toHaveAttribute('href', entryHref(EFFECT));
+    // A comfortable tap target, inside the sheet.
+    const box = await open.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(36);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
   });
 
   for (const theme of ['light', 'dark'] as const) {

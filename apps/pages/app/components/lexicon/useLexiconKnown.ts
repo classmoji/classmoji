@@ -1,10 +1,12 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import type { ReaderNotify } from '~/components/reader/notify.ts';
-import { LexiconRequestError, setTermKnown } from './lexiconApi.ts';
-import type { LexiconCards } from './types.ts';
+import { LexiconRequestError, setTermKnown, type LexiconLocator } from './lexiconApi.ts';
 
 export const KNOW_FAILED = 'Couldn’t save “Know it”. Try again.';
+
+/** `termId → { known }` as the server sent it: the reader's cards, or the Lexicon page's terms. */
+export type KnownSource = Readonly<Record<string, { known?: boolean | null }>>;
 
 export interface LexiconKnown {
   /** This reader may tick "Know it". */
@@ -16,28 +18,34 @@ export interface LexiconKnown {
 }
 
 /**
- * This reader's "Know it" ticks for the page's terms: the payload's, with
- * each tick shown at once and sent to `/api/lexicon-know`. A refusal or a
- * network error puts the tick back as it was and says so (the card shows
+ * This reader's "Know it" ticks: the server's (`terms`), with each tick shown
+ * at once and sent to `/api/lexicon-know` for the classroom `locator` names
+ * (a page of it, in the reader; its slug, on the Lexicon page). A refusal or
+ * a network error puts the tick back as it was and says so (the card shows
  * the sentence, and `notify` too, since a hover card may already be closed).
+ * Only the last tick of a term counts: an earlier one's answer arriving late
+ * changes nothing.
  *
- * Lives in `PageReader`, not in the viewer, so a viewer rebuild never drops a
- * tick in flight. A new payload is the server's word and replaces what this
- * visit set.
+ * The reader keeps it in `PageReader`, not in the viewer, so a viewer rebuild
+ * never drops a tick in flight. A new `terms` object is the server's word and
+ * replaces what this visit set, so a caller passes the same object until the
+ * server sends another (a memo on its data).
  */
 export function useLexiconKnown(
-  pageId: string,
-  cards: LexiconCards,
+  locator: LexiconLocator,
+  terms: KnownSource,
   canKnow: boolean,
   { apiBase = '', notify }: { apiBase?: string; notify: ReaderNotify }
 ): LexiconKnown {
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
+  const locatorRef = useRef(locator);
+  locatorRef.current = locator;
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [seenCards, setSeenCards] = useState(cards);
-  if (seenCards !== cards) {
-    setSeenCards(cards);
+  const [seenTerms, setSeenTerms] = useState(terms);
+  if (seenTerms !== terms) {
+    setSeenTerms(terms);
     setOverrides({});
     setErrors({});
   }
@@ -47,15 +55,15 @@ export function useLexiconKnown(
     (termId: string) =>
       Object.prototype.hasOwnProperty.call(overrides, termId)
         ? overrides[termId]
-        : cards[termId]?.known === true,
-    [overrides, cards]
+        : terms[termId]?.known === true,
+    [overrides, terms]
   );
   const isKnownRef = useRef(isKnown);
   isKnownRef.current = isKnown;
 
   const toggle = useCallback(
     (termId: string) => {
-      if (!canKnow || !cards[termId]) return;
+      if (!canKnow || !Object.prototype.hasOwnProperty.call(terms, termId)) return;
       const before = isKnownRef.current(termId);
       const next = !before;
       const mine = (seq.current[termId] ?? 0) + 1;
@@ -66,7 +74,7 @@ export function useLexiconKnown(
         const { [termId]: _gone, ...rest } = prev;
         return rest;
       });
-      setTermKnown(apiBase, pageId, termId, next).then(
+      setTermKnown(apiBase, locatorRef.current, termId, next).then(
         held => {
           if (seq.current[termId] !== mine) return;
           setOverrides(prev => ({ ...prev, [termId]: held }));
@@ -80,7 +88,7 @@ export function useLexiconKnown(
         }
       );
     },
-    [canKnow, cards, apiBase, pageId]
+    [canKnow, terms, apiBase]
   );
 
   return useMemo(() => ({ canKnow, isKnown, toggle, errors }), [canKnow, isKnown, toggle, errors]);

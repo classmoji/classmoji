@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import type { Route } from './+types/route';
@@ -6,7 +6,13 @@ import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
 import { loadPagesNav } from '~/utils/pagesNav.server';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
-import { PageViewPanel, sitePageUrl, type PageNavMessage } from '~/components/features/pages';
+import {
+  LEXICON_TITLE,
+  PageViewPanel,
+  sitePageUrl,
+  type LexiconNavMessage,
+  type PageNavMessage,
+} from '~/components/features/pages';
 
 /**
  * A single page, docked — the deep-link form of the Pages destination.
@@ -108,16 +114,26 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
     assignmentPath ?? (module ? `/${rolePrefix}/${classSlug}/modules` : `/${rolePrefix}/${classSlug}/pages`);
 
   const [current, setCurrent] = useState({ pageId: page.id, title: page.title });
-  const onNav = useCallback(
-    (message: PageNavMessage) =>
-      setCurrent(previous => ({
-        pageId: message.pageId,
-        title: message.title || previous.title,
-      })),
+  // Set while the frame shows the class's Lexicon page, which is no page: the
+  // breadcrumb names it and Ask Moji is told of no page until the next nav.
+  const [lexiconTitle, setLexiconTitle] = useState<string | null>(null);
+  // Another page opened here (the panel loads it anew) is no Lexicon.
+  useEffect(() => setLexiconTitle(null), [page.id]);
+  const onNav = useCallback((message: PageNavMessage) => {
+    setLexiconTitle(null);
+    setCurrent(previous => ({
+      pageId: message.pageId,
+      title: message.title || previous.title,
+    }));
+  }, []);
+  const onLexicon = useCallback(
+    (message: LexiconNavMessage) => setLexiconTitle(message.title || LEXICON_TITLE),
     []
   );
 
-  useAskMojiViewing({ kind: 'page', id: current.pageId, title: current.title });
+  useAskMojiViewing(
+    lexiconTitle === null ? { kind: 'page', id: current.pageId, title: current.title } : null
+  );
 
   // No in-app fallback here: this IS the in-app view, so ↗ either offers the
   // public URL or nothing at all.
@@ -149,7 +165,7 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
         )}
         <IconChevronRight size={14} className="shrink-0 text-gray-400 dark:text-gray-600" />
         <span className="font-semibold text-gray-700 dark:text-gray-200 truncate max-w-[20rem]">
-          {current.title}
+          {lexiconTitle ?? current.title}
         </span>
       </nav>
       <div className="min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
@@ -161,6 +177,7 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
           title={current.title}
           openTarget={openTarget}
           onNav={onNav}
+          onLexicon={onLexicon}
           homeRef={page.id}
           homeTitle={page.title}
           showTitle={false}

@@ -69,43 +69,69 @@
 
 /* --- the definition card (and the sheet's content) ----------------------- */
 
+/* The lexicon's one palette: the card, the sheet, the editor's Define panel
+   and term menu, and the Lexicon page (`.lxp`, whose own tokens are in
+   lexicon-page.css). */
 .lx-card,
-.lx-sheet {
+.lx-sheet,
+.lx-pop,
+.lx-term-menu,
+.lxp {
   --lx-bg: #fff;
   --lx-subtle: #f7f7f5;
+  --lx-hover: #f0f0ee;
   --lx-ink: #37352f;
   --lx-ink2: rgba(55, 53, 47, 0.65);
   --lx-ink3: rgba(55, 53, 47, 0.42);
   --lx-line: rgba(0, 0, 0, 0.08);
   --lx-line2: rgba(0, 0, 0, 0.14);
   --lx-green: #1f883d;
+  /* The primary button's fill: white text on it is at least 4.5:1. */
+  --lx-primary: #1a7f37;
   --lx-code-bg: #f5f5f5;
   --lx-code-fg: #36464e;
   --lx-danger: #b42318;
   --lx-link: #0b6bcb;
   --lx-shadow: 0 4px 8px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12);
-  color: var(--lx-ink);
-  background: var(--lx-bg);
-  font-family: 'Noto Sans', Inter, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
-  text-align: left;
-  -webkit-font-smoothing: antialiased;
 }
 
 .dark .lx-card,
-.dark .lx-sheet {
+.dark .lx-sheet,
+.dark .lx-pop,
+.dark .lx-term-menu,
+.dark .lxp {
   --lx-bg: #191919;
   --lx-subtle: #252525;
+  --lx-hover: rgba(255, 255, 255, 0.07);
   --lx-ink: rgba(255, 255, 255, 0.9);
   --lx-ink2: rgba(255, 255, 255, 0.55);
   --lx-ink3: rgba(255, 255, 255, 0.36);
   --lx-line: rgba(255, 255, 255, 0.08);
   --lx-line2: rgba(255, 255, 255, 0.15);
   --lx-green: #3fb950;
+  --lx-primary: #238636;
   --lx-code-bg: #141414;
   --lx-code-fg: #fff;
   --lx-danger: #ff8a80;
   --lx-link: #58a6ff;
   --lx-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
+}
+
+/* The floating surfaces paint their own box. */
+.lx-card,
+.lx-sheet,
+.lx-pop,
+.lx-term-menu {
+  color: var(--lx-ink);
+  background: var(--lx-bg);
+  font-family: 'Noto Sans', Inter, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  text-align: left;
+}
+
+.lx-card,
+.lx-sheet {
+  -webkit-font-smoothing: antialiased;
 }
 
 .lx-card {
@@ -208,12 +234,24 @@
 
 .lx-chip:focus-visible,
 .lx-know:focus-visible,
+.lx-card-open:focus-visible,
 .lx-sheet-close:focus-visible {
   outline: 2px solid var(--lx-green);
   outline-offset: 2px;
 }
 
-/* A "See also" term not on this page: a label, not a control. */
+/* A "See also" term not on this page, for a member in the app: a link to its
+   entry on the Lexicon page, drawn as a chip. */
+.lx-chip-link {
+  display: inline-block;
+  text-decoration: none;
+}
+
+.lx-chip-link:hover {
+  color: var(--lx-green);
+}
+
+/* A "See also" term not on this page for anyone else: a label, not a control. */
 .lx-see-label {
   font-size: 12.5px;
   line-height: 1.5;
@@ -230,6 +268,22 @@
   padding-top: 9px;
   font-size: 12.5px;
   color: var(--lx-ink2);
+}
+
+/* "Open in lexicon": the term's entry on the class's Lexicon page. */
+.lx-card-open {
+  margin-left: auto;
+  color: var(--lx-green);
+  font-weight: 600;
+  text-decoration: none;
+  line-height: 1.4;
+  padding: 2px 0;
+  border-radius: 3px;
+}
+
+.lx-card-open:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .lx-know {
@@ -346,6 +400,13 @@
   font-size: 14px;
 }
 
+.lx-sheet .lx-card-open {
+  font-size: 14px;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+}
+
 /* A term over a link: the link, repeated where a tap can reach it. */
 .lx-sheet-link {
   display: flex;
@@ -401,44 +462,6 @@
 
 .lx-define-button {
   font-weight: 600;
-}
-
-.lx-pop,
-.lx-term-menu {
-  --lx-bg: #fff;
-  --lx-subtle: #f7f7f5;
-  --lx-hover: #f0f0ee;
-  --lx-ink: #37352f;
-  --lx-ink2: rgba(55, 53, 47, 0.65);
-  --lx-ink3: rgba(55, 53, 47, 0.42);
-  --lx-line: rgba(0, 0, 0, 0.08);
-  --lx-line2: rgba(0, 0, 0, 0.14);
-  --lx-green: #1f883d;
-  /* The primary button's fill: white text on it is at least 4.5:1. */
-  --lx-primary: #1a7f37;
-  --lx-danger: #b42318;
-  --lx-shadow: 0 4px 8px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12);
-  color: var(--lx-ink);
-  background: var(--lx-bg);
-  font-family: 'Noto Sans', Inter, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
-  text-align: left;
-}
-
-.dark .lx-pop,
-.dark .lx-term-menu {
-  --lx-bg: #191919;
-  --lx-subtle: #252525;
-  --lx-hover: rgba(255, 255, 255, 0.07);
-  --lx-ink: rgba(255, 255, 255, 0.9);
-  --lx-ink2: rgba(255, 255, 255, 0.55);
-  --lx-ink3: rgba(255, 255, 255, 0.36);
-  --lx-line: rgba(255, 255, 255, 0.08);
-  --lx-line2: rgba(255, 255, 255, 0.15);
-  --lx-green: #3fb950;
-  --lx-primary: #238636;
-  --lx-danger: #ff8a80;
-  --lx-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
-  color-scheme: dark;
 }
 
 .lx-pop {
@@ -721,6 +744,40 @@
   font: inherit;
   font-size: 14px;
   padding: 3px 4px;
+}
+
+/* The "See also" picker's matches: in the form's flow (the Define panel
+   clips anything that overflows it). */
+.lx-related-list {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 4px;
+  max-height: 184px;
+  overflow: auto;
+  border: 1px solid var(--lx-line2);
+  border-radius: 7px;
+  background: var(--lx-bg);
+}
+
+.lx-related-option {
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--lx-ink);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.lx-related-option.is-active {
+  background: var(--lx-hover);
+}
+
+.lx-related-none {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--lx-ink2);
 }
 
 .lx-mono {
