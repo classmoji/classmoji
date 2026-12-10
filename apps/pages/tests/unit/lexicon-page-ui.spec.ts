@@ -3,9 +3,9 @@
  * dialog's keys, "See also" in its form, the delete confirmation (the app's
  * `ConfirmDialog`), a write on a term someone else deleted, "Know it" (the
  * reader's hook, by the classroom's slug), the study deck's Previous after it
- * wraps, an address hash that names nothing, and the page's palette in light
- * and dark. The API is mocked; each load of the page's data answers what the
- * spec holds at that moment.
+ * wraps and which side its card shows, an address hash that names nothing,
+ * and the page's palette in light and dark. The API is mocked; each load of
+ * the page's data answers what the spec holds at that moment.
  */
 import { expect, test, type Page, type Route } from '@playwright/test';
 
@@ -427,6 +427,101 @@ test.describe('the study deck', () => {
     await page.keyboard.press('Tab');
     await expect(flash).toBeFocused();
     expect(await outline(flash)).toBe('solid');
+  });
+
+  for (const dark of [false, true]) {
+    test(`the card says which side shows: data-side, a hidden label, a greyer back (${dark ? 'dark' : 'light'})`, async ({
+      page,
+    }) => {
+      // No fade, so each side's background is read at rest.
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await mountLexiconPage(page, () => data('student'), { dark });
+      await page.getByRole('button', { name: 'Study' }).click();
+      const flash = page.locator('.lxp-flash');
+      const label = flash.locator('.lxp-flash-side');
+      const live = page.locator('.lxp-study [aria-live="polite"]');
+      const background = () => flash.evaluate(el => getComputedStyle(el).backgroundColor);
+
+      await expect(flash).toHaveAttribute('data-side', 'term');
+      await expect(label).toHaveText('Term');
+      await expect(label).toHaveAttribute('aria-hidden', 'true');
+      await expect(live).toHaveCount(1);
+      await expect(live).toHaveText('');
+      const term = await background();
+      const liveHandle = await live.elementHandle();
+      const bar = () => flash.evaluate(el => getComputedStyle(el).boxShadow);
+      // The green bar: an inset shadow 0px wide on the term side, 4px on the back.
+      expect(await bar()).toMatch(/\) 0px 0px 0px 0px inset/);
+
+      await flash.click();
+      await expect(flash).toHaveAttribute('data-side', 'definition');
+      await expect(label).toHaveText('Definition');
+      await expect(label).toHaveAttribute('aria-hidden', 'true');
+      await expect.poll(background).not.toBe(term);
+      const definition = await background();
+      await expect(flash).toHaveAccessibleName('Definition of Effect. Show the term');
+      // The one live region outside the card, mounted before the flip, now
+      // holds the definition, so a screen reader reads it out.
+      await expect(live).toHaveText('Code that runs after a render.');
+      expect(await bar()).toMatch(/\) 4px 0px 0px 0px inset/);
+      expect(await flash.locator('[aria-live]').count()).toBe(0);
+
+      await page.keyboard.press('Space');
+      await expect(flash).toHaveAttribute('data-side', 'term');
+      await expect(label).toHaveText('Term');
+      await expect.poll(background).toBe(term);
+      await expect(live).toHaveText('');
+
+      await page.keyboard.press('Space');
+      await expect(flash).toHaveAttribute('data-side', 'definition');
+      await expect.poll(background).toBe(definition);
+      // The same live region as before the first flip: it was never remounted.
+      expect(await live.evaluate((el, h) => el === h, liveHandle)).toBe(true);
+    });
+  }
+
+  test('a long module title stays on one line and clear of the count, on a phone', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    const long = 'Module 4: State, effects and synchronising with the outside world';
+    const terms = TERMS.map(t => (t.module ? { ...t, module: { ...t.module, title: long } } : t));
+    await mountLexiconPage(page, () => data('student', terms));
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    const title = flash.locator('.lxp-flash-module');
+    await expect(title).toHaveAttribute('title', long);
+    const box = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, right: r.right, left: r.left, height: r.height };
+    };
+    const t = await title.evaluate(box);
+    const c = await flash.locator('.lxp-flash-count').evaluate(box);
+    const f = await flash.locator('.lxp-face').evaluate(box);
+    expect(await title.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    expect(t.height).toBeLessThan(20);
+    expect(t.right).toBeLessThanOrEqual(c.left);
+    expect(t.bottom).toBeLessThanOrEqual(f.top);
+  });
+
+  test('the side fades in, except under reduced motion; "All done" has no side', async ({
+    page,
+  }) => {
+    await mountLexiconPage(page, () => data('no-ticks'));
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    const animation = () =>
+      flash.locator('.lxp-face').evaluate(el => getComputedStyle(el).animationName);
+    expect(await animation()).not.toBe('none');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await flash.click();
+    expect(await animation()).toBe('none');
+    for (let i = 0; i < 3; i += 1) await page.getByRole('button', { name: 'Next' }).click();
+    await expect(flash).toContainText('All done');
+    await expect(flash).not.toHaveAttribute('data-side');
+    await expect(flash.locator('.lxp-flash-side')).toHaveCount(0);
+    // No label, so no room kept for one.
+    expect(await flash.evaluate(el => getComputedStyle(el).paddingBottom)).toBe('28px');
   });
 });
 
