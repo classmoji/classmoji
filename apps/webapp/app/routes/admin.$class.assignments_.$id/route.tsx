@@ -3,7 +3,8 @@ import { Button } from '@classmoji/ui-components';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconDotsVertical, IconEyeOff, IconRobot } from '@tabler/icons-react';
+import { IconChevronLeft, IconEyeOff, IconRobot } from '@tabler/icons-react';
+import IconMore from '~/components/ui/buttons/IconMore';
 import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
 
@@ -558,9 +559,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
               placement="bottomRight"
               menu={{ items: moreItems, onClick: onMoreClick }}
             >
-              <Button aria-label="More actions">
-                <IconDotsVertical size={16} />
-              </Button>
+              <IconMore label="More actions" />
             </Dropdown>
           </div>
         )}
