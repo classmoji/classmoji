@@ -32,7 +32,7 @@ import {
   summaryLine,
   type LexiconFilters,
 } from './lexiconView.ts';
-import { StudyView } from './StudyView.tsx';
+import { STUDY_KEYS, StudyView } from './StudyView.tsx';
 import { TermCardsView, TermListView, type TermControls } from './TermList.tsx';
 import type { LexiconPageData, LexiconPageTerm } from './types.ts';
 
@@ -78,6 +78,8 @@ type Dialog =
  * who ticks "Know it", "Not on any page yet" for the teaching team, and the
  * teaching team's New term, Edit and Delete.
  */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']);
+
 export function LexiconPage({ data }: { data: LexiconPageData }) {
   const { classroom, terms, modules, formModules, access } = data;
   const location = useLocation();
@@ -175,16 +177,18 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
 
   // The study deck's keys (Space, ← and →) work wherever focus is, and Chrome
   // shows `:focus-visible` on a clicked element once any key is pressed: after
-  // a click, those keys must not light the ring on the view switcher or the
-  // card. A pointer press sets `data-lx-pointer` on the page; any other key
-  // (Tab moving focus) clears it, so a keyboard user still gets the ring.
+  // a click, those keys must not light the ring on the view switcher, the
+  // card or the deck's buttons. A pointer press sets `data-lx-pointer` on the
+  // page; any other key but a lone modifier (Tab moving focus, say) clears it,
+  // so a keyboard user still gets the ring.
   const rootRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     const onPointer = () => root.setAttribute('data-lx-pointer', '');
     const onKey = (event: KeyboardEvent) => {
-      if (![' ', 'Spacebar', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      if (MODIFIER_KEYS.has(event.key)) return;
+      if (!STUDY_KEYS.includes(event.key)) {
         root.removeAttribute('data-lx-pointer');
       }
     };

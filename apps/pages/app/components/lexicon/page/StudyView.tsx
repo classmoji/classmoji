@@ -17,6 +17,9 @@ export interface StudyViewProps {
   paused: boolean;
 }
 
+/** The keys the deck takes, wherever focus is (LexiconPage reads them too). */
+export const STUDY_KEYS: readonly string[] = [' ', 'Spacebar', 'ArrowLeft', 'ArrowRight'];
+
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));

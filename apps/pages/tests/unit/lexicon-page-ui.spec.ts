@@ -413,6 +413,16 @@ test.describe('the study deck', () => {
     await page.keyboard.press('ArrowRight');
     await expect(flash).toBeFocused();
     expect(await outline(flash)).toBe('none');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Shift');
+    await page.keyboard.press('ArrowLeft');
+    expect(await outline(flash)).toBe('none');
+    const next = page.getByRole('button', { name: 'Still learning' });
+    await next.click();
+    await page.keyboard.press('ArrowRight');
+    await expect(next).toBeFocused();
+    expect(await outline(next)).toBe('none');
+    await flash.click();
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Tab');
     await expect(flash).toBeFocused();
