@@ -57,18 +57,18 @@ describe('loadPagesNav', () => {
     expect(nav.homePageId).toBe('p-home');
   });
 
-  it('maps a public page with no slug to its id', async () => {
+  it('gives a public page with no slug no entry, so it opens in the app', async () => {
     mocks.findMany.mockResolvedValue([page('p-2', null)]);
     const nav = await loadPagesNav('class-1');
-    expect(nav.siteSlugByPageId).toEqual({ 'p-2': 'p-2' });
+    expect(nav.siteSlugByPageId).toEqual({});
   });
 
   it.each(['health', 'assets', 'Schedule'])(
-    'maps a public page whose slug is the reserved %s to its id',
+    'gives a public page whose slug is the reserved %s no entry, so it opens in the app',
     async slug => {
       mocks.findMany.mockResolvedValue([page('p-3', slug)]);
       const nav = await loadPagesNav('class-1');
-      expect(nav.siteSlugByPageId).toEqual({ 'p-3': 'p-3' });
+      expect(nav.siteSlugByPageId).toEqual({});
     }
   );
 

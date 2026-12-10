@@ -526,7 +526,8 @@ export function hasPublicPages(pages: SitePageIndexEntry[]): boolean {
  * reduced to nothing or the slug is one of the site's own paths
  * (`RESERVED_PAGE_SLUGS`, answered before the page). Mirrors
  * `getPageBySlugForSite`'s slug-first resolution, so every link this produces
- * resolves back to the same row.
+ * resolves back to the same row, unless another page's slug is this page's id
+ * (a title that is a uuid), which `sitePageAddress` checks and this does not.
  */
 export function sitePagePath(page: { slug: string | null; id: string }): string {
   const usable = page.slug && !isReservedPageSlug(page.slug.toLowerCase());

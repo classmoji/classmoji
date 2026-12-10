@@ -754,9 +754,9 @@ test.describe('createSiteHostMiddleware', () => {
   });
 
   // A first path segment the server answers before the site rewrite is one no
-  // page can be reached at, so no page may hold it as its slug: the probe, and
-  // the client build's mount in server.ts (`app.use('/assets', …)`).
-  test('every segment answered before the site rewrite is a reserved page slug', () => {
+  // page can be reached at, so no page may hold it as its slug. Pinned for the
+  // two known today: the probe, and the client build's mount in server.ts.
+  test('the health probe and the /assets mount are reserved page slugs', () => {
     expect(isHealthRequest('/health')).toBe(true);
     expect(isReservedPageSlug('health')).toBe(true);
     expect(readFileSync(SERVER_ENTRY, 'utf8')).toMatch(/app\.use\(\s*'\/assets'/);

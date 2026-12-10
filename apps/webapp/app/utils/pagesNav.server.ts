@@ -27,7 +27,7 @@ export interface PagesNavData {
   hasPages: boolean;
   /** Absolute origin of the class site, or null when there is no live site. */
   siteOrigin: string | null;
-  /** pageId → its site path segment (the slug, else the id), for public pages of a live site. */
+  /** pageId → site slug, for public pages of a live site whose slug the site serves. */
   siteSlugByPageId: Record<string, string>;
   /**
    * The nominated front page, whether or not the site is switched on: choosing
@@ -69,11 +69,12 @@ export async function loadPagesNav(classroomId: string): Promise<PagesNavData> {
   const siteSlugByPageId: Record<string, string> = {};
   if (siteOrigin) {
     for (const page of pages) {
-      if (!page.is_public) continue;
-      // The site answers a reserved slug with its own path, never the page;
-      // the id address serves it (`getPageBySlugForSite`: slug, then id).
-      siteSlugByPageId[page.id] =
-        page.slug && !isReservedPageSlug(page.slug.toLowerCase()) ? page.slug : page.id;
+      // A page with no slug, or one the site answers with its own path
+      // (RESERVED_PAGE_SLUGS), gets no entry and opens in the app, which is
+      // always that page: an id address can be another page's slug.
+      if (page.is_public && page.slug && !isReservedPageSlug(page.slug.toLowerCase())) {
+        siteSlugByPageId[page.id] = page.slug;
+      }
     }
   }
 
