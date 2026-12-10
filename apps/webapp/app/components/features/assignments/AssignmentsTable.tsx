@@ -6,6 +6,7 @@ import { gitTerms } from '~/utils/gitWeb';
 import { withNavFrom } from '~/utils/navFrom';
 import { withPagesBackLink } from '~/utils/pagesBackLink';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowTitleLink from '~/components/ui/links/RowTitleLink';
 import {
   IconFileText,
   IconFolder,
@@ -122,30 +123,33 @@ const AssignmentsTable = ({
         <div className="flex items-center gap-2 min-w-0">
           <IconFileText size={16} className="text-gray-400 shrink-0" />
           {a.type === 'REPO' ? (
-            <Link
+            <RowTitleLink
               to={withNavFrom(`/admin/${classSlug}/assignments/${a.id}`, 'modules')}
-              className="text-ink-1 truncate hover:underline underline-offset-2"
+              important
+              className="truncate"
             >
               {a.title}
-            </Link>
+            </RowTitleLink>
           ) : a.type === 'QUIZ' && a.quiz && quizzesVisible ? (
-            <Link
+            <RowTitleLink
               to={withNavFrom(`/admin/${classSlug}/quizzes/${a.quiz.id}`, 'modules')}
-              className="text-ink-1 truncate hover:underline underline-offset-2"
+              important
+              className="truncate"
             >
               {a.title}
-            </Link>
+            </RowTitleLink>
           ) : a.type === 'FORM' ? (
-            <Link
+            <RowTitleLink
               to={withPagesBackLink(
                 `/admin/${classSlug}/forms${a.form?.slug ? `/${encodeURIComponent(a.form.slug)}` : ''}`,
                 'Modules',
                 `/admin/${classSlug}/modules`
               )}
-              className="text-ink-1 truncate hover:underline underline-offset-2"
+              important
+              className="truncate"
             >
               {a.title}
-            </Link>
+            </RowTitleLink>
           ) : (
             <span className="text-ink-1 truncate">{a.title}</span>
           )}

@@ -18,7 +18,7 @@ import {
 import { ClassmojiService } from '@classmoji/services';
 import { useCallout, Button } from '@classmoji/ui-components';
 import getPrisma from '@classmoji/database';
-import { TableActionButtons, RecentViewers } from '~/components';
+import { TableActionButtons, RecentViewers, RowTitleLink } from '~/components';
 import { closeLivePageForDelete } from '~/utils/collab.server';
 import { useGitWeb } from '~/hooks';
 import { adminLoader } from './loader.server';
@@ -293,12 +293,13 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       width: 300,
       sorter: (a: PageRecord, b: PageRecord) => a.title.localeCompare(b.title),
       render: (title: string, record: PageRecord) => (
-        <Link
+        <RowTitleLink
           to={`/${rolePrefix}/${classSlug}/pages/${record.id}`}
-          className="font-medium !text-gray-600 dark:!text-gray-100 hover:!text-gray-900 dark:hover:!text-white"
+          important
+          className="font-medium"
         >
           {title}
-        </Link>
+        </RowTitleLink>
       ),
     },
     {
