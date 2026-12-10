@@ -20,11 +20,14 @@ interface GradingCallToActionProps extends ButtonHTMLAttributes<HTMLButtonElemen
  * click by cloning its child element and injecting an `onClick` (and a
  * ref) onto it — a component that only destructures `children` silently
  * drops that injected handler, so the trigger renders but never opens.
+ *
+ * No `font-medium`: a plain regular weight, matching `TextLink`'s own
+ * (which sets none).
  */
 const GradingCallToAction = forwardRef<HTMLButtonElement, GradingCallToActionProps>(
   function GradingCallToAction({ children, className, ...rest }, ref) {
     const classes = [
-      'text-sm font-medium text-orange-700 dark:text-orange-300 hover:underline underline-offset-2 cursor-pointer',
+      'text-sm text-orange-700 dark:text-orange-300 hover:underline underline-offset-2 cursor-pointer',
       className,
     ]
       .filter(Boolean)
