@@ -210,10 +210,14 @@ export function TermForm({
     document.getElementById(`${ids}-related-${matchIndex}`)?.scrollIntoView({ block: 'nearest' });
   }, [listOpen, matches, matchIndex, ids]);
 
-  // The definition is what is missing for a new term; an edit starts there too.
+  // A form opened with no term (the Lexicon page's New term) starts at the
+  // term. Otherwise the definition is what is missing (Define names the term
+  // from the selection), and an edit starts there too.
+  const termRef = useRef<HTMLInputElement | null>(null);
+  const startsAtTerm = useRef(initial.term.trim() === '').current;
   useEffect(() => {
-    firstRef.current?.focus();
-  }, []);
+    (startsAtTerm ? termRef : firstRef).current?.focus();
+  }, [startsAtTerm]);
 
   const commitDraft = (text = aliasDraft) => {
     setAliases(prev => addAliases(prev, text.split(',')));
@@ -315,6 +319,7 @@ export function TermForm({
         Term
         <input
           id={`${ids}-term`}
+          ref={termRef}
           className="lx-input"
           value={term}
           maxLength={LEXICON_LIMITS.termMaxChars}
