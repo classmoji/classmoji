@@ -1,6 +1,7 @@
 import { Tag } from 'antd';
 import { Link } from 'react-router';
 import Emoji from '~/components/ui/display/Emoji';
+import TextLink from '~/components/ui/links/TextLink';
 import {
   type ModuleTreeNode,
   type QuizLeafInput,
@@ -227,14 +228,9 @@ export const buildAssignmentLeaf = (
     actionNode:
       teamAction ??
       (issueUrl ? (
-        <a
-          href={issueUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-        >
+        <TextLink href={issueUrl} target="_blank" rel="noreferrer" className="text-sm font-medium">
           Open {rowWeb.terms.issue}
-        </a>
+        </TextLink>
       ) : null),
     children: resourceLeaves({ pages: a.pages, slides: a.slides }, level + 1, `a-${a.id}`, ctx),
   };

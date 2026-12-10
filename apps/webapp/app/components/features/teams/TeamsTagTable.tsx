@@ -170,7 +170,7 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
               aria-label={record.label}
               aria-expanded={record.showingAll}
               onClick={() => toggleShowAll(record.tagKey!)}
-              className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
+              className="text-xs text-ink-3 hover:text-ink-1 rounded focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
             >
               {record.name}
             </button>

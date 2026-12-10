@@ -335,7 +335,7 @@ const ReadOnlyModulesTree = ({
                 pageId={record.pageId}
                 title={typeof record.name === 'string' ? record.name : ''}
                 href={record.href}
-                className="text-sky-600 hover:text-sky-700 dark:text-sky-400"
+                className="text-ink-1 hover:underline underline-offset-2"
               >
                 {record.name}
               </PageLink>
@@ -344,7 +344,7 @@ const ReadOnlyModulesTree = ({
                 href={record.href}
                 target="_blank"
                 rel="noreferrer"
-                className="text-sky-600 hover:text-sky-700 dark:text-sky-400"
+                className="text-ink-1 hover:underline underline-offset-2"
               >
                 {record.name}
               </a>

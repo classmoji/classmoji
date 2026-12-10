@@ -2,6 +2,7 @@ import { Tag } from 'antd';
 import dayjs from 'dayjs';
 import { IconBook, IconArrowRight } from '@tabler/icons-react';
 import { useNavigate } from 'react-router';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
 export interface LinkedPage {
   id: string;
@@ -60,13 +61,9 @@ const LinkedPages = ({ classSlug, pages }: LinkedPagesProps) => {
               <Tag color={p.isDraft ? 'orange' : 'green'} className="font-semibold m-0">
                 {p.isDraft ? 'Draft' : 'Published'}
               </Tag>
-              <button
-                type="button"
-                onClick={() => navigate(`/admin/${classSlug}/pages/${p.pageId}`)}
-                className="flex items-center gap-1 text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-              >
-                Open <IconArrowRight size={14} />
-              </button>
+              <TableActionButtons
+                onView={() => navigate(`/admin/${classSlug}/pages/${p.pageId}`)}
+              />
             </div>
           </div>
         ))}
