@@ -101,7 +101,14 @@ const TableActionButtons = ({
               onDelete();
             }}
             onCancel={() => {}}
-            okButtonProps={{ danger: true }}
+            // Narrower than antd's own fit-to-content width (which stretches
+            // to fit the description on one line, 500px+ for a sentence like
+            // this one): wrap instead. Buttons are our own small variant
+            // (.btn/.btn-sm/.btn-danger), not antd's `size="small"` — which
+            // is visually cramped (0 vertical padding, 24px tall).
+            styles={{ root: { maxWidth: 300 } }}
+            okButtonProps={{ className: 'btn btn-sm btn-danger' }}
+            cancelButtonProps={{ className: 'btn btn-sm' }}
             okText={deleteLabel}
             cancelText="Cancel"
           >
