@@ -3,9 +3,9 @@
  * The page editor window while its frame shows the class's Lexicon page,
  * MOUNTED in jsdom: a `lexicon-nav` from the frame names the Lexicon in the
  * breadcrumb and drops the page's own controls (status tag, the meta line with
- * Status and Student menu, the page's recent readers) and its Ask Moji viewing
- * entry; the next `page-nav` gives them back. A `lexicon-nav` of another classroom changes
- * nothing.
+ * Status, Copy link and Student menu, the page's recent readers) and its Ask
+ * Moji viewing entry; the next `page-nav` gives them back. A `lexicon-nav` of
+ * another classroom changes nothing.
  */
 
 import { act } from 'react';
@@ -35,6 +35,7 @@ vi.mock('~/components/features/ask-moji/viewing', () => ({
 }));
 vi.mock('~/utils/helpers', () => ({ assertClassroomAccess: vi.fn() }));
 vi.mock('@classmoji/services', () => ({ ClassmojiService: {} }));
+vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
 
 import PageEditorWindow from '../route';
 
@@ -65,6 +66,7 @@ const LOADER_DATA = {
     id: 'p-1',
     title: 'Syllabus',
     status: 'public' as const,
+    shareUrl: 'https://cs52.site.test/syllabus',
     showInStudentMenu: true,
     createdBy: null,
     updatedAt: new Date('2026-12-01T12:00:00Z').toISOString(),
@@ -126,6 +128,8 @@ const crumb = () =>
   container.querySelector('nav[aria-label="Breadcrumb"] .font-semibold')?.textContent;
 const statusSelect = () => container.querySelector('[aria-label="Page status"]');
 const menuSwitch = () => container.querySelector('[aria-label="Show in the student menu"]');
+const copyLink = () =>
+  [...container.querySelectorAll('button')].find(b => b.textContent === 'Copy link') ?? null;
 const lastViewing = () => viewing.mock.calls.at(-1)?.[0];
 const avatars = () => container.querySelector('[data-recent-viewers]');
 
@@ -141,10 +145,13 @@ describe('the page editor window on the Lexicon page', () => {
     expect(lastViewing()).toEqual({ kind: 'page', id: 'p-1', title: 'Syllabus' });
     expect(avatars()).not.toBeNull();
 
+    expect(copyLink()).not.toBeNull();
+
     send(LEXICON_NAV);
     expect(crumb()).toBe('Lexicon');
     expect(statusSelect()).toBeNull();
     expect(menuSwitch()).toBeNull();
+    expect(copyLink()).toBeNull();
     expect(container.textContent).not.toContain('Public');
     expect(frame().getAttribute('title')).toBe('Lexicon');
     expect(lastViewing()).toBeNull();

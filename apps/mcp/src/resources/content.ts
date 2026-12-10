@@ -5,7 +5,9 @@
  *                     (page.findForStudentMenu: is_draft=false +
  *                     show_in_student_menu). Staff pages listing
  *                     (admin.$class.pages) is OWNER+TEACHER and returns every
- *                     page. Mirrored: OWNER/TEACHER → full list;
+ *                     page. Mirrored: OWNER/TEACHER → full list, each
+ *                     page with the editor's Copy link address
+ *                     (`share_url`, null for a draft);
  *                     ASSISTANT/STUDENT → student-menu list; students get
  *                     {enabled:false} when show_pages=false (nav parity).
  *   modules         — any member (mirrors student.$class.modules, which the
@@ -55,7 +57,7 @@
  */
 
 import getPrisma from '@classmoji/database';
-import { ClassmojiService } from '@classmoji/services';
+import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
 import {
   countingQuizScore,
   effectiveDeadline,
@@ -105,21 +107,47 @@ interface PageRow {
   updated_at?: Date;
 }
 
+/**
+ * The pages app's origin, the host of a page's canonical address. PAGES_URL is
+ * read at call time; outside production it defaults to the local pages app.
+ * Null in production without it, and then no page has a `share_url`.
+ */
+function pagesAppOrigin(): string | null {
+  const base =
+    process.env.PAGES_URL?.trim() ||
+    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:7100');
+  return base ? base.replace(/\/+$/, '') : null;
+}
+
 export const pagesResource: ResourceDefinition = {
   name: 'pages',
   uriTemplate: 'classmoji://{org}/{slug}/pages',
   title: 'Pages',
   description:
-    'Course pages. OWNER/TEACHER see every page incl. drafts; assistants and students see the ' +
-    'published student-menu list, as the web app does.',
+    'Course pages. OWNER/TEACHER see every page incl. drafts, each with `share_url`, the ' +
+    "address the editor's Copy link gives (the class site's when it is live, else the pages " +
+    "app's; members-only for a private page; null for a draft). Assistants and students see " +
+    'the published student-menu list, as the web app does.',
   scope: 'read',
   roles: MEMBER,
   handler: async (_vars, ctx) => {
-    const { classroomId, role } = classroomCtx(ctx);
+    const { classroomId, role, status, classroom } = classroomCtx(ctx);
 
     // Full listing mirrors admin.$class.pages: OWNER + TEACHER (ASSISTANT excluded).
     if (role === 'OWNER' || role === 'TEACHER') {
-      const pages = (await ClassmojiService.page.findByClassroomId(classroomId)) as PageRow[];
+      const { slug: classroomSlug, is_archived } = classroom as unknown as {
+        slug?: string | null;
+        is_archived?: boolean;
+      };
+      const origin = pagesAppOrigin();
+      const [pages, shareUrlFor] = await Promise.all([
+        ClassmojiService.page.findByClassroomId(classroomId) as Promise<PageRow[]>,
+        // The editor's Copy link rule (`pageShareUrlFor`), resolved once for
+        // the classroom and applied per row.
+        origin && classroomSlug
+          ? pageShareUrlFor({ id: classroomId, status, is_archived }, origin, classroomSlug)
+          : null,
+      ]);
       return {
         enabled: true,
         pages: pages.map(p => ({
@@ -131,6 +159,9 @@ export const pagesResource: ResourceDefinition = {
           show_in_student_menu: p.show_in_student_menu ?? false,
           menu_order: p.menu_order ?? null,
           updated_at: p.updated_at ?? null,
+          share_url: shareUrlFor
+            ? shareUrlFor({ id: p.id, slug: p.slug ?? null, is_draft: p.is_draft ?? false })
+            : null,
         })),
       };
     }

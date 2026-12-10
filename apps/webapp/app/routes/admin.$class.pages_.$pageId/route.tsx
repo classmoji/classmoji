@@ -1,9 +1,17 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { IconChevronDown, IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
+import {
+  IconChevronDown,
+  IconChevronLeft,
+  IconEyeOff,
+  IconLink,
+  IconLock,
+  IconWorld,
+} from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { Dropdown, Select, Switch, Tag } from 'antd';
 import dayjs from 'dayjs';
-import { ClassmojiService } from '@classmoji/services';
+import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
+import { useCallout } from '@classmoji/ui-components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
 import { RecentViewers } from '~/components';
@@ -124,17 +132,27 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     ? { id: trailAssignment.id, title: trailAssignment.title, from: assignmentFrom }
     : null;
 
+  // The address the header's "Copy link" copies: the class site's when the
+  // site serves this classroom, else the pages app's (`pageShareUrlFor`, the
+  // rule the MCP's `share_url` reads too). Built as if published: the button
+  // shows by the status the header displays, which changes before this loader
+  // runs again, so a page switched from Draft has its link at once.
+  const pagesUrl = process.env.PAGES_URL || 'http://localhost:7100';
+  const shareUrlFor = await pageShareUrlFor(classroom, pagesUrl, classroom.slug);
+  const shareUrl = shareUrlFor({ id: page.id, slug: page.slug ?? null, is_draft: false });
+
   return {
     page: {
       id: page.id,
       title: page.title,
       status,
+      shareUrl,
       showInStudentMenu: page.show_in_student_menu,
       updatedAt: new Date(page.updated_at).toISOString(),
       createdBy: page.creator?.name ?? null,
       linkedTo,
     },
-    pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
+    pagesUrl,
     module: assignment ? null : module,
     assignment,
   };
@@ -183,6 +201,29 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
     pending('show_in_student_menu') !== null
       ? pending('show_in_student_menu') === 'true'
       : page.showInStudentMenu;
+
+  // The page's shareable address: the browser's address bar shows this admin
+  // screen, not the page. Shown for a Public or Private page (Private copies
+  // the members-only link), never for a Draft, by the status displayed above.
+  const shareUrl = status === 'draft' ? null : page.shareUrl;
+  const callout = useCallout();
+  const copyLink = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // The clipboard is permission-gated and blocked in some contexts: say so,
+      // with the address, rather than claim a copy that did not happen.
+      callout.show({
+        variant: 'error',
+        title: 'Could not copy the link.',
+        message: url,
+        // Stays until closed, so there is time to copy the address by hand.
+        persistent: true,
+      });
+      return;
+    }
+    callout.show({ variant: 'success', title: 'Page link copied', autoDismissMs: 2000 });
+  };
 
   const frameRef = useRef<HTMLIFrameElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
@@ -536,6 +577,17 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
                   ]}
                 />
               </span>
+              {shareUrl && (
+                <button
+                  type="button"
+                  title={shareUrl}
+                  onClick={() => copyLink(shareUrl)}
+                  className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+                >
+                  <IconLink size={14} className="shrink-0" />
+                  Copy link
+                </button>
+              )}
               <span className="inline-flex items-center gap-2">
                 Student menu
                 <Switch

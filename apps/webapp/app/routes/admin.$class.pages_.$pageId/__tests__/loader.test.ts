@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   findById: vi.fn(),
   findModuleById: vi.fn(),
   findAssignmentByIdInClassroom: vi.fn(),
+  pageShareUrlFor: vi.fn(),
+  shareUrl: vi.fn(),
 }));
 
 vi.mock('~/utils/helpers', () => ({
@@ -23,6 +25,7 @@ vi.mock('@classmoji/services', () => ({
       findByIdInClassroom: (...a: unknown[]) => mocks.findAssignmentByIdInClassroom(...a),
     },
   },
+  pageShareUrlFor: (...a: unknown[]) => mocks.pageShareUrlFor(...a),
 }));
 vi.mock('~/hooks', () => ({ useDarkMode: () => ({ isDarkMode: false }) }));
 vi.mock('~/components/features/ask-moji/viewing', () => ({ useAskMojiViewing: () => {} }));
@@ -48,9 +51,14 @@ const BASE_PAGE = {
   links: [],
 };
 
+const CLASSROOM = { id: 'class-X', slug: 'cs1', status: 'ACTIVE', is_archived: false };
+
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.assertClassroomAccess.mockResolvedValue({ classroom: { id: 'class-X' } });
+  vi.unstubAllEnvs();
+  mocks.assertClassroomAccess.mockResolvedValue({ classroom: CLASSROOM });
+  mocks.shareUrl.mockImplementation((p: { id: string }) => `https://cs1.site.test/${p.id}`);
+  mocks.pageShareUrlFor.mockResolvedValue(mocks.shareUrl);
 });
 
 describe('page editor window loader', () => {
@@ -95,6 +103,7 @@ describe('page editor window loader', () => {
       id: 'p-1',
       title: 'Syllabus',
       status: 'public',
+      shareUrl: 'https://cs1.site.test/p-1',
       showInStudentMenu: true,
       updatedAt: '2026-11-24T20:00:00.000Z',
       createdBy: 'Kate',
@@ -126,6 +135,24 @@ describe('page editor window loader', () => {
     expect(data.page.linkedTo).toEqual([]);
   });
 
+  it("gives the page's shareable address by the shared rule, from the gate's classroom", async () => {
+    vi.stubEnv('PAGES_URL', 'https://pages.test');
+    mocks.findById.mockResolvedValue({ ...BASE_PAGE, slug: 'syllabus' });
+    const data = await call(loader);
+    expect(mocks.pageShareUrlFor).toHaveBeenCalledWith(CLASSROOM, 'https://pages.test', 'cs1');
+    expect(mocks.shareUrl).toHaveBeenCalledWith({ id: 'p-1', slug: 'syllabus', is_draft: false });
+    expect(data.page.shareUrl).toBe('https://cs1.site.test/p-1');
+    expect(data.pagesUrl).toBe('https://pages.test');
+  });
+
+  it("builds a draft's address as if published, for the moment its status changes", async () => {
+    mocks.findById.mockResolvedValue({ ...BASE_PAGE, slug: null, is_draft: true });
+    const data = await call(loader);
+    expect(data.page.status).toBe('draft');
+    expect(mocks.shareUrl).toHaveBeenCalledWith({ id: 'p-1', slug: null, is_draft: false });
+    expect(data.page.shareUrl).toBe('https://cs1.site.test/p-1');
+  });
+
   it("is a 404 for another classroom's page, with no title in it", async () => {
     mocks.findById.mockResolvedValue({ id: 'p-9', title: 'Secret', classroom_id: 'class-Y' });
     const err = await call(loader, 'p-9').catch(e => e);
@@ -145,6 +172,7 @@ describe('page editor window loader', () => {
     const err = await call(loader).catch(e => e);
     expect((err as Response).status).toBe(403);
     expect(mocks.findById).not.toHaveBeenCalled();
+    expect(mocks.pageShareUrlFor).not.toHaveBeenCalled();
   });
 
   it('is the same loader under /teacher', () => {
