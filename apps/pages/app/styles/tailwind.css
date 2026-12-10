@@ -315,6 +315,47 @@ html[data-cover-host] .bn-container {
   background: transparent !important;
 }
 
+/* The small secondary-button look (`.btn.btn-sm` in `packages/ui-components/styles/
+   components.css`/`tokens.css`'s --btn-border/--btn-text/--btn-hover-bg/--btn-hover-border),
+   copied here the same way `.page-outline` below copies that package's grays, because this
+   app does not load those tokens. For a toolbar action that needs this exact shared look
+   (the forms responses page's "Export CSV", matching the webapp gradebook's and apps/admin's
+   own `.btn.btn-sm` + IconDownload + "Export CSV"), not a general-purpose button class. */
+.export-btn {
+  --eb-border: #d2d9e0;
+  --eb-text: #000000;
+  --eb-hover-bg: rgb(28 25 23 / 2.5%);
+  --eb-hover-border: rgb(28 25 23 / 30%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem 0.25rem 0.4375rem;
+  min-height: 28px;
+  border-radius: 0.375rem;
+  font-size: 0.8125rem;
+  line-height: 1.4286;
+  font-weight: 500;
+  border: 1px solid var(--eb-border);
+  background: transparent;
+  color: var(--eb-text);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 100ms,
+    border-color 100ms;
+}
+.export-btn:hover {
+  background: var(--eb-hover-bg);
+  border-color: var(--eb-hover-border);
+}
+.dark .export-btn {
+  --eb-border: #404040;
+  --eb-text: #e5e5e5;
+  --eb-hover-bg: #1e2232;
+  --eb-hover-border: #474c62;
+}
+
 /* The page outline's grays are the Classmoji UI's own (`packages/ui-components/styles/
    tokens.css`: --panel, --line, --ink-0, --ink-2, --nav-hover, --line-strong), copied
    here because this app does not load those tokens. */
