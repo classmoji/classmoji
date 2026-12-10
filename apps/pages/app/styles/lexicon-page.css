@@ -219,6 +219,15 @@
   outline-offset: 2px;
 }
 
+/* The study deck's keys work wherever focus is: after a click they do not
+   light the ring on the view switcher, the card or the deck's buttons
+   (LexiconPage). */
+.lxp[data-lx-pointer] .lxp-seg button:focus-visible,
+.lxp[data-lx-pointer] .lxp-flash:focus-visible,
+.lxp[data-lx-pointer] .lxp-study .lx-btn:focus-visible {
+  outline: none;
+}
+
 /* --- the list ------------------------------------------------------------ */
 
 .lxp-letter {

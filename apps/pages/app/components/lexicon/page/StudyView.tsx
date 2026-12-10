@@ -17,6 +17,9 @@ export interface StudyViewProps {
   paused: boolean;
 }
 
+/** The keys the deck takes, wherever focus is (LexiconPage reads them too). */
+export const STUDY_KEYS: readonly string[] = [' ', 'Spacebar', 'ArrowLeft', 'ArrowRight'];
+
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
@@ -27,6 +30,10 @@ const isTyping = (target: EventTarget | null) =>
  * it to the definition; ← and → move. "Know it" ticks the term (it leaves
  * the deck); "Still learning" moves on. When the deck is empty, "Study them
  * all again" goes through every term once more without unticking any.
+ *
+ * Going through them all, ← and → stay on the cards (→ on the last card does
+ * nothing); only the buttons end the round, and ← from "All done" goes back
+ * to the last card.
  */
 export function StudyView({
   terms,
@@ -70,12 +77,29 @@ export function StudyView({
     setFlipped(false);
   }, [moduleId]);
 
-  const keys = useRef({ move, flip: () => setFlipped(f => !f), done, paused });
-  keys.current = { move, flip: () => setFlipped(f => !f), done, paused };
+  // ← and →: the deck of unknown terms comes round again; going through
+  // them all stays on the cards (from "All done", ← goes back to the last).
+  const arrow = (step: number) => {
+    if (!again) {
+      move(step);
+      return;
+    }
+    if (deck.length === 0) return;
+    const last = deck.length - 1;
+    const next = done ? (step < 0 ? last : position) : Math.min(last, Math.max(0, position + step));
+    if (next === position) return;
+    setFlipped(false);
+    setPosition(next);
+  };
+
+  const keys = useRef({ arrow, flip: () => setFlipped(f => !f), done, again, paused });
+  keys.current = { arrow, flip: () => setFlipped(f => !f), done, again, paused };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const { move: go, flip, done: over, paused: off } = keys.current;
-      if (off || over || event.defaultPrevented || isTyping(event.target)) return;
+      const { arrow: go, flip, done: over, again: round, paused: off } = keys.current;
+      // "All done" takes ← only, after going through them all.
+      const blocked = over && !(round && event.key === 'ArrowLeft');
+      if (off || blocked || event.defaultPrevented || isTyping(event.target)) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === ' ' || event.key === 'Spacebar') {
         // Space on another button presses that button; on the view
