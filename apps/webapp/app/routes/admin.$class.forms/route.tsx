@@ -408,7 +408,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
         <div className="flex flex-col gap-0.5 min-w-0">
           <a
             href={`${formsUrl}/${record.slug}/edit`}
-            className="font-medium !text-gray-600 dark:!text-gray-100 hover:!text-blue-600 dark:hover:!text-blue-400 no-underline truncate"
+            className="font-medium !text-gray-600 dark:!text-gray-100 hover:!text-accent no-underline truncate"
           >
             {title}
           </a>
@@ -456,13 +456,10 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       key: 'responses',
       width: 90,
       render: (_: unknown, record: FormRow) => (
-        // Styled as a link at rest, not on hover: a bare "0" that only reveals
-        // itself when the pointer happens to cross it is exactly the state in
-        // which staff most need to reach this page.
         <a
           href={`${formsUrl}/${record.slug}/responses`}
           title={`Responses to ${record.title}`}
-          className="!text-blue-600 dark:!text-blue-400 hover:underline"
+          className="!text-gray-600 dark:!text-gray-100 hover:!text-accent no-underline"
         >
           {record.responses}
           {record.responseCap ? <span className="text-ink-3"> / {record.responseCap}</span> : null}
