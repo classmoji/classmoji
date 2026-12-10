@@ -211,7 +211,7 @@ describe('AssignmentsTabsCard', () => {
       expect(render([QUIZ_OPEN])).not.toContain('data-extend-for');
     });
 
-    it('keeps Request regrade/resubmit beside it on graded work', () => {
+    it('keeps Request regrade beside it on graded work', () => {
       const html = render(
         [
           {
@@ -224,10 +224,7 @@ describe('AssignmentsTabsCard', () => {
         'completed'
       );
       expect(html).toContain('data-extend-for="gra-1"');
-      // A <wbr> after the slash hints a clean two-line wrap at this column's
-      // width; the text itself still reads as one word either way.
-      expect(html).toContain('Request regrade/');
-      expect(html).toContain('resubmit');
+      expect(html).toContain('Request regrade');
     });
   });
 

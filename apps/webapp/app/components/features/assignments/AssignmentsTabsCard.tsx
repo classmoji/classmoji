@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import dayjs from 'dayjs';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { motion, useReducedMotion } from 'framer-motion';
 import { IconClipboardList, IconExternalLink, IconRotate } from '@tabler/icons-react';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import Emoji from '~/components/ui/display/Emoji';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import SegmentedControl from '~/components/ui/SegmentedControl';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import TokenExtensionPopover from '~/components/features/TokenExtensionPopover';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
@@ -189,6 +191,7 @@ const AssignmentsTabsCard = ({
 }: AssignmentsTabsCardProps) => {
   const reducedMotion = useReducedMotion();
   const { class: classSlug } = useParams();
+  const navigate = useNavigate();
 
   // A scheduled row (published, opening later) has its own tab, and so does
   // a draft one (not published at all, classroom-wide viewer only): neither
@@ -540,11 +543,10 @@ const AssignmentsTabsCard = ({
                                 Join a team
                               </Link>
                             ) : extendTarget || canRequestRegrade ? (
-                              // Column, not row: at this column's width "Request
-                              // regrade/resubmit" alone needs every line it can
-                              // get (and more, with Extend beside it), so each
-                              // control gets its own line rather than fighting
-                              // the other for horizontal room.
+                              // Column, not row: at this column's width the two
+                              // controls still read better each on their own
+                              // line than fighting each other for horizontal
+                              // room.
                               <span className="flex flex-col items-start gap-2">
                                 {extendTarget && (
                                   <TokenExtensionPopover
@@ -555,29 +557,22 @@ const AssignmentsTabsCard = ({
                                   />
                                 )}
                                 {canRequestRegrade && (
-                                  // A real anchor, not RowActionButton (which
-                                  // always renders a div): this is a true
-                                  // navigable route, styled the same gray
-                                  // (default) look as the owner's own row
-                                  // actions — see RegradeRequestsTable's own
-                                  // "View" for the same reasoning.
-                                  <Link
-                                    to={`/student/${classSlug}/regrade-requests/new`}
-                                    state={{
-                                      assignment: {
-                                        id: repo!.gitRepoAssignmentId,
-                                        title: row.title,
-                                      },
-                                    }}
-                                    className="flex items-center gap-1 text-gray-600! hover:text-gray-800! dark:text-gray-300! dark:hover:text-gray-100! break-words"
-                                  >
-                                    <IconRotate size={17} className="shrink-0" />
-                                    <span>
-                                      Request regrade/
-                                      <wbr />
-                                      resubmit
-                                    </span>
-                                  </Link>
+                                  <TableActionButtons>
+                                    <RowActionButton
+                                      icon={IconRotate}
+                                      label="Request regrade"
+                                      onClick={() =>
+                                        navigate(`/student/${classSlug}/regrade-requests/new`, {
+                                          state: {
+                                            assignment: {
+                                              id: repo!.gitRepoAssignmentId,
+                                              title: row.title,
+                                            },
+                                          },
+                                        })
+                                      }
+                                    />
+                                  </TableActionButtons>
                                 )}
                               </span>
                             ) : null /* The Actions header always shows; nothing to do
