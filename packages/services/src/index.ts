@@ -709,9 +709,10 @@ export {
   commitsPerDayByContributor,
 } from './classmoji/repoAnalytics.flags.ts';
 
-// Class-site origins, and the public URL a form is shared as. One copy, because
-// apps/pages and apps/webapp both build these links and have to build the same
-// ones; apps/pages re-exports them under the local names it already used.
+// Class-site origins, and the public URL a form or a page is shared as. One
+// copy, because apps/pages, apps/webapp and the MCP build these links and have
+// to build the same ones; apps/pages re-exports them under the local names it
+// already used.
 export {
   siteBaseDomain,
   siteOrigin,
@@ -719,6 +720,7 @@ export {
   seoOriginFor,
   canonicalOriginForSite,
   publicFormUrlFor,
+  pageShareUrlFor,
 } from './classmoji/siteLinks.ts';
 export type { SeoOriginInput } from './classmoji/siteLinks.ts';
 
