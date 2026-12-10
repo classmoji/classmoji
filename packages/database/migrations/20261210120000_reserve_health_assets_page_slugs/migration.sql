@@ -7,8 +7,9 @@
 -- so a page slugged `health` is a page nobody can open at its slug. `/assets`
 -- is the client build (`express.static` in apps/pages/server.ts), which the
 -- site's own documents load their scripts and styles from: the bare `/assets`
--- answers a redirect to `/assets/`, and everything under it is the build's. A
--- page titled "Health" or "Assets" gets that slug from titleToIdentifier.
+-- answers a redirect to `/assets/`, and a page there is reached only by falling
+-- through the build's handlers, at an address it shares with the build's files.
+-- A page titled "Health" or "Assets" gets that slug from titleToIdentifier.
 --
 -- Modelled on 20260902180000_reserve_forms_page_slug (itself modelled on
 -- 20260821003300_page_slug_backfill_and_unique): the only case is an incumbent

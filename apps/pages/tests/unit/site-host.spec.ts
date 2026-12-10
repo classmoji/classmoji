@@ -12,8 +12,12 @@
  *  - an unset SITE_BASE_DOMAIN must leave the whole feature inert.
  */
 
+import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
+
 import { test, expect } from '@playwright/test';
 import type { NextFunction, Request, Response } from 'express';
+import { isReservedPageSlug } from '@classmoji/utils';
 import {
   buildSiteLoadContext,
   classifyHost,
@@ -27,6 +31,9 @@ import {
   SITE_API_PATHS,
   type SiteHostConfig,
 } from '../../server/siteHost.ts';
+
+/** The pages server's entry, whose static mounts run before the site rewrite. */
+const SERVER_ENTRY = fileURLToPath(new URL('../../server.ts', import.meta.url));
 
 /** Dev-shaped config: sites on lvh.me, editor on localhost. */
 const devConfig: SiteHostConfig = {
@@ -744,6 +751,16 @@ test.describe('createSiteHostMiddleware', () => {
     expect(isHealthRequest('/health/x')).toBe(false);
     // Matched RAW, so the normalized form never gets a 200 (see below).
     expect(isHealthRequest('/../../health')).toBe(false);
+  });
+
+  // A first path segment the server answers before the site rewrite is one no
+  // page can be reached at, so no page may hold it as its slug: the probe, and
+  // the client build's mount in server.ts (`app.use('/assets', …)`).
+  test('every segment answered before the site rewrite is a reserved page slug', () => {
+    expect(isHealthRequest('/health')).toBe(true);
+    expect(isReservedPageSlug('health')).toBe(true);
+    expect(readFileSync(SERVER_ENTRY, 'utf8')).toMatch(/app\.use\(\s*'\/assets'/);
+    expect(isReservedPageSlug('assets')).toBe(true);
   });
 
   test('/health answers 200 text/plain on ANY host, without reaching the app', () => {
