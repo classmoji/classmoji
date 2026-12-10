@@ -433,6 +433,9 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
                   onConfirm={populateTemplate}
                   okText="Yes, replace"
                   cancelText="Cancel"
+                  styles={{ root: { maxWidth: 300 } }}
+                  okButtonProps={{ className: 'btn btn-sm btn-primary' }}
+                  cancelButtonProps={{ className: 'btn btn-sm' }}
                 >
                   <AntdButton size="small">Populate</AntdButton>
                 </Popconfirm>

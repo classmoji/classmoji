@@ -198,6 +198,9 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
               onConfirm={populateDefaults}
               okText="Yes, reset"
               cancelText="Cancel"
+              styles={{ root: { maxWidth: 300 } }}
+              okButtonProps={{ className: 'btn btn-sm btn-primary' }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
             >
               <AntdButton size="small">Populate Defaults</AntdButton>
             </Popconfirm>
