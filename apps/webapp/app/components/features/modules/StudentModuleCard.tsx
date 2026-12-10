@@ -200,11 +200,7 @@ const StudentModuleCard = ({
                         >
                           <RowIcon size={18} className="text-gray-400" />
                           <span className="min-w-0 truncate text-ink-1">
-                            {/* The "Assignments" section heading already says what these
-                                are; only a quiz or form row needs its kind spelled out. */}
-                            {label !== 'Assignment' && (
-                              <span className="font-semibold">{label}: </span>
-                            )}
+                            <span className="font-semibold">{label}: </span>
                             {node.name}
                           </span>
                           <span className="min-w-0">{node.submissionNode ?? node.statusNode}</span>
