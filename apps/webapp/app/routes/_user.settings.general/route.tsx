@@ -5,6 +5,7 @@ import { MailOutlined, UserOutlined } from '@ant-design/icons';
 import { IconId } from '@tabler/icons-react';
 
 import useStore from '~/store';
+import { TextLink } from '~/components';
 import { useCallout, Button as AppButton } from '@classmoji/ui-components';
 import { auth, isViewingAsAnotherUser, requireAuth } from '@classmoji/auth/server';
 import { authClient } from '@classmoji/auth/client';
@@ -149,8 +150,6 @@ const FieldRow = ({
   </div>
 );
 
-const linkButton = 'text-xs font-medium text-accent hover:underline cursor-pointer';
-
 const SettingsGeneral = () => {
   const { user, setUser } = useStore();
 
@@ -289,9 +288,9 @@ const SettingsGeneral = () => {
               label="Email Address"
               aside={
                 !editing && (
-                  <button type="button" onClick={() => setEditing(true)} className={linkButton}>
+                  <TextLink className="text-xs font-medium" onClick={() => setEditing(true)}>
                     Change
-                  </button>
+                  </TextLink>
                 )
               }
             >

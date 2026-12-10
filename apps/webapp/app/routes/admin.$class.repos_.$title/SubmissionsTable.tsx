@@ -12,6 +12,7 @@ import {
   EmojiGrader,
   LateOverrideButton,
   TableActionButtons,
+  TextLink,
 } from '~/components';
 import { ActionTypes } from '~/constants';
 import { CommitCount } from '~/components/features/analytics';
@@ -240,11 +241,11 @@ const SubmissionsTable = ({
         const projectUrl = repo.project_number ? web.project(repo.project_number) : null;
         return (
           <div className="flex items-center gap-1 min-w-0">
-            <a
+            <TextLink
               href={web.repo(repo.name)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 min-w-0 text-ink-1 hover:underline underline-offset-2"
+              className="inline-flex items-center gap-1.5 min-w-0"
             >
               {web.isGitLab ? (
                 <GitlabLogo size={14} className="shrink-0" />
@@ -252,7 +253,7 @@ const SubmissionsTable = ({
                 <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
               )}
               <span className="truncate">{repo.name}</span>
-            </a>
+            </TextLink>
             {projectUrl && (
               <Tooltip title="Open Project">
                 <Button

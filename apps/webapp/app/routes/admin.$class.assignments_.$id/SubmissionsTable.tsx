@@ -13,7 +13,7 @@ import {
   IconLayoutKanban,
   IconTrash,
 } from '@tabler/icons-react';
-import { UserThumbnailView, TeamThumbnailView, EmojiGrader } from '~/components';
+import { UserThumbnailView, TeamThumbnailView, EmojiGrader, TextLink } from '~/components';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import UserAvatar from '~/components/shared/UserAvatar';
 import { ActionTypes } from '~/constants';
@@ -442,11 +442,11 @@ const SubmissionsTable = ({
             : false;
         const main = (
           <div className="flex items-center gap-1 min-w-0">
-            <a
+            <TextLink
               href={web.repo(repo.name)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 min-w-0 text-ink-1 hover:underline underline-offset-2"
+              className="inline-flex items-center gap-1.5 min-w-0"
             >
               {web.isGitLab ? (
                 <GitlabLogo size={14} />
@@ -454,7 +454,7 @@ const SubmissionsTable = ({
                 <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
               )}
               <span className="truncate">{repo.name}</span>
-            </a>
+            </TextLink>
             {projectUrl && (
               <Tooltip title="Open Project">
                 <Button
@@ -555,14 +555,14 @@ const SubmissionsTable = ({
         return n == null ? (
           <span className="text-ink-3">—</span>
         ) : (
-          <a
+          <TextLink
             href={web.issue(repo.name, n)}
             target="_blank"
             rel="noreferrer"
-            className="text-ink-1 hover:underline underline-offset-2 tabular-nums"
+            className="tabular-nums"
           >
             #{n}
-          </a>
+          </TextLink>
         );
       },
     },

@@ -2,7 +2,7 @@ import { Button, Form, Select } from 'antd';
 import { useEffect, useState } from 'react';
 
 import { useGlobalFetcher } from '~/hooks';
-import { SettingSection } from '~/components';
+import { SettingSection, TextLink } from '~/components';
 import { matchOfferedZone, timeZoneOptions } from './timeZoneOptions';
 
 interface TimeZoneSectionProps {
@@ -70,13 +70,9 @@ const TimeZoneSection = ({ current, zones }: TimeZoneSectionProps) => {
             ? 'Students still see dates in their own browser zone on course pages.'
             : 'Not set: Ask Moji uses each student’s browser time zone, and the public schedule uses UTC.'}
           {browserIsOffered && (
-            <button
-              type="button"
-              className="block mt-2 text-blue-600 hover:underline dark:text-blue-400"
-              onClick={() => setZone(browserOption)}
-            >
+            <TextLink className="block mt-2" onClick={() => setZone(browserOption)}>
               Use my time zone ({browserOption!.replace(/_/g, ' ')})
-            </button>
+            </TextLink>
           )}
         </p>
 

@@ -22,6 +22,7 @@ vi.mock('~/components', async () => ({
   SearchInput: () => null,
   TableActionButtons: (await import('~/components/ui/buttons/TableActionButtons')).default,
   RowActionButton: (await import('~/components/ui/buttons/RowActionButton')).default,
+  TextLink: (await import('~/components/ui/links/TextLink')).default,
 }));
 vi.mock('~/utils/helpers', () => ({
   addClassroomAuditLog: vi.fn(),

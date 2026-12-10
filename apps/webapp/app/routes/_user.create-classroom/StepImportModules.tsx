@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Select, Switch, Avatar, Empty, Tag, Checkbox } from 'antd';
+import { TextLink } from '~/components';
 import {
   EditOutlined,
   BookOutlined,
@@ -234,13 +235,7 @@ const StepImportModules = ({
                     <>
                       <div className="text-gray-500 text-sm">
                         No repositories selected.{' '}
-                        <button
-                          type="button"
-                          onClick={() => setDrawerOpen(true)}
-                          className="text-blue-500 hover:underline"
-                        >
-                          Select repositories
-                        </button>
+                        <TextLink onClick={() => setDrawerOpen(true)}>Select repositories</TextLink>
                       </div>
                       {/* The modules bring quizzes without any repository. */}
                       {quizTag && <div className="mt-2 flex flex-wrap gap-2">{quizTag}</div>}

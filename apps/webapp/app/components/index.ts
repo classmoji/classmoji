@@ -9,6 +9,8 @@ import ModalCloseButton from './ui/buttons/ModalCloseButton';
 import RowActionButton from './ui/buttons/RowActionButton';
 import TableActionButtons from './ui/buttons/TableActionButtons';
 
+import TextLink from './ui/links/TextLink';
+
 import CardContainer from './ui/cards/CardContainer';
 import CardHeader from './ui/cards/CardHeader';
 
@@ -86,6 +88,9 @@ export {
   QuizLateWaiverButton,
   RowActionButton,
   TableActionButtons,
+
+  // UI Components - Links
+  TextLink,
 
   // UI Components - Cards
   CardContainer,

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useFetcher, useParams } from 'react-router';
+import { useFetcher, useParams } from 'react-router';
 import { Button as AntdButton, Input, Popconfirm, Select, Space, Switch, Tooltip } from 'antd';
 import { IconCrown, IconExternalLink } from '@tabler/icons-react';
 import { namedAction } from '~/utils/namedAction.server';
 
 import { ClassmojiService, FlyCertService, isFlyCertsConfigured } from '@classmoji/services';
 import { Button } from '@classmoji/ui-components';
-import { SettingSection } from '~/components';
+import { SettingSection, TextLink } from '~/components';
 import {
   assertClassroomAccess,
   assertClassroomMutationAllowed,
@@ -839,12 +839,9 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
               </div>
               <div className="pt-2 text-sm text-ink-3">
                 Dates on the public schedule are shown in the course time zone.{' '}
-                <Link
-                  to={`/admin/${classSlug}/settings/general`}
-                  className="text-blue-600 hover:underline dark:text-blue-400"
-                >
+                <TextLink to={`/admin/${classSlug}/settings/general`}>
                   Change it in General settings
-                </Link>
+                </TextLink>
               </div>
             </div>
           )}
@@ -875,12 +872,9 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                 Students reach your course at an address you own instead of your Classmoji
                 subdomain. Your Classmoji address keeps working either way.
               </p>
-              <Link
-                to="/settings/billing"
-                className="mt-3 inline-block text-sm font-medium text-ink-1 underline underline-offset-2 hover:text-ink-0"
-              >
+              <TextLink to="/settings/billing" className="mt-3 inline-block text-sm font-medium">
                 Upgrade to Pro
-              </Link>
+              </TextLink>
             </div>
           )}
 
@@ -896,12 +890,9 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                 changed, and restoring Pro brings the domain straight back.
               </p>
               <div className="flex flex-wrap items-center gap-3 pt-3">
-                <Link
-                  to="/settings/billing"
-                  className="text-sm font-medium text-ink-1 underline underline-offset-2 hover:text-ink-0"
-                >
+                <TextLink to="/settings/billing" className="text-sm font-medium">
                   Restore Pro
-                </Link>
+                </TextLink>
                 <Popconfirm
                   title="Disconnect this domain?"
                   description={

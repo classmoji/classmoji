@@ -27,11 +27,12 @@ vi.mock('@classmoji/ui-components', () => ({
 vi.mock('~/hooks', () => ({
   useGlobalFetcher: () => ({ fetcher: { submit: vi.fn(), state: 'idle' }, notify: vi.fn() }),
 }));
-vi.mock('~/components', () => ({
+vi.mock('~/components', async () => ({
   UserThumbnailView: ({ user }: { user: { name?: string } }) => <span>{user.name}</span>,
   TeamThumbnailView: () => null,
   RepositoryAssignmentStatus: () => <span>status</span>,
   EmojiGrader: () => <span>grader</span>,
+  TextLink: (await import('~/components/ui/links/TextLink')).default,
 }));
 vi.mock('~/components/features/grading/GradeBadges', () => ({
   default: () => <span data-testid="grade-badges" />,

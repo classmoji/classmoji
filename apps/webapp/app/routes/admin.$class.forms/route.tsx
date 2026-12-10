@@ -24,7 +24,7 @@ import {
   assertProTier,
   formMutationBlocked,
 } from '~/utils/helpers';
-import { SearchInput, TableActionButtons, RowActionButton } from '~/components';
+import { SearchInput, TableActionButtons, RowActionButton, TextLink } from '~/components';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 
@@ -406,12 +406,13 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       width: 200,
       render: (title: string, record: FormRow) => (
         <div className="flex flex-col gap-0.5 min-w-0">
-          <a
+          <TextLink
             href={`${formsUrl}/${record.slug}/edit`}
-            className="font-medium !text-gray-600 dark:!text-gray-100 hover:!text-accent no-underline truncate"
+            important
+            className="font-medium truncate"
           >
             {title}
-          </a>
+          </TextLink>
           {/* `text-ink-3`, not `text-gray-400`: the slug has to stay legible on
               the dark card too, and a fixed grey is only ever tuned for one of
               the two themes. */}
@@ -456,14 +457,14 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       key: 'responses',
       width: 90,
       render: (_: unknown, record: FormRow) => (
-        <a
+        <TextLink
           href={`${formsUrl}/${record.slug}/responses`}
           title={`Responses to ${record.title}`}
-          className="!text-gray-600 dark:!text-gray-100 hover:!text-accent no-underline"
+          important
         >
           {record.responses}
           {record.responseCap ? <span className="text-ink-3"> / {record.responseCap}</span> : null}
-        </a>
+        </TextLink>
       ),
     },
     {
