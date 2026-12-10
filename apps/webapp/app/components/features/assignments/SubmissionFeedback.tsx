@@ -19,11 +19,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Input, Modal, Tooltip } from 'antd';
 import {
-  IconArrowUpRight,
   IconCircleDot,
   IconExternalLink,
   IconMessage,
   IconMessageFilled,
+  IconMessagePlus,
+  IconMessageShare,
 } from '@tabler/icons-react';
 import { useFetcher, useParams } from 'react-router';
 import dayjs from 'dayjs';
@@ -501,12 +502,15 @@ export const IssueFeedbackLink = ({
 /**
  * Same destination as `IssueFeedbackLink`, icon only: for a roster that
  * already has its own "Issue" column naming the submission's issue (#N,
- * linked), so a second #N beside the grade would only repeat it. The same
- * message-bubble glyph `SubmissionFeedbackButton` uses for its "goes In
- * Classmoji" case, in the same size box, opening the issue in a new tab
- * instead of the in-app editor. The hover tooltip reads the same as the
- * student's own issue-feedback bubble (`StudentFeedbackLine`); `ariaLabel`
- * stays the fuller, submission-specific text for screen readers.
+ * linked), so a second #N beside the grade would only repeat it. The
+ * message-share glyph (feedback that lives somewhere outside Classmoji,
+ * given or read the same way there) already says "goes elsewhere" on its
+ * own, so there's no separate external-link arrow beside it — the same
+ * one `StudentFeedbackLine`'s own issue-feedback bubble uses, in the same
+ * size box, opening the issue in a new tab instead of the in-app editor.
+ * The hover tooltip reads the same as that student-facing bubble;
+ * `ariaLabel` stays the fuller, submission-specific text for screen
+ * readers.
  */
 export const IssueFeedbackIcon = ({
   href,
@@ -527,10 +531,9 @@ export const IssueFeedbackIcon = ({
           aria-label={ariaLabel}
           className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-4! transition-colors hover:bg-stone-100! hover:text-ink-1! dark:hover:bg-neutral-800!"
         >
-          <IconMessage size={17} />
+          <IconMessageShare size={17} />
         </a>
       </Tooltip>
-      <IconArrowUpRight size={12} className="shrink-0 -ml-1 text-ink-4" />
     </span>
   );
 };
@@ -570,7 +573,7 @@ export const SubmissionFeedbackButton = ({
   if (!canEdit && !feedback.text) return null;
 
   const has = Boolean(feedback.text);
-  const Icon = has ? IconMessageFilled : IconMessage;
+  const Icon = has ? IconMessageFilled : IconMessagePlus;
   const openEditor = () => {
     setDraft(saved);
     clearError();
@@ -707,21 +710,18 @@ export const StudentFeedbackLine = ({
       // a statement on the row itself, which needs no "Read" verb.
       const tooltipLabel = `Read feedback on the ${terms.issue}`;
       return (
-        <span className="inline-flex shrink-0 items-center">
-          <Tooltip title={tooltipLabel}>
-            <a
-              href={feedback.url}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={tooltipLabel}
-              className={compactIconClass}
-              data-testid="student-feedback-issue-icon"
-            >
-              <IconMessage size={15} />
-            </a>
-          </Tooltip>
-          <IconArrowUpRight size={12} className="shrink-0 -ml-1 text-ink-4" />
-        </span>
+        <Tooltip title={tooltipLabel}>
+          <a
+            href={feedback.url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={tooltipLabel}
+            className={compactIconClass}
+            data-testid="student-feedback-issue-icon"
+          >
+            <IconMessageShare size={15} />
+          </a>
+        </Tooltip>
       );
     }
     return (
