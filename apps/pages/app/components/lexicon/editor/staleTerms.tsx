@@ -130,7 +130,7 @@ export function useStaleTermRecovery(
       body={
         words
           ? [
-              `${namedWords(words)} ${count === 1 ? 'is' : 'are'} marked as a term that is no longer in this class’s lexicon, so the page can’t be saved with ${count === 1 ? 'that mark' : 'those marks'}.`,
+              `${namedWords(words)} ${count === 1 ? 'is' : 'are'} marked as a term that is no longer in this class’s lexicon.`,
               `Remove the ${count === 1 ? 'mark' : 'marks'} and save? The words stay on the page.`,
             ]
           : []

@@ -94,9 +94,10 @@ export const loader = async ({
   let membership: { role: string } | null = null;
   let pages: Awaited<ReturnType<typeof ClassmojiService.page.findByClassroomId>> = [];
 
-  // The embedding host asking to see no more than this role's capability —
-  // see roleCeiling.ts. Only a real embed (the webapp's student/assistant
-  // page view) sends this; anything else is ignored.
+  // A request asking to see no more than this role's capability — see
+  // roleCeiling.ts. The webapp's student and assistant views send it, and the
+  // links built from such a page keep it, framed or in a new tab. It only
+  // ever lowers the role.
   const roleCeiling = parseRoleCeiling(url.searchParams.get('roleCeiling'));
 
   if (authData) {
