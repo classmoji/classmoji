@@ -5,8 +5,10 @@
  *
  *   - a refused Resend that says nothing about the code (`limited`) keeps the
  *     code step open and shows its own line, not an earlier code error;
- *   - an answer that arrives once the editor is closed (Cancel) is not shown:
- *     reopening the editor starts clean, with no code step and no error.
+ *   - Cancel is disabled while a send, a Resend or a verify is in flight, so
+ *     no answer arrives after a Cancel;
+ *   - a Resend answered after a verify saved the change (and closed the
+ *     editor) is not shown: reopening the editor starts clean.
  */
 
 import { act } from 'react';
@@ -102,7 +104,8 @@ const answer = async (fetcher: FakeFetcher, data: Record<string, unknown>) => {
   fetcher.data = data;
   await render();
 };
-const alerts = () => [...container.querySelectorAll('.ant-alert')].map(a => a.textContent?.trim());
+const alerts = () =>
+  [...container.querySelectorAll('.ant-alert-error')].map(a => a.textContent?.trim());
 const codeField = () => container.querySelector('input[placeholder="6-digit code"]');
 
 beforeEach(async () => {
@@ -138,28 +141,51 @@ describe('settings: the email change editor', () => {
     expect(codeField()).not.toBeNull();
   });
 
-  it('starts clean after Cancel, whatever answers arrive afterwards', async () => {
+  it('disables Cancel while a send or a verify is in flight', async () => {
     const [code, save] = fetchers;
     await click('Change');
     await type('new.email@university.edu', 'new@school.edu');
     await click('Send code');
     code.state = 'submitting';
     await render();
-    await click('Cancel');
+    expect(button('Cancel')?.disabled).toBe(true);
+    code.state = 'idle';
+    code.data = { codeSent: true };
+    await render();
+    expect(button('Cancel')?.disabled).toBe(false);
+
+    await type('6-digit code', '000000');
+    await click('Verify and save');
+    save.state = 'submitting';
+    await render();
+    expect(button('Cancel')?.disabled).toBe(true);
+    save.state = 'idle';
+    save.data = { error: 'Invalid or expired code. Try resending.' };
+    await render();
+    expect(button('Cancel')?.disabled).toBe(false);
+  });
+
+  it('does not show a Resend answered after the change was saved: the next edit starts clean', async () => {
+    const [code, save] = fetchers;
+    await click('Change');
+    await type('new.email@university.edu', 'new@school.edu');
+    await click('Send code');
+    await answer(code, { codeSent: true });
+    await type('6-digit code', '123456');
+
+    // Resend in flight while the verify saves the change.
+    await click('Resend');
+    code.state = 'submitting';
+    await render();
+    await click('Verify and save');
+    await answer(save, { changed: true });
+    expect(container.textContent).toContain('Email updated to new@school.edu.');
     code.state = 'idle';
     code.data = { codeSent: true };
     await render();
 
     await click('Change');
     expect(codeField()).toBeNull();
-    expect(alerts()).toEqual([]);
-
-    // A verify answered after Cancel shows nothing either.
-    await click('Cancel');
-    save.state = 'idle';
-    save.data = { error: 'Invalid or expired code. Try resending.' };
-    await render();
-    await click('Change');
     expect(alerts()).toEqual([]);
   });
 });

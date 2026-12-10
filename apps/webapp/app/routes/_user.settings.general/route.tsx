@@ -188,9 +188,11 @@ const SettingsGeneral = () => {
   // The error shown is the one of the request that finished last.
   const [lastAnswer, setLastAnswer] = useState<'code' | 'save' | null>(null);
 
-  // An answer that arrives once the editor is closed (Cancel, or a saved
-  // change) is not shown: the next edit starts clean. `editing` is read, not
-  // tracked, so reopening the editor does not replay an old answer.
+  // Cancel is disabled while a send or a verify is in flight, so no answer
+  // arrives after a Cancel. A Resend can still answer after a verify saved the
+  // change and closed the editor: that answer is not shown, so the next edit
+  // starts clean. `editing` is read, not tracked, so reopening the editor does
+  // not replay an old answer.
   useEffect(() => {
     if (codeFetcher.state !== 'idle' || !codeFetcher.data || !editing) return;
     setLastAnswer('code');
@@ -200,8 +202,7 @@ const SettingsGeneral = () => {
   }, [codeFetcher.state, codeFetcher.data]);
 
   useEffect(() => {
-    if (saveFetcher.state === 'idle' && saveFetcher.data && editing) setLastAnswer('save');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (saveFetcher.state === 'idle' && saveFetcher.data) setLastAnswer('save');
   }, [saveFetcher.state, saveFetcher.data]);
 
   const error =
@@ -444,7 +445,12 @@ const SettingsGeneral = () => {
                 )}
 
                 <div>
-                  <Button type="text" size="small" onClick={cancelEdit}>
+                  <Button
+                    type="text"
+                    size="small"
+                    onClick={cancelEdit}
+                    disabled={sending || saving}
+                  >
                     Cancel
                   </Button>
                 </div>
