@@ -344,8 +344,9 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     expect(
       await lexicon.getTerm({ classroomId: X.classroomId, termId: scopeY, viewer: owner })
     ).toBeNull();
+    // Marked otherClassroom; an id of no term answers the same, unmarked.
     expect(
-      await codeOf(
+      await refusalOf(
         lexicon.updateTerm({
           classroomId: X.classroomId,
           termId: scopeY,
@@ -353,9 +354,9 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
           actor: null,
         })
       )
-    ).toBe('NOT_FOUND');
+    ).toEqual({ code: 'NOT_FOUND', otherClassroom: true });
     expect(
-      await codeOf(
+      await refusalOf(
         lexicon.setKnown({
           classroomId: X.classroomId,
           termId: scopeY,
@@ -364,7 +365,17 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
           actor: null,
         })
       )
-    ).toBe('NOT_FOUND');
+    ).toEqual({ code: 'NOT_FOUND', otherClassroom: true });
+    expect(
+      await refusalOf(
+        lexicon.updateTerm({
+          classroomId: X.classroomId,
+          termId: randomUUID(),
+          input: { definition: 'x' },
+          actor: null,
+        })
+      )
+    ).toEqual({ code: 'NOT_FOUND', otherClassroom: undefined });
     expect(
       await lexicon.deleteTerm({
         classroomId: X.classroomId,

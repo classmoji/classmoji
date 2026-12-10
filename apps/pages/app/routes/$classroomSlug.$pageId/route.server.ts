@@ -1,6 +1,8 @@
 import {
   recordMemberOrNonMemberRefusal,
   recordMutationRefusal,
+  recordRefusal,
+  type RefusedCaller,
 } from '@classmoji/auth/refusal-audit';
 import { redirect } from 'react-router';
 import { gitWeb, lexiconViewerFromSection, type LexiconCard } from '@classmoji/utils';
@@ -536,11 +538,11 @@ export const loader = async ({
           })
       : undefined;
 
-  // The class lexicon. `canDefine`: may this viewer create and edit terms
-  // (`POST /api/lexicon`'s own rule: the accepted teaching team, the
-  // classroom writable for them, not under View as). An EDITOR also gets
-  // every term of the classroom as a card (no "Know it" state) for its term
-  // picker; a reader gets the cards of the terms its document marks, in its
+  // The class lexicon, for an EDITOR: every term of the classroom as a card
+  // (no "Know it" state) for its term picker, and `canDefine`, may this
+  // viewer create and edit terms (`POST /api/lexicon`'s own rule: the
+  // accepted teaching team, the classroom writable for them, not under View
+  // as). A reader gets the cards of the terms its document marks, in its
   // payload. Started here, awaited with the payload; a failed read costs the
   // picker its list, never the page.
   const canDefine = canDefineTerms({
@@ -559,6 +561,23 @@ export const loader = async ({
           })
           .catch(error => {
             console.warn('[pages] lexicon terms unavailable:', error);
+            return [];
+          })
+      : null;
+  // The Define form's module choices: the classroom's modules in display
+  // order, drafts included, only for a viewer who may define terms (the
+  // accepted teaching team, who see drafts); everyone else gets none.
+  const editorModulesPending: Promise<Array<{ id: string; title: string }>> | null =
+    !readerShown && canEdit && canDefine
+      ? ClassmojiService.module
+          .findByClassroomSlug(page.classroom.slug)
+          .then(modules =>
+            modules
+              .filter(module => module.classroom_id === page.classroom.id)
+              .map(module => ({ id: module.id, title: module.title }))
+          )
+          .catch(error => {
+            console.warn('[pages] modules for the Define form unavailable:', error);
             return [];
           })
       : null;
@@ -643,7 +662,6 @@ export const loader = async ({
           signInUrl: () => signInUrlFor(url.href),
           links: appLinkPolicy(page.classroom.slug),
           scheduleHref: () => appScheduleHref(page.classroom),
-          canDefineTerms: canDefine,
         },
         readerPayloadDeps
       )
@@ -698,6 +716,7 @@ export const loader = async ({
 
   const readerComments = editorCommentsPending ? await editorCommentsPending : undefined;
   const editorTerms = editorTermsPending ? await editorTermsPending : null;
+  const editorModules = editorModulesPending ? await editorModulesPending : [];
 
   // "View as": a platform admin reading another user's state on this page
   // (their ticks and unlocks, and in the reader their lexicon "Know it"
@@ -809,10 +828,13 @@ export const loader = async ({
     // `/api/page-comments`.
     ...(readerComments ? { readerComments } : {}),
     // The EDITORS' lexicon: every term of the classroom as a card for the
-    // term picker, and whether this viewer may define terms. ABSENT for the
-    // reader (its cards and `canDefine` are in `reader.terms` /
+    // term picker, whether this viewer may define terms, and (only when they
+    // may) the classroom's modules for the Define form. ABSENT for the
+    // reader (its cards and "Know it" access are in `reader.terms` /
     // `reader.lexicon`).
-    ...(editorTerms ? { lexicon: { terms: editorTerms, canDefine } } : {}),
+    ...(editorTerms
+      ? { lexicon: { terms: editorTerms, canDefine, modules: editorModules } }
+      : {}),
     userRole,
     canEdit,
     uploadCapability,
@@ -848,12 +870,22 @@ interface PageActionArgs {
  * A write the page save service refused because it adds a lexicon term mark
  * naming no term of the page's own classroom (`PageTermNotInClassroomError`):
  * nothing was written, and the person gets the service's sentence (422,
- * `notWritable`). Invalid input, not a gate refusal, so no ACCESS_DENIED row.
+ * `notWritable`), the same for an id of no term and another classroom's. A
+ * term of another classroom is recorded first (ACCESS_DENIED,
+ * `other_classroom`, as MCP `page_content_apply` records it); an id of no
+ * term is invalid input and records nothing.
  * Never a `code`: a code-bearing save answer is one the editor retries as a
  * whole-document save, which would be refused the same way.
  */
-function termsRefusal(error: unknown): Response | null {
+async function termsRefusal(
+  error: unknown,
+  request: Request,
+  editor: RefusedCaller
+): Promise<Response | null> {
   if (!(error instanceof ClassmojiService.pageContent.PageTermNotInClassroomError)) return null;
+  if (error.otherClassroom) {
+    await recordRefusal(request, editor, { tool: 'pages.edit', reason: 'other_classroom' });
+  }
   return Response.json({ error: error.message, notWritable: true }, { status: 422 });
 }
 
@@ -936,6 +968,14 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
   );
   const blocked = pageMutationBlocked(page.classroom, role);
   if (blocked) return blocked;
+
+  /** This editor, for a refusal the save service makes after the gates (`termsRefusal`). */
+  const editor: RefusedCaller = {
+    userId: authData.userId,
+    classroom: { id: page.classroom.id },
+    role,
+    impersonatedBy: impersonatorOf(authData),
+  };
 
   /**
    * One audit row per change an intent below makes itself (PAGES, this page),
@@ -1374,7 +1414,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
           { status: 400 }
         );
       }
-      const terms = termsRefusal(error);
+      const terms = await termsRefusal(error, request, editor);
       if (terms) return terms;
       if ((error as { status?: number } | null)?.status === 409) {
         // No mergeable path (token-less over existing content, unreadable
@@ -1617,7 +1657,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       if (error instanceof LegacyPageFormatError) {
         return Response.json({ error: error.message }, { status: error.status });
       }
-      const terms = termsRefusal(error);
+      const terms = await termsRefusal(error, request, editor);
       if (terms) return terms;
       if ((error as { status?: number } | null)?.status === 409) {
         // F5: savePageCoverImage's CAS write lost to a concurrent content
@@ -1685,7 +1725,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
         return Response.json({ error: (error as Error).message }, { status: refused });
       }
       // The asset uploaded fine; the cover write was refused.
-      const terms = termsRefusal(error);
+      const terms = await termsRefusal(error, request, editor);
       if (terms) return terms;
       if ((error as { status?: number } | null)?.status === 409) {
         // F5: the asset uploaded fine, but the cover-image metadata write

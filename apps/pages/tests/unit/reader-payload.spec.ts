@@ -247,6 +247,7 @@ function fakes(options: { leakyLinks?: boolean; delivery?: boolean; lexiconFails
           definition: `${row.term} means something`,
           example: null,
           moduleTitle: args.viewer ? 'Week 1' : null,
+          moduleId: args.viewer ? 'module-week-1' : null,
           related: [],
           ...(args.viewer?.canKnow && args.userId
             ? { known: KNOWN.has(`${args.userId}:${id}`) }
@@ -1177,7 +1178,7 @@ test.describe('lexicon cards in the reader payload', () => {
       deps
     );
     expect(a.terms?.[T_PUBLIC]).toMatchObject({ known: true, moduleTitle: 'Week 1' });
-    expect(a.lexicon).toEqual({ canKnow: true, canDefine: false });
+    expect(a.lexicon).toEqual({ canKnow: true });
     expect(calls.lexicon[0].userId).toBe('stu-a');
     // User B's ticks are B's: A's never reach them.
     const b = await buildReaderPayload(
@@ -1195,20 +1196,17 @@ test.describe('lexicon cards in the reader payload', () => {
     );
     expect(calls.lexicon[0].viewer?.canKnow).toBe(false);
     expect(payload.terms?.[T_PUBLIC]).not.toHaveProperty('known');
-    expect(payload.lexicon).toEqual({ canKnow: false, canDefine: false });
+    expect(payload.lexicon).toEqual({ canKnow: false });
   });
 
   test('View as: the viewed user\'s "Know it" state ships, every control inert', async () => {
     const { deps } = fakes();
     const payload = await buildReaderPayload(
-      input(viewer('stu-a', STUDENT, { impersonated: true }), {
-        blocks: lexiconDocument(),
-        canDefineTerms: false,
-      }),
+      input(viewer('stu-a', STUDENT, { impersonated: true }), { blocks: lexiconDocument() }),
       deps
     );
     expect(payload.terms?.[T_PUBLIC]).toMatchObject({ known: true });
-    expect(payload.lexicon).toEqual({ canKnow: false, canDefine: false });
+    expect(payload.lexicon).toEqual({ canKnow: false });
   });
 
   test('the class site: definitions only (no module title, no "Know it"), no controls, even for a member', async () => {
@@ -1216,7 +1214,6 @@ test.describe('lexicon cards in the reader payload', () => {
     const payload = await buildReaderPayload(
       input(viewer('stu-a', STUDENT), {
         blocks: lexiconDocument(),
-        canDefineTerms: true,
         options: { tier: 'week', previewActive: false, surface: 'site' },
       }),
       deps
@@ -1224,7 +1221,7 @@ test.describe('lexicon cards in the reader payload', () => {
     expect(calls.lexicon[0]).toMatchObject({ viewer: null, userId: null });
     expect(payload.terms?.[T_PUBLIC]).toMatchObject({ moduleTitle: null });
     expect(payload.terms?.[T_PUBLIC]).not.toHaveProperty('known');
-    expect(payload.lexicon).toEqual({ canKnow: false, canDefine: false });
+    expect(payload.lexicon).toEqual({ canKnow: false });
   });
 
   test('a signed-out reader in the app: definitions only', async () => {
@@ -1232,16 +1229,16 @@ test.describe('lexicon cards in the reader payload', () => {
     const payload = await buildReaderPayload(input(null, { blocks: lexiconDocument() }), deps);
     expect(calls.lexicon[0]).toMatchObject({ viewer: null, userId: null });
     expect(Object.keys(payload.terms ?? {})).toEqual([T_PUBLIC]);
-    expect(payload.lexicon).toEqual({ canKnow: false, canDefine: false });
+    expect(payload.lexicon).toEqual({ canKnow: false });
   });
 
-  test("canDefine is the caller's decision, in the app only", async () => {
+  test('the reader never says whether its viewer may define terms (the editor loader does)', async () => {
     const { deps } = fakes();
     const payload = await buildReaderPayload(
-      input(viewer('own-1', STAFF), { blocks: lexiconDocument(), canDefineTerms: true }),
+      input(viewer('own-1', STAFF), { blocks: lexiconDocument() }),
       deps
     );
-    expect(payload.lexicon).toEqual({ canKnow: true, canDefine: true });
+    expect(payload.lexicon).toEqual({ canKnow: true });
   });
 
   test('no marks: no lookup; a failed lookup costs the cards, never the page', async () => {

@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 
 import { listLexiconTerms } from '../lexiconApi.ts';
-import type { EditorLexicon, LexiconCard, LexiconCards } from '../types.ts';
+import type { EditorLexicon, LexiconCard, LexiconCards, LexiconModuleOption } from '../types.ts';
 
 /**
  * The page editor's lexicon: the class's terms (the loader's, refreshed when
- * the Define panel opens, plus those written in this visit), whether this
- * editor may define them, and the Define panel's open request.
+ * the Define panel opens, plus those written in this visit), the class's
+ * modules (for a term's module), whether this editor may define terms, and
+ * the Define panel's open request.
  *
  * Handed down by context: the formatting toolbar is passed to BlockNote by
  * reference (`PageFormattingToolbar`), so its Define button reads it here.
@@ -24,10 +25,12 @@ export interface LexiconEditorValue {
   apiBase: string;
   canDefine: boolean;
   terms: LexiconCards;
+  /** The classroom's modules in their order (empty unless `canDefine`). */
+  modules: readonly LexiconModuleOption[];
   /** Merge cards the API sent (a write, a refresh). */
   upsert: (cards: LexiconCard | readonly LexiconCard[]) => void;
-  /** Load the class's terms matching `q` again, merged in (failures keep what is there). */
-  refresh: (q?: string) => Promise<void>;
+  /** Load the class's terms again, merged in (a failure keeps what is there). */
+  refresh: () => Promise<void>;
   request: DefineRequest | null;
   open: (request: DefineRequest) => void;
   close: () => void;
@@ -62,6 +65,11 @@ export function useLexiconEditorState(
   }
   const [request, setRequest] = useState<DefineRequest | null>(null);
   const canDefine = lexicon?.canDefine === true;
+  const loadedModules = lexicon?.modules;
+  const modules = useMemo(
+    () => (canDefine && Array.isArray(loadedModules) ? loadedModules : []),
+    [canDefine, loadedModules]
+  );
 
   const upsert = useCallback((cards: LexiconCard | readonly LexiconCard[]) => {
     const list = Array.isArray(cards) ? cards : [cards as LexiconCard];
@@ -73,35 +81,19 @@ export function useLexiconEditorState(
     });
   }, []);
 
-  const inFlight = useRef(new Map<string, Promise<void>>());
-  const refresh = useCallback(
-    (q = '') => {
-      if (!canDefine || !pageId) return Promise.resolve();
-      const key = q.trim().toLowerCase();
-      let pending = inFlight.current.get(key);
-      if (!pending) {
-        pending = listLexiconTerms(apiBase, pageId, q.trim())
-          .then(list => {
-            if (list.length > 0) {
-              setTerms(prev => {
-                const next = { ...prev };
-                for (const card of list) next[card.id] = card;
-                return next;
-              });
-            }
-          })
-          .catch(() => {
-            // Keep the terms already here; the panel still works with them.
-          })
-          .finally(() => {
-            inFlight.current.delete(key);
-          });
-        inFlight.current.set(key, pending);
-      }
-      return pending;
-    },
-    [apiBase, canDefine, pageId]
-  );
+  const inFlight = useRef<Promise<void> | null>(null);
+  const refresh = useCallback(() => {
+    if (!canDefine || !pageId) return Promise.resolve();
+    inFlight.current ??= listLexiconTerms(apiBase, pageId)
+      .then(upsert)
+      .catch(() => {
+        // Keep the terms already here; the panel still works with them.
+      })
+      .finally(() => {
+        inFlight.current = null;
+      });
+    return inFlight.current;
+  }, [apiBase, canDefine, pageId, upsert]);
 
   const open = useCallback(
     (next: DefineRequest) => {
@@ -112,7 +104,7 @@ export function useLexiconEditorState(
   const close = useCallback(() => setRequest(null), []);
 
   return useMemo(
-    () => ({ pageId, apiBase, canDefine, terms, upsert, refresh, request, open, close }),
-    [pageId, apiBase, canDefine, terms, upsert, refresh, request, open, close]
+    () => ({ pageId, apiBase, canDefine, terms, modules, upsert, refresh, request, open, close }),
+    [pageId, apiBase, canDefine, terms, modules, upsert, refresh, request, open, close]
   );
 }

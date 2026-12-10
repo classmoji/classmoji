@@ -64,11 +64,6 @@ export interface ReaderLexiconAccess {
    * under View as. Exactly `readerSections.canCheck` on the app surface.
    */
   canKnow: boolean;
-  /**
-   * May create and edit terms (`POST /api/lexicon`): the accepted teaching
-   * team, classroom writable for their accepted role, not under View as.
-   */
-  canDefine: boolean;
 }
 
 /** Everything `PageReader` needs for one viewer of one page. */
@@ -99,7 +94,8 @@ export interface ReaderPayload {
    * locked bodies and code blocks are taken out), terms of the page's own
    * classroom only: a mark whose id is not here draws as plain text. `known`
    * only in the app for an accepted member (under View as: the viewed user's);
-   * `moduleTitle` only in the app for a member, never on a class site.
+   * `moduleTitle` and `moduleId` only in the app for a member, never on a
+   * class site.
    * `buildReaderPayload` always sets both fields; optional for payloads
    * written by hand (test fixtures), which read as no cards and no controls.
    */

@@ -21,11 +21,9 @@ import {
   handleLexiconGet,
   handleLexiconKnowPost,
   handleLexiconPost,
-  lexiconWriteRefusal,
   type LexiconApiDeps,
   type LexiconApiPage,
   type LexiconApiServiceError,
-  type LexiconApiTermView,
   type LexiconApiViewer,
 } from '~/utils/lexiconApi.server.ts';
 import { SITE_API_PATHS } from '../../server/siteHost.ts';
@@ -76,13 +74,15 @@ class FakeLexiconError extends Error implements LexiconApiServiceError {
   }
 }
 
-const view = (id: string, term: string): LexiconApiTermView => ({
+/** A written term's card, as the service's `cardOfView` builds it. */
+const card = (id: string, term: string): LexiconCard => ({
   id,
   term,
   aliases: [],
   definition: `${term} means something`,
   example: null,
-  module: { id: 'mod-1', title: 'Week 1' },
+  moduleTitle: 'Week 1',
+  moduleId: 'module-week-1',
   related: [],
 });
 
@@ -124,6 +124,13 @@ function setup(over: Partial<State> = {}) {
     },
   };
   const termClassroom: Record<string, string> = { [TERM_X]: X, [TERM_Y]: Y };
+  // Scoped by classroom, as the service is: another classroom's id is missing,
+  // marked otherClassroom.
+  const assertTermHere = (termId: string, classroomId: string) => {
+    const owner = termClassroom[termId];
+    if (owner === classroomId) return;
+    throw new FakeLexiconError('NOT_FOUND', 'Term not found', owner ? true : undefined);
+  };
   const deps: LexiconApiDeps = {
     async getSession(request) {
       const user = request.headers.get('x-test-user');
@@ -137,7 +144,6 @@ function setup(over: Partial<State> = {}) {
     },
     findPage: async pageId => pages[pageId] ?? null,
     lexiconViewer: async ({ userId, classroomId }) => viewerFor(userId, classroomId),
-    termClassroomId: async termId => termClassroom[termId] ?? null,
     async listCards(args) {
       state.calls.push({ fn: 'listCards', args });
       const card: LexiconCard = {
@@ -147,6 +153,7 @@ function setup(over: Partial<State> = {}) {
         definition: 'd',
         example: null,
         moduleTitle: null,
+        moduleId: null,
         related: [],
       };
       return args.classroomId === X ? [card] : [];
@@ -154,22 +161,17 @@ function setup(over: Partial<State> = {}) {
     async createTerm(args) {
       state.calls.push({ fn: 'createTerm', args });
       if (state.throwOnWrite) throw state.throwOnWrite;
-      return view('new-term', String(args.input.term));
+      return card('new-term', String(args.input.term));
     },
     async updateTerm(args) {
       state.calls.push({ fn: 'updateTerm', args });
       if (state.throwOnWrite) throw state.throwOnWrite;
-      // Scoped by classroom, as the service is: another classroom's id is missing.
-      if (termClassroom[args.termId] !== args.classroomId) {
-        throw new FakeLexiconError('NOT_FOUND', 'Term not found');
-      }
-      return { term: view(args.termId, 'Closure') };
+      assertTermHere(args.termId, args.classroomId);
+      return card(args.termId, 'Closure');
     },
     async setKnown(args) {
       state.calls.push({ fn: 'setKnown', args });
-      if (termClassroom[args.termId] !== args.classroomId) {
-        throw new FakeLexiconError('NOT_FOUND', 'Term not found');
-      }
+      assertTermHere(args.termId, args.classroomId);
       return { changed: true };
     },
     auditActor: async (_request, gate, tool) => {
@@ -259,34 +261,33 @@ const reasons = (state: State) =>
     return `${caller.classroom.id}:${caller.role}:${row.tool}:${row.reason}`;
   });
 
-// ── The write rule the loader and the payload read ───────────────────────────
+// ── The write rule the editor loader reads ───────────────────────────────────
 
-test.describe('lexiconWriteRefusal / canDefineTerms', () => {
+test.describe('canDefineTerms', () => {
   const team = { teachingTeam: true, acceptedRole: 'TEACHER' };
   test('the accepted teaching team in a writable classroom, not under View as', () => {
     expect(canDefineTerms({ viewer: team, classroomStatus: 'ACTIVE', impersonated: false })).toBe(
       true
     );
-    expect(
-      lexiconWriteRefusal({
-        viewer: { teachingTeam: false, acceptedRole: 'STUDENT' },
-        classroomStatus: 'ACTIVE',
-        impersonated: false,
-      })
-    ).toBe('role');
-    expect(
-      lexiconWriteRefusal({
-        viewer: { teachingTeam: false, acceptedRole: null },
-        classroomStatus: 'ACTIVE',
-        impersonated: false,
-      })
-    ).toBe('role');
-    expect(
-      lexiconWriteRefusal({ viewer: team, classroomStatus: 'ACTIVE', impersonated: true })
-    ).toBe('impersonating');
-    expect(
-      lexiconWriteRefusal({ viewer: team, classroomStatus: 'LOCKED', impersonated: false })
-    ).toBe('classroom');
+    for (const viewer of [
+      { teachingTeam: false, acceptedRole: 'STUDENT' },
+      { teachingTeam: false, acceptedRole: null },
+      { teachingTeam: true, acceptedRole: null },
+    ]) {
+      expect(
+        canDefineTerms({ viewer, classroomStatus: 'ACTIVE', impersonated: false }),
+        JSON.stringify(viewer)
+      ).toBe(false);
+    }
+    expect(canDefineTerms({ viewer: team, classroomStatus: 'ACTIVE', impersonated: true })).toBe(
+      false
+    );
+    expect(canDefineTerms({ viewer: team, classroomStatus: 'LOCKED', impersonated: false })).toBe(
+      false
+    );
+    expect(canDefineTerms({ viewer: team, classroomStatus: null, impersonated: false })).toBe(
+      false
+    );
     expect(
       canDefineTerms({
         viewer: { teachingTeam: true, acceptedRole: 'OWNER' },
@@ -649,6 +650,32 @@ test.describe('POST /api/lexicon-know', () => {
   });
 });
 
+// ── Failures ─────────────────────────────────────────────────────────────────
+
+test.describe('an unexpected failure', () => {
+  test('is a 500 with a code, on every handler', async () => {
+    const { deps } = setup();
+    deps.getSession = async () => {
+      throw new Error('session store down');
+    };
+    const expected = { status: 500, body: { error: 'Something went wrong', code: 'INTERNAL' } };
+    expect(await answer(await handleLexiconGet(get('teacher', 'pageId=page-x'), deps))).toEqual(
+      expected
+    );
+    expect(
+      await answer(await handleLexiconPost(post('/api/lexicon', 'teacher', create()), deps))
+    ).toEqual(expected);
+    expect(
+      await answer(
+        await handleLexiconKnowPost(
+          post('/api/lexicon-know', 'student', { pageId: 'page-x', term_id: TERM_X, known: true }),
+          deps
+        )
+      )
+    ).toEqual(expected);
+  });
+});
+
 // ── Wiring ───────────────────────────────────────────────────────────────────
 
 test.describe('the routes', () => {
@@ -667,6 +694,8 @@ test.describe('the routes', () => {
       'ClassmojiService.lexicon.updateTerm(',
       'ClassmojiService.lexicon.setKnown(',
       'ClassmojiService.lexicon.lexiconViewer(',
+      // The answer's card is the service's own (`cardOfView`), never rebuilt here.
+      'ClassmojiService.lexicon.cardOfView(',
       'auditActor(',
     ]) {
       expect(deps).toContain(call);

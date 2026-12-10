@@ -271,7 +271,7 @@ test.describe('a write refused for a lexicon term mark', () => {
       const next = rest.indexOf('if (intent ===');
       const block = next === -1 ? rest : rest.slice(0, next);
       const caught = block.slice(block.lastIndexOf('} catch (error: unknown) {'));
-      const refusal = caught.indexOf('termsRefusal(error)');
+      const refusal = caught.indexOf('await termsRefusal(error, request, editor)');
       const conflict = caught.indexOf('?.status === 409');
       expect(refusal, start).toBeGreaterThan(-1);
       expect(refusal, start).toBeLessThan(conflict);

@@ -10,9 +10,12 @@ import { createContext } from 'react';
  * class's terms. Anywhere else (the pre-sync viewer, a preview) the default
  * draws the plain span with no underline.
  *
- * The span's attributes depend only on the mode and on whether its id is in
- * `terms`, never on reader state (open card, "Know it"), so nothing about the
- * mark's DOM changes while someone reads.
+ * The span's rendered attributes depend only on the mode and on whether its
+ * id is in `terms`, never on reader state (open card, "Know it"). What does
+ * depend on the reader is set on the live DOM by `ReaderTerms`, in the
+ * read-only viewer only (ProseMirror reads no DOM changes from a view that is
+ * not editable): the open term's `aria-describedby`, and a term over a link
+ * handing its control to the link.
  */
 export type TermRenderMode = 'plain' | 'reader' | 'editor';
 
@@ -29,9 +32,6 @@ export const PLAIN_TERM_RENDER: TermRenderValue = Object.freeze({
 
 export const TermRenderContext = createContext<TermRenderValue>(PLAIN_TERM_RENDER);
 
-/** The id of the reader's one definition card (a resolved term names it). */
-export const TERM_CARD_ID = 'lx-term-card';
-
 /** The class every term span carries (resolved or not). */
 export const TERM_CLASS = 'lx-term';
 
@@ -46,7 +46,7 @@ export type TermSpanProps = Record<string, string | number>;
  * - Always `lx-term` and the id (`data-term-id`), as the server schema draws it.
  * - An id that resolves gets `data-lx-defined` (the dotted underline).
  * - In the reader it is also a control: focusable, a button that opens the
- *   definition card, described by that card while it is open.
+ *   definition card (`ReaderTerms` takes both off a term that holds a link).
  * - An id that does not resolve is plain text: no underline, no card.
  */
 export function termSpanProps(id: string | undefined, render: TermRenderValue): TermSpanProps {
@@ -61,7 +61,6 @@ export function termSpanProps(id: string | undefined, render: TermRenderValue): 
     props.tabIndex = 0;
     props.role = 'button';
     props['aria-haspopup'] = 'dialog';
-    props['aria-describedby'] = TERM_CARD_ID;
   }
   return props;
 }

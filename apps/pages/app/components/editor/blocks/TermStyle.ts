@@ -50,7 +50,8 @@ export const TERM_PASTE_SELECTOR = 'span.lx-term[data-term-id]';
  * The term as the EDITOR runs it (`editingSchema.ts`, the git and the live
  * editor alike): `TermStyle` plus one HTML parse rule, so a term copied from
  * a page pastes as the term. Which ids may stay is the editor's paste filter
- * (`termPasteExtension`: the class's loaded terms only); the server's save
+ * (`termPasteExtension`: the class's loaded terms and any id this editor's
+ * document has held this session); the server's save
  * check refuses another classroom's id on a git save.
  */
 export const EditorTermStyle = {

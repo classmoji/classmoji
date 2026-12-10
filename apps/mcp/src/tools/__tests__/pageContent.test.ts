@@ -138,6 +138,7 @@ const {
   pagePreviewAcceptTool,
   pagePreviewDiscardTool,
 } = await import('../pageContent.ts');
+const { invalidContentError } = await import('../pageContentRules.ts');
 
 const { PageTermNotInClassroomError } = await vi.importActual<
   typeof import('../../../../../packages/services/src/classmoji/pageContent.service.ts')
@@ -195,6 +196,9 @@ const CTX: ToolContext = {
 } as unknown as ToolContext;
 
 const PAGE_ID = '11111111-1111-4111-8111-111111111111';
+/** `page_content_apply`'s answer to a term mark the save service refuses. */
+const TERM_REFUSAL =
+  "This page names a term that isn't in this class's lexicon. lexicon_list lists this class's term ids.";
 const PREVIEW_BRANCH = 'preview/pages/syllabus';
 
 /** Published page (is_draft false) — applies default to the preview branch. */
@@ -880,7 +884,7 @@ describe('page_content_apply', () => {
     await expect(pageContentApplyTool.handler(APPLY_ARGS, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
       code: 'UNKNOWN_TERM',
-      message: "This page names a term that isn't in this class's lexicon.",
+      message: TERM_REFUSAL,
     });
     expect(mocks.discardPreview).toHaveBeenCalledTimes(1);
     expect(mocks.auditCreate).not.toHaveBeenCalled();
@@ -1259,6 +1263,55 @@ describe('page_content_apply refuses content the page editor cannot open', () =>
     ]);
   });
 
+  it('a guessed term style names the term style and lexicon_list; any other unknown style does not', async () => {
+    const hint =
+      "A lexicon term is the text style term, its value a term id from lexicon_list: { term: '<id>' }.";
+    for (const style of ['lexicon', 'termId', 'glossaryTerm']) {
+      mocks.ensurePreviewBranch.mockClear();
+      const error = await refused({
+        ops: [
+          {
+            op: 'update',
+            id: 'h1',
+            block: { type: 'paragraph', content: [run('closure', { [style]: 'id-1' })] },
+          },
+        ],
+      });
+      expect(error.data.problems, style).toEqual([
+        expect.objectContaining({ problem: `unknown text style '${style}'` }),
+      ]);
+      expect(error.message, style).toContain(hint);
+    }
+    const other = await refused({
+      ops: [
+        {
+          op: 'update',
+          id: 'h1',
+          block: { type: 'paragraph', content: [run('red', { colour: 'red' })] },
+        },
+      ],
+    });
+    expect(other.message).not.toContain('lexicon_list');
+  });
+
+  it('a very long unknown style name gets no term hint, and is judged quickly', () => {
+    const problem = (name: string) => ({
+      blockId: 'h1',
+      blockType: 'paragraph',
+      problem: `unknown text style '${name}'`,
+    });
+    const long = `${'term'.repeat(50_000)}'x`;
+    const started = performance.now();
+    const error = invalidContentError([problem(long)], 'Fix the blocks named and retry.');
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(error.message).not.toContain('lexicon_list');
+
+    const short = invalidContentError([problem('termId')], 'Fix the blocks named and retry.');
+    expect(short.message).toContain(
+      "A lexicon term is the text style term, its value a term id from lexicon_list: { term: '<id>' }."
+    );
+  });
+
   it('a replace_all is judged as a whole', async () => {
     const error = await refused({ ops: [{ op: 'replace_all', blocks: [boldCode] }] });
     expect(error.data.problems).toHaveLength(1);
@@ -1332,7 +1385,9 @@ describe("page_content_apply: term marks it adds must be terms of the page's cla
         (e: unknown) => e as { kind: string; code: string; message: string; refusal?: string }
       );
     expect(error).toMatchObject({ kind: 'invalid_params', code: 'UNKNOWN_TERM' });
-    expect(error?.message).toBe("This page names a term that isn't in this class's lexicon.");
+    // The same answer for an id of no term and another classroom's, naming
+    // where this class's term ids are.
+    expect(error?.message).toBe(TERM_REFUSAL);
     expect(mocks.ensurePreviewBranch).not.toHaveBeenCalled();
     expect(mocks.savePageContent).not.toHaveBeenCalled();
     expect(mocks.auditCreate).not.toHaveBeenCalled();

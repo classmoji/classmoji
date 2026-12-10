@@ -20,13 +20,13 @@ import { DEFINE_SHORTCUT, selectionForDefine } from './termMarks.ts';
 export function DefineButton() {
   const lexicon = useLexiconEditor();
   const editor = useBlockNoteEditor();
-  const Components = useComponentsContext()!;
+  const Components = useComponentsContext();
   const show = useEditorState({
     editor,
     selector: ({ editor: current }) =>
       current.isEditable && selectionForDefine(current.prosemirrorState) !== null,
   });
-  if (!lexicon?.canDefine || !show) return null;
+  if (!Components || !lexicon?.canDefine || !show) return null;
   return (
     <Components.FormattingToolbar.Button
       className="bn-button lx-define-button"

@@ -82,6 +82,7 @@
   --lx-code-bg: #f5f5f5;
   --lx-code-fg: #36464e;
   --lx-danger: #b42318;
+  --lx-link: #0b6bcb;
   --lx-shadow: 0 4px 8px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12);
   color: var(--lx-ink);
   background: var(--lx-bg);
@@ -103,6 +104,7 @@
   --lx-code-bg: #141414;
   --lx-code-fg: #fff;
   --lx-danger: #ff8a80;
+  --lx-link: #58a6ff;
   --lx-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
 }
 
@@ -211,13 +213,12 @@
   outline-offset: 2px;
 }
 
-.lx-chip-static {
-  cursor: default;
+/* A "See also" term not on this page: a label, not a control. */
+.lx-see-label {
+  font-size: 12.5px;
+  line-height: 1.5;
   color: var(--lx-ink2);
-}
-
-.lx-chip-static:hover {
-  border-color: var(--lx-line);
+  padding: 2px 2px;
 }
 
 .lx-card-foot {
@@ -341,6 +342,31 @@
   padding: 4px 12px;
 }
 
+.lx-sheet .lx-see-label {
+  font-size: 14px;
+}
+
+/* A term over a link: the link, repeated where a tap can reach it. */
+.lx-sheet-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin-top: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--lx-line2);
+  background: var(--lx-subtle);
+  color: var(--lx-link);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.lx-sheet-link:focus-visible {
+  outline: 2px solid var(--lx-green);
+  outline-offset: 2px;
+}
+
 @keyframes lx-rise {
   from {
     transform: translateY(100%);
@@ -388,6 +414,8 @@
   --lx-line: rgba(0, 0, 0, 0.08);
   --lx-line2: rgba(0, 0, 0, 0.14);
   --lx-green: #1f883d;
+  /* The primary button's fill: white text on it is at least 4.5:1. */
+  --lx-primary: #1a7f37;
   --lx-danger: #b42318;
   --lx-shadow: 0 4px 8px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12);
   color: var(--lx-ink);
@@ -407,8 +435,10 @@
   --lx-line: rgba(255, 255, 255, 0.08);
   --lx-line2: rgba(255, 255, 255, 0.15);
   --lx-green: #3fb950;
+  --lx-primary: #238636;
   --lx-danger: #ff8a80;
   --lx-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
 }
 
 .lx-pop {
@@ -474,6 +504,21 @@
   gap: 10px;
   align-items: flex-start;
   cursor: pointer;
+}
+
+.lx-pop-item.is-saving small {
+  font-style: italic;
+}
+
+.lx-pop-list[aria-busy='true'] .lx-pop-item {
+  cursor: progress;
+}
+
+.lx-pop-notice {
+  margin: 0;
+  padding: 0 14px 10px;
+  font-size: 12.5px;
+  color: var(--lx-ink);
 }
 
 .lx-pop-item.is-active {
@@ -593,6 +638,91 @@
   line-height: 1.5;
 }
 
+.lx-field-help {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--lx-ink3);
+}
+
+.lx-select {
+  appearance: auto;
+  cursor: pointer;
+}
+
+.lx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  cursor: text;
+}
+
+.lx-chips:focus-within {
+  border-color: var(--lx-green);
+  box-shadow: 0 0 0 1px var(--lx-green);
+}
+
+.lx-chip-list {
+  display: contents;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lx-name-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px 2px 2px 8px;
+  border-radius: 999px;
+  background: var(--lx-subtle);
+  box-shadow: inset 0 0 0 1px var(--lx-line2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.lx-name-chip span {
+  overflow-wrap: anywhere;
+}
+
+.lx-name-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0;
+  background: none;
+  color: var(--lx-ink2);
+  cursor: pointer;
+}
+
+.lx-name-chip-remove:hover {
+  background: var(--lx-hover);
+  color: var(--lx-ink);
+}
+
+.lx-name-chip-remove:focus-visible {
+  outline: 2px solid var(--lx-green);
+  outline-offset: 0;
+}
+
+.lx-chips-input {
+  flex: 1 1 80px;
+  min-width: 80px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--lx-ink);
+  font: inherit;
+  font-size: 14px;
+  padding: 3px 4px;
+}
+
 .lx-mono {
   font: 13px/1.5 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -635,7 +765,7 @@
 }
 
 .lx-btn-primary {
-  background: var(--lx-green);
+  background: var(--lx-primary);
   color: #fff;
 }
 

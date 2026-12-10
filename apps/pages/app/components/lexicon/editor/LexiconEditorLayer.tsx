@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { BlockNoteEditor } from '@blocknote/core';
 import { TextSelection } from 'prosemirror-state';
 import { toast } from 'react-toastify';
 
@@ -11,25 +10,27 @@ import {
   applyTermMarks,
   findMentions,
   isDefineShortcut,
+  otherMentionCount,
   removeTermMark,
   selectionForDefine,
   termAtSelection,
+  termNames,
   termRangeStill,
+  type LexiconHostEditor,
   type TermRange,
 } from './termMarks.ts';
-
-type AnyEditor = BlockNoteEditor<any, any, any>;
 
 /**
  * The editor's lexicon controls around the document: the menu on a marked
  * term under the cursor ("Edit definition", "Remove mark"), the Define panel,
- * and the offer to mark a new term's other mentions on the page.
+ * and the offer, after any mark the panel makes, to mark the term's other
+ * mentions on the page.
  */
 export function LexiconEditorLayer({
   editor,
   container,
 }: {
-  editor: AnyEditor;
+  editor: LexiconHostEditor;
   container: HTMLElement | null;
 }) {
   const lexicon = useLexiconEditor();
@@ -63,9 +64,9 @@ export function LexiconEditorLayer({
     return () => container.removeEventListener('keydown', onKeyDown);
   }, [editor, container, canDefine, open]);
 
-  const onSaved = useCallback(
+  const onMarked = useCallback(
     (card: LexiconCard, marked: { from: number; to: number }) => {
-      const count = findMentions(editor.prosemirrorState, [card.term, ...card.aliases], marked).length;
+      const count = otherMentionCount(editor.prosemirrorState, termNames(card), marked);
       if (count > 0) setOffer({ card, count });
     },
     [editor]
@@ -74,10 +75,13 @@ export function LexiconEditorLayer({
   const markMentions = () => {
     if (!offer) return;
     // Found again now: the document may have moved since the offer.
-    const ranges = findMentions(editor.prosemirrorState, [offer.card.term, ...offer.card.aliases]);
+    const ranges = findMentions(editor.prosemirrorState, termNames(offer.card));
     const count = applyTermMarks(editor, ranges, offer.card.id);
     setOffer(null);
-    if (count > 0) toast.success(`Marked ${count} more mention${count === 1 ? '' : 's'} of “${offer.card.term}”.`);
+    if (count > 0)
+      toast.success(
+        `Marked ${count} more mention${count === 1 ? '' : 's'} of “${offer.card.term}”.`
+      );
     editor.focus();
   };
 
@@ -85,7 +89,7 @@ export function LexiconEditorLayer({
   return (
     <>
       <TermMenu editor={editor} container={container} />
-      <DefinePanel editor={editor} container={container} onSaved={onSaved} />
+      <DefinePanel editor={editor} container={container} onMarked={onMarked} />
       <ConfirmDialog
         open={offer !== null}
         title="Mark the other mentions?"
@@ -112,11 +116,19 @@ export function LexiconEditorLayer({
 /**
  * A marked term under the cursor gets a small menu below it: the term's name,
  * "Edit definition" and "Remove mark". Shown only while the editor has focus
- * and nothing is selected (a selection gets the toolbar's Define).
+ * (or the menu does) and nothing is selected (a selection gets the toolbar's
+ * Define). A toolbar: one Tab stop, Left and Right (Home, End) move along it.
  */
-function TermMenu({ editor, container }: { editor: AnyEditor; container: HTMLElement | null }) {
+function TermMenu({
+  editor,
+  container,
+}: {
+  editor: LexiconHostEditor;
+  container: HTMLElement | null;
+}) {
   const lexicon = useLexiconEditor();
   const [term, setTerm] = useState<TermRange | null>(null);
+  const [focusIndex, setFocusIndex] = useState(0);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const requestOpen = lexicon?.request !== null;
 
@@ -144,7 +156,8 @@ function TermMenu({ editor, container }: { editor: AnyEditor; container: HTMLEle
     const dom = view?.dom;
     // Blur when focus leaves for somewhere other than this menu.
     const onBlur = (event: FocusEvent) => {
-      if (event.relatedTarget instanceof Node && menuRef.current?.contains(event.relatedTarget)) return;
+      if (event.relatedTarget instanceof Node && menuRef.current?.contains(event.relatedTarget))
+        return;
       setTerm(null);
     };
     dom?.addEventListener('focusin', update);
@@ -178,6 +191,22 @@ function TermMenu({ editor, container }: { editor: AnyEditor; container: HTMLEle
     if (range) removeTermMark(editor, range);
     setTerm(null);
   };
+  const buttonCount = card ? 2 : 1;
+  const current = Math.min(focusIndex, buttonCount - 1);
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const moves: Record<string, number> = {
+      ArrowRight: (current + 1) % buttonCount,
+      ArrowLeft: (current - 1 + buttonCount) % buttonCount,
+      Home: 0,
+      End: buttonCount - 1,
+    };
+    const next = moves[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setFocusIndex(next);
+    menuRef.current?.querySelectorAll<HTMLButtonElement>('button')[next]?.focus();
+  };
 
   return (
     <div
@@ -188,18 +217,29 @@ function TermMenu({ editor, container }: { editor: AnyEditor; container: HTMLEle
       tabIndex={-1}
       // Keep the editor's focus and cursor: the buttons act on them.
       onMouseDown={event => event.preventDefault()}
+      onKeyDown={onKeyDown}
     >
       <span className="lx-term-menu-name">{card ? card.term : 'Unknown term'}</span>
       {card ? (
         <button
           type="button"
           className="lx-term-menu-button"
-          onClick={() => lexicon.open({ kind: 'edit', termId: term.id, from: term.from, to: term.to })}
+          tabIndex={current === 0 ? 0 : -1}
+          onFocus={() => setFocusIndex(0)}
+          onClick={() =>
+            lexicon.open({ kind: 'edit', termId: term.id, from: term.from, to: term.to })
+          }
         >
           Edit definition
         </button>
       ) : null}
-      <button type="button" className="lx-term-menu-button" onClick={remove}>
+      <button
+        type="button"
+        className="lx-term-menu-button"
+        tabIndex={current === buttonCount - 1 ? 0 : -1}
+        onFocus={() => setFocusIndex(buttonCount - 1)}
+        onClick={remove}
+      >
         Remove mark
       </button>
     </div>

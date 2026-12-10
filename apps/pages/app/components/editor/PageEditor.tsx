@@ -376,7 +376,8 @@ const PageEditor = forwardRef(function PageEditor(
     [initialContent]
   );
 
-  // Paste keeps only the class's loaded terms (termPaste.ts). The ids are
+  // Paste and drop keep a term mark only for the class's loaded terms or an
+  // id this editor's document has held (termPaste.ts). The loaded ids are
   // read at each paste: the editor is made once, the terms change after.
   const knownTermIds = useRef<ReadonlySet<string>>(new Set((lexicon?.terms ?? []).map(t => t.id)));
   const termPaste = useMemo(

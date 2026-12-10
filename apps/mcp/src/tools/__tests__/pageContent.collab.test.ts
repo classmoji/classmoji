@@ -661,7 +661,8 @@ describe('live apply', () => {
         expect(error).toMatchObject({
           kind: 'invalid_params',
           code: 'UNKNOWN_TERM',
-          message: "This page names a term that isn't in this class's lexicon.",
+          message:
+            "This page names a term that isn't in this class's lexicon. lexicon_list lists this class's term ids.",
         });
         expect(error?.refusal).toBe(refusal);
         expect(calls.map(call => call.method)).toEqual(['GET']);

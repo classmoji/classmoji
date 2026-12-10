@@ -47,10 +47,10 @@ export type LexiconErrorCode = 'NOT_FOUND' | 'DUPLICATE_TERM' | 'INVALID' | 'LIM
 export class LexiconError extends Error {
   readonly code: LexiconErrorCode;
   /**
-   * Set (true) only when the refusal is an input id (`module_id`, a
-   * `related_ids` entry) that names a row of ANOTHER classroom, rather than no
-   * row at all. Code and message are the same either way; a surface uses it
-   * to record the refusal as `other_classroom`.
+   * Set (true) only when the refusal is an id (the term itself, its
+   * `module_id`, a `related_ids` entry) that names a row of ANOTHER
+   * classroom, rather than no row at all. Code and message are the same
+   * either way; a surface uses it to record the refusal as `other_classroom`.
    */
   readonly otherClassroom?: true;
   constructor(code: LexiconErrorCode, message: string, options?: { otherClassroom?: boolean }) {
@@ -389,10 +389,13 @@ export const getTerm = async ({
  * does not get; and a non-null `viewer` is one the caller has gated for this
  * classroom.
  *
- * `viewer` null gets the definitions only: no module title and no "Know it"
- * state. Otherwise the module title follows `moduleFor` (a published module,
- * or any module for a viewer who sees drafts), and `known` is set only when
- * `viewer.canKnow` and `userId` are given (absent otherwise).
+ * `viewer` null gets the definitions only: no module title, no "Know it"
+ * state, and "See also" only for terms among these cards, so a reader outside
+ * the class learns no term the page does not show. Otherwise the module title
+ * follows `moduleFor` (a published module, or any module for a viewer who
+ * sees drafts), "See also" names every related term of the classroom, and
+ * `known` is set only when `viewer.canKnow` and `userId` are given (absent
+ * otherwise).
  */
 export const cardsForPage = async ({
   classroomId,
@@ -417,7 +420,9 @@ export const cardsForPage = async ({
 
   const withKnow = viewer?.canKnow === true && isRowId(userId);
   const [names, known] = await Promise.all([
-    relatedNames(classroomId, rows),
+    viewer
+      ? relatedNames(classroomId, rows)
+      : Promise.resolve(new Map(rows.map(row => [row.id, row.term]))),
     withKnow
       ? knownIds(
           classroomId,
@@ -441,17 +446,31 @@ function cardOf(
   viewer: Pick<LexiconViewer, 'seesDrafts'> | null,
   ticked: Set<string> | null
 ): LexiconCard {
+  const shown = viewer ? moduleFor(row, viewer.seesDrafts) : null;
   return {
     id: row.id,
     term: row.term,
     aliases: row.aliases,
     definition: row.definition,
     example: row.example,
-    moduleTitle: viewer ? (moduleFor(row, viewer.seesDrafts)?.title ?? null) : null,
+    moduleTitle: shown?.title ?? null,
+    moduleId: shown?.id ?? null,
     related: relatedOf(row, names),
     ...(ticked ? { known: ticked.has(row.id) } : {}),
   };
 }
+
+/** A term view as its card, without "Know it" state: the answer to a term write. */
+export const cardOfView = (view: LexiconTermView): LexiconCard => ({
+  id: view.id,
+  term: view.term,
+  aliases: view.aliases,
+  definition: view.definition,
+  example: view.example,
+  moduleTitle: view.module?.title ?? null,
+  moduleId: view.module?.id ?? null,
+  related: view.related,
+});
 
 /** Most cards one `listCards` call answers when the caller names no limit. */
 const LIST_CARDS_MAX = LEXICON_LIMITS.maxTermsPerClassroom;
@@ -631,6 +650,19 @@ async function normalizeRelatedIds(
   return ids;
 }
 
+/**
+ * NOT_FOUND for a term id this classroom does not hold, marked
+ * `otherClassroom` when it names a term of another classroom (one id-only
+ * read, on this refusal path only).
+ */
+async function termNotFound(termId: string, classroomId: string): Promise<LexiconError> {
+  const foreign = await getPrisma().lexiconTerm.findFirst({
+    where: { id: termId, classroom_id: { not: classroomId } },
+    select: { id: true },
+  });
+  return new LexiconError('NOT_FOUND', 'Term not found', { otherClassroom: Boolean(foreign) });
+}
+
 const inputObject = (input: unknown): Record<string, unknown> => {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
     return invalid('Invalid term');
@@ -750,7 +782,7 @@ const sameList = (a: readonly string[], b: readonly string[]) =>
 /**
  * Change a term's fields; an omitted field keeps its value. `changed: false`
  * (and no write, no row) when nothing differs. NOT_FOUND for a term not in
- * this classroom.
+ * this classroom (`otherClassroom` when it is another classroom's).
  */
 export const updateTerm = async ({
   classroomId,
@@ -779,7 +811,7 @@ export const updateTerm = async ({
       related_ids: true,
     },
   });
-  if (!current) throw new LexiconError('NOT_FOUND', 'Term not found');
+  if (!current) throw await termNotFound(termId, classroomId);
 
   const term = raw.term === undefined ? current.term : normalizeTermText(raw.term);
   const next: NormalizedTerm = {
@@ -901,8 +933,8 @@ export const deleteTerm = async ({
 /**
  * Tick or untick "Know it" for one user. `changed` says whether a row was made
  * or removed; a row (CREATE or DELETE) is written only then. NOT_FOUND for a
- * term not in this classroom. Who may tick is the caller's gate
- * (`viewer.canKnow`).
+ * term not in this classroom (`otherClassroom` when it is another
+ * classroom's). Who may tick is the caller's gate (`viewer.canKnow`).
  */
 export const setKnown = async ({
   classroomId,
@@ -928,7 +960,7 @@ export const setKnown = async ({
     where: { id: termId, classroom_id: classroomId },
     select: { id: true },
   });
-  if (!term) throw new LexiconError('NOT_FOUND', 'Term not found');
+  if (!term) throw await termNotFound(termId, classroomId);
 
   let changed: boolean;
   if (known) {

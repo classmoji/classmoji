@@ -749,21 +749,21 @@ export const pageContentApplyTool: ToolDefinition<PageContentApplyArgs> = {
   annotations: { destructive: true, openWorld: true },
   title: 'Apply page content edits',
   description:
-    'Applies granular block operations (update / insert / move / delete / replace_all) to a ' +
+    'Applies block operations (update / insert / move / delete / replace_all) to a ' +
     "page's BlockNote content. Pass expected_sha from page_content_get or " +
     'page_content_outline, or the new_sha of your last apply; CONTENT_CONFLICT means that sha ' +
     "is stale or unknown: re-read for a fresh one. In live mode it is the version ('live:E.V'), " +
     'required except for pure inserts (their new_sha covers only what they add); edits ' +
     'elsewhere since do not block you, but ops on ' +
     'blocks someone changed since are refused (BLOCK_CHANGED, ids named). ' +
-    "mode: 'live' edits the page itself (people in the editor see it at once); " +
-    "mode: 'preview' stages the edits, hidden from students, for review " +
-    "as a rendered page with the changed blocks highlighted (the result's " +
-    'preview_url), then page_preview_accept. Default: ' +
+    "mode: 'live' edits the page itself (with live editing on, people in the editor see it " +
+    "at once); mode: 'preview' stages the edits, hidden from students, for review as a " +
+    "rendered page with the changed blocks highlighted (the result's preview_url), then " +
+    'page_preview_accept. Default: ' +
     'live for drafts, preview for published pages. Use preview for big edits: many blocks, ' +
     'restructuring, rewrites. When a preview already exists, preview applies STACK onto it ' +
     "and expected_sha must come from a read at: 'preview' (main's sha will conflict). " +
-    'render: true also returns images of the page around the changed blocks (see page_render). ' +
+    'render: true also returns images around the changed blocks (see page_render). ' +
     "Mark a lexicon term with styles: { term: '<id from lexicon_list>' } (UNKNOWN_TERM if " +
     "not this class's). Inline code takes no other formatting and cannot sit inside a link; " +
     'content the page editor cannot open is refused (INVALID_CONTENT, nothing written). Step ' +

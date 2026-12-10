@@ -135,7 +135,8 @@ export interface ReaderPayloadDeps {
   /**
    * The definition cards for `termIds`, terms of this classroom only
    * (`ClassmojiService.lexicon.cardsForPage`): with `viewer` null the
-   * definitions only (no module title, no "Know it"); `known` only for a
+   * definitions only (no module title, no "Know it", and "See also" names
+   * only terms among these cards); `known` only for a
    * viewer who may tick (`canKnow`) with `userId`.
    */
   lexiconCards(args: {
@@ -180,12 +181,6 @@ export interface BuildReaderPayloadInput {
   signInUrl: () => string | null;
   /** The surface's link rule. */
   links: ReaderLinkPolicy;
-  /**
-   * May this viewer create and edit lexicon terms here (`canDefineTerms`,
-   * `lexiconApi.server.ts`)? The caller decides; default false (the class
-   * site and the render never offer it).
-   */
-  canDefineTerms?: boolean;
   /** Where a page directory's schedule tile goes, or null (asked only when one has the tile). */
   scheduleHref: () => Promise<string | null>;
 }
@@ -438,7 +433,6 @@ export async function buildReaderPayload(
       // Exactly the section ticks' rule: an accepted member, classroom open
       // to them, not under View as; in the app only.
       canKnow: options.surface === 'app' && readerSections.canCheck,
-      canDefine: options.surface === 'app' && input.canDefineTerms === true,
     },
   };
 }

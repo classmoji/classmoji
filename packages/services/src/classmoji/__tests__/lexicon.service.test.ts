@@ -337,15 +337,107 @@ describe('cardsForPage', () => {
       definition: 'A function with its scope.',
       example: null,
       moduleTitle: null,
+      moduleId: null,
       related: [],
     });
   });
 
   it('a member gets a published module; an unpublished one only when they see drafts', async () => {
     const student = viewerLike({ role: 'STUDENT', acceptedRole: 'STUDENT', canRead: true });
-    expect((await card(student)).moduleTitle).toBe('Week 1');
-    expect((await card(student, false)).moduleTitle).toBeNull();
-    expect((await card({ ...student, seesDrafts: true }, false)).moduleTitle).toBe('Week 1');
+    expect(await card(student)).toMatchObject({ moduleTitle: 'Week 1', moduleId: 'module-1' });
+    expect(await card(student, false)).toMatchObject({ moduleTitle: null, moduleId: null });
+    expect(await card({ ...student, seesDrafts: true }, false)).toMatchObject({
+      moduleTitle: 'Week 1',
+      moduleId: 'module-1',
+    });
+  });
+
+  it('"See also": a null viewer gets only terms among the cards; a member every related term', async () => {
+    const T3 = '33333333-3333-4333-8333-333333333333';
+    const onPage = [
+      { ...row(true), related_ids: [T2, T3] },
+      { ...row(true), id: T2, term: 'scope', related_ids: [] },
+    ];
+    // T3 is a term of the classroom the page does not mark.
+    const table = [...onPage, { ...row(true), id: T3, term: 'hoisting', related_ids: [] }];
+    db.termFindMany.mockImplementation(async (args: { where: { id: { in: string[] } } }) =>
+      table.filter(term => args.where.id.in.includes(term.id))
+    );
+
+    const anonymous = await lexicon.cardsForPage({
+      classroomId: CLASSROOM,
+      termIds: [T1, T2],
+      viewer: null,
+    });
+    expect(anonymous[T1].related).toEqual([{ id: T2, term: 'scope' }]);
+    expect(db.termFindMany).toHaveBeenCalledTimes(1);
+
+    const student = viewerLike({ role: 'STUDENT', acceptedRole: 'STUDENT', canRead: true });
+    const member = await lexicon.cardsForPage({
+      classroomId: CLASSROOM,
+      termIds: [T1, T2],
+      viewer: student,
+    });
+    expect(member[T1].related).toEqual([
+      { id: T2, term: 'scope' },
+      { id: T3, term: 'hoisting' },
+    ]);
+  });
+});
+
+describe('a term id of another classroom', () => {
+  it('updateTerm and setKnown answer NOT_FOUND, marked otherClassroom only for a foreign term', async () => {
+    const refusal = async (promise: Promise<unknown>) => {
+      try {
+        await promise;
+      } catch (error) {
+        if (error instanceof LexiconError) {
+          return { code: error.code, message: error.message, other: error.otherClassroom };
+        }
+        throw error;
+      }
+      return 'resolved';
+    };
+    const update = () =>
+      lexicon.updateTerm({
+        classroomId: CLASSROOM,
+        termId: T1,
+        input: { definition: 'x' },
+        actor: null,
+      });
+    const know = () =>
+      lexicon.setKnown({ classroomId: CLASSROOM, termId: T1, userId: 'u1', known: true, actor: null });
+
+    // Not in this classroom; another classroom holds it.
+    db.termFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: T1 });
+    expect(await refusal(update())).toEqual({
+      code: 'NOT_FOUND',
+      message: 'Term not found',
+      other: true,
+    });
+    expect(db.termFindFirst.mock.calls[1][0]).toEqual({
+      where: { id: T1, classroom_id: { not: CLASSROOM } },
+      select: { id: true },
+    });
+    db.termFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: T1 });
+    expect(await refusal(know())).toEqual({
+      code: 'NOT_FOUND',
+      message: 'Term not found',
+      other: true,
+    });
+
+    // No term anywhere: the same answer, unmarked.
+    db.termFindFirst.mockResolvedValue(null);
+    expect(await refusal(update())).toEqual({
+      code: 'NOT_FOUND',
+      message: 'Term not found',
+      other: undefined,
+    });
+    expect(await refusal(know())).toEqual({
+      code: 'NOT_FOUND',
+      message: 'Term not found',
+      other: undefined,
+    });
   });
 });
 

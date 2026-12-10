@@ -1,4 +1,6 @@
+import type { BlockNoteEditor } from '@blocknote/core';
 import type { EditorState, Transaction } from 'prosemirror-state';
+import type { EditorView } from 'prosemirror-view';
 
 import { LEXICON_LIMITS } from '@classmoji/utils';
 
@@ -20,13 +22,29 @@ export interface TermMarkEditor {
   transact: (callback: (tr: Transaction) => void) => void;
 }
 
+/**
+ * The part of the page's BlockNote editor the lexicon controls use (the
+ * page's editor, whatever its schema).
+ */
+export interface LexiconHostEditor extends TermMarkEditor {
+  readonly prosemirrorView: EditorView | undefined;
+  readonly isEditable: boolean;
+  isFocused(): boolean;
+  focus(): void;
+  getExtension: BlockNoteEditor['getExtension'];
+  onSelectionChange(callback: () => void): (() => void) | void;
+  onChange(callback: () => void): (() => void) | void;
+}
+
 export const TERM_MARK = 'term';
 
 /** Define from the keyboard: Cmd+Shift+D on a Mac, Ctrl+Shift+D elsewhere. */
 export const DEFINE_SHORTCUT = 'Mod+Shift+D';
 
 export function isDefineShortcut(event: KeyboardEvent): boolean {
-  return event.shiftKey && !event.altKey && (event.metaKey || event.ctrlKey) && event.code === 'KeyD';
+  return (
+    event.shiftKey && !event.altKey && (event.metaKey || event.ctrlKey) && event.code === 'KeyD'
+  );
 }
 
 export interface TextRange {
@@ -161,7 +179,11 @@ export function termRangeStill(state: EditorState, expected: TermRange): TermRan
 }
 
 /** Mark `range` as term `termId` (replacing any other term there). */
-export function applyTermMark(editor: TermMarkEditor, range: { from: number; to: number }, termId: string) {
+export function applyTermMark(
+  editor: TermMarkEditor,
+  range: { from: number; to: number },
+  termId: string
+) {
   const type = termType(editor.prosemirrorState);
   if (!type) return false;
   editor.transact(tr => {
@@ -245,6 +267,28 @@ export function findMentions(
   return out;
 }
 
+/** The names a term's mentions are found by: its name, then its other names. */
+export function termNames(term: { term: string; aliases: readonly string[] }): string[] {
+  return [term.term, ...term.aliases];
+}
+
+/**
+ * How many plain mentions of `names` there are besides `except` (the text
+ * marked, or about to be): what the Define panel's hint says and the offer
+ * after a mark asks about, counted the one way.
+ */
+export function otherMentionCount(
+  state: EditorState,
+  names: readonly string[],
+  except: { from: number; to: number } | null
+): number {
+  try {
+    return findMentions(state, names, except).length;
+  } catch {
+    return 0;
+  }
+}
+
 /** Mark every range in `ranges` as term `termId`, in one change. */
 export function applyTermMarks(
   editor: TermMarkEditor,
@@ -254,7 +298,8 @@ export function applyTermMarks(
   const type = termType(editor.prosemirrorState);
   if (!type || ranges.length === 0) return 0;
   editor.transact(tr => {
-    for (const range of ranges) tr.addMark(range.from, range.to, type.create({ stringValue: termId }));
+    for (const range of ranges)
+      tr.addMark(range.from, range.to, type.create({ stringValue: termId }));
   });
   return ranges.length;
 }

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { BlockNoteEditor } from '@blocknote/core';
 import { ShowSelectionExtension } from '@blocknote/core/extensions';
 import { TextSelection } from 'prosemirror-state';
 
@@ -12,22 +11,26 @@ import {
   updateLexiconTerm,
   type TermUpdateInput,
 } from '../lexiconApi.ts';
-import type { LexiconCard, LexiconCards } from '../types.ts';
-import { useLexiconEditor, type DefineRequest } from './lexiconEditorContext.ts';
+import type { LexiconCard, LexiconCards, LexiconModuleOption } from '../types.ts';
+import {
+  useLexiconEditor,
+  type DefineRequest,
+  type LexiconEditorValue,
+} from './lexiconEditorContext.ts';
 import { TermForm, type TermFormValues } from './TermForm.tsx';
 import {
   applyTermMark,
-  findMentions,
+  otherMentionCount,
   rangeStill,
   removeTermMark,
   selectionForDefine,
   termAtSelection,
+  termNames,
   termRangeStill,
+  type LexiconHostEditor,
   type TermRange,
   type TextRange,
 } from './termMarks.ts';
-
-type AnyEditor = BlockNoteEditor<any, any, any>;
 
 const SELECTION_CHANGED = 'The selected text changed. Select it again and press Define.';
 const SAVE_FAILED = 'Couldn’t save the term. Try again.';
@@ -55,10 +58,14 @@ interface Target {
   active: TermRange | null;
 }
 
-function targetFor(editor: AnyEditor, request: DefineRequest): Target | null {
+function targetFor(editor: LexiconHostEditor, request: DefineRequest): Target | null {
   const state = editor.prosemirrorState;
   if (request.kind === 'edit') {
-    const active = termRangeStill(state, { id: request.termId, from: request.from, to: request.to });
+    const active = termRangeStill(state, {
+      id: request.termId,
+      from: request.from,
+      to: request.to,
+    });
     if (!active) return null;
     return { range: { ...active, text: state.doc.textBetween(active.from, active.to) }, active };
   }
@@ -70,14 +77,13 @@ function targetFor(editor: AnyEditor, request: DefineRequest): Target | null {
   return { range, active };
 }
 
-const names = (card: LexiconCard) => [card.term, ...card.aliases];
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** How well `card` matches `query` (lower is better), or -1. */
 function matchRank(card: LexiconCard, query: string): number {
   const q = query.trim().toLowerCase();
   if (!q) return 3;
-  const all = names(card).map(name => name.toLowerCase());
+  const all = termNames(card).map(name => name.toLowerCase());
   if (all.includes(q)) return 0;
   if (all.some(name => name.startsWith(q))) return 1;
   if (all.some(name => name.includes(q))) return 2;
@@ -99,7 +105,9 @@ export function searchItems(terms: LexiconCards, query: string, selected: string
   const items: Item[] = ranked.map(card => ({ key: `mark-${card.id}`, kind: 'mark', card }));
   const top = ranked[0];
   // No alias offer for words that already name a term (this one or another).
-  const named = Object.values(terms).some(card => names(card).some(name => same(name, selected)));
+  const named = Object.values(terms).some(card =>
+    termNames(card).some(name => same(name, selected))
+  );
   if (
     top &&
     query.trim() &&
@@ -116,16 +124,35 @@ export function searchItems(terms: LexiconCards, query: string, selected: string
   return items;
 }
 
+/** The names an item's mentions are counted by: what the term will be called once picked. */
+function itemNames(item: Item, selected: string): string[] {
+  if (item.kind === 'new') return [item.term];
+  if (item.kind === 'alias') return [...termNames(item.card), selected];
+  return termNames(item.card);
+}
+
+/**
+ * The module a card's term has, among the class's modules: null for none,
+ * undefined when it is not among them (the form then keeps it as it is).
+ */
+export function moduleIdFor(
+  card: LexiconCard,
+  modules: readonly LexiconModuleOption[]
+): string | null | undefined {
+  if (!card.moduleId) return null;
+  return modules.some(module => module.id === card.moduleId) ? card.moduleId : undefined;
+}
+
 function snippet(text: string, max = 90): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
 export interface DefinePanelProps {
-  editor: AnyEditor;
+  editor: LexiconHostEditor;
   /** The editor's wrapper (`position: relative`): the panel is placed in it. */
   container: HTMLElement | null;
-  /** A term was saved and marked here: offer its other mentions. */
-  onSaved: (card: LexiconCard, marked: { from: number; to: number }) => void;
+  /** A term was marked here (picked, made, or given another name): offer its other mentions. */
+  onMarked: (card: LexiconCard, marked: { from: number; to: number }) => void;
 }
 
 /**
@@ -135,14 +162,19 @@ export interface DefinePanelProps {
  * - Search the class's terms; pick one to mark the selection.
  * - "Add as another name for X": the selected words become one of X's other
  *   names, and are marked as X.
- * - "New term": an inline form (the term prefilled with the selection, a
- *   definition, an optional example); saving marks the selection.
+ * - "New term": an inline form (the term prefilled with the selection, its
+ *   other names, its module, a definition, an optional example); saving
+ *   marks the selection.
  * - On a marked term: "Edit definition" and "Remove mark".
  *
- * Marks are applied to the selection as it is when the work is done (a live
- * peer may have moved it), and only if it is still the same text.
+ * Each way of marking ends in the same offer to mark the term's other
+ * mentions, and the search's hint counts them the same way
+ * (`otherMentionCount`). Marks are applied to the selection as it is when the
+ * work is done (a live peer may have moved it), and only if it is still the
+ * same text. Esc in the form does what Cancel does; Esc in the search, a
+ * press outside or focus leaving the panel closes it.
  */
-export function DefinePanel({ editor, container, onSaved }: DefinePanelProps) {
+export function DefinePanel({ editor, container, onMarked }: DefinePanelProps) {
   const lexicon = useLexiconEditor();
   const request = lexicon?.request ?? null;
   // A new request is a new panel (fresh state).
@@ -154,34 +186,46 @@ export function DefinePanel({ editor, container, onSaved }: DefinePanelProps) {
   return (
     <OpenPanel
       key={seq.current}
+      lexicon={lexicon}
       editor={editor}
       container={container}
       request={request}
-      onSaved={onSaved}
+      onMarked={onMarked}
     />
   );
 }
 
+type View = 'search' | 'new' | 'edit';
+
 function OpenPanel({
+  lexicon,
   editor,
   container,
   request,
-  onSaved,
-}: DefinePanelProps & { request: DefineRequest }) {
-  const lexicon = useLexiconEditor()!;
+  onMarked,
+}: DefinePanelProps & { lexicon: LexiconEditorValue; request: DefineRequest }) {
   const [target] = useState(() => targetFor(editor, request));
-  const [view, setView] = useState<'search' | 'new' | 'edit'>(
-    request.kind === 'edit' ? 'edit' : 'search'
-  );
+  const [view, setView] = useState<View>(request.kind === 'edit' ? 'edit' : 'search');
   const [query, setQuery] = useState(() => target?.range.text ?? '');
   const [activeIndex, setActiveIndex] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [formTerm, setFormTerm] = useState('');
   const panelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  // A save that ends after the panel closed only records the term.
+  const alive = useRef(true);
   const ids = useId();
-  const { close, refresh, upsert, terms, pageId, apiBase } = lexicon;
+  const { close, refresh, upsert, terms, modules, pageId, apiBase } = lexicon;
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const done = useCallback(
     (cursorAt?: number) => {
@@ -205,14 +249,12 @@ function OpenPanel({
     if (!target) close();
   }, [target, close]);
 
-  // The class's terms may have changed since the page loaded, and the
-  // loader's list is not all of them on a large lexicon: ask the server for
-  // what the search names (a moment after typing stops).
+  // The class's terms may have changed since the page loaded (a colleague's,
+  // an MCP client's): read them once as the panel opens; the search filters
+  // what is here.
   useEffect(() => {
-    if (view !== 'search') return;
-    const timer = window.setTimeout(() => void refresh(query), 200);
-    return () => window.clearTimeout(timer);
-  }, [refresh, query, view]);
+    void refresh();
+  }, [refresh]);
 
   // The selection stays drawn while focus is in the panel.
   useEffect(() => {
@@ -253,25 +295,40 @@ function OpenPanel({
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, [close]);
 
-  const mentionCount = useMemo(() => {
-    if (!target) return 0;
-    try {
-      return findMentions(editor.prosemirrorState, [target.range.text], target.range).length;
-    } catch {
-      return 0;
-    }
-  }, [editor, target]);
-
   const items = useMemo(
     () => (target ? searchItems(terms, query, target.range.text) : []),
     [terms, query, target]
   );
   const clampedIndex = Math.min(activeIndex, Math.max(0, items.length - 1));
+  const activeItem = items[clampedIndex] ?? null;
+
+  // The other mentions the highlighted item would offer to mark.
+  const hint = useMemo(() => {
+    if (!target || !activeItem) return null;
+    const count = otherMentionCount(
+      editor.prosemirrorState,
+      itemNames(activeItem, target.range.text),
+      target.range
+    );
+    if (count === 0) return null;
+    const name = activeItem.kind === 'new' ? activeItem.term : activeItem.card.term;
+    return { count, name };
+  }, [editor, target, activeItem]);
+
+  const activeCard = target?.active ? (terms[target.active.id] ?? null) : null;
+  // The card as the edit form opened on it: the form's starting values, and
+  // what a save compares against (a refresh may bring a colleague's newer
+  // text meanwhile; only what this person changed is sent).
+  const liveEditCard = request.kind === 'edit' ? (terms[request.termId] ?? null) : activeCard;
+  const [editSnapshot, setEditSnapshot] = useState<LexiconCard | null>(null);
+  useEffect(() => {
+    if (view === 'edit' && !editSnapshot && liveEditCard) setEditSnapshot(liveEditCard);
+  }, [view, editSnapshot, liveEditCard]);
+  const editCard = editSnapshot ?? liveEditCard;
 
   if (!target) return null;
-  const activeCard = target.active ? (terms[target.active.id] ?? null) : null;
 
-  /** Mark the selection (as it is now) as `card`; false when it changed. */
+  /** Mark the selection (as it is now) as `card`; null when it changed. */
   const markNow = (card: LexiconCard): { from: number; to: number } | null => {
     const range = rangeStill(editor.prosemirrorState, target.range);
     if (!range) return null;
@@ -279,20 +336,26 @@ function OpenPanel({
     return range;
   };
 
+  /** Mark the selection as `card` and close, with the offer; false when the selection changed. */
+  const markAndClose = (card: LexiconCard): boolean => {
+    const marked = markNow(card);
+    if (!marked) return false;
+    done(marked.to);
+    onMarked(card, marked);
+    return true;
+  };
+
   const fail = (reason: unknown) => {
     setBusy(false);
+    setSavingKey(null);
     setError(reason instanceof LexiconRequestError ? reason.message : SAVE_FAILED);
   };
 
   const pick = (item: Item) => {
     setError(null);
+    setNotice(null);
     if (item.kind === 'mark') {
-      const marked = markNow(item.card);
-      if (!marked) {
-        setError(SELECTION_CHANGED);
-        return;
-      }
-      done(marked.to);
+      if (!markAndClose(item.card)) setError(SELECTION_CHANGED);
       return;
     }
     if (item.kind === 'new') {
@@ -303,22 +366,20 @@ function OpenPanel({
     // Another name for an existing term, then the mark.
     const card = item.card;
     setBusy(true);
+    setSavingKey(item.key);
     updateLexiconTerm(apiBase, pageId, card.id, {
       aliases: [...card.aliases, target.range.text],
-    }).then(
-      saved => {
-        upsert(saved);
-        const marked = markNow(saved);
-        if (!marked) {
-          setBusy(false);
-          setError(`Saved “${target.range.text}” as another name. ${SELECTION_CHANGED}`);
-          return;
-        }
-        done(marked.to);
-        onSaved(saved, marked);
-      },
-      fail
-    );
+    }).then(saved => {
+      upsert(saved);
+      if (!alive.current) return;
+      setBusy(false);
+      setSavingKey(null);
+      if (!markAndClose(saved)) {
+        setNotice(
+          `Saved “${target.range.text}” as another name for ${saved.term}. Select the word again to mark it.`
+        );
+      }
+    }, fail);
   };
 
   const createTerm = (values: TermFormValues) => {
@@ -329,16 +390,19 @@ function OpenPanel({
       definition: values.definition.trim(),
       aliases: values.aliases,
       example: values.example.trim() ? values.example : null,
+      ...(values.moduleId ? { module_id: values.moduleId } : {}),
     }).then(saved => {
       upsert(saved);
-      const marked = markNow(saved);
-      if (!marked) {
-        setBusy(false);
-        setError(`Saved “${saved.term}”. ${SELECTION_CHANGED}`);
-        return;
+      if (!alive.current) return;
+      setBusy(false);
+      if (!markAndClose(saved)) {
+        // Saved, but the text is not there to mark: back to the search,
+        // the new term listed.
+        setView('search');
+        setQuery(saved.term);
+        setActiveIndex(0);
+        setNotice(`Saved “${saved.term}”. Select the word again to mark it.`);
       }
-      done(marked.to);
-      onSaved(saved, marked);
     }, fail);
   };
 
@@ -349,6 +413,7 @@ function OpenPanel({
     const example = values.example.trim() ? values.example : null;
     if (example !== card.example) change.example = example;
     if (values.aliases.join('\n') !== card.aliases.join('\n')) change.aliases = values.aliases;
+    if (values.moduleId !== undefined) change.module_id = values.moduleId;
     if (Object.keys(change).length === 0) {
       done();
       return;
@@ -357,7 +422,7 @@ function OpenPanel({
     setError(null);
     updateLexiconTerm(apiBase, pageId, card.id, change).then(saved => {
       upsert(saved);
-      done();
+      if (alive.current) done();
     }, fail);
   };
 
@@ -372,11 +437,23 @@ function OpenPanel({
     done(range.to);
   };
 
+  /** Cancel in the form: back to the search, or closed when the panel opened on the form. */
+  const cancelForm = () => {
+    setError(null);
+    if (view === 'edit' && request.kind === 'edit') {
+      done();
+      return;
+    }
+    setEditSnapshot(null);
+    setView('search');
+  };
+
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      done();
+      if (view === 'search') done();
+      else if (!busy) cancelForm();
       return;
     }
     if (view !== 'search' || items.length === 0) return;
@@ -388,11 +465,18 @@ function OpenPanel({
       setActiveIndex((clampedIndex - 1 + items.length) % items.length);
     } else if (event.key === 'Enter' && event.target === inputRef.current) {
       event.preventDefault();
-      if (!busy) pick(items[clampedIndex]);
+      if (!busy && activeItem) pick(activeItem);
     }
   };
 
-  const editCard = request.kind === 'edit' ? (terms[request.termId] ?? null) : activeCard;
+  // Focus moving to something outside the panel closes it. A null target
+  // (the window lost focus, or the focused control left with a view change)
+  // keeps it.
+  const onBlur = (event: React.FocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && !event.currentTarget.contains(next)) close();
+  };
+
   const listId = `${ids}-list`;
   const optionId = (index: number) => `${ids}-option-${index}`;
 
@@ -403,19 +487,18 @@ function OpenPanel({
       role="dialog"
       aria-label={view === 'search' ? `Define “${target.range.text}”` : 'Term'}
       onKeyDown={onKeyDown}
+      onBlur={onBlur}
     >
       {view === 'new' ? (
         <TermForm
           title="New term"
-          initial={{ term: formTerm, aliases: [], definition: '', example: '' }}
+          initial={{ term: formTerm, aliases: [], definition: '', example: '', moduleId: null }}
+          modules={modules}
           submitLabel="Save term"
           busy={busy}
           error={error}
           onSubmit={createTerm}
-          onCancel={() => {
-            setError(null);
-            setView('search');
-          }}
+          onCancel={cancelForm}
         />
       ) : view === 'edit' ? (
         editCard ? (
@@ -426,12 +509,15 @@ function OpenPanel({
               aliases: editCard.aliases,
               definition: editCard.definition,
               example: editCard.example ?? '',
+              moduleId: moduleIdFor(editCard, modules),
             }}
+            modules={modules}
+            keptModule={editCard.moduleTitle}
             submitLabel="Save"
             busy={busy}
             error={error}
             onSubmit={values => editTerm(editCard, values)}
-            onCancel={() => (request.kind === 'edit' ? done() : setView('search'))}
+            onCancel={cancelForm}
           />
         ) : (
           <p className="lx-pop-note">This term is not in the class’s lexicon any more.</p>
@@ -452,6 +538,8 @@ function OpenPanel({
                     className="lx-btn lx-btn-ghost"
                     onClick={() => {
                       setError(null);
+                      setNotice(null);
+                      setEditSnapshot(activeCard);
                       setView('edit');
                     }}
                   >
@@ -495,7 +583,13 @@ function OpenPanel({
               spellCheck={false}
             />
           </div>
-          <div id={listId} role="listbox" aria-label="Terms" className="lx-pop-list">
+          <div
+            id={listId}
+            role="listbox"
+            aria-label="Terms"
+            aria-busy={busy || undefined}
+            className="lx-pop-list"
+          >
             {items.length === 0 ? (
               <p className="lx-pop-note">No terms match.</p>
             ) : (
@@ -506,7 +600,10 @@ function OpenPanel({
                   role="option"
                   tabIndex={-1}
                   aria-selected={index === clampedIndex}
-                  className={`lx-pop-item${index === clampedIndex ? ' is-active' : ''}`}
+                  aria-disabled={busy || undefined}
+                  className={`lx-pop-item${index === clampedIndex ? ' is-active' : ''}${
+                    savingKey === item.key ? ' is-saving' : ''
+                  }`}
                   onPointerDown={event => event.preventDefault()}
                   onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => {
@@ -539,7 +636,9 @@ function OpenPanel({
                         <b>
                           Add “{target.range.text}” as another name for {item.card.term}
                         </b>
-                        <small>{snippet(item.card.definition)}</small>
+                        <small>
+                          {savingKey === item.key ? 'Saving…' : snippet(item.card.definition)}
+                        </small>
                       </>
                     ) : (
                       <>
@@ -557,10 +656,15 @@ function OpenPanel({
               {error}
             </p>
           ) : null}
-          {mentionCount > 0 && !target.active ? (
+          {notice ? (
+            <p className="lx-pop-notice" role="status">
+              {notice}
+            </p>
+          ) : null}
+          {hint ? (
             <div className="lx-pop-hint">
-              Saving marks this word. You can then mark its {mentionCount} other mention
-              {mentionCount === 1 ? '' : 's'} on this page.
+              You can then mark {hint.count} other mention{hint.count === 1 ? '' : 's'} of “
+              {hint.name}” on this page.
             </div>
           ) : null}
         </>

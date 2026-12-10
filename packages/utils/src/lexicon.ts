@@ -168,6 +168,8 @@ export interface LexiconCard {
    * site), and for a term with no module.
    */
   moduleTitle: string | null;
+  /** The id of the module `moduleTitle` names: null exactly when it is. */
+  moduleId: string | null;
   /** "See also", in the order the author set: terms of the same classroom only. */
   related: { id: string; term: string }[];
   /** Whether this reader ticked "Know it". Absent unless the reader may tick it. */

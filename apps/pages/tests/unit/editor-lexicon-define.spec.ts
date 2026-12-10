@@ -13,7 +13,11 @@ import { mountEditor } from '../helpers/editorHarness.ts';
 const EFFECT = '0b6d7a52-3c1e-4d8f-9a2b-6f1e2d3c4b5a';
 const RENDER = '2f8a6c14-9b3d-4e7a-8c1f-5d6e7f8a9b0c';
 
-const text = (t: string, styles: Record<string, unknown> = {}) => ({ type: 'text', text: t, styles });
+const text = (t: string, styles: Record<string, unknown> = {}) => ({
+  type: 'text',
+  text: t,
+  styles,
+});
 
 const BLOCKS = [
   {
@@ -50,6 +54,7 @@ const EFFECT_CARD = {
   definition: 'Code that runs after a render to sync with something outside React.',
   example: null,
   moduleTitle: null,
+  moduleId: null,
   related: [],
 };
 
@@ -105,9 +110,7 @@ const panel = (page: Page) => page.locator('.lx-pop');
 
 async function mockApi(page: Page, created: Record<string, unknown> | null = null) {
   const posts: Record<string, unknown>[] = [];
-  await page.route('**/api/lexicon?**', route =>
-    route.fulfill({ json: { terms: [EFFECT_CARD] } })
-  );
+  await page.route('**/api/lexicon?**', route => route.fulfill({ json: { terms: [EFFECT_CARD] } }));
   await page.route('**/api/lexicon', async route => {
     const body = route.request().postDataJSON() as Record<string, unknown>;
     posts.push(body);
@@ -121,6 +124,7 @@ async function mockApi(page: Page, created: Record<string, unknown> | null = nul
             definition: body.definition,
             example: body.example ?? null,
             moduleTitle: null,
+            moduleId: null,
             related: [],
             ...(created ?? {}),
           },
@@ -165,8 +169,10 @@ for (const live of [false, true]) {
     await select(page, 'render');
     await defineButton(page).click();
     // Two more plain mentions on the page (the code block's is not one).
-    await expect(panel(page)).toContainText('You can then mark its 2 other mentions');
-    await panel(page).getByRole('option', { name: /New term “render”/ }).click();
+    await expect(panel(page)).toContainText('You can then mark 2 other mentions of “render”');
+    await panel(page)
+      .getByRole('option', { name: /New term “render”/ })
+      .click();
     const form = panel(page).locator('form');
     await expect(form.getByLabel('Term')).toHaveValue('render');
     // The definition is required.
@@ -219,8 +225,12 @@ for (const live of [false, true]) {
     await menu.getByRole('button', { name: 'Edit definition' }).click();
     const form = panel(page).locator('form');
     await expect(form.getByLabel('Definition')).toHaveValue(EFFECT_CARD.definition);
-    await form.getByLabel('Other names (comma-separated)').fill('side effect, useEffect');
-    await form.getByRole('button', { name: 'Save' }).click();
+    // The other names are chips: typed, then Enter.
+    await expect(form.getByRole('button', { name: 'Remove “side effect”' })).toBeVisible();
+    await form.getByRole('textbox', { name: 'Other names' }).fill('useEffect');
+    await page.keyboard.press('Enter');
+    await expect(form.getByRole('button', { name: 'Remove “useEffect”' })).toBeVisible();
+    await form.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(() => posts.length).toBe(1);
     expect(posts[0]).toEqual({
       pageId: 'page-1',
@@ -322,7 +332,9 @@ test('at 390px the panel and the term menu stay inside the screen', async ({ pag
   ];
   await mountEditor(page, { blocks, lexicon: LEXICON });
   // The harness's article is 700px wide; a phone's page is as wide as the screen.
-  await page.addStyleTag({ content: '.site-article { width: auto !important; padding: 16px !important; }' });
+  await page.addStyleTag({
+    content: '.site-article { width: auto !important; padding: 16px !important; }',
+  });
   // Inside the page's first 390px, in page coordinates (BlockNote's own
   // formatting toolbar is wider than a phone and may scroll the page).
   const inViewport = async (selector: string) => {
@@ -331,7 +343,9 @@ test('at 390px the panel and the term menu stay inside the screen', async ({ pag
     return x >= 0 && x + box.width <= 390;
   };
   const noScroll = () =>
-    page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+    page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+    );
   expect(await noScroll()).toBe(true);
 
   const term = page.locator(`.bn-editor span.lx-term[data-term-id="${EFFECT}"]`);
@@ -353,7 +367,10 @@ test('at 390px the panel and the term menu stay inside the screen', async ({ pag
 
 test('words that already name a term are never offered as another name', async ({ page }) => {
   const SCOPE = { ...EFFECT_CARD, id: RENDER, term: 'render', aliases: [], definition: 'One run.' };
-  await mountEditor(page, { blocks: BLOCKS, lexicon: { terms: [EFFECT_CARD, SCOPE], canDefine: true } });
+  await mountEditor(page, {
+    blocks: BLOCKS,
+    lexicon: { terms: [EFFECT_CARD, SCOPE], canDefine: true },
+  });
   await select(page, 'render');
   await defineButton(page).click();
   await panel(page).getByRole('combobox').fill('eff');
@@ -371,7 +388,9 @@ test('an error from the server is shown in the panel, and nothing is marked', as
   );
   await select(page, 'render');
   await defineButton(page).click();
-  await panel(page).getByRole('option', { name: /New term/ }).click();
+  await panel(page)
+    .getByRole('option', { name: /New term/ })
+    .click();
   await panel(page).getByLabel('Definition').fill('One run.');
   await panel(page).getByRole('button', { name: 'Save term' }).click();
   await expect(panel(page).getByRole('alert')).toHaveText(
@@ -446,10 +465,17 @@ async function runs(page: Page) {
 
 const FOREIGN = '7c1e0d2a-5b4f-4e3a-9d8c-1a2b3c4d5e6f';
 const PASTE_BLOCKS = [
-  { id: 'p1', type: 'paragraph', props: {}, content: [text('Keep each '), text('effect', { term: EFFECT }), text(' small.')], children: [] },
+  {
+    id: 'p1',
+    type: 'paragraph',
+    props: {},
+    content: [text('Keep each '), text('effect', { term: EFFECT }), text(' small.')],
+    children: [],
+  },
   { id: 'p2', type: 'paragraph', props: {}, content: [text('Paste here:')], children: [] },
 ];
-const span = (id: string, word: string) => `<span class="lx-term" data-term-id="${id}">${word}</span>`;
+const span = (id: string, word: string) =>
+  `<span class="lx-term" data-term-id="${id}">${word}</span>`;
 
 /** The caret at the end of "Paste here:", once ProseMirror has it. */
 async function caretAtEnd(page: Page) {
@@ -517,7 +543,9 @@ for (const live of [false, true]) {
 
     await caretAtEnd(page);
     await paste(page, copied);
-    await expect.poll(async () => (await runs(page)).filter(([, id]) => id === EFFECT).length).toBe(2);
+    await expect
+      .poll(async () => (await runs(page)).filter(([, id]) => id === EFFECT).length)
+      .toBe(2);
 
     // The same clipboard with the id swapped for one this class does not have.
     const swapped = Object.fromEntries(
@@ -525,9 +553,443 @@ for (const live of [false, true]) {
     );
     await page.keyboard.type(' ');
     await paste(page, swapped);
-    await expect.poll(async () => (await runs(page)).map(([t]) => t).join('')).toMatch(/effect effect$/);
+    await expect
+      .poll(async () => (await runs(page)).map(([t]) => t).join(''))
+      .toMatch(/effect effect$/);
     const all = await runs(page);
     expect(all.filter(([, id]) => id === FOREIGN)).toEqual([]);
     expect(all.filter(([, id]) => id === EFFECT)).toHaveLength(2);
   });
 }
+
+// A term id the editor has not loaded (a live peer's or an MCP client's new
+// term, or every term when the loader's list is empty) that the page holds.
+const UNLOADED_BLOCKS = [
+  {
+    id: 'p1',
+    type: 'paragraph',
+    props: {},
+    content: [text('Keep each '), text('effect', { term: RENDER }), text(' small.')],
+    children: [],
+  },
+  { id: 'p2', type: 'paragraph', props: {}, content: [text('Paste here:')], children: [] },
+];
+
+for (const live of [false, true]) {
+  const mode = live ? 'live editor' : 'git editor';
+
+  test(`${mode}: cut and paste inside the page keeps a term the editor has not loaded`, async ({
+    page,
+  }) => {
+    await mountEditor(page, { live, blocks: UNLOADED_BLOCKS, lexicon: LEXICON });
+    await select(page, 'effect');
+    await page.waitForTimeout(150);
+    const copied = await copySelection(page);
+    expect(copied['blocknote/html']).toContain(RENDER);
+    // Cut: the mark leaves the document before the paste brings it back.
+    await page.keyboard.press('Backspace');
+    await expect.poll(async () => (await runs(page)).filter(([, id]) => id === RENDER)).toEqual([]);
+    await caretAtEnd(page);
+    await paste(page, copied);
+    await expect
+      .poll(async () => (await runs(page)).filter(([, id]) => id === RENDER).map(([t]) => t))
+      .toEqual(['effect']);
+
+    // The same clipboard naming an id this page never held: text only.
+    await page.keyboard.type(' ');
+    await paste(page, {
+      ...copied,
+      'blocknote/html': copied['blocknote/html'].split(RENDER).join(FOREIGN),
+      ...(copied['text/html']
+        ? { 'text/html': copied['text/html'].split(RENDER).join(FOREIGN) }
+        : {}),
+    });
+    await expect
+      .poll(async () => (await runs(page)).map(([t]) => t).join(''))
+      .toMatch(/effect effect$/);
+    expect((await runs(page)).filter(([, id]) => id === FOREIGN)).toEqual([]);
+  });
+
+  test(`${mode}: dragging a block keeps a term the editor has not loaded`, async ({ page }) => {
+    await mountEditor(page, { live, blocks: UNLOADED_BLOCKS, lexicon: LEXICON });
+    const first = page.locator('.bn-block-outer[data-id="p1"]');
+    const target = page.locator('.bn-block-outer[data-id="p2"]');
+    await first.hover();
+    const handle = page.locator('.bn-side-menu button:has([data-test="dragHandle"])');
+    await expect(handle).toBeVisible();
+    const from = (await handle.boundingBox())!;
+    const to = (await target.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 40, to.y + to.height - 2, { steps: 8 });
+    await page.mouse.up();
+    // The block moved below "Paste here:" with its mark.
+    await expect
+      .poll(async () =>
+        (await content(page)).map(block => block.id).filter(id => id === 'p1' || id === 'p2')
+      )
+      .toEqual(['p2', 'p1']);
+    expect(await termRuns(page, 'p1', RENDER)).toEqual(['effect']);
+  });
+}
+
+// --- the form, the panel's keys and its copy ---------------------------------
+
+const MODULES = [
+  { id: 'm-hooks', title: 'Hooks' },
+  { id: 'm-state', title: 'State' },
+];
+
+test('a new term takes other names as chips and a module', async ({ page }) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: { ...LEXICON, modules: MODULES } });
+  const posts = await mockApi(page);
+  await select(page, 'render');
+  await defineButton(page).click();
+  await panel(page)
+    .getByRole('option', { name: /New term “render”/ })
+    .click();
+  const form = panel(page).locator('form');
+  const names = form.getByRole('textbox', { name: 'Other names' });
+  // Enter and a comma each add a chip; Backspace in the empty box takes the last off.
+  await names.fill('rerender');
+  await names.press('Enter');
+  await names.pressSequentially('paint,');
+  await names.pressSequentially('commit');
+  await names.press('Enter');
+  await expect(form.getByRole('button', { name: /^Remove/ })).toHaveCount(3);
+  await names.press('Backspace');
+  await expect(form.getByRole('button', { name: 'Remove “commit”' })).toHaveCount(0);
+  await form.getByRole('button', { name: 'Remove “paint”' }).click();
+  await expect(names).toBeFocused();
+  // A name left in the box is kept on Save.
+  await names.fill('draw');
+  await form.getByLabel('Module').selectOption({ label: 'State' });
+  await form.getByLabel('Definition').fill('One run of a component function.');
+  await form.getByRole('button', { name: 'Save term' }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({
+    pageId: 'page-1',
+    intent: 'create',
+    term: 'render',
+    definition: 'One run of a component function.',
+    aliases: ['rerender', 'draw'],
+    example: null,
+    module_id: 'm-state',
+  });
+});
+
+test('editing a term shows its module and sends a module only when it changes', async ({
+  page,
+}) => {
+  const blocks = [
+    {
+      id: 'p1',
+      type: 'paragraph',
+      props: {},
+      content: [text('Keep each '), text('effect', { term: EFFECT }), text(' small.')],
+      children: [],
+    },
+  ];
+  const card = { ...EFFECT_CARD, moduleTitle: 'Hooks', moduleId: 'm-hooks' };
+  await mountEditor(page, {
+    blocks,
+    lexicon: { terms: [card], canDefine: true, modules: MODULES },
+  });
+  const posts: Record<string, unknown>[] = [];
+  await page.route('**/api/lexicon?**', route => route.fulfill({ json: { terms: [card] } }));
+  await page.route('**/api/lexicon', route => {
+    posts.push(route.request().postDataJSON() as Record<string, unknown>);
+    return route.fulfill({ json: { term: card } });
+  });
+  const term = page.locator(`.bn-editor span.lx-term[data-term-id="${EFFECT}"]`);
+  const box = (await term.boundingBox())!;
+  const openEdit = async () => {
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page
+      .getByRole('toolbar', { name: 'Term' })
+      .getByRole('button', { name: 'Edit definition' })
+      .click();
+  };
+  await openEdit();
+  const form = panel(page).locator('form');
+  await expect(form.getByLabel('Module')).toHaveValue('m-hooks');
+  await form.getByLabel('Definition').fill('Code that runs after a render.');
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({
+    pageId: 'page-1',
+    intent: 'update',
+    term_id: EFFECT,
+    definition: 'Code that runs after a render.',
+  });
+
+  await openEdit();
+  await form.getByLabel('Module').selectOption({ label: 'None' });
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => posts.length).toBe(2);
+  expect(posts[1]).toMatchObject({ intent: 'update', term_id: EFFECT, module_id: null });
+});
+
+test('Esc in the form goes back to the search; Esc in the search closes the panel', async ({
+  page,
+}) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
+  await mockApi(page);
+  await select(page, 'render');
+  await defineButton(page).click();
+  await panel(page)
+    .getByRole('option', { name: /New term/ })
+    .click();
+  await expect(panel(page).locator('form')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel(page).locator('form')).toHaveCount(0);
+  await expect(panel(page).getByRole('combobox')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
+});
+
+test('picking an existing term offers its other mentions, counted as the hint counts them', async ({
+  page,
+}) => {
+  const blocks = [
+    {
+      id: 'p1',
+      type: 'paragraph',
+      props: {},
+      content: [text('One effect, then a side effect, then another effect.')],
+      children: [],
+    },
+  ];
+  await mountEditor(page, { blocks, lexicon: LEXICON });
+  await mockApi(page);
+  await select(page, 'effect');
+  await defineButton(page).click();
+  // "effect" twice more and "side effect" once: the term's names, not the selected word.
+  await expect(panel(page)).toContainText('You can then mark 2 other mentions of “Effect”');
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Mark the other mentions?' });
+  await expect(dialog).toContainText('appears 2 more times');
+  await dialog.getByRole('button', { name: 'Mark 2' }).click();
+  await expect
+    .poll(() => termRuns(page, 'p1', EFFECT))
+    .toEqual(['effect', 'side effect', 'effect']);
+});
+
+test('a term saved after the text changed leaves the form for the search, the term listed', async ({
+  page,
+}) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
+  let release: () => void = () => {};
+  const held = new Promise<void>(resolve => (release = resolve));
+  const posts: Record<string, unknown>[] = [];
+  await page.route('**/api/lexicon?**', route => route.fulfill({ json: { terms: [EFFECT_CARD] } }));
+  await page.route('**/api/lexicon', async route => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    posts.push(body);
+    await held;
+    await route.fulfill({
+      json: {
+        term: { ...EFFECT_CARD, id: RENDER, term: 'render', aliases: [], definition: 'One run.' },
+      },
+    });
+  });
+  await select(page, 'render');
+  await defineButton(page).click();
+  await panel(page)
+    .getByRole('option', { name: /New term/ })
+    .click();
+  await panel(page).getByLabel('Definition').fill('One run.');
+  await panel(page).getByRole('button', { name: 'Save term' }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  // Another edit takes the selected word away while the save is on its way.
+  await page.evaluate(() => {
+    type View = {
+      state: {
+        doc: {
+          descendants(f: (node: { isText: boolean; text?: string }, pos: number) => void): void;
+        };
+        tr: { insertText(text: string, from: number, to: number): unknown };
+      };
+      dispatch(tr: unknown): void;
+    };
+    const dom = document.querySelector('.bn-editor') as unknown as { editor: { view: View } };
+    const view = dom.editor.view;
+    let at = -1;
+    view.state.doc.descendants((node, pos) => {
+      const index = node.isText && node.text ? node.text.indexOf('render') : -1;
+      if (at < 0 && index >= 0) at = pos + index;
+    });
+    view.dispatch(view.state.tr.insertText('paint', at, at + 'render'.length));
+  });
+  release();
+  // Saved: the form is gone, the search lists the new term, and says why nothing is marked.
+  await expect(panel(page).locator('form')).toHaveCount(0);
+  await expect(panel(page).getByRole('option', { name: /^render/ })).toBeVisible();
+  await expect(panel(page).getByRole('status')).toHaveText(
+    'Saved “render”. Select the word again to mark it.'
+  );
+  expect(await termRuns(page, 'p1', RENDER)).toEqual([]);
+  expect(posts).toHaveLength(1);
+});
+
+test('"Add as another name" shows that it is saving', async ({ page }) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
+  let release: () => void = () => {};
+  const held = new Promise<void>(resolve => (release = resolve));
+  await page.route('**/api/lexicon?**', route => route.fulfill({ json: { terms: [EFFECT_CARD] } }));
+  await page.route('**/api/lexicon', async route => {
+    await held;
+    await route.fulfill({
+      json: { term: { ...EFFECT_CARD, aliases: ['side effect', 'useEffect'] } },
+    });
+  });
+  await select(page, 'useEffect');
+  await defineButton(page).click();
+  await panel(page).getByRole('combobox').fill('eff');
+  const option = panel(page).getByRole('option', { name: /as another name for Effect/ });
+  await option.click();
+  await expect(option).toContainText('Saving…');
+  await expect(panel(page).getByRole('listbox')).toHaveAttribute('aria-busy', 'true');
+  release();
+  await expect.poll(() => termRuns(page, 'p1', EFFECT)).toEqual(['useEffect']);
+});
+
+test("the class's terms are read once as the panel opens, not as the search is typed", async ({
+  page,
+}) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
+  const gets: string[] = [];
+  await page.route('**/api/lexicon?**', route => {
+    gets.push(route.request().url());
+    return route.fulfill({ json: { terms: [EFFECT_CARD] } });
+  });
+  await select(page, 'render');
+  await defineButton(page).click();
+  const search = panel(page).getByRole('combobox');
+  await search.fill('');
+  await search.pressSequentially('eff', { delay: 50 });
+  await expect(panel(page).getByRole('option', { name: /^Effect/ })).toBeVisible();
+  await page.waitForTimeout(400);
+  expect(gets).toHaveLength(1);
+});
+
+test('focus leaving the panel closes it', async ({ page }) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
+  await mockApi(page);
+  await page.evaluate(() => {
+    const button = document.createElement('button');
+    button.textContent = 'Elsewhere';
+    button.id = 'elsewhere';
+    document.body.append(button);
+  });
+  await select(page, 'render');
+  await defineButton(page).click();
+  await expect(panel(page).getByRole('combobox')).toBeFocused();
+  await page.locator('#elsewhere').evaluate(el => (el as HTMLElement).focus());
+  await expect(panel(page)).toHaveCount(0);
+});
+
+test('the term menu is one Tab stop; the arrow keys move along it', async ({ page }) => {
+  const blocks = [
+    {
+      id: 'p1',
+      type: 'paragraph',
+      props: {},
+      content: [text('Keep each '), text('effect', { term: EFFECT }), text(' small.')],
+      children: [],
+    },
+  ];
+  await mountEditor(page, { blocks, lexicon: LEXICON });
+  const term = page.locator(`.bn-editor span.lx-term[data-term-id="${EFFECT}"]`);
+  const box = (await term.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const menu = page.getByRole('toolbar', { name: 'Term' });
+  const edit = menu.getByRole('button', { name: 'Edit definition' });
+  const remove = menu.getByRole('button', { name: 'Remove mark' });
+  await expect(edit).toHaveAttribute('tabindex', '0');
+  await expect(remove).toHaveAttribute('tabindex', '-1');
+  await edit.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(remove).toBeFocused();
+  await expect(remove).toHaveAttribute('tabindex', '0');
+  await page.keyboard.press('ArrowRight');
+  await expect(edit).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(remove).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => termRuns(page, 'p1', EFFECT)).toEqual([]);
+});
+
+test("the form's Save button is readable in light and dark", async ({ page }) => {
+  for (const dark of [false, true]) {
+    await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON, dark });
+    await mockApi(page);
+    await select(page, 'render');
+    await defineButton(page).click();
+    await panel(page)
+      .getByRole('option', { name: /New term/ })
+      .click();
+    const colors = await panel(page)
+      .getByRole('button', { name: 'Save term' })
+      .evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.color, style.backgroundColor];
+      });
+    const luminance = (rgb: string) => {
+      const [r, g, b] = (rgb.match(/\d+/g) ?? [])
+        .slice(0, 3)
+        .map(Number)
+        .map(v => {
+          const c = v / 255;
+          return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const [fg, bg] = colors.map(luminance);
+    const ratio = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+    expect(ratio, dark ? 'dark' : 'light').toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+test("an edit sends only what the person changed, whatever the class's list says since", async ({
+  page,
+}) => {
+  const blocks = [
+    {
+      id: 'p1',
+      type: 'paragraph',
+      props: {},
+      content: [text('Keep each '), text('effect', { term: EFFECT }), text(' small.')],
+      children: [],
+    },
+  ];
+  await mountEditor(page, { blocks, lexicon: LEXICON });
+  const posts: Record<string, unknown>[] = [];
+  // A colleague changed the definition after this page loaded.
+  const theirs = { ...EFFECT_CARD, definition: 'A colleague’s newer definition.' };
+  await page.route('**/api/lexicon?**', route => route.fulfill({ json: { terms: [theirs] } }));
+  await page.route('**/api/lexicon', route => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    posts.push(body);
+    return route.fulfill({ json: { term: { ...theirs, aliases: body.aliases } } });
+  });
+  const term = page.locator(`.bn-editor span.lx-term[data-term-id="${EFFECT}"]`);
+  const box = (await term.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page
+    .getByRole('toolbar', { name: 'Term' })
+    .getByRole('button', { name: 'Edit definition' })
+    .click();
+  const form = panel(page).locator('form');
+  await expect(form.getByLabel('Definition')).toHaveValue(EFFECT_CARD.definition);
+  await page.waitForTimeout(300);
+  await form.getByRole('textbox', { name: 'Other names' }).fill('useEffect');
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({
+    pageId: 'page-1',
+    intent: 'update',
+    term_id: EFFECT,
+    aliases: ['side effect', 'useEffect'],
+  });
+});

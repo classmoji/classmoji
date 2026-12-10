@@ -7,7 +7,7 @@ import {
 import type { Role } from '@classmoji/database/client';
 
 import { pageMutationBlocked } from './auth.server.ts';
-import { ClassmojiService, getAuthSession, prisma } from './db.server.ts';
+import { ClassmojiService, getAuthSession } from './db.server.ts';
 import type {
   LexiconApiDeps,
   LexiconApiPage,
@@ -42,14 +42,6 @@ export function lexiconApiDeps(): LexiconApiDeps {
 
     lexiconViewer: args => ClassmojiService.lexicon.lexiconViewer(args),
 
-    async termClassroomId(termId) {
-      const row = await prisma.lexiconTerm.findUnique({
-        where: { id: termId },
-        select: { classroom_id: true },
-      });
-      return row?.classroom_id ?? null;
-    },
-
     listCards: ({ classroomId, viewer, q, limit }) =>
       ClassmojiService.lexicon.listCards({
         classroomId,
@@ -58,17 +50,21 @@ export function lexiconApiDeps(): LexiconApiDeps {
         limit,
       }),
 
-    createTerm: ({ classroomId, input, actor }) =>
-      ClassmojiService.lexicon.createTerm({
-        classroomId,
-        input: input as unknown as Parameters<
-          typeof ClassmojiService.lexicon.createTerm
-        >[0]['input'],
-        actor,
-      }),
+    createTerm: async ({ classroomId, input, actor }) =>
+      ClassmojiService.lexicon.cardOfView(
+        await ClassmojiService.lexicon.createTerm({
+          classroomId,
+          input: input as unknown as Parameters<
+            typeof ClassmojiService.lexicon.createTerm
+          >[0]['input'],
+          actor,
+        })
+      ),
 
-    updateTerm: ({ classroomId, termId, input, actor }) =>
-      ClassmojiService.lexicon.updateTerm({ classroomId, termId, input, actor }),
+    updateTerm: async ({ classroomId, termId, input, actor }) =>
+      ClassmojiService.lexicon.cardOfView(
+        (await ClassmojiService.lexicon.updateTerm({ classroomId, termId, input, actor })).term
+      ),
 
     setKnown: args => ClassmojiService.lexicon.setKnown(args),
 

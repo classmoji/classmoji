@@ -11,7 +11,8 @@
  *
  * Every refusal is `{ error: <sentence>, code }`, `code` one of
  * DUPLICATE_TERM, INVALID, LIMIT, NOT_FOUND, CLASSROOM_LOCKED (or
- * CLASSROOM_UNPUBLISHED), IMPERSONATED, FORBIDDEN.
+ * CLASSROOM_UNPUBLISHED), IMPERSONATED, FORBIDDEN; anything unexpected is a
+ * 500 with code INTERNAL.
  *
  * The classroom is the PAGE's (`pageId`, read on the server), never an id the
  * client sends: a term id of another classroom answers NOT_FOUND, exactly as
@@ -36,12 +37,13 @@
  * `LexiconApiDeps` (the route modules bind the real ones), so the unit suite
  * drives every role and status with fakes.
  */
-import type { LexiconCard } from '@classmoji/utils';
+import type { LexiconCard, lexiconViewerFromSection } from '@classmoji/utils';
 import { canMutateClassroom, type ClassroomStatusInput } from '@classmoji/auth/predicates';
 import type { RefusedCaller, RefusalRow } from '@classmoji/auth/refusal-audit';
 import type { AuditActor } from '@classmoji/services/audit';
 import { reportError } from '@classmoji/utils/error-report';
 
+import { TEACHING_TEAM_ROLES } from './mediaDownloads.ts';
 import { checkOrigin, readCappedBody } from './originCheck.server.ts';
 import {
   READER_API_JSON_HEADERS,
@@ -49,6 +51,7 @@ import {
   isForeignFetch,
   isJsonContentType,
 } from './pageSections.server.ts';
+import { isRowId } from './rowId.ts';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -67,26 +70,8 @@ export interface LexiconApiSession {
   impersonatedBy: string | null;
 }
 
-/** `ClassmojiService.lexicon.lexiconViewer`'s answer. */
-export interface LexiconApiViewer {
-  role: string | null;
-  acceptedRole: string | null;
-  canRead: boolean;
-  canWrite: boolean;
-  canKnow: boolean;
-  seesDrafts: boolean;
-}
-
-/** The fields of a term view the answer's card is built from. */
-export interface LexiconApiTermView {
-  id: string;
-  term: string;
-  aliases: string[];
-  definition: string;
-  example: string | null;
-  module: { id: string; title: string } | null;
-  related: { id: string; term: string }[];
-}
+/** `ClassmojiService.lexicon.lexiconViewer`'s answer (the one rule, `lexiconViewerFromSection`). */
+export type LexiconApiViewer = ReturnType<typeof lexiconViewerFromSection<string>>;
 
 /** A refusal the lexicon service threw (`LexiconError`). */
 export interface LexiconApiServiceError {
@@ -105,25 +90,25 @@ export interface LexiconApiDeps<P extends LexiconApiPage = LexiconApiPage> {
   findPage(pageId: string): Promise<P | null>;
   /** The one lexicon rule (`ClassmojiService.lexicon.lexiconViewer`). */
   lexiconViewer(args: { userId: string; classroomId: string }): Promise<LexiconApiViewer>;
-  /** The classroom a term id belongs to, in ANY classroom, or null: only to record `other_classroom`. */
-  termClassroomId(termId: string): Promise<string | null>;
   listCards(args: {
     classroomId: string;
     viewer: LexiconApiViewer;
     q: string | null;
     limit: number;
   }): Promise<LexiconCard[]>;
+  /** Create a term; the answer is its card (`ClassmojiService.lexicon.cardOfView`). */
   createTerm(args: {
     classroomId: string;
     input: LexiconApiTermInput;
     actor: AuditActor;
-  }): Promise<LexiconApiTermView>;
+  }): Promise<LexiconCard>;
+  /** Update a term; the answer is its card (`ClassmojiService.lexicon.cardOfView`). */
   updateTerm(args: {
     classroomId: string;
     termId: string;
     input: LexiconApiTermInput;
     actor: AuditActor;
-  }): Promise<{ term: LexiconApiTermView }>;
+  }): Promise<LexiconCard>;
   setKnown(args: {
     classroomId: string;
     termId: string;
@@ -155,19 +140,16 @@ export interface LexiconApiDeps<P extends LexiconApiPage = LexiconApiPage> {
   isLexiconError(error: unknown): error is LexiconApiServiceError;
 }
 
-// ── The rule for the loader and the payload ────────────────────────────────
-
-/** Why a viewer may not create or edit terms here, or null when they may. */
-export type LexiconWriteRefusal = 'role' | 'impersonating' | 'classroom';
+// ── The rule for the editor loader ─────────────────────────────────────────
 
 /**
  * The term-write rule without a request: the accepted teaching team
  * (`teachingTeam`), the classroom writable for their accepted role
- * (`canMutateClassroom`), not under View as. What `POST /api/lexicon` refuses,
- * read by the page loader for `canDefine` so the editor never offers a form
- * the API refuses.
+ * (`canMutateClassroom`), not under View as. What `POST /api/lexicon` lets
+ * through, read by the page loader for the editor's `lexicon.canDefine` so
+ * the editor never offers a form the API refuses.
  */
-export function lexiconWriteRefusal({
+export function canDefineTerms({
   viewer,
   classroomStatus,
   impersonated,
@@ -175,24 +157,16 @@ export function lexiconWriteRefusal({
   viewer: { teachingTeam: boolean; acceptedRole: string | null };
   classroomStatus: string | null | undefined;
   impersonated: boolean;
-}): LexiconWriteRefusal | null {
-  if (!viewer.teachingTeam || viewer.acceptedRole === null) return 'role';
-  if (impersonated) return 'impersonating';
-  if (
-    !classroomStatus ||
-    !canMutateClassroom({
-      status: classroomStatus as ClassroomStatusInput['status'],
-      role: viewer.acceptedRole as ClassroomStatusInput['role'],
-    })
-  ) {
-    return 'classroom';
-  }
-  return null;
+}): boolean {
+  if (!viewer.teachingTeam || viewer.acceptedRole === null || impersonated) return false;
+  return Boolean(
+    classroomStatus &&
+      canMutateClassroom({
+        status: classroomStatus as ClassroomStatusInput['status'],
+        role: viewer.acceptedRole as ClassroomStatusInput['role'],
+      })
+  );
 }
-
-/** `lexicon.canDefine` (reader payload) and the editor's `lexicon.canDefine`. */
-export const canDefineTerms = (args: Parameters<typeof lexiconWriteRefusal>[0]): boolean =>
-  lexiconWriteRefusal(args) === null;
 
 // ── Transport ──────────────────────────────────────────────────────────────
 
@@ -209,11 +183,8 @@ export type LexiconApiCode =
   | 'CLASSROOM_LOCKED'
   | 'CLASSROOM_UNPUBLISHED'
   | 'IMPERSONATED'
-  | 'FORBIDDEN';
-
-const ROW_ID_MAX_LENGTH = 255;
-const isRowId = (value: unknown): value is string =>
-  typeof value === 'string' && value !== '' && value.length <= ROW_ID_MAX_LENGTH;
+  | 'FORBIDDEN'
+  | 'INTERNAL';
 
 const hasOwn = (record: object, key: string) => Object.prototype.hasOwnProperty.call(record, key);
 
@@ -235,7 +206,7 @@ async function guarded(label: string, run: () => Promise<Response>): Promise<Res
   } catch (error) {
     console.error(`[lexicon] ${label} failed:`, error);
     reportError(error, { surface: 'pages.lexicon', tags: { op: label } });
-    return json({ error: 'Something went wrong' }, 500);
+    return fail(500, 'INTERNAL', 'Something went wrong');
   }
 }
 
@@ -325,18 +296,6 @@ async function refuse(
   return response;
 }
 
-const TEACHING_ROLES: ReadonlySet<string> = new Set(['OWNER', 'TEACHER', 'ASSISTANT']);
-
-const cardOf = (view: LexiconApiTermView): LexiconCard => ({
-  id: view.id,
-  term: view.term,
-  aliases: view.aliases,
-  definition: view.definition,
-  example: view.example,
-  moduleTitle: view.module?.title ?? null,
-  related: view.related,
-});
-
 /** Read a JSON POST body (origin, type and size checked first), or the answer refusing it. */
 async function readJsonBody(
   request: Request
@@ -372,9 +331,9 @@ async function readJsonBody(
  * `?pageId=&q=`: the classroom's terms as cards, A to Z, at most
  * `LEXICON_SEARCH_LIMIT`, for the editor's term picker. The accepted teaching
  * team (any classroom status: a read). Not audited: the classroom's own
- * terms, no one's data. A request another site set off (`Sec-Fetch-Site`
- * present and not same-origin) is refused before anything is read or
- * recorded, so no other page can write refusal rows in a visitor's name.
+ * terms, no one's data. A request the browser marks as set off by another
+ * site (`Sec-Fetch-Site` present and not same-origin) is refused before
+ * anything is read or recorded.
  */
 export function handleLexiconGet<P extends LexiconApiPage>(
   request: Request,
@@ -442,7 +401,9 @@ export function handleLexiconPost<P extends LexiconApiPage>(
         fail(
           403,
           'FORBIDDEN',
-          viewer.acceptedRole === null && viewer.role !== null && TEACHING_ROLES.has(viewer.role)
+          viewer.acceptedRole === null &&
+            viewer.role !== null &&
+            TEACHING_TEAM_ROLES.has(viewer.role)
             ? 'Accept your invitation to this class to define terms'
             : 'Only the teaching team can define terms'
         )
@@ -481,28 +442,23 @@ export function handleLexiconPost<P extends LexiconApiPage>(
       intent === 'create' ? 'pages:lexicon.create' : 'pages:lexicon.update'
     );
     try {
-      const view =
+      const term =
         intent === 'create'
           ? await deps.createTerm({
               classroomId: page.classroom_id,
               input: termInput(body),
               actor,
             })
-          : (
-              await deps.updateTerm({
-                classroomId: page.classroom_id,
-                termId: body.term_id as string,
-                input: termInput(body),
-                actor,
-              })
-            ).term;
-      return json({ term: cardOf(view) });
+          : await deps.updateTerm({
+              classroomId: page.classroom_id,
+              termId: body.term_id as string,
+              input: termInput(body),
+              actor,
+            });
+      return json({ term });
     } catch (error) {
       if (!deps.isLexiconError(error)) throw error;
-      return lexiconRefusal(request, deps, caller, error, {
-        termId: intent === 'update' ? body.term_id : undefined,
-        tool: DEFINE_TOOL,
-      });
+      return lexiconRefusal(request, deps, caller, error, DEFINE_TOOL);
     }
   });
 }
@@ -521,28 +477,25 @@ async function classroomRefusal(blocked: Response): Promise<Response> {
   return fail(403, code, message);
 }
 
-/** A `LexiconError` as this API's answer (recording a foreign id first). */
+/**
+ * A `LexiconError` as this API's answer. A term, module or "See also" id of
+ * another classroom (`otherClassroom`) answers exactly as a missing one, and
+ * is recorded first.
+ */
 async function lexiconRefusal<P extends LexiconApiPage>(
   request: Request,
   deps: LexiconApiDeps<P>,
   caller: RefusedMember,
   error: LexiconApiServiceError,
-  { termId, tool }: { termId: unknown; tool: string }
+  tool: string
 ): Promise<Response> {
+  if (error.otherClassroom) {
+    await recordMember(request, deps, caller, { tool, reason: 'other_classroom' });
+  }
   switch (error.code) {
-    case 'NOT_FOUND': {
-      // A term of another classroom answers exactly as a missing one, recorded.
-      const owner = isRowId(termId) ? await deps.termClassroomId(termId) : null;
-      if (owner !== null && owner !== caller.page.classroom_id) {
-        await recordMember(request, deps, caller, { tool, reason: 'other_classroom' });
-      }
+    case 'NOT_FOUND':
       return termNotFound();
-    }
     case 'INVALID':
-      // A module or "See also" id of another classroom: same answer, recorded.
-      if (error.otherClassroom) {
-        await recordMember(request, deps, caller, { tool, reason: 'other_classroom' });
-      }
       return fail(400, 'INVALID', error.message);
     case 'DUPLICATE_TERM':
       return fail(409, 'DUPLICATE_TERM', error.message);
@@ -622,10 +575,7 @@ export function handleLexiconKnowPost<P extends LexiconApiPage>(
       return json({ known: body.known, changed });
     } catch (error) {
       if (!deps.isLexiconError(error)) throw error;
-      return lexiconRefusal(request, deps, caller, error, {
-        termId: body.term_id,
-        tool: KNOW_TOOL,
-      });
+      return lexiconRefusal(request, deps, caller, error, KNOW_TOOL);
     }
   });
 }

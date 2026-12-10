@@ -31,6 +31,10 @@ export class LexiconRequestError extends Error {
 }
 
 const NETWORK_FAILED = 'Couldn’t reach the server. Check your connection and try again.';
+const TIMED_OUT = 'The server took too long to answer. Try again.';
+
+/** How long a call may take before it ends in `TIMED_OUT`. */
+export const LEXICON_REQUEST_TIMEOUT_MS = 15_000;
 
 async function readJson(response: Response): Promise<Record<string, unknown> | null> {
   const body = (await response.json().catch(() => null)) as unknown;
@@ -46,13 +50,15 @@ function refusal(body: Record<string, unknown> | null, fallback: string): Lexico
 }
 
 async function send(url: string, init: RequestInit, fallback: string) {
+  const signal = AbortSignal.timeout(LEXICON_REQUEST_TIMEOUT_MS);
   let response: Response;
   try {
-    response = await fetch(url, { credentials: 'same-origin', ...init });
+    response = await fetch(url, { credentials: 'same-origin', ...init, signal });
   } catch {
-    throw new LexiconRequestError(NETWORK_FAILED);
+    throw new LexiconRequestError(signal.aborted ? TIMED_OUT : NETWORK_FAILED);
   }
   const body = await readJson(response);
+  if (signal.aborted && !body) throw new LexiconRequestError(TIMED_OUT);
   if (!response.ok || !body || typeof body.error === 'string') throw refusal(body, fallback);
   return body;
 }
@@ -76,14 +82,9 @@ export async function setTermKnown(
   return typeof body.known === 'boolean' ? body.known : known;
 }
 
-/** The class's terms matching `q` (the first ones A to Z when it is empty). */
-export async function listLexiconTerms(
-  apiBase: string,
-  pageId: string,
-  q = ''
-): Promise<LexiconCard[]> {
+/** The class's terms (the first ones A to Z, as many as the server sends). */
+export async function listLexiconTerms(apiBase: string, pageId: string): Promise<LexiconCard[]> {
   const params = new URLSearchParams({ pageId });
-  if (q) params.set('q', q);
   const body = await send(
     `${apiBase}${LEXICON_PATH}?${params.toString()}`,
     { method: 'GET', headers: { accept: 'application/json' } },
@@ -98,6 +99,8 @@ export interface NewTermInput {
   definition: string;
   aliases?: string[];
   example?: string | null;
+  /** The term's module (one of the class's), or null for none. */
+  module_id?: string | null;
 }
 
 export interface TermUpdateInput {
@@ -105,6 +108,8 @@ export interface TermUpdateInput {
   definition?: string;
   aliases?: string[];
   example?: string | null;
+  /** null takes the term out of its module. */
+  module_id?: string | null;
 }
 
 async function writeTerm(apiBase: string, payload: Record<string, unknown>, fallback: string) {

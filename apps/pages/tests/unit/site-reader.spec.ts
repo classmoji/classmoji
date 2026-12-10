@@ -218,6 +218,8 @@ interface Fakes {
   commentViewers: boolean[];
   /** The `lexiconCards` calls: viewer (null or canKnow) and user. */
   lexiconAsked: Array<{ viewer: unknown; userId: string | null }>;
+  /** The classroom slugs the editor loader listed modules for. */
+  modulesAsked: string[];
 }
 const fakes: Fakes = {
   auditThrows: false,
@@ -231,6 +233,7 @@ const fakes: Fakes = {
   sectionWrites: [],
   commentViewers: [],
   lexiconAsked: [],
+  modulesAsked: [],
 };
 Object.assign(globalThis, {
   __siteFakes: fakes,
@@ -349,6 +352,20 @@ export const ClassmojiService = {
     listCards: async ({ classroomId }) => classroomId === d().PAGES[0].classroom_id
       ? [{ id: d().TERM_X, term: 'Closure', aliases: [], definition: 'd', example: null, moduleTitle: null, related: [] }]
       : [],
+  },
+  // The classroom's modules in display order, drafts included (another
+  // classroom's slug finds only its own).
+  module: {
+    findByClassroomSlug: async slug => {
+      f().modulesAsked.push(slug);
+      const classroomId = Object.values(d().SITES).find(s => s.classroom.slug === slug)?.classroom_id;
+      return classroomId === d().PAGES[0].classroom_id
+        ? [
+            { id: 'mod-1', title: 'Week 1', classroom_id: classroomId, is_published: true, position: 0 },
+            { id: 'mod-2', title: 'Week 2 (draft)', classroom_id: classroomId, is_published: false, position: 1 },
+          ]
+        : [];
+    },
   },
   // The audit service's record: a failed write is answered, never thrown.
   audit: { record: async row => { if (f().auditThrows) return { written: false, reason: 'audit down' }; f().audits.push(row); return { written: true }; } },
@@ -497,6 +514,7 @@ test.beforeEach(() => {
     sectionWrites: [],
     commentViewers: [],
     lexiconAsked: [],
+    modulesAsked: [],
   });
 });
 
@@ -1731,28 +1749,37 @@ test.describe('the class lexicon: cards, "Know it" and the editor’s terms', ()
   test('the pages app: a member gets their own "Know it" state and may tick; a signed-out reader the definitions', async () => {
     const reader = (await appPage('student-x')).reader as Lexicon;
     expect(reader.terms?.[TERM_X]).toMatchObject({ known: true, moduleTitle: 'Week 1' });
-    expect(reader.lexicon).toEqual({ canKnow: true, canDefine: false });
+    expect(reader.lexicon).toEqual({ canKnow: true });
     const signedOut = (await appPage(null)).reader as Lexicon;
     expect(signedOut.terms?.[TERM_X]).toMatchObject({ moduleTitle: null });
     expect(signedOut.terms?.[TERM_X]).not.toHaveProperty('known');
   });
 
-  test('the editor: every term of the classroom and canDefine; a reader gets no editor list', async () => {
+  test('the editor: every term of the classroom, canDefine and its modules; a reader gets no editor list', async () => {
     const editor = await appPage('owner-x');
     expect(editor.reader).toBeNull();
     expect(editor.lexicon).toEqual({
       terms: [expect.objectContaining({ id: TERM_X })],
       canDefine: true,
+      // Display order, drafts included, ids and titles only.
+      modules: [
+        { id: 'mod-1', title: 'Week 1' },
+        { id: 'mod-2', title: 'Week 2 (draft)' },
+      ],
     });
+    expect(fakes.modulesAsked).toEqual(['cs52']);
     expect('lexicon' in (await appPage('student-x'))).toBe(false);
-    // A pending teacher edits (any invite state) but may not define terms.
-    expect((await appPage('pending-x')).lexicon).toMatchObject({ canDefine: false });
+    // A pending teacher edits (any invite state) but may not define terms:
+    // no modules, and none are read.
+    fakes.modulesAsked = [];
+    expect((await appPage('pending-x')).lexicon).toMatchObject({ canDefine: false, modules: [] });
+    expect(fakes.modulesAsked).toEqual([]);
   });
 
   test('View as: the viewed user’s "Know it" state, every control inert, and still one VIEW row', async () => {
     const reader = (await appPage('imp-student-x')).reader as Lexicon;
     expect(reader.terms?.[TERM_X]).toMatchObject({ known: true });
-    expect(reader.lexicon).toEqual({ canKnow: false, canDefine: false });
+    expect(reader.lexicon).toEqual({ canKnow: false });
     expect(fakes.audits).toEqual([
       expect.objectContaining({
         user_id: 'student-x',
@@ -1760,8 +1787,12 @@ test.describe('the class lexicon: cards, "Know it" and the editor’s terms', ()
         data: { tool: 'page_reader', via: 'web', page_id: 'p-pub', impersonated_by: 'admin-1' },
       }),
     ]);
-    // An owner viewed as: the editor's list, but no defining under View as.
-    expect((await appPage('imp-owner-x')).lexicon).toMatchObject({ canDefine: false });
+    // An owner viewed as: the editor's list, but no defining (and no
+    // modules) under View as.
+    expect((await appPage('imp-owner-x')).lexicon).toMatchObject({
+      canDefine: false,
+      modules: [],
+    });
   });
 
   test('the class site: definitions only, no module title, no "Know it", no controls', async () => {
@@ -1771,7 +1802,7 @@ test.describe('the class lexicon: cards, "Know it" and the editor’s terms', ()
       const payload = island.payload as Lexicon;
       expect(payload.terms?.[TERM_X], String(who)).toMatchObject({ moduleTitle: null });
       expect(payload.terms?.[TERM_X], String(who)).not.toHaveProperty('known');
-      expect(payload.lexicon, String(who)).toEqual({ canKnow: false, canDefine: false });
+      expect(payload.lexicon, String(who)).toEqual({ canKnow: false });
       expect(fakes.lexiconAsked, String(who)).toEqual([{ viewer: null, userId: null }]);
     }
   });

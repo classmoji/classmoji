@@ -23,7 +23,7 @@ export function BookIcon({ size = 14 }: { size?: number }) {
 
 export interface TermCardBodyProps {
   card: LexiconCard;
-  /** The page's cards: a "See also" term among them opens; any other is a plain label. */
+  /** The page's cards: a "See also" term among them is a chip that opens it; any other is plain text. */
   cards: LexiconCards;
   /** Id of the term's name, for the dialog's label. */
   titleId: string;
@@ -76,7 +76,7 @@ export function TermCardBody({ card, cards, titleId, onSeeAlso, know = null }: T
                 {related.term}
               </button>
             ) : (
-              <span key={related.id} className="lx-chip lx-chip-static">
+              <span key={related.id} className="lx-see-label">
                 {related.term}
               </span>
             )

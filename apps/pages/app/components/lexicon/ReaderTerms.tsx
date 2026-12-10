@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 
 import { TermCardBody } from './TermCard.tsx';
-import { TERM_CARD_ID, TERM_CLASS, TERM_DEFINED_ATTR } from './termRender.ts';
+import { TERM_CLASS, TERM_DEFINED_ATTR } from './termRender.ts';
 import type { LexiconCards } from './types.ts';
 import type { LexiconKnown } from './useLexiconKnown.ts';
 
@@ -15,26 +15,46 @@ import type { LexiconKnown } from './useLexiconKnown.ts';
  * - Fine pointer: hovering a term opens its card under it, leaving it (and the
  *   card) closes it after a moment; a click pins it open until a click
  *   elsewhere or Escape.
- * - Keyboard: focusing a term opens its card (the term is described by it);
- *   Enter or Space moves focus into the card; Escape closes it and returns
- *   focus to the term.
+ * - Keyboard: focusing a term opens its card, and the term is described by it
+ *   (`aria-describedby`, on the open term only); Enter or Space moves focus
+ *   into the card; Tab past its last control (or Shift-Tab before its first)
+ *   and Escape close it and return focus to the term.
+ * - Escape closes any open card, wherever focus is.
  * - Coarse pointer (`pointer: coarse`): a tap opens the bottom sheet over a
  *   scrim; a tap on the scrim or Escape closes it.
- * - A term over a link: the link keeps its click (and its Enter); the card
- *   still opens on hover and focus.
+ * - A term over a link: the link is the control. The span gives up its button
+ *   role and its tab stop (a button may not hold a link), and the link is
+ *   what focus opens the card from and returns to. On a fine pointer the link
+ *   keeps its click and its Enter, and Tab from it goes into its open card
+ *   (focus handed back to the link does not reopen the card, so the next Tab
+ *   moves on); on a coarse pointer a tap opens the sheet, which offers the
+ *   link as "Open link".
  *
- * Nothing here changes the marks' DOM (the editor owns it): open state lives
- * on the card, and the hover look is CSS.
+ * The term's DOM is ProseMirror's, in a view that is not editable, so its
+ * DOM changes are never read back into the document. This touches only
+ * attributes there (the open term's `aria-describedby`, a linked term's
+ * role); open state lives on the card, and the hover look is CSS.
  */
 
 type OpenHow = 'hover' | 'focus' | 'pin';
 
+/** A link as the sheet's "Open link" repeats it. */
+interface LinkCopy {
+  href: string;
+  target: string | null;
+  rel: string | null;
+}
+
 interface OpenCard {
   anchor: HTMLElement;
+  /** The link inside the term the card was opened from (focus or tap), if any. */
+  link: HTMLAnchorElement | null;
   /** The term the card shows ("See also" swaps it; the anchor stays). */
   termId: string;
   how: OpenHow;
   sheet: boolean;
+  /** The sheet's "Open link", for the term it was opened on (not a "See also" one). */
+  openLink: LinkCopy | null;
 }
 
 const HIDE_DELAY_MS = 220;
@@ -47,10 +67,44 @@ function isCoarsePointer(): boolean {
   return typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true;
 }
 
-function insideLink(target: EventTarget | null, term: HTMLElement): boolean {
-  if (!(target instanceof Element)) return false;
-  const link = target.closest('a[href]');
-  return Boolean(link && (term.contains(link) || link.contains(term)));
+const LINK = 'a[href]';
+
+/** Marks a term whose control is its link (`settleLinkedTerms`). */
+const LINKED_ATTR = 'data-lx-linked';
+
+/** The link `target` is in, when that link is part of `term`. */
+function linkAt(target: EventTarget | null, term: HTMLElement): HTMLAnchorElement | null {
+  if (!(target instanceof Element)) return null;
+  const link = target.closest<HTMLAnchorElement>(LINK);
+  return link && (term.contains(link) || link.contains(term)) ? link : null;
+}
+
+/**
+ * A term over a link is not a button (a button's content is presentational,
+ * so the link would go unannounced) and not a tab stop of its own: its link
+ * is both. Idempotent, so it can run on every change to the reader's DOM.
+ */
+function settleLinkedTerms(root: ParentNode): void {
+  for (const term of root.querySelectorAll<HTMLElement>(`.${TERM_CLASS}[${TERM_DEFINED_ATTR}]`)) {
+    if (!term.querySelector(LINK)) continue;
+    for (const name of ['role', 'tabindex', 'aria-haspopup']) {
+      if (term.hasAttribute(name)) term.removeAttribute(name);
+    }
+    if (!term.hasAttribute(LINKED_ATTR)) term.setAttribute(LINKED_ATTR, '');
+  }
+}
+
+/** Where focus returns to, and what the open card describes, for a card on `anchor`. */
+function focusTargetOf(anchor: HTMLElement, link: HTMLAnchorElement | null): HTMLElement {
+  if (link?.isConnected) return link;
+  if (!anchor.hasAttribute(LINKED_ATTR)) return anchor;
+  return anchor.querySelector<HTMLElement>(LINK) ?? anchor;
+}
+
+function linkCopy(link: HTMLAnchorElement | null): LinkCopy | null {
+  const href = link?.getAttribute('href');
+  if (!link || !href) return null;
+  return { href, target: link.getAttribute('target'), rel: link.getAttribute('rel') };
 }
 
 /** Where a card of `width` × `height` goes for `anchor`, in viewport pixels. */
@@ -88,6 +142,7 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
   // return does not open it again.
   const returningFocus = useRef(false);
   const titleId = useId();
+  const cardId = `${useId()}-card`;
 
   const cancelHide = useCallback(() => {
     if (hideTimer.current !== null) {
@@ -106,7 +161,7 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
       if (restoreFocus && current.anchor.isConnected) {
         returningFocus.current = true;
         try {
-          current.anchor.focus({ preventScroll: true });
+          focusTargetOf(current.anchor, current.link).focus({ preventScroll: true });
         } finally {
           returningFocus.current = false;
         }
@@ -128,14 +183,17 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
   }, [cancelHide, close]);
 
   const show = useCallback(
-    (anchor: HTMLElement, how: OpenHow, sheet: boolean) => {
+    (anchor: HTMLElement, how: OpenHow, sheet: boolean, link: HTMLAnchorElement | null = null) => {
       cancelHide();
       const termId = anchor.dataset.termId;
       if (!termId || !cardsRef.current[termId]) return;
       const current = openRef.current;
       // Hover never demotes a card the reader pinned or tabbed to on this term.
       if (current && current.anchor === anchor && how === 'hover') return;
-      const next = { anchor, termId, how, sheet };
+      const openLink = sheet
+        ? linkCopy(link ?? anchor.querySelector<HTMLAnchorElement>(LINK))
+        : null;
+      const next: OpenCard = { anchor, link, termId, how, sheet, openLink };
       openRef.current = next;
       setOpen(next);
     },
@@ -149,6 +207,22 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
   }, [cards, close]);
 
   useEffect(() => cancelHide, [cancelHide]);
+
+  // A term over a link hands its control to the link, on every (re)draw of
+  // the document: the viewer mounts late, an unlock inserts a body, and an
+  // asset retry rebuilds it.
+  useEffect(() => {
+    if (!container) return;
+    settleLinkedTerms(container);
+    const observer = new MutationObserver(() => settleLinkedTerms(container));
+    observer.observe(container, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['role', 'tabindex'],
+    });
+    return () => observer.disconnect();
+  }, [container]);
 
   // Delegated events on the reader's root.
   useEffect(() => {
@@ -181,7 +255,7 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
       if (!term || isCoarsePointer() || returningFocus.current) return;
       const current = openRef.current;
       if (current && current.anchor === term && current.how === 'pin') return;
-      show(term, 'focus', false);
+      show(term, 'focus', false, linkAt(event.target, term));
     };
     const onFocusOut = (event: FocusEvent) => {
       const term = termOf(event.target);
@@ -193,12 +267,15 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
     };
     const onClick = (event: MouseEvent) => {
       const term = termOf(event.target);
-      if (!term || insideLink(event.target, term)) return;
+      if (!term) return;
+      const link = linkAt(event.target, term);
       if (isCoarsePointer()) {
+        // A tap on a linked term opens the sheet, which offers the link.
         event.preventDefault();
-        show(term, 'pin', true);
+        show(term, 'pin', true, link);
         return;
       }
+      if (link) return;
       const current = openRef.current;
       if (current && current.anchor === term && current.how === 'pin') {
         close();
@@ -209,13 +286,23 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       const term = termOf(event.target);
       if (!term) return;
-      if (event.key === 'Escape' && openRef.current) {
-        event.preventDefault();
-        close(true);
+      const link = linkAt(event.target, term);
+      if (link && event.key === 'Tab' && !event.shiftKey) {
+        // The link's Enter is the link's, so Tab is the way into its card:
+        // to the first control, or (a card with none) on through the page.
+        const current = openRef.current;
+        if (!current || current.anchor !== term || current.sheet) return;
+        const first = cardRef.current?.querySelector<HTMLElement>(FOCUSABLE);
+        if (first) {
+          event.preventDefault();
+          first.focus({ preventScroll: true });
+        } else {
+          close();
+        }
         return;
       }
       if (event.key !== 'Enter' && event.key !== ' ') return;
-      if (insideLink(event.target, term)) return;
+      if (link) return;
       event.preventDefault();
       focusCardOnOpen.current = true;
       show(term, 'pin', isCoarsePointer());
@@ -249,6 +336,41 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
     document.addEventListener('pointerdown', onPointerDown, true);
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, [open, close]);
+
+  // Escape closes the card wherever focus is. Focus goes back to the term
+  // only from the card or the term; anywhere else it stays where it is, and
+  // the key goes on to whatever else listens for it.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const active = document.activeElement;
+      const ours =
+        open.sheet ||
+        (active instanceof Node &&
+          (Boolean(cardRef.current?.contains(active)) || open.anchor.contains(active)));
+      if (ours) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      close(ours);
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [open, close]);
+
+  // The open term (its link, for a term over one) is described by the card,
+  // and only while it is open.
+  const described = open ? focusTargetOf(open.anchor, open.link) : null;
+  useEffect(() => {
+    if (!described) return;
+    const before = described.getAttribute('aria-describedby');
+    described.setAttribute('aria-describedby', cardId);
+    return () => {
+      if (before === null) described.removeAttribute('aria-describedby');
+      else described.setAttribute('aria-describedby', before);
+    };
+  }, [described, cardId]);
 
   // Place the card under (or over) its term, and keep it there as the page scrolls.
   const place = useCallback(() => {
@@ -312,7 +434,12 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
     cardRef.current?.focus({ preventScroll: true });
     const current = openRef.current;
     if (!current || !cardsRef.current[termId]) return;
-    const next = { ...current, termId, how: current.how === 'hover' ? 'pin' : current.how };
+    const next: OpenCard = {
+      ...current,
+      termId,
+      how: current.how === 'hover' ? 'pin' : current.how,
+      openLink: null,
+    };
     openRef.current = next;
     setOpen(next);
   };
@@ -339,31 +466,26 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
   );
 
   const onCardKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      close(true);
-      return;
-    }
-    if (!open.sheet || event.key !== 'Tab') return;
-    // The sheet is modal: Tab stays inside it.
-    const sheet = cardRef.current;
-    if (!sheet) return;
-    const focusable = Array.from(sheet.querySelectorAll<HTMLElement>(FOCUSABLE));
-    if (focusable.length === 0) {
-      event.preventDefault();
-      return;
-    }
+    if (event.key !== 'Tab') return;
+    const box = cardRef.current;
+    if (!box) return;
+    const focusable = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE));
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     const active = document.activeElement;
-    if (event.shiftKey && (active === first || active === sheet)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
+    const atStart = !first || active === first || active === box;
+    const atEnd = !last || active === last;
+    if (event.shiftKey ? !atStart : !atEnd) return;
+    event.preventDefault();
+    if (!open.sheet) {
+      // The card is portalled out of the page: past either end, focus goes
+      // back to the term (and on from there), not to the end of the page.
+      close(true);
+      return;
     }
+    // The sheet is modal: Tab stays inside it.
+    if (!first || !last) return;
+    (event.shiftKey ? last : first).focus();
   };
 
   if (open.sheet) {
@@ -372,7 +494,7 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
         <div className="lx-scrim" aria-hidden="true" onClick={() => close(true)} />
         <div
           ref={cardRef}
-          id={TERM_CARD_ID}
+          id={cardId}
           className="lx-sheet"
           role="dialog"
           aria-modal="true"
@@ -401,6 +523,16 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
             </svg>
           </button>
           {body}
+          {open.openLink ? (
+            <a
+              className="lx-sheet-link"
+              href={open.openLink.href}
+              target={open.openLink.target ?? undefined}
+              rel={open.openLink.rel ?? undefined}
+            >
+              Open link
+            </a>
+          ) : null}
         </div>
       </div>,
       document.body
@@ -410,7 +542,7 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
   return createPortal(
     <div
       ref={cardRef}
-      id={TERM_CARD_ID}
+      id={cardId}
       className="lx-card"
       role="dialog"
       aria-labelledby={titleId}
@@ -424,7 +556,10 @@ export function ReaderTerms({ container, cards, known }: ReaderTermsProps) {
         const next = event.relatedTarget;
         const current = openRef.current;
         if (!current) return;
-        if (next instanceof Node && (cardRef.current?.contains(next) || current.anchor.contains(next)))
+        if (
+          next instanceof Node &&
+          (cardRef.current?.contains(next) || current.anchor.contains(next))
+        )
           return;
         // Focus left for somewhere else on the page: a keyboard reader moved on.
         if (next) close();
