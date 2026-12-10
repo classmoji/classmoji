@@ -224,9 +224,10 @@ labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS
 - **`Button`** — any button outside a genuine antd surface. `variant`: `default`\|`primary`\|
   `ghost`\|`danger`. No `size` prop — pass `className="btn-sm"` for the compact size (an orthogonal
   size modifier, stackable on any variant, not a fourth variant). Default (secondary) is transparent
-  fill both at rest and on hover; hover adds a translucent warm-dark tint to fill and border
-  (`--btn-hover-bg`/`--btn-hover-border`, alpha-based so it self-adapts to the page background vs.
-  a white card without per-surface overrides), text color never changes on hover. `.btn-primary`
+  fill at rest; hover fills with `--btn-hover-bg`/border `--btn-hover-border` — the exact same
+  values as the sign-in page's own provider buttons (`signInStyles.ts`'s `optionButton`:
+  `hover:bg-panel-hover hover:border-line-strong`) and as dark mode's own hover tokens, a light,
+  cool gray, not a tinted or translucent one. Text color never changes on hover. `.btn-primary`
   and `.btn-danger` are the two solid-fill variants (white text, 1px border the same color as the
   fill) — `danger` is for a standalone destructive action with no antd surface to carry it (a
   settings-page "Delete account", not a table row's Delete, which stays on
@@ -234,9 +235,18 @@ labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS
   look, which this variant doesn't cover — leave that case on real antd `Button danger` for now).
   Both set `--burst-color` to a dark ink (light mode) / a light one (dark mode) so the click-burst
   animation stays visible against the filled background — primary in the brand green family,
-  danger in Tailwind's red-900/red-200; every `.btn` restores a CSS-only "wave" ring on `:active`
-  (antd's own native Wave effect is lost once a button migrates off real antd `<Button>`), except
-  `.btn-primary`/`.btn-danger` themselves, which already get a background change on click.
+  danger in Tailwind's red-900/red-200.
+
+  Every `.btn` restores a CSS-only "wave" ring on `:active` (antd's own native Wave effect is lost
+  once a button migrates off real antd `<Button>`), except `.btn-primary`/`.btn-danger` themselves,
+  which already get a background change on click: a ring grows outward from nothing (0 width, 20%
+  `--burst-color` alpha) to wide and fully faded (6px, 0% alpha) over 650ms, the same shape as
+  antd's own real Wave (which grows and fades together, not a flat-opacity ring popping in then
+  shrinking back) but slower. The same recipe, same duration, backs `.search-wave` — a search bar's
+  own click-into wave (`SearchInput`, triggered on focus rather than press-release, via a `::after`
+  overlay so it never fights antd's own, separate, sustained focus ring on the same element).
+  `.search-wave` is scoped to search bars specifically, not every antd `Input` — a form field that's
+  tabbed through repeatedly is a noisier case than a search box someone deliberately clicks into.
 
   **antd's own `<Button>` is reserved for a genuine antd surface**: a Modal body/footer, a Form
   (lexically — `Form.Item` layout alone counts, no `onFinish`/validation required), a Drawer, a
@@ -247,7 +257,33 @@ labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS
   only — see below). antd's Button and Input read this package's own CSS variables rather than
   duplicated literals (`styles/antd.css`'s `.ant-btn-color-default`/`.ant-btn-color-primary`/
   `.ant-input-outlined` rules point antd's internal tokens at `--btn-*`/`--accent-hover`) — one
-  source of truth for both systems' hover/active colors, not two to keep in sync by hand.
+  source of truth for both systems' hover/active colors, not two to keep in sync by hand. Two
+  antd/`.btn` collisions to know about before reusing `.btn`/`.btn-primary`/`.btn-danger` on a real
+  antd component or a real `<a>` for the first time: antd's own `:hover` background rule on a real
+  `Button` outranks a plain `.btn-danger:hover` class on specificity, so the fix needs a scoped
+  `!important`; and a real `<a>`'s antd-injected, unlayered `a:hover { color }` reset beats
+  `.btn-primary`/`.btn-danger`'s own un-redeclared hover color, so both restate `color: #fff`
+  directly on their own `:hover` rule rather than relying on the base rule's color to carry over.
+- **`ButtonNew`** (`apps/webapp/app/components/ui/buttons/ButtonNew.tsx`, app-local) — the "create a
+  new X" primary action: `Button variant="primary"` + a leading `IconPlus`, sentence case ("New
+  module", "New quiz", "New staff member" — never Title Case or "Create New X"). `action?` (omit
+  for a form submit button instead of a click handler). Can't render a real anchor (`Button`
+  doesn't support `href`) — where the destination is a true link, not a click handler, use a real
+  `<a className="btn btn-primary">` directly instead of this component (e.g. opening a new-form
+  drawer that needs right-click/middle-click to keep working).
+- **Popconfirm** (antd, not this package) — every real confirm dialog's description wraps instead
+  of stretching to fit one line (`styles={{ root: { maxWidth: 260-300 } }}`), and its Cancel/OK
+  buttons are `.btn`/`.btn-sm`, not antd's own bare `size="small"` look:
+  `cancelButtonProps={{ className: 'btn btn-sm' }}`, `okButtonProps={{ className: 'btn btn-sm
+  btn-primary' }}` (or `btn-danger`, keeping antd's own `danger: true` alongside the className —
+  dropping it for the className alone puts the button back on antd's green primary hover classes
+  instead of red). `TableActionButtons`' own delete confirm uses the same recipe.
+- **Clickable rows and custom controls**: a real `<button>`/`<a>` whenever nothing else inside it
+  needs its own click target — a `<div role="button">` with hand-rolled `tabIndex`/`onKeyDown` is a
+  real accessibility gap when a native element would do just as well. Keep the ARIA custom-widget
+  pattern (`div[role="button"]` + `tabIndex={0}` + `onKeyDown` activating on Enter/Space) only when
+  the control genuinely wraps a nested interactive child a native `<button>` can't legally contain
+  (a row with its own drag handle, toggle, or dismiss button inside it) — not as a default.
 - **Delete vs. Remove**: "Remove" is for a person, or for an entity detached from something
   without being destroyed (an assignment unlinked from a module, a class site detached from its
   subdomain); "Delete" is for an entity actually destroyed. Not about reversibility or how the verb
@@ -317,6 +353,30 @@ labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS
   and its profile-pill dropdown trigger, shared between the signed-in header (`UserHeader.tsx`) and
   the landing page's own header (`AppBar.tsx`). Narrower than `IconButton` above (header-chrome
   specific); don't reach for these outside a page header.
+- **`DisclosureChevronButton`** (`apps/webapp/app/components/ui/buttons/`, app-local) — a row or
+  group's own expand/collapse toggle (not a `Dropdown` trigger that opens a menu — a different
+  control; `GradesReleasedControl`'s own chevron stays separate). `expanded`, `onClick`, `label`.
+  Collapsed points right, expanded points down — the one direction convention, app-wide.
+- **`IconMore`** (same folder) — a "more actions" kebab meant to sit inside an antd `Dropdown` as
+  its trigger child: forwards both `ref` and `onClick` (antd clones its trigger child to wire
+  these in; a bare component that drops them never opens the menu) and stops its own click
+  propagation, so it works inside an otherwise-clickable row. `label`.
+- **`IconButtonSquare`** (same folder) — a small, bordered, icon-only square: the "panel chrome"
+  look (e.g. a preview panel's open-in-new-tab and close controls), not a row action or a topbar
+  control. Polymorphic like `TextLink`: a real `<a>` given `href`, a real `<button>` otherwise.
+  `label`, `icon`. Wrap in antd `Tooltip` at the call site for hover text beyond `label` itself.
+- **`ModalCloseButton`** (same folder) — a custom (non-antd) modal's own header "X", for a modal
+  that isn't a real antd `Modal` (which has its own built-in close icon already). `onClick`,
+  `label?` (default `"Close"`), `disabled?`.
+- **`BackButton`** (same folder) — a breadcrumb's "back to X" chevron, preceding a `Link` that
+  names the destination — just the icon, so it needs its own `label` as its accessible name.
+  `onClick`, `label`, `size?`, `className?` (override the default ink-token hover color only when
+  the breadcrumb's sibling `Link`/text hasn't itself migrated to that convention yet, so the
+  chevron doesn't visually split from a label it sits beside).
+- **`BannerDismissButton`** (same folder) — a banner or toast's dismiss "X": same box size and
+  icon everywhere (see `.cm-banner` below), color left to the caller via `className` since it has
+  to match that banner's own background tint (neutral, error, accent, …) rather than one forced
+  color across all of them. `onClick`, `className?`.
 - **`Avatar`** — user avatars, initials or image. `initials`, `src`, `hue` (OKLCH hue, default 285),
   `size` (default 24). The component always sets size via inline style, which overrides the bare
   `.avatar` CSS class's own 28px default — use the `size` prop, don't rely on the class alone.
@@ -340,7 +400,9 @@ labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS
   page, not a transient one (Callout's non-floating sibling, same type/spacing); no React wrapper
   yet. amber = caution, accent = positive/informational, rose = blocking/error. No indigo/info-toned
   banner exists yet (Callout's `info` variant uses `cm-callout-tone-indigo`, its non-floating
-  sibling doesn't); don't invent a fourth tone without a token to back it.
+  sibling doesn't); don't invent a fourth tone without a token to back it. A dismissible instance
+  uses `BannerDismissButton` (above) for the "X", colored to the banner's own tone via its own
+  `className`.
 - **Icon library** (`IconHome`, `IconCalendar`, …, or `Icon.home`) — use for new UI built as part of
   the redesign. `size?` (default 16), `strokeWidth?` (default 1.75). A second icon set,
   `@tabler/icons-react`, is used directly across most of the existing app (e.g.
