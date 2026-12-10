@@ -261,7 +261,11 @@ describe('create wizard Review step: pages copied without the lexicon', () => {
   it('says nothing with the lexicon copied, no pages, no terms or no background', () => {
     const base = { picked: [['R1', true]] as Array<[string, boolean]> };
     expect(
-      review({ ...base, selections: { pages: true, lexicon: true, modules: true }, source: withTerms(4) })
+      review({
+        ...base,
+        selections: { pages: true, lexicon: true, modules: true },
+        source: withTerms(4),
+      })
     ).not.toContain(note);
     expect(
       review({ ...base, selections: { lexicon: false, modules: true }, source: withTerms(4) })

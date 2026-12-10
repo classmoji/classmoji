@@ -214,7 +214,13 @@ describe('import-lexicon: the child', () => {
 });
 
 describe('import-modules: the copied terms’ modules', () => {
-  const summary = { id_maps: { modules: { 'm-2': 'm-2-copy' } }, quizzes: 0, modules: 1, items: 0, skipped_items: 0 };
+  const summary = {
+    id_maps: { modules: { 'm-2': 'm-2-copy' } },
+    quizzes: 0,
+    modules: 1,
+    items: 0,
+    skipped_items: 0,
+  };
 
   it('fills them in from every copied module once the modules exist', async () => {
     jobRow = jobWith(
@@ -226,7 +232,11 @@ describe('import-modules: the copied terms’ modules', () => {
     importModules.mockResolvedValue(summary);
     await run(importModulesTask, { importJobId: 'job-1' });
     const [args] = lexiconImport.placeImportedTermModules.mock.calls[0] as unknown as [
-      { modules: Record<string, string>; terms: Record<string, string>; deriveId: (id: string) => string },
+      {
+        modules: Record<string, string>;
+        terms: Record<string, string>;
+        deriveId: (id: string) => string;
+      },
     ];
     expect(args).toMatchObject({
       sourceClassroomId: 'source',
