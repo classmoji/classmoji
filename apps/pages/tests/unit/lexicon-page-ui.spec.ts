@@ -98,6 +98,10 @@ const card = (term: LexiconPageTerm) => ({
 
 const toast = (page: Page) => page.locator('.Toastify__toast');
 
+/** How many Escapes the framed page would have sent the host (`forwardPageEscape`). */
+const escapesForwarded = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __pageEsc: number }).__pageEsc);
+
 test.describe('the Lexicon page’s dialogs', () => {
   test('delete asks in the app’s confirm dialog; Escape keeps the term and gives focus back', async ({
     page,
@@ -130,6 +134,37 @@ test.describe('the Lexicon page’s dialogs', () => {
     await expect(toast(page)).toContainText('Term deleted');
     await expect(page.locator(`#term-${EFFECT}`)).toHaveCount(0);
     expect(loads()).toBe(2);
+  });
+
+  test('the delete confirm keeps its Escape and its Tab: the host drawer never hears that Escape', async ({
+    page,
+  }) => {
+    await mountLexiconPage(page, () => data('owner'));
+    const trigger = page.getByRole('button', { name: 'Delete Effect' });
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: 'Delete “Effect”?' });
+    const cancel = dialog.getByRole('button', { name: 'Cancel' });
+    const remove = dialog.getByRole('button', { name: 'Delete term' });
+    await expect(cancel).toBeFocused();
+    // Tab goes round its two buttons, both ways.
+    await page.keyboard.press('Tab');
+    await expect(remove).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(remove).toBeFocused();
+    // Focus outside the box: Tab goes back in.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('Tab');
+    expect(await dialog.evaluate(box => box.contains(document.activeElement))).toBe(true);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    expect(await escapesForwarded(page)).toBe(0);
+    // With no dialog open, Escape is the host's.
+    await page.keyboard.press('Escape');
+    expect(await escapesForwarded(page)).toBe(1);
   });
 
   test('a write on a term someone else deleted closes the dialog, says so, and reloads', async ({
@@ -178,6 +213,29 @@ test.describe('the Lexicon page’s dialogs', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     await expect(trigger).toBeFocused();
+    expect(await escapesForwarded(page)).toBe(0);
+  });
+
+  test('Escape in an open "See also" list closes the list only; the next closes the dialog', async ({
+    page,
+  }) => {
+    await mountLexiconPage(page, () => data('owner'));
+    const trigger = page.getByRole('button', { name: 'Edit Hook' });
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: 'Edit Hook' });
+    const seeAlso = dialog.getByRole('combobox', { name: 'See also' });
+    await seeAlso.fill('eff');
+    await expect(dialog.getByRole('listbox')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(dialog.getByRole('listbox')).toHaveCount(0);
+    await expect(seeAlso).toHaveAttribute('aria-expanded', 'false');
+    await expect(seeAlso).toHaveValue('');
+    await expect(seeAlso).toBeFocused();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    expect(await escapesForwarded(page)).toBe(0);
   });
 
   test('"See also" in the page’s form: the term’s own list, the class’s other terms', async ({

@@ -4,7 +4,10 @@
  * `/:classroomSlug/lexicon`, its loader reading `/data.json` from the
  * harness origin (so a spec decides what each load, a revalidation included,
  * answers), with the app's toast container. The address's hash is the
- * `hash` query parameter.
+ * `hash` query parameter. The framed page's Escape forwarder
+ * (`forwardPageEscape`) is installed as the page layout installs it in the
+ * webapp's frame; each Escape it would send to the host is counted in
+ * `window.__pageEsc`.
  */
 import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -13,9 +16,16 @@ import { ToastContainer } from 'react-toastify';
 
 import { LexiconPage } from '~/components/lexicon/page/LexiconPage.tsx';
 import type { LexiconPageData } from '~/components/lexicon/page/types.ts';
+import { forwardPageEscape } from '~/routes/$classroomSlug/embedBridge.ts';
 
 const params = new URLSearchParams(location.search);
 if (params.get('dark') === '1') document.documentElement.classList.add('dark');
+
+const escapes = window as unknown as { __pageEsc: number };
+escapes.__pageEsc = 0;
+forwardPageEscape(window, () => {
+  escapes.__pageEsc += 1;
+});
 
 function Screen() {
   const data = useLoaderData() as LexiconPageData;

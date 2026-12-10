@@ -1,7 +1,7 @@
 /**
- * The Pages view's Lexicon link carries the view's role, as its docked reader
- * does: an owner or teacher browsing /student gets the student's Lexicon page,
- * one browsing /assistant the assistant's.
+ * The student Pages view's Lexicon link carries the student role, as its
+ * docked reader does: an owner or teacher browsing /student gets the
+ * student's Lexicon page.
  */
 
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -17,7 +17,7 @@ vi.mock('~/hooks', () => ({ useDarkMode: () => ({ isDarkMode: false }) }));
 
 import StudentPages from '../route';
 
-const render = (rolePath: '/student' | '/assistant') =>
+const render = () =>
   renderToStaticMarkup(
     <MemoryRouter>
       <StudentPages
@@ -29,7 +29,6 @@ const render = (rolePath: '/student' | '/assistant') =>
             siteOrigin: null,
             siteSlugByPageId: {},
             hasLexicon: true,
-            rolePath,
           } as never
         }
         params={{ class: 'cs52' } as never}
@@ -42,14 +41,6 @@ const lexiconHref = (html: string) => /<a href="([^"]+)"[^>]*data-cm-lexicon-lin
 
 describe('the Pages view Lexicon link', () => {
   it("carries the student view's role ceiling", () => {
-    expect(lexiconHref(render('/student'))).toBe(
-      'https://pages.test/cs52/lexicon?roleCeiling=STUDENT'
-    );
-  });
-
-  it("carries the assistant view's role ceiling", () => {
-    expect(lexiconHref(render('/assistant'))).toBe(
-      'https://pages.test/cs52/lexicon?roleCeiling=ASSISTANT'
-    );
+    expect(lexiconHref(render())).toBe('https://pages.test/cs52/lexicon?roleCeiling=STUDENT');
   });
 });

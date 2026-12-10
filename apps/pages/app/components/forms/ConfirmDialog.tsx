@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 
+import { useDialogKeys } from '~/components/ui/useDialogKeys.ts';
+
 /**
  * The confirmation the forms admin surfaces ask for before a destructive or
  * irreversible action.
@@ -27,25 +29,21 @@ import { useEffect, useRef } from 'react';
  *
  * Focus goes to the DISMISSING button on open, not the confirming one. A
  * stray Return keypress arriving a frame after the dialog mounts should cancel
- * a deletion, never complete one.
+ * a deletion, never complete one. On close it goes back to what had it.
+ * Escape cancels and Tab stays inside, wherever focus is (`useDialogKeys`), so
+ * the Escape never reaches what is under the dialog, nor, in the webapp's
+ * frame, the host's drawer.
  *
  * `error` is the last try's sentence, shown under the body (the dialog stays
  * open). Inside the webapp's auto-height frame, where "fixed" spans the whole
- * tall document, the box sits in the part the host shows
- * (`--embed-viewport-top`).
+ * tall document, the box sits in the part the host shows (`cm-dialog-layer`,
+ * tailwind.css).
  */
-export function ConfirmDialog({
-  open,
-  title,
-  body,
-  confirmLabel,
-  cancelLabel = 'Cancel',
-  variant = 'primary',
-  busy = false,
-  error = null,
-  onConfirm,
-  onCancel,
-}: {
+export function ConfirmDialog(props: ConfirmDialogProps) {
+  return props.open ? <ConfirmDialogPanel {...props} /> : null;
+}
+
+interface ConfirmDialogProps {
   open: boolean;
   title: string;
   /** Rendered as its own paragraph per entry — this is the `\n\n` a native confirm could only approximate. */
@@ -58,52 +56,39 @@ export function ConfirmDialog({
   error?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
-}) {
+}
+
+function ConfirmDialogPanel({
+  title,
+  body,
+  confirmLabel,
+  cancelLabel = 'Cancel',
+  variant = 'primary',
+  busy = false,
+  error = null,
+  onConfirm,
+  onCancel,
+}: ConfirmDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // A modal that lets Tab wander back into the page behind it is a modal in
+  // name only: a keyboard user tabs "past" the dialog and operates the very
+  // table the dialog is asking about.
+  useDialogKeys(panelRef, onCancel);
+
   useEffect(() => {
-    if (!open) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     cancelRef.current?.focus();
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onCancel();
-        return;
-      }
-      // A modal that lets Tab wander back into the page behind it is a modal in
-      // name only: a keyboard user tabs "past" the dialog and operates the very
-      // table the dialog is asking about. Two focusable elements make the trap
-      // cheap enough to hand-roll — wrap at both ends.
-      if (event.key !== 'Tab') return;
-      const panel = panelRef.current;
-      if (!panel) return;
-      const focusable = panel.querySelectorAll<HTMLElement>('button:not([disabled])');
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const active = document.activeElement;
-      if (event.shiftKey && (active === first || !panel.contains(active))) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (active === last || !panel.contains(active))) {
-        event.preventDefault();
-        first.focus();
-      }
+    return () => {
+      if (previous?.isConnected) previous.focus();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onCancel]);
-
-  if (!open) return null;
+  }, []);
 
   const paragraphs = Array.isArray(body) ? body : [body];
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 [:root[data-auto-height]_&]:items-start [:root[data-auto-height]_&]:pt-[calc(var(--embed-viewport-top,0px)+48px)]">
+    <div className="cm-dialog-layer fixed inset-0 z-[70] flex items-center justify-center p-4">
       <div
         className="absolute inset-0 bg-black/40"
         onClick={onCancel}

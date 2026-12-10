@@ -320,6 +320,24 @@ describe('peekReducer', () => {
     });
   });
 
+  it('names the drawer after the Lexicon while the frame shows it, and a page again after', () => {
+    const opened = peekReducer(INITIAL_PEEK_STATE, {
+      type: 'open',
+      pageId: 'p1',
+      title: 'Lab 1',
+    });
+    const onLexicon = peekReducer(opened, { type: 'lexicon', title: 'Lexicon' });
+    expect(onLexicon).toEqual({ ...opened, title: 'Lexicon' });
+    expect(peekReducer(opened, { type: 'lexicon', title: '' }).title).toBe('Lexicon');
+    expect(peekReducer(onLexicon, { type: 'nav', pageId: 'p2', title: 'Resources' }).title).toBe(
+      'Resources'
+    );
+    // Stale from a closed drawer: never reopens it.
+    expect(peekReducer(INITIAL_PEEK_STATE, { type: 'lexicon', title: 'Lexicon' })).toBe(
+      INITIAL_PEEK_STATE
+    );
+  });
+
   it('keeps the previous title when a nav ping carries none', () => {
     const opened = peekReducer(INITIAL_PEEK_STATE, {
       type: 'open',

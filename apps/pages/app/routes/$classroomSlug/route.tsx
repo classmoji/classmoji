@@ -24,6 +24,7 @@ import {
   LEXICON_SEGMENT,
   buildLexiconNavMessage,
   buildNavMessage,
+  forwardPageEscape,
   parseViewportMessage,
   resolveEmbedParentOrigin,
   resolveNavGridHref,
@@ -723,24 +724,16 @@ const ClassroomLayout = () => {
     );
   }, [onLexicon, classroom.slug]);
 
-  // Escape belongs to the host's drawer, but focus is in this document, so the
-  // keydown never reaches it. Forward the intent rather than acting on it —
-  // UNLESS something in this document already handled the Escape. In the peek
-  // drawer a staff user's page is still editable, and BlockNote calls
-  // preventDefault on every Escape it consumes (closing a menu, blurring). Left
-  // unchecked, that Escape would close the whole drawer and discard typed edits.
+  // An Escape nothing here handled closes the host's drawer
+  // (`forwardPageEscape`).
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (window.parent === window) return;
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (event.defaultPrevented) return;
+    return forwardPageEscape(window, () => {
       const parentOrigin = parentOriginRef.current;
       if (!parentOrigin) return;
       window.parent.postMessage({ type: PAGE_ESC_MESSAGE }, parentOrigin);
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
+    });
   }, []);
 
   // Resolve the authored page-directory hub. NavGridStatic deliberately emits

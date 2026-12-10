@@ -389,7 +389,9 @@ export type PeekAction =
   | { type: 'open'; pageId: string; title: string }
   | { type: 'close' }
   /** The embedded document navigated itself; follow it in the header + ↗. */
-  | { type: 'nav'; pageId: string; title: string };
+  | { type: 'nav'; pageId: string; title: string }
+  /** The embedded document shows the class's Lexicon page: the drawer is named after it. */
+  | { type: 'lexicon'; title: string };
 
 export const INITIAL_PEEK_STATE: PeekState = {
   open: false,
@@ -419,6 +421,10 @@ export function peekReducer(state: PeekState, action: PeekAction): PeekState {
         currentPageId: action.pageId,
         title: action.title || state.title,
       };
+    case 'lexicon':
+      // Stale from a closed drawer, as a nav is.
+      if (!state.open) return state;
+      return { ...state, title: action.title || LEXICON_TITLE };
     default:
       return state;
   }

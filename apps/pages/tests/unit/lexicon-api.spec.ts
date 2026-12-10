@@ -445,6 +445,18 @@ test.describe('GET /api/lexicon', () => {
     );
     expect(state.calls[1].args).toMatchObject({ limit: LEXICON_SEARCH_LIMIT });
     expect(search.body).not.toHaveProperty('complete');
+    // A search, even with all=1, is not the whole lexicon.
+    const filtered = await answer(
+      await handleLexiconGet(get('teacher', 'pageId=page-x&all=1&q=eff'), deps)
+    );
+    expect(filtered.status).toBe(200);
+    expect(state.calls[2].args).toMatchObject({ q: 'eff', limit: LEXICON_ALL_LIMIT });
+    expect(filtered.body).not.toHaveProperty('complete');
+    // A blank search is none.
+    const blank = await answer(
+      await handleLexiconGet(get('teacher', 'pageId=page-x&all=1&q=%20'), deps)
+    );
+    expect(blank.body.complete).toBe(true);
     // Still the teaching team only.
     expect((await handleLexiconGet(get('student', 'pageId=page-x&all=1'), deps)).status).toBe(403);
     expect(reasons(state)).toEqual([`${X}:STUDENT:pages.lexicon:role`]);

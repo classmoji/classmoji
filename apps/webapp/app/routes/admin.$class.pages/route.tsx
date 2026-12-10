@@ -443,7 +443,13 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
         <h1 className="text-lg font-semibold text-ink-1">Pages</h1>
         <div className="flex items-center gap-2">
           {hasLexicon && classSlug ? (
-            <LexiconLink pagesUrl={pagesUrl} classSlug={classSlug} />
+            <LexiconLink
+              pagesUrl={pagesUrl}
+              classSlug={classSlug}
+              // The assistant view reads the class as an assistant, as its
+              // pages open; /admin and /teacher read it as themselves.
+              roleCeiling={rolePrefix === 'assistant' ? 'ASSISTANT' : undefined}
+            />
           ) : null}
           <Input
             prefix={<IconSearch size={16} />}

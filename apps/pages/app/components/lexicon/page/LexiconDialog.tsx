@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { useDialogKeys } from '~/components/ui/useDialogKeys.ts';
 
@@ -17,8 +17,7 @@ export interface LexiconDialogProps {
  * own first field, or the box) and back to what had it on close; Escape
  * closes it and Tab stays inside wherever focus is (`useDialogKeys`, as the
  * app's other dialogs). Inside the webapp's auto-height frame the box sits in
- * the part of the page the host shows (`--embed-viewport-top`,
- * lexicon-page.css).
+ * the part of the page the host shows (`cm-dialog-layer`, tailwind.css).
  */
 export function LexiconDialog({ label, onClose, busy = false, children }: LexiconDialogProps) {
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -32,8 +31,15 @@ export function LexiconDialog({ label, onClose, busy = false, children }: Lexico
 
   useDialogKeys(boxRef, close);
 
+  // What had focus as it opened, read while it first renders: by the time its
+  // effects run the content's own field may have taken focus already.
+  const [previous] = useState(() =>
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+  );
+
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
     const box = boxRef.current;
     if (box && !box.contains(document.activeElement)) {
       const first = box.querySelector<HTMLElement>(
@@ -41,11 +47,13 @@ export function LexiconDialog({ label, onClose, busy = false, children }: Lexico
       );
       (first ?? box).focus();
     }
-    return () => previous?.focus?.();
-  }, []);
+    return () => {
+      if (previous?.isConnected) previous.focus();
+    };
+  }, [previous]);
 
   return (
-    <div className="lxp-layer">
+    <div className="lxp-layer cm-dialog-layer">
       <div className="lxp-scrim" aria-hidden="true" onClick={close} />
       <div
         ref={boxRef}

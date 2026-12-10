@@ -3,8 +3,8 @@
  * The page editor window while its frame shows the class's Lexicon page,
  * MOUNTED in jsdom: a `lexicon-nav` from the frame names the Lexicon in the
  * breadcrumb and drops the page's own controls (status tag, the meta line with
- * Status and Student menu) and its Ask Moji viewing entry; the next
- * `page-nav` gives them back. A `lexicon-nav` of another classroom changes
+ * Status and Student menu, the page's recent readers) and its Ask Moji viewing
+ * entry; the next `page-nav` gives them back. A `lexicon-nav` of another classroom changes
  * nothing.
  */
 
@@ -16,10 +16,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const viewing = vi.hoisted(() => vi.fn());
 
 vi.mock('~/hooks', () => ({ useDarkMode: () => ({ isDarkMode: false }) }));
-vi.mock('~/components', () => ({ RecentViewers: () => null }));
+vi.mock('~/components', async () => {
+  const { createElement } = await import('react');
+  return { RecentViewers: () => createElement('div', { 'data-recent-viewers': '' }) };
+});
 vi.mock('~/components/layout/navigation/CommonLayout', async () => {
   const { createContext } = await import('react');
-  return { RecentViewersContext: createContext(null) };
+  // Two readers of the page: enough for the avatars to show.
+  return {
+    RecentViewersContext: createContext({
+      viewers: [{ id: 'u1' }, { id: 'u2' }],
+      groupByRole: false,
+    }),
+  };
 });
 vi.mock('~/components/features/ask-moji/viewing', () => ({
   useAskMojiViewing: (input: unknown) => viewing(input),
@@ -118,6 +127,7 @@ const crumb = () =>
 const statusSelect = () => container.querySelector('[aria-label="Page status"]');
 const menuSwitch = () => container.querySelector('[aria-label="Show in the student menu"]');
 const lastViewing = () => viewing.mock.calls.at(-1)?.[0];
+const avatars = () => container.querySelector('[data-recent-viewers]');
 
 const LEXICON_NAV = { type: 'classmoji:lexicon-nav', classroomSlug: 'cs52', title: 'Lexicon' };
 
@@ -129,6 +139,7 @@ describe('the page editor window on the Lexicon page', () => {
     expect(menuSwitch()).not.toBeNull();
     expect(container.textContent).toContain('Public');
     expect(lastViewing()).toEqual({ kind: 'page', id: 'p-1', title: 'Syllabus' });
+    expect(avatars()).not.toBeNull();
 
     send(LEXICON_NAV);
     expect(crumb()).toBe('Lexicon');
@@ -137,6 +148,8 @@ describe('the page editor window on the Lexicon page', () => {
     expect(container.textContent).not.toContain('Public');
     expect(frame().getAttribute('title')).toBe('Lexicon');
     expect(lastViewing()).toBeNull();
+    // The page's readers are not the Lexicon's.
+    expect(avatars()).toBeNull();
 
     send({
       type: 'classmoji:page-nav',
@@ -150,6 +163,7 @@ describe('the page editor window on the Lexicon page', () => {
     expect(menuSwitch()).not.toBeNull();
     expect(frame().getAttribute('title')).toBe('Syllabus');
     expect(lastViewing()).toEqual({ kind: 'page', id: 'p-1', title: 'Syllabus' });
+    expect(avatars()).not.toBeNull();
   });
 
   it("ignores another classroom's Lexicon nav", async () => {

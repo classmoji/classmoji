@@ -13,8 +13,6 @@
  *        flash 'error'.
  */
 
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 import {
   opsPathEligible,
@@ -24,6 +22,8 @@ import {
   isCodeFallbackRefusal,
   isTermMarkRefusal,
   saveRefusalNotice,
+  saveStart,
+  termRecoveryBaseline,
   type SaveBaseline,
   type SaveFetcherData,
 } from '../../app/routes/$classroomSlug.$pageId/saveState.ts';
@@ -153,33 +153,28 @@ test.describe('saveRefusalNotice', () => {
   });
 });
 
-test.describe('after the marks of deleted terms come off (the page route)', () => {
-  const ROUTE = readFileSync(
-    fileURLToPath(new URL('../../app/routes/$classroomSlug.$pageId/route.tsx', import.meta.url)),
-    'utf8'
-  );
-  const between = (from: string, to: string) => {
-    const start = ROUTE.indexOf(from);
-    expect(start, from).toBeGreaterThan(-1);
-    return ROUTE.slice(start, ROUTE.indexOf(to, start));
-  };
+test.describe('saveStart (a save with nothing to post)', () => {
+  const saved: SaveBaseline = { sha: 'sha-1', content: '[{"id":"a"}]' };
 
-  test('recovery reads the save baseline, then saves again through handleSave', () => {
-    const recovery = between('if (recover) {', '} else {');
-    expect(recovery).toContain('const saved = savedBaselineRef.current;');
-    expect(recovery).toContain('recover(saved ? JSON.parse(saved.content) : null)');
-    expect(recovery).toContain("if (outcome === 'removed') handleSaveRef.current();");
-    expect(ROUTE).toContain('handleSaveRef.current = handleSave;');
+  test('the saved document again (the marks a refused save added taken off): the page reads as saved', () => {
+    expect(saveStart(saved, '[{"id":"a"}]', false)).toBe('saved');
   });
 
-  test('a save with nothing to post (those marks the only change) marks the page saved, unless one is on its way', () => {
-    const branch = between(
-      'if (baseline && baseline.content === currentContentStr) {',
-      'lastPostedContentRef.current = currentContentStr;'
-    );
-    expect(branch).toContain("if (fetcher.state === 'idle') {");
-    expect(branch).toContain('setHasUnsavedChanges(false);');
-    expect(branch).toContain("setSaveStatus('saved');");
-    expect(branch).toContain('return;');
+  test('the saved document again while a save is on its way: nothing posted, that answer decides', () => {
+    expect(saveStart(saved, '[{"id":"a"}]', true)).toBe('wait');
+  });
+
+  test('other changes remain, or there is no baseline yet: post', () => {
+    expect(saveStart(saved, '[{"id":"a"},{"id":"b"}]', false)).toBe('post');
+    expect(saveStart(saved, '[{"id":"a"},{"id":"b"}]', true)).toBe('post');
+    expect(saveStart(null, '[]', false)).toBe('post');
+  });
+});
+
+test.describe('termRecoveryBaseline', () => {
+  test("the baseline's blocks, or null when there is none", () => {
+    expect(termRecoveryBaseline({ sha: 'sha-1', content: '[{"id":"a"}]' })).toEqual([{ id: 'a' }]);
+    expect(termRecoveryBaseline({ sha: null, content: '[]' })).toEqual([]);
+    expect(termRecoveryBaseline(null)).toBeNull();
   });
 });

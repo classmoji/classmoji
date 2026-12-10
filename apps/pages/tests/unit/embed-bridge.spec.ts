@@ -200,6 +200,23 @@ test.describe('buildEmbeddedPageHref', () => {
   test('encodes both segments', () => {
     expect(buildEmbeddedPageHref('x y', 'a/b', 'embed=true')).toBe('/x%20y/a%2Fb?embed=true');
   });
+
+  test("keeps the host's role ceiling, so a link never leaves the role the host shows", () => {
+    expect(buildEmbeddedPageHref('cs52', 'p1', 'embed=true&roleCeiling=STUDENT')).toBe(
+      '/cs52/p1?embed=true&roleCeiling=STUDENT'
+    );
+    expect(buildEmbeddedPageHref('cs52', 'p1', 'embed=true&roleCeiling=ASSISTANT')).toBe(
+      '/cs52/p1?embed=true&roleCeiling=ASSISTANT'
+    );
+  });
+
+  test('drops a role ceiling parseRoleCeiling refuses', () => {
+    for (const bad of ['OWNER', 'TEACHER', 'student', '']) {
+      expect(buildEmbeddedPageHref('cs52', 'p1', `embed=true&roleCeiling=${bad}`), bad).toBe(
+        '/cs52/p1?embed=true'
+      );
+    }
+  });
 });
 
 test.describe('resolveNavGridHref', () => {

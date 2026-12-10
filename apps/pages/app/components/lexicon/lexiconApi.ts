@@ -7,7 +7,8 @@ import { asLexiconCard, type LexiconCard } from './types.ts';
  * reaches the host's error page.
  *
  * - `POST /api/lexicon-know` `{ pageId, term_id, known }` → `{ known, changed }`
- * - `GET /api/lexicon?pageId=&all=1` → `{ terms }` (every term of the class)
+ * - `GET /api/lexicon?pageId=&all=1` → `{ terms, complete: true }` (every term
+ *   of the class; `complete` says the answer is the whole lexicon)
  * - `POST /api/lexicon` `{ pageId, intent: 'create' | 'update', … }` → `{ term }`
  * - `POST /api/lexicon` `{ pageId, intent: 'delete', term_id }` → `{ deleted }`
  *
@@ -64,7 +65,7 @@ function refusal(body: Record<string, unknown> | null, fallback: string): Lexico
  * `LexiconRequestError` with the sentence to show (the server's, or
  * `fallback`; its own for a timeout or a network failure).
  */
-export async function send(url: string, init: RequestInit, fallback: string) {
+async function send(url: string, init: RequestInit, fallback: string) {
   const signal = AbortSignal.timeout(LEXICON_REQUEST_TIMEOUT_MS);
   let response: Response;
   try {

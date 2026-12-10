@@ -146,7 +146,6 @@ describe('the Pages view (docked front page) on the Lexicon page', () => {
             siteOrigin: null,
             siteSlugByPageId: {},
             hasLexicon: true,
-            rolePath: '/student',
           } as never
         }
         params={{ class: 'cs52' } as never}

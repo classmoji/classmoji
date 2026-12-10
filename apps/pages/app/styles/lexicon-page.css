@@ -581,13 +581,6 @@
   padding: 16px;
 }
 
-/* Inside the webapp's auto-height frame, "fixed" is the whole tall document:
-   the box goes where the host shows it. */
-:root[data-auto-height] .lxp-layer {
-  align-items: flex-start;
-  padding-top: calc(var(--embed-viewport-top, 0px) + 48px);
-}
-
 .lxp-scrim {
   position: absolute;
   inset: 0;

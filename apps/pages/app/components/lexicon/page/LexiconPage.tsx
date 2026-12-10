@@ -90,8 +90,6 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
   const [busy, setBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
-  // What had focus when a dialog opened: it gets it back when the dialog closes.
-  const returnFocus = useRef<HTMLElement | null>(null);
 
   // "Know it", as the server sent it, with this reader's ticks since (a new
   // load, after a term write, is the server's word again).
@@ -176,9 +174,8 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
   }, [highlightId]);
 
   // ── Term writes ───────────────────────────────────────────────────────────
+  // Each dialog gives focus back to what had it when it closes.
   const openDialog = (next: Dialog) => {
-    returnFocus.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setDialogError(null);
     setDialog(next);
   };
@@ -187,13 +184,6 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
     setDialog(null);
     setDialogError(null);
   }, [busy]);
-
-  useEffect(() => {
-    if (dialog !== null) return;
-    const back = returnFocus.current;
-    returnFocus.current = null;
-    if (back?.isConnected) back.focus();
-  }, [dialog]);
 
   const run = async (write: () => Promise<unknown>, done: string) => {
     const onTerm = dialog?.kind === 'edit' || dialog?.kind === 'delete';

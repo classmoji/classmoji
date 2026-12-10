@@ -3,9 +3,9 @@
  * reader's "Know it" tick, and the Lexicon page's term list.
  *
  *   GET  /api/lexicon?pageId=&q=&all=1           → `{ terms: LexiconCard[] }`
- *                            (≤ 50; with `all=1`, every term, at most
- *                            `LEXICON_LIMITS.maxTermsPerClassroom`, and
- *                            `complete: true`)
+ *                            (≤ 50; with `all=1`, at most
+ *                            `LEXICON_LIMITS.maxTermsPerClassroom`, and with
+ *                            no `q` too, every term and `complete: true`)
  *   POST /api/lexicon        `{ pageId, intent: 'create', term, definition,
  *                               aliases?, example?, module_id?, related_ids? }`
  *                            `{ pageId, intent: 'update', term_id, …fields }`
@@ -478,15 +478,17 @@ export function handleLexiconGet<P extends LexiconApiPage>(
       );
     }
     const all = url.searchParams.get('all') === '1';
+    const q = url.searchParams.get('q');
     const terms = await deps.listCards({
       classroomId: page.classroom_id,
       viewer,
-      q: url.searchParams.get('q'),
+      q,
       limit: all ? LEXICON_ALL_LIMIT : LEXICON_SEARCH_LIMIT,
     });
-    // `complete`: this answer is the whole lexicon, so a term missing from it
-    // is no longer in it.
-    return json(all ? { terms, complete: true } : { terms });
+    // `complete`: this answer is the whole lexicon (every term, no search),
+    // so a term missing from it is no longer in it.
+    const whole = all && !q?.trim();
+    return json(whole ? { terms, complete: true } : { terms });
   });
 }
 

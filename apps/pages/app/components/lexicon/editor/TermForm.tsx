@@ -268,6 +268,12 @@ export function TermForm({
     } else if (event.key === 'Backspace' && relatedQuery === '' && related.length > 0) {
       event.preventDefault();
       setRelated(prev => prev.slice(0, -1));
+    } else if (event.key === 'Escape' && listOpen) {
+      // Escape closes the list only; the dialog or panel around it stays (its
+      // own Escape is the next one).
+      event.preventDefault();
+      event.stopPropagation();
+      setRelatedQuery('');
     }
   };
 

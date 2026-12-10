@@ -4,9 +4,11 @@
  * the words this save marks anew (against the save baseline, by the server's
  * own `addedTermMarks`) with a term that is not in it, and takes those marks
  * off only when the person confirms. An older mark naming a deleted term
- * stays, and an answer that is not the whole list (`complete`) removes
- * nothing. The API is mocked; the marks are read from the editor's own
- * document.
+ * stays, unless this save adds no such mark (or there is no baseline): then
+ * every word marked with a term not in the list is named, so a refused save
+ * always has a way out. An answer that is not the whole list (`complete`)
+ * removes nothing. The API is mocked; the marks are read from the editor's
+ * own document.
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -179,9 +181,7 @@ test('"Not now" leaves every mark as it was', async ({ page }) => {
   expect(await marks(page)).toEqual(before);
 });
 
-test('when the list cannot be loaded nothing is asked and nothing is removed', async ({
-  page,
-}) => {
+test('when the list cannot be loaded nothing is asked and nothing is removed', async ({ page }) => {
   await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
   await listAnswers(page, null);
   const before = await marks(page);
@@ -206,7 +206,10 @@ test('a term far down a long list is not taken for a deleted one', async ({ page
   ];
   // Sixty terms, the marked one after the first fifty, A to Z.
   const many = Array.from({ length: 59 }, (_, i) =>
-    card(`00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, `Term ${String(i).padStart(2, '0')}`)
+    card(
+      `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+      `Term ${String(i).padStart(2, '0')}`
+    )
   );
   await mountEditor(page, { blocks, lexicon: { terms: [], canDefine: true } });
   await listAnswers(page, [...many, card(LATE, 'Zebra')]);
@@ -235,11 +238,30 @@ test('an older mark naming a deleted term stays: only the marks this save adds a
   ]);
 });
 
-test('every dangling mark already in the last save: nothing is asked', async ({ page }) => {
+test('every dangling mark already in the last save (a merge brought one back): all of them are named', async ({
+  page,
+}) => {
   await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
   await listAnswers(page, [EFFECT_CARD]);
   const before = await marks(page);
-  expect(await recover(page, BLOCKS)).toBe('unavailable');
+  const outcome = recover(page, BLOCKS);
+  await expect(dialog(page)).toHaveAccessibleName('Some marked words name a deleted term');
+  await expect(dialog(page)).toContainText(
+    '“useEffect” and “render” are marked as a term that is no longer in this class’s lexicon'
+  );
+  // Nothing changes before the person says so.
+  expect(await marks(page)).toEqual(before);
+  await dialog(page).getByRole('button', { name: 'Remove marks and save' }).click();
+  expect(await outcome).toBe('removed');
+  const after = (await marks(page)).flat().filter(([t, id]) => t !== '' && id !== null);
+  expect(after).toEqual([['effect', EFFECT]]);
+});
+
+test('every mark names a term in the list: nothing is asked', async ({ page }) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
+  await listAnswers(page, LEXICON.terms);
+  const before = await marks(page);
+  expect(await recover(page)).toBe('unavailable');
   await expect(dialog(page)).toHaveCount(0);
   expect(await marks(page)).toEqual(before);
 });
@@ -276,12 +298,14 @@ test('an answer that is not the whole list removes nothing; its terms are added'
   ).toHaveText('hook');
 });
 
-test('no save baseline yet: nothing is asked and nothing is loaded', async ({ page }) => {
+test('no save baseline yet: every dangling mark is named', async ({ page }) => {
   await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
   const urls = await listAnswers(page, [EFFECT_CARD]);
-  expect(await recover(page, null)).toBe('unavailable');
-  await expect(dialog(page)).toHaveCount(0);
-  expect(urls).toHaveLength(0);
+  const outcome = recover(page, null);
+  await expect(dialog(page)).toContainText('“useEffect” and “render” are marked as a term');
+  expect(urls).toHaveLength(1);
+  await dialog(page).getByRole('button', { name: 'Not now' }).click();
+  expect(await outcome).toBe('declined');
 });
 
 test('an editor who may not define terms asks nothing and loads nothing', async ({ page }) => {

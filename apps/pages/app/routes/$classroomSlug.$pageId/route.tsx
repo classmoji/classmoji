@@ -93,6 +93,8 @@ import {
   fetcherMatchesPage,
   isTermMarkRefusal,
   saveRefusalNotice,
+  saveStart,
+  termRecoveryBaseline,
   type SaveBaseline,
   type SaveFetcherData,
 } from './saveState.ts';
@@ -577,11 +579,9 @@ const PageRoute = () => {
     const currentContentStr = JSON.stringify(currentContent);
 
     const baseline = savedBaselineRef.current;
-    if (baseline && baseline.content === currentContentStr) {
-      // The document is the saved one (its changes undone, or the marks a
-      // refused save added taken off): nothing to post, and the page reads
-      // as saved, unless a save is still on its way.
-      if (fetcher.state === 'idle') {
+    const start = saveStart(baseline, currentContentStr, fetcher.state !== 'idle');
+    if (start !== 'post') {
+      if (start === 'saved') {
         setHasUnsavedChanges(false);
         setSaveStatus('saved');
       }
@@ -888,10 +888,9 @@ const PageRoute = () => {
           ? editorRef.current?.recoverUnknownTerms
           : undefined;
         if (recover) {
-          // Only the marks this save adds can refuse it: those against the
-          // document the last successful save or load holds.
-          const saved = savedBaselineRef.current;
-          void recover(saved ? JSON.parse(saved.content) : null).then(outcome => {
+          // The marks this save adds, against the document the last
+          // successful save or load holds, are looked for first.
+          void recover(termRecoveryBaseline(savedBaselineRef.current)).then(outcome => {
             if (outcome === 'removed') handleSaveRef.current();
             else if (outcome === 'unavailable') toast.error(notice);
           });

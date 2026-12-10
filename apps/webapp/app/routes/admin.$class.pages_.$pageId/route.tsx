@@ -226,7 +226,8 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   useEffect(() => setCurrent({ pageId: page.id, title: page.title }), [page.id, page.title]);
   // Set while the frame shows the class's Lexicon page (`lexicon-nav`), which
   // is no page: the header names it and drops the page's own controls (its
-  // status, menu switch, dates and links) until the frame is on a page again.
+  // status, menu switch, dates and links, and its recent readers) until the
+  // frame is on a page again.
   const [lexiconTitle, setLexiconTitle] = useState<string | null>(null);
   useEffect(() => setLexiconTitle(null), [page.id]);
   const onLexicon = lexiconTitle !== null;
@@ -474,7 +475,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
                 </Tag>
               )}
             </nav>
-            {recentViewers && recentViewers.viewers.length >= 2 && (
+            {!onLexicon && recentViewers && recentViewers.viewers.length >= 2 && (
               <div className="hidden sm:flex shrink-0 pt-1.5">
                 <RecentViewers
                   viewers={recentViewers.viewers}

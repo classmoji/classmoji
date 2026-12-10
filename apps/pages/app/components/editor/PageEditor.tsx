@@ -137,9 +137,9 @@ export interface PageEditorHandle {
   getMarkdown?: () => string;
   /**
    * After a save refused for a term mark: find the words this save marks,
-   * against the save baseline given, with a term no longer in the class's
-   * lexicon and ask whether to unmark them (`useStaleTermRecovery`).
-   * `removed` means save again.
+   * against the save baseline given (failing those, every word), with a term
+   * no longer in the class's lexicon and ask whether to unmark them
+   * (`useStaleTermRecovery`). `removed` means save again.
    */
   recoverUnknownTerms?: RecoverUnknownTerms;
 }

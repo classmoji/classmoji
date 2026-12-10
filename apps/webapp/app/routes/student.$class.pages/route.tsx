@@ -30,8 +30,8 @@ import {
  */
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
-  // Members, not students-only: the assistant route re-exports this loader, and
-  // owners routinely browse /student/... to see what their class sees.
+  // Members, not students-only: owners and staff routinely browse /student/...
+  // to see what their class sees.
   const { classroom } = await requireClassroomMember(request, classSlug);
 
   // The Lexicon link shows when the class has a term: every member reads them.
@@ -66,17 +66,15 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     siteOrigin: pagesNav.siteOrigin,
     siteSlugByPageId: pagesNav.siteSlugByPageId,
     hasLexicon,
-    rolePath: new URL(request.url).pathname.startsWith('/assistant') ? '/assistant' : '/student',
   };
 };
 
 const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
-  const { homePage, pages, pagesUrl, siteOrigin, siteSlugByPageId, hasLexicon, rolePath } =
-    loaderData;
+  const { homePage, pages, pagesUrl, siteOrigin, siteSlugByPageId, hasLexicon } = loaderData;
   const classSlug = params.class!;
   // The view's role, which the docked reader and the Lexicon link both carry:
-  // a staff member browsing this view gets that role's pages.
-  const roleCeiling = rolePath === '/assistant' ? 'ASSISTANT' : 'STUDENT';
+  // a staff member browsing this view gets the student's pages.
+  const roleCeiling = 'STUDENT';
 
   // Follows the reader as it moves through the hub, so the header title and the
   // ↗ target describe what is actually on screen.
@@ -153,7 +151,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
             </p>
             <ul className="divide-y divide-line">
               {pages.map(page => {
-                const fallback = inAppPageUrl(rolePath, classSlug, page.id);
+                const fallback = inAppPageUrl('/student', classSlug, page.id);
                 const target = resolveOpenTarget({
                   siteOrigin,
                   siteSlugByPageId,

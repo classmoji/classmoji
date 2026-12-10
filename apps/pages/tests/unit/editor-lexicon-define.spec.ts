@@ -997,6 +997,33 @@ test("an edit sends only what the person changed, whatever the class's list says
 });
 
 const HOOK = '7c9e1f20-5a4b-4c3d-8e2f-1a0b9c8d7e6f';
+test('Esc in an open "See also" list closes the list only; the next Esc leaves the form', async ({
+  page,
+}) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
+  await mockApi(page);
+  await select(page, 'render');
+  await defineButton(page).click();
+  await panel(page)
+    .getByRole('option', { name: /New term/ })
+    .click();
+  const form = panel(page).locator('form');
+  await form.getByLabel('Definition').fill('One run of a component function.');
+  const seeAlso = form.getByRole('combobox', { name: 'See also' });
+  await seeAlso.fill('eff');
+  await expect(form.getByRole('listbox')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(form.getByRole('listbox')).toHaveCount(0);
+  await expect(seeAlso).toHaveAttribute('aria-expanded', 'false');
+  await expect(seeAlso).toHaveValue('');
+  await expect(seeAlso).toBeFocused();
+  // The form and what was typed in it stay.
+  await expect(form.getByLabel('Definition')).toHaveValue('One run of a component function.');
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+  await expect(panel(page).getByRole('combobox')).toBeFocused();
+});
+
 const HOOK_CARD = {
   id: HOOK,
   term: 'Hook',
