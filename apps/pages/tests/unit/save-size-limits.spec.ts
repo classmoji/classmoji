@@ -238,9 +238,44 @@ test.describe('a save refused for its size shows its sentence', () => {
       EDITOR_SOURCE.indexOf('if (fetcher.data?.code && !fetcher.data?.conflict) return;')
     );
     const branch = effect.slice(0, effect.indexOf("setSaveStatus('error');"));
-    expect(branch).toContain('const notice = saveTooLargeNotice(fetcher.data);');
+    expect(branch).toContain('const notice = saveRefusalNotice(fetcher.data);');
     expect(branch).toContain('if (notice && toastedSaveRef.current !== fetcher.data) {');
     expect(branch).toContain('toast.error(notice);');
+  });
+});
+
+test.describe('a write refused for a lexicon term mark', () => {
+  const helper = ACTION_SOURCE.slice(
+    ACTION_SOURCE.indexOf('function termsRefusal('),
+    ACTION_SOURCE.indexOf('export const action')
+  );
+
+  test('answers 422 with the sentence and notWritable, never a code (no retry loop)', () => {
+    expect(helper).toContain('PageTermNotInClassroomError');
+    expect(helper).toContain(
+      'Response.json({ error: error.message, notWritable: true }, { status: 422 })'
+    );
+    expect(helper).not.toContain('code');
+  });
+
+  test('the save and both cover intents answer it before their 409 branch', () => {
+    for (const start of [
+      "if (intent === 'save')",
+      "if (intent === 'set-header-image')",
+      "if (intent === 'upload-header-image')",
+    ]) {
+      const from = ACTION_SOURCE.indexOf(start);
+      expect(from, start).toBeGreaterThan(-1);
+      // The intent's own block, up to the next intent: its outer catch is its last.
+      const rest = ACTION_SOURCE.slice(from + start.length);
+      const next = rest.indexOf('if (intent ===');
+      const block = next === -1 ? rest : rest.slice(0, next);
+      const caught = block.slice(block.lastIndexOf('} catch (error: unknown) {'));
+      const refusal = caught.indexOf('await termsRefusal(error, request, editor)');
+      const conflict = caught.indexOf('?.status === 409');
+      expect(refusal, start).toBeGreaterThan(-1);
+      expect(refusal, start).toBeLessThan(conflict);
+    }
   });
 });
 

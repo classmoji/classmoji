@@ -295,85 +295,12 @@ model Verification {
   @@map("verifications")
 }
 
-// The OAuth tables of better-auth 1.4's `mcp` plugin, kept as they were while
-// the 1.7 tables below take over (2026-11): untouched by the migration that
-// copies their clients, consents and live refresh tokens into the 1.7 tables,
-// so a rollback to the previous release still finds them. In this release
-// the catch-up script (packages/database/scripts/catchUpOauth2Grants.ts)
-// reads the rows written after that migration, and revokeOAuthGrants
-// (packages/auth/src/server.ts) deletes a user's rows here too, so neither a
-// rollback nor the catch-up brings an ended connection back. Classmoji's own
-// tokens are McpInternalToken rows. A later migration drops them. The Prisma
-// models are
-// renamed (`Legacy*`) because better-auth 1.7 uses the names `oauthAccessToken`
-// and `oauthConsent` for tables of another shape; the tables keep their names.
-
-model LegacyOauthApplication {
-  id           String   @id @default(uuid())
-  name         String
-  icon         String?
-  metadata     String?
-  clientId     String   @unique @map("client_id")
-  clientSecret String?  @map("client_secret")
-  redirectUrls String   @map("redirect_urls")
-  type         String
-  disabled     Boolean? @default(false)
-  userId       String?  @map("user_id")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
-
-  user          User?                    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  access_tokens LegacyOauthAccessToken[]
-  consents      LegacyOauthConsent[]
-
-  @@index([userId])
-  @@map("oauth_applications")
-}
-
-model LegacyOauthAccessToken {
-  id                    String   @id @default(uuid())
-  accessToken           String   @unique @map("access_token")
-  refreshToken          String   @unique @map("refresh_token")
-  accessTokenExpiresAt  DateTime @map("access_token_expires_at")
-  refreshTokenExpiresAt DateTime @map("refresh_token_expires_at")
-  clientId              String   @map("client_id")
-  userId                String?  @map("user_id")
-  scopes                String
-  createdAt             DateTime @default(now()) @map("created_at")
-  updatedAt             DateTime @default(now()) @updatedAt @map("updated_at")
-
-  application LegacyOauthApplication @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
-  user        User?                  @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([clientId])
-  @@index([userId])
-  @@map("oauth_access_tokens")
-}
-
-model LegacyOauthConsent {
-  id           String   @id @default(uuid())
-  clientId     String   @map("client_id")
-  userId       String   @map("user_id")
-  scopes       String
-  consentGiven Boolean  @map("consent_given")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
-
-  application LegacyOauthApplication @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
-  user        User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([clientId])
-  @@index([userId])
-  @@map("oauth_consents")
-}
-
 // The OAuth 2.1 authorization server for MCP clients: better-auth 1.7's
 // oauth-provider plugin (through @better-auth/mcp and @better-auth/cimd) and
 // the jwt plugin's signing keys. Fields and model names are better-auth's
 // (`auth generate` against the options in packages/auth/src/server.ts), so
-// they stay camelCase, with @map/@@map giving snake_case columns and tables;
-// the tables are `oauth2_*` so they never clash with the legacy `oauth_*`
-// ones above. better-auth checks these models against its own schema at
+// they stay camelCase, with @map/@@map giving snake_case columns and
+// `oauth2_*` tables. better-auth checks these models against its own schema at
 // startup and refuses auth requests on a mismatch
 // (packages/auth/src/__tests__/authSchema.test.ts pins it).
 // Secrets and tokens are stored hashed (SHA-256, base64url): client secrets,
@@ -660,9 +587,6 @@ model User {
   contributor_links             GitRepoContributorLink[]
   notifications                 Notification[]
   notification_preference       NotificationPreference?
-  legacy_oauth_applications     LegacyOauthApplication[]
-  legacy_oauth_access_tokens    LegacyOauthAccessToken[]
-  legacy_oauth_consents         LegacyOauthConsent[]
   oauth2_clients                OauthClient[]
   oauth2_refresh_tokens         OauthRefreshToken[]
   oauth2_access_tokens          OauthAccessToken[]
@@ -686,6 +610,9 @@ model User {
   feedback_follows              FeedbackFollow[]
   page_section_checks           PageSectionCheck[]
   page_section_unlocks          PageSectionUnlock[]
+  lexicon_terms_created         LexiconTerm[]             @relation("LexiconTermCreator")
+  lexicon_terms_updated         LexiconTerm[]             @relation("LexiconTermUpdater")
+  lexicon_term_knows            LexiconTermKnow[]
   ask_moji_feedback             AskMojiFeedback[]
   page_comment_threads_created  PageCommentThread[]       @relation("PageCommentThreadCreator")
   page_comment_threads_resolved PageCommentThread[]       @relation("PageCommentThreadResolver")
@@ -943,6 +870,9 @@ model Classroom {
   media_objects         MediaObject[]
   team_sets             TeamSet[]
   page_section_unlocks  PageSectionUnlock[]
+  lexicon_terms         LexiconTerm[]
+  lexicon_term_knows    LexiconTermKnow[]
+  lexicon_term_uses     LexiconTermUse[]
   ask_moji_feedback     AskMojiFeedback[]
   page_comment_threads  PageCommentThread[]
   quiz_late_waivers     QuizLateWaiver[]
@@ -1159,7 +1089,8 @@ model ImportJob {
   // content is attributed to them.
   requested_by        String
   status              ImportJobStatus @default(PENDING)
-  // Coarse phase name: config | repositories | templates | content | modules | links.
+  // Coarse phase name: config | repositories | templates | lexicon | content | media |
+  // modules | links.
   // Null before the task starts and after it finishes.
   phase               String?
   // What the user asked to import — settings groups, per-repository ids and
@@ -1172,7 +1103,7 @@ model ImportJob {
   // { phases: { config: { status, summary?, note? },
   //             repositories | templates | pages | slides:
   //               { status, done, total, note? },
-  //             modules | links: { status, summary?, note? } },
+  //             lexicon | modules | links: { status, summary?, note? } },
   //   parts?: string[] }
   // status is pending | running | done | skipped | failed. `note` carries
   // transient state such as a GitHub rate-limit backoff, so a wait is visible
@@ -1255,8 +1186,9 @@ model Module {
   updated_at   DateTime @default(now()) @updatedAt
 
   classroom   Classroom    @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
-  items       ModuleItem[]
-  assignments Assignment[]
+  items         ModuleItem[]
+  assignments   Assignment[]
+  lexicon_terms LexiconTerm[]
 
   @@unique([classroom_id, title])
   @@index([classroom_id])
@@ -2172,6 +2104,7 @@ model Page {
   section_checks     PageSectionCheck[]
   section_unlocks    PageSectionUnlock[]
   comment_threads    PageCommentThread[]
+  lexicon_term_uses  LexiconTermUse[]
 
   @@unique([classroom_id, title])
   // The page's address on the public course site ({subdomain}/{slug}) and the
@@ -2346,6 +2279,78 @@ model PageCommentReaction {
   @@unique([comment_id, user_id, emoji])
   @@index([user_id])
   @@map("page_comment_reactions")
+}
+
+/// A term in a classroom's lexicon. Pages mark an occurrence with the `term`
+/// style, whose value is this row's id. `term` is unique per classroom
+/// whatever its case: a unique index on (classroom_id, lower(term)) that the
+/// migration adds by hand (Prisma cannot describe it). `related_ids` are the
+/// curated "See also" terms, ids in the same classroom (not a relation: a
+/// deleted term's id is dropped when read). Limits: LEXICON_LIMITS in
+/// @classmoji/utils.
+model LexiconTerm {
+  id            String   @id @default(uuid())
+  classroom_id  String
+  term          String
+  aliases       String[] @default([])
+  /// Plain text.
+  definition    String
+  /// Code, shown as written.
+  example       String?
+  module_id     String?
+  related_ids   String[] @default([])
+  created_by_id String?
+  updated_by_id String?
+  created_at    DateTime @default(now())
+  updated_at    DateTime @default(now()) @updatedAt
+
+  classroom  Classroom         @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  module     Module?           @relation(fields: [module_id], references: [id], onDelete: SetNull)
+  created_by User?             @relation("LexiconTermCreator", fields: [created_by_id], references: [id], onDelete: SetNull)
+  updated_by User?             @relation("LexiconTermUpdater", fields: [updated_by_id], references: [id], onDelete: SetNull)
+  knows      LexiconTermKnow[]
+  uses       LexiconTermUse[]
+
+  @@index([module_id])
+  @@index([created_by_id])
+  @@index([updated_by_id])
+  @@map("lexicon_terms")
+}
+
+/// A member's "Know it" tick on a lexicon term. `classroom_id` is the term's,
+/// copied from the term row.
+model LexiconTermKnow {
+  id           String   @id @default(uuid())
+  term_id      String
+  user_id      String
+  classroom_id String
+  known_at     DateTime @default(now())
+
+  term      LexiconTerm @relation(fields: [term_id], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  classroom Classroom   @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+
+  @@unique([term_id, user_id])
+  @@index([classroom_id, user_id])
+  @@index([user_id])
+  @@map("lexicon_term_knows")
+}
+
+/// A page that marks a lexicon term, derived from the page's content and
+/// rewritten for that page on every save. Feeds "Appears on" only.
+model LexiconTermUse {
+  term_id      String
+  page_id      String
+  classroom_id String
+
+  term      LexiconTerm @relation(fields: [term_id], references: [id], onDelete: Cascade)
+  page      Page        @relation(fields: [page_id], references: [id], onDelete: Cascade)
+  classroom Classroom   @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+
+  @@id([term_id, page_id])
+  @@index([page_id])
+  @@index([classroom_id])
+  @@map("lexicon_term_uses")
 }
 
 model SlideLink {

@@ -24,6 +24,7 @@ const STYLESHEETS = [
   require.resolve('@blocknote/mantine/style.css'),
   path.join(APP_DIR, 'styles/blocknote-overrides.css'),
   path.join(APP_DIR, 'styles/page-sections.css'),
+  path.join(APP_DIR, 'styles/lexicon.css'),
 ];
 
 let bundle: Promise<string> | null = null;
@@ -75,14 +76,20 @@ function editorBundle(): Promise<string> {
  */
 export async function mountEditor(
   page: Page,
-  { live = false, blocks }: { live?: boolean; blocks?: unknown[] } = {}
+  {
+    live = false,
+    blocks,
+    lexicon,
+    dark = false,
+  }: { live?: boolean; blocks?: unknown[]; lexicon?: unknown; dark?: boolean } = {}
 ): Promise<void> {
   if (!routed.has(page)) {
     routed.add(page);
     const code = await editorBundle();
     css ??= STYLESHEETS.map(file => readFileSync(file, 'utf-8')).join('\n');
     const html =
-      `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head>` +
+      `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style>` +
+      `<script>if (location.search.includes('dark=1')) document.documentElement.classList.add('dark');</script></head>` +
       `<body><div id="root"></div><script type="module" src="/editor.js"></script></body></html>`;
     await page.route(`${ORIGIN}/**`, route => {
       if (new URL(route.request().url()).pathname === '/editor.js')
@@ -93,6 +100,8 @@ export async function mountEditor(
   const query = new URLSearchParams();
   if (live) query.set('collab', '1');
   if (blocks) query.set('blocks', JSON.stringify(blocks));
+  if (lexicon) query.set('lexicon', JSON.stringify(lexicon));
+  if (dark) query.set('dark', '1');
   await page.goto(`${ORIGIN}/${query.size ? `?${query}` : ''}`);
   await page.waitForFunction(() => (window as unknown as { __ready?: boolean }).__ready === true);
   await page.locator('.bn-editor[contenteditable="true"]').waitFor();

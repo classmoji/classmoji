@@ -12,14 +12,14 @@ import type { ToolContext } from '../../mcp/registry.ts';
 
 const mocks = vi.hoisted(() => ({
   repositoryCreate: vi.fn(),
-  findByClassroomId: vi.fn(),
+  isClassroomTag: vi.fn(),
   saveManifest: vi.fn(),
   auditCreate: vi.fn(),
   createRepositoriesTrigger: vi.fn(),
   repositoryFindById: vi.fn(),
   setPublished: vi.fn(),
   findUsersByRole: vi.fn(),
-  findTeamsByTag: vi.fn(),
+  teamFindByTagId: vi.fn(),
   findGitReposByRepository: vi.fn(),
   moduleFindById: vi.fn(),
   classroomFindById: vi.fn(),
@@ -42,9 +42,9 @@ vi.mock('@classmoji/services', () => ({
       checkTemplate: (...a: unknown[]) => mocks.checkTemplate(...a),
     },
     organizationTag: {
-      findByClassroomId: (...a: unknown[]) => mocks.findByClassroomId(...a),
-      findTeamsByTag: (...a: unknown[]) => mocks.findTeamsByTag(...a),
+      isClassroomTag: (...a: unknown[]) => mocks.isClassroomTag(...a),
     },
+    team: { findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a) },
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
     gitRepo: { findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a) },
     module: { findById: (...a: unknown[]) => mocks.moduleFindById(...a) },
@@ -145,6 +145,12 @@ beforeEach(() => {
 
 const MODULE_ID = '22222222-2222-4222-8222-222222222222';
 
+const tagFkViolation = (index: string) =>
+  Object.assign(new Error('foreign key'), {
+    code: 'P2003',
+    meta: { driverAdapterError: { cause: { constraint: { index } } } },
+  });
+
 describe('repo_create', () => {
   const BASE = {
     classroom: 'org/cs1-w26',
@@ -196,18 +202,45 @@ describe('repo_create', () => {
   });
 
   it('refuses a tag_id that belongs to another classroom (S1)', async () => {
-    mocks.findByClassroomId.mockResolvedValue([{ id: 'tag-a' }, { id: 'tag-b' }]);
+    mocks.isClassroomTag.mockResolvedValue(false);
     await expect(
       repoCreateTool.handler(
         { ...BASE, type: 'GROUP', tag_id: '11111111-1111-1111-1111-111111111111' },
         CTX
       )
-    ).rejects.toMatchObject({ kind: 'not_found' });
+    ).rejects.toMatchObject({ kind: 'not_found', message: 'Tag not found in this classroom' });
+    expect(mocks.isClassroomTag).toHaveBeenCalledExactlyOnceWith(
+      '11111111-1111-1111-1111-111111111111',
+      'class-1'
+    );
     expect(mocks.repositoryCreate).not.toHaveBeenCalled();
   });
 
+  it('answers the tag foreign key refused at the write as the tool check does', async () => {
+    mocks.isClassroomTag.mockResolvedValue(true);
+    mocks.repositoryCreate.mockRejectedValue(tagFkViolation('repositories_tag_id_fkey'));
+    await expect(
+      repoCreateTool.handler({ ...BASE, type: 'GROUP', tag_id: 'tag-a' }, CTX)
+    ).rejects.toMatchObject({ kind: 'not_found', message: 'Tag not found in this classroom' });
+
+    // Another foreign key is not the tag: passed on as it is.
+    const other = tagFkViolation('repositories_classroom_id_fkey');
+    mocks.repositoryCreate.mockRejectedValue(other);
+    await expect(
+      repoCreateTool.handler({ ...BASE, type: 'GROUP', tag_id: 'tag-a' }, CTX)
+    ).rejects.toBe(other);
+  });
+
+  it('answers the service refusing the tag at the write as the tool check does', async () => {
+    mocks.isClassroomTag.mockResolvedValue(true);
+    mocks.repositoryCreate.mockRejectedValue(new Error('Tag not found in classroom'));
+    await expect(
+      repoCreateTool.handler({ ...BASE, type: 'GROUP', tag_id: 'tag-a' }, CTX)
+    ).rejects.toMatchObject({ kind: 'not_found', message: 'Tag not found in this classroom' });
+  });
+
   it('creates a GROUP container when the tag_id belongs to the classroom', async () => {
-    mocks.findByClassroomId.mockResolvedValue([{ id: 'tag-a' }]);
+    mocks.isClassroomTag.mockResolvedValue(true);
     mocks.repositoryCreate.mockResolvedValue({
       repository: {
         id: 'repo-g',
@@ -269,7 +302,7 @@ describe('repo_publish — publishing before students enrol', () => {
     mocks.repositoryFindById.mockResolvedValue(repositoryRow());
     mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: true });
     mocks.findUsersByRole.mockResolvedValue([]);
-    mocks.findTeamsByTag.mockResolvedValue([]);
+    mocks.teamFindByTagId.mockResolvedValue([]);
     mocks.findGitReposByRepository.mockResolvedValue([]);
     // Provisioning is fire-and-forget with a `.catch` attached, so the handle
     // has to be a real promise.
@@ -324,8 +357,59 @@ describe('repo_publish — publishing before students enrol', () => {
 
     await repoPublishTool.handler(PUBLISH_ARGS, CTX);
 
+    // The tag's teams are read inside the repository's own classroom.
+    expect(mocks.teamFindByTagId).toHaveBeenCalledExactlyOnceWith('class-1', 'tag-1');
     expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, 'class-1');
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+  });
+
+  it('refuses an instructor-assigned GROUP repo with no tag: nothing published, no row', async () => {
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: null })
+    );
+
+    await expect(repoPublishTool.handler(PUBLISH_ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message:
+        'Pick the team tag whose teams each get a repository: set tag_id with repo_update (see list_tags).',
+    });
+    expect(mocks.teamFindByTagId).not.toHaveBeenCalled();
+    expect(mocks.setPublished).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+  });
+
+  it('tells a published repo with no tag and no team repos to unpublish it before setting the tag', async () => {
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({
+        type: 'GROUP',
+        team_formation_mode: 'INSTRUCTOR',
+        tag_id: null,
+        is_published: true,
+      })
+    );
+
+    await expect(repoPublishTool.handler(PUBLISH_ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message:
+        'Pick the team tag whose teams each get a repository: unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again (repo_publish); students get a notice for the unpublish and again for the publish.',
+    });
+    expect(mocks.setPublished).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('republishes a repo with no tag whose team repos exist, as before', async () => {
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: null })
+    );
+    mocks.findGitReposByRepository.mockResolvedValue([{ id: 'gitrepo-1' }]);
+
+    const payload = parse(
+      (await repoPublishTool.handler(PUBLISH_ARGS, CTX)) as { content: Array<{ text: string }> }
+    );
+
+    expect(payload).toMatchObject({ success: true, is_published: true });
+    expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, 'class-1');
   });
 
   it('creates no repositories while every assignment on the repo is still to be released', async () => {
@@ -557,7 +641,9 @@ describe('repo_update', () => {
 
   beforeEach(() => {
     mocks.repositoryFindById.mockResolvedValue(storedRepo());
-    mocks.findByClassroomId.mockResolvedValue([{ id: TAG_ID, name: 'workshop-pairs' }]);
+    mocks.isClassroomTag.mockImplementation(
+      async (tagId: unknown, classroomId: unknown) => tagId === TAG_ID && classroomId === 'class-1'
+    );
     mocks.findDependents.mockResolvedValue(dependents());
     echoUpdate();
   });
@@ -623,6 +709,20 @@ describe('repo_update', () => {
       )
     ).rejects.toMatchObject({ kind: 'not_found', message: 'Tag not found in this classroom' });
     expect(mocks.repositoryUpdate).not.toHaveBeenCalled();
+  });
+
+  it('answers the tag foreign key refused at the write as the tool check does', async () => {
+    mocks.repositoryUpdate.mockRejectedValue(tagFkViolation('repositories_tag_id_fkey'));
+    await expect(
+      repoUpdateTool.handler({ ...BASE, team_formation_mode: 'INSTRUCTOR', tag_id: TAG_ID }, CTX)
+    ).rejects.toMatchObject({ kind: 'not_found', message: 'Tag not found in this classroom' });
+  });
+
+  it('answers the service refusing the tag at the write as the tool check does', async () => {
+    mocks.repositoryUpdate.mockRejectedValue(new Error('Tag not found in classroom'));
+    await expect(
+      repoUpdateTool.handler({ ...BASE, team_formation_mode: 'INSTRUCTOR', tag_id: TAG_ID }, CTX)
+    ).rejects.toMatchObject({ kind: 'not_found', message: 'Tag not found in this classroom' });
   });
 
   it('freezes structural fields once git repos exist', async () => {
@@ -1159,6 +1259,38 @@ describe('repo_sync', () => {
       action: 'UPDATE',
       data: { tool: 'repo_sync', repos_to_create: 2, assignments_to_add: 3 },
     });
+  });
+
+  const NO_TAG_TEAM_REPO = {
+    id: 'repo-1',
+    classroom_id: 'class-1',
+    title: 'Lab 1',
+    type: 'GROUP',
+    team_formation_mode: 'INSTRUCTOR',
+    tag_id: null,
+    is_published: true,
+  };
+
+  it('refuses an instructor-assigned team repo with no tag and no team repos: nothing synced, no row', async () => {
+    mocks.repositoryFindById.mockResolvedValue(NO_TAG_TEAM_REPO);
+    mocks.findGitReposByRepository.mockResolvedValue([]);
+
+    await expect(repoSyncTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message:
+        'Pick the team tag whose teams each get a repository: unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again (repo_publish); students get a notice for the unpublish and again for the publish.',
+    });
+    expect(mocks.syncRepository).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('syncs one with no tag whose team repos exist, as before', async () => {
+    mocks.repositoryFindById.mockResolvedValue(NO_TAG_TEAM_REPO);
+    mocks.findGitReposByRepository.mockResolvedValue([{ id: 'gitrepo-1' }]);
+
+    await repoSyncTool.handler(ARGS, CTX);
+
+    expect(mocks.syncRepository).toHaveBeenCalledTimes(1);
   });
 
   it('says so when nothing was missing, and writes no row (nothing changed)', async () => {

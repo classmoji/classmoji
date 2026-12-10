@@ -106,6 +106,7 @@ describe.skipIf(!RUN)('an import into a Free class copies everything, gates unch
           state: prepared.state,
           classroom: { id: classroomId, slug: `c-${classroomId.slice(0, 6)}` },
           gitOrgLogin: `fi-${suite}`,
+          target: { provider: 'GITHUB', organizationId: null },
           actor: { userId: owner, role: 'OWNER', tool: 'web:classroom.import' },
         });
       });

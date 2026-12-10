@@ -236,7 +236,7 @@ test.describe('Owner Classroom — create', () => {
     // The loader resolves to either the StepBasicInfo form or the "No GitHub
     // Organizations Available" warning depending on the mocked GitHub orgs.
     const nameField = page.getByText('Classroom Name');
-    const noOrgsWarning = page.getByText('No GitHub Organizations Available');
+    const noOrgsWarning = page.getByText('No Github Organizations Available');
     await expect(nameField.or(noOrgsWarning).first()).toBeVisible();
   });
 

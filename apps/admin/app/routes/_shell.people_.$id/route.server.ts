@@ -1,4 +1,5 @@
 import type { LoaderFunctionArgs } from 'react-router';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { prisma, requirePlatformAdmin } from '~/utils/db.server';
 import { auditView } from '~/utils/audit.server';
 import { auditTool, personHistoryText } from '~/utils/auditRows';
@@ -81,7 +82,7 @@ export async function loadPerson({ request, params }: LoaderFunctionArgs) {
       }),
       user.email
         ? prisma.classroomInvite.findMany({
-            where: { school_email: { equals: user.email, mode: 'insensitive' } },
+            where: { school_email: equalsIgnoringCase(user.email) },
             select: { created_at: true, classroom: { select: { slug: true, name: true } } },
           })
         : Promise.resolve([]),

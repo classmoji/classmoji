@@ -1,5 +1,7 @@
 import { defaultStyleSpecs } from '@blocknote/core';
 
+import { TERM_STYLE_TYPE } from './constants.ts';
+
 /**
  * Stored page content made to fit BlockNote's STOCK style rules, the rules
  * every page is judged by (`validatePageBlocks` in
@@ -18,8 +20,9 @@ import { defaultStyleSpecs } from '@blocknote/core';
  * - a text style `href` (a string): the run becomes a real link to that href
  *   (adjacent runs with the same href share one link); then the link rule
  *   above applies to it;
- * - any other style key BlockNote does not know: dropped, and styles that
- *   are not an object at all (an array) with it.
+ * - any other style key the page schema does not know (it knows BlockNote's
+ *   and the lexicon's `term`, which inline code does not exclude): dropped,
+ *   and styles that are not an object at all (an array) with it.
  *
  * A style whose value is falsy (`bold: false`) builds no mark, so it is no
  * conflict and is left as it is. Code blocks are not touched: their content
@@ -30,8 +33,14 @@ import { defaultStyleSpecs } from '@blocknote/core';
  * to a change are copied.
  */
 
-/** The style keys BlockNote's default (stock) schema knows. */
-const KNOWN_STYLES: ReadonlySet<string> = new Set(Object.keys(defaultStyleSpecs));
+/**
+ * The style keys the page schema knows: BlockNote's stock ones and the
+ * lexicon's term (which inline code does not exclude, so it is no conflict).
+ */
+const KNOWN_STYLES: ReadonlySet<string> = new Set([
+  ...Object.keys(defaultStyleSpecs),
+  TERM_STYLE_TYPE,
+]);
 
 /**
  * The marks stock `code` excludes besides itself and the link (pinned against

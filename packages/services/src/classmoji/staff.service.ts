@@ -37,6 +37,7 @@ import getPrisma, {
   whereGitUsername,
   type GitUsernameScope,
 } from '@classmoji/database';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { accountProviderId, scopeGitlabId, withLogin } from '@classmoji/utils';
 import { getGitProvider, ensureClassroomTeam } from '../git/index.ts';
 import type { GitLabProvider } from '../git/GitLabProvider.ts';
@@ -351,7 +352,7 @@ const addStaffMembership = async ({
     (await getPrisma().account.findFirst({
       where: {
         provider_id: providerId,
-        username: { equals: gitUser.login, mode: 'insensitive' },
+        username: equalsIgnoringCase(gitUser.login),
       },
       select: { id: true, account_id: true, user: { select: { id: true, name: true } } },
     }));
@@ -582,7 +583,7 @@ const addGitLabStaff = async ({
       where: {
         provider_id: 'gitlab',
         gitlab_instance_id: gitlabInstanceId,
-        username: { equals: gitlabUser.username, mode: 'insensitive' },
+        username: equalsIgnoringCase(gitlabUser.username),
         NOT: { account_id: gitlabId },
       },
       data: { username: null },

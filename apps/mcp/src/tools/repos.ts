@@ -69,7 +69,7 @@
 import { gitTermsFor } from '../resources/shape.ts';
 import { randomUUID } from 'node:crypto';
 import { ClassmojiService } from '@classmoji/services';
-import { gitUsername, studentReposDue } from '@classmoji/utils';
+import { gitUsername, needsTeamTag, studentReposDue } from '@classmoji/utils';
 import Tasks from '@classmoji/tasks';
 import {
   RepositorySyncNotFoundError,
@@ -196,7 +196,8 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
     'Works before anyone has enrolled — publishing an empty classroom marks the repo available ' +
     'and provisions nothing; students who join later get their repos on join. ' +
     'Re-publishing a previously published repo just restores visibility — use repo_sync to ' +
-    'backfill missing repositories.',
+    'backfill missing repositories. An instructor-assigned team repo needs a team tag (tag_id) ' +
+    'before its first team repositories: without one it is refused.',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -330,8 +331,18 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
       });
     }
 
-    // Instructor-assigned teams.
-    const teams = await ClassmojiService.organizationTag.findTeamsByTag(repository.tag_id!);
+    // Instructor-assigned teams. No team repos exist here (the re-publish
+    // above returned), so a repo with no tag is refused, nothing published.
+    if (await needsTeamTag(repository, () => existingRepos.length)) {
+      throw new ToolError(
+        'invalid_params',
+        teamTagAdvice(gitTermsFor(ctx).repo, repository.is_published)
+      );
+    }
+    const teams = await ClassmojiService.team.findByTagId(
+      repository.classroom_id,
+      repository.tag_id
+    );
 
     // No teams tagged yet — same pre-term staging case as INDIVIDUAL above.
     if (teams.length === 0) {
@@ -404,7 +415,8 @@ export const repoSyncTool: ToolDefinition<RepoSyncArgs> = {
     'assignment (published, or release_at passed) to existing student repositories that lack it ' +
     '(an issue in ISSUE mode, the submission row alone in REPO mode) and marks it published. ' +
     'Work runs in the background; the counts say what was queued. Refuses an unpublished repo: ' +
-    'publish it with repo_publish. Owner only.',
+    'publish it with repo_publish. Refuses an instructor-assigned team repo with no team tag ' +
+    '(tag_id) and no team repositories yet. Owner only.',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -422,6 +434,16 @@ export const repoSyncTool: ToolDefinition<RepoSyncArgs> = {
         `${terms.Repo} is not published, so it has nothing to sync. Publish it with repo_publish ` +
           `(that creates the student ${terms.repos}).`
       );
+    }
+    // An instructor-assigned team repo with no tag and no team repos has none
+    // to make (needsTeamTag, as repo_publish). With team repos it syncs: they
+    // get the released assignments, and no new ones are made.
+    const teamRepos = () =>
+      ClassmojiService.gitRepo
+        .findByRepository(classroomSlugOf(ctx), repository.id)
+        .then(repos => repos.length);
+    if (await needsTeamTag(repository, teamRepos)) {
+      throw new ToolError('invalid_params', teamTagAdvice(terms.repo, true));
     }
 
     let result: Awaited<ReturnType<typeof syncRepository>>;
@@ -608,13 +630,13 @@ export const repoCreateTool: ToolDefinition<RepoCreateArgs> = {
     const type = args.type ?? 'INDIVIDUAL';
     const teamMode = args.team_formation_mode ?? 'INSTRUCTOR';
 
-    // S1 for the other cross-record reference: a supplied tag must belong to THIS
-    // classroom (Tag has no findById — validate via the classroom-scoped list).
-    if (args.tag_id) {
-      const tags = await ClassmojiService.organizationTag.findByClassroomId(classroom.classroomId);
-      if (!tags.some(t => t.id === args.tag_id)) {
-        throw scopedNotFound('Tag');
-      }
+    // S1 for the other cross-record reference: a supplied tag must be one of
+    // THIS classroom's tags (the one tag rule, organizationTag.isClassroomTag).
+    if (
+      args.tag_id &&
+      !(await ClassmojiService.organizationTag.isClassroomTag(args.tag_id, classroom.classroomId))
+    ) {
+      throw scopedNotFound('Tag');
     }
 
     // Mirror the web superRefine: instructor-assigned GROUP teams need a tag.
@@ -671,6 +693,7 @@ export const repoCreateTool: ToolDefinition<RepoCreateArgs> = {
         serviceActor(ctx, 'repo_create')
       ));
     } catch (error) {
+      if (isTagGone(error)) throw scopedNotFound('Tag');
       if (isUniqueTitleViolation(error)) {
         throw new ToolError(
           'invalid_params',
@@ -700,11 +723,42 @@ export const repoCreateTool: ToolDefinition<RepoCreateArgs> = {
 // ─── repo_update / repo_delete (issue #457) ─────────────────────────────────
 
 /**
+ * The answer when publish or sync refuses a repo for its missing team tag
+ * (needsTeamTag). repo_update refuses a tag_id change while the repo is
+ * published, so a published repo is unpublished first.
+ */
+function teamTagAdvice(repo: string, published: boolean): string {
+  return (
+    `Pick the team tag whose teams each get a ${repo}: ` +
+    (published
+      ? 'unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again ' +
+        '(repo_publish); students get a notice for the unpublish and again for the publish.'
+      : 'set tag_id with repo_update (see list_tags).')
+  );
+}
+
+/**
  * The scoped service writes throw this when the row is gone by the time the
  * write runs (deleted between the S1 load and the write).
  */
 function isRepoGone(error: unknown): boolean {
   return error instanceof Error && error.message === 'Repository not found in classroom';
+}
+
+/**
+ * The tag is not one of the classroom's at the write: the repository service
+ * refuses it, or the database refuses the repository's tag foreign key
+ * (P2003 on `repositories_tag_id_fkey`, the tag deleted after the service's
+ * check). Answered as the tool's own check answers it.
+ */
+function isTagGone(error: unknown): boolean {
+  if (error instanceof Error && error.message === 'Tag not found in classroom') return true;
+  const { code, meta } = (error ?? {}) as {
+    code?: unknown;
+    meta?: { driverAdapterError?: { cause?: { constraint?: { index?: unknown } } } };
+  };
+  if (code !== 'P2003') return false;
+  return meta?.driverAdapterError?.cause?.constraint?.index === 'repositories_tag_id_fkey';
 }
 
 /** Load the dependents of a repository already verified to be in the classroom. */
@@ -841,11 +895,11 @@ export const repoUpdateTool: ToolDefinition<RepoUpdateArgs> = {
     const repository = await loadRepositoryInClassroom(args.repository_id, ctx);
 
     // S1 for the cross-record reference, exactly as repo_create checks it.
-    if (args.tag_id) {
-      const tags = await ClassmojiService.organizationTag.findByClassroomId(classroom.classroomId);
-      if (!tags.some(t => t.id === args.tag_id)) {
-        throw scopedNotFound('Tag');
-      }
+    if (
+      args.tag_id &&
+      !(await ClassmojiService.organizationTag.isClassroomTag(args.tag_id, classroom.classroomId))
+    ) {
+      throw scopedNotFound('Tag');
     }
 
     const patch: Partial<Record<RepoPatchField, PatchValue>> = {};
@@ -960,6 +1014,7 @@ export const repoUpdateTool: ToolDefinition<RepoUpdateArgs> = {
       noteServiceAudit(ctx, result.audit);
     } catch (error) {
       if (isRepoGone(error)) throw scopedNotFound('Repo');
+      if (isTagGone(error)) throw scopedNotFound('Tag');
       throw error;
     }
     // Reachable: update() re-reads the row after writing it, and a delete can

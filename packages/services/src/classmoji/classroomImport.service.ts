@@ -2,8 +2,9 @@
  * Class-to-class import into a new classroom, shared by both create paths
  * (Github and GitLab): copy settings, repositories (+ assignments, quizzes),
  * the quizzes in no module and forms (their definitions and assignments, never
- * their responses), and hand content, template copies, modules and the links
- * between coursework and content to the `classroom-import` background task
+ * their responses), and hand the lexicon, content, template copies, modules
+ * and the links between coursework and content to the `classroom-import`
+ * background task
  * (the links both of whose ends this request copied are copied here too, so
  * they arrive even when no background run copies links).
  *
@@ -13,7 +14,14 @@
  */
 import { tasks } from '@trigger.dev/sdk';
 import getPrisma from '@classmoji/database';
-import { importCopiesQuizzes, quizzesToImport } from '@classmoji/utils';
+import {
+  importCopiesQuizzes,
+  projectTemplateNotes,
+  quizzesLeftBehind,
+  quizzesToImport,
+  titleToIdentifier,
+  type ImportTargetOrganization,
+} from '@classmoji/utils';
 import { describeTokenMintError, getGitProvider } from '../git/index.ts';
 // Background work needs Trigger.dev; without it the async phases can't run.
 import { isTriggerConfigured } from '../helper/triggerConfig.ts';
@@ -27,10 +35,12 @@ import {
   buildSummaryParts,
   FORM_SCOPE_WIDENED_NOTE,
   FREE_PLAN_COPY_NOTE,
+  LEXICON_LEFT_NOTE,
   SOURCE_SETTINGS_MISSING_NOTE,
   importFinishedAuditData,
   isImportNote,
   MODULE_ORDER_WARNING,
+  quizzesLeftBehindNote,
   withCounts,
   withIdMaps,
   type ImportPhaseCounts,
@@ -61,6 +71,8 @@ import {
 } from './classroomImportRequest.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
 import { loadImportSource } from './classroomCreateOptions.service.ts';
+import { importPlanLines, lexiconLeftNoteDue } from './importPlanLines.ts';
+import { groupTemplateRefs } from '@classmoji/utils/import-templates';
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as entitlementService from './entitlement.service.ts';
 import * as formImportService from './formImport.service.ts';
@@ -69,7 +81,6 @@ import * as repositoryImportService from './repositoryImport.service.ts';
 import { PLAN_CONTENT_LIMITS } from './planLimits.ts';
 import { userIsPro } from './planOwner.service.ts';
 import { getProStateForClassroomId } from './subscription.service.ts';
-import * as templateImportService from './templateImport.service.ts';
 
 /** The refusal for a source the creator may not use, or a request of the wrong shape. */
 const SOURCE_REFUSAL = 'You must own or teach the source classroom to import from it';
@@ -77,6 +88,17 @@ const SOURCE_REFUSAL = 'You must own or teach the source classroom to import fro
 /** The warning when part of an import needs the background service and it is not configured. */
 export const BACKGROUND_UNAVAILABLE_WARNING =
   'background import service unavailable — import not started';
+
+/**
+ * The new classroom as the plan reads it: its provider and organization row
+ * (`ImportTargetOrganization`, null when not recorded yet), and the login the
+ * template copies go to (the Github organization, or the Gitlab group's path).
+ */
+export type ImportPlanTarget = ImportTargetOrganization & { login: string };
+
+/** The warning for requested repositories that are not the source's (the plan says it too). */
+export const REPOSITORIES_OUTSIDE_SOURCE_WARNING =
+  'repositories outside the source classroom were skipped';
 
 /** The warning for links this request could not copy and no run will. */
 const LINK_COPY_FAILED = 'link copy failed';
@@ -318,16 +340,20 @@ export async function prepare(
 /**
  * The phases an import hands to the background task, from what it copies:
  * template copies only when repositories were actually cloned (there is
- * nothing to duplicate or relink otherwise), pages, decks and modules
- * whenever they were asked for. The media library's phase has no switch of
- * its own: it comes with the pages or decks (`run` sizes it from the source's
- * library), so it never starts a run alone.
+ * nothing to duplicate or relink otherwise), the lexicon only from a source
+ * with terms (`sourceHasTerms`), pages, decks and modules whenever they were
+ * asked for. The media library's phase has no switch of its own: it comes
+ * with the pages or decks (`run` sizes it from the source's library), so it
+ * never starts a run alone. The plan and the commit both read it, so the dry
+ * run predicts the job.
  */
 export const backgroundPhases = (
   contentSelections: Record<string, boolean>,
-  repositoriesCopied: number
+  repositoriesCopied: number,
+  sourceHasTerms: boolean
 ) => ({
   templates: !!contentSelections.duplicateTemplates && repositoriesCopied > 0,
+  lexicon: !!contentSelections.lexicon && sourceHasTerms,
   pages: !!contentSelections.pages,
   slides: !!contentSelections.slides,
   modules: !!contentSelections.modules,
@@ -413,6 +439,11 @@ export interface ImportPlan {
     /** The source's slide decks, copied in the background. */
     slides: number;
     /**
+     * The source's lexicon terms, copied in the background (a term of the
+     * same name the new class holds by then is used instead of a copy).
+     */
+    lexiconTerms: number;
+    /**
      * The files of the source's media library (`libraryRowsWhere`: READY, not
      * deleted), which the background's media phase copies after the pages or
      * decks: none when neither is copied.
@@ -434,7 +465,19 @@ export interface ImportPlan {
   };
   /**
    * The notes `prepare` made (the API keys left out, a source it cannot
-   * read), and the background's unavailability when part of it needs it.
+   * read), those the commit adds that can be known now (the Free plan, a
+   * source without settings, `REPOSITORIES_OUTSIDE_SOURCE_WARNING`, a project
+   * template that may not work in the new classroom's organization:
+   * `projectTemplateNotes`; the quizzes the selection leaves behind:
+   * `quizzesLeftBehindNote`; the term marks of pages copied without the
+   * lexicon: `LEXICON_LEFT_NOTE`), then, when the template copies read templates
+   * through an installation, `TEMPLATE_COPY_PLAN_NOTE` (the plan's only line
+   * the commit never carries, first so a cut to the first 50 keeps it), the
+   * template copies' warnings the database can tell (`templateCopyForecast`),
+   * and the background's unavailability when part of it needs it. In the
+   * order the commit's warnings take. Not known here: the note on forms whose
+   * peer review scope is widened (`FORM_SCOPE_WIDENED_NOTE`), which needs the
+   * forms' scopes read.
    */
   warnings: string[];
   /** Whether part of the import would run in the background after the create. */
@@ -453,10 +496,15 @@ export interface ImportPlan {
  * including Media files). Null when
  * nothing is imported; the refusal `prepare` gives when the source can no
  * longer be read.
+ *
+ * `target` is the new classroom's provider and organization row (null when
+ * the organization is not recorded yet), for the project template notes, and
+ * its login, for the template copies' warnings.
  */
 export async function planImport(
   state: ImportRequestState,
-  userId: string
+  userId: string,
+  target: ImportPlanTarget
 ): Promise<{ error: string } | { plan: ImportPlan | null }> {
   // A programmer error, as in `run`: the state's checks were another user's.
   // The source is read for this user below, so a state naming a classroom
@@ -486,7 +534,9 @@ export async function planImport(
   // only by the background run: none where it cannot run.
   const backgroundAvailable = isTriggerConfigured();
   const inBackground = (selected: boolean | undefined) => backgroundAvailable && !!selected;
-  const runsInBackground = Object.values(backgroundPhases(content, picked.length)).some(Boolean);
+  const runsInBackground = Object.values(
+    backgroundPhases(content, picked.length, source._count.lexicon_terms > 0)
+  ).some(Boolean);
   // The media phase comes with the pages or decks (`run` sizes it so).
   const mediaFiles =
     inBackground(content.pages) || inBackground(content.slides)
@@ -502,21 +552,24 @@ export async function planImport(
         forms: !!content.forms,
       });
 
+  // What the quiz count reads; the quizzes it leaves behind are read from the same.
+  const quizSelection = {
+    source,
+    selectedModules: new Map(
+      picked.map(p => [p.repository.id, { includeQuizzes: p.includeQuizzes }])
+    ),
+    quizzesOffered,
+    modulesSelected: inBackground(content.modules),
+    featuresSelected: !!settings.features,
+  };
   const counts: ImportPlan['counts'] = {
     repositories: picked.length,
     repositoryAssignments: picked.reduce((sum, p) => sum + p.repository._count.assignments, 0),
-    quizzes: quizzesToImport({
-      source,
-      selectedModules: new Map(
-        picked.map(p => [p.repository.id, { includeQuizzes: p.includeQuizzes }])
-      ),
-      quizzesOffered,
-      modulesSelected: inBackground(content.modules),
-      featuresSelected: !!settings.features,
-    }),
+    quizzes: quizzesToImport(quizSelection),
     forms: counted(content.forms, source._count.forms),
     pages: counted(inBackground(content.pages), source._count.pages),
     slides: counted(inBackground(content.slides), source._count.slides),
+    lexiconTerms: counted(inBackground(content.lexicon), source._count.lexicon_terms),
     mediaFiles,
     modules,
     calendarEvents: counted(settings.calendar, source._count.calendar_events),
@@ -542,6 +595,36 @@ export async function planImport(
       })
     : null;
   const sourceSettingsMissing = settingsAsked && !sourceSettings;
+  // The picked team repositories with a project template, under the titles
+  // their copies take (`cloneRepository`), as `run` names them.
+  const templateNotes = projectTemplateNotes({
+    sourceOrganizationId: source.git_organization?.id ?? null,
+    target,
+    repositories: picked.map(({ repository }) => ({
+      title: titleToIdentifier(repository.title),
+      type: repository.type,
+      hasProjectTemplate: repository.has_project_template,
+    })),
+  });
+  // The lines the create wizard's Review step shows too (`importPlanLines`):
+  // the quizzes this selection leaves behind and what would bring them, by
+  // the Modules switch as chosen (where the background cannot run, its own
+  // warning says so), as `run` says it; and where the template copies run,
+  // their lines (the plan's own one first, then the templates no
+  // installation reads, by the phase's own rule).
+  const planLines = importPlanLines({
+    source,
+    selectedModules: quizSelection.selectedModules,
+    quizzesOffered,
+    backgroundAvailable,
+    featuresSelected: !!settings.features,
+    modulesSelected: !!content.modules,
+    duplicateTemplates: !!content.duplicateTemplates,
+    pagesSelected: !!content.pages,
+    lexiconSelected: !!content.lexicon,
+    sourceOrg: source.git_organization ?? null,
+    targetOrg: { provider: target.provider, login: target.login },
+  });
   const askMojiCopiedOn = !!settings.features && sourceSettings?.syllabus_bot_enabled === true;
   const freeLimits = PLAN_CONTENT_LIMITS.FREE;
   const needsPro =
@@ -580,12 +663,76 @@ export async function planImport(
         ...(freePlanNote ? [FREE_PLAN_COPY_NOTE] : []),
         ...state.importWarnings,
         ...(sourceSettingsMissing ? [SOURCE_SETTINGS_MISSING_NOTE] : []),
+        ...(state.requestedRepos.length > picked.length
+          ? [REPOSITORIES_OUTSIDE_SOURCE_WARNING]
+          : []),
+        ...templateNotes,
+        ...(planLines.quizzesLeft ? [planLines.quizzesLeft] : []),
+        ...(planLines.lexiconLeft ? [planLines.lexiconLeft] : []),
+        // The general line first, so a cut to the first 50 keeps it.
+        ...(planLines.templateNote ? [planLines.templateNote] : []),
+        ...planLines.templateLines,
         ...(runsInBackground && !backgroundAvailable ? [BACKGROUND_UNAVAILABLE_WARNING] : []),
       ],
       runsInBackground,
       backgroundAvailable,
     },
   };
+}
+
+/**
+ * The quizzes-left note of a committed import, from what the person asked for
+ * (`repositories` before a refused quiz copy cleared their quiz flags, and the
+ * Modules switch) and what was copied. Its causes are `quizzesLeftBehind`'s,
+ * counted as if quizzes were on; when quizzes were asked for and none were
+ * copied, those the selection would have copied get the real reason:
+ *   - `lookupFailed`: the copy could not tell whether the new class takes
+ *     quizzes, so it copied none ("could not be copied");
+ *   - `switchCopiedOff`: the features settings copied the source's switch,
+ *     which is off (the plan's own clause, so plan and commit agree);
+ *   - otherwise the new class has quizzes switched off.
+ * Where nothing failed this is the plan's note. Pure: the commit passes what
+ * it read.
+ */
+export function quizzesLeftForCommit({
+  source,
+  repositories,
+  modulesSelected,
+  quizzesCopied,
+  lookupFailed,
+  switchCopiedOff,
+}: {
+  source: Parameters<typeof quizzesLeftBehind>[0]['source'];
+  repositories: ReadonlyArray<{ id: string; includeQuizzes?: unknown }>;
+  modulesSelected: boolean;
+  quizzesCopied: boolean;
+  lookupFailed: boolean;
+  switchCopiedOff: boolean;
+}): string | null {
+  const selection = {
+    source,
+    selectedModules: new Map(
+      repositories.map(r => [r.id, { includeQuizzes: r.includeQuizzes === true }])
+    ),
+    quizzesOffered: true,
+    modulesSelected,
+    // As if quizzes were on: the reason they were not is named below.
+    featuresSelected: false,
+  };
+  const left = quizzesLeftBehind(selection);
+  if (!left) return null;
+  const askedFor = modulesSelected || repositories.some(r => r.includeQuizzes === true);
+  // Nothing asked for quizzes: none were to be copied, yet the copied switch
+  // still keeps off what the other causes' advice would bring, as the plan
+  // says (`quizzesLeftBehind`'s `sourceSwitchOff`).
+  if (!askedFor) return quizzesLeftBehindNote({ ...left, sourceSwitchOff: switchCopiedOff });
+  if (quizzesCopied) return quizzesLeftBehindNote(left);
+  const kept = quizzesToImport(selection);
+  if (lookupFailed) return quizzesLeftBehindNote({ ...left, notCopied: kept });
+  if (switchCopiedOff) {
+    return quizzesLeftBehindNote({ ...left, switchedOff: kept, sourceSwitchOff: true });
+  }
+  return quizzesLeftBehindNote({ ...left, classSwitchedOff: kept });
 }
 
 export interface ImportRunResult {
@@ -611,17 +758,22 @@ export interface ImportRunResult {
  * for that actor, which its payload carries; a job this call itself ends
  * FAILED (no worker, or the hand-off failed) gets the same row here, since no
  * run will.
+ *
+ * `target` is the new classroom's provider and organization row, for the
+ * project template notes (`projectTemplateNotes`), as the plan reads them.
  */
 export async function run({
   state,
   classroom,
   gitOrgLogin,
+  target,
   actor,
   beforeBackground,
 }: {
   state: ImportRequestState;
   classroom: { id: string; slug: string };
   gitOrgLogin: string;
+  target: ImportTargetOrganization;
   actor: AuditActor;
   beforeBackground?: () => Promise<void>;
 }): Promise<ImportRunResult> {
@@ -668,6 +820,10 @@ export async function run({
     quizzes: 0,
     idMap: {},
   };
+  /** The quizzes the modules phase brings beyond those this request copies. */
+  let quizzesWithModules = 0;
+  /** Whether the background run was handed the job (so its modules phase runs). */
+  let handedOff = false;
   /**
    * The background run copies pages, decks or modules: its last phase copies
    * every link between coursework and content, and every calendar link, once
@@ -683,6 +839,14 @@ export async function run({
   let linkCopyFailed = false;
   /** Whether this request's own ordering failed (the links phase may redo it). */
   let moduleOrderFailed = false;
+  /**
+   * The source's lexicon terms, read when the Lexicon switch is on: the
+   * lexicon phase runs only for a source with some (`backgroundPhases`).
+   * Null when the read failed: the phase runs then, and copies what there is.
+   */
+  let sourceTerms: number | null = 0;
+  /** The source's pages, when the lexicon note read them (reused to size the bar). */
+  let sourcePageCount: number | null = null;
 
   if (importRequested && sourceClassroomId) {
     if (anyConfigSelected) {
@@ -714,9 +878,14 @@ export async function run({
       );
       repoConfigs = requestedRepos.filter(r => sourceRepoIds.has(r.id));
       if (repoConfigs.length !== requestedRepos.length) {
-        importWarnings.push('repositories outside the source classroom were skipped');
+        importWarnings.push(REPOSITORIES_OUTSIDE_SOURCE_WARNING);
       }
     }
+
+    // What the person asked for, before a refused quiz copy clears the flags
+    // below: the quizzes-left note is built from it.
+    const askedRepos = repoConfigs;
+    let quizLookupFailed = false;
 
     // Quizzes are copied where the quiz runtime is configured and the new
     // classroom does not switch them off (`quizzesCopyable`), on any plan: a
@@ -732,6 +901,7 @@ export async function run({
     if (repoConfigs.some(r => r.includeQuizzes === true) || contentSelections.modules) {
       copyQuizzes = await quizzesCopyable(classroom.id).catch((error: unknown) => {
         console.error('Quiz copy lookup failed; copying no quizzes:', error);
+        quizLookupFailed = true;
         return false;
       });
     }
@@ -755,6 +925,97 @@ export async function run({
       }
     }
 
+    // A copied team repository keeps its Github Project template: said once
+    // when the new classroom is in another organization (`projectTemplateNotes`,
+    // the rule the plan reads). Before the job row is written below, so the
+    // banner and the job tools show it. The source's organization is read only
+    // when a copied team repository has a template.
+    const copiedWithTemplate = (importResult?.repositories ?? []).filter(
+      r => r.type === 'GROUP' && !!r.project_template_id
+    );
+    if (copiedWithTemplate.length > 0) {
+      // A failed read counts as another organization: a note too many rather
+      // than a board missing with no word.
+      const source = await getPrisma()
+        .classroom.findUnique({
+          where: { id: sourceClassroomId },
+          select: { git_org_id: true },
+        })
+        .catch((error: unknown) => {
+          console.error('Source organization lookup for the project template notes failed:', error);
+          return null;
+        });
+      importWarnings.push(
+        ...projectTemplateNotes({
+          sourceOrganizationId: source?.git_org_id ?? null,
+          target,
+          repositories: copiedWithTemplate.map(r => ({
+            title: r.title,
+            type: r.type,
+            hasProjectTemplate: true,
+          })),
+        })
+      );
+    }
+
+    // The source's quizzes this import leaves behind, said once with what
+    // would bring them: from what the person asked for and what was copied
+    // (`quizzesLeftForCommit`; the plan's note where nothing failed). A failed
+    // read of the source says nothing: the note only explains.
+    if (entitlementService.isQuizRuntimeConfigured()) {
+      const source = await loadImportSource(user.id, sourceClassroomId).catch((error: unknown) => {
+        console.error('Source read for the quizzes-left note failed:', error);
+        return null;
+      });
+      const note = quizzesLeftForCommit({
+        source,
+        repositories: askedRepos,
+        modulesSelected: !!contentSelections.modules,
+        quizzesCopied: copyQuizzes,
+        lookupFailed: quizLookupFailed,
+        switchCopiedOff:
+          !!configSelections.features &&
+          source?.quizzes_enabled === false &&
+          (configSummary?.settings_fields.includes('quizzes_enabled') ?? false),
+      });
+      if (note) importWarnings.push(note);
+    }
+
+    // The source's lexicon, read once for its two rules. With the switch on,
+    // the phase runs only for a source with terms. With it off, pages copied
+    // lose their term marks (the content phase drops them), said by the
+    // plan's rule (`lexiconLeftNoteDue`); a failed read says nothing there:
+    // the note only explains.
+    if (contentSelections.lexicon) {
+      sourceTerms = await getPrisma()
+        .lexiconTerm.count({ where: { classroom_id: sourceClassroomId } })
+        .catch((error: unknown) => {
+          console.error('Term count for the lexicon phase failed:', error);
+          return null;
+        });
+    } else if (contentSelections.pages && isTriggerConfigured()) {
+      const counts = await Promise.all([
+        getPrisma().lexiconTerm.count({ where: { classroom_id: sourceClassroomId } }),
+        getPrisma().page.count({ where: { classroom_id: sourceClassroomId } }),
+      ]).catch((error: unknown) => {
+        console.error('Counts for the lexicon note failed:', error);
+        return null;
+      });
+      if (counts) sourcePageCount = counts[1];
+      if (
+        counts &&
+        lexiconLeftNoteDue({
+          backgroundAvailable: isTriggerConfigured(),
+          pagesSelected: !!contentSelections.pages,
+          lexiconSelected: !!contentSelections.lexicon,
+          sourceTerms: counts[0],
+          sourcePages: counts[1],
+        })
+      ) {
+        importWarnings.push(LEXICON_LEFT_NOTE);
+      }
+    }
+
     // The quizzes in no module (no assignment), wherever quizzes are copied,
     // by the modules phase's rule (`importBringsQuiz`): all but those of a
     // repository picked without its quizzes (the same list the modules phase
@@ -775,6 +1036,23 @@ export async function run({
         console.error('Error importing quizzes in no module:', error);
         importWarnings.push('quiz copy failed');
       }
+    }
+
+    // The quizzes the modules bring beyond those copied above, by the modules
+    // phase's rule, so the answer accounts for every quiz the job ends with.
+    // A failed count says nothing of them.
+    if (copyQuizzes && contentSelections.modules) {
+      quizzesWithModules = await classroomConfigImportService
+        .quizzesModulesBring(sourceClassroomId, {
+          alreadyCopied: { ...importResult?.idMaps.quizzes, ...noModuleQuizzes.idMap },
+          declinedQuizRepositoryIds: repoConfigs
+            .filter(r => r.includeQuizzes !== true)
+            .map(r => r.id),
+        })
+        .catch((error: unknown) => {
+          console.error('Count of the quizzes the modules bring failed:', error);
+          return 0;
+        });
     }
 
     // Forms after the repositories: a peer review scoped to a repository maps
@@ -902,14 +1180,19 @@ export async function run({
   // ── Hand the GitHub-bound phases to the background task ────────────────────
   const {
     templates: wantsTemplates,
+    lexicon: wantsLexicon,
     pages: wantsPages,
     slides: wantsSlides,
     modules: wantsModules,
-  } = backgroundPhases(contentSelections, importResult?.repositories.length ?? 0);
+  } = backgroundPhases(
+    contentSelections,
+    importResult?.repositories.length ?? 0,
+    sourceTerms !== 0
+  );
   const hasBackgroundWork =
     importRequested &&
     !!sourceClassroomId &&
-    (wantsTemplates || wantsPages || wantsSlides || wantsModules);
+    (wantsTemplates || wantsLexicon || wantsPages || wantsSlides || wantsModules);
 
   /** What THIS request imported — seeded onto the job so the final line is whole. */
   const syncCounts: ImportSummaryCounts = {
@@ -937,7 +1220,8 @@ export async function run({
     // re-reports the real total when each phase begins.
     const [sourcePages, sourceSlides, sourceMedia, templateRows] = await Promise.all([
       wantsPages
-        ? getPrisma().page.count({ where: { classroom_id: sourceClassroomId } })
+        ? (sourcePageCount ??
+          getPrisma().page.count({ where: { classroom_id: sourceClassroomId } }))
         : Promise.resolve(0),
       wantsSlides
         ? getPrisma().slide.count({ where: { classroom_id: sourceClassroomId } })
@@ -964,6 +1248,8 @@ export async function run({
       repositories: repoConfigs.length > 0,
       forms: formsCopied,
       templates: wantsTemplates,
+      // Before the content: the pushed pages name the copied terms.
+      lexicon: wantsLexicon,
       pages: wantsPages,
       slides: wantsSlides,
       // After the content, which copies the files it references; a source with
@@ -977,7 +1263,7 @@ export async function run({
       repositories: importResult?.repositories.length ?? 0,
       forms: formResult?.forms ?? 0,
       // Distinct templates, not rows: several assignments commonly share one.
-      templates: templateImportService.groupTemplateRefs(templateRows, gitOrg.login).length,
+      templates: groupTemplateRefs(templateRows, gitOrg.login).length,
       pages: sourcePages,
       slides: sourceSlides,
       media: sourceMedia,
@@ -1087,6 +1373,7 @@ export async function run({
           importJobId: job.id,
           auditActor: actor,
         } satisfies ClassroomImportPayload);
+        handedOff = true;
       }
     } catch (error: unknown) {
       // The classroom itself is fine and everything synchronous already landed,
@@ -1126,6 +1413,13 @@ export async function run({
     syncParts.length > 0
       ? `Classroom created with ${syncParts.join(', ')} imported!`
       : 'Classroom created successfully!';
+  // The quiz count above is what this request copied; the modules bring the
+  // rest, which the finished job counts too. Said only when they will run.
+  if (handedOff && wantsModules && quizzesWithModules > 0) {
+    successMessage +=
+      ` The modules bring ${quizzesWithModules}${syncCounts.quizzes ? ' more' : ''} ` +
+      `${quizzesWithModules === 1 ? 'quiz' : 'quizzes'}.`;
+  }
   // Stated outright, not folded into the generic "N items skipped" count: the
   // user selected content that will not be there, and has to know why.
   if (githubUnavailableNote) {
@@ -1302,6 +1596,17 @@ export const agentText = (value: string, max: number) =>
     max
   );
 
+/**
+ * An import's warnings as an agent is handed them outside the job view (the
+ * create's dry run and its committed answer): the first
+ * `AGENT_JOB_WARNINGS_MAX`, each through `agentText` to
+ * `AGENT_JOB_WARNING_MAX_CHARS`.
+ */
+export const agentWarnings = (warnings: readonly string[]): string[] =>
+  warnings
+    .slice(0, AGENT_JOB_WARNINGS_MAX)
+    .map(warning => agentText(warning, AGENT_JOB_WARNING_MAX_CHARS));
+
 /** The counts an agent is shown (`ImportSummaryCounts`), by name. */
 const AGENT_JOB_COUNT_KEYS = [
   'repositories',
@@ -1313,6 +1618,7 @@ const AGENT_JOB_COUNT_KEYS = [
   'calendar_events',
   'pages',
   'slides',
+  'lexicon_terms',
   'modules',
   'media_files',
   'duplicated_templates',

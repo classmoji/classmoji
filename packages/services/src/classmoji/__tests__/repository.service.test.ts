@@ -505,6 +505,18 @@ describe('updateFromForm', () => {
     expect(updateMany).not.toHaveBeenCalled();
   });
 
+  it('refuses a tag that is not a string the same way, and writes nothing', async () => {
+    tagFindFirst.mockResolvedValue({ id: 'tag-1' });
+
+    for (const tag of [42, ['tag-1'], { id: 'tag-1' }, true]) {
+      await expect(
+        updateFromForm({ ...FORM_BODY, tag } as never, 'classroom-1', null)
+      ).rejects.toThrow('Tag not found in classroom');
+    }
+    expect(tagFindFirst).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
   it('leaves the tag alone for an INDIVIDUAL repository, as the form always has', async () => {
     updateMany.mockResolvedValue({ count: 1 });
     findFirst.mockResolvedValue({ id: 'repo-1' });

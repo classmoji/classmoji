@@ -12,6 +12,7 @@ import {
   shouldCreatePrivateContentRepo,
 } from './contentDelivery.service.ts';
 import { indexOneFile } from './contentIndex.service.ts';
+import { recordTermUsesFromContent } from './lexicon.service.ts';
 import * as contentManifestService from './contentManifest.service.ts';
 import * as notificationService from './notification.service.ts';
 import { assertCanCreateContent } from './planLimits.ts';
@@ -100,14 +101,38 @@ export function isPageSlugConflict(error: unknown): boolean {
  * A base that lands on a RESERVED_PAGE_SLUGS entry is skipped rather than
  * offered: `{subdomain}/app` and `{subdomain}/schedule` belong to the platform,
  * so a page titled "Schedule" starts at `schedule-2`.
+ *
+ * `keep` is a slug the page already holds elsewhere: an imported page's
+ * slug in its source classroom. It goes first, so the copy keeps its address
+ * (`{subdomain}/{slug}`) wherever the target leaves it free, and only a taken
+ * one falls back to the title's candidates. A title can differ from the slug
+ * it was created with (a renamed page keeps its slug), so without it a copy
+ * of a renamed page got a new address. Empty or reserved, it is not offered.
+ *
+ * `avoid` holds the slugs the other pages of the same import keep. The title's
+ * candidates in it go last, so a page that falls back never takes the address
+ * a page imported after it would keep. Last rather than dropped: a title whose
+ * every other candidate is taken still gets one, as it did before.
  */
-export function pageSlugCandidates(title: string): string[] {
+export function pageSlugCandidates(title: string, { keep, avoid }: PageSlugOptions = {}): string[] {
+  const kept = keep && !RESERVED_PAGE_SLUGS.has(keep.toLowerCase()) ? keep : null;
   const base = titleToIdentifier(title);
-  if (!base) return [];
+  const fromTitle: string[] = [];
+  if (base) {
+    if (!RESERVED_PAGE_SLUGS.has(base)) fromTitle.push(base);
+    for (let n = 2; n <= PAGE_SLUG_MAX_SUFFIX; n++) fromTitle.push(`${base}-${n}`);
+  }
+  const rest = fromTitle.filter(slug => slug !== kept);
+  const ordered = avoid
+    ? [...rest.filter(slug => !avoid.has(slug)), ...rest.filter(slug => avoid.has(slug))]
+    : rest;
+  return kept ? [kept, ...ordered] : ordered;
+}
 
-  const candidates = RESERVED_PAGE_SLUGS.has(base) ? [] : [base];
-  for (let n = 2; n <= PAGE_SLUG_MAX_SUFFIX; n++) candidates.push(`${base}-${n}`);
-  return candidates;
+/** What an import passes to the slug walker: see `pageSlugCandidates`. */
+export interface PageSlugOptions {
+  keep?: string | null;
+  avoid?: ReadonlySet<string>;
 }
 
 const CREATE_INCLUDE = {
@@ -145,16 +170,22 @@ const CREATE_INCLUDE = {
  * sometimes hold their own PrismaClient — get the identical allocation rule
  * instead of a second, drifting copy.
  *
+ * `options.keep` is tried first (an import passes the source page's slug),
+ * and the title's candidates in `options.avoid` go last: see
+ * `pageSlugCandidates`. A taken one is walked past like any candidate.
+ *
  * @throws an Error with `code = PAGE_SLUG_UNAVAILABLE` when every candidate is taken.
  */
 export async function createWithUniquePageSlug<T>(
   title: string,
-  write: (slug: string | null) => Promise<T>
+  write: (slug: string | null) => Promise<T>,
+  options: PageSlugOptions = {}
 ): Promise<T> {
-  const candidates = pageSlugCandidates(title);
+  const candidates = pageSlugCandidates(title, options);
 
-  // Title with no usable characters (an emoji, punctuation). NULL, not '': the
-  // page simply has no site URL and stays reachable by id.
+  // Title with no usable characters (an emoji, punctuation), and nothing to
+  // keep. NULL, not '': the page simply has no site URL and stays reachable
+  // by id.
   if (candidates.length === 0) return write(null);
 
   for (const candidate of candidates) {
@@ -166,6 +197,10 @@ export async function createWithUniquePageSlug<T>(
       if (!isPageSlugConflict(error)) throw error;
     }
   }
+
+  // Only the kept slug was on offer and it is taken: the title gives no slug,
+  // so the page gets none, as it would have with nothing to keep.
+  if (!titleToIdentifier(title)) return write(null);
 
   throw Object.assign(
     new Error(
@@ -727,6 +762,14 @@ export async function createPage({
         docHint: { kind: 'page', id: page.id, title },
       });
     }
+
+    // The lexicon terms the new page marks, from the content.json it
+    // committed. Never throws, so it cannot fail the create.
+    await recordTermUsesFromContent({
+      classroomId: ctx.classroom.id,
+      pageId: page.id,
+      content: bodies.get(jsonPath),
+    });
 
     return page;
   } catch (dbError) {

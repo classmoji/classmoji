@@ -198,6 +198,7 @@ const TASKS: Record<string, TaskEntry> = {
   'classroom-import': { kind: 'either', person: 'parseAuditActor', writer: 'recordSystem' },
   'import-content-repo': exempt(STARTED_BY_A_PERSON),
   'import-templates': exempt(STARTED_BY_A_PERSON),
+  'import-lexicon': exempt(STARTED_BY_A_PERSON),
   'import-content': exempt(STARTED_BY_A_PERSON),
   'import-media': exempt(STARTED_BY_A_PERSON),
   'import-modules': exempt(STARTED_BY_A_PERSON),
