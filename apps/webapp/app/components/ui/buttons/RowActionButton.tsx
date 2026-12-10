@@ -1,5 +1,6 @@
 import { Popconfirm } from 'antd';
 import type { ComponentType } from 'react';
+import { ROW_ACTION_COLOR_CLASSES, type RowActionColor } from './rowActionColors';
 
 interface RowActionButtonProps {
   icon: ComponentType<{ size?: number }>;
@@ -12,16 +13,10 @@ interface RowActionButtonProps {
    * through TableActionButtons' own `onDelete` slot (it needs its own
    * trigger logic, e.g. a custom confirmation dialog) — same look as
    * TableActionButtons' Delete: plain red text, darkening on hover. */
-  color?: 'default' | 'positive' | 'danger';
+  color?: RowActionColor;
   /** For a call site that needs to find this exact action in a test. */
   testId?: string;
 }
-
-const COLOR_CLASSES: Record<NonNullable<RowActionButtonProps['color']>, string> = {
-  default: 'text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100',
-  positive: 'text-green-600 hover:text-green-700 dark:text-green-500 dark:hover:text-green-400',
-  danger: 'text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300',
-};
 
 /** A custom row action to sit alongside TableActionButtons' View/Edit/Delete
  * (pass as its children), styled the same way: icon left of label, dark
@@ -53,7 +48,7 @@ const RowActionButton = ({
       tabIndex={0}
       aria-label={label}
       data-testid={testId}
-      className={`flex items-center gap-1 cursor-pointer ${COLOR_CLASSES[color]}`}
+      className={`flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES[color]}`}
     >
       <Icon size={size} />
       <span>{label}</span>

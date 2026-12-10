@@ -171,9 +171,11 @@ const menuKeys = (scope: ParentNode) =>
   [...scope.querySelectorAll<HTMLButtonElement>('button[data-menu-key]')].map(
     b => b.dataset.menuKey
   );
-/** TableActionButtons/RowActionButton render as `[role="button"]`, not `<button>`. */
+/** TableActionButtons renders as a real `<button>`; RowActionButton still as `[role="button"]`. */
 const editButton = (row: HTMLElement) =>
-  [...row.querySelectorAll<HTMLElement>('[role="button"]')].find(b => b.textContent === 'Edit')!;
+  [...row.querySelectorAll<HTMLElement>('button, [role="button"]')].find(
+    b => b.textContent === 'Edit'
+  )!;
 
 beforeEach(() => {
   vi.clearAllMocks();

@@ -1,5 +1,6 @@
 import { Popconfirm } from 'antd';
 import { IconEye, IconPencil, IconTrash, IconRobot } from '@tabler/icons-react';
+import { ROW_ACTION_COLOR_CLASSES } from './rowActionColors';
 
 interface TableActionButtonsProps {
   onView?: () => void;
@@ -36,62 +37,58 @@ const TableActionButtons = ({
   return (
     <div className="flex gap-4 items-center whitespace-nowrap">
       {onView && (
-        // eslint-disable-next-line jsx-a11y/interactive-supports-focus -- pre-existing, kept as found when lint moved to oxlint
-        <div
+        <button
+          type="button"
           onClick={onView}
-          role="button"
           aria-label="View"
           data-testid="table-action-view"
-          className="flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 cursor-pointer"
+          className={`flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES.default}`}
         >
           <IconEye size={size} />
           {!hideViewText && <span>View</span>}
-        </div>
+        </button>
       )}
 
       {onEdit && (
-        // eslint-disable-next-line jsx-a11y/interactive-supports-focus -- pre-existing, kept as found when lint moved to oxlint
-        <div
+        <button
+          type="button"
           onClick={onEdit}
-          role="button"
           aria-label="Edit"
           data-testid="table-action-edit"
-          className="flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 cursor-pointer"
+          className={`flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES.default}`}
         >
           <IconPencil size={size} />
           <span>Edit</span>
-        </div>
+        </button>
       )}
 
       {onAutograde && (
-        // eslint-disable-next-line jsx-a11y/interactive-supports-focus -- pre-existing, kept as found when lint moved to oxlint
-        <div
+        <button
+          type="button"
           onClick={onAutograde}
-          role="button"
           aria-label="Autograde"
           data-testid="table-action-autograde"
-          className="flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 cursor-pointer"
+          className={`flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES.default}`}
         >
           <IconRobot size={size} />
           <span>Autograde</span>
-        </div>
+        </button>
       )}
 
       {children}
 
       {onDelete &&
         (skipDeleteConfirm ? (
-          // eslint-disable-next-line jsx-a11y/interactive-supports-focus -- pre-existing, kept as found when lint moved to oxlint
-          <div
+          <button
+            type="button"
             onClick={onDelete}
-            role="button"
             aria-label={deleteLabel}
             data-testid="table-action-delete"
-            className="flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer delete-react-intro"
+            className={`flex items-center gap-1 cursor-pointer delete-react-intro ${ROW_ACTION_COLOR_CLASSES.danger}`}
           >
             <IconTrash size={size} />
             {!hideDeleteText && <span>{deleteLabel}</span>}
-          </div>
+          </button>
         ) : (
           <Popconfirm
             title={deleteConfirmTitle}
@@ -115,15 +112,15 @@ const TableActionButtons = ({
             okText={deleteLabel}
             cancelText="Cancel"
           >
-            <div
-              role="button"
+            <button
+              type="button"
               aria-label={deleteLabel}
               data-testid="table-action-delete"
-              className="flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer delete-react-intro"
+              className={`flex items-center gap-1 cursor-pointer delete-react-intro ${ROW_ACTION_COLOR_CLASSES.danger}`}
             >
               <IconTrash size={size} />
               {!hideDeleteText && <span>{deleteLabel}</span>}
-            </div>
+            </button>
           </Popconfirm>
         ))}
     </div>

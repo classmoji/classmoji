@@ -84,14 +84,10 @@ const StudentModuleCard = ({
   ];
   return (
     <div className="rounded-2xl bg-panel ring-1 ring-line" data-testid={`module-card-${module.id}`}>
-      <div
-        role="button"
-        tabIndex={0}
+      <button
+        type="button"
         onClick={onToggle}
-        onKeyDown={e => {
-          if (e.key === 'Enter' || e.key === ' ') onToggle();
-        }}
-        className="flex items-center gap-3 px-4 sm:px-5 py-3.5 cursor-pointer select-none"
+        className="flex w-full items-center gap-3 px-4 sm:px-5 py-3.5 text-left cursor-pointer select-none"
       >
         <span className="text-ink-3">
           {expanded ? <IconChevronDown size={18} /> : <IconChevronRight size={18} />}
@@ -103,7 +99,7 @@ const StudentModuleCard = ({
         <span className="text-xs text-ink-3 whitespace-nowrap">
           {leaves.length} item{leaves.length === 1 ? '' : 's'}
         </span>
-      </div>
+      </button>
 
       {expanded && (
         <div className="border-t border-line px-4 sm:px-5 pb-3">
