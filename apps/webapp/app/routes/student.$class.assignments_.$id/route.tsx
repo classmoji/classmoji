@@ -12,7 +12,7 @@ import {
 import { ClassmojiService } from '@classmoji/services';
 import { openToStudents } from '@classmoji/utils';
 import type { Route } from './+types/route';
-import { BackButton } from '~/components';
+import { BackButton, TextLink } from '~/components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { gitContextFor } from '~/utils/gitWeb';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -328,11 +328,9 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
           onClick={() => navigate(backTo)}
           label={`Back to ${backLabel}`}
           size={16}
-          className="hover:text-gray-800 dark:hover:text-gray-200"
+          className="hover:text-accent"
         />
-        <Link to={backTo} className="hover:text-gray-800 dark:hover:text-gray-200">
-          {backLabel}
-        </Link>
+        <TextLink to={backTo}>{backLabel}</TextLink>
         <span aria-hidden="true" className="text-gray-400 dark:text-gray-600">
           ›
         </span>

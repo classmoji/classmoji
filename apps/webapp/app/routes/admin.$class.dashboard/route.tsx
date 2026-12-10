@@ -182,7 +182,7 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
             Students can see each other&apos;s repositories.{' '}
             <Link
               to={`/admin/${classSlug}/settings/repos`}
-              className="font-semibold underline underline-offset-2"
+              className="font-semibold text-ink-1 underline underline-offset-2 hover:text-ink-0"
             >
               Go to Settings
             </Link>{' '}

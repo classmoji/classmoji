@@ -1,11 +1,11 @@
 import { useCallback, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { IconChevronRight } from '@tabler/icons-react';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
 import { loadPagesNav } from '~/utils/pagesNav.server';
-import { BackButton } from '~/components';
+import { BackButton, TextLink } from '~/components';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import { PageViewPanel, sitePageUrl, type PageNavMessage } from '~/components/features/pages';
 
@@ -136,14 +136,11 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
           onClick={() => navigate(crumbPath)}
           label={assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'}
           size={16}
-          className="hover:text-gray-800 dark:hover:text-gray-200"
+          className="hover:text-accent"
         />
-        <Link
-          to={crumbPath}
-          className="hover:text-gray-800 dark:hover:text-gray-200 truncate max-w-[16rem]"
-        >
+        <TextLink to={crumbPath} className="truncate max-w-[16rem]">
           {assignment ? assignment.title : module ? 'Modules' : 'Pages'}
-        </Link>
+        </TextLink>
         {!assignment && module && (
           <>
             <IconChevronRight size={14} className="shrink-0 text-gray-400 dark:text-gray-600" />
