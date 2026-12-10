@@ -863,22 +863,20 @@ const SubmissionsTable = ({
           {
             title: '',
             key: 'delete',
-            width: 66,
+            width: 100,
             align: 'right' as const,
             render: (_: unknown, repo: SubmissionsRepo) => {
               const s = repo.submission;
               if (!s) return null;
               return (
-                <Tooltip title="Delete submission">
-                  <button
-                    type="button"
-                    aria-label="Delete submission"
-                    onClick={() => confirmDeleteSubmission(repo, s)}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-900/20"
-                  >
-                    <IconTrash size={18} />
-                  </button>
-                </Tooltip>
+                <button
+                  type="button"
+                  onClick={() => confirmDeleteSubmission(repo, s)}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-900/20"
+                >
+                  <IconTrash size={16} />
+                  <span>Delete</span>
+                </button>
               );
             },
           },

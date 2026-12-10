@@ -287,13 +287,9 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                     cancelText="Cancel"
                     onConfirm={() => removeItem(item.id)}
                   >
-                    <AntButton
-                      type="text"
-                      size="small"
-                      danger
-                      aria-label="Remove from module"
-                      icon={<IconTrash size={15} />}
-                    />
+                    <AntButton type="text" size="small" danger icon={<IconTrash size={15} />}>
+                      Remove
+                    </AntButton>
                   </Popconfirm>
                 </li>
               );

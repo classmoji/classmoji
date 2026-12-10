@@ -496,8 +496,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
        * No Responses action. It was dropped from this column because the
        * Responses COUNT is already a link at rest — a second door to the same
        * page, three columns away, was the whole reason this column ran to 370px
-       * against the slides list's 220. Delete drops its label the way
-       * RepoActions and the assignment table do; the red trash is unambiguous.
+       * against the slides list's 220.
        *
        * Teams appears on CLASSROOM forms only: team sets are made from the
        * classroom roster's answers, and a PUBLIC form's respondents are not a
@@ -507,7 +506,6 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       render: (_: unknown, record: FormRow) => (
         <TableActionButtons
           onDelete={() => setPendingDelete(record)}
-          hideDeleteText
           // The confirmation is the Modal below, which names the form and says
           // what else goes with it. A popconfirm reading "Are you sure?" would
           // not mention the responses.
