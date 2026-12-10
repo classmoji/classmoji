@@ -493,6 +493,53 @@
   font: inherit;
 }
 
+/* A card with a side leaves room for its label; "All done" has none. */
+.lxp-flash[data-side] {
+  padding-bottom: 44px;
+  box-shadow:
+    inset 0 0 0 var(--lx-green),
+    var(--lx-shadow);
+  transition:
+    background-color 0.15s,
+    box-shadow 0.15s;
+}
+
+/* The definition side: a step greyer, with a green bar down its left edge
+   (an inset shadow, so nothing moves, and it follows the corners). */
+.lxp-flash[data-side='definition'] {
+  background: var(--lx-subtle);
+  box-shadow:
+    inset 4px 0 0 var(--lx-green),
+    var(--lx-shadow);
+}
+
+/* Which side shows, at the bottom centre: the top corners hold the module
+   and the count. */
+.lxp-flash-side {
+  position: absolute;
+  bottom: 14px;
+  left: 0;
+  right: 0;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--lx-ink3);
+  pointer-events: none;
+}
+
+/* The side just turned to fades in. */
+.lxp-face {
+  animation: lxp-face-in 0.15s ease-out;
+}
+
+@keyframes lxp-face-in {
+  from {
+    opacity: 0;
+  }
+}
+
 .lxp-flash-done {
   cursor: default;
 }
@@ -519,21 +566,41 @@
   overflow-wrap: anywhere;
 }
 
-.lxp-flash-module {
+/* The module and the count share the top row: a long module title ends in
+   an ellipsis (the full title is its tooltip) before it reaches the count. */
+.lxp-flash-top {
   position: absolute;
   top: 12px;
   left: 16px;
+  right: 16px;
+  display: flex;
+  gap: 16px;
   font-size: 12px;
+}
+
+.lxp-flash-module {
+  min-width: 0;
   color: var(--lx-ink2);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .lxp-flash-count {
-  position: absolute;
-  top: 12px;
-  right: 16px;
-  font-size: 12px;
+  flex: none;
+  margin-left: auto;
   color: var(--lx-ink3);
   font-variant-numeric: tabular-nums;
+}
+
+.lxp-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .lxp-study-buttons {
@@ -618,8 +685,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lxp-entry,
-  .lxp-bar i {
+  .lxp-bar i,
+  .lxp-flash[data-side] {
     transition: none;
+  }
+
+  .lxp-face {
+    animation: none;
   }
 }
 
@@ -652,6 +724,10 @@
   .lxp-flash {
     min-height: 220px;
     padding: 36px 18px 22px;
+  }
+
+  .lxp-flash[data-side] {
+    padding-bottom: 38px;
   }
 
   .lxp-layer {

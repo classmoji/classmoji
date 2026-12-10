@@ -178,6 +178,7 @@ export function StudyView({
         ref={cardRef}
         type="button"
         className="lxp-flash"
+        data-side={flipped ? 'definition' : 'term'}
         aria-label={
           flipped
             ? `Definition of ${current.term}. Show the term`
@@ -185,21 +186,38 @@ export function StudyView({
         }
         onClick={() => setFlipped(f => !f)}
       >
-        {current.module ? <span className="lxp-flash-module">{current.module.title}</span> : null}
-        <span className="lxp-flash-count">
-          {index + 1} / {deck.length}
+        <span className="lxp-flash-top">
+          {current.module ? (
+            <span className="lxp-flash-module" title={current.module.title}>
+              {current.module.title}
+            </span>
+          ) : null}
+          <span className="lxp-flash-count">
+            {index + 1} / {deck.length}
+          </span>
         </span>
+        {/* Keyed by card and side, so the face fades in afresh on a flip and on a move. */}
         {flipped ? (
-          <span className="lxp-face-def" aria-live="polite">
+          <span key={`${current.id}:definition`} className="lxp-face lxp-face-def">
             {current.definition}
           </span>
         ) : (
-          <span>
+          <span key={`${current.id}:term`} className="lxp-face">
             <span className="lxp-face-term">{current.term}</span>
             <span className="lxp-face-hint">Click or press Space to see the definition</span>
           </span>
         )}
+        {/* The label says which side shows; the button's name says it already. */}
+        <span className="lxp-flash-side" aria-hidden="true">
+          {flipped ? 'Definition' : 'Term'}
+        </span>
       </button>
+      {/* One live region that stays mounted, so a screen reader reads the
+          definition each time the card turns to it (a region mounted already
+          filled is often not read). */}
+      <span className="lxp-sr" aria-live="polite">
+        {flipped ? current.definition : ''}
+      </span>
       <div className="lxp-study-buttons">
         <button
           type="button"
