@@ -731,7 +731,8 @@ function teamTagAdvice(repo: string, published: boolean): string {
   return (
     `Pick the team tag whose teams each get a ${repo}: ` +
     (published
-      ? 'unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again (repo_publish).'
+      ? 'unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again ' +
+        '(repo_publish); students get a notice for the unpublish and again for the publish.'
       : 'set tag_id with repo_update (see list_tags).')
   );
 }

@@ -345,9 +345,10 @@ export const publishAssignmentAndRepository = async (
         classroomId
       );
       if (!templateCheck.ok) return { error: templateCheck.error };
-      // The repository publish below would refuse it (needsTeamTag): refused
-      // here first, so the assignment stays a draft. One with team
-      // repositories is republished, as the repository publish does.
+      // Then the tag rule (needsTeamTag), which the repository publish below
+      // would also refuse on: refused here first, so the assignment stays a
+      // draft. One with team repositories goes on to the repository publish
+      // (its template having passed the check above).
       const teamRepositories = () =>
         ClassmojiService.gitRepo
           .findByRepository(classroomSlug, repository.id)

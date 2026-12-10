@@ -392,7 +392,7 @@ describe('repo_publish — publishing before students enrol', () => {
     await expect(repoPublishTool.handler(PUBLISH_ARGS, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
       message:
-        'Pick the team tag whose teams each get a repository: unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again (repo_publish).',
+        'Pick the team tag whose teams each get a repository: unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again (repo_publish); students get a notice for the unpublish and again for the publish.',
     });
     expect(mocks.setPublished).not.toHaveBeenCalled();
     expect(mocks.auditCreate).not.toHaveBeenCalled();
@@ -1278,7 +1278,7 @@ describe('repo_sync', () => {
     await expect(repoSyncTool.handler(ARGS, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
       message:
-        'Pick the team tag whose teams each get a repository: unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again (repo_publish).',
+        'Pick the team tag whose teams each get a repository: unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again (repo_publish); students get a notice for the unpublish and again for the publish.',
     });
     expect(mocks.syncRepository).not.toHaveBeenCalled();
     expect(mocks.auditCreate).not.toHaveBeenCalled();
