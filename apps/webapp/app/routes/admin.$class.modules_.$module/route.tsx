@@ -4,7 +4,7 @@ import {
 } from '~/components/features/assignments/useOrphanedRepositoryPrompt';
 import { useEffect, useState } from 'react';
 import { data, useFetcher, useNavigate, useParams } from 'react-router';
-import { Button, Tag, Popconfirm, Switch, Tooltip } from 'antd';
+import { Button, Popconfirm, Switch, Tooltip } from 'antd';
 import {
   IconChevronLeft,
   IconStack2,
@@ -16,7 +16,7 @@ import {
 } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { StatusChip } from '@classmoji/ui-components';
+import { Chip, StatusChip } from '@classmoji/ui-components';
 import FolderTabs from '~/components/ui/FolderTabs';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import AddContentItemModal from '~/components/features/modules/AddContentItemModal';
@@ -272,7 +272,9 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                   {note && (
                     <span className="shrink-0 text-xs text-ink-3 whitespace-nowrap">{note}</span>
                   )}
-                  <Tag className="shrink-0">{typeLabel(item.item_type)}</Tag>
+                  <Chip hue={meta.hue} className="shrink-0">
+                    {typeLabel(item.item_type)}
+                  </Chip>
                   <StatusChip hue={published ? 'mint' : 'honey'} className="shrink-0">
                     {published ? 'Published' : 'Draft'}
                   </StatusChip>
