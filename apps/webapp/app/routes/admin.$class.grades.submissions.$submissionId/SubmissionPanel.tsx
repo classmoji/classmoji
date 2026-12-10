@@ -3,6 +3,7 @@ import { Button, ConfigProvider, Drawer, Input, theme } from 'antd';
 import { IconX } from '@tabler/icons-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
+import { Pill, type ChipHue } from '@classmoji/ui-components';
 
 import { useDarkMode, useGitWeb, useGlobalFetcher, useUser } from '~/hooks';
 import Emoji from '~/components/ui/display/Emoji';
@@ -126,7 +127,7 @@ const SubmissionPanel = ({ data, context }: SubmissionPanelProps) => {
   // Regrade requested shares Indigo with the quiz system's own
   // RegradeRequestedPill, and "Not submitted" is Honey everywhere it shows —
   // see RepositoryAssignmentStatus.tsx and CourseworkTags.tsx.
-  const status = data.open_regrade
+  const status: { hue: ChipHue; text: string } = data.open_regrade
     ? { hue: 'indigo', text: 'Regrade requested' }
     : graded
       ? { hue: 'mint', text: 'Graded' }
@@ -241,12 +242,9 @@ const SubmissionPanel = ({ data, context }: SubmissionPanelProps) => {
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
-              <span
-                className={`pill pill-${status.hue}`}
-                data-testid="submission-panel-status"
-              >
+              <Pill hue={status.hue} data-testid="submission-panel-status">
                 {status.text}
-              </span>
+              </Pill>
               {submitted && submission.closed_at && (
                 <span>Submitted {when(submission.closed_at)}</span>
               )}

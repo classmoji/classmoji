@@ -16,7 +16,7 @@ import {
   studentQuizScoring,
 } from '~/utils/quizPayloads';
 import { effectiveDeadline } from '@classmoji/utils';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill, StatusChip } from '@classmoji/ui-components';
 import { useStartQuiz } from '~/components/features/quiz/useStartQuiz';
 import { CountedEmoji, LateChip, QuizGradeEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import { navFromItem } from '~/utils/navFrom';
@@ -512,7 +512,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
                 <Text type="secondary" style={{ fontSize: '12px' }}>
                   {timeStr}
                 </Text>
-                <span className={`pill pill-${hue}`}>{clampedPercentage}%</span>
+                <Pill hue={hue}>{clampedPercentage}%</Pill>
               </Space>
             </Tooltip>
           );
