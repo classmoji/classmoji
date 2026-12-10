@@ -15,9 +15,10 @@
  *    variables that `packages/ui-components/styles/tokens.css` redefines under
  *    `html.dark`, which is what makes one class pair enough for both themes.
  *
- * The border colour carries `!` on purpose: `.chip` is unlayered CSS (global.css
- * imports components.css directly) and unlayered rules beat Tailwind's
- * `utilities` layer, so its `border: 1px solid transparent` would otherwise win.
+ * This component renders through the shared `Chip` component directly (no
+ * raw Tailwind tone map of its own), so a tone is just the one `chip-<hue>`
+ * class `Chip` applies — no `!border-*` escape hatch to assert here, unlike
+ * a raw-chip call site that builds its own Tailwind classes.
  */
 
 import { readFileSync } from 'fs';
@@ -38,9 +39,7 @@ describe('SlideKindChip', () => {
   ])('draws %s in the %s tone', (label, tone) => {
     const html = render(label);
 
-    expect(html).toContain(`bg-${tone}-bg`);
-    expect(html).toContain(`text-${tone}-ink`);
-    expect(html).toContain(`!border-${tone}-bord`);
+    expect(html).toContain(`chip-${tone}`);
     expect(html).toContain(`>${label}<`);
   });
 
@@ -52,7 +51,7 @@ describe('SlideKindChip', () => {
     // `slideKindLabel` returns 'file' for an extension we have no colour for.
     const html = render('file');
 
-    expect(html).toContain('chip-ghost');
+    expect(html).toContain('chip-neutral');
     expect(html).not.toContain('-ink');
   });
 });
