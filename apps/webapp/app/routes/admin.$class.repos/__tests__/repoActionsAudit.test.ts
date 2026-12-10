@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   publishAssignment: vi.fn(),
   publishAssignmentAndRepository: vi.fn(),
   syncAssignment: vi.fn(),
+  gitRepoFindByRepository: vi.fn(),
   addClassroomAuditLog: vi.fn(),
 }));
 
@@ -39,19 +40,17 @@ vi.mock('@classmoji/services', () => ({
       deleteById: (...a: unknown[]) => mocks.repositoryDeleteById(...a),
       setPublished: (...a: unknown[]) => mocks.repositorySetPublished(...a),
     },
+    gitRepo: { findByRepository: (...a: unknown[]) => mocks.gitRepoFindByRepository(...a) },
   },
 }));
 
-vi.mock('../helpers', () => ({
+// The three operations are mocked; the team tag answer is the real one
+// (helpers.ts), and the rule is the real `needsTeamTag` from @classmoji/utils.
+vi.mock('../helpers', async importOriginal => ({
+  teamTagRefusal: (await importOriginal<typeof import('../helpers')>()).teamTagRefusal,
   publishAssignment: (...a: unknown[]) => mocks.publishAssignment(...a),
   publishAssignmentAndRepository: (...a: unknown[]) => mocks.publishAssignmentAndRepository(...a),
   syncAssignment: (...a: unknown[]) => mocks.syncAssignment(...a),
-  // The real rule (helpers.ts), so the action is tested against it.
-  lacksTeamTag: (r: { type: string; team_formation_mode: string | null; tag_id: string | null }) =>
-    r.type !== 'INDIVIDUAL' && r.team_formation_mode !== 'SELF_FORMED' && !r.tag_id,
-  teamTagRefusal: (repo: string) => ({
-    error: `Pick the team tag whose teams each get a ${repo}.`,
-  }),
 }));
 
 vi.mock('@classmoji/tasks/repo-sync', () => ({
@@ -252,20 +251,37 @@ describe('repositories page audit rows', () => {
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 
-  it('sync of an instructor-assigned team repository with no tag: refused, nothing run, no row', async () => {
-    mocks.repositoryFindByIdInClassroom.mockResolvedValue({
-      id: 'repo-1',
-      type: 'GROUP',
-      team_formation_mode: 'INSTRUCTOR',
-      tag_id: null,
-    });
+  const NO_TAG_TEAM_REPO = {
+    id: 'repo-1',
+    type: 'GROUP',
+    team_formation_mode: 'INSTRUCTOR',
+    tag_id: null,
+  };
+
+  it('sync of an instructor-assigned team repository with no tag and no team repositories: refused, nothing run, no row', async () => {
+    mocks.repositoryFindByIdInClassroom.mockResolvedValue(NO_TAG_TEAM_REPO);
+    mocks.gitRepoFindByRepository.mockResolvedValue([]);
 
     const result = await run('sync', { assignment_id: 'repo-1' });
 
     expect(result).toEqual({ error: 'Pick the team tag whose teams each get a repository.' });
     expect(mocks.repositoryFindByIdInClassroom).toHaveBeenCalledWith('repo-1', 'class-1');
+    expect(mocks.gitRepoFindByRepository).toHaveBeenCalledWith('cs-1', 'repo-1');
     expect(mocks.syncAssignment).not.toHaveBeenCalled();
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('sync of one with no tag whose team repositories exist runs as before', async () => {
+    mocks.repositoryFindByIdInClassroom.mockResolvedValue(NO_TAG_TEAM_REPO);
+    mocks.gitRepoFindByRepository.mockResolvedValue([{ id: 'gitrepo-1' }]);
+    mocks.syncAssignment.mockResolvedValue({
+      triggerSession: { accessToken: 't', id: 's', numReposToCreate: 0, numIssuesToCreate: 4 },
+    });
+
+    const result = await run('sync', { assignment_id: 'repo-1' });
+
+    expect(mocks.syncAssignment).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ triggerSession: { numReposToCreate: 0, numIssuesToCreate: 4 } });
   });
 
   it('sync of a repository outside the classroom: not found, no row', async () => {

@@ -2,13 +2,13 @@ import { namedAction } from '~/utils/namedAction.server';
 
 import { isGitLabClassroom } from '~/utils/gitlabGuard.server';
 import { ClassmojiService } from '@classmoji/services';
+import { needsTeamTag } from '@classmoji/utils';
 import { gitTerms } from '~/utils/gitWeb';
 import {
   RepositorySyncNotFoundError,
   RepositorySyncPartialError,
 } from '@classmoji/tasks/repo-sync';
 import {
-  lacksTeamTag,
   publishAssignment,
   publishAssignmentAndRepository,
   syncAssignment,
@@ -159,12 +159,20 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     },
 
     async sync() {
-      // A team repository with no tag has nothing to sync to: say so instead.
+      // An instructor-assigned team repository with no tag and no team
+      // repositories has none to make (needsTeamTag): say so instead. One
+      // with team repositories syncs as before.
       const repository = await ClassmojiService.repository.findByIdInClassroom(
         assignmentId,
         classroom.id
       );
-      if (repository && lacksTeamTag(repository)) return teamTagRefusal(terms.repo);
+      const teamRepositories = () =>
+        ClassmojiService.gitRepo
+          .findByRepository(classroom.slug, assignmentId)
+          .then(repos => repos.length);
+      if (repository && (await needsTeamTag(repository, teamRepositories))) {
+        return teamTagRefusal(terms.repo);
+      }
       let res: Awaited<ReturnType<typeof syncAssignment>>;
       try {
         res = await syncAssignment(classSlug, classroom.id, assignmentId, userId);

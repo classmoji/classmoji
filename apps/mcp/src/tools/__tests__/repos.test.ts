@@ -379,6 +379,39 @@ describe('repo_publish — publishing before students enrol', () => {
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });
 
+  it('tells a published repo with no tag and no team repos to unpublish it before setting the tag', async () => {
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({
+        type: 'GROUP',
+        team_formation_mode: 'INSTRUCTOR',
+        tag_id: null,
+        is_published: true,
+      })
+    );
+
+    await expect(repoPublishTool.handler(PUBLISH_ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message:
+        'Pick the team tag whose teams each get a repository: unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again (repo_publish).',
+    });
+    expect(mocks.setPublished).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('republishes a repo with no tag whose team repos exist, as before', async () => {
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: null })
+    );
+    mocks.findGitReposByRepository.mockResolvedValue([{ id: 'gitrepo-1' }]);
+
+    const payload = parse(
+      (await repoPublishTool.handler(PUBLISH_ARGS, CTX)) as { content: Array<{ text: string }> }
+    );
+
+    expect(payload).toMatchObject({ success: true, is_published: true });
+    expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, 'class-1');
+  });
+
   it('creates no repositories while every assignment on the repo is still to be released', async () => {
     const LATER = new Date('2999-01-01T19:00:00.000Z');
     mocks.repositoryFindById.mockResolvedValue(
@@ -1228,24 +1261,36 @@ describe('repo_sync', () => {
     });
   });
 
-  it('refuses an instructor-assigned team repo with no tag: nothing synced, no row', async () => {
-    mocks.repositoryFindById.mockResolvedValue({
-      id: 'repo-1',
-      classroom_id: 'class-1',
-      title: 'Lab 1',
-      type: 'GROUP',
-      team_formation_mode: 'INSTRUCTOR',
-      tag_id: null,
-      is_published: true,
-    });
+  const NO_TAG_TEAM_REPO = {
+    id: 'repo-1',
+    classroom_id: 'class-1',
+    title: 'Lab 1',
+    type: 'GROUP',
+    team_formation_mode: 'INSTRUCTOR',
+    tag_id: null,
+    is_published: true,
+  };
+
+  it('refuses an instructor-assigned team repo with no tag and no team repos: nothing synced, no row', async () => {
+    mocks.repositoryFindById.mockResolvedValue(NO_TAG_TEAM_REPO);
+    mocks.findGitReposByRepository.mockResolvedValue([]);
 
     await expect(repoSyncTool.handler(ARGS, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
       message:
-        'Pick the team tag whose teams each get a repository: set tag_id with repo_update (see list_tags).',
+        'Pick the team tag whose teams each get a repository: unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again (repo_publish).',
     });
     expect(mocks.syncRepository).not.toHaveBeenCalled();
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('syncs one with no tag whose team repos exist, as before', async () => {
+    mocks.repositoryFindById.mockResolvedValue(NO_TAG_TEAM_REPO);
+    mocks.findGitReposByRepository.mockResolvedValue([{ id: 'gitrepo-1' }]);
+
+    await repoSyncTool.handler(ARGS, CTX);
+
+    expect(mocks.syncRepository).toHaveBeenCalledTimes(1);
   });
 
   it('says so when nothing was missing, and writes no row (nothing changed)', async () => {

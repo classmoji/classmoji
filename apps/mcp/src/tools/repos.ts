@@ -69,7 +69,7 @@
 import { gitTermsFor } from '../resources/shape.ts';
 import { randomUUID } from 'node:crypto';
 import { ClassmojiService } from '@classmoji/services';
-import { gitUsername, studentReposDue } from '@classmoji/utils';
+import { gitUsername, needsTeamTag, studentReposDue } from '@classmoji/utils';
 import Tasks from '@classmoji/tasks';
 import {
   RepositorySyncNotFoundError,
@@ -196,7 +196,8 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
     'Works before anyone has enrolled — publishing an empty classroom marks the repo available ' +
     'and provisions nothing; students who join later get their repos on join. ' +
     'Re-publishing a previously published repo just restores visibility — use repo_sync to ' +
-    'backfill missing repositories.',
+    'backfill missing repositories. An instructor-assigned team repo needs a team tag (tag_id) ' +
+    'before its first team repositories: without one it is refused.',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -330,12 +331,12 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
       });
     }
 
-    // Instructor-assigned teams: each team carrying the repo's tag gets a repo,
-    // so a repo with no tag is refused and nothing is published (web parity).
-    if (!repository.tag_id) {
+    // Instructor-assigned teams. No team repos exist here (the re-publish
+    // above returned), so a repo with no tag is refused, nothing published.
+    if (await needsTeamTag(repository, () => existingRepos.length)) {
       throw new ToolError(
         'invalid_params',
-        `Pick the team tag whose teams each get a ${gitTermsFor(ctx).repo}: set tag_id with repo_update (see list_tags).`
+        teamTagAdvice(gitTermsFor(ctx).repo, repository.is_published)
       );
     }
     const teams = await ClassmojiService.team.findByTagId(
@@ -414,7 +415,8 @@ export const repoSyncTool: ToolDefinition<RepoSyncArgs> = {
     'assignment (published, or release_at passed) to existing student repositories that lack it ' +
     '(an issue in ISSUE mode, the submission row alone in REPO mode) and marks it published. ' +
     'Work runs in the background; the counts say what was queued. Refuses an unpublished repo: ' +
-    'publish it with repo_publish. Owner only.',
+    'publish it with repo_publish. Refuses an instructor-assigned team repo with no team tag ' +
+    '(tag_id) and no team repositories yet. Owner only.',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -433,16 +435,15 @@ export const repoSyncTool: ToolDefinition<RepoSyncArgs> = {
           `(that creates the student ${terms.repos}).`
       );
     }
-    // Instructor-assigned teams with no tag: nothing to sync to (as repo_publish).
-    if (
-      repository.type !== 'INDIVIDUAL' &&
-      repository.team_formation_mode !== 'SELF_FORMED' &&
-      !repository.tag_id
-    ) {
-      throw new ToolError(
-        'invalid_params',
-        `Pick the team tag whose teams each get a ${terms.repo}: set tag_id with repo_update (see list_tags).`
-      );
+    // An instructor-assigned team repo with no tag and no team repos has none
+    // to make (needsTeamTag, as repo_publish). With team repos it syncs: they
+    // get the released assignments, and no new ones are made.
+    const teamRepos = () =>
+      ClassmojiService.gitRepo
+        .findByRepository(classroomSlugOf(ctx), repository.id)
+        .then(repos => repos.length);
+    if (await needsTeamTag(repository, teamRepos)) {
+      throw new ToolError('invalid_params', teamTagAdvice(terms.repo, true));
     }
 
     let result: Awaited<ReturnType<typeof syncRepository>>;
@@ -720,6 +721,20 @@ export const repoCreateTool: ToolDefinition<RepoCreateArgs> = {
 };
 
 // ─── repo_update / repo_delete (issue #457) ─────────────────────────────────
+
+/**
+ * The answer when publish or sync refuses a repo for its missing team tag
+ * (needsTeamTag). repo_update refuses a tag_id change while the repo is
+ * published, so a published repo is unpublished first.
+ */
+function teamTagAdvice(repo: string, published: boolean): string {
+  return (
+    `Pick the team tag whose teams each get a ${repo}: ` +
+    (published
+      ? 'unpublish it (repo_unpublish), set tag_id with repo_update (see list_tags), then publish it again (repo_publish).'
+      : 'set tag_id with repo_update (see list_tags).')
+  );
+}
 
 /**
  * The scoped service writes throw this when the row is gone by the time the

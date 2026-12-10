@@ -296,6 +296,26 @@ describe('syncRepository — instructor-assigned teams', () => {
     ]);
     expect(result).toEqual({ sessionId: 'sess-1', reposToCreate: 1, assignmentsToAdd: 2 });
   });
+
+  it('with no tag, makes no new team repos and still adds missing assignments to existing ones', async () => {
+    setRepository({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: null });
+    // A null tag has no teams (team.findByTagId).
+    mocks.teamFindByTagId.mockResolvedValue([]);
+
+    const result = await sync();
+
+    expect(mocks.teamFindByTagId).toHaveBeenCalledWith(CLASSROOM_ID, null);
+    expect(mocks.reposTrigger).not.toHaveBeenCalled();
+    const [items] = mocks.batchTrigger.mock.calls[0] as [
+      Array<{ payload: { repoName: string; assignment: { id: string } } }>,
+    ];
+    expect(items.map(i => [i.payload.repoName, i.payload.assignment.id])).toEqual([
+      ['lab-1-gr-1', 'asg-1'],
+      ['lab-1-gr-1', 'asg-2'],
+    ]);
+    expect(mocks.assignmentUpdate).toHaveBeenCalled();
+    expect(result).toEqual({ sessionId: 'sess-1', reposToCreate: 0, assignmentsToAdd: 2 });
+  });
 });
 
 describe('syncRepository — self-formed teams', () => {

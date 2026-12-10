@@ -397,8 +397,35 @@ describe('publishAssignmentAndRepository: a team repository with no tag', () => 
     );
 
     expect(result).toEqual({ error: 'Pick the team tag whose teams each get a repository.' });
+    expect(mocks.findGitReposByRepository).toHaveBeenCalledWith(CLASSROOM_SLUG, REPOSITORY_ID);
     expect(mocks.assignmentPublish).not.toHaveBeenCalled();
     expect(mocks.setPublished).not.toHaveBeenCalled();
+    expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+  });
+
+  it('publishes it with the repository when its team repositories exist, as Publish does', async () => {
+    mocks.findByIdInClassroom.mockResolvedValue({
+      id: 'asg-team',
+      type: 'REPO',
+      title: 'Team lab',
+      repository_id: REPOSITORY_ID,
+    });
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: null })
+    );
+    mocks.findGitReposByRepository.mockResolvedValue([{ id: 'gitrepo-1' }]);
+    mocks.openInRepos.mockResolvedValue({ queued: 1, sessionId: 'sess-1' });
+
+    const result = (await publishAssignmentAndRepository(
+      CLASSROOM_SLUG,
+      CLASSROOM_ID,
+      'asg-team',
+      'user-1'
+    )) as { error?: string };
+
+    expect(result.error).toBeUndefined();
+    expect(mocks.assignmentPublish).toHaveBeenCalledWith('asg-team');
+    expect(mocks.setPublished).toHaveBeenCalledWith(REPOSITORY_ID, true, CLASSROOM_ID);
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });
 });
