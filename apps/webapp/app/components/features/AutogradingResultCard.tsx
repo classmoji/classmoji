@@ -1,4 +1,5 @@
 import { Tooltip } from 'antd';
+import { Pill } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 
 // Shared display for an autograding run, reused by the instructor roster table
@@ -57,7 +58,12 @@ function relativeTime(value?: string | Date | null) {
   return `${days}d ago`;
 }
 
-function summary(result: AutogradingResultData) {
+function summary(result: AutogradingResultData): {
+  total: number;
+  passed: number;
+  hue: 'mint' | 'rose';
+  label: string;
+} {
   const total = result.total_tests ?? 0;
   const passed = result.passed_tests ?? 0;
   const allPassed = total > 0 && passed === total;
@@ -92,7 +98,7 @@ const AutogradingResultCard = ({
 
   // Compact pill for the instructor roster table.
   if (compact) {
-    const pill = <span className={`pill pill-${hue}`}>{label}</span>;
+    const pill = <Pill hue={hue}>{label}</Pill>;
     return url ? (
       <a href={url} target="_blank" rel="noreferrer" className="no-underline">
         <Tooltip title={`View run on ${web.label}`}>{pill}</Tooltip>
@@ -118,7 +124,7 @@ const AutogradingResultCard = ({
           so it never collides with the modal's close button. */}
       <div className="flex items-center gap-2">
         <span className="text-sm font-semibold text-ink-1">Autograding</span>
-        <span className={`pill pill-${hue}`}>{label} passing</span>
+        <Pill hue={hue}>{label} passing</Pill>
       </div>
       {meta && (
         <p className="mt-1 text-xs text-ink-4" title={exactWhen}>
