@@ -19,6 +19,7 @@
  */
 import getPrisma from '@classmoji/database';
 import { LEXICON_LIMITS } from '@classmoji/utils';
+import { replaceTermUses } from './lexicon.service.ts';
 
 type SourceTermRow = {
   id: string;
@@ -237,9 +238,10 @@ export async function placeImportedTermModules({
 
 /**
  * Set which terms each copied page marks ("Appears on"), from the term ids the
- * pushed copy of each page holds: each page's rows replaced, only for pages
- * and terms of the target classroom (anything else is dropped). Idempotent.
- * Answers how many uses it wrote.
+ * pushed copy of each page holds, through the one writer of term uses
+ * (`lexicon.replaceTermUses`): each page's rows replaced, only for pages and
+ * terms of the target classroom (anything else is dropped). Idempotent.
+ * Answers how many uses it wrote; throws on a failed write.
  */
 export async function recordImportedTermUses({
   classroomId,
@@ -249,36 +251,13 @@ export async function recordImportedTermUses({
   uses: ReadonlyArray<{ pageId: string; termIds: readonly string[] }>;
 }): Promise<number> {
   if (uses.length === 0) return 0;
-  const prisma = getPrisma();
-  const allTermIds = [...new Set(uses.flatMap(use => use.termIds))];
-  const [pages, terms] = await Promise.all([
-    prisma.page.findMany({
-      where: { classroom_id: classroomId, id: { in: uses.map(use => use.pageId) } },
-      select: { id: true },
-    }),
-    allTermIds.length > 0
-      ? prisma.lexiconTerm.findMany({
-          where: { classroom_id: classroomId, id: { in: allTermIds } },
-          select: { id: true },
-        })
-      : Promise.resolve([] as { id: string }[]),
-  ]);
+  const pages = await getPrisma().page.findMany({
+    where: { classroom_id: classroomId, id: { in: uses.map(use => use.pageId) } },
+    select: { id: true },
+  });
   const pageIds = new Set(pages.map(page => page.id));
-  const termIds = new Set(terms.map(term => term.id));
-  const rows = uses.flatMap(use =>
-    pageIds.has(use.pageId)
-      ? [...new Set(use.termIds)]
-          .filter(id => termIds.has(id))
-          .map(termId => ({ term_id: termId, page_id: use.pageId, classroom_id: classroomId }))
-      : []
+  return replaceTermUses(
+    classroomId,
+    uses.filter(use => pageIds.has(use.pageId))
   );
-  await prisma.$transaction([
-    prisma.lexiconTermUse.deleteMany({
-      where: { classroom_id: classroomId, page_id: { in: [...pageIds] } },
-    }),
-    ...(rows.length > 0
-      ? [prisma.lexiconTermUse.createMany({ data: rows, skipDuplicates: true })]
-      : []),
-  ]);
-  return rows.length;
 }
