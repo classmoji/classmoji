@@ -312,7 +312,9 @@ const AssignmentsTabsCard = ({
                   >
                     Due
                   </th>
-                  {showActions && <th className="pl-4 pr-6 py-3 w-24" aria-label="Actions" />}
+                  {showActions && (
+                    <th className="text-right pl-4 pr-6 py-3 font-semibold w-24">Actions</th>
+                  )}
                 </tr>
               </thead>
               <tbody>
