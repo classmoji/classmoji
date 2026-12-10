@@ -8,6 +8,7 @@ import { useGitWeb } from '~/hooks/useGitWeb';
 import GradesReleasedControl, {
   type GradeReleaseChange,
 } from '~/components/features/grading/GradesReleasedControl';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
 interface AssignmentsCardProps {
   assignments: AssignmentRowData[];
@@ -88,15 +89,7 @@ const AssignmentsCard = ({
             <Tag color={a.is_published ? 'green' : 'orange'} className="m-0 shrink-0 font-medium">
               {a.is_published ? 'Published' : 'Draft'}
             </Tag>
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => onEdit(a)}
-                className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-              >
-                Edit
-              </button>
-            )}
+            {canEdit && <TableActionButtons onEdit={() => onEdit(a)} />}
           </div>
         ))
       )}

@@ -171,8 +171,9 @@ const menuKeys = (scope: ParentNode) =>
   [...scope.querySelectorAll<HTMLButtonElement>('button[data-menu-key]')].map(
     b => b.dataset.menuKey
   );
+/** TableActionButtons/RowActionButton render as `[role="button"]`, not `<button>`. */
 const editButton = (row: HTMLElement) =>
-  [...row.querySelectorAll('button')].find(b => b.textContent === 'Edit')!;
+  [...row.querySelectorAll<HTMLElement>('[role="button"]')].find(b => b.textContent === 'Edit')!;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -257,9 +258,9 @@ describe('ModuleCard — publishing a draft quiz row', () => {
     const draft = { ...QUIZ_ROW, is_published: false, release_at: '2026-10-09T13:00:00.000Z' };
     render({ assignments: [draft, REPO_ROW] });
 
-    const publish = [...rowOf('Recursion check').querySelectorAll('button')].find(
-      b => b.textContent === 'Publish'
-    )!;
+    const publish = [
+      ...rowOf('Recursion check').querySelectorAll<HTMLElement>('[role="button"]'),
+    ].find(b => b.textContent === 'Publish')!;
     act(() => publish.click());
 
     expect(actions.confirmPublishAssignment).toHaveBeenCalledWith('asg-quiz', {

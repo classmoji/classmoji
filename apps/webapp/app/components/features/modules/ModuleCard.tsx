@@ -16,6 +16,8 @@ import {
   IconPencil,
   IconPlus,
   IconPresentation,
+  IconRefresh,
+  IconSend,
   IconTrash,
   IconWorld,
   type Icon,
@@ -40,6 +42,8 @@ import {
   type AssignmentRowData,
 } from '~/components/features/assignments/AssignmentsTable';
 import IconMore from '~/components/ui/buttons/IconMore';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import AddContentItemModal from './AddContentItemModal';
 import { mergeDragProps, type CourseworkCardDrag } from './useCourseworkDrag';
 import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
@@ -194,8 +198,10 @@ const ItemRow = ({
   published: boolean;
   onOpen: () => void;
   onEdit: () => void;
-  /** An extra inline action beside Edit (a REPO assignment's Publish). */
-  action?: { label: string; onClick: () => void };
+  /** An extra action beside Edit (a REPO assignment's Sync/Publish), styled
+   * and ordered like TableActionButtons' own children (after Edit, before
+   * the overflow menu). */
+  action?: { label: string; icon: Icon; onClick: () => void };
   /** Set while that action's background work runs; it replaces the action. */
   busyLabel?: string;
   menuItems: MenuProps['items'];
@@ -228,46 +234,32 @@ const ItemRow = ({
     <Tag color={published ? 'green' : 'orange'} className="m-0 shrink-0 font-medium">
       {published ? 'Published' : 'Draft'}
     </Tag>
-    {canEdit &&
-      (busyLabel ? (
-        <span className="inline-flex items-center gap-1.5 text-sm text-ink-3 whitespace-nowrap">
-          <IconLoader2 size={14} className="animate-spin" />
-          {busyLabel}
-        </span>
-      ) : (
-        action && (
-          <button
-            type="button"
-            onClick={action.onClick}
-            className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-          >
-            {action.label}
-          </button>
-        )
-      ))}
     {canEdit && (
-      <button
-        type="button"
-        onClick={onEdit}
-        className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-      >
-        Edit
-      </button>
-    )}
-    {canEdit && (
-      <Dropdown
-        trigger={['click']}
-        placement="bottomRight"
-        menu={{
-          items: menuItems,
-          onClick: ({ key, domEvent }) => {
-            domEvent.stopPropagation();
-            onMenuClick(String(key));
-          },
-        }}
-      >
-        <IconMore label={`Actions: ${title}`} />
-      </Dropdown>
+      <TableActionButtons onEdit={onEdit}>
+        {busyLabel ? (
+          <span className="inline-flex items-center gap-1.5 text-sm text-ink-3 whitespace-nowrap">
+            <IconLoader2 size={14} className="animate-spin" />
+            {busyLabel}
+          </span>
+        ) : (
+          action && (
+            <RowActionButton icon={action.icon} label={action.label} onClick={action.onClick} />
+          )
+        )}
+        <Dropdown
+          trigger={['click']}
+          placement="bottomRight"
+          menu={{
+            items: menuItems,
+            onClick: ({ key, domEvent }) => {
+              domEvent.stopPropagation();
+              onMenuClick(String(key));
+            },
+          }}
+        >
+          <IconMore label={`Actions: ${title}`} />
+        </Dropdown>
+      </TableActionButtons>
     )}
   </li>
 );
@@ -800,6 +792,7 @@ const ModuleCard = ({
                           label: a.is_published
                             ? `Create ${web.isGitLab ? 'projects' : 'repos'}`
                             : 'Publish',
+                          icon: IconSend,
                           onClick: () =>
                             confirmPublishAssignment(a.id, {
                               needsRepo,
@@ -810,7 +803,7 @@ const ModuleCard = ({
                             }),
                         }
                       : repoId
-                        ? { label: 'Sync', onClick: () => confirmSync(repoId) }
+                        ? { label: 'Sync', icon: IconRefresh, onClick: () => confirmSync(repoId) }
                         : undefined
                   }
                   menuItems={[

@@ -1,14 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
-import { IconLoader2 } from '@tabler/icons-react';
+import { IconLoader2, IconRefresh } from '@tabler/icons-react';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import { namedAction } from '~/utils/namedAction.server';
 import { feedbackPlaceRefusal, openToStudents, titleToIdentifier } from '@classmoji/utils';
 
-import {
-  ClassmojiService,
-  type CourseworkType,
-  type LinkedMaterial,
-} from '@classmoji/services';
+import { ClassmojiService, type CourseworkType, type LinkedMaterial } from '@classmoji/services';
 import {
   requireClassroomAdmin,
   requireClassroomStaff,
@@ -507,17 +504,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 };
 
 const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
-  const {
-    counts,
-    rows,
-    modules,
-    repositories,
-    pages,
-    slides,
-    forms,
-    tags,
-    boundFormIds,
-  } = loaderData;
+  const { counts, rows, modules, repositories, pages, slides, forms, tags, boundFormIds } =
+    loaderData;
   const { class: classSlug } = useParams();
   const [formOpen, setFormOpen] = useState(false);
   const formSet = useMemo(() => new Set(boundFormIds), [boundFormIds]);
@@ -563,13 +551,11 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
                   {pending.label}
                 </span>
               ) : (
-                <button
-                  type="button"
-                  className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
+                <RowActionButton
+                  icon={IconRefresh}
+                  label="Sync"
                   onClick={() => confirmSync(row.repositoryId!)}
-                >
-                  Sync
-                </button>
+                />
               )
             ) : null
           }
