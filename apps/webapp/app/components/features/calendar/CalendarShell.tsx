@@ -50,7 +50,7 @@ export const CalendarTypeFilter = ({ selectedTypes, onToggleType }: CalendarType
           type="button"
           aria-pressed={isActive}
           onClick={() => onToggleType(type)}
-          className={`chip chip-status ${getEventTypeChipClass(
+          className={`chip ${getEventTypeChipClass(
             type
           )} transition-opacity focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
             isActive ? '' : 'opacity-40'

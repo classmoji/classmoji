@@ -272,7 +272,7 @@ const EventCard = ({
 
           {/* Event Type + Tags Row */}
           <div className="flex items-center gap-2 flex-wrap pt-1">
-            <span className={`chip chip-status ${getEventTypeChipClass(event.event_type)}`}>
+            <span className={`chip ${getEventTypeChipClass(event.event_type)}`}>
               {getEventTypeLabel(event.event_type)}
             </span>
 

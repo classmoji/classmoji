@@ -283,7 +283,7 @@ const AddEventModal = ({
                 options={eventTypes.map(type => ({
                   value: type,
                   label: (
-                    <span className={`chip chip-status ${getEventTypeChipClass(type)}`}>
+                    <span className={`chip ${getEventTypeChipClass(type)}`}>
                       {getEventTypeLabel(type)}
                     </span>
                   ),

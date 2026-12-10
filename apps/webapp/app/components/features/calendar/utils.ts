@@ -430,7 +430,9 @@ export const getEventTypeLightBg = (eventType: string) => `event-bg-${eventTypeH
 export const getEventTypeDarkText = (eventType: string) => `event-ink-${eventTypeHue(eventType)}`;
 
 /**
- * The bordered `.chip-<hue>` variant for an event type (combine with
- * `chip chip-status`), for the legend/filter and the event-type picker.
+ * The bordered `.chip-<hue>` variant for an event type (combine with plain
+ * `chip`, Title Case — the event type is a fixed category, not the event's
+ * own configured state), for the legend/filter, the event-type picker, and
+ * EventCard's own type badge.
  */
 export const getEventTypeChipClass = (eventType: string) => `chip-${eventTypeHue(eventType)}`;
