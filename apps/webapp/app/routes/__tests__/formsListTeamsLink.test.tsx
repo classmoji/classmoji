@@ -1,13 +1,18 @@
 /**
  * The webapp forms list, asserted against RENDERED MARKUP: a CLASSROOM form's
- * row links to its team sets on the pages app, and a PUBLIC form's row does
+ * row offers its team sets on the pages app, and a PUBLIC form's row does
  * not (a public form's respondents are not a roster to make teams from).
+ * Teams lives in the row's overflow menu (more than two non-delete actions —
+ * Open, Edit, Copy link, Teams — move Copy link/Teams behind the kebab,
+ * matching RepositoriesTable's own rule), so antd's Dropdown is mocked to
+ * render its menu entries as plain buttons a test can see.
  *
  * The teacher list is a re-export of this component, so the same assertion
  * covers `/teacher/:class/forms`; the last test pins that it is the same
  * component and not a copy.
  */
 
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -21,8 +26,26 @@ vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() 
 vi.mock('~/components', async () => ({
   SearchInput: () => null,
   TableActionButtons: (await import('~/components/ui/buttons/TableActionButtons')).default,
-  RowActionButton: (await import('~/components/ui/buttons/RowActionButton')).default,
+  IconMore: (await import('~/components/ui/buttons/IconMore')).default,
   TextLink: (await import('~/components/ui/links/TextLink')).default,
+}));
+type MenuItem = { key?: string; type?: string; label?: ReactNode };
+// Same technique as ModuleCard.delete.test.tsx: render the Dropdown's menu
+// items inline as plain buttons, so a test can see which entries a row offers.
+vi.mock('antd', async importOriginal => ({
+  ...(await importOriginal<typeof import('antd')>()),
+  Dropdown: ({ menu, children }: { menu: { items: MenuItem[] }; children: ReactNode }) => (
+    <div>
+      {children}
+      {menu.items
+        .filter(item => item.type !== 'divider')
+        .map(item => (
+          <button key={item.key} type="button" data-menu-key={item.key}>
+            {item.label}
+          </button>
+        ))}
+    </div>
+  ),
 }));
 vi.mock('~/utils/helpers', () => ({
   addClassroomAuditLog: vi.fn(),
@@ -65,29 +88,26 @@ const render = (forms: ReturnType<typeof row>[]) =>
     />
   );
 
-const teamsHref = (slug: string) => `href="${PAGES_URL}/${CLASS_SLUG}/forms/${slug}/teams"`;
+const teamsMenuEntry = '<button type="button" data-menu-key="teams">Teams</button>';
 
 describe('forms list Teams link', () => {
-  it('links a CLASSROOM form to its team sets on the pages app', () => {
+  it('offers a CLASSROOM form its team sets on the pages app', () => {
     const html = render([row('project-bids', 'CLASSROOM')]);
-    expect(html).toContain(teamsHref('project-bids'));
-    expect(html).toContain('>Teams</span>');
-    // The row's other links are still there, so the Actions column rendered.
+    expect(html).toContain(teamsMenuEntry);
+    // The row's other actions are still there, so the Actions column rendered.
     expect(html).toContain(`href="${PAGES_URL}/${CLASS_SLUG}/forms/project-bids/edit"`);
   });
 
-  it('shows no Teams link on a PUBLIC form', () => {
+  it('shows no Teams entry on a PUBLIC form', () => {
     const html = render([row('open-waitlist', 'PUBLIC')]);
     expect(html).toContain(`href="${PAGES_URL}/${CLASS_SLUG}/forms/open-waitlist/edit"`);
-    expect(html).not.toContain('/teams"');
-    expect(html).not.toContain('>Teams</span>');
+    expect(html).not.toContain('data-menu-key="teams"');
   });
 
-  it('shows no Teams link on a CLASSROOM form that takes several responses per person', () => {
+  it('shows no Teams entry on a CLASSROOM form that takes several responses per person', () => {
     const html = render([row('weekly-checkin', 'CLASSROOM', false)]);
     expect(html).toContain(`href="${PAGES_URL}/${CLASS_SLUG}/forms/weekly-checkin/edit"`);
-    expect(html).not.toContain('/teams"');
-    expect(html).not.toContain('>Teams</span>');
+    expect(html).not.toContain('data-menu-key="teams"');
   });
 
   it('marks a row for team sets from its access and responses per person', async () => {
@@ -127,9 +147,7 @@ describe('forms list Teams link', () => {
 
   it('decides per row when both kinds are listed', () => {
     const html = render([row('open-waitlist', 'PUBLIC'), row('project-bids', 'CLASSROOM')]);
-    expect(html).toContain(teamsHref('project-bids'));
-    expect(html).not.toContain(teamsHref('open-waitlist'));
-    expect(html.match(/>Teams<\/span>/g)).toHaveLength(1);
+    expect(html.match(/data-menu-key="teams"/g)).toHaveLength(1);
   });
 
   it('the teacher list renders the same component', async () => {

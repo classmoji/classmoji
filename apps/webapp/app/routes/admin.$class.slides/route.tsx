@@ -499,8 +499,12 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         }
 
         return (
+          // No onView: the Title column's own link already opens this exact
+          // address (view mode) — unlike Download/Open above, a deck's View
+          // isn't self-describing a different destination, so it's the
+          // redundant button the View-unification rule removes, not a third
+          // action needing an overflow menu.
           <TableActionButtons
-            onView={() => window.open(`${slidesUrl}/${record.id}`, '_blank')}
             onEdit={() => window.open(`${slidesUrl}/${record.id}?mode=edit`, '_blank')}
             onDelete={deleteSlide}
             skipDeleteConfirm

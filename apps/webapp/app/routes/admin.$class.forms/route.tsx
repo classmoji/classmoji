@@ -1,7 +1,8 @@
 import { recordMutationRefusal, refusalRecorded } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher } from 'react-router';
-import { Button, Modal, Select, Table, Tag } from 'antd';
+import { Button, Dropdown, Modal, Select, Table, Tag } from 'antd';
+import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import {
@@ -11,6 +12,7 @@ import {
   IconLock,
   IconPencil,
   IconPlus,
+  IconTrash,
   IconUsersGroup,
   IconWorld,
 } from '@tabler/icons-react';
@@ -24,7 +26,7 @@ import {
   assertProTier,
   formMutationBlocked,
 } from '~/utils/helpers';
-import { SearchInput, TableActionButtons, RowActionButton, TextLink } from '~/components';
+import { SearchInput, TableActionButtons, IconMore, TextLink } from '~/components';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 
@@ -499,53 +501,72 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
        * page, three columns away, was the whole reason this column ran to 370px
        * against the slides list's 220.
        *
-       * Teams appears on CLASSROOM forms only: team sets are made from the
-       * classroom roster's answers, and a PUBLIC form's respondents are not a
-       * roster. It comes after Edit, so Copy link, Open and Edit sit in the
-       * same place on every row whether or not it is there.
+       * Open and Edit are the two actions every row offers, so they stay
+       * inline as real anchors (right/middle-click, new tab); Copy link,
+       * Teams (CLASSROOM forms with team sets only — team sets are made from
+       * the classroom roster's answers, and a PUBLIC form's respondents are
+       * not a roster) and Delete move into the overflow menu, matching
+       * RepositoriesTable's own rule for a row with more than two actions.
        */
-      render: (_: unknown, record: FormRow) => (
-        <TableActionButtons
-          onDelete={() => setPendingDelete(record)}
-          // The confirmation is the Modal below, which names the form and says
-          // what else goes with it. A popconfirm reading "Are you sure?" would
-          // not mention the responses.
-          skipDeleteConfirm
-        >
-          {/* "Copy link", not "Copy": next to Open and Edit, a bare verb reads
-              as "copy the form". */}
-          <RowActionButton icon={IconLink} label="Copy link" onClick={() => copyLink(record)} />
-          {/* The one link that opens a tab of its own: this is the respondent's
-              view on the course's public address, not a step in the staff task.
-              Kept a real anchor (not RowActionButton, which always renders a
-              div) so right-click/middle-click/new-tab keep working; styled to
-              match RowActionButton's look — the `!important` colors are
-              required for an anchor here, same reasoning as FormActionLink
-              below. */}
-          <a
-            href={record.publicUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Open the form as a respondent sees it"
-            aria-label={`Open ${record.title} as a respondent sees it`}
-            className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
-          >
-            <IconExternalLink size={17} />
-            <span>Open</span>
-          </a>
-          <FormActionLink href={`${formsUrl}/${record.slug}/edit`} icon={<IconPencil size={17} />}>
-            Edit
-          </FormActionLink>
-          {record.teamSets && (
-            <FormActionLink
-              href={`${formsUrl}/${record.slug}/teams`}
-              icon={<IconUsersGroup size={17} />}
+      render: (_: unknown, record: FormRow) => {
+        const menuItems: MenuProps['items'] = [
+          { key: 'copy-link', label: 'Copy link', icon: <IconLink size={15} /> },
+          ...(record.teamSets
+            ? [{ key: 'teams', label: 'Teams', icon: <IconUsersGroup size={15} /> }]
+            : []),
+          { type: 'divider' as const },
+          { key: 'delete', label: 'Delete', danger: true, icon: <IconTrash size={15} /> },
+        ];
+        const onMenuClick: MenuProps['onClick'] = ({ key, domEvent }) => {
+          domEvent.stopPropagation();
+          switch (key) {
+            case 'copy-link':
+              return copyLink(record);
+            case 'teams':
+              // A same-tab navigation to the pages app's own origin — a real
+              // internal route there, not this app's.
+              window.location.href = `${formsUrl}/${record.slug}/teams`;
+              return;
+            case 'delete':
+              // The confirmation is the Modal below, which names the form and
+              // says what else goes with it, so this skips TableActionButtons'
+              // own Popconfirm (it would only read "Are you sure?", never
+              // mentioning the responses).
+              return setPendingDelete(record);
+          }
+        };
+        return (
+          <TableActionButtons>
+            {/* The one link that opens a tab of its own: this is the respondent's
+                view on the course's public address, not a step in the staff task.
+                Kept a real anchor (not RowActionButton, which always renders a
+                div) so right-click/middle-click/new-tab keep working; styled to
+                match RowActionButton's look — the `!important` colors are
+                required for an anchor here, same reasoning as FormActionLink
+                below. */}
+            <a
+              href={record.publicUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open the form as a respondent sees it"
+              aria-label={`Open ${record.title} as a respondent sees it`}
+              className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
             >
-              Teams
+              <IconExternalLink size={17} />
+              <span>Open</span>
+            </a>
+            <FormActionLink
+              href={`${formsUrl}/${record.slug}/edit`}
+              icon={<IconPencil size={17} />}
+            >
+              Edit
             </FormActionLink>
-          )}
-        </TableActionButtons>
-      ),
+            <Dropdown trigger={['click']} menu={{ items: menuItems, onClick: onMenuClick }}>
+              <IconMore label={`Form actions: ${record.title}`} />
+            </Dropdown>
+          </TableActionButtons>
+        );
+      },
     },
   ];
 
