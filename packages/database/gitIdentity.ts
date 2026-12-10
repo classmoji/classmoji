@@ -2,6 +2,7 @@
 // tests that mock `@classmoji/database` can re-export the real ones with
 // `vi.importActual('@classmoji/database/gitIdentity')`.
 import type { Prisma } from '@classmoji/database/client';
+import { equalsIgnoringCase } from './textMatch.ts';
 
 /**
  * Loads a user's git identity (Github / GitLab username, id, avatar) from their
@@ -100,7 +101,7 @@ const scopeFilter = (scope: GitUsernameScope = 'GITHUB') => {
   return { provider_id, gitlab_instance_id: scope.gitlab_instance_id ?? '' };
 };
 
-/** `where` filter: users whose username in `scope` is `username` (case-insensitive). */
+/** `where` filter: users whose username in `scope` is exactly `username`, ignoring case. */
 export const whereGitUsername = (
   username: string,
   scope: GitUsernameScope = 'GITHUB'
@@ -108,7 +109,7 @@ export const whereGitUsername = (
   accounts: {
     some: {
       ...scopeFilter(scope),
-      username: { equals: username, mode: 'insensitive' },
+      username: equalsIgnoringCase(username),
     },
   },
 });

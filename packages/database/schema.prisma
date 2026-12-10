@@ -610,6 +610,9 @@ model User {
   feedback_follows              FeedbackFollow[]
   page_section_checks           PageSectionCheck[]
   page_section_unlocks          PageSectionUnlock[]
+  lexicon_terms_created         LexiconTerm[]             @relation("LexiconTermCreator")
+  lexicon_terms_updated         LexiconTerm[]             @relation("LexiconTermUpdater")
+  lexicon_term_knows            LexiconTermKnow[]
   ask_moji_feedback             AskMojiFeedback[]
   page_comment_threads_created  PageCommentThread[]       @relation("PageCommentThreadCreator")
   page_comment_threads_resolved PageCommentThread[]       @relation("PageCommentThreadResolver")
@@ -867,6 +870,9 @@ model Classroom {
   media_objects         MediaObject[]
   team_sets             TeamSet[]
   page_section_unlocks  PageSectionUnlock[]
+  lexicon_terms         LexiconTerm[]
+  lexicon_term_knows    LexiconTermKnow[]
+  lexicon_term_uses     LexiconTermUse[]
   ask_moji_feedback     AskMojiFeedback[]
   page_comment_threads  PageCommentThread[]
   quiz_late_waivers     QuizLateWaiver[]
@@ -1083,7 +1089,8 @@ model ImportJob {
   // content is attributed to them.
   requested_by        String
   status              ImportJobStatus @default(PENDING)
-  // Coarse phase name: config | repositories | templates | content | modules | links.
+  // Coarse phase name: config | repositories | templates | lexicon | content | media |
+  // modules | links.
   // Null before the task starts and after it finishes.
   phase               String?
   // What the user asked to import — settings groups, per-repository ids and
@@ -1096,7 +1103,7 @@ model ImportJob {
   // { phases: { config: { status, summary?, note? },
   //             repositories | templates | pages | slides:
   //               { status, done, total, note? },
-  //             modules | links: { status, summary?, note? } },
+  //             lexicon | modules | links: { status, summary?, note? } },
   //   parts?: string[] }
   // status is pending | running | done | skipped | failed. `note` carries
   // transient state such as a GitHub rate-limit backoff, so a wait is visible
@@ -1179,8 +1186,9 @@ model Module {
   updated_at   DateTime @default(now()) @updatedAt
 
   classroom   Classroom    @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
-  items       ModuleItem[]
-  assignments Assignment[]
+  items         ModuleItem[]
+  assignments   Assignment[]
+  lexicon_terms LexiconTerm[]
 
   @@unique([classroom_id, title])
   @@index([classroom_id])
@@ -2096,6 +2104,7 @@ model Page {
   section_checks     PageSectionCheck[]
   section_unlocks    PageSectionUnlock[]
   comment_threads    PageCommentThread[]
+  lexicon_term_uses  LexiconTermUse[]
 
   @@unique([classroom_id, title])
   // The page's address on the public course site ({subdomain}/{slug}) and the
@@ -2270,6 +2279,78 @@ model PageCommentReaction {
   @@unique([comment_id, user_id, emoji])
   @@index([user_id])
   @@map("page_comment_reactions")
+}
+
+/// A term in a classroom's lexicon. Pages mark an occurrence with the `term`
+/// style, whose value is this row's id. `term` is unique per classroom
+/// whatever its case: a unique index on (classroom_id, lower(term)) that the
+/// migration adds by hand (Prisma cannot describe it). `related_ids` are the
+/// curated "See also" terms, ids in the same classroom (not a relation: a
+/// deleted term's id is dropped when read). Limits: LEXICON_LIMITS in
+/// @classmoji/utils.
+model LexiconTerm {
+  id            String   @id @default(uuid())
+  classroom_id  String
+  term          String
+  aliases       String[] @default([])
+  /// Plain text.
+  definition    String
+  /// Code, shown as written.
+  example       String?
+  module_id     String?
+  related_ids   String[] @default([])
+  created_by_id String?
+  updated_by_id String?
+  created_at    DateTime @default(now())
+  updated_at    DateTime @default(now()) @updatedAt
+
+  classroom  Classroom         @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  module     Module?           @relation(fields: [module_id], references: [id], onDelete: SetNull)
+  created_by User?             @relation("LexiconTermCreator", fields: [created_by_id], references: [id], onDelete: SetNull)
+  updated_by User?             @relation("LexiconTermUpdater", fields: [updated_by_id], references: [id], onDelete: SetNull)
+  knows      LexiconTermKnow[]
+  uses       LexiconTermUse[]
+
+  @@index([module_id])
+  @@index([created_by_id])
+  @@index([updated_by_id])
+  @@map("lexicon_terms")
+}
+
+/// A member's "Know it" tick on a lexicon term. `classroom_id` is the term's,
+/// copied from the term row.
+model LexiconTermKnow {
+  id           String   @id @default(uuid())
+  term_id      String
+  user_id      String
+  classroom_id String
+  known_at     DateTime @default(now())
+
+  term      LexiconTerm @relation(fields: [term_id], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  classroom Classroom   @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+
+  @@unique([term_id, user_id])
+  @@index([classroom_id, user_id])
+  @@index([user_id])
+  @@map("lexicon_term_knows")
+}
+
+/// A page that marks a lexicon term, derived from the page's content and
+/// rewritten for that page on every save. Feeds "Appears on" only.
+model LexiconTermUse {
+  term_id      String
+  page_id      String
+  classroom_id String
+
+  term      LexiconTerm @relation(fields: [term_id], references: [id], onDelete: Cascade)
+  page      Page        @relation(fields: [page_id], references: [id], onDelete: Cascade)
+  classroom Classroom   @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+
+  @@id([term_id, page_id])
+  @@index([page_id])
+  @@index([classroom_id])
+  @@map("lexicon_term_uses")
 }
 
 model SlideLink {

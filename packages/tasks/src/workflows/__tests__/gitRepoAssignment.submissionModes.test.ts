@@ -36,7 +36,7 @@ vi.mock('@classmoji/services', () => ({
       update: vi.fn(),
     },
     classroomMembership: { findUsersByRole: vi.fn() },
-    organizationTag: { findTeamsByTag: vi.fn() },
+    team: { findByTagId: vi.fn() },
     gitRepo: { findByRepository: vi.fn(), recordPushTime: vi.fn() },
     gitRepoAssignment: {
       findFirst: (...a: unknown[]) => mocks.findFirstGitRepoAssignment(...a),

@@ -28,7 +28,14 @@ const WIZARD = {
     apiKeys: false,
     calendar: false,
   },
-  content: { pages: true, slides: true, modules: true, forms: true, duplicateTemplates: false },
+  content: {
+    pages: true,
+    slides: true,
+    modules: true,
+    forms: true,
+    lexicon: true,
+    duplicateTemplates: false,
+  },
 };
 
 const read = (raw: unknown) => {
@@ -204,7 +211,7 @@ describe('parseImportRequest', () => {
         read({
           ...WIZARD,
           config: { grading: 'yes', gradeScales: 1, tokens: {}, features: null, calendar: true },
-          content: { pages: 'true', forms: true },
+          content: { pages: 'true', forms: true, lexicon: 'yes' },
         })
       ).toMatchObject({
         config: {
@@ -214,7 +221,7 @@ describe('parseImportRequest', () => {
           features: false,
           calendar: true,
         },
-        content: { pages: false, forms: true },
+        content: { pages: false, forms: true, lexicon: false },
       });
     });
 
@@ -235,7 +242,14 @@ describe('parseStoredSelections', () => {
   const STORED = {
     config: { grading: true, apiKeys: false },
     repositories: [{ id: 'repo-1', includeQuizzes: false }],
-    content: { pages: true, slides: false, modules: true, forms: true, duplicateTemplates: false },
+    content: {
+      pages: true,
+      slides: false,
+      modules: true,
+      forms: true,
+      lexicon: false,
+      duplicateTemplates: false,
+    },
     quizzes: true,
   };
 

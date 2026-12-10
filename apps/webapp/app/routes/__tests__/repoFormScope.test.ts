@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   slideLinkCreateMany: vi.fn(),
   slideLinkDeleteMany: vi.fn(),
   tagsByClassroom: vi.fn(),
+  isClassroomTag: vi.fn(),
   updateFromForm: vi.fn(),
   repositoryCreate: vi.fn(),
   createFromFormData: vi.fn(),
@@ -70,7 +71,10 @@ vi.mock('@classmoji/database', () => ({
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
-    organizationTag: { findByClassroomId: (...a: unknown[]) => mocks.tagsByClassroom(...a) },
+    organizationTag: {
+      findByClassroomId: (...a: unknown[]) => mocks.tagsByClassroom(...a),
+      isClassroomTag: (...a: unknown[]) => mocks.isClassroomTag(...a),
+    },
     repository: {
       updateFromForm: (...a: unknown[]) => mocks.updateFromForm(...a),
       create: (...a: unknown[]) => mocks.repositoryCreate(...a),
@@ -132,6 +136,10 @@ beforeEach(() => {
     Promise.resolve(args.where.id === OWN_REPO ? { id: OWN_REPO } : null)
   );
   mocks.tagsByClassroom.mockResolvedValue([{ id: OWN_TAG, name: 'workshop-pairs' }]);
+  // As the service answers it: a string id of one of the classroom's tags.
+  mocks.isClassroomTag.mockImplementation(
+    async (tagId: unknown, classroomId: unknown) => tagId === OWN_TAG && classroomId === 'class-1'
+  );
   // Only this classroom's pages/slides come back from the classroom-scoped lookups.
   mocks.pageFindMany.mockResolvedValue([{ id: 'page-own' }]);
   mocks.slideFindMany.mockResolvedValue([{ id: 'slide-own' }]);
@@ -198,7 +206,8 @@ describe('repository form: update', () => {
   it('refuses a tag that is not one of this classroom’s tags', async () => {
     const result = await submit('update', { ...FORM_BODY, tag: 'tag-elsewhere' });
 
-    expect(result).toMatchObject({ error: expect.stringContaining('team tag') });
+    expect(result).toMatchObject({ error: 'Please choose a team tag from this classroom.' });
+    expect(mocks.isClassroomTag).toHaveBeenCalledExactlyOnceWith('tag-elsewhere', 'class-1');
     expect(mocks.updateFromForm).not.toHaveBeenCalled();
   });
 
@@ -235,7 +244,7 @@ describe('repository form: update', () => {
     });
 
     expect(result).toMatchObject({ success: 'Repository updated' });
-    expect(mocks.tagsByClassroom).not.toHaveBeenCalled();
+    expect(mocks.isClassroomTag).not.toHaveBeenCalled();
     expect(mocks.updateFromForm).toHaveBeenCalledWith(
       expect.objectContaining({ id: OWN_REPO, type: 'INDIVIDUAL' }),
       'class-1',
@@ -332,7 +341,7 @@ describe('repository form: create', () => {
 
     expect(result).toMatchObject({ success: 'Repository created' });
     expect(mocks.createFromFormData).toHaveBeenCalledWith(expect.anything(), 'class-1', null);
-    expect(mocks.tagsByClassroom).not.toHaveBeenCalled();
+    expect(mocks.isClassroomTag).not.toHaveBeenCalled();
   });
 });
 

@@ -77,6 +77,13 @@ import {
   pageCommentUpdateTool,
   pageCommentsListTool,
 } from './pageComments.ts';
+import {
+  lexiconKnowSetTool,
+  lexiconListTool,
+  lexiconTermCreateTool,
+  lexiconTermDeleteTool,
+  lexiconTermUpdateTool,
+} from './lexicon.ts';
 import { tokenGrantTool } from './tokens.ts';
 import { extensionPurchaseTool } from './extensions.ts';
 import {
@@ -324,6 +331,17 @@ export function registerAllTools(): void {
   registerToolDefinition(pageCommentDeleteTool);
   registerToolDefinition(pageCommentReactTool);
   registerToolDefinition(pageCommentResolveTool);
+
+  // The class lexicon (ClassmojiService.lexicon's viewer rule): every member
+  // reads the terms (pending invites included); the accepted teaching team
+  // creates, edits and deletes them under the mutation rule; an accepted
+  // member ticks "Know it" for themselves (reader state: allowed in a LOCKED
+  // classroom). The lexicon service writes each change's row.
+  registerToolDefinition(lexiconListTool);
+  registerToolDefinition(lexiconTermCreateTool);
+  registerToolDefinition(lexiconTermUpdateTool);
+  registerToolDefinition(lexiconTermDeleteTool);
+  registerToolDefinition(lexiconKnowSetTool);
 
   // Tokens (OWNER)
   registerToolDefinition(tokenGrantTool);

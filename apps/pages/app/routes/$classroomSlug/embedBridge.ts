@@ -28,12 +28,56 @@
  * document.referrer is worse still: it is empty under common referrer policies
  * and degrades to this app's own origin after any in-frame navigation.
  */
+import { parseRoleCeiling } from '../../utils/roleCeiling.ts';
 
 export const PAGE_NAV_MESSAGE = 'classmoji:page-nav';
 export const PAGE_ESC_MESSAGE = 'classmoji:page-esc';
 export const PAGE_COVER_MESSAGE = 'classmoji:page-cover';
 export const PAGE_HEIGHT_MESSAGE = 'classmoji:page-height';
 export const PAGE_SCROLL_MESSAGE = 'classmoji:page-scroll';
+
+/**
+ * Escape belongs to the host's drawer, but focus is in this framed document,
+ * so the keydown never reaches it: `post` forwards the intent (the caller
+ * sends `PAGE_ESC_MESSAGE`) rather than acting on it, UNLESS something in
+ * this document already handled the Escape (`defaultPrevented`). In the peek
+ * drawer a staff user's page is still editable, and BlockNote calls
+ * preventDefault on every Escape it consumes (closing a menu, blurring); a
+ * dialog here (`useDialogKeys`) keeps its Escape from ever reaching the
+ * window, and a combobox closing its list prevents it. Left unchecked, that
+ * Escape would close the whole drawer and discard typed edits. Listens on
+ * `win` in the bubble phase; returns the cleanup.
+ */
+export function forwardPageEscape(win: Window, post: () => void): () => void {
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    post();
+  };
+  win.addEventListener('keydown', onKey);
+  return () => win.removeEventListener('keydown', onKey);
+}
+
+/**
+ * The Lexicon page is on screen (it is no page, so it has no `page-nav`: a
+ * host that takes every nav's `pageId` as a page would follow a page that
+ * does not exist). A host that knows it titles its header "Lexicon"; any
+ * other ignores it.
+ */
+export const LEXICON_NAV_MESSAGE = 'classmoji:lexicon-nav';
+
+export interface EmbedLexiconNavMessage {
+  type: typeof LEXICON_NAV_MESSAGE;
+  classroomSlug: string;
+  title: string;
+}
+
+export function buildLexiconNavMessage({
+  classroomSlug,
+}: {
+  classroomSlug: string;
+}): EmbedLexiconNavMessage {
+  return { type: LEXICON_NAV_MESSAGE, classroomSlug, title: 'Lexicon' };
+}
 
 export interface EmbedNavMessage {
   type: typeof PAGE_NAV_MESSAGE;
@@ -155,8 +199,7 @@ export function parseViewportMessage(
   const top = Number(raw.visibleTop);
   const bottom = Number(raw.visibleBottom);
   if (!Number.isFinite(top) || !Number.isFinite(bottom)) return null;
-  const max =
-    typeof document !== 'undefined' ? document.documentElement.scrollHeight : Infinity;
+  const max = typeof document !== 'undefined' ? document.documentElement.scrollHeight : Infinity;
   return {
     visibleTop: Math.min(max, Math.max(0, top)),
     visibleBottom: Math.min(max, Math.max(0, bottom)),
@@ -226,8 +269,9 @@ export function buildNavMessage({
  * the 720px drawer, popping the editor sidebar, before the sticky-embed effect
  * can repair the URL.
  *
- * It forwards ONLY `embed`, `parentOrigin` and `theme` from the current search
- * — never the whole query string. `preview`/`notice`/`auto_merged` are per-page
+ * It forwards ONLY the embed params `embedParams` names from the current
+ * search (the frame, its theme and sizing, and the host's role ceiling) —
+ * never the whole query string. `preview`/`notice`/`auto_merged` are per-page
  * staff state (the editor's unsaved-preview flow) that must not ride to another
  * page. And `embed` is FORWARDED, not forced: `PageLinkBlock` also renders in
  * the canonical pages app (staff editing at the pages host directly), where the
@@ -239,6 +283,13 @@ export function buildEmbeddedPageHref(
   pageId: string,
   currentSearch: string
 ): string {
+  const path = `/${encodeURIComponent(classroomSlug)}/${encodeURIComponent(pageId)}`;
+  const qs = embedParams(currentSearch).toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
+/** The embed params `buildEmbeddedPageHref` forwards from the current search, and no others. */
+function embedParams(currentSearch: string): URLSearchParams {
   const incoming = new URLSearchParams(currentSearch);
   const params = new URLSearchParams();
   if (incoming.get('embed') === 'true') params.set('embed', 'true');
@@ -255,10 +306,56 @@ export function buildEmbeddedPageHref(
   // window): stays so across in-frame navigation too, or the next page would
   // get a fixed-height iframe with its own internal scrollbar back.
   if (incoming.get('autoHeight') === 'true') params.set('autoHeight', 'true');
+  // The host's role ceiling (the webapp's `/student` and `/assistant` views):
+  // the next page or the Lexicon page clamps its viewer by it too, so a link
+  // never leaves the role the host shows. Only a ceiling `parseRoleCeiling`
+  // accepts is kept.
+  const ceiling = parseRoleCeiling(incoming.get('roleCeiling'));
+  if (ceiling) params.set('roleCeiling', ceiling);
+  return params;
+}
 
-  const path = `/${encodeURIComponent(classroomSlug)}/${encodeURIComponent(pageId)}`;
-  const qs = params.toString();
-  return qs ? `${path}?${qs}` : path;
+/** The Lexicon page's path segment: `/{classroomSlug}/lexicon`. */
+export const LEXICON_SEGMENT = 'lexicon';
+
+const TERM_ANCHOR_PREFIX = 'term-';
+
+/** The id of a term's entry on the Lexicon page (`#term-<id>`). */
+export const termAnchorId = (termId: string) => `${TERM_ANCHOR_PREFIX}${termId}`;
+
+/**
+ * The term an address's hash names (`#term-<id>`, percent-encoded or not),
+ * or null: any other hash, an empty id, or one that is not valid
+ * percent-encoding (`#%`), which names nothing.
+ */
+export function termIdFromHash(hash: string): string | null {
+  let raw: string;
+  try {
+    raw = decodeURIComponent(hash.replace(/^#/, ''));
+  } catch {
+    return null;
+  }
+  if (!raw.startsWith(TERM_ANCHOR_PREFIX)) return null;
+  return raw.slice(TERM_ANCHOR_PREFIX.length) || null;
+}
+
+/**
+ * The Lexicon page, optionally at one term's entry, keeping the embed
+ * context the way `buildEmbeddedPageHref` does (its rules, its params, the
+ * host's `roleCeiling` among them: an owner reading through the webapp's
+ * `/student` frame lands on the student's Lexicon, never on the term
+ * controls). Used by the page's own links and by the reader card's "Open in
+ * lexicon".
+ */
+export function buildEmbeddedLexiconHref(
+  classroomSlug: string,
+  currentSearch: string,
+  termId?: string | null
+): string {
+  const path = `/${encodeURIComponent(classroomSlug)}/${LEXICON_SEGMENT}`;
+  const qs = embedParams(currentSearch).toString();
+  const hash = termId ? `#${encodeURIComponent(termAnchorId(termId))}` : '';
+  return `${path}${qs ? `?${qs}` : ''}${hash}`;
 }
 
 /**

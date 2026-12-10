@@ -6,6 +6,7 @@ import getPrisma, {
   whereGitUsername,
   type GitUsernameScope,
 } from '@classmoji/database';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { claimPendingInvites, type InviteClaimAudit } from './classroomInvite.service.ts';
 import { findClassroomGitProvider } from './classroomGitProvider.ts';
 import type { GitProvider, Prisma, GitRepo } from '@classmoji/database/client';
@@ -111,12 +112,12 @@ export const findRegisteredEmails = async (emails: string[]): Promise<Set<string
   const users = await getPrisma().user.findMany({
     where: {
       OR: candidates.flatMap(email => [
-        { email: { equals: email, mode: 'insensitive' as const } },
+        { email: equalsIgnoringCase(email) },
         {
           accounts: {
             some: {
               provider_id: 'github',
-              email: { equals: email, mode: 'insensitive' as const },
+              email: equalsIgnoringCase(email),
             },
           },
         },

@@ -29,7 +29,6 @@ import {
   GITLAB_TEAMS_SUBGROUP,
   sanitizeRepoName,
   scopeGitlabId,
-  type ImportTargetOrganization,
 } from '@classmoji/utils';
 import {
   ensureClassroomTeam,
@@ -526,9 +525,10 @@ async function dryRunPlan({
   state: classroomImportService.ImportRequestState;
   /**
    * The new classroom's provider and organization row (null when the create
-   * would record it), for the import's project template notes.
+   * would record it), for the import's project template notes, and its login,
+   * for the template copies' warnings.
    */
-  target: ImportTargetOrganization;
+  target: classroomImportService.ImportPlanTarget;
   plan: Omit<
     CreatePlan,
     'slug' | 'import' | 'subgroupPath' | 'checks' | 'refusalsStillPossible'
@@ -877,7 +877,7 @@ export async function createGithub({
       slugOrgLogin: org.login,
       slugTakenHint: 'pick a different slug',
       state: prepared.state,
-      target: { provider: 'GITHUB', organizationId: orgId },
+      target: { provider: 'GITHUB', organizationId: orgId, login: org.login },
       plan: {
         provider: 'GITHUB',
         organization: org.login,
@@ -1154,7 +1154,8 @@ export async function createGitlab({
       slugOrgLogin: groupShortName,
       slugTakenHint: 'pick another name',
       state: prepared.state,
-      target: { provider: 'GITLAB', organizationId: existing?.id ?? null },
+      // The login the create records for the group (`group.full_path`).
+      target: { provider: 'GITLAB', organizationId: existing?.id ?? null, login: group.full_path },
       plan: {
         provider: 'GITLAB',
         organization: group.full_path,

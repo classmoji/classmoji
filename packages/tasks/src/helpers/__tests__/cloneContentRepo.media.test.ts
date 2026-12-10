@@ -84,6 +84,7 @@ vi.mock('@classmoji/services', async () => {
         mayReferenceMedia: (t: string) => t.includes('media://') || t.includes('/media/'),
         importLinkFileKind: links.importLinkFileKind,
         rewriteImportedLinks: links.rewriteImportedLinks,
+        termIdsInPageContent: links.termIdsInPageContent,
       },
     },
     redactAccessTokens: (text: string) => text,
@@ -464,6 +465,55 @@ describe('cloneContentRepo — links to the course’s own pages and decks', () 
       "Copied file without updating its links to this class's own pages and decks: " +
         'pages/deep/content.json',
     ]);
+  });
+
+  describe('with the copied terms', () => {
+    const TERM = '66666666-6666-4666-8666-666666666666';
+    const TERM_COPY = '99999999-0000-5000-8000-000000000009';
+    const WITH_TERMS = { ...LINKS, terms: new Map([[TERM, TERM_COPY]]) };
+    const marked = {
+      id: 't1',
+      type: 'paragraph',
+      props: {},
+      content: [{ type: 'text', text: 'closure', styles: { term: TERM } }],
+      children: [],
+    };
+
+    it("repoints a page's marks and hands back the ids it marks after that", async () => {
+      mocks.seed.set('pages/marked/content.json', page([marked]));
+
+      const result = await run(undefined, undefined, WITH_TERMS);
+
+      const pushed = JSON.parse(mocks.pushedTree.get('pages/marked/content.json')!);
+      expect(pushed.blocks[0].content[0].styles.term).toBe(TERM_COPY);
+      expect(result).toMatchObject({ pushed: true });
+      expect(result.pushed && result.termUses?.get('pages/marked')).toEqual([TERM_COPY]);
+    });
+
+    it('a page too deeply nested to walk, with a mark, is copied as it is with no uses, and the copy goes on', async () => {
+      // Nested far past any call stack, with a term mark at the bottom.
+      const depth = 20_000;
+      const open = '{"type":"paragraph","props":{},"content":[],"children":[';
+      const deep =
+        `{"blocks":[${open.repeat(depth)}${JSON.stringify(marked)}` + `${']}'.repeat(depth)}]}`;
+      mocks.seed.set('pages/deep/content.json', deep);
+      mocks.seed.set('pages/marked/content.json', page([marked]));
+      const warnings: string[] = [];
+
+      const result = await run(undefined, detail => warnings.push(detail), WITH_TERMS);
+
+      expect(result).toMatchObject({ pushed: true });
+      expect(mocks.pushedTree.get('pages/deep/content.json')).toBe(deep);
+      // Only the warning that already names it: none for its uses.
+      expect(warnings).toEqual([
+        "Copied file without updating its links to this class's own pages and decks: " +
+          'pages/deep/content.json',
+      ]);
+      const termUses = result.pushed ? result.termUses : undefined;
+      expect(termUses?.has('pages/deep')).toBe(false);
+      // Every other page still had its marks read.
+      expect(termUses?.get('pages/marked')).toEqual([TERM_COPY]);
+    });
   });
 
   it('a document that is not JSON (a byte-order mark) is left as it is, without a warning', async () => {

@@ -31,6 +31,7 @@ import {
 } from './codeCollapse.ts';
 import { createCopyButton, createCopyToggle, isCopyable } from './copyControl.ts';
 import { headingLevelValue, STEP_MAX_LEVEL } from './sections.ts';
+import { createTermStyleSpec, pageStyleSpecs } from './term.ts';
 
 /**
  * Default BlockNote blocks the pages app REPLACES with its own spec of the
@@ -765,8 +766,10 @@ function serverSpec<T extends CustomBlockType>(type: T) {
  * The page block schema with no React, no DOM and no app aliases: BlockNote's
  * defaults (minus the replaced ones), the code block, the image block,
  * multi-column, and the app's custom blocks built from the shared configs.
- * Styles are BlockNote's own: inline code excludes every other formatting
- * mark and the link (`validatePageBlocks` judges content by this schema).
+ * Styles are the lexicon's `term` first, then BlockNote's own
+ * (`pageStyleSpecs`): inline code excludes every other formatting mark and
+ * the link, never the term (`validatePageBlocks` judges content by this
+ * schema).
  *
  * Block for block, the ProseMirror schema it produces is the pages editor's
  * (pinned by apps/pages/tests/unit/page-schema-parity.spec.ts).
@@ -791,6 +794,7 @@ export function createPageSchema() {
       navGrid: serverSpec('navGrid'),
       lockedSection: serverSpec('lockedSection'),
     },
+    styleSpecs: pageStyleSpecs(createTermStyleSpec()),
   });
 }
 

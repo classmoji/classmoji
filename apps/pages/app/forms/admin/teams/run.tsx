@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { Link, useLoaderData, useNavigate } from 'react-router';
 
 import type { TeamSetPinAdd } from '@classmoji/services/team-set-config';
@@ -179,23 +179,10 @@ function SolvedRun({ page, layout }: RunBodyProps) {
       ? reveal.data.missedTeams
       : null;
 
-  // Discard asks first; focus goes back to what opened the question (the
-  // dialog is ConfirmDialog, which doesn't do that itself). The opener is
-  // taken in the click, before the dialog moves focus to its Cancel.
+  // Discard asks first (ConfirmDialog gives focus back to what opened it).
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
-  const discardOpener = useRef<HTMLElement | null>(null);
   const closeDiscard = useCallback(() => setConfirmingDiscard(false), []);
-  const openDiscard = () => {
-    discardOpener.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setConfirmingDiscard(true);
-  };
-  useEffect(() => {
-    if (confirmingDiscard) return;
-    const opener = discardOpener.current;
-    discardOpener.current = null;
-    if (opener?.isConnected) opener.focus();
-  }, [confirmingDiscard]);
+  const openDiscard = () => setConfirmingDiscard(true);
 
   // Create: the dialog asks for a preview each time it opens, and doesn't show
   // again a create refusal from an earlier opening.

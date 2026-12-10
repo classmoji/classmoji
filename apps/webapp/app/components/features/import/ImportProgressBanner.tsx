@@ -42,6 +42,7 @@ const COARSE_PHASE_LABELS: Record<string, string> = {
   config: 'settings',
   repositories: 'repositories',
   templates: 'template repositories',
+  lexicon: 'lexicon terms',
   content: 'content',
   media: 'media files',
   modules: 'modules',

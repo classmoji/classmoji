@@ -56,6 +56,12 @@ export interface SaveFetcherData {
   message?: string;
   /** The save was refused for its size; `error` is the sentence to show. */
   tooLarge?: boolean;
+  /**
+   * The save was refused for what the document carries (a lexicon term mark
+   * the stored page does not hold); `error` is the sentence to show. Never
+   * sent with a `code`.
+   */
+  notWritable?: boolean;
 }
 
 export interface SaveMergeReport {
@@ -116,11 +122,51 @@ export function isCodeFallbackRefusal(data: SaveFetcherData | undefined): boolea
 }
 
 /**
- * The sentence to show beside the failed status when a save was refused for
- * its size: the server's own, sent with `tooLarge`. Null for any other answer,
- * whose text comes from wherever the save failed, so the header's status is
- * all it shows.
+ * A save refused for a term mark (`notWritable`): the editor first looks for
+ * words marked with a term no longer in the class's lexicon and offers to
+ * unmark them; the server's sentence shows only when it finds none.
  */
-export function saveTooLargeNotice(data: SaveFetcherData | undefined): string | null {
-  return data?.tooLarge && typeof data.error === 'string' && data.error ? data.error : null;
+export function isTermMarkRefusal(data: SaveFetcherData | undefined): boolean {
+  return data?.notWritable === true && !data.code;
+}
+
+/**
+ * The sentence to show beside the failed status when a save was refused for
+ * its size (`tooLarge`) or for what it carries (`notWritable`): the server's
+ * own. Null for any other answer, whose text comes from wherever the save
+ * failed, so the header's status is all it shows.
+ */
+export function saveRefusalNotice(data: SaveFetcherData | undefined): string | null {
+  return (data?.tooLarge || data?.notWritable) && typeof data.error === 'string' && data.error
+    ? data.error
+    : null;
+}
+
+/**
+ * What a save does first, given the save baseline, the document the editor
+ * holds now (as a JSON string) and whether a save is still on its way:
+ * - `post`: the document differs from the baseline (or there is none); send it.
+ * - `saved`: it is the saved document again (its changes undone, or the marks
+ *   a refused save added taken off): nothing to post, and the page reads as
+ *   saved.
+ * - `wait`: the saved document again while a save is on its way: nothing to
+ *   post, and that save's answer sets the status.
+ */
+export type SaveStart = 'post' | 'saved' | 'wait';
+
+export function saveStart(
+  baseline: SaveBaseline | null,
+  current: string,
+  saveInFlight: boolean
+): SaveStart {
+  if (!baseline || baseline.content !== current) return 'post';
+  return saveInFlight ? 'wait' : 'saved';
+}
+
+/**
+ * The document a term-mark recovery compares the editor's against: the save
+ * baseline's blocks, or null when there is none yet.
+ */
+export function termRecoveryBaseline(baseline: SaveBaseline | null): unknown {
+  return baseline ? JSON.parse(baseline.content) : null;
 }

@@ -236,6 +236,7 @@ describe('import retry audit', () => {
             calendar_events: 0,
             pages: 0,
             slides: 0,
+            lexicon_terms: 0,
             media_files: 0,
             modules: 0,
             duplicated_templates: 0,
