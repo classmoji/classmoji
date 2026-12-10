@@ -296,16 +296,6 @@ describe('syncRepository — instructor-assigned teams', () => {
     ]);
     expect(result).toEqual({ sessionId: 'sess-1', reposToCreate: 1, assignmentsToAdd: 2 });
   });
-
-  it('creates no team repos for a repository with no tag', async () => {
-    setRepository({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: null });
-    mocks.teamFindByTagId.mockResolvedValue([]);
-
-    await sync();
-
-    expect(mocks.teamFindByTagId).toHaveBeenCalledWith(CLASSROOM_ID, null);
-    expect(mocks.reposTrigger).not.toHaveBeenCalled();
-  });
 });
 
 describe('syncRepository — self-formed teams', () => {

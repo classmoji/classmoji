@@ -330,7 +330,14 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
       });
     }
 
-    // Instructor-assigned teams (no tag: no teams yet).
+    // Instructor-assigned teams: each team carrying the repo's tag gets a repo,
+    // so a repo with no tag is refused and nothing is published (web parity).
+    if (!repository.tag_id) {
+      throw new ToolError(
+        'invalid_params',
+        `Pick the team tag whose teams each get a ${gitTermsFor(ctx).repo}: set tag_id with repo_update (see list_tags).`
+      );
+    }
     const teams = await ClassmojiService.team.findByTagId(
       repository.classroom_id,
       repository.tag_id
@@ -424,6 +431,17 @@ export const repoSyncTool: ToolDefinition<RepoSyncArgs> = {
         'invalid_params',
         `${terms.Repo} is not published, so it has nothing to sync. Publish it with repo_publish ` +
           `(that creates the student ${terms.repos}).`
+      );
+    }
+    // Instructor-assigned teams with no tag: nothing to sync to (as repo_publish).
+    if (
+      repository.type !== 'INDIVIDUAL' &&
+      repository.team_formation_mode !== 'SELF_FORMED' &&
+      !repository.tag_id
+    ) {
+      throw new ToolError(
+        'invalid_params',
+        `Pick the team tag whose teams each get a ${terms.repo}: set tag_id with repo_update (see list_tags).`
       );
     }
 
@@ -721,14 +739,10 @@ function isTagGone(error: unknown): boolean {
   if (error instanceof Error && error.message === 'Tag not found in classroom') return true;
   const { code, meta } = (error ?? {}) as {
     code?: unknown;
-    meta?: {
-      field_name?: unknown;
-      driverAdapterError?: { cause?: { constraint?: { index?: unknown } } };
-    };
+    meta?: { driverAdapterError?: { cause?: { constraint?: { index?: unknown } } } };
   };
   if (code !== 'P2003') return false;
-  const constraint = meta?.driverAdapterError?.cause?.constraint?.index ?? meta?.field_name;
-  return typeof constraint === 'string' && constraint.includes('repositories_tag_id_fkey');
+  return meta?.driverAdapterError?.cause?.constraint?.index === 'repositories_tag_id_fkey';
 }
 
 /** Load the dependents of a repository already verified to be in the classroom. */

@@ -363,17 +363,19 @@ describe('repo_publish — publishing before students enrol', () => {
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });
 
-  it('publishes an instructor-assigned GROUP repo with no tag as one with no teams yet', async () => {
+  it('refuses an instructor-assigned GROUP repo with no tag: nothing published, no row', async () => {
     mocks.repositoryFindById.mockResolvedValue(
       repositoryRow({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: null })
     );
 
-    const payload = parse(
-      (await repoPublishTool.handler(PUBLISH_ARGS, CTX)) as { content: Array<{ text: string }> }
-    );
-
-    expect(mocks.teamFindByTagId).toHaveBeenCalledExactlyOnceWith('class-1', null);
-    expect(payload).toMatchObject({ success: true, provisioning: { repos_to_create: 0 } });
+    await expect(repoPublishTool.handler(PUBLISH_ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message:
+        'Pick the team tag whose teams each get a repository: set tag_id with repo_update (see list_tags).',
+    });
+    expect(mocks.teamFindByTagId).not.toHaveBeenCalled();
+    expect(mocks.setPublished).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });
 
@@ -1224,6 +1226,26 @@ describe('repo_sync', () => {
       action: 'UPDATE',
       data: { tool: 'repo_sync', repos_to_create: 2, assignments_to_add: 3 },
     });
+  });
+
+  it('refuses an instructor-assigned team repo with no tag: nothing synced, no row', async () => {
+    mocks.repositoryFindById.mockResolvedValue({
+      id: 'repo-1',
+      classroom_id: 'class-1',
+      title: 'Lab 1',
+      type: 'GROUP',
+      team_formation_mode: 'INSTRUCTOR',
+      tag_id: null,
+      is_published: true,
+    });
+
+    await expect(repoSyncTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message:
+        'Pick the team tag whose teams each get a repository: set tag_id with repo_update (see list_tags).',
+    });
+    expect(mocks.syncRepository).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('says so when nothing was missing, and writes no row (nothing changed)', async () => {

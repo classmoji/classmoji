@@ -7,7 +7,13 @@ import {
   RepositorySyncNotFoundError,
   RepositorySyncPartialError,
 } from '@classmoji/tasks/repo-sync';
-import { publishAssignment, publishAssignmentAndRepository, syncAssignment } from './helpers';
+import {
+  lacksTeamTag,
+  publishAssignment,
+  publishAssignmentAndRepository,
+  syncAssignment,
+  teamTagRefusal,
+} from './helpers';
 import { startContributionsCalculation } from '~/utils/repoContributions.server';
 import { ActionTypes } from '~/constants';
 import { addClassroomAuditLog } from '~/utils/helpers';
@@ -153,6 +159,12 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     },
 
     async sync() {
+      // A team repository with no tag has nothing to sync to: say so instead.
+      const repository = await ClassmojiService.repository.findByIdInClassroom(
+        assignmentId,
+        classroom.id
+      );
+      if (repository && lacksTeamTag(repository)) return teamTagRefusal(terms.repo);
       let res: Awaited<ReturnType<typeof syncAssignment>>;
       try {
         res = await syncAssignment(classSlug, classroom.id, assignmentId, userId);

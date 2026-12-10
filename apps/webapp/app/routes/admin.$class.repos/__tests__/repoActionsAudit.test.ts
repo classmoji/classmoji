@@ -46,6 +46,12 @@ vi.mock('../helpers', () => ({
   publishAssignment: (...a: unknown[]) => mocks.publishAssignment(...a),
   publishAssignmentAndRepository: (...a: unknown[]) => mocks.publishAssignmentAndRepository(...a),
   syncAssignment: (...a: unknown[]) => mocks.syncAssignment(...a),
+  // The real rule (helpers.ts), so the action is tested against it.
+  lacksTeamTag: (r: { type: string; team_formation_mode: string | null; tag_id: string | null }) =>
+    r.type !== 'INDIVIDUAL' && r.team_formation_mode !== 'SELF_FORMED' && !r.tag_id,
+  teamTagRefusal: (repo: string) => ({
+    error: `Pick the team tag whose teams each get a ${repo}.`,
+  }),
 }));
 
 vi.mock('@classmoji/tasks/repo-sync', () => ({
@@ -96,7 +102,13 @@ beforeEach(() => {
     classroom: { id: 'class-1', slug: 'cs-1', status: 'ACTIVE' },
     membership: { role: 'OWNER' },
   });
-  mocks.repositoryFindByIdInClassroom.mockResolvedValue({ id: 'repo-1', title: 'lab-1' });
+  mocks.repositoryFindByIdInClassroom.mockResolvedValue({
+    id: 'repo-1',
+    title: 'lab-1',
+    type: 'INDIVIDUAL',
+    team_formation_mode: null,
+    tag_id: null,
+  });
   mocks.repositorySetPublished.mockResolvedValue({ changed: true });
   mocks.auditActor.mockImplementation(
     async (
@@ -237,6 +249,22 @@ describe('repositories page audit rows', () => {
     const result = await run('sync', { assignment_id: 'repo-1' });
 
     expect(result).toEqual({ error: 'Sync could not finish. Try again in a minute.' });
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('sync of an instructor-assigned team repository with no tag: refused, nothing run, no row', async () => {
+    mocks.repositoryFindByIdInClassroom.mockResolvedValue({
+      id: 'repo-1',
+      type: 'GROUP',
+      team_formation_mode: 'INSTRUCTOR',
+      tag_id: null,
+    });
+
+    const result = await run('sync', { assignment_id: 'repo-1' });
+
+    expect(result).toEqual({ error: 'Pick the team tag whose teams each get a repository.' });
+    expect(mocks.repositoryFindByIdInClassroom).toHaveBeenCalledWith('repo-1', 'class-1');
+    expect(mocks.syncAssignment).not.toHaveBeenCalled();
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 

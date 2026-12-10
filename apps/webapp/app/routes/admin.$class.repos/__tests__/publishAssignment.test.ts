@@ -186,7 +186,7 @@ describe('publishAssignment — empty roster (pre-term staging)', () => {
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });
 
-  it('publishes an instructor-assigned GROUP repo with no tag as one with no teams yet', async () => {
+  it('refuses an instructor-assigned GROUP repo with no tag and publishes nothing', async () => {
     mocks.repositoryFindById.mockResolvedValue(
       repositoryRow({
         type: 'GROUP',
@@ -198,9 +198,10 @@ describe('publishAssignment — empty roster (pre-term staging)', () => {
 
     const result = await publish();
 
-    expect(mocks.teamFindByTagId).toHaveBeenCalledExactlyOnceWith(CLASSROOM_ID, null);
-    expect(result.success).toMatch(/created once teams exist/);
-    expect(mocks.setPublished).toHaveBeenCalledWith(REPOSITORY_ID, true, CLASSROOM_ID);
+    expect(result).toEqual({ error: 'Pick the team tag whose teams each get a repository.' });
+    expect(mocks.teamFindByTagId).not.toHaveBeenCalled();
+    expect(mocks.setPublished).not.toHaveBeenCalled();
+    expect(mocks.publishReleased).not.toHaveBeenCalled();
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });
 
@@ -373,6 +374,32 @@ describe('publishAssignmentAndRepository — a quiz assignment', () => {
     await publishAssignmentAndRepository(CLASSROOM_SLUG, CLASSROOM_ID, 'asg-quiz', 'user-1');
 
     expect(mocks.assignmentPublish).toHaveBeenCalledWith('asg-quiz');
+  });
+});
+
+describe('publishAssignmentAndRepository: a team repository with no tag', () => {
+  it('refuses before publishing anything: the assignment stays a draft', async () => {
+    mocks.findByIdInClassroom.mockResolvedValue({
+      id: 'asg-team',
+      type: 'REPO',
+      title: 'Team lab',
+      repository_id: REPOSITORY_ID,
+    });
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: null })
+    );
+
+    const result = await publishAssignmentAndRepository(
+      CLASSROOM_SLUG,
+      CLASSROOM_ID,
+      'asg-team',
+      'user-1'
+    );
+
+    expect(result).toEqual({ error: 'Pick the team tag whose teams each get a repository.' });
+    expect(mocks.assignmentPublish).not.toHaveBeenCalled();
+    expect(mocks.setPublished).not.toHaveBeenCalled();
+    expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });
 });
 

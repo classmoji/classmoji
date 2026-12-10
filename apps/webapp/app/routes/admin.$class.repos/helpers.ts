@@ -27,6 +27,25 @@ const unassignedNote = (repos: string) =>
   `No assignment uses this yet, so students only see it under ${repos}. ` +
   'Add it to an assignment in a module to give it a deadline and a grade.';
 
+/**
+ * An instructor-assigned team repository gets one repository per team that
+ * carries its tag, so one with no tag is not published: both publish paths
+ * answer this before they publish anything, and Sync before it runs.
+ */
+export const lacksTeamTag = (repository: {
+  type: string;
+  team_formation_mode: string | null;
+  tag_id: string | null;
+}) =>
+  repository.type !== 'INDIVIDUAL' &&
+  repository.team_formation_mode !== 'SELF_FORMED' &&
+  !repository.tag_id;
+
+/** The answer to a publish of a team repository with no tag (assignment form's words). */
+export const teamTagRefusal = (repo: string) => ({
+  error: `Pick the team tag whose teams each get a ${repo}.`,
+});
+
 /** Join a publish's notes into the one `info` line the callout shows. */
 const withNotes = <T extends object>(
   result: T,
@@ -215,7 +234,8 @@ export const publishAssignment = async (
         unassigned
       );
     } else {
-      // Instructor-assigned teams (no tag: no teams yet)
+      // Instructor-assigned teams: no tag, nothing published (lacksTeamTag).
+      if (lacksTeamTag(repository)) return teamTagRefusal(terms.repo);
       const teams = await ClassmojiService.team.findByTagId(
         repository.classroom_id,
         repository.tag_id
@@ -332,6 +352,12 @@ export const publishAssignmentAndRepository = async (
         classroomId
       );
       if (!templateCheck.ok) return { error: templateCheck.error };
+      // A team repository with no tag cannot be published either: refused
+      // here too, so the assignment stays a draft.
+      if (lacksTeamTag(repository)) {
+        const classroom = await ClassmojiService.classroom.findById(classroomId);
+        return teamTagRefusal(gitTerms(classroom?.git_organization?.provider === 'GITLAB').repo);
+      }
       await ClassmojiService.assignment.publish(assignmentId);
       assignmentPublished = true;
       repoResult = await publishAssignment(
