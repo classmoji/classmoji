@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import dayjs from 'dayjs';
 import { Link, useParams } from 'react-router';
 import { motion, useReducedMotion } from 'framer-motion';
-import { IconClipboardList, IconExternalLink } from '@tabler/icons-react';
+import { IconClipboardList, IconExternalLink, IconRotate } from '@tabler/icons-react';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import Emoji from '~/components/ui/display/Emoji';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
@@ -555,9 +555,12 @@ const AssignmentsTabsCard = ({
                                   />
                                 )}
                                 {canRequestRegrade && (
-                                  // A plain link, not a pill: a pill's rounded
-                                  // ends read fine on one line but look broken
-                                  // wrapped to two or three at this width.
+                                  // A real anchor, not RowActionButton (which
+                                  // always renders a div): this is a true
+                                  // navigable route, styled the same gray
+                                  // (default) look as the owner's own row
+                                  // actions — see RegradeRequestsTable's own
+                                  // "View" for the same reasoning.
                                   <Link
                                     to={`/student/${classSlug}/regrade-requests/new`}
                                     state={{
@@ -566,11 +569,14 @@ const AssignmentsTabsCard = ({
                                         title: row.title,
                                       },
                                     }}
-                                    className="block w-full text-left text-xs font-medium text-ink-1! hover:text-ink-0! hover:underline underline-offset-2 break-words"
+                                    className="flex items-center gap-1 text-gray-600! hover:text-gray-800! dark:text-gray-300! dark:hover:text-gray-100! break-words"
                                   >
-                                    Regrade/
-                                    <wbr />
-                                    resubmit
+                                    <IconRotate size={17} className="shrink-0" />
+                                    <span>
+                                      Request regrade/
+                                      <wbr />
+                                      resubmit
+                                    </span>
                                   </Link>
                                 )}
                               </span>

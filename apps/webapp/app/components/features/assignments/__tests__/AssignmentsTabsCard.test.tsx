@@ -133,12 +133,7 @@ const render = (
         <Route
           path="/student/:class/assignments"
           element={
-            <AssignmentsTabsCard
-              rows={rows}
-              balance={10}
-              initialTab={initialTab}
-              {...overrides}
-            />
+            <AssignmentsTabsCard rows={rows} balance={10} initialTab={initialTab} {...overrides} />
           }
         />
       </Routes>
@@ -216,7 +211,7 @@ describe('AssignmentsTabsCard', () => {
       expect(render([QUIZ_OPEN])).not.toContain('data-extend-for');
     });
 
-    it('keeps Regrade/resubmit beside it on graded work', () => {
+    it('keeps Request regrade/resubmit beside it on graded work', () => {
       const html = render(
         [
           {
@@ -231,7 +226,7 @@ describe('AssignmentsTabsCard', () => {
       expect(html).toContain('data-extend-for="gra-1"');
       // A <wbr> after the slash hints a clean two-line wrap at this column's
       // width; the text itself still reads as one word either way.
-      expect(html).toContain('Regrade/');
+      expect(html).toContain('Request regrade/');
       expect(html).toContain('resubmit');
     });
   });
@@ -568,7 +563,7 @@ describe('AssignmentsTabsCard', () => {
     });
   });
 
-  describe('the Draft tab: the owner view\'s own lifecycle state, split from Scheduled', () => {
+  describe("the Draft tab: the owner view's own lifecycle state, split from Scheduled", () => {
     const draftRow: AssignmentRow = {
       ...QUIZ_OPEN,
       assignmentId: 'a-draft',
