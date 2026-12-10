@@ -9,6 +9,7 @@ import ModalCloseButton from './ui/buttons/ModalCloseButton';
 import RowActionButton from './ui/buttons/RowActionButton';
 import TableActionButtons from './ui/buttons/TableActionButtons';
 
+import RowTitleLink from './ui/links/RowTitleLink';
 import TextLink from './ui/links/TextLink';
 
 import CardContainer from './ui/cards/CardContainer';
@@ -90,6 +91,7 @@ export {
   TableActionButtons,
 
   // UI Components - Links
+  RowTitleLink,
   TextLink,
 
   // UI Components - Cards

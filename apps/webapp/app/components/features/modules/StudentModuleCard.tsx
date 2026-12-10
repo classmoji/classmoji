@@ -142,7 +142,6 @@ const StudentModuleCard = ({
                     </li>
                   ) : null;
                 const { label, icon: RowIcon } = kindOf(node);
-                const titleText = typeof node.name === 'string' ? node.name : '';
                 // The whole row is the link. A page opens in the same docked
                 // view its own "Open"/"Continue" CTA opens it in (so the
                 // breadcrumb there can name this module) — never a new tab. An

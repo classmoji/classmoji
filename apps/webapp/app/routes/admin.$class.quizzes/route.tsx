@@ -4,7 +4,13 @@ import { useCallout } from '@classmoji/ui-components';
 import { Table, Button, Typography, Tag, Space, Popconfirm } from 'antd';
 import { IconSend, IconBook, IconTrash } from '@tabler/icons-react';
 import { IconCalendar } from '~/components/ui/display/tablerIcons';
-import { TableActionButtons, RowActionButton, EditableCell, ButtonNew } from '~/components';
+import {
+  TableActionButtons,
+  RowActionButton,
+  EditableCell,
+  ButtonNew,
+  RowTitleLink,
+} from '~/components';
 import { ClassmojiService, QuizAccessError } from '@classmoji/services';
 import {
   canAuthorQuiz,
@@ -646,21 +652,13 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       width: 240,
       sorter: (a: AdminQuiz, b: AdminQuiz) => a.name.localeCompare(b.name),
       render: (name: string, record: AdminQuiz) => (
-        <span
-          role="button"
-          tabIndex={0}
+        <RowTitleLink
           data-testid="quiz-name-view"
           onClick={() => handleViewQuiz(record)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              handleViewQuiz(record);
-            }
-          }}
-          className="font-medium text-ink-1 cursor-pointer hover:underline underline-offset-2"
+          className="font-medium"
         >
           {name}
-        </span>
+        </RowTitleLink>
       ),
     },
     {

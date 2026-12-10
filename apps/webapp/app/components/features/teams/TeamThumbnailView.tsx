@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import _ from 'lodash';
 import { isPlaceholderAvatar } from '@classmoji/utils';
+import { rowClickProps, ROW_LINK_HOVER_UNDERLINE } from '~/components/ui/links/RowTitleLink';
 
 interface TeamThumbnailViewProps {
   team: {
@@ -29,18 +30,7 @@ const TeamThumbnailView = ({ team, onClick }: TeamThumbnailViewProps) => {
   return (
     <div
       className={`flex gap-3 min-w-0 max-w-[18rem] ${onClick ? 'cursor-pointer' : ''}`}
-      {...(onClick && {
-        role: 'button',
-        tabIndex: 0,
-        onClick,
-        onKeyDown: (e: React.KeyboardEvent) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onClick();
-          }
-        },
-        'data-testid': 'team-thumbnail-view',
-      })}
+      {...(onClick && { ...rowClickProps(onClick), 'data-testid': 'team-thumbnail-view' })}
     >
       {src && failedSrc !== src ? (
         <img
@@ -59,7 +49,7 @@ const TeamThumbnailView = ({ team, onClick }: TeamThumbnailViewProps) => {
       )}
 
       <div className="min-w-0">
-        <div className={`text-sm font-bold ${onClick ? 'hover:underline underline-offset-2' : ''}`}>
+        <div className={`text-sm font-bold ${onClick ? ROW_LINK_HOVER_UNDERLINE : ''}`}>
           {_.capitalize(name)}
         </div>
         {memberships ? (

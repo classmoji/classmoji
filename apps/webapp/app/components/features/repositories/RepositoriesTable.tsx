@@ -24,6 +24,7 @@ import TreeExpandIcon from '~/components/ui/tables/TreeExpandIcon';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import IconMore from '~/components/ui/buttons/IconMore';
+import RowTitleLink from '~/components/ui/links/RowTitleLink';
 
 // An Assignment belongs to a Repository (origin schema: Assignment.repository_id).
 interface AssignmentRow {
@@ -294,22 +295,14 @@ const RepositoriesTable = ({
         return (
           <span className={NAME_CELL}>
             <IconFolder size={18} className="text-gray-400 shrink-0" />
-            <span
-              role="button"
-              tabIndex={0}
+            <RowTitleLink
               onClick={() =>
                 navigate(`/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(r.title)}`)
               }
-              onKeyDown={e => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  navigate(`/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(r.title)}`);
-                }
-              }}
-              className="font-semibold text-ink-1 cursor-pointer hover:underline underline-offset-2"
+              className="font-semibold"
             >
               {record.name}
-            </span>
+            </RowTitleLink>
             {hasPush && (
               <Tag color="geekblue" className="m-0 shrink-0 font-medium">
                 push

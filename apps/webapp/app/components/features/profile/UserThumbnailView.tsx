@@ -1,4 +1,5 @@
 import UserAvatar from '~/components/shared/UserAvatar';
+import { rowClickProps, ROW_LINK_HOVER_UNDERLINE } from '~/components/ui/links/RowTitleLink';
 
 interface UserThumbnailViewProps {
   user?: {
@@ -17,18 +18,7 @@ const UserThumbnailView = ({ user, truncate = false, onClick }: UserThumbnailVie
   return (
     <div
       className={`flex items-center gap-3 ${truncate ? 'min-w-0 flex-1' : 'w-full'} ${onClick ? 'cursor-pointer' : ''}`}
-      {...(onClick && {
-        role: 'button',
-        tabIndex: 0,
-        onClick,
-        onKeyDown: (e: React.KeyboardEvent) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onClick();
-          }
-        },
-        'data-testid': 'user-thumbnail-view',
-      })}
+      {...(onClick && { ...rowClickProps(onClick), 'data-testid': 'user-thumbnail-view' })}
     >
       <UserAvatar
         image={user?.avatar_url}
@@ -39,7 +29,7 @@ const UserThumbnailView = ({ user, truncate = false, onClick }: UserThumbnailVie
 
       <div className={`flex flex-col gap-[2px] ${truncate ? 'min-w-0 flex-1' : ''}`}>
         <div
-          className={`text-xs font-bold dark:text-gray-200 ${truncate ? 'truncate' : ''} ${onClick ? 'hover:underline underline-offset-2' : ''}`}
+          className={`text-xs font-bold dark:text-gray-200 ${truncate ? 'truncate' : ''} ${onClick ? ROW_LINK_HOVER_UNDERLINE : ''}`}
           title={truncate ? (user?.name ?? undefined) : undefined}
         >
           {user?.name}

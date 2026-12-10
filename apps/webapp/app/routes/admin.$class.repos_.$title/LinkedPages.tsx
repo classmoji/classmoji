@@ -2,6 +2,7 @@ import { Tag } from 'antd';
 import dayjs from 'dayjs';
 import { IconBook, IconArrowRight } from '@tabler/icons-react';
 import { useNavigate } from 'react-router';
+import RowTitleLink from '~/components/ui/links/RowTitleLink';
 
 export interface LinkedPage {
   id: string;
@@ -50,20 +51,12 @@ const LinkedPages = ({ classSlug, pages }: LinkedPagesProps) => {
                 <IconBook size={16} className="text-sky-500" />
               </div>
               <div className="min-w-0">
-                <div
-                  role="button"
-                  tabIndex={0}
+                <RowTitleLink
                   onClick={() => navigate(`/admin/${classSlug}/pages/${p.pageId}`)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      navigate(`/admin/${classSlug}/pages/${p.pageId}`);
-                    }
-                  }}
-                  className="font-medium text-ink-1 truncate cursor-pointer hover:underline underline-offset-2 w-fit"
+                  className="font-medium truncate w-fit block"
                 >
                   {p.title}
-                </div>
+                </RowTitleLink>
                 <div className="text-xs text-ink-3 truncate">
                   {p.linkedTo} · updated {dayjs(p.updatedAt).format('M/D/YYYY')}
                 </div>
