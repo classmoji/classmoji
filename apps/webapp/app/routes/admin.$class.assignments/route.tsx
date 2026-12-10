@@ -1,5 +1,9 @@
 import { useMemo, useState } from 'react';
-import { useParams } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
+import { IconLoader2, IconSend } from '@tabler/icons-react';
+import { useGitWeb } from '~/hooks/useGitWeb';
 import { namedAction } from '~/utils/namedAction.server';
 import { feedbackPlaceRefusal, openToStudents, titleToIdentifier } from '@classmoji/utils';
 
@@ -21,6 +25,7 @@ import AssignmentsStatsRow from '~/components/features/assignments/AssignmentsSt
 import AssignmentsTabsCard, {
   type AssignmentRow,
 } from '~/components/features/assignments/AssignmentsTabsCard';
+import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { feedbackPlaceRefusalMessage } from '~/utils/submissionFeedback';
@@ -507,6 +512,20 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
   const [formOpen, setFormOpen] = useState(false);
   const formSet = useMemo(() => new Set(boundFormIds), [boundFormIds]);
 
+  const navigate = useNavigate();
+  // Edit opens the per-assignment page's own edit form (the same ?edit=1
+  // the Repositories screen's "Edit" link already opens there), available to
+  // the whole teaching team that page admits. Publish posts to the repos
+  // route's action, OWNER-only (requireClassroomAdmin) — the teacher
+  // re-export of that route carries no action at all — so only an owner
+  // gets it.
+  const rolePrefix = useLocation().pathname.split('/')[1] || 'admin';
+  const isOwner = rolePrefix === 'admin';
+  const { confirmPublishAssignment, pending } = useRepositoryActions(
+    `/${rolePrefix}/${classSlug}/repos`
+  );
+  const web = useGitWeb();
+
   return (
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
@@ -528,12 +547,48 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
           completedEmptyCopy="Nothing closed yet."
           gradeColumnLabel="Grades"
           showGraders={false}
-          // Sync (pushing updated repo content) acts on the repository, not
-          // the assignment, and lives only on the Repositories page now;
-          // this list never offered Publish either — that stays on
-          // Repositories too — so there is no per-row action left to show.
-          showActions={false}
+          showActions
           narrowDue
+          renderRowAction={row => {
+            const editHref = withNavFrom(
+              `/${rolePrefix}/${classSlug}/assignments/${row.assignmentId}?edit=1`,
+              'assignments'
+            );
+            if (pending && (pending.id === row.assignmentId || pending.id === row.repositoryId)) {
+              return (
+                <span className="inline-flex items-center gap-1.5 text-sm text-ink-3">
+                  <IconLoader2 size={14} className="animate-spin" />
+                  {pending.label}
+                </span>
+              );
+            }
+            // Sync (pushing updated repo content) acts on the repository,
+            // not the assignment, and lives only on the Repositories page
+            // now — nothing to offer here once published.
+            const needsRepo =
+              row.type === 'REPO' && row.repositoryId
+                ? !(repositories.find(r => r.id === row.repositoryId)?.is_published ?? false)
+                : false;
+            const isDraft = row.status === 'DRAFT';
+            return (
+              <TableActionButtons onEdit={() => navigate(editHref)}>
+                {isOwner && (isDraft || needsRepo) && (
+                  <RowActionButton
+                    icon={IconSend}
+                    label={isDraft ? 'Publish' : `Create ${web.isGitLab ? 'projects' : 'repos'}`}
+                    onClick={() =>
+                      confirmPublishAssignment(row.assignmentId, {
+                        needsRepo,
+                        assignmentPublished: !isDraft,
+                        kind: row.type,
+                        opensAt: row.opensAt,
+                      })
+                    }
+                  />
+                )}
+              </TableActionButtons>
+            );
+          }}
         />
       </div>
 
