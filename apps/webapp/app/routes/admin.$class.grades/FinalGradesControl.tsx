@@ -72,6 +72,9 @@ const FinalGradesControl = ({
               okText={shownReleased ? 'Hide' : 'Release'}
               cancelText="Cancel"
               placement="bottomRight"
+              styles={{ root: { maxWidth: 300 } }}
+              okButtonProps={{ className: 'btn btn-sm btn-primary' }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
             >
               <button
                 type="button"
