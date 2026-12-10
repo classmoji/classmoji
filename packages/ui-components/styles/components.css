@@ -216,6 +216,10 @@ html[data-theme='dark'] .evt:hover {
 .btn-primary:hover {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
+  /* Restate color: antd's own `a:hover { color }` reset (specificity
+     0,1,1) otherwise beats this rule's un-redeclared color (0,1,0) on the
+     rare .btn-primary that's a real <a>, not a <button>. */
+  color: #fff;
 }
 
 /* Danger — same solid-fill shape as primary, antd's own default error red
@@ -228,6 +232,7 @@ html[data-theme='dark'] .evt:hover {
 .btn-danger:hover {
   background: var(--danger-hover);
   border-color: var(--danger-hover);
+  color: #fff;
 }
 
 /* .btn itself is already 500 (secondary's own weight, matched below); the
