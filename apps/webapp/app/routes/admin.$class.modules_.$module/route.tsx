@@ -286,6 +286,9 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                     okText="Remove"
                     cancelText="Cancel"
                     onConfirm={() => removeItem(item.id)}
+                    styles={{ root: { maxWidth: 300 } }}
+                    okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                    cancelButtonProps={{ className: 'btn btn-sm' }}
                   >
                     <AntButton type="text" size="small" danger icon={<IconTrash size={15} />}>
                       Remove
@@ -351,9 +354,15 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                   : 'This deletes the module. Its content items (pages, slides, forms) are kept.'
               }
               okText="Delete"
-              okButtonProps={{ danger: true, disabled: ownsCoursework }}
+              okButtonProps={{
+                danger: true,
+                disabled: ownsCoursework,
+                className: 'btn btn-sm btn-danger',
+              }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
               cancelText="Cancel"
               onConfirm={deleteModule}
+              styles={{ root: { maxWidth: 300 } }}
             >
               <AntButton danger icon={<IconTrash size={16} />}>
                 Delete
