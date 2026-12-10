@@ -5,7 +5,7 @@ import { IconX, IconUserSearch, IconClock } from '@tabler/icons-react';
 
 import { useRouteDrawer, useDarkMode } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
-import { useCallout, StatusChip, Pill } from '@classmoji/ui-components';
+import { useCallout, StatusChip, Pill, RoleChip, Chip } from '@classmoji/ui-components';
 import { StatsCard, Emoji } from '~/components';
 import UserAvatar from '~/components/shared/UserAvatar';
 import { mayViewAs, requireClassroomAdmin } from '~/utils/routeAuth.server';
@@ -287,17 +287,16 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
                 <h3 className="text-lg font-semibold">{staffMember.name}</h3>
                 <p className="text-gray-500">@{staffMember.login}</p>
                 <div className="flex gap-2 mt-2">
-                  <span
-                    className={`chip ${membership.role === 'TEACHER' ? 'chip-teacher' : 'chip-assistant'}`}
-                  >
-                    {membership.role === 'TEACHER' ? 'Teacher' : 'Assistant'}
-                  </span>
+                  <RoleChip
+                    role={membership.role === 'TEACHER' ? 'TEACHER' : 'ASSISTANT'}
+                    label={membership.role === 'TEACHER' ? 'Teacher' : 'Assistant'}
+                  />
                   {membership?.has_accepted_invite !== false ? (
                     <StatusChip hue="mint">Active</StatusChip>
                   ) : (
                     <StatusChip hue="honey">Pending</StatusChip>
                   )}
-                  {membership?.is_grader && <span className="chip chip-assistant">Grader</span>}
+                  {membership?.is_grader && <Chip hue="indigo">Grader</Chip>}
                 </div>
               </div>
             </div>

@@ -8,7 +8,7 @@ import { authClient } from '@classmoji/auth/client';
 import { rememberImpersonationReturn } from '~/utils/impersonationReturn';
 import { ButtonNew, UserThumbnailView, SearchInput, TableActionButtons } from '~/components';
 import { ClassmojiService, type UngradedChoice as UngradedChoiceValue } from '@classmoji/services';
-import { useCallout, StatusChip } from '@classmoji/ui-components';
+import { useCallout, StatusChip, RoleChip } from '@classmoji/ui-components';
 export { action } from './action';
 import FormStaff from './FormStaff';
 import UngradedChoice from './UngradedChoice';
@@ -59,14 +59,14 @@ interface StaffMember {
   has_accepted_invite: boolean;
 }
 
-// Owner=Rose, Teacher=Orchid, Assistant=Indigo — the real `.chip-owner`/
-// `.chip-teacher`/`.chip-assistant` classes, the same role-color system
-// already migrated in the webapp's landing RoleChip and apps/admin's own
-// RoleChip, not antd's purple/blue/cyan.
-const ROLE_LABEL: Record<StaffRole, { label: string; chipClass: string }> = {
-  OWNER: { label: 'Owner', chipClass: 'chip-owner' },
-  TEACHER: { label: 'Teacher', chipClass: 'chip-teacher' },
-  ASSISTANT: { label: 'Assistant', chipClass: 'chip-assistant' },
+// Owner=Rose, Teacher=Orchid, Assistant=Indigo — rendered via the shared
+// RoleChip component, the same role-color system already migrated in the
+// webapp's landing RoleChip and apps/admin's own RoleChip, not antd's
+// purple/blue/cyan.
+const ROLE_LABEL: Record<StaffRole, { label: string }> = {
+  OWNER: { label: 'Owner' },
+  TEACHER: { label: 'Teacher' },
+  ASSISTANT: { label: 'Assistant' },
 };
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
@@ -289,8 +289,8 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       key: 'role',
       width: 120,
       render: (_: unknown, member: StaffMember) => {
-        const { label, chipClass } = ROLE_LABEL[member.role];
-        return <span className={`chip ${chipClass}`}>{label}</span>;
+        const { label } = ROLE_LABEL[member.role];
+        return <RoleChip role={member.role} label={label} />;
       },
     },
     {
