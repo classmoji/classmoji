@@ -57,7 +57,7 @@ describe('pageShareUrlFor', () => {
     expect(getSiteForClassroom).toHaveBeenCalledWith('class-1');
   });
 
-  it("names a members-only page by its id on the site, never its slug", async () => {
+  it('names a members-only page by its id on the site, never its slug', async () => {
     const build = await pageShareUrlFor(CLASSROOM, 'cs52-26f');
     expect(build(page({ is_public: false }))).toBe('https://cs52.classmoji.test/page-1');
   });
@@ -80,6 +80,9 @@ describe('pageShareUrlFor', () => {
   it('uses the id address for a slug the site answers with one of its own routes', async () => {
     const build = await pageShareUrlFor(CLASSROOM, 'cs52-26f');
     expect(build(page({ slug: 'Schedule' }))).toBe('https://cs52.classmoji.test/page-1');
+    // Answered by the pages server before the site routes: the probe and the build.
+    expect(build(page({ slug: 'health' }))).toBe('https://cs52.classmoji.test/page-1');
+    expect(build(page({ slug: 'assets' }))).toBe('https://cs52.classmoji.test/page-1');
   });
 
   it('falls back to the pages app when the classroom has no site', async () => {

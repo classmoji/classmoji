@@ -1025,6 +1025,10 @@ describe('page.pageSlugCandidates', () => {
     expect(pageSlugCandidates('Schedule')[0]).toBe('schedule-2');
     expect(pageSlugCandidates('App')[0]).toBe('app-2');
     expect(pageSlugCandidates('Schedule')).not.toContain('schedule');
+    // `/health` and `/assets` are answered by the pages server itself.
+    expect(pageSlugCandidates('Health')[0]).toBe('health-2');
+    expect(pageSlugCandidates('Assets')[0]).toBe('assets-2');
+    expect(pageSlugCandidates('Health', { keep: 'health' })[0]).toBe('health-2');
   });
 
   it('returns nothing for a title with no slug-usable characters', () => {
