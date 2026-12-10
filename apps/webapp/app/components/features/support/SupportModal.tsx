@@ -21,7 +21,7 @@ const BOARD_OPTIONS = [
 ];
 
 const optionClass =
-  'flex items-center justify-between gap-3 rounded-md support-option px-4 py-3 no-underline transition-colors';
+  'flex items-center justify-between gap-3 rounded-lg support-option px-4 py-3 no-underline transition-colors';
 
 const GroupTitle = ({ label, chip, tone }: { label: string; chip: string; tone: string }) => (
   <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
