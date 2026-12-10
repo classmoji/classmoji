@@ -2,12 +2,13 @@ import dayjs from 'dayjs';
 import { Suspense, useState } from 'react';
 import { Await, Link, useParams } from 'react-router';
 import { Skeleton } from 'antd';
-import { IconAlertCircle, IconX } from '@tabler/icons-react';
+import { IconAlertCircle } from '@tabler/icons-react';
 import getPrisma from '@classmoji/database';
 
 import { ClassmojiService, getGitProvider } from '@classmoji/services';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
+import { BannerDismissButton } from '~/components';
 import InstallAppBanner from '~/components/features/InstallAppBanner';
 import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
@@ -188,14 +189,10 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
             </Link>{' '}
             to disable.
           </div>
-          <button
-            type="button"
-            aria-label="Dismiss"
+          <BannerDismissButton
             onClick={() => setBannerDismissed(true)}
-            className="shrink-0 p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          >
-            <IconX size={16} />
-          </button>
+            className="hover:bg-black/5 dark:hover:bg-white/10"
+          />
         </div>
       )}
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { XIcon } from 'lucide-react';
+import { BannerDismissButton } from '~/components';
 
 const DISMISSED_KEY = 'classmoji.feedbackLaunchBanner.dismissed';
 
@@ -46,14 +46,7 @@ export function FeedbackLaunchBanner() {
       <a href="/feedback" target="_blank" rel="noopener noreferrer" onClick={dismiss} className="btn btn-primary">
         Open the board
       </a>
-      <button
-        type="button"
-        onClick={dismiss}
-        aria-label="Dismiss"
-        className="grid h-8 w-8 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-accent-ink hover:bg-accent-soft-2"
-      >
-        <XIcon className="h-4 w-4" aria-hidden />
-      </button>
+      <BannerDismissButton onClick={dismiss} className="text-accent-ink hover:bg-accent-soft-2" />
     </div>
   );
 }

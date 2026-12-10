@@ -1,5 +1,6 @@
 // UI Components
 import BackButton from './ui/buttons/BackButton';
+import BannerDismissButton from './ui/buttons/BannerDismissButton';
 import ButtonNew from './ui/buttons/ButtonNew';
 import DisclosureChevronButton from './ui/buttons/DisclosureChevronButton';
 import ExternalLink from './ui/buttons/ExternalLink';
@@ -82,6 +83,7 @@ import RequireRole from './utils/hocs/RequireRole';
 export {
   // UI Components - Buttons
   BackButton,
+  BannerDismissButton,
   ButtonNew,
   DisclosureChevronButton,
   ExternalLink,

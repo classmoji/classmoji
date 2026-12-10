@@ -2,8 +2,9 @@ import { redirect, useFetcher, useNavigate, useSearchParams } from 'react-router
 import { fallbackMode } from '~/utils/sessionMode.server';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Button as AntdButton } from 'antd';
-import { Button, IconGithub, IconX, useCallout } from '@classmoji/ui-components';
+import { Button, IconGithub, useCallout } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import { BannerDismissButton } from '~/components';
 import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
 } from '~/components/features/plan/ActiveClassLimitNotice';
@@ -751,14 +752,10 @@ const SelectOrganization = ({
         </div>
         <div className="mt-0.5 text-sm text-red-700 dark:text-red-300">{joinFailure.message}</div>
       </div>
-      <button
-        type="button"
-        aria-label="Dismiss"
+      <BannerDismissButton
         onClick={() => setJoinFailure(null)}
-        className="shrink-0 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-200"
-      >
-        <IconX size={16} />
-      </button>
+        className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-200"
+      />
     </div>
   ) : null;
 
