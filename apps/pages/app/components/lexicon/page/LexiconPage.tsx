@@ -173,6 +173,29 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
     return () => window.clearTimeout(timer);
   }, [highlightId]);
 
+  // The study deck's keys (Space, ← and →) work wherever focus is, and Chrome
+  // shows `:focus-visible` on a clicked element once any key is pressed: after
+  // a click, those keys must not light the ring on the view switcher or the
+  // card. A pointer press sets `data-lx-pointer` on the page; any other key
+  // (Tab moving focus) clears it, so a keyboard user still gets the ring.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const onPointer = () => root.setAttribute('data-lx-pointer', '');
+    const onKey = (event: KeyboardEvent) => {
+      if (![' ', 'Spacebar', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        root.removeAttribute('data-lx-pointer');
+      }
+    };
+    document.addEventListener('pointerdown', onPointer, true);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer, true);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, []);
+
   // ── Term writes ───────────────────────────────────────────────────────────
   // Each dialog gives focus back to what had it when it closes.
   const openDialog = (next: Dialog) => {
@@ -277,7 +300,7 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
     ) : null;
 
   return (
-    <div className="lxp">
+    <div className="lxp" ref={rootRef}>
       <div className="lxp-head">
         <h1 className="lxp-title">Lexicon</h1>
         <div className="lxp-actions">

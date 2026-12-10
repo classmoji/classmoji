@@ -380,6 +380,44 @@ test.describe('the study deck', () => {
     await expect(page.locator('.lxp-flash')).toContainText('1 / 3');
     await expect(previous).toBeDisabled();
   });
+
+  test('going through them all, the arrow keys stay on the cards; ← leaves "All done"', async ({
+    page,
+  }) => {
+    await mountLexiconPage(page, () => data('no-ticks'));
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    for (let i = 0; i < 5; i += 1) await page.keyboard.press('ArrowRight');
+    await expect(flash).toContainText('3 / 3');
+    await page.keyboard.press('ArrowLeft');
+    await expect(flash).toContainText('2 / 3');
+    for (let i = 0; i < 2; i += 1) await page.getByRole('button', { name: 'Next' }).click();
+    await expect(flash).toContainText('All done');
+    await page.keyboard.press('ArrowRight');
+    await expect(flash).toContainText('All done');
+    await page.keyboard.press('ArrowLeft');
+    await expect(flash).toContainText('3 / 3');
+  });
+
+  test('a deck key after a click lights no focus ring; Tab still does', async ({ page }) => {
+    await mountLexiconPage(page, () => data('student'));
+    const outline = (locator: ReturnType<typeof page.locator>) =>
+      locator.evaluate(el => getComputedStyle(el).outlineStyle);
+    const study = page.getByRole('button', { name: 'Study' });
+    await study.click();
+    await page.keyboard.press('ArrowRight');
+    await expect(study).toBeFocused();
+    expect(await outline(study)).toBe('none');
+    const flash = page.locator('.lxp-flash');
+    await flash.click();
+    await page.keyboard.press('ArrowRight');
+    await expect(flash).toBeFocused();
+    expect(await outline(flash)).toBe('none');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(flash).toBeFocused();
+    expect(await outline(flash)).toBe('solid');
+  });
 });
 
 test.describe('the address and the palette', () => {
