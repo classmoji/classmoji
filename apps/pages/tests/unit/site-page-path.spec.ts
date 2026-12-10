@@ -14,8 +14,9 @@ import { siteRouterContext } from '../../server/loadContext.ts';
  * It sends the visitor on to the page's site address only when the address
  * names this site's classroom and the page is that classroom's and not a
  * draft: `/{pageSlug}` when this visitor may read the page on the site (the
- * page route's rule) and the slug is not one of the site's own paths,
- * `/{pageId}` otherwise; either only when that address serves this same page.
+ * page route's rule) and the slug is a page address (not one of the site's
+ * own paths, not id-shaped), `/{pageId}` otherwise; either serves this same
+ * page.
  * Every other case is the site's 404, the very Response `site/not-found.tsx`
  * and `site/page.tsx` throw, so this address tells a visitor nothing the
  * address it points at would not, and never a slug they may not read.
