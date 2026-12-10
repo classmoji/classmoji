@@ -30,6 +30,7 @@ import * as pageContentService from './pageContent.service.ts';
 import * as pageSectionsService from './pageSections.service.ts';
 import * as pageCommentsService from './pageComments.service.ts';
 import * as lexiconService from './lexicon.service.ts';
+import * as lexiconImportService from './lexiconImport.service.ts';
 import * as siteService from './site.service.ts';
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as helperService from './helper.service.ts';
@@ -184,6 +185,8 @@ const ClassmojiService = {
   // The class lexicon: terms, "Know it" ticks and the pages marking each term; the
   // one viewer and visibility rule the pages app and the MCP tools both read.
   lexicon: lexiconService,
+  // The class-to-class import's copy of a lexicon (the import's background run only).
+  lexiconImport: lexiconImportService,
   site: siteService,
   emojiMapping: emojiMappingService,
   helper: helperService,
@@ -331,6 +334,7 @@ export {
   pageSectionsService,
   pageCommentsService,
   lexiconService,
+  lexiconImportService,
   siteService,
   emojiMappingService,
   helperService,

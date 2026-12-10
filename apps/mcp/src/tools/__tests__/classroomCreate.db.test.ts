@@ -600,7 +600,13 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
       source: source.ref,
       repositories: [{ id: repositoryId, include_quizzes: true }],
       settings: { calendar: true },
-      content: { pages: false, slides: false, modules: false, duplicate_templates: false },
+      content: {
+        pages: false,
+        slides: false,
+        modules: false,
+        duplicate_templates: false,
+        lexicon: false,
+      },
     };
     const name = `Full ${unique('n')}`;
     const dry = await call(
@@ -678,6 +684,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
         modules: false,
         forms: false,
         duplicate_templates: false,
+        lexicon: false,
       },
     };
     const name = `Bare ${unique('n')}`;
@@ -788,6 +795,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
         slides: false,
         modules: false,
         duplicate_templates: false,
+        lexicon: false,
       },
     };
     // One note, naming the team repository only.
@@ -894,7 +902,13 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
     const request = {
       source: source.ref,
       repositories: 'all',
-      content: { pages: false, slides: false, duplicate_templates: false, modules: true },
+      content: {
+        pages: false,
+        slides: false,
+        duplicate_templates: false,
+        modules: true,
+        lexicon: false,
+      },
     };
     const note =
       "Quizzes not copied: 4 of the source's 5: 4 on repositories picked without their " +
@@ -977,6 +991,7 @@ describe.skipIf(!RUN)('classroom_create and the job tools (database)', () => {
               slides: false,
               modules: false,
               duplicate_templates: templates,
+              lexicon: false,
             },
           },
         })

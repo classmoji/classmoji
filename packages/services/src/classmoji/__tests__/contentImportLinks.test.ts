@@ -13,8 +13,10 @@ import {
   ownHostsOf,
   remapInternalUrl,
   rewriteImportedLinks,
+  termIdsInPageContent,
   type ImportLinkContext,
 } from '../contentImportLinks.ts';
+import { hasTermStyles, termIdsInBlocks } from '@classmoji/utils';
 import { generateDeckHtml } from '../../slides/deckHtml.ts';
 import type { DeckJson } from '../../slides/deckTypes.ts';
 
@@ -585,5 +587,95 @@ describe('rewriteImportedLinks: decks', () => {
   it('leaves a game under a deck folder alone', () => {
     const html = `<a href="/source-class/pages/${PAGE_A}">x</a>`;
     expect(rewriteImportedLinks('slides/deck-one/games/example/index.html', html, ctx)).toBeNull();
+  });
+});
+
+describe('rewriteImportedLinks: term marks', () => {
+  const TERM_A = '0a0a0a0a-1111-4111-8111-111111111111';
+  const TERM_B = '0b0b0b0b-2222-4222-8222-222222222222';
+  const TERM_GONE = '0c0c0c0c-3333-4333-8333-333333333333';
+  const COPY_A = 'a0a0a0a0-0000-5000-8000-00000000000a';
+  const run = (text: string, id: string) => ({ type: 'text', text, styles: { term: id } });
+  const page = () => ({
+    blocks: [
+      {
+        id: 'b1',
+        type: 'paragraph',
+        props: {},
+        content: [
+          run('closure', TERM_A.toUpperCase()),
+          { type: 'text', text: ' and ', styles: {} },
+          run('scope', TERM_GONE),
+        ],
+        children: [],
+      },
+      {
+        id: 'b2',
+        type: 'table',
+        props: {},
+        content: { type: 'tableContent', rows: [{ cells: [[run('hoisting', TERM_B)]] }] },
+        children: [],
+      },
+    ],
+  });
+  const PATH = 'pages/example-page/content.json';
+  const blocksOf = (text: string) => (JSON.parse(text) as { blocks: unknown }).blocks;
+
+  it('repoints marks of copied terms and drops the rest, keeping the text', () => {
+    const terms = new Map([
+      [TERM_A, COPY_A],
+      [TERM_B, TERM_B],
+    ]);
+    // No page or deck id of the import's in the page: the term gate alone reads it.
+    const out = rewriteImportedLinks(PATH, JSON.stringify(page()), {
+      ...ctx,
+      pages: new Map(),
+      slides: new Map(),
+      terms,
+    })!;
+    expect(out).not.toBeNull();
+    expect(termIdsInBlocks(blocksOf(out))).toEqual([COPY_A, TERM_B]);
+    expect(out).not.toContain(TERM_GONE);
+    expect(out).toContain('"scope"');
+    expect(termIdsInPageContent(out)).toEqual([COPY_A, TERM_B]);
+  });
+
+  it('drops every mark with an empty map (the lexicon not copied)', () => {
+    const out = rewriteImportedLinks(PATH, JSON.stringify(page()), { ...ctx, terms: new Map() })!;
+    expect(hasTermStyles(blocksOf(out))).toBe(false);
+    expect(out).toContain('"closure"');
+    expect(termIdsInPageContent(out)).toEqual([]);
+  });
+
+  it('leaves marks as they were without a term map (a job from before the lexicon phase)', () => {
+    const original = JSON.stringify(page());
+    expect(rewriteImportedLinks(PATH, original, ctx)).toBeNull();
+  });
+
+  it('rewrites links and marks in one pass', () => {
+    const doc = page();
+    (doc.blocks[0].content as unknown[]).push({
+      type: 'link',
+      href: `/source-class/pages/${PAGE_A}`,
+      content: [run('see', TERM_A)],
+    } as never);
+    const out = rewriteImportedLinks(PATH, JSON.stringify(doc), {
+      ...ctx,
+      terms: new Map([[TERM_A, COPY_A]]),
+    })!;
+    expect(out).toContain(`/target-class/pages/${NEW_A}`);
+    expect(termIdsInBlocks(blocksOf(out))).toEqual([COPY_A]);
+  });
+
+  it('never reads a deck for term marks', () => {
+    const deck = JSON.stringify({ slides: [{ html: '<p>"term": 1</p>' }] });
+    expect(
+      rewriteImportedLinks('slides/one/deck.json', deck, {
+        ...ctx,
+        pages: new Map(),
+        slides: new Map(),
+        terms: new Map(),
+      })
+    ).toBeNull();
   });
 });

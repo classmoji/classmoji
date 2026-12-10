@@ -126,6 +126,122 @@ export function hasTermStyles(blocks: unknown): boolean {
   return found;
 }
 
+/**
+ * A block tree with every `term` style repointed through `mapId`, copy on
+ * write: `mapId` gets each raw value and answers the id to mark instead, or
+ * null to drop the mark (the `term` key goes, the text and its other styles
+ * stay). Walks exactly what `walkTermStyles` reads (inline content, links'
+ * inner content, both table cell shapes, nested `children`). An untouched
+ * subtree keeps its identity, and `changed` is false when nothing was
+ * repointed or dropped.
+ *
+ * The class-to-class import runs it over each copied page: a mark naming a
+ * term the import copied is repointed at the copy, and every other mark
+ * (a term not copied, a malformed value) is dropped, since a term id resolves
+ * only in its own classroom.
+ */
+export function remapTermMarks(
+  blocks: unknown,
+  mapId: (value: unknown) => string | null
+): { blocks: unknown; changed: boolean } {
+  let changed = false;
+
+  const remapInlineItem = (item: unknown): unknown => {
+    if (!isObject(item)) return item;
+    let out: Record<string, unknown> | null = null;
+    const styles = item.styles;
+    if (isObject(styles) && Object.hasOwn(styles, TERM_STYLE)) {
+      const raw = styles[TERM_STYLE];
+      const next = mapId(raw);
+      if (next === null) {
+        const rest = { ...styles };
+        delete rest[TERM_STYLE];
+        out = { ...item, styles: rest };
+        changed = true;
+      } else if (next !== raw) {
+        out = { ...item, styles: { ...styles, [TERM_STYLE]: next } };
+        changed = true;
+      }
+    }
+    if (Array.isArray(item.content)) {
+      const content = remapInline(item.content);
+      if (content !== item.content) out = { ...(out ?? item), content };
+    }
+    return out ?? item;
+  };
+
+  const remapInline = (items: unknown[]): unknown[] => {
+    let out: unknown[] | null = null;
+    items.forEach((item, index) => {
+      const next = remapInlineItem(item);
+      if (next !== item) {
+        out ??= items.slice();
+        out[index] = next;
+      }
+    });
+    return out ?? items;
+  };
+
+  const remapTable = (table: Record<string, unknown>): Record<string, unknown> => {
+    const rows = table.rows;
+    if (!Array.isArray(rows)) return table;
+    let outRows: unknown[] | null = null;
+    rows.forEach((row, rowIndex) => {
+      if (!isObject(row) || !Array.isArray(row.cells)) return;
+      let cells: unknown[] | null = null;
+      row.cells.forEach((cell: unknown, cellIndex: number) => {
+        let next: unknown = cell;
+        if (Array.isArray(cell)) next = remapInline(cell);
+        else if (isObject(cell) && Array.isArray(cell.content)) {
+          const content = remapInline(cell.content);
+          if (content !== cell.content) next = { ...cell, content };
+        }
+        if (next !== cell) {
+          cells ??= (row.cells as unknown[]).slice();
+          cells[cellIndex] = next;
+        }
+      });
+      if (cells) {
+        outRows ??= rows.slice();
+        outRows[rowIndex] = { ...row, cells };
+      }
+    });
+    return outRows ? { ...table, rows: outRows } : table;
+  };
+
+  const remapBlock = (node: unknown): unknown => {
+    if (Array.isArray(node)) {
+      let out: unknown[] | null = null;
+      node.forEach((child, index) => {
+        const next = remapBlock(child);
+        if (next !== child) {
+          out ??= node.slice();
+          out[index] = next;
+        }
+      });
+      return out ?? node;
+    }
+    if (!isObject(node)) return node;
+    let out: Record<string, unknown> | null = null;
+    const content = node.content;
+    if (Array.isArray(content)) {
+      const next = remapInline(content);
+      if (next !== content) out = { ...node, content: next };
+    } else if (isObject(content)) {
+      const next = remapTable(content);
+      if (next !== content) out = { ...node, content: next };
+    }
+    if (node.children) {
+      const children = remapBlock(node.children);
+      if (children !== node.children) out = { ...(out ?? node), children };
+    }
+    return out ?? node;
+  };
+
+  const out = remapBlock(blocks);
+  return { blocks: out, changed };
+}
+
 /** One `term` style value as a comparable key: its JSON text. */
 const termMarkKey = (value: unknown): string => JSON.stringify(value) ?? 'undefined';
 

@@ -78,6 +78,7 @@ export const IMPORT_CONTENT = {
   modules: { key: 'modules', default: true },
   forms: { key: 'forms', default: true },
   duplicate_templates: { key: 'duplicateTemplates', default: true },
+  lexicon: { key: 'lexicon', default: true },
 } as const;
 
 const defaultsOf = (switches: Record<string, { default: boolean }>) =>
@@ -336,6 +337,7 @@ export const classroomCreateOptionsTool: ToolDefinition<CreateOptionsArgs> = {
           slides: source._count.slides,
           modules: source._count.modules,
           forms: source._count.forms,
+          lexicon_terms: source._count.lexicon_terms,
           calendar_events: source._count.calendar_events,
           grade_mappings: source._count.emoji_mappings + source._count.letter_grade_mappings,
           quizzes_in_no_module: source.quizzes_in_no_module,
@@ -705,6 +707,7 @@ const importPlanAnswer = (planned: ImportPlan) => ({
     forms: planned.counts.forms,
     pages: planned.counts.pages,
     slides: planned.counts.slides,
+    lexicon_terms: planned.counts.lexiconTerms,
     media_files: planned.counts.mediaFiles,
     modules: planned.counts.modules,
     calendar_events: planned.counts.calendarEvents,

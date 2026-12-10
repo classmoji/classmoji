@@ -57,6 +57,7 @@ export {
   ownHostsOf,
   remapInternalUrl,
   rewriteImportedLinks,
+  termIdsInPageContent,
   type ImportLinkContext,
   type ImportLinkFileKind,
 } from './contentImportLinks.ts';

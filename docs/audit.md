@@ -192,9 +192,9 @@ The short rules every change must follow live in `AGENTS.md`, "Writing audit row
 - Its data comes from `importFinishedAuditData` (`@classmoji/services/import-progress`): `status` (`completed`, `partial` or `failed`), `source_classroom_id`, `counts` per kind, the warning count and how many are notes, and for a failure the `failed_phase` (a coarse phase name, or `start`). Never titles, warning or error text.
 - `partial` means completed with an item that failed or was skipped; a note such as the API keys not being copied (`isImportNote`) is not one.
 - It records for the `auditActor` its payload carries (the create flow's `web:classroom.import`, the retry's `web:import_job.retry`), and as a system row (with `requested_by`) when it carries none.
-- One row per attempt, none for the phases.
+- One row per attempt, none for the phases. The lexicon's terms (the `import-lexicon` phase) are counted in it as `lexicon_terms` (copied and adopted), and that phase writes no row of its own, `LEXICON` or other.
 - A job the create request itself ends FAILED (no worker configured, or the hand-off threw), or a retry whose run could not start, gets the same row from that request. A retry clears the job's `phase`, so an attempt that stops before any phase reads `start`.
-- An import with nothing for the background (no template copies, pages, decks or modules) makes no job and writes no such row.
+- An import with nothing for the background (no template copies, pages, decks, modules or lexicon) makes no job and writes no such row.
 
 ## Classroom deletion
 
@@ -280,6 +280,7 @@ Rows that belong to one feature. The rules a gate or feature author must follow 
 
 ### Lexicon
 - Term writes (MCP `lexicon_term_create`, `lexicon_term_update`, `lexicon_term_delete`; pages `/api/lexicon` `create` / `update` / `delete`, `tool: 'pages:lexicon.create'` / `'pages:lexicon.update'` / `'pages:lexicon.delete'` from `auditActor`) record CREATE / UPDATE / DELETE rows on `LEXICON` through the service (`recordForActor`): ids, field lengths and counts; a create row carries the term, bounded. Never the definition or example text.
+- A class-to-class import records no `LEXICON` rows for the terms it copies or adopts, nor for the `lexicon_term_uses` it builds: the job's one `import_finished` row counts them (Class-to-class import).
 - A delete row counts what went with the term: `used_on_pages`, `knows_removed` (its "Know it" ticks) and `related_terms_updated` (other terms whose "See also" it left).
 - "Know it" (`lexicon_know_set`; pages `/api/lexicon-know`, `tool: 'pages:lexicon.know'`) records CREATE / DELETE only when the tick changed, as section ticks do.
 - The pages Define search (`GET /api/lexicon`, the teaching team's own class content) is not audited. A reader page's cards carry no row of their own: under View as the page's one `page_reader` VIEW row covers the viewed user's "Know it" state on them.

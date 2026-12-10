@@ -28,6 +28,7 @@ vi.mock('@classmoji/database', () => ({ default: () => db }));
 vi.mock('@classmoji/services/import-progress', async importOriginal => importOriginal());
 
 const clone = vi.hoisted(() => ({ cloneContentRepo: vi.fn() }));
+const lexiconImport = vi.hoisted(() => ({ recordImportedTermUses: vi.fn() }));
 vi.mock('../../helpers/cloneContentRepo.ts', () => clone);
 
 vi.mock('@classmoji/services', async () => {
@@ -63,13 +64,14 @@ vi.mock('@classmoji/services', async () => {
         skippedOverLimitText: planLimits.skippedOverLimitText,
       },
       contentManifest: { saveManifest: vi.fn() },
+      lexiconImport,
     },
     getGitProvider: () => ({ getAccessToken: async () => 'token' }),
     describeTokenMintError: (_org: string, error: unknown) => String(error),
   };
 });
 
-const { importContentTask } = await import('../classroomImport.ts');
+const { importContentTask, importTermMap } = await import('../classroomImport.ts');
 const { importedContentId } = await import('../../helpers/importContentPlan.ts');
 
 const runTask = (importContentTask as unknown as { run: (p: unknown) => Promise<unknown> }).run;
@@ -194,5 +196,84 @@ describe('importContentTask: the clone and the rows share one plan', () => {
       importedContentId('job-1', 'page', 'page-1'),
       importedContentId('job-1', 'page', 'page-2'),
     ]);
+  });
+});
+
+describe('importContentTask: the pages\u2019 term marks', () => {
+  const TERM = '0a0a0a0a-1111-4111-8111-111111111111';
+  const COPY = 'a0a0a0a0-0000-5000-8000-00000000000a';
+  const jobWith = (progress: Record<string, unknown>) =>
+    db.importJob.findUnique.mockResolvedValue({
+      id: 'job-1',
+      classroom_id: 'target-classroom',
+      source_classroom_id: 'source-classroom',
+      requested_by: 'user-1',
+      status: 'RUNNING',
+      phase: null,
+      selections: {},
+      progress,
+      warnings: [],
+    });
+
+  it('hands the clone the copied terms and records the pushed pages\u2019 uses', async () => {
+    jobWith({
+      phases: { lexicon: { status: 'done' } },
+      id_maps: { lexicon_terms: { [TERM.toUpperCase()]: COPY } },
+    });
+    clone.cloneContentRepo.mockResolvedValue({
+      pushed: true,
+      rewritten: 1,
+      files: 3,
+      copied: new Set<string>(),
+      termUses: new Map([['pages/example-page', [COPY]]]),
+    });
+
+    await runTask({ importJobId: 'job-1' });
+
+    const { links } = clone.cloneContentRepo.mock.calls[0][0];
+    expect([...links.terms]).toEqual([[TERM, COPY]]);
+    expect(lexiconImport.recordImportedTermUses).toHaveBeenCalledWith({
+      classroomId: 'target-classroom',
+      uses: [
+        { pageId: importedContentId('job-1', 'page', 'page-1'), termIds: [COPY] },
+        { pageId: importedContentId('job-1', 'page', 'page-2'), termIds: [] },
+      ],
+    });
+  });
+
+  it('drops every mark when the lexicon is not copied, even with no target slug', async () => {
+    jobWith({ phases: { lexicon: { status: 'skipped' } }, id_maps: {} });
+    db.classroom.findMany.mockResolvedValue([{ id: 'source-classroom', slug: 'source-class' }]);
+
+    await runTask({ importJobId: 'job-1' });
+
+    const { links } = clone.cloneContentRepo.mock.calls[0][0];
+    expect(links.terms.size).toBe(0);
+    // No link is built without the target's slug: only the marks are rewritten.
+    expect(links.targetSlug).toBe('');
+    expect(links.pages.size).toBe(0);
+    expect(links.slides.size).toBe(0);
+    expect(lexiconImport.recordImportedTermUses).not.toHaveBeenCalled();
+  });
+
+  it('leaves the marks alone for a job made before the lexicon phase', async () => {
+    await runTask({ importJobId: 'job-1' });
+    expect(clone.cloneContentRepo.mock.calls[0][0].links).not.toHaveProperty('terms');
+    expect(lexiconImport.recordImportedTermUses).not.toHaveBeenCalled();
+  });
+});
+
+describe('importTermMap', () => {
+  const phases = (lexicon?: { status: string }) =>
+    ({ phases: lexicon ? { lexicon } : {} }) as unknown as Parameters<typeof importTermMap>[0];
+  it('is undefined without the phase, empty when skipped, the copies otherwise', () => {
+    expect(importTermMap(phases())).toBeUndefined();
+    expect(importTermMap(phases({ status: 'skipped' }))?.size).toBe(0);
+    expect([
+      ...importTermMap({
+        ...phases({ status: 'done' }),
+        id_maps: { lexicon_terms: { AB: 'x' } },
+      })!,
+    ]).toEqual([['ab', 'x']]);
   });
 });

@@ -722,6 +722,8 @@ describe('planImport and the Review step: one selection, the same lines', () => 
       featuresSelected: false,
       modulesSelected: false,
       duplicateTemplates: true,
+      pagesSelected: false,
+      lexiconSelected: false,
       sourceOrg: { provider: 'GITHUB', login: 'school' },
       targetOrg: { provider: 'GITHUB', login: 'other' },
     });

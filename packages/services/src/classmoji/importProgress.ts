@@ -19,11 +19,13 @@
  * concurrent phase update.
  *
  * Phase keys vs the `ImportJob.phase` column: the column is coarse
- * (config|repositories|templates|content|modules — what the user is told is
- * happening), while progress carries `pages` and `slides` as SEPARATE counted
- * phases. One column value, `content`, covers both — see CONTENT_PHASE_KEYS.
- * `forms` has no column value at all: the create request copies forms itself,
- * with the repositories, so no run is ever in that phase. `media` (the files of
+ * (config|repositories|templates|lexicon|content|modules — what the user is
+ * told is happening), while progress carries `pages` and `slides` as SEPARATE
+ * counted phases. One column value, `content`, covers both — see
+ * CONTENT_PHASE_KEYS. `forms` has no column value at all: the create request
+ * copies forms itself, with the repositories, so no run is ever in that phase.
+ * `lexicon` (the source's terms) runs before the content, whose pages name
+ * the copies. `media` (the files of
  * the source's media library, copied after the content) and `links` are their
  * own column values; `links` is the run's last phase, after modules.
  */
@@ -38,6 +40,7 @@ export type ImportPhaseName =
   | 'config'
   | 'repositories'
   | 'templates'
+  | 'lexicon'
   | 'content'
   | 'media'
   | 'modules'
@@ -49,6 +52,7 @@ export type ImportPhaseKey =
   | 'repositories'
   | 'forms'
   | 'templates'
+  | 'lexicon'
   | 'pages'
   | 'slides'
   | 'media'
@@ -59,7 +63,7 @@ export type ImportPhaseKey =
 export const CONTENT_PHASE_KEYS = ['pages', 'slides'] as const;
 
 /** Phases reported as one line — no per-item count is meaningful for them. */
-export const SUMMARY_PHASE_KEYS = ['config', 'modules', 'links'] as const;
+export const SUMMARY_PHASE_KEYS = ['config', 'lexicon', 'modules', 'links'] as const;
 
 /** Phases long enough to deserve a done/total bar. */
 export const COUNTED_PHASE_KEYS = [
@@ -77,6 +81,7 @@ export const IMPORT_PHASE_ORDER: readonly ImportPhaseKey[] = [
   'repositories',
   'forms',
   'templates',
+  'lexicon',
   'pages',
   'slides',
   'media',
@@ -90,6 +95,7 @@ export const IMPORT_PHASE_LABELS: Record<ImportPhaseKey, string> = {
   repositories: 'Repositories',
   forms: 'Forms',
   templates: 'Template repositories',
+  lexicon: 'Lexicon',
   pages: 'Pages',
   slides: 'Slide decks',
   media: 'Media files',
@@ -163,6 +169,13 @@ export interface ImportIdMaps {
    * assignments through it. Absent on jobs created before links were copied.
    */
   calendar_events?: Record<string, string>;
+  /**
+   * Source lexicon term → the term its marks are repointed at in the new
+   * class: the copy the lexicon phase made (its id derived from the job), or a
+   * term of the same name the new class already held, which it adopts. The
+   * content phase rewrites the copied pages' term marks through it.
+   */
+  lexicon_terms?: Record<string, string>;
 }
 
 export interface ImportProgress {
@@ -175,6 +188,13 @@ export interface ImportProgress {
      */
     forms?: CountedPhaseProgress;
     templates: CountedPhaseProgress;
+    /**
+     * The source's lexicon terms, copied before the pages so the pushed pages
+     * can name the copies. Absent on jobs created before the lexicon was
+     * copied: every reader treats a missing phase as `skipped`, the run never
+     * starts it, and their pages' term marks are pushed as they were.
+     */
+    lexicon?: SummaryPhaseProgress;
     pages: CountedPhaseProgress;
     slides: CountedPhaseProgress;
     /**
@@ -262,6 +282,11 @@ export interface ImportJobSelections {
      * request does it; kept here for the record.
      */
     forms?: boolean;
+    /**
+     * Copy the source's lexicon terms (never anyone's "Know it" ticks). Pages
+     * copied without it lose their term marks (the text stays).
+     */
+    lexicon?: boolean;
   };
 }
 
@@ -271,6 +296,7 @@ export interface ImportPhaseSelections {
   repositories?: boolean;
   forms?: boolean;
   templates?: boolean;
+  lexicon?: boolean;
   pages?: boolean;
   slides?: boolean;
   media?: boolean;
@@ -317,6 +343,7 @@ export function buildInitialProgress(
       repositories: countedPhase(!!selections.repositories, counts.repositories ?? 0),
       forms: countedPhase(!!selections.forms, counts.forms ?? 0),
       templates: countedPhase(!!selections.templates, counts.templates ?? 0),
+      lexicon: summaryPhase(!!selections.lexicon),
       pages: countedPhase(!!selections.pages, counts.pages ?? 0),
       slides: countedPhase(!!selections.slides, counts.slides ?? 0),
       media: countedPhase(!!selections.media, counts.media ?? 0),
@@ -434,6 +461,7 @@ const ID_MAP_KINDS: readonly (keyof ImportIdMaps)[] = [
   'templates',
   'media',
   'calendar_events',
+  'lexicon_terms',
 ];
 
 /**
@@ -490,6 +518,11 @@ export interface ImportSummaryCounts {
   pages?: number;
   slides?: number;
   /**
+   * Lexicon terms of the source the new class has after the run: the copies
+   * made and the same-name terms adopted, whichever attempt made them.
+   */
+  lexicon_terms?: number;
+  /**
    * Files of the source's media library with a copy in the new class after the
    * run, referenced by the copied content or not, whichever attempt copied them.
    */
@@ -532,6 +565,7 @@ export function buildSummaryParts(counts: ImportSummaryCounts): string[] {
   if (counts.calendar_events) parts.push(plural(counts.calendar_events, 'calendar event'));
   if (counts.pages) parts.push(plural(counts.pages, 'page'));
   if (counts.slides) parts.push(plural(counts.slides, 'slide deck'));
+  if (counts.lexicon_terms) parts.push(plural(counts.lexicon_terms, 'lexicon term'));
   if (counts.media_files) parts.push(plural(counts.media_files, 'media file'));
   if (counts.modules) parts.push(plural(counts.modules, 'module'));
   if (counts.duplicated_templates) {
@@ -581,6 +615,7 @@ const FINISHED_COUNT_KEYS = [
   'calendar_events',
   'pages',
   'slides',
+  'lexicon_terms',
   'media_files',
   'modules',
   'duplicated_templates',
@@ -642,6 +677,17 @@ export const FORM_SCOPE_WIDENED_NOTE =
  */
 export const SOURCE_SETTINGS_MISSING_NOTE =
   'The source classroom has no settings saved, so no settings were copied.';
+
+/**
+ * The note an import adds when it copies pages but not the lexicon, from a
+ * source that has terms: a term id resolves only in its own classroom, so
+ * every term mark in the copied pages is dropped (the words stay). Shown in
+ * the plan (the dry run, the create wizard's Review step) and kept on the
+ * job. Fixed text.
+ */
+export const LEXICON_LEFT_NOTE =
+  'The lexicon was not copied: words the copied pages marked as lexicon terms are plain text in ' +
+  'this class.';
 
 /** How every note of the quizzes an import leaves behind starts (`isImportNote` tells it by that). */
 export const QUIZZES_LEFT_NOTE_PREFIX = 'Quizzes not copied: ';
@@ -738,6 +784,7 @@ export const IMPORT_NOTES: readonly string[] = [
   FREE_PLAN_COPY_NOTE_BEFORE_FORMS,
   FORM_SCOPE_WIDENED_NOTE,
   SOURCE_SETTINGS_MISSING_NOTE,
+  LEXICON_LEFT_NOTE,
 ];
 
 /**
@@ -812,6 +859,7 @@ const FAILED_PHASES: readonly string[] = [
   'config',
   'repositories',
   'templates',
+  'lexicon',
   'content',
   'media',
   'modules',

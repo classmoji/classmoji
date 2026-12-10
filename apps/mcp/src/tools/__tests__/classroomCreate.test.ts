@@ -102,7 +102,7 @@ const PLANNED_IMPORT = {
   repositories: [{ id: REPO_1, title: 'Lab 1', quizzes: true }],
   repositoriesOutsideSource: 0,
   settings: { grading: true, apiKeys: false },
-  content: { pages: true },
+  content: { pages: true, lexicon: true },
   counts: {
     repositories: 1,
     repositoryAssignments: 2,
@@ -110,6 +110,7 @@ const PLANNED_IMPORT = {
     forms: 1,
     pages: 4,
     slides: 0,
+    lexiconTerms: 7,
     mediaFiles: 3,
     modules: 1,
     calendarEvents: 0,
@@ -391,7 +392,8 @@ describe('classroom_create on Github', () => {
       would_create: null,
       import: {
         source: { classroom: 'org-a/x', name: 'X' },
-        counts: { repositories: 1, quizzes: 2, media_files: 3 },
+        content: { pages: true, lexicon: true },
+        counts: { repositories: 1, quizzes: 2, media_files: 3, lexicon_terms: 7 },
         warnings: ['a note'],
       },
     });
@@ -606,7 +608,14 @@ describe('classroom_create resolves every id for the caller', () => {
         apiKeys: false,
         calendar: false,
       },
-      content: { pages: true, slides: true, modules: true, forms: true, duplicateTemplates: true },
+      content: {
+        pages: true,
+        slides: true,
+        modules: true,
+        forms: true,
+        duplicateTemplates: true,
+        lexicon: true,
+      },
     });
 
     await call(
@@ -710,7 +719,7 @@ describe('classroom_create resolves every id for the caller', () => {
         import: {
           source: 'org-a/x',
           settings: off(['grading', 'grade_scales', 'tokens', 'features', 'ai_config']),
-          content: off(['pages', 'slides', 'modules', 'forms', 'duplicate_templates']),
+          content: off(['pages', 'slides', 'modules', 'forms', 'duplicate_templates', 'lexicon']),
         },
       })
     );
