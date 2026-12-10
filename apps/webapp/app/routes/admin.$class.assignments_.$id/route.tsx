@@ -3,7 +3,7 @@ import { Button } from '@classmoji/ui-components';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
-import { IconEyeOff, IconRobot } from '@tabler/icons-react';
+import { IconEyeOff, IconPencil, IconRobot } from '@tabler/icons-react';
 import IconMore from '~/components/ui/buttons/IconMore';
 import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
@@ -455,7 +455,31 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
       {/* Header: facts on the left, controls on the right */}
       <div className="flex items-start justify-between gap-4 mb-4 flex-wrap">
         <div className="flex flex-col gap-1.5 min-w-0">
-          <h1 className="text-2xl font-bold text-ink-1 truncate">{assignment.title}</h1>
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="text-2xl font-bold text-ink-1 truncate">{assignment.title}</h1>
+            {canManage && (
+              // Sized up from the row-action convention (RowActionButton's
+              // 17px/text-sm) to sit beside a text-2xl title without
+              // looking awkwardly small; same gray-to-ink colors and
+              // icon-left-of-label layout.
+              <div
+                onClick={() => setEditing(true)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setEditing(true);
+                  }
+                }}
+                aria-label="Edit assignment"
+                className="flex items-center gap-1.5 text-base shrink-0 cursor-pointer text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+              >
+                <IconPencil size={22} />
+                <span>Edit</span>
+              </div>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-ink-3">
             <span>
               Repo ·{' '}
@@ -543,9 +567,6 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
               disabled={assistants.length === 0}
             >
               Assign graders
-            </Button>
-            <Button variant="primary" onClick={() => setEditing(true)}>
-              Edit assignment
             </Button>
             <Dropdown
               trigger={['click']}
