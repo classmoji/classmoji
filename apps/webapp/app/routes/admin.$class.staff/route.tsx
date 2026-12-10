@@ -409,23 +409,12 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
                     </span>
                   )}
                   {atStake > 0 && (
-                    <div
+                    <RowActionButton
+                      icon={IconTrash}
+                      label="Remove"
+                      color="danger"
                       onClick={() => openRemovalDialog(member, atStake)}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          // Space would otherwise scroll the page.
-                          e.preventDefault();
-                          openRemovalDialog(member, atStake);
-                        }
-                      }}
-                      role="button"
-                      tabIndex={0}
-                      aria-label="Remove"
-                      className="flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer"
-                    >
-                      <IconTrash size={17} />
-                      <span>Remove</span>
-                    </div>
+                    />
                   )}
                 </TableActionButtons>
               );
