@@ -179,8 +179,11 @@ export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set([
  *   - the migrations that evict pages already squatting on one (SQL has no
  *     imports, so each re-lists the whole set):
  *     20260821003300_page_slug_backfill_and_unique added the first five;
- *     20260902180000_reserve_forms_page_slug added `forms`.
- *   - the site route table, which is what actually claims these paths.
+ *     20260902180000_reserve_forms_page_slug added `forms`;
+ *     20261210120000_reserve_health_assets_page_slugs added `health` and
+ *     `assets`.
+ *   - what actually claims these paths: the site route table for most, the
+ *     pages server ahead of the site rewrite for `health` and `assets`.
  * page.service's create() DOES import it, so new pages can never land here.
  *
  * ADDING AN ENTRY IS TWO CHANGES, not one. Listing a slug here stops new pages
@@ -199,6 +202,12 @@ export const RESERVED_PAGE_SLUGS: ReadonlySet<string> = new Set([
   'schedule',
   // The class-site short link to a form: `{subdomain}/forms/{formSlug}`.
   'forms',
+  // The health probe, answered on every host before the site rewrite
+  // (`rewriteSiteRequests` in apps/pages/server/siteHost.ts).
+  'health',
+  // The client build, served before the site rewrite (apps/pages/server.ts);
+  // the site's own documents load their scripts and styles from it.
+  'assets',
   'robots.txt',
 ]);
 

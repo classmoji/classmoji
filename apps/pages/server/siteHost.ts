@@ -303,6 +303,10 @@ export function hasDotSegment(path: string): boolean {
  * Deliberately not the normalized one: `/../../health` normalizes to `/health`,
  * and answering that 200 would hand a traversal attempt a success signal and
  * bypass the dot-segment refusal below.
+ *
+ * Answered on a site host too, so `health` is in RESERVED_PAGE_SLUGS
+ * (packages/utils/src/subdomains.ts): a path answered here before the site
+ * rewrite is a page slug no page may hold.
  */
 export function isHealthRequest(rawUrl: string): boolean {
   return pathOf(rawUrl) === '/health';

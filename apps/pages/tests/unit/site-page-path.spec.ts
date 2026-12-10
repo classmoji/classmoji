@@ -58,6 +58,10 @@ const PAGES = [
   // made before the reservation.
   { id: 'p-reserved', classroom_id: X, slug: 'schedule', is_public: true, is_draft: false },
   { id: 'p-reserved-members', classroom_id: X, slug: 'sign-in', is_public: false, is_draft: false },
+  // Slugs the pages server answers before the site rewrite (the health probe
+  // and the client build), from pages made before the reservation.
+  { id: 'p-health', classroom_id: X, slug: 'health', is_public: true, is_draft: false },
+  { id: 'p-assets', classroom_id: X, slug: 'assets', is_public: false, is_draft: false },
   // A members-only page whose id address serves another page.
   {
     id: 'p-members-shadowed',
@@ -490,6 +494,15 @@ test.describe("a slug that is one of the site's own paths", () => {
     await expectRedirect(`/${CLASS}/pages/p-reserved-members`, '/p-reserved-members', {
       who: 'student-x',
     });
+  });
+
+  test('so does a path the pages server answers before the site routes', async () => {
+    // `/health` and `/assets` never reach the route table on a site host
+    // (server/siteHost.ts, server.ts), so the page is only reachable at its id.
+    for (const who of [null, 'student-x']) {
+      await expectRedirect(`/${CLASS}/pages/p-health`, '/p-health', { who });
+    }
+    await expectRedirect(`/${CLASS}/pages/p-assets`, '/p-assets', { who: 'student-x' });
   });
 });
 
