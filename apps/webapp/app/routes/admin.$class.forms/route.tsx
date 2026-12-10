@@ -1,7 +1,7 @@
 import { recordMutationRefusal, refusalRecorded } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher } from 'react-router';
-import { Button, Dropdown, Modal, Select, Table, Tag } from 'antd';
+import { Dropdown, Modal, Select, Table, Tag } from 'antd';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -582,22 +582,19 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
             placeholder="Search forms..."
             className="min-w-0 flex-1 sm:flex-initial sm:w-80"
           />
-          {/* antd's Button renders an `<a>` when given `href`, which is what
-              this needs: the new-form drawer is on the pages app, so the
-              control has to be a real link — middle-clickable and copyable,
-              not a scripted navigation.
+          {/* A real anchor, not ButtonNew (it can't render <a>): the new-form
+              drawer is on the pages app, so this needs to be a real link —
+              middle-clickable and copyable, not a scripted navigation.
               NOT `<a><ButtonNew/></a>`: a `<button>` nested inside an `<a>` is
               invalid interactive nesting, and the browser does not follow the
               link when the button is clicked. Verified in Chrome: the first
-              version of this rendered correctly and did nothing. */}
-          <Button
-            type="primary"
-            href={`${formsUrl}/new`}
-            icon={<IconPlus size={16} />}
-            className="shrink-0"
-          >
-            New Form
-          </Button>
+              version of this rendered correctly and did nothing. .btn/
+              .btn-primary are the shared classes, same technique
+              FeedbackLaunchBanner's and GradesTable's Export CSV links use. */}
+          <a href={`${formsUrl}/new`} className="btn btn-primary shrink-0">
+            <IconPlus size={16} />
+            New form
+          </a>
         </div>
       </div>
 

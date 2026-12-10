@@ -7,6 +7,7 @@ import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider, isReservedSlug } from '@classmoji/services';
 import { Button, useCallout } from '@classmoji/ui-components';
 import TextLink from '~/components/ui/links/TextLink';
+import { ButtonNew } from '~/components';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
@@ -570,10 +571,7 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                 </Button>
               </div>
             ) : (
-              <Button variant="primary" onClick={() => setShowCreateForm(true)}>
-                <IconPlus size={16} />
-                Create New Team
-              </Button>
+              <ButtonNew action={() => setShowCreateForm(true)}>New team</ButtonNew>
             )}
           </Card>
 

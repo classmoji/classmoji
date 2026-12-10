@@ -1,20 +1,9 @@
 import { Outlet, useNavigate, useLocation } from 'react-router';
 import { useEffect, useState } from 'react';
-import {
-  App,
-  Table,
-  Badge,
-  Typography,
-  Button,
-  Modal,
-  Tag,
-  Tooltip,
-  Space,
-  Select,
-  Spin,
-} from 'antd';
-import { PlayCircleOutlined, TrophyOutlined } from '@ant-design/icons';
+import { App, Table, Badge, Typography, Modal, Tag, Tooltip, Space, Select, Spin } from 'antd';
+import { TrophyOutlined } from '@ant-design/icons';
 import { IconCheck, IconEye, IconPlayerPlay } from '@tabler/icons-react';
+import { Button as ClassmojiButton } from '@classmoji/ui-components';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import dayjs from 'dayjs';
@@ -706,15 +695,15 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
 
         return (
           <Tooltip title={tooltipTitle}>
-            <Button
-              type="primary"
-              size="small"
-              icon={<PlayCircleOutlined />}
+            <ClassmojiButton
+              variant="primary"
+              className="btn-sm"
               disabled={!isOpen || !canCreateNew}
               onClick={() => handleNewAttempt(record)}
             >
-              New Attempt
-            </Button>
+              <IconPlayerPlay size={16} />
+              New attempt
+            </ClassmojiButton>
           </Tooltip>
         );
       },

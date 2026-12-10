@@ -2,7 +2,6 @@ import { useEffect } from 'react';
 import { useFetcher } from 'react-router';
 import { Table, Tag, Select, Switch, Tooltip } from 'antd';
 import {
-  IconPlus,
   IconPresentation,
   IconEyeOff,
   IconLock,
@@ -15,7 +14,7 @@ import {
   IconReplace,
 } from '@tabler/icons-react';
 import getPrisma from '@classmoji/database';
-import { Button, useCallout } from '@classmoji/ui-components';
+import { useCallout } from '@classmoji/ui-components';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
@@ -23,7 +22,7 @@ import {
 } from '~/utils/helpers';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { ClassmojiService, isDeckSlide, slideKindLabel, slideLinkHost } from '@classmoji/services';
-import { TableActionButtons, RowActionAnchor, RecentViewers } from '~/components';
+import { TableActionButtons, RowActionAnchor, RecentViewers, ButtonNew } from '~/components';
 import { SlideKindChip } from '~/components/features/slides';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
@@ -529,13 +528,9 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
           {/* One button, because there is one screen behind it: the slides
               app's New Slide page is the source picker — start a blank deck,
               upload a file, or paste a link. */}
-          <Button
-            variant="primary"
-            onClick={() => window.open(`${slidesUrl}/${org.slug}/new`, '_blank')}
-          >
-            <IconPlus size={16} />
-            New Slide
-          </Button>
+          <ButtonNew action={() => window.open(`${slidesUrl}/${org.slug}/new`, '_blank')}>
+            New slide
+          </ButtonNew>
         </div>
       </div>
 
