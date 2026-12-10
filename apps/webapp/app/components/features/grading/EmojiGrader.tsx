@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Popover, Tooltip } from 'antd';
-import { IconGhost2 } from '@tabler/icons-react';
+import { IconGhost } from '@tabler/icons-react';
 
 import EmojiGradeOptions, { type GraderRepositoryAssignment } from './EmojiGradeOptions';
 
@@ -49,7 +49,7 @@ const EmojiGrader = ({ repositoryAssignment, emojiMappings, children }: EmojiGra
               aria-label="Grade"
               className="flex items-center cursor-pointer text-gray-300 dark:text-gray-600 hover:text-gray-400 dark:hover:text-gray-500"
             >
-              <IconGhost2 size={20} />
+              <IconGhost size={24} />
             </button>
           </Tooltip>
         </span>
