@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useFetcher, useLoaderData, useNavigate, useSearchParams } from 'react-router';
+import { StatusChip, type ChipHue } from '@classmoji/ui-components';
 import {
   BTN_PRIMARY_XS,
   BTN_XS,
@@ -29,13 +30,15 @@ const CATEGORY_LABEL: Record<Category, string> = {
 
 const ROLE_LABELS = { INSTRUCTOR: 'Instructor', TA: 'TA', STUDENT: 'Student', OTHER: 'No class' };
 
-const STATUS_CHIP: Record<string, string> = {
-  IN_REVIEW: 'chip chip-upcoming',
-  PLANNED: 'chip chip-inprog',
-  IN_PROGRESS: 'chip chip-submitted',
-  COMPLETED: 'chip chip-done',
-  FIXED: 'chip chip-done',
-  ANSWERED: 'chip chip-done',
+// PLANNED keeps its own raw `chip-inprog` span: that class reads the brand
+// --accent color, not one of the 7 chip-system hues, so it has no ChipHue to
+// pass a StatusChip. Every other status reads a real hue.
+const STATUS_HUE: Record<string, ChipHue> = {
+  IN_REVIEW: 'neutral',
+  IN_PROGRESS: 'amber',
+  COMPLETED: 'mint',
+  FIXED: 'mint',
+  ANSWERED: 'mint',
 };
 
 /** Instructor · TA · student share of the voters, as one small bar. */
@@ -460,11 +463,17 @@ const Feedback = () => {
                         )}
                         <td className="py-1.5 pr-3">
                           {p.status ? (
-                            <span className={STATUS_CHIP[p.status] ?? 'chip chip-ghost'}>
-                              {data.statusLabels[p.status] ?? p.status}
-                            </span>
+                            p.status === 'PLANNED' ? (
+                              <span className="chip chip-inprog">
+                                {data.statusLabels[p.status] ?? p.status}
+                              </span>
+                            ) : (
+                              <StatusChip hue={STATUS_HUE[p.status] ?? 'neutral'}>
+                                {data.statusLabels[p.status] ?? p.status}
+                              </StatusChip>
+                            )
                           ) : (
-                            <span className="chip chip-ghost">No status</span>
+                            <StatusChip hue="neutral">No status</StatusChip>
                           )}
                         </td>
                         <td
