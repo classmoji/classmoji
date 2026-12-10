@@ -1147,7 +1147,7 @@ const RepositoryAssignmentsTable = ({
                     </span>
                     {classSlug && (
                       <>
-                        <div className="shrink-0" onClick={e => e.stopPropagation()}>
+                        <div className="shrink-0 self-center" onClick={e => e.stopPropagation()}>
                           <TableActionButtons
                             onView={() =>
                               navigate(
