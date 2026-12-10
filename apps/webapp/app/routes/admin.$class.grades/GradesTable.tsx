@@ -2,18 +2,12 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { ConfigProvider, Input, Popover, Segmented, Select, Table, Tooltip } from 'antd';
 import type { TableProps } from 'antd';
-import {
-  IconAdjustmentsHorizontal,
-  IconChevronDown,
-  IconChevronRight,
-  IconDownload,
-  IconSearch,
-} from '@tabler/icons-react';
+import { IconAdjustmentsHorizontal, IconDownload, IconSearch } from '@tabler/icons-react';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
 import { mean } from 'simple-statistics';
 
-import { UserThumbnailView } from '~/components';
+import { UserThumbnailView, DisclosureChevronButton } from '~/components';
 import GradeSettings from './GradeSettings';
 import FinalGradesControl from './FinalGradesControl';
 import LetterOverrideCell from './LetterOverrideCell';
@@ -997,15 +991,11 @@ const GradesTable = (props: GradesTableProps) => {
         return {
           title: (
             <span className="inline-flex items-center gap-1.5 font-semibold">
-              <button
-                type="button"
+              <DisclosureChevronButton
+                expanded={!collapsed}
                 onClick={() => toggleModule(group.id)}
-                aria-expanded={!collapsed}
-                aria-label={collapsed ? `Expand ${group.title}` : `Collapse ${group.title}`}
-                className="inline-flex h-5 w-5 items-center justify-center rounded text-ink-3 hover:bg-nav-hover hover:text-ink-1"
-              >
-                {collapsed ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
-              </button>
+                label={collapsed ? `Expand ${group.title}` : `Collapse ${group.title}`}
+              />
               {group.title}
             </span>
           ),

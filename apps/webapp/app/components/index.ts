@@ -1,6 +1,7 @@
 // UI Components
 import BackButton from './ui/buttons/BackButton';
 import ButtonNew from './ui/buttons/ButtonNew';
+import DisclosureChevronButton from './ui/buttons/DisclosureChevronButton';
 import ExternalLink from './ui/buttons/ExternalLink';
 import IconButtonSquare from './ui/buttons/IconButtonSquare';
 import IconMore from './ui/buttons/IconMore';
@@ -82,6 +83,7 @@ export {
   // UI Components - Buttons
   BackButton,
   ButtonNew,
+  DisclosureChevronButton,
   ExternalLink,
   IconButtonSquare,
   IconMore,
