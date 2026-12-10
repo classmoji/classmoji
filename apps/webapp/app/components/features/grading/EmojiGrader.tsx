@@ -49,7 +49,7 @@ const EmojiGrader = ({ repositoryAssignment, emojiMappings, children }: EmojiGra
               aria-label="Grade"
               className="flex items-center cursor-pointer text-gray-300 dark:text-gray-600 hover:text-gray-400 dark:hover:text-gray-500"
             >
-              <IconGhost size={24} />
+              <IconGhost size={24} stroke={1.75} />
             </button>
           </Tooltip>
         </span>
