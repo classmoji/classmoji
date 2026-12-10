@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, Modal } from 'antd';
+import { Checkbox, Modal } from 'antd';
+import { Button } from '@classmoji/ui-components';
 
 import { namedAction } from '~/utils/namedAction.server';
 import { redirect, useParams } from 'react-router';
@@ -240,7 +241,7 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
             {CLASSROOM_REMOVE_IMPERSONATION_MESSAGE}
           </p>
         )}
-        <Button type="primary" danger onClick={show} disabled={impersonating}>
+        <Button variant="danger" onClick={show} disabled={impersonating}>
           Delete
         </Button>
       </div>

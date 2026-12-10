@@ -1,9 +1,9 @@
 /* Classmoji design-system component classes — SHARED across apps.
    Moved verbatim from apps/webapp/app/styles/global.css.
 
-   These back the class-only shells in ../src (Button -> .btn/.btn-primary,
-   Card -> .card, Chip -> .chip). Import this wherever those are used or
-   they render unstyled. Depends on ./tokens.css. */
+   These back the class-only shells in ../src (Button -> .btn/.btn-primary/
+   .btn-danger, Card -> .card, Chip -> .chip). Import this wherever those are
+   used or they render unstyled. Depends on ./tokens.css. */
 
 /* Card — the one real card/panel look */
 .card {
@@ -198,9 +198,9 @@ html[data-theme='dark'] .evt:hover {
    primary still gets the darker ink version if this is ever extended to
    it) — antd's real click feedback on its own Button, lost when a button
    moved off antd onto .btn (plain CSS has no equivalent), restored here for
-   every secondary. Not ghost (meant to stay quiet) or primary (already gets
-   a background change on click). */
-.btn:active:not(.btn-ghost):not(.btn-primary) {
+   every secondary. Not ghost (meant to stay quiet), primary or danger
+   (both already get a background change on click). */
+.btn:active:not(.btn-ghost):not(.btn-primary):not(.btn-danger) {
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--burst-color) 35%, transparent);
   transition:
     background 100ms,
@@ -216,6 +216,18 @@ html[data-theme='dark'] .evt:hover {
 .btn-primary:hover {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
+}
+
+/* Danger — same solid-fill shape as primary, antd's own default error red
+   (--danger, tokens.css) in place of the accent. */
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+  border: 1px solid var(--danger);
+}
+.btn-danger:hover {
+  background: var(--danger-hover);
+  border-color: var(--danger-hover);
 }
 
 /* .btn itself is already 500 (secondary's own weight, matched below); the

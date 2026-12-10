@@ -22,6 +22,12 @@
   --accent-soft-2: #c8e6d2;
   --accent-ink: #14532d;
 
+  /* Danger — Button's danger variant (.btn-danger): the same solid-fill
+     shape as primary, antd's own default error red in place of --accent.
+     Same value in both modes, like --accent. */
+  --danger: #ff4d4f;
+  --danger-hover: #d9363e;
+
   /* The click burst's rays (src/clickBurst): the accent; 2px lines need a
      lighter green on a dark page (see .dark). */
   --burst-color: var(--accent);
@@ -228,4 +234,17 @@ html.dark .ant-btn-primary:not(.ant-btn-dangerous),
 html[data-theme='dark'] .btn-primary,
 html[data-theme='dark'] .ant-btn-primary:not(.ant-btn-dangerous) {
   --burst-color: #bbf7d0;
+}
+
+/* Same reasoning as .btn-primary above, in the danger-red family instead
+   (a dark ink in light mode, a light one in dark mode, so the rays still
+   read against the page around the button) — antd's own .ant-btn-dangerous
+   still keeps the default per the comment above; only the shared .btn-danger
+   gets its own burst color. */
+.btn-danger {
+  --burst-color: #7f1d1d;
+}
+html.dark .btn-danger,
+html[data-theme='dark'] .btn-danger {
+  --burst-color: #fecaca;
 }

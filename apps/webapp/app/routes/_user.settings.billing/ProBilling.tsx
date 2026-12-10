@@ -244,9 +244,9 @@ const ProBilling = ({
             label="Cancel Pro"
             hint={`Pro stays on until ${date(billing.currentPeriodEnd)}. Your classes and content are kept.`}
           >
-            <Button type="primary" danger onClick={() => onPortal('subscription_cancel')}>
+            <AppButton variant="danger" onClick={() => onPortal('subscription_cancel')}>
               Cancel plan
-            </Button>
+            </AppButton>
           </Item>
         </Group>
       )}
