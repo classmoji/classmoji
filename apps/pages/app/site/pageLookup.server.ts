@@ -77,8 +77,6 @@ export async function sitePageAddress(
   });
   if (!row) return null;
 
-  // Ask the site's rule only for a page with a slug: without one the id is the
-  // address whoever reads.
-  const segment = sitePageSegment(row, !!row.slug && mayReadOnSite(row, viewer));
+  const segment = sitePageSegment(row, mayReadOnSite(row, viewer));
   return `/${encodeURIComponent(segment)}`;
 }

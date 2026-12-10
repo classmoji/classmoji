@@ -175,7 +175,8 @@ describe('cross-file registry agreement', () => {
   };
 
   /**
-   * The LATEST eviction migration is the one that has to match exactly: it ran
+   * The LATEST reserved-slug eviction migration is the one that has to match
+   * exactly (the id-shaped eviction below has no reserved array): it ran
    * against every row in the table, so anything reserved but absent from its
    * array is a slug some page still holds and the router will never reach.
    * Adding an entry to the registry means adding a migration here too.
@@ -213,6 +214,10 @@ describe('cross-file registry agreement', () => {
     // Both case-insensitive: `~*` there, `/i` here.
     expect(sql).toMatch(/"slug" ~\* id_shaped/);
     expect(ID_SHAPED_SLUG_REGEX.flags).toBe('i');
+    // The CHECK constraint that holds the rule for every writer.
+    const check = sql.match(/CHECK \("slug" !~\* '([^']+)'\)/);
+    if (!check) throw new Error('id-shaped slug CHECK not found in the migration');
+    expect(check[1]).toBe(ID_SHAPED_SLUG_REGEX.source);
   });
 
   it('SUBDOMAIN_REGEX matches the CHECK constraint that enforces it', () => {

@@ -6,7 +6,8 @@
 -- page's id address. A page titled with a uuid got that uuid as its slug from
 -- titleToIdentifier. The slug walker (`pageSlugCandidates`) does not offer
 -- one, and site links (`sitePageSegment`) never use one, both through
--- `isIdShapedSlug` in packages/utils/src/subdomains.ts.
+-- `isIdShapedSlug` in packages/utils/src/subdomains.ts. After the eviction a
+-- CHECK constraint refuses any write of one, whatever code writes it.
 --
 -- Modelled on 20261210120000_reserve_health_assets_page_slugs: every incumbent
 -- moves to the next free `{slug}-N` in its classroom, and each rename is
@@ -87,5 +88,11 @@ BEGIN
     UPDATE "pages" SET "slug" = chosen WHERE "id" = loser.id;
   END LOOP;
 END $$;
+
+-- The database holds the rule for every writer, the app's slug walker
+-- included: a write of an id-shaped slug fails instead of taking another
+-- page's address. Same pattern and case rule as `id_shaped` above.
+ALTER TABLE "pages" ADD CONSTRAINT "pages_slug_not_id_shaped"
+  CHECK ("slug" !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
 
 COMMIT;

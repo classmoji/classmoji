@@ -219,7 +219,11 @@ export function isReservedSubdomain(subdomain: string | null | undefined): boole
   return RESERVED_SUBDOMAINS.has(String(subdomain ?? ''));
 }
 
-/** Is this page slug a platform-owned path inside a course site? */
+/**
+ * Is this page slug a platform-owned path inside a course site? Exact case:
+ * expects a lowercased slug. To decide whether a slug may be a page's address,
+ * use `isUsableSitePageSlug`, which lowercases and also refuses id-shaped ones.
+ */
 export function isReservedPageSlug(slug: string | null | undefined): boolean {
   return RESERVED_PAGE_SLUGS.has(String(slug ?? ''));
 }
@@ -229,10 +233,11 @@ export function isReservedPageSlug(slug: string | null | undefined): boolean {
  *
  * A site resolves `/{segment}` slug first, then id (`getPageBySlugForSite`),
  * so a page whose slug had this shape would take the address of the page
- * whose id it is. No page may hold one: the slug walker never offers one, and
- * 20261211120000_evict_id_shaped_page_slugs moved the pages that held one.
- * That migration repeats this pattern in SQL (`~*`, the same text), and
- * `subdomains.test.ts` asserts the two agree. A slug that only starts with a
+ * whose id it is. No page may hold one: the slug walker never offers one,
+ * 20261211120000_evict_id_shaped_page_slugs moved the pages that held one, and
+ * its CHECK constraint `pages_slug_not_id_shaped` refuses any write of one.
+ * That migration repeats this pattern in SQL (`~*`, the same text) for both,
+ * and `subdomains.test.ts` asserts they agree. A slug that only starts with a
  * uuid (`<uuid>-2`) is not id-shaped.
  */
 export const ID_SHAPED_SLUG_REGEX =
