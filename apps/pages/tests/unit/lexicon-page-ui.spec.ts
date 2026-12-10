@@ -525,6 +525,264 @@ test.describe('the study deck', () => {
   });
 });
 
+/**
+ * Keep each animation `Element.animate` starts, paused, so a slide is still
+ * there to read however slow the run is (a finished one leaves
+ * `getAnimations()`). Before the page loads.
+ */
+async function holdSlides(page: Page) {
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (this: Element, ...args: Parameters<typeof animate>) {
+      const animation = animate.apply(this, args);
+      animation.pause();
+      return animation;
+    };
+  });
+}
+
+interface Slide {
+  from: { opacity: string; transform: string };
+  to: { opacity: string; transform: string };
+  duration: number;
+  easing: string;
+  playState: string;
+}
+
+/** The card's slides (`id` lxp-slide; its CSS transitions left out), oldest first. */
+const slides = (page: Page) =>
+  page.locator('.lxp-flash').evaluate(el =>
+    el
+      .getAnimations()
+      .filter(animation => animation.id === 'lxp-slide')
+      .map(animation => {
+        const effect = animation.effect as KeyframeEffect;
+        const frames = effect.getKeyframes();
+        const timing = effect.getTiming();
+        const pick = (frame: ComputedKeyframe) => ({
+          opacity: String(frame.opacity),
+          transform: String(frame.transform),
+        });
+        return {
+          from: pick(frames[0]),
+          to: pick(frames[frames.length - 1]),
+          duration: Number(timing.duration),
+          easing: String(timing.easing),
+          playState: animation.playState,
+        } satisfies Slide;
+      })
+  );
+
+const slideFrom = (px: number) => ({
+  from: { opacity: '0', transform: `translateX(${px}px)` },
+  to: { opacity: '1', transform: 'none' },
+  duration: 200,
+  easing: 'ease-out',
+  playState: 'paused',
+});
+
+test.describe('the study deck’s slide', () => {
+  test('forward slides the next card in from the right; back, from the left', async ({ page }) => {
+    await holdSlides(page);
+    let terms = TERMS.map(term => ({ ...term, known: false }));
+    await mountLexiconPage(page, () => data('student', terms));
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    // Opening the deck shows the first card without a slide.
+    expect(await slides(page)).toEqual([]);
+
+    await page.keyboard.press('ArrowRight');
+    await expect(flash).toContainText('2 / 3');
+    expect(await slides(page)).toEqual([slideFrom(16)]);
+
+    await page.getByRole('button', { name: 'Still learning' }).click();
+    await expect(flash).toContainText('3 / 3');
+    expect(await slides(page)).toEqual([slideFrom(16)]);
+
+    await page.keyboard.press('ArrowLeft');
+    await expect(flash).toContainText('2 / 3');
+    expect(await slides(page)).toEqual([slideFrom(-16)]);
+
+    await page.getByRole('button', { name: 'Previous' }).click();
+    await expect(flash).toContainText('1 / 3');
+    expect(await slides(page)).toEqual([slideFrom(-16)]);
+
+    // "Know it" ticks the term; the next one comes in going forward.
+    await mockPosts(page, '/api/lexicon-know', [[200, { known: true, changed: true }]]);
+    terms = terms.map(term => (term.id === EFFECT ? { ...term, known: true } : term));
+    await page.getByRole('button', { name: 'Know it' }).click();
+    await expect(flash).toContainText('1 / 2');
+    expect(await slides(page)).toEqual([slideFrom(16)]);
+  });
+
+  test('a new slide cancels the last, so holding → never stacks them', async ({ page }) => {
+    await holdSlides(page);
+    await mountLexiconPage(page, () => data('no-ticks'));
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    await page.keyboard.press('ArrowRight');
+    await expect(flash).toContainText('2 / 3');
+    const earlier = await flash.evaluateHandle(el =>
+      el.getAnimations().find(animation => animation.id === 'lxp-slide')!
+    );
+    await page.keyboard.press('ArrowRight');
+    await expect(flash).toContainText('3 / 3');
+    expect(await slides(page)).toEqual([slideFrom(16)]);
+    expect(await earlier.evaluate(animation => animation.playState)).toBe('idle');
+  });
+
+  test('a held arrow key’s repeats move the card without a slide', async ({ page }) => {
+    await holdSlides(page);
+    await mountLexiconPage(page, () => data('no-ticks'));
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    const repeat = (key: string) =>
+      page.evaluate(k => {
+        document.body.dispatchEvent(
+          new KeyboardEvent('keydown', { key: k, repeat: true, bubbles: true, cancelable: true })
+        );
+      }, key);
+    // The first keydown slides.
+    await page.keyboard.press('ArrowRight');
+    await expect(flash).toContainText('2 / 3');
+    expect(await slides(page)).toEqual([slideFrom(16)]);
+    // Its repeats move on at once, and end the slide still running.
+    await repeat('ArrowRight');
+    await expect(flash).toContainText('3 / 3');
+    expect(await slides(page)).toEqual([]);
+    await repeat('ArrowLeft');
+    await expect(flash).toContainText('2 / 3');
+    expect(await slides(page)).toEqual([]);
+  });
+
+  test('a module change shows its first card without a slide', async ({ page }) => {
+    await holdSlides(page);
+    const unknown = TERMS.map(term => ({ ...term, known: false }));
+    await mountLexiconPage(page, () => data('student', unknown));
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    await page.keyboard.press('ArrowRight');
+    await expect(flash).toContainText('2 / 3');
+    expect(await slides(page)).toEqual([slideFrom(16)]);
+    await page
+      .getByRole('group', { name: 'Module' })
+      .getByRole('button', { name: 'State' })
+      .click();
+    await expect(flash).toContainText('Effect');
+    await expect(flash).toContainText('1 / 1');
+    expect(await slides(page)).toEqual([]);
+  });
+
+  test('a refused "Know it" puts the card back without a slide', async ({ page }) => {
+    await holdSlides(page);
+    const unknown = TERMS.map(term => ({ ...term, known: false }));
+    await mountLexiconPage(page, () => data('student', unknown));
+    let answer!: () => void;
+    const answered = new Promise<void>(resolve => (answer = resolve));
+    await page.route('**/api/lexicon-know', async route => {
+      await answered;
+      await route.fulfill({
+        status: 403,
+        json: { error: 'This class is read-only', code: 'CLASSROOM_LOCKED' },
+      });
+    });
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    // The tick shows at once: the next card comes in going forward.
+    await page.getByRole('button', { name: 'Know it' }).click();
+    await expect(flash).toContainText('Hook');
+    await expect(flash).toContainText('1 / 2');
+    expect(await slides(page)).toEqual([slideFrom(16)]);
+    answer();
+    await expect(toast(page)).toContainText('This class is read-only');
+    await expect(flash).toContainText('Effect');
+    await expect(flash).toContainText('1 / 3');
+    expect(await slides(page)).toEqual([]);
+  });
+
+  test('← from "All done" slides the last card in from the left; Start again, from the right', async ({
+    page,
+  }) => {
+    await holdSlides(page);
+    await mountLexiconPage(page, () => data('no-ticks'));
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    for (let i = 0; i < 3; i += 1) await page.getByRole('button', { name: 'Next' }).click();
+    await expect(flash).toContainText('All done');
+    // "All done" itself comes in without a slide.
+    expect(await slides(page)).toEqual([]);
+    await page.keyboard.press('ArrowLeft');
+    await expect(flash).toContainText('3 / 3');
+    expect(await slides(page)).toEqual([slideFrom(-16)]);
+
+    await page.getByRole('button', { name: 'Next' }).click();
+    await expect(flash).toContainText('All done');
+    await page.getByRole('button', { name: 'Start again' }).click();
+    await expect(flash).toContainText('1 / 3');
+    expect(await slides(page)).toEqual([slideFrom(16)]);
+  });
+
+  test('a flip runs no slide and fades the face in; a move keeps the face', async ({ page }) => {
+    await holdSlides(page);
+    await mountLexiconPage(page, () => data('no-ticks'));
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    const face = () => flash.locator('.lxp-face').elementHandle();
+
+    const before = await face();
+    await flash.click();
+    await expect(flash).toHaveAttribute('data-side', 'definition');
+    expect(await slides(page)).toEqual([]);
+    // A new face, so its fade runs again.
+    const turned = await face();
+    expect(await turned!.evaluate((el, old) => el !== old, before)).toBe(true);
+    await page.keyboard.press('Space');
+    await expect(flash).toHaveAttribute('data-side', 'term');
+    expect(await slides(page)).toEqual([]);
+
+    // The detector works: a move does slide, and the face stays put.
+    const resting = await face();
+    await page.keyboard.press('ArrowRight');
+    await expect(flash).toContainText('2 / 3');
+    expect(await slides(page)).toEqual([slideFrom(16)]);
+    expect(await (await face())!.evaluate((el, old) => el === old, resting)).toBe(true);
+  });
+
+  test('under reduced motion a move runs no slide', async ({ page }) => {
+    await holdSlides(page);
+    await mountLexiconPage(page, () => data('no-ticks'));
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    await page.keyboard.press('ArrowRight');
+    await expect(flash).toContainText('2 / 3');
+    expect(await slides(page)).toEqual([slideFrom(16)]);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.keyboard.press('ArrowRight');
+    await expect(flash).toContainText('3 / 3');
+    expect(await slides(page)).toEqual([]);
+    await page.keyboard.press('ArrowLeft');
+    await expect(flash).toContainText('2 / 3');
+    expect(await slides(page)).toEqual([]);
+  });
+
+  test('after → the card keeps focus: it is the same element, not a new one', async ({ page }) => {
+    await mountLexiconPage(page, () => data('student'));
+    await page.getByRole('button', { name: 'Study' }).click();
+    const flash = page.locator('.lxp-flash');
+    await flash.focus();
+    const card = await flash.elementHandle();
+    await page.keyboard.press('ArrowRight');
+    await expect(flash).toContainText('2 / 2');
+    await expect(flash).toBeFocused();
+    expect(await flash.evaluate((el, old) => el === old, card)).toBe(true);
+    await page.keyboard.press('ArrowLeft');
+    await expect(flash).toContainText('1 / 2');
+    await expect(flash).toBeFocused();
+    expect(await flash.evaluate((el, old) => el === old, card)).toBe(true);
+  });
+});
+
 test.describe('the address and the palette', () => {
   for (const hash of ['#%', '#term-%E0%A4', '#nothing']) {
     test(`a hash that names no term (${hash}) leaves the page as it is`, async ({ page }) => {
