@@ -9,8 +9,8 @@ import {
   IconExternalLink,
   IconEyeOff,
   IconLink,
+  IconListDetails,
   IconLock,
-  IconPencil,
   IconPlus,
   IconTrash,
   IconUsersGroup,
@@ -26,7 +26,7 @@ import {
   assertProTier,
   formMutationBlocked,
 } from '~/utils/helpers';
-import { SearchInput, TableActionButtons, IconMore, TextLink } from '~/components';
+import { SearchInput, TableActionButtons, IconMore, RowTitleLink } from '~/components';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 
@@ -408,13 +408,17 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       width: 200,
       render: (title: string, record: FormRow) => (
         <div className="flex flex-col gap-0.5 min-w-0">
-          <TextLink
+          {/* The row's own name is the Edit action (matching Quizzes/Pages/
+              Repositories' own RowTitleLink convention) — ink, not TextLink's
+              accent, and there's no separate Edit button left to be redundant
+              with it. */}
+          <RowTitleLink
             href={`${formsUrl}/${record.slug}/edit`}
             important
             className="font-medium truncate"
           >
             {title}
-          </TextLink>
+          </RowTitleLink>
           {/* `text-ink-3`, not `text-gray-400`: the slug has to stay legible on
               the dark card too, and a fixed grey is only ever tuned for one of
               the two themes. */}
@@ -459,14 +463,10 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       key: 'responses',
       width: 90,
       render: (_: unknown, record: FormRow) => (
-        <TextLink
-          href={`${formsUrl}/${record.slug}/responses`}
-          title={`Responses to ${record.title}`}
-          important
-        >
+        <span className="text-sm text-ink-1 tabular-nums">
           {record.responses}
           {record.responseCap ? <span className="text-ink-3"> / {record.responseCap}</span> : null}
-        </TextLink>
+        </span>
       ),
     },
     {
@@ -494,18 +494,17 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
     {
       title: 'Actions',
       key: 'actions',
-      width: 280,
+      width: 320,
       /**
-       * No Responses action. It was dropped from this column because the
-       * Responses COUNT is already a link at rest — a second door to the same
-       * page, three columns away, was the whole reason this column ran to 370px
-       * against the slides list's 220.
+       * No Edit action: the Title column's own name is the edit link (see
+       * above), so a separate button here would just be a second door to the
+       * same place.
        *
-       * Open and Edit are the two actions every row offers, so they stay
-       * inline as real anchors (right/middle-click, new tab); Copy link,
-       * Teams (CLASSROOM forms with team sets only — team sets are made from
-       * the classroom roster's answers, and a PUBLIC form's respondents are
-       * not a roster) and Delete move into the overflow menu, matching
+       * Preview and View responses are the two actions every row offers, so
+       * they stay inline as real anchors (right/middle-click, new tab); Copy
+       * link, Teams (CLASSROOM forms with team sets only — team sets are made
+       * from the classroom roster's answers, and a PUBLIC form's respondents
+       * are not a roster) and Delete move into the overflow menu, matching
        * RepositoriesTable's own rule for a row with more than two actions.
        */
       render: (_: unknown, record: FormRow) => {
@@ -548,18 +547,18 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
               href={record.publicUrl}
               target="_blank"
               rel="noopener noreferrer"
-              title="Open the form as a respondent sees it"
-              aria-label={`Open ${record.title} as a respondent sees it`}
+              title="Preview the form as a respondent sees it"
+              aria-label={`Preview ${record.title} as a respondent sees it`}
               className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
             >
               <IconExternalLink size={17} />
-              <span>Open</span>
+              <span>Preview</span>
             </a>
             <FormActionLink
-              href={`${formsUrl}/${record.slug}/edit`}
-              icon={<IconPencil size={17} />}
+              href={`${formsUrl}/${record.slug}/responses`}
+              icon={<IconListDetails size={17} />}
             >
-              Edit
+              View responses
             </FormActionLink>
             <Dropdown trigger={['click']} menu={{ items: menuItems, onClick: onMenuClick }}>
               <IconMore label={`Form actions: ${record.title}`} />

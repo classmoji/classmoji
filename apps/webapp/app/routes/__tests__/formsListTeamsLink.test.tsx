@@ -3,9 +3,9 @@
  * row offers its team sets on the pages app, and a PUBLIC form's row does
  * not (a public form's respondents are not a roster to make teams from).
  * Teams lives in the row's overflow menu (more than two non-delete actions —
- * Open, Edit, Copy link, Teams — move Copy link/Teams behind the kebab,
- * matching RepositoriesTable's own rule), so antd's Dropdown is mocked to
- * render its menu entries as plain buttons a test can see.
+ * Preview, View responses, Copy link, Teams — move Copy link/Teams behind the
+ * kebab, matching RepositoriesTable's own rule), so antd's Dropdown is mocked
+ * to render its menu entries as plain buttons a test can see.
  *
  * The teacher list is a re-export of this component, so the same assertion
  * covers `/teacher/:class/forms`; the last test pins that it is the same
@@ -27,7 +27,7 @@ vi.mock('~/components', async () => ({
   SearchInput: () => null,
   TableActionButtons: (await import('~/components/ui/buttons/TableActionButtons')).default,
   IconMore: (await import('~/components/ui/buttons/IconMore')).default,
-  TextLink: (await import('~/components/ui/links/TextLink')).default,
+  RowTitleLink: (await import('~/components/ui/links/RowTitleLink')).default,
 }));
 type MenuItem = { key?: string; type?: string; label?: ReactNode };
 // Same technique as ModuleCard.delete.test.tsx: render the Dropdown's menu
