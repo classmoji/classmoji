@@ -41,7 +41,10 @@ vi.mock('~/components/features/grading/EmojiGrader', () => ({
 vi.mock('~/components/features/profile/UserThumbnailView', () => ({
   default: ({ user }: { user: { name: string | null } }) => <span>{user.name}</span>,
 }));
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
+  useCallout: () => ({ show: vi.fn() }),
+}));
 
 const { default: RegradeRequestsTable } = await import('../RegradeRequestsTable');
 
