@@ -77,6 +77,7 @@ export async function loadImportableClassrooms(
           calendar_events: true,
           emoji_mappings: true,
           letter_grade_mappings: true,
+          lexicon_terms: true,
           // The quizzes in no module with no repository: the import copies
           // them whenever it copies quizzes (`quizzes_in_no_module` below).
           // Each repository's `quizzes` counts all of its quizzes.

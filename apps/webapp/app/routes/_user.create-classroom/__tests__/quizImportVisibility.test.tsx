@@ -211,6 +211,7 @@ describe('repository picker and review — quizzes without the runtime, the Free
           slides: true,
           modules: true,
           forms: true,
+          lexicon: true,
           duplicateTemplates: true,
         },
         setImportSelections: () => {},
@@ -287,6 +288,7 @@ describe('the quiz count on both steps: what the server copies, a repository pic
     slides: false,
     modules: false,
     forms: false,
+    lexicon: false,
     duplicateTemplates: false,
   };
   type Picked = Array<[string, boolean]>;
@@ -404,6 +406,7 @@ describe('the Forms option (#1127: form definitions are copied, never responses)
     slides: true,
     modules: true,
     forms: true,
+    lexicon: true,
     duplicateTemplates: true,
   };
   const counts = (forms: number) => ({

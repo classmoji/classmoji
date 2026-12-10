@@ -8,6 +8,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { LEXICON_LEFT_NOTE } from '@classmoji/services/import-progress';
 import { TEMPLATE_COPY_PLAN_NOTE } from '@classmoji/utils';
 import StepReview from '../StepReview.tsx';
 
@@ -53,6 +54,7 @@ const SELECTIONS = {
   slides: false,
   modules: false,
   forms: false,
+  lexicon: false,
   duplicateTemplates: false,
 };
 
@@ -228,5 +230,75 @@ describe('create wizard Review step: the template copies', () => {
       },
     });
     expect(html).toMatch(/data-testid="review-notes" class="[^"]*break-words/);
+  });
+});
+
+describe('create wizard Review step: pages copied without the lexicon', () => {
+  const counts = (lexicon_terms: number, pages = 3) => ({
+    pages,
+    slides: 0,
+    modules: 0,
+    forms: 0,
+    calendar_events: 0,
+    emoji_mappings: 0,
+    letter_grade_mappings: 0,
+    lexicon_terms,
+  });
+  const withTerms = (lexicon_terms: number, pages = 3) =>
+    ({ ...SOURCE, _count: counts(lexicon_terms, pages) }) as typeof SOURCE;
+  const note = shown(LEXICON_LEFT_NOTE);
+
+  it('says the term marks are dropped when the pages come and the lexicon does not', () => {
+    const html = review({
+      picked: [['R1', true]],
+      selections: { pages: true, modules: true },
+      source: withTerms(4),
+    });
+    expect(html).toContain('data-testid="review-notes"');
+    expect(html).toContain(note);
+  });
+
+  it('says nothing for a source with terms and no pages, the Pages switch on', () => {
+    expect(
+      review({
+        picked: [['R1', true]],
+        selections: { pages: true, modules: true },
+        source: withTerms(4, 0),
+      })
+    ).not.toContain(note);
+  });
+
+  it('says nothing with the lexicon copied, no pages, no terms or no background', () => {
+    const base = { picked: [['R1', true]] as Array<[string, boolean]> };
+    expect(
+      review({
+        ...base,
+        selections: { pages: true, lexicon: true, modules: true },
+        source: withTerms(4),
+      })
+    ).not.toContain(note);
+    expect(
+      review({ ...base, selections: { lexicon: false, modules: true }, source: withTerms(4) })
+    ).not.toContain(note);
+    expect(
+      review({ ...base, selections: { pages: true, modules: true }, source: withTerms(0) })
+    ).not.toContain(note);
+    expect(
+      review({
+        ...base,
+        selections: { pages: true, modules: true },
+        source: withTerms(4),
+        backgroundAvailable: false,
+      })
+    ).not.toContain(note);
+  });
+
+  it('lists the lexicon terms among what is copied', () => {
+    const html = review({
+      picked: [['R1', true]],
+      selections: { pages: true, lexicon: true },
+      source: withTerms(4),
+    });
+    expect(html).toContain('lexicon terms (4)');
   });
 });

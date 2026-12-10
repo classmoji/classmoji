@@ -11,11 +11,12 @@
  * minutes in it, with the browser watching a spinner and no way to tell a slow
  * import from a dead one.
  *
- * Topology — one orchestrator, six children, each awaited in order:
+ * Topology — one orchestrator, seven children, each awaited in order:
  *
  *   classroom-import (orchestrator, maxAttempts 1, maxDuration 3600)
  *     ├─ import-content-repo   provision the target content repo   (before templates)
  *     ├─ import-templates      duplicate + relink template repos
+ *     ├─ import-lexicon        the lexicon's terms                 (before content)
  *     ├─ import-content        clone/push the content repo, then Page/Slide rows
  *     ├─ import-media          the rest of the source's media library
  *     ├─ import-modules        module containers, remapped onto every earlier id
@@ -43,6 +44,7 @@ import { retryOnGitBlip } from '../helpers/gitRetry.ts';
 import { retryOnDatabaseBlip } from '../helpers/databaseRetry.ts';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, describeTokenMintError, getGitProvider } from '@classmoji/services';
+import { LEXICON_LIMITS } from '@classmoji/utils';
 import { parseAuditActor, type AuditActor } from '@classmoji/services/audit';
 import { sourceMembershipWhere } from '@classmoji/services/import-source-access';
 import {
@@ -464,6 +466,83 @@ export const importTemplatesTask = task({
 });
 
 /**
+ * Copy the source's lexicon terms into the new class, before the content: the
+ * pushed pages' term marks are repointed at the copies
+ * (`ClassmojiService.lexiconImport.copyTermsForImport`). Each copy's id is
+ * derived from the job and the source term (`importedContentId`), and a term
+ * of the same name the class already holds is adopted rather than copied, so
+ * a retry makes nothing twice. A term whose module is not copied yet gets
+ * none; the modules phase fills it in (`placeImportedTermModules`). Terms past
+ * the lexicon's cap are left out, with one warning.
+ *
+ * Database only and idempotent, so a connection blip retries. Writes no audit
+ * row: the import's one finished row counts the terms (`lexicon_terms`).
+ */
+export const importLexiconTask = task({
+  id: 'import-lexicon',
+  ...retryOnDatabaseBlip,
+  maxDuration: 600,
+  run: async ({ importJobId }: { importJobId: string }) => {
+    const prisma = getPrisma();
+    const job = await loadJob(prisma, importJobId);
+    const writer = new ProgressWriter(prisma, job);
+
+    writer.patch({ phase: 'lexicon', status: 'running' });
+    await writer.flush();
+
+    const result = await ClassmojiService.lexiconImport.copyTermsForImport({
+      sourceClassroomId: job.source_classroom_id,
+      targetClassroomId: job.classroom_id,
+      importedBy: job.requested_by,
+      deriveId: sourceId => importedContentId(job.id, 'term', sourceId),
+      known: job.progress.id_maps?.lexicon_terms ?? {},
+      // The modules the create request already made; the rest are filled in
+      // after the modules phase.
+      modules: job.progress.id_maps?.modules ?? {},
+    });
+
+    writer.mergeIdMaps({ lexicon_terms: result.idMap });
+    const terms = Object.keys(writer.progress.id_maps?.lexicon_terms ?? {}).length;
+    writer.mergeCounts({ lexicon_terms: terms });
+    if (result.overLimit > 0) {
+      writer.addWarnings([
+        `lexicon: ${result.overLimit} term${result.overLimit === 1 ? '' : 's'} not copied — ` +
+          `a class lexicon holds at most ${LEXICON_LIMITS.maxTermsPerClassroom} terms`,
+      ]);
+    }
+    writer.patch({
+      phase: 'lexicon',
+      status: 'done',
+      summary: `${terms} term${terms === 1 ? '' : 's'}`,
+    });
+    await writer.flush();
+
+    return { terms, created: result.created, adopted: result.adopted };
+  },
+});
+
+/**
+ * The term map the content phase rewrites the pushed pages' marks through
+ * (`ImportLinkContext.terms`), from the job's lexicon phase:
+ *  - absent (a job made before the lexicon was copied): undefined, and the
+ *    marks are pushed as they were;
+ *  - skipped (the lexicon not asked for, or a source with no terms): an
+ *    empty map, so every mark is dropped and its text kept;
+ *  - otherwise the copied terms (`id_maps.lexicon_terms`, keys lower case).
+ */
+export function importTermMap(progress: ImportProgress): ReadonlyMap<string, string> | undefined {
+  const phase = progress.phases.lexicon;
+  if (!phase) return undefined;
+  if (phase.status === 'skipped') return new Map();
+  return new Map(
+    Object.entries(progress.id_maps?.lexicon_terms ?? {}).map(([source, copy]) => [
+      source.toLowerCase(),
+      copy,
+    ])
+  );
+}
+
+/**
  * Copy the source classroom's page + slide-deck content.
  *
  * Two halves: one git clone+force-push of the whole content repo (see
@@ -557,6 +636,9 @@ export const importContentTask = task({
       ]);
       const slugOf = (id: string) => slugs.find(row => row.id === id)?.slug ?? '';
       const targetSlug = slugOf(job.classroom_id);
+      // The pages' term marks: repointed at the copied terms, or all dropped
+      // when the lexicon was not copied (`importTermMap`).
+      const terms = wantPages ? importTermMap(writer.progress) : undefined;
 
       const clone = await cloneContentRepo({
         source,
@@ -567,9 +649,10 @@ export const importContentTask = task({
         onStep: note => writer.patch(...activePhases.map(phase => ({ phase, note }))),
         warn: detail => writer.addWarnings([`content: ${detail}`]),
         media,
-        // No target slug, no rewrite at all: a link must never be built
+        // No target slug, no link rewrite at all: a link must never be built
         // without the class it points into. (An empty SOURCE slug only turns
-        // the slugged shapes off; deck links need no slug.)
+        // the slugged shapes off; deck links need no slug.) The term marks
+        // are rewritten either way.
         ...(targetSlug
           ? {
               links: {
@@ -583,9 +666,21 @@ export const importContentTask = task({
                   process.env.PAGES_URL,
                   process.env.SLIDES_URL,
                 ]),
+                ...(terms ? { terms } : {}),
               },
             }
-          : {}),
+          : terms
+            ? {
+                links: {
+                  sourceSlug: '',
+                  targetSlug: '',
+                  pages: new Map(),
+                  slides: new Map(),
+                  ownHosts: new Set<string>(),
+                  terms,
+                },
+              }
+            : {}),
       });
       writer.patch(...activePhases.map(phase => ({ phase, note: null })));
       await writer.flush();
@@ -643,6 +738,16 @@ export const importContentTask = task({
           media,
           ...(pagePlan ? { plan: pagePlan } : {}),
         });
+        // "Appears on" for the copied terms, from the pushed pages.
+        if (job.progress.phases.lexicon?.status === 'done' && clone.termUses && pagePlan) {
+          await recordCopiedPageTermUses({
+            classroomId: job.classroom_id,
+            sourcePages: pagePlan.sourceRows,
+            pages: writer.progress.id_maps?.pages ?? {},
+            termUses: clone.termUses,
+            warn: detail => writer.addWarnings([detail]),
+          });
+        }
       }
       if (wantSlides) {
         counts.slides = await importSlideRows({
@@ -1152,6 +1257,46 @@ export async function importPageRows({
   return created;
 }
 
+/** The warning when the copied pages' term uses could not be recorded. */
+export const TERM_USES_WARNING = 'lexicon: the pages each copied term appears on were not recorded';
+
+/** The warning when the copied terms' modules could not be filled in. */
+export const TERM_MODULES_WARNING = 'lexicon: the modules of some copied terms were not filled in';
+
+/**
+ * The copied pages' term uses ("Appears on"), from the term ids each pushed
+ * page marks (`clone.termUses`, by `content_path`): every source page with a
+ * row in the new class, those an earlier attempt made included, since that
+ * attempt may have stopped before it recorded them. Each page's uses are
+ * replaced (`ClassmojiService.lexiconImport.recordImportedTermUses`). A
+ * failure is one warning, in fixed text: the pages are copied, and a page's
+ * uses are written again at its next save.
+ */
+export async function recordCopiedPageTermUses({
+  classroomId,
+  sourcePages,
+  pages,
+  termUses,
+  warn,
+}: {
+  classroomId: string;
+  sourcePages: readonly { id: string; content_path: string }[];
+  pages: Readonly<Record<string, string>>;
+  termUses: ReadonlyMap<string, string[]>;
+  warn: (detail: string) => void;
+}): Promise<void> {
+  const uses = sourcePages.flatMap(page => {
+    const pageId = pages[page.id];
+    return pageId ? [{ pageId, termIds: termUses.get(page.content_path) ?? [] }] : [];
+  });
+  try {
+    await ClassmojiService.lexiconImport.recordImportedTermUses({ classroomId, uses });
+  } catch (error: unknown) {
+    logger.error('import: term uses not recorded', { classroomId, error: errText(error) });
+    warn(TERM_USES_WARNING);
+  }
+}
+
 /**
  * Slide equivalent of importPageRows. Takes no repo coordinates: a slide
  * carries no URL-bearing column of its own (a deck's asset URLs live inside
@@ -1388,6 +1533,28 @@ export const importModulesTask = task({
     );
 
     writer.mergeIdMaps(summary.id_maps);
+    // The copied terms whose module had no copy when the lexicon phase ran:
+    // now every copied module does. Only the import's own terms, and only
+    // those still without one (idempotent). A failure is one warning, in
+    // fixed text, and the modules phase still finishes.
+    const lexiconTerms = job.progress.id_maps?.lexicon_terms ?? {};
+    if (Object.keys(lexiconTerms).length > 0) {
+      try {
+        await ClassmojiService.lexiconImport.placeImportedTermModules({
+          sourceClassroomId: job.source_classroom_id,
+          targetClassroomId: job.classroom_id,
+          terms: lexiconTerms,
+          modules: writer.progress.id_maps?.modules ?? {},
+          deriveId: sourceId => importedContentId(job.id, 'term', sourceId),
+        });
+      } catch (error: unknown) {
+        logger.error('import: copied terms’ modules not filled in', {
+          classroomId: job.classroom_id,
+          error: errText(error),
+        });
+        writer.addWarnings([TERM_MODULES_WARNING]);
+      }
+    }
     if (summary.quizzes > 0) {
       writer.mergeCounts({ quizzes: (writer.progress.counts?.quizzes ?? 0) + summary.quizzes });
     }
@@ -1701,6 +1868,13 @@ async function runImport(prisma: PrismaClient, importJobId: string) {
     }
     if (selections.duplicateTemplates) {
       plan.push({ name: 'templates', child: importTemplatesTask, keys: ['templates'] });
+    }
+    // Before the content, whose pushed pages name the copied terms. Only for
+    // a job that carries the phase: one made before the lexicon was copied
+    // has none (absent = skipped).
+    const lexiconPhase = job.progress.phases.lexicon;
+    if (lexiconPhase && lexiconPhase.status !== 'skipped') {
+      plan.push({ name: 'lexicon', child: importLexiconTask, keys: ['lexicon'] });
     }
     if (wantsContent) {
       plan.push({ name: 'content', child: importContentTask, keys: [...CONTENT_PHASE_KEYS] });

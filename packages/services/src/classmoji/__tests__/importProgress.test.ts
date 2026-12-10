@@ -19,6 +19,7 @@ import {
   FREE_PLAN_COPY_NOTE,
   FREE_PLAN_COPY_NOTE_BEFORE_FORMS,
   FORM_SCOPE_WIDENED_NOTE,
+  LEXICON_LEFT_NOTE,
   isImportNote,
   isMediaLibraryWarning,
   quizzesLeftBehindNote,
@@ -1040,5 +1041,66 @@ describe('the Free-plan note as jobs stored it before forms were copied', () => 
   it('counts as the note already being there: a retry adds no second wording', () => {
     const stored = [FREE_PLAN_COPY_NOTE_BEFORE_FORMS, 'pages: one skipped'];
     expect(withImportNote(stored, FREE_PLAN_COPY_NOTE)).toEqual(stored);
+  });
+});
+
+describe('the lexicon phase', () => {
+  it('runs after the template copies and before the pages, as a summary phase', () => {
+    const order = [...IMPORT_PHASE_ORDER];
+    expect(order.indexOf('lexicon')).toBe(order.indexOf('templates') + 1);
+    expect(order.indexOf('lexicon')).toBeLessThan(order.indexOf('pages'));
+    expect(SUMMARY_PHASE_KEYS).toContain('lexicon');
+    expect(IMPORT_PHASE_LABELS.lexicon).toBe('Lexicon');
+  });
+
+  it('starts pending when selected and skipped otherwise', () => {
+    expect(buildInitialProgress({ lexicon: true }).phases.lexicon).toEqual({ status: 'pending' });
+    expect(buildInitialProgress({ pages: true }).phases.lexicon).toEqual({ status: 'skipped' });
+  });
+
+  it('merges the term id map like every other kind', () => {
+    const start = withIdMaps(buildInitialProgress({ lexicon: true }), {
+      lexicon_terms: { a: 'x' },
+    });
+    const next = withIdMaps(start, { lexicon_terms: { b: 'y' } });
+    expect(next.id_maps?.lexicon_terms).toEqual({ a: 'x', b: 'y' });
+    expect(importedSourceIds(next, 'lexicon_terms')).toEqual(new Set(['a', 'b']));
+  });
+
+  it('names the copied terms in the summary, after the slide decks', () => {
+    expect(buildSummaryParts({ pages: 2, slides: 1, lexicon_terms: 3, modules: 1 })).toEqual([
+      '2 pages',
+      '1 slide deck',
+      '3 lexicon terms',
+      '1 module',
+    ]);
+    expect(buildSummaryParts({ lexicon_terms: 1 })).toEqual(['1 lexicon term']);
+    expect(buildSummaryParts({ lexicon_terms: 0 })).toEqual([]);
+  });
+
+  it('counts the terms in the finished row, and records a failure in it by its phase', () => {
+    const job = {
+      status: 'FAILED',
+      phase: 'lexicon',
+      source_classroom_id: 'src',
+      progress: { counts: { lexicon_terms: 4 } },
+      warnings: [],
+    };
+    const data = importFinishedAuditData(job);
+    expect(data?.counts).toMatchObject({ lexicon_terms: 4 });
+    expect(data?.failed_phase).toBe('lexicon');
+  });
+
+  it('keeps the lexicon note a note: a complete import that carries it is completed', () => {
+    expect(isImportNote(LEXICON_LEFT_NOTE)).toBe(true);
+    const data = importFinishedAuditData({
+      status: 'COMPLETED',
+      phase: null,
+      source_classroom_id: 'src',
+      progress: {},
+      warnings: [LEXICON_LEFT_NOTE],
+    });
+    expect(data?.status).toBe('completed');
+    expect(data?.notes).toBe(1);
   });
 });

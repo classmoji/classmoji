@@ -204,7 +204,8 @@ test.describe('the Lexicon page’s dialogs', () => {
     const trigger = page.getByRole('button', { name: 'New term' });
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: 'New term' });
-    await expect(dialog.getByLabel('Definition')).toBeFocused();
+    // A new term starts at its name, which is empty.
+    await expect(dialog.getByLabel('Term', { exact: true })).toBeFocused();
     // Focus outside the box (a click on nothing): Tab goes back in.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Tab');
@@ -223,6 +224,8 @@ test.describe('the Lexicon page’s dialogs', () => {
     const trigger = page.getByRole('button', { name: 'Edit Hook' });
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: 'Edit Hook' });
+    // An edit, whose term is named, starts at the definition.
+    await expect(dialog.getByLabel('Definition')).toBeFocused();
     const seeAlso = dialog.getByRole('combobox', { name: 'See also' });
     await seeAlso.fill('eff');
     await expect(dialog.getByRole('listbox')).toHaveCount(1);

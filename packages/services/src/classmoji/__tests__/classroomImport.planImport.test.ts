@@ -40,8 +40,12 @@ vi.mock('../../helper/triggerConfig.ts', () => ({
 const { planImport, REPOSITORIES_OUTSIDE_SOURCE_WARNING: OUTSIDE } =
   await import('../classroomImport.service.ts');
 const { TEMPLATE_COPY_PLAN_NOTE } = await import('@classmoji/utils/import-templates');
-const { FREE_PLAN_COPY_NOTE, SOURCE_SETTINGS_MISSING_NOTE, quizzesLeftBehindNote } =
-  await import('../importProgress.ts');
+const {
+  FREE_PLAN_COPY_NOTE,
+  LEXICON_LEFT_NOTE,
+  SOURCE_SETTINGS_MISSING_NOTE,
+  quizzesLeftBehindNote,
+} = await import('../importProgress.ts');
 const { projectTemplateNote } = await import('@classmoji/utils');
 
 /**
@@ -340,6 +344,58 @@ describe('planImport', () => {
     expect(plan.counts.mediaFiles).toBe(0);
     expect(plan.warnings).toContain('background import service unavailable — import not started');
     expect(mocks.mediaCount).not.toHaveBeenCalled();
+  });
+});
+
+describe('planImport: the lexicon', () => {
+  /** The source with these counts in place of the fixture's. */
+  const withCounts = (counts: { pages?: number; lexicon_terms?: number }) =>
+    mocks.loadImportSource.mockResolvedValue({
+      ...SOURCE,
+      _count: { ...SOURCE._count, lexicon_terms: 0, ...counts },
+    });
+  /** Settings only, with the Lexicon switch as given: nothing else runs in the background. */
+  const settingsOnly = (lexicon: boolean) =>
+    state({ requestedRepos: [], contentSelections: { lexicon } });
+
+  it('runs nothing in the background for a source with no terms, the switch on', async () => {
+    withCounts({ lexicon_terms: 0 });
+    const plan = await planOf(settingsOnly(true));
+    expect(plan.runsInBackground).toBe(false);
+    expect(plan.counts.lexiconTerms).toBe(0);
+  });
+
+  it('runs the lexicon in the background for a source with terms, and counts them', async () => {
+    withCounts({ lexicon_terms: 3 });
+    const plan = await planOf(settingsOnly(true));
+    expect(plan.runsInBackground).toBe(true);
+    expect(plan.counts.lexiconTerms).toBe(3);
+    // Switched off: nothing runs.
+    expect((await planOf(settingsOnly(false))).runsInBackground).toBe(false);
+  });
+
+  it('says the term marks are lost only when pages are copied without the lexicon', async () => {
+    withCounts({ lexicon_terms: 3, pages: 4 });
+    const pagesOnly = (lexicon: boolean) =>
+      state({ requestedRepos: [], contentSelections: { pages: true, lexicon } });
+    expect((await planOf(pagesOnly(false))).warnings).toContain(LEXICON_LEFT_NOTE);
+    expect((await planOf(pagesOnly(true))).warnings).not.toContain(LEXICON_LEFT_NOTE);
+  });
+
+  it('gives no lexicon note for a source with terms and no pages, the Pages switch on', async () => {
+    withCounts({ lexicon_terms: 3, pages: 0 });
+    const plan = await planOf(
+      state({ requestedRepos: [], contentSelections: { pages: true, lexicon: false } })
+    );
+    expect(plan.warnings).not.toContain(LEXICON_LEFT_NOTE);
+  });
+
+  it('gives no lexicon note for a source with pages and no terms', async () => {
+    withCounts({ lexicon_terms: 0, pages: 4 });
+    const plan = await planOf(
+      state({ requestedRepos: [], contentSelections: { pages: true, lexicon: false } })
+    );
+    expect(plan.warnings).not.toContain(LEXICON_LEFT_NOTE);
   });
 });
 
@@ -722,6 +778,8 @@ describe('planImport and the Review step: one selection, the same lines', () => 
       featuresSelected: false,
       modulesSelected: false,
       duplicateTemplates: true,
+      pagesSelected: false,
+      lexiconSelected: false,
       sourceOrg: { provider: 'GITHUB', login: 'school' },
       targetOrg: { provider: 'GITHUB', login: 'other' },
     });

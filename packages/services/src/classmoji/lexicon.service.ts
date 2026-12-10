@@ -1129,9 +1129,66 @@ export const assertTermMarksAddable = async ({
 // ── Term uses ──────────────────────────────────────────────────────────────
 
 /**
- * Rewrite which terms one page marks, from its blocks: only ids that are terms
- * of this classroom. Marks inside locked section bodies count like any other,
- * so "Appears on" can name a page for a term only its locked section uses.
+ * Replace which terms each page marks ("Appears on"): every listed page's
+ * rows in this classroom are cleared, then one row per id that is a term of
+ * this classroom (each page's ids deduplicated and capped at
+ * `LEXICON_LIMITS.maxTermsPerClassroom`). Page ids that are not row ids are
+ * skipped; a term id that is no term of this classroom matches nothing. One term read and one transaction for the whole batch. Answers how
+ * many uses it wrote.
+ *
+ * The one writer of term uses: a page save (`recordTermUses`) and the
+ * class-to-class import (`lexiconImport.recordImportedTermUses`) both call
+ * it. Each `pageId` must be a page of `classroomId`, which the caller knows
+ * (the page it just saved, or the import's own copies). Throws on a failed
+ * write: each caller decides what a failure means.
+ */
+export const replaceTermUses = async (
+  classroomId: string,
+  uses: ReadonlyArray<{ pageId: string; termIds: readonly string[] }>
+): Promise<number> => {
+  if (!isRowId(classroomId)) return 0;
+  const pages = uses
+    .filter(use => isRowId(use.pageId))
+    .map(use => ({
+      pageId: use.pageId,
+      termIds: [...new Set(use.termIds)].slice(0, LEXICON_LIMITS.maxTermsPerClassroom),
+    }));
+  if (pages.length === 0) return 0;
+  const prisma = getPrisma();
+  const wanted = [...new Set(pages.flatMap(page => page.termIds))];
+  const terms =
+    wanted.length > 0
+      ? await prisma.lexiconTerm.findMany({
+          where: { classroom_id: classroomId, id: { in: wanted } },
+          select: { id: true },
+        })
+      : [];
+  const known = new Set(terms.map(term => term.id));
+  const rows = pages.flatMap(page =>
+    page.termIds
+      .filter(id => known.has(id))
+      .map(termId => ({ term_id: termId, page_id: page.pageId, classroom_id: classroomId }))
+  );
+
+  const clear = prisma.lexiconTermUse.deleteMany({
+    where: { page_id: { in: pages.map(page => page.pageId) }, classroom_id: classroomId },
+  });
+  if (rows.length === 0) {
+    await clear;
+    return 0;
+  }
+  await prisma.$transaction([
+    clear,
+    prisma.lexiconTermUse.createMany({ data: rows, skipDuplicates: true }),
+  ]);
+  return rows.length;
+};
+
+/**
+ * Rewrite which terms one page marks, from its blocks (`replaceTermUses`):
+ * only ids that are terms of this classroom. Marks inside locked section
+ * bodies count like any other, so "Appears on" can name a page for a term
+ * only its locked section uses.
  *
  * `pageId` and `classroomId` come from the same page row (every caller has
  * just saved or created that page); the reads join `page.classroom_id`, so a
@@ -1148,31 +1205,7 @@ export const recordTermUses = async ({
   blocks: unknown;
 }): Promise<void> => {
   try {
-    if (!isRowId(classroomId) || !isRowId(pageId)) return;
-    const prisma = getPrisma();
-    const ids = termIdsInBlocks(blocks).slice(0, LEXICON_LIMITS.maxTermsPerClassroom);
-    const terms =
-      ids.length > 0
-        ? await prisma.lexiconTerm.findMany({
-            where: { classroom_id: classroomId, id: { in: ids } },
-            select: { id: true },
-          })
-        : [];
-
-    const clear = prisma.lexiconTermUse.deleteMany({
-      where: { page_id: pageId, classroom_id: classroomId },
-    });
-    if (terms.length === 0) {
-      await clear;
-      return;
-    }
-    await prisma.$transaction([
-      clear,
-      prisma.lexiconTermUse.createMany({
-        data: terms.map(term => ({ term_id: term.id, page_id: pageId, classroom_id: classroomId })),
-        skipDuplicates: true,
-      }),
-    ]);
+    await replaceTermUses(classroomId, [{ pageId, termIds: termIdsInBlocks(blocks) }]);
   } catch (error) {
     reportError(error, {
       surface: 'lexicon.term_uses',

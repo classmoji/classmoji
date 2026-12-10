@@ -1,7 +1,8 @@
 /**
  * The lines an import's plan gives for a selection that the create wizard's
  * Review step shows too: the quizzes the selection leaves behind
- * (`quizzesLeftBehind`, `quizzesLeftBehindNote`) and the template copies'
+ * (`quizzesLeftBehind`, `quizzesLeftBehindNote`), the term marks pages copied
+ * without the lexicon lose (`LEXICON_LEFT_NOTE`) and the template copies'
  * lines (`templateCopyForecast`). One function, so the dry run
  * (`classroomImport.planImport`) and the Review step cannot drift apart. The
  * general template line (`TEMPLATE_COPY_PLAN_NOTE`, what only the copy can
@@ -21,7 +22,7 @@ import {
   templateCopyForecast,
   type TemplateOrgRef,
 } from '@classmoji/utils/import-templates';
-import { quizzesLeftBehindNote } from './importProgress.ts';
+import { LEXICON_LEFT_NOTE, quizzesLeftBehindNote } from './importProgress.ts';
 
 /** A selection of an import, as the plan and the Review step read it. */
 export interface ImportPlanLinesSelection {
@@ -30,6 +31,8 @@ export interface ImportPlanLinesSelection {
     repositories?: ReadonlyArray<
       NonNullable<ImportQuizCountSource['repositories']>[number] & { template?: string | null }
     >;
+    /** The source's counts: its pages and lexicon terms (absent counts as none) among them. */
+    _count?: { pages?: number; lexicon_terms?: number; [kind: string]: number | undefined };
   };
   /** The picked repositories of the source, by id, in the order picked. */
   selectedModules: ReadonlyMap<string, { includeQuizzes?: boolean }>;
@@ -43,6 +46,10 @@ export interface ImportPlanLinesSelection {
   modulesSelected: boolean;
   /** The template copies switch. */
   duplicateTemplates: boolean;
+  /** The Pages switch, after the check that the source can be read. */
+  pagesSelected: boolean;
+  /** The Lexicon switch. */
+  lexiconSelected: boolean;
   /** The source's organization (provider and login), when it has one. */
   sourceOrg: TemplateOrgRef | null;
   /** The new classroom's organization: where the template copies go. */
@@ -50,8 +57,31 @@ export interface ImportPlanLinesSelection {
 }
 
 /**
+ * Whether an import says `LEXICON_LEFT_NOTE`: it copies pages (switched on,
+ * the background available, the source has some) without the lexicon, from a
+ * source that has terms. The one rule the plan (`importPlanLines`) and the
+ * commit (`classroomImport.run`) read.
+ */
+export function lexiconLeftNoteDue(selection: {
+  backgroundAvailable: boolean;
+  pagesSelected: boolean;
+  lexiconSelected: boolean;
+  sourcePages: number;
+  sourceTerms: number;
+}): boolean {
+  return (
+    selection.backgroundAvailable &&
+    selection.pagesSelected &&
+    selection.sourcePages > 0 &&
+    !selection.lexiconSelected &&
+    selection.sourceTerms > 0
+  );
+}
+
+/**
  * The quizzes-left note (none for a selection that asks for no coursework, or
- * where quiz import is not offered) and, where the template copies run
+ * where quiz import is not offered); the lexicon note (`lexiconLeftNoteDue`);
+ * and, where the template copies run
  * (switched on, a repository of the source picked, the background
  * available): the general line when at least one template is read through an
  * installation (`templateNote`), and the warning of each template none reads
@@ -59,6 +89,7 @@ export interface ImportPlanLinesSelection {
  */
 export function importPlanLines(selection: ImportPlanLinesSelection): {
   quizzesLeft: string | null;
+  lexiconLeft: string | null;
   templateNote: string | null;
   templateLines: string[];
 } {
@@ -86,6 +117,15 @@ export function importPlanLines(selection: ImportPlanLinesSelection): {
         featuresSelected: selection.featuresSelected,
       })
     ),
+    lexiconLeft: lexiconLeftNoteDue({
+      backgroundAvailable: selection.backgroundAvailable,
+      pagesSelected: selection.pagesSelected,
+      lexiconSelected: selection.lexiconSelected,
+      sourcePages: source._count?.pages ?? 0,
+      sourceTerms: source._count?.lexicon_terms ?? 0,
+    })
+      ? LEXICON_LEFT_NOTE
+      : null,
     templateNote: forecast.readable > 0 ? TEMPLATE_COPY_PLAN_NOTE : null,
     templateLines: forecast.warnings,
   };

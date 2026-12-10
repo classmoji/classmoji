@@ -1089,7 +1089,8 @@ model ImportJob {
   // content is attributed to them.
   requested_by        String
   status              ImportJobStatus @default(PENDING)
-  // Coarse phase name: config | repositories | templates | content | modules | links.
+  // Coarse phase name: config | repositories | templates | lexicon | content | media |
+  // modules | links.
   // Null before the task starts and after it finishes.
   phase               String?
   // What the user asked to import — settings groups, per-repository ids and
@@ -1102,7 +1103,7 @@ model ImportJob {
   // { phases: { config: { status, summary?, note? },
   //             repositories | templates | pages | slides:
   //               { status, done, total, note? },
-  //             modules | links: { status, summary?, note? } },
+  //             lexicon | modules | links: { status, summary?, note? } },
   //   parts?: string[] }
   // status is pending | running | done | skipped | failed. `note` carries
   // transient state such as a GitHub rate-limit backoff, so a wait is visible

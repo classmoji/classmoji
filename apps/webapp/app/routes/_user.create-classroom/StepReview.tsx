@@ -63,6 +63,8 @@ const copySummaryParts = (
   if (selections.slides && (counts?.slides ?? 0) > 0) parts.push(`slide decks (${counts?.slides})`);
   if (selections.modules && (counts?.modules ?? 0) > 0) parts.push(`modules (${counts?.modules})`);
   if (selections.forms && (counts?.forms ?? 0) > 0) parts.push(`forms (${counts?.forms})`);
+  if (selections.lexicon && (counts?.lexicon_terms ?? 0) > 0)
+    parts.push(`lexicon terms (${counts?.lexicon_terms})`);
   if (selections.duplicateTemplates && templateCount > 0)
     parts.push(`private template copies (${templateCount})`);
   if (selections.calendar && (counts?.calendar_events ?? 0) > 0)
@@ -137,6 +139,8 @@ const StepReview = ({
           backgroundAvailable,
           featuresSelected: !!importSelections?.features,
           modulesSelected: !!importSelections?.modules,
+          pagesSelected: !!importSelections?.pages,
+          lexiconSelected: !!importSelections?.lexicon,
           // No organization picked yet: nowhere for the copies to go.
           duplicateTemplates: !!importSelections?.duplicateTemplates && !!selectedOrg,
           sourceOrg: sourceClassroom.git_organization
@@ -147,13 +151,15 @@ const StepReview = ({
             : null,
           targetOrg: { provider: 'GITHUB', login: selectedOrg?.login ?? '' },
         })
-      : { quizzesLeft: null, templateNote: null, templateLines: [] };
-  // In the plan's order: the project template note, the quizzes, each template
+      : { quizzesLeft: null, lexiconLeft: null, templateNote: null, templateLines: [] };
+  // In the plan's order: the project template note, the quizzes, the lexicon
+  // left behind (its term marks dropped from the copied pages), each template
   // no installation reads. Not the plan's general template line
   // (`planLines.templateNote`): it gives a person nothing to act on.
   const reviewNotes = [
     ...templateNotes,
     ...(planLines.quizzesLeft ? [planLines.quizzesLeft] : []),
+    ...(planLines.lexiconLeft ? [planLines.lexiconLeft] : []),
     ...planLines.templateLines,
   ];
 

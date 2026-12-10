@@ -2,8 +2,9 @@
  * Class-to-class import into a new classroom, shared by both create paths
  * (Github and GitLab): copy settings, repositories (+ assignments, quizzes),
  * the quizzes in no module and forms (their definitions and assignments, never
- * their responses), and hand content, template copies, modules and the links
- * between coursework and content to the `classroom-import` background task
+ * their responses), and hand the lexicon, content, template copies, modules
+ * and the links between coursework and content to the `classroom-import`
+ * background task
  * (the links both of whose ends this request copied are copied here too, so
  * they arrive even when no background run copies links).
  *
@@ -34,6 +35,7 @@ import {
   buildSummaryParts,
   FORM_SCOPE_WIDENED_NOTE,
   FREE_PLAN_COPY_NOTE,
+  LEXICON_LEFT_NOTE,
   SOURCE_SETTINGS_MISSING_NOTE,
   importFinishedAuditData,
   isImportNote,
@@ -69,7 +71,7 @@ import {
 } from './classroomImportRequest.ts';
 import * as classroomConfigImportService from './classroomConfigImport.service.ts';
 import { loadImportSource } from './classroomCreateOptions.service.ts';
-import { importPlanLines } from './importPlanLines.ts';
+import { importPlanLines, lexiconLeftNoteDue } from './importPlanLines.ts';
 import { groupTemplateRefs } from '@classmoji/utils/import-templates';
 import * as emojiMappingService from './emojiMapping.service.ts';
 import * as entitlementService from './entitlement.service.ts';
@@ -338,16 +340,20 @@ export async function prepare(
 /**
  * The phases an import hands to the background task, from what it copies:
  * template copies only when repositories were actually cloned (there is
- * nothing to duplicate or relink otherwise), pages, decks and modules
- * whenever they were asked for. The media library's phase has no switch of
- * its own: it comes with the pages or decks (`run` sizes it from the source's
- * library), so it never starts a run alone.
+ * nothing to duplicate or relink otherwise), the lexicon only from a source
+ * with terms (`sourceHasTerms`), pages, decks and modules whenever they were
+ * asked for. The media library's phase has no switch of its own: it comes
+ * with the pages or decks (`run` sizes it from the source's library), so it
+ * never starts a run alone. The plan and the commit both read it, so the dry
+ * run predicts the job.
  */
 export const backgroundPhases = (
   contentSelections: Record<string, boolean>,
-  repositoriesCopied: number
+  repositoriesCopied: number,
+  sourceHasTerms: boolean
 ) => ({
   templates: !!contentSelections.duplicateTemplates && repositoriesCopied > 0,
+  lexicon: !!contentSelections.lexicon && sourceHasTerms,
   pages: !!contentSelections.pages,
   slides: !!contentSelections.slides,
   modules: !!contentSelections.modules,
@@ -433,6 +439,11 @@ export interface ImportPlan {
     /** The source's slide decks, copied in the background. */
     slides: number;
     /**
+     * The source's lexicon terms, copied in the background (a term of the
+     * same name the new class holds by then is used instead of a copy).
+     */
+    lexiconTerms: number;
+    /**
      * The files of the source's media library (`libraryRowsWhere`: READY, not
      * deleted), which the background's media phase copies after the pages or
      * decks: none when neither is copied.
@@ -458,7 +469,8 @@ export interface ImportPlan {
    * source without settings, `REPOSITORIES_OUTSIDE_SOURCE_WARNING`, a project
    * template that may not work in the new classroom's organization:
    * `projectTemplateNotes`; the quizzes the selection leaves behind:
-   * `quizzesLeftBehindNote`), then, when the template copies read templates
+   * `quizzesLeftBehindNote`; the term marks of pages copied without the
+   * lexicon: `LEXICON_LEFT_NOTE`), then, when the template copies read templates
    * through an installation, `TEMPLATE_COPY_PLAN_NOTE` (the plan's only line
    * the commit never carries, first so a cut to the first 50 keeps it), the
    * template copies' warnings the database can tell (`templateCopyForecast`),
@@ -522,7 +534,9 @@ export async function planImport(
   // only by the background run: none where it cannot run.
   const backgroundAvailable = isTriggerConfigured();
   const inBackground = (selected: boolean | undefined) => backgroundAvailable && !!selected;
-  const runsInBackground = Object.values(backgroundPhases(content, picked.length)).some(Boolean);
+  const runsInBackground = Object.values(
+    backgroundPhases(content, picked.length, source._count.lexicon_terms > 0)
+  ).some(Boolean);
   // The media phase comes with the pages or decks (`run` sizes it so).
   const mediaFiles =
     inBackground(content.pages) || inBackground(content.slides)
@@ -555,6 +569,7 @@ export async function planImport(
     forms: counted(content.forms, source._count.forms),
     pages: counted(inBackground(content.pages), source._count.pages),
     slides: counted(inBackground(content.slides), source._count.slides),
+    lexiconTerms: counted(inBackground(content.lexicon), source._count.lexicon_terms),
     mediaFiles,
     modules,
     calendarEvents: counted(settings.calendar, source._count.calendar_events),
@@ -605,6 +620,8 @@ export async function planImport(
     featuresSelected: !!settings.features,
     modulesSelected: !!content.modules,
     duplicateTemplates: !!content.duplicateTemplates,
+    pagesSelected: !!content.pages,
+    lexiconSelected: !!content.lexicon,
     sourceOrg: source.git_organization ?? null,
     targetOrg: { provider: target.provider, login: target.login },
   });
@@ -651,6 +668,7 @@ export async function planImport(
           : []),
         ...templateNotes,
         ...(planLines.quizzesLeft ? [planLines.quizzesLeft] : []),
+        ...(planLines.lexiconLeft ? [planLines.lexiconLeft] : []),
         // The general line first, so a cut to the first 50 keeps it.
         ...(planLines.templateNote ? [planLines.templateNote] : []),
         ...planLines.templateLines,
@@ -821,6 +839,14 @@ export async function run({
   let linkCopyFailed = false;
   /** Whether this request's own ordering failed (the links phase may redo it). */
   let moduleOrderFailed = false;
+  /**
+   * The source's lexicon terms, read when the Lexicon switch is on: the
+   * lexicon phase runs only for a source with some (`backgroundPhases`).
+   * Null when the read failed: the phase runs then, and copies what there is.
+   */
+  let sourceTerms: number | null = 0;
+  /** The source's pages, when the lexicon note read them (reused to size the bar). */
+  let sourcePageCount: number | null = null;
 
   if (importRequested && sourceClassroomId) {
     if (anyConfigSelected) {
@@ -953,6 +979,41 @@ export async function run({
           (configSummary?.settings_fields.includes('quizzes_enabled') ?? false),
       });
       if (note) importWarnings.push(note);
+    }
+
+    // The source's lexicon, read once for its two rules. With the switch on,
+    // the phase runs only for a source with terms. With it off, pages copied
+    // lose their term marks (the content phase drops them), said by the
+    // plan's rule (`lexiconLeftNoteDue`); a failed read says nothing there:
+    // the note only explains.
+    if (contentSelections.lexicon) {
+      sourceTerms = await getPrisma()
+        .lexiconTerm.count({ where: { classroom_id: sourceClassroomId } })
+        .catch((error: unknown) => {
+          console.error('Term count for the lexicon phase failed:', error);
+          return null;
+        });
+    } else if (contentSelections.pages && isTriggerConfigured()) {
+      const counts = await Promise.all([
+        getPrisma().lexiconTerm.count({ where: { classroom_id: sourceClassroomId } }),
+        getPrisma().page.count({ where: { classroom_id: sourceClassroomId } }),
+      ]).catch((error: unknown) => {
+        console.error('Counts for the lexicon note failed:', error);
+        return null;
+      });
+      if (counts) sourcePageCount = counts[1];
+      if (
+        counts &&
+        lexiconLeftNoteDue({
+          backgroundAvailable: isTriggerConfigured(),
+          pagesSelected: !!contentSelections.pages,
+          lexiconSelected: !!contentSelections.lexicon,
+          sourceTerms: counts[0],
+          sourcePages: counts[1],
+        })
+      ) {
+        importWarnings.push(LEXICON_LEFT_NOTE);
+      }
     }
 
     // The quizzes in no module (no assignment), wherever quizzes are copied,
@@ -1119,14 +1180,19 @@ export async function run({
   // ── Hand the GitHub-bound phases to the background task ────────────────────
   const {
     templates: wantsTemplates,
+    lexicon: wantsLexicon,
     pages: wantsPages,
     slides: wantsSlides,
     modules: wantsModules,
-  } = backgroundPhases(contentSelections, importResult?.repositories.length ?? 0);
+  } = backgroundPhases(
+    contentSelections,
+    importResult?.repositories.length ?? 0,
+    sourceTerms !== 0
+  );
   const hasBackgroundWork =
     importRequested &&
     !!sourceClassroomId &&
-    (wantsTemplates || wantsPages || wantsSlides || wantsModules);
+    (wantsTemplates || wantsLexicon || wantsPages || wantsSlides || wantsModules);
 
   /** What THIS request imported — seeded onto the job so the final line is whole. */
   const syncCounts: ImportSummaryCounts = {
@@ -1154,7 +1220,8 @@ export async function run({
     // re-reports the real total when each phase begins.
     const [sourcePages, sourceSlides, sourceMedia, templateRows] = await Promise.all([
       wantsPages
-        ? getPrisma().page.count({ where: { classroom_id: sourceClassroomId } })
+        ? (sourcePageCount ??
+          getPrisma().page.count({ where: { classroom_id: sourceClassroomId } }))
         : Promise.resolve(0),
       wantsSlides
         ? getPrisma().slide.count({ where: { classroom_id: sourceClassroomId } })
@@ -1181,6 +1248,8 @@ export async function run({
       repositories: repoConfigs.length > 0,
       forms: formsCopied,
       templates: wantsTemplates,
+      // Before the content: the pushed pages name the copied terms.
+      lexicon: wantsLexicon,
       pages: wantsPages,
       slides: wantsSlides,
       // After the content, which copies the files it references; a source with
@@ -1549,6 +1618,7 @@ const AGENT_JOB_COUNT_KEYS = [
   'calendar_events',
   'pages',
   'slides',
+  'lexicon_terms',
   'modules',
   'media_files',
   'duplicated_templates',

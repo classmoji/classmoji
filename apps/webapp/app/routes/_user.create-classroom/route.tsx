@@ -433,6 +433,7 @@ const CreateClassroomForm = ({
     slides: true,
     modules: true,
     forms: true,
+    lexicon: true,
     duplicateTemplates: true,
   });
 
@@ -536,7 +537,8 @@ const CreateClassroomForm = ({
     let importConfig = null;
     const anySelection = selectedModules.size > 0 || Object.values(importSelections).some(Boolean);
     if (importEnabled && sourceClassroomId && anySelection) {
-      const { pages, slides, modules, forms, duplicateTemplates, ...config } = importSelections;
+      const { pages, slides, modules, forms, lexicon, duplicateTemplates, ...config } =
+        importSelections;
       importConfig = {
         sourceClassroomId,
         repositories: Array.from(selectedModules.entries()).map(([id, cfg]) => ({
@@ -544,7 +546,7 @@ const CreateClassroomForm = ({
           includeQuizzes: cfg.includeQuizzes || false,
         })),
         config,
-        content: { pages, slides, modules, forms, duplicateTemplates },
+        content: { pages, slides, modules, forms, lexicon, duplicateTemplates },
       };
     }
 

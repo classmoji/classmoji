@@ -130,6 +130,32 @@ describe('toAgentJobView: the allow-list', () => {
     expect(view.parts).toEqual(['2 repositories']);
   });
 
+  it("gives the lexicon's count, never its term id map (both named lexicon_terms)", () => {
+    const SOURCE_TERM = '11111111-1111-4111-8111-111111111111';
+    const TARGET_TERM = '22222222-2222-4222-8222-222222222222';
+    const base = row();
+    const view = toAgentJobView(
+      row({
+        progress: {
+          ...base.progress,
+          phases: { ...base.progress.phases, lexicon: { status: 'done', summary: '2 terms' } },
+          counts: { lexicon_terms: 2 },
+          id_maps: { lexicon_terms: { [SOURCE_TERM]: TARGET_TERM } },
+        },
+      })
+    );
+    expect(view.counts).toEqual({ lexicon_terms: 2 });
+    expect(view.phases).toContainEqual({
+      key: 'lexicon',
+      label: 'Lexicon',
+      state: 'done',
+      summary: '2 terms',
+    });
+    const wire = JSON.stringify(view);
+    expect(wire).not.toContain(SOURCE_TERM);
+    expect(wire).not.toContain(TARGET_TERM);
+  });
+
   it('reads a row with no usable progress or warnings as empty, without throwing', () => {
     const view = toAgentJobView(row({ progress: null, warnings: { not: 'a list' } }));
     expect(view).toMatchObject({ phases: [], parts: [], counts: {}, warnings: [] });

@@ -757,6 +757,8 @@ describe('the quizzes-left note of a committed import: what was asked, and what 
       featuresSelected: true,
       modulesSelected: false,
       duplicateTemplates: false,
+      pagesSelected: false,
+      lexiconSelected: false,
       sourceOrg: null,
       targetOrg: { provider: 'GITHUB', login: 'example-org' },
     }).quizzesLeft;

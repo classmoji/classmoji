@@ -179,6 +179,7 @@ describe.skipIf(!RUN)("the create wizard's import and Gitlab options", () => {
           calendar_events: 0,
           emoji_mappings: 0,
           letter_grade_mappings: 0,
+          lexicon_terms: 0,
         },
         quizzes_in_no_module: 1,
         placed_quizzes_without_repository: 1,

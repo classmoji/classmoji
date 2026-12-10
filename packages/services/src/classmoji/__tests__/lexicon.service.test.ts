@@ -8,6 +8,7 @@
  * search, audit rows) is in lexicon.integration.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { LEXICON_LIMITS } from '@classmoji/utils';
 import type { LexiconViewer } from '../lexicon.service.ts';
 
 const db = vi.hoisted(() => ({
@@ -780,6 +781,59 @@ describe('setKnown and deleteTerm with unusable ids', () => {
   });
 });
 
+describe('replaceTermUses', () => {
+  it('writes a batch with one term read and one transaction, skipping page ids that are not row ids', async () => {
+    db.termFindMany.mockResolvedValue([{ id: T1 }, { id: T2 }]);
+    db.useDeleteMany.mockReturnValue('delete-op');
+    db.useCreateMany.mockReturnValue('create-op');
+    db.transaction.mockResolvedValue([]);
+
+    const written = await lexicon.replaceTermUses(CLASSROOM, [
+      { pageId: 'p1', termIds: [T1, T1, T2] },
+      { pageId: 'p2', termIds: [T2, 'not-a-term'] },
+      { pageId: '', termIds: [T1] },
+    ]);
+
+    expect(written).toBe(3);
+    expect(db.termFindMany).toHaveBeenCalledExactlyOnceWith({
+      where: { classroom_id: CLASSROOM, id: { in: [T1, T2, 'not-a-term'] } },
+      select: { id: true },
+    });
+    expect(db.useDeleteMany).toHaveBeenCalledWith({
+      where: { page_id: { in: ['p1', 'p2'] }, classroom_id: CLASSROOM },
+    });
+    expect(db.useCreateMany).toHaveBeenCalledWith({
+      data: [
+        { term_id: T1, page_id: 'p1', classroom_id: CLASSROOM },
+        { term_id: T2, page_id: 'p1', classroom_id: CLASSROOM },
+        { term_id: T2, page_id: 'p2', classroom_id: CLASSROOM },
+      ],
+      skipDuplicates: true,
+    });
+    expect(db.transaction).toHaveBeenCalledExactlyOnceWith(['delete-op', 'create-op']);
+  });
+
+  it("reads at most the lexicon's cap of ids for one page", async () => {
+    db.termFindMany.mockResolvedValue([]);
+    db.useDeleteMany.mockResolvedValue({ count: 0 });
+    const many = Array.from(
+      { length: LEXICON_LIMITS.maxTermsPerClassroom + 5 },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+    );
+
+    await lexicon.replaceTermUses(CLASSROOM, [{ pageId: 'p1', termIds: many }]);
+
+    const read = db.termFindMany.mock.calls[0]?.[0] as { where: { id: { in: string[] } } };
+    expect(read.where.id.in).toHaveLength(LEXICON_LIMITS.maxTermsPerClassroom);
+  });
+
+  it('writes nothing for a classroom id that is not a row id', async () => {
+    expect(await lexicon.replaceTermUses('', [{ pageId: 'p1', termIds: [T1] }])).toBe(0);
+    expect(db.termFindMany).not.toHaveBeenCalled();
+    expect(db.useDeleteMany).not.toHaveBeenCalled();
+  });
+});
+
 describe('recordTermUses', () => {
   const blocks = [
     { type: 'paragraph', content: [{ type: 'text', text: 'a', styles: { term: T1 } }] },
@@ -797,7 +851,7 @@ describe('recordTermUses', () => {
       select: { id: true },
     });
     expect(db.useDeleteMany).toHaveBeenCalledWith({
-      where: { page_id: 'p1', classroom_id: CLASSROOM },
+      where: { page_id: { in: ['p1'] }, classroom_id: CLASSROOM },
     });
     expect(db.useCreateMany).toHaveBeenCalledWith({
       data: [{ term_id: T1, page_id: 'p1', classroom_id: CLASSROOM }],
@@ -838,7 +892,7 @@ describe('recordTermUses', () => {
     await lexicon.recordTermUses({ classroomId: CLASSROOM, pageId: 'p1', blocks: [] });
     expect(db.termFindMany).not.toHaveBeenCalled();
     expect(db.useDeleteMany).toHaveBeenCalledWith({
-      where: { page_id: 'p1', classroom_id: CLASSROOM },
+      where: { page_id: { in: ['p1'] }, classroom_id: CLASSROOM },
     });
     expect(db.transaction).not.toHaveBeenCalled();
   });
