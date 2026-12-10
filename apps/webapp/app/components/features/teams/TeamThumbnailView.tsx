@@ -9,11 +9,14 @@ interface TeamThumbnailViewProps {
     /** When present, the members are listed under the name instead of a handle. */
     memberships?: Array<{ user: { name?: string | null; login?: string | null } }>;
   };
+  /** When passed, the whole thumbnail acts as the row's View action (the name
+   * reads as a link) instead of plain text. */
+  onClick?: () => void;
 }
 
 const SHOWN_MEMBERS = 2;
 
-const TeamThumbnailView = ({ team }: TeamThumbnailViewProps) => {
+const TeamThumbnailView = ({ team, onClick }: TeamThumbnailViewProps) => {
   const { avatar_url, name, memberships } = team;
   // The team's initial stands in for a missing, generic or unloadable picture.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -24,7 +27,21 @@ const TeamThumbnailView = ({ team }: TeamThumbnailViewProps) => {
   const shown = members.slice(0, SHOWN_MEMBERS).join(', ');
   const more = members.length - SHOWN_MEMBERS;
   return (
-    <div className="flex gap-3 min-w-0 max-w-[18rem]">
+    <div
+      className={`flex gap-3 min-w-0 max-w-[18rem] ${onClick ? 'cursor-pointer' : ''}`}
+      {...(onClick && {
+        role: 'button',
+        tabIndex: 0,
+        onClick,
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onClick();
+          }
+        },
+        'data-testid': 'team-thumbnail-view',
+      })}
+    >
       {src && failedSrc !== src ? (
         <img
           className="w-[37px] h-[37px] rounded-full shrink-0"
@@ -42,7 +59,9 @@ const TeamThumbnailView = ({ team }: TeamThumbnailViewProps) => {
       )}
 
       <div className="min-w-0">
-        <div className="text-sm font-bold">{_.capitalize(name)}</div>
+        <div className={`text-sm font-bold ${onClick ? 'hover:underline underline-offset-2' : ''}`}>
+          {_.capitalize(name)}
+        </div>
         {memberships ? (
           <div className="text-xs text-ink-3 truncate" title={members.join(', ')}>
             {members.length ? (more > 0 ? `${shown} +${more} more` : shown) : 'No members'}

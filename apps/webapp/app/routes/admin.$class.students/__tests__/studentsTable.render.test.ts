@@ -190,7 +190,7 @@ describe('StudentsTable with isOwner=false (the assistant view)', () => {
 
     expect(html).not.toContain('View as');
     expect(html).not.toContain('Remove');
-    expect(html).not.toContain('data-testid="table-action-view"');
+    expect(html).not.toContain('data-testid="user-thumbnail-view"');
   });
 
   it('renders the empty state without throwing when the roster is empty', () => {
@@ -225,7 +225,7 @@ describe('StudentsTable with isOwner=true (the pre-existing view)', () => {
     // "View as" (impersonation) was removed from this list; View opens the report.
     expect(html).not.toContain('View as');
     expect(html).toContain('Remove');
-    expect(html).toContain('data-testid="table-action-view"');
+    expect(html).toContain('data-testid="user-thumbnail-view"');
   });
 
   it('renders the avatar the loader now supplies as avatar_url', () => {
@@ -263,6 +263,6 @@ describe('StudentsTable with isOwner=true but canManage=false', () => {
   it('renders no control that would post or navigate to a missing target', () => {
     expect(html()).not.toContain('View as');
     expect(html()).not.toContain('Remove');
-    expect(html()).not.toContain('data-testid="table-action-view"');
+    expect(html()).not.toContain('data-testid="user-thumbnail-view"');
   });
 });

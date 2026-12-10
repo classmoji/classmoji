@@ -207,7 +207,7 @@ describe.each(['OWNER', 'TEACHER'])('the quiz list for the %s', role => {
 
     it('offers View, Edit and Delete on every quiz', () => {
       const rows = serviceQuizzes().length;
-      expect(count(html, 'data-testid="table-action-view"')).toBe(rows);
+      expect(count(html, 'data-testid="quiz-name-view"')).toBe(rows);
       expect(count(html, 'data-testid="table-action-edit"')).toBe(rows);
       expect(count(html, 'data-testid="table-action-delete"')).toBe(rows);
     });
@@ -231,7 +231,7 @@ describe('the quiz list for a teaching assistant', () => {
 
     it('offers View and Edit on every quiz', () => {
       const rows = serviceQuizzes().length;
-      expect(count(html, 'data-testid="table-action-view"')).toBe(rows);
+      expect(count(html, 'data-testid="quiz-name-view"')).toBe(rows);
       expect(count(html, 'data-testid="table-action-edit"')).toBe(rows);
     });
 

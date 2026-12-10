@@ -294,7 +294,22 @@ const RepositoriesTable = ({
         return (
           <span className={NAME_CELL}>
             <IconFolder size={18} className="text-gray-400 shrink-0" />
-            <span className="font-semibold text-ink-1">{record.name}</span>
+            <span
+              role="button"
+              tabIndex={0}
+              onClick={() =>
+                navigate(`/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(r.title)}`)
+              }
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  navigate(`/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(r.title)}`);
+                }
+              }}
+              className="font-semibold text-ink-1 cursor-pointer hover:underline underline-offset-2"
+            >
+              {record.name}
+            </span>
             {hasPush && (
               <Tag color="geekblue" className="m-0 shrink-0 font-medium">
                 push
@@ -370,14 +385,10 @@ const RepositoriesTable = ({
         if (record.kind === 'repository') {
           const r = record.repository!;
           return (
-            <TableActionButtons
-              // The repository's own page: one roster row per student repo,
-              // with a column group per assignment.
-              onView={() =>
-                navigate(`/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(r.title)}`)
-              }
-              onEdit={canEdit ? () => editRepository(r) : undefined}
-            >
+            // The repository's own page (one roster row per student repo, a
+            // column group per assignment) is this row's Name cell's own
+            // click target now, not a View action here.
+            <TableActionButtons onEdit={canEdit ? () => editRepository(r) : undefined}>
               {canEdit &&
                 (pending?.id === r.id ? (
                   // The job outlives the request, so the row stays busy until the

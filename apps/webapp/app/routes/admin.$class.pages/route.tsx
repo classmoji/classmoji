@@ -422,11 +422,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
             deleteConfirmTitle="Delete page?"
             deleteConfirmDescription={`This will delete the page record. The content in ${web.label} will remain.`}
           />
-        ) : (
-          <TableActionButtons
-            onView={() => navigate(`/${rolePrefix}/${classSlug}/pages/${record.id}`)}
-          />
-        ),
+        ) : null, // the Title column's own link is this row's View action
     },
   ];
 

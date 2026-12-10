@@ -184,15 +184,15 @@ describe('Teaching Staff screen with canManage=true', () => {
     const html = renderScreen({ staff: [OWNER_ROW], canManage: true });
 
     expect(html).toContain('Remove');
-    expect(html).not.toContain('data-testid="table-action-view"');
+    expect(html).not.toContain('data-testid="user-thumbnail-view"');
   });
 
   it('offers the grading drawer on the roles that grade', () => {
     expect(renderScreen({ staff: [ASSISTANT_ROW], canManage: true })).toContain(
-      'data-testid="table-action-view"'
+      'data-testid="user-thumbnail-view"'
     );
     expect(renderScreen({ staff: [TEACHER_ROW], canManage: true })).toContain(
-      'data-testid="table-action-view"'
+      'data-testid="user-thumbnail-view"'
     );
   });
 

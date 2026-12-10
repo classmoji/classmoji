@@ -282,7 +282,27 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       key: 'name',
       width: 220,
       render: (_: unknown, member: StaffMember) => {
-        return <UserThumbnailView user={member} />;
+        // The detail drawer is a grading-progress view, offered for the
+        // roles that grade only, and only to someone who can manage staff.
+        return (
+          <UserThumbnailView
+            user={member}
+            onClick={
+              canManage && member.role !== 'OWNER'
+                ? () => {
+                    if (member.login) {
+                      navigate(`/admin/${classSlug}/staff/${member.login}`);
+                    } else {
+                      callout.show({
+                        variant: 'error',
+                        title: 'This staff member has not accepted their invite.',
+                      });
+                    }
+                  }
+                : undefined
+            }
+          />
+        );
       },
     },
     {
@@ -366,22 +386,6 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
               const atStake = ungradedAtStake(member, staff, ungradedByUser);
               return (
                 <TableActionButtons
-                  // The detail drawer is a grading-progress view, so it is
-                  // offered for the roles that grade only.
-                  onView={
-                    member.role === 'OWNER'
-                      ? undefined
-                      : () => {
-                          if (member.login) {
-                            navigate(`/admin/${classSlug}/staff/${member.login}`);
-                          } else {
-                            callout.show({
-                              variant: 'error',
-                              title: 'This staff member has not accepted their invite.',
-                            });
-                          }
-                        }
-                  }
                   onDelete={atStake > 0 ? undefined : () => removeStaffMember(member)}
                   deleteLabel="Remove"
                   deleteConfirmTitle={`Remove ${ROLE_LABEL[member.role].label}`}

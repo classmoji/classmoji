@@ -645,7 +645,23 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       key: 'name',
       width: 240,
       sorter: (a: AdminQuiz, b: AdminQuiz) => a.name.localeCompare(b.name),
-      render: (name: string) => <span className="font-medium text-ink-1">{name}</span>,
+      render: (name: string, record: AdminQuiz) => (
+        <span
+          role="button"
+          tabIndex={0}
+          data-testid="quiz-name-view"
+          onClick={() => handleViewQuiz(record)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              handleViewQuiz(record);
+            }
+          }}
+          className="font-medium text-ink-1 cursor-pointer hover:underline underline-offset-2"
+        >
+          {name}
+        </span>
+      ),
     },
     {
       title: 'Module',
@@ -747,7 +763,6 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       key: 'actions',
       render: (_: unknown, record: AdminQuiz) => (
         <TableActionButtons
-          onView={() => handleViewQuiz(record)}
           onEdit={() => handleEditQuiz(record)}
           onDelete={canAuthor ? () => handleDeleteQuiz(record.id) : undefined}
           deleteConfirmTitle="Delete quiz"

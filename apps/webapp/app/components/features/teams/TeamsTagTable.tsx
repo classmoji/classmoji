@@ -162,7 +162,8 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
       title: 'Team',
       key: 'name',
       render: (_: unknown, record: TreeNode) => {
-        if (record.kind === 'team') return <TeamThumbnailView team={record.team!} />;
+        if (record.kind === 'team')
+          return <TeamThumbnailView team={record.team!} onClick={() => onView(record.team!)} />;
         if (record.kind === 'more') {
           return (
             <button
@@ -228,11 +229,7 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
       width: 200,
       render: (_: unknown, record: TreeNode) =>
         record.kind === 'team' ? (
-          <TableActionButtons
-            onView={() => onView(record.team!)}
-            onDelete={() => onDelete(record.team!)}
-            skipDeleteConfirm
-          />
+          <TableActionButtons onDelete={() => onDelete(record.team!)} skipDeleteConfirm />
         ) : null,
     },
   ];

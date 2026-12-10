@@ -162,7 +162,24 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
       key: 'name',
       width: 240,
       render: (_: unknown, student: Student) => {
-        return <UserThumbnailView user={student} />;
+        // The report the name opens is staff-only (canManage, not isOwner —
+        // see the Actions column) and doesn't exist for a pending invite.
+        return (
+          <UserThumbnailView
+            user={student}
+            onClick={
+              canManage && !student._isInvite
+                ? () => {
+                    if (student.login) {
+                      navigate(`${pathname}/${student.login}`);
+                    } else {
+                      callout.show({ variant: 'error', title: 'Student has not accepted invite.' });
+                    }
+                  }
+                : undefined
+            }
+          />
+        );
       },
     },
     ...contactColumns,
@@ -193,11 +210,6 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
 
         return (
           <TableActionButtons
-            onView={() => {
-              if (student.login) {
-                navigate(`${pathname}/${student.login}`);
-              } else callout.show({ variant: 'error', title: 'Student has not accepted invite.' });
-            }}
             onDelete={() => removeStudent(student)}
             deleteLabel="Remove"
             deleteConfirmTitle="Remove Student"
