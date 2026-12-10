@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Table, Tag } from 'antd';
+import { Table } from 'antd';
 import {
   IconBrandGithub,
   IconChevronDown,
@@ -188,7 +188,7 @@ export const buildResourceLeaves = (
         isStaff && q.published === false ? (
           <CourseworkStatusPill status="DRAFT" />
         ) : isClosed(q.closesAt, Date.now()) ? (
-          <Tag>Closed</Tag>
+          <CourseworkStatusPill status="CLOSED" />
         ) : null,
       dueText: q.due ? new Date(q.due).toLocaleDateString() : undefined,
       href: withNavFrom(`${ctx.quizzesHref}/${encodeURIComponent(q.id)}`, 'modules'),
@@ -210,7 +210,7 @@ export const buildResourceLeaves = (
         form.status === 'DRAFT' ? (
           <CourseworkStatusPill status="DRAFT" />
         ) : isFormClosed(form) ? (
-          <Tag>Closed</Tag>
+          <CourseworkStatusPill status="CLOSED" />
         ) : form.closes_at ? (
           <span className="text-xs text-ink-3 whitespace-nowrap">
             Closes {formatCloseDate(form.closes_at)}
