@@ -26,7 +26,7 @@ import {
   assertProTier,
   formMutationBlocked,
 } from '~/utils/helpers';
-import { SearchInput, TableActionButtons, IconMore, RowTitleLink } from '~/components';
+import { SearchInput, TableActionButtons, IconMore, RowTitleLink, RowActionAnchor } from '~/components';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 
@@ -541,8 +541,9 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
                 Kept a real anchor (not RowActionButton, which always renders a
                 div) so right-click/middle-click/new-tab keep working; styled to
                 match RowActionButton's look — the `!important` colors are
-                required for an anchor here, same reasoning as FormActionLink
-                below. */}
+                required for an anchor here, same reasoning as RowActionAnchor
+                below. Not RowActionAnchor itself: this one also needs its own
+                title/aria-label, since "Preview" alone doesn't say whose. */}
             <a
               href={record.publicUrl}
               target="_blank"
@@ -554,12 +555,12 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
               <IconExternalLink size={17} />
               <span>Preview</span>
             </a>
-            <FormActionLink
+            <RowActionAnchor
               href={`${formsUrl}/${record.slug}/responses`}
               icon={<IconListDetails size={17} />}
             >
               View responses
-            </FormActionLink>
+            </RowActionAnchor>
             <Dropdown trigger={['click']} menu={{ items: menuItems, onClick: onMenuClick }}>
               <IconMore label={`Form actions: ${record.title}`} />
             </Dropdown>
@@ -643,33 +644,5 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
         </p>
       </Modal>
     </div>
-  );
-}
-
-/**
- * One action in a row, as a real link to the pages app — same tab.
- *
- * Every colour is `!important` for the reason `SlideActionLink` documents: an
- * `<a>` is styled by unlayered global/antd CSS, which beats Tailwind's
- * `utilities` layer whatever the source order, so a plain `hover:text-gray-800`
- * next to an `!text-gray-600` never applies.
- */
-function FormActionLink({
-  href,
-  icon,
-  children,
-}: {
-  href: string;
-  icon: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <a
-      href={href}
-      className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
-    >
-      {icon}
-      <span>{children}</span>
-    </a>
   );
 }

@@ -23,8 +23,8 @@ import {
 } from '~/utils/helpers';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { ClassmojiService, isDeckSlide, slideKindLabel, slideLinkHost } from '@classmoji/services';
-import { TableActionButtons, RecentViewers } from '~/components';
-import { SlideActionLink, SlideKindChip } from '~/components/features/slides';
+import { TableActionButtons, RowActionAnchor, RecentViewers } from '~/components';
+import { SlideKindChip } from '~/components/features/slides';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
@@ -466,15 +466,15 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'FILE') {
           return (
             <TableActionButtons onDelete={deleteSlide} skipDeleteConfirm>
-              <SlideActionLink href={`${slidesUrl}/${record.id}`} icon={<IconDownload size={16} />}>
+              <RowActionAnchor newTab href={`${slidesUrl}/${record.id}`} icon={<IconDownload size={16} />}>
                 Download
-              </SlideActionLink>
-              <SlideActionLink
+              </RowActionAnchor>
+              <RowActionAnchor newTab
                 href={`${slidesUrl}/${org.slug}/${record.id}/replace`}
                 icon={<IconReplace size={16} />}
               >
                 Replace
-              </SlideActionLink>
+              </RowActionAnchor>
             </TableActionButtons>
           );
         }
@@ -482,18 +482,18 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'LINK') {
           return (
             <TableActionButtons onDelete={deleteSlide} skipDeleteConfirm>
-              <SlideActionLink
+              <RowActionAnchor newTab
                 href={`${slidesUrl}/${record.id}`}
                 icon={<IconExternalLink size={16} />}
               >
                 Open
-              </SlideActionLink>
-              <SlideActionLink
+              </RowActionAnchor>
+              <RowActionAnchor newTab
                 href={`${slidesUrl}/${org.slug}/${record.id}/link`}
                 icon={<IconPencil size={16} />}
               >
                 Edit link
-              </SlideActionLink>
+              </RowActionAnchor>
             </TableActionButtons>
           );
         }
@@ -509,12 +509,12 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
             onDelete={deleteSlide}
             skipDeleteConfirm
           >
-            <SlideActionLink
+            <RowActionAnchor newTab
               href={`${slidesUrl}/${record.id}/present`}
               icon={<IconPresentation size={16} />}
             >
               Present
-            </SlideActionLink>
+            </RowActionAnchor>
           </TableActionButtons>
         );
       },
