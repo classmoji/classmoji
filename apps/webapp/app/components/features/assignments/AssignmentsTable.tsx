@@ -1,7 +1,8 @@
 import { Popconfirm, Table } from 'antd';
 import { Link } from 'react-router';
 import dayjs from 'dayjs';
-import { Pill, StatusChip } from '@classmoji/ui-components';
+import { Chip, Pill, StatusChip } from '@classmoji/ui-components';
+import type { ChipHue } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { gitTerms } from '~/utils/gitWeb';
 import { withNavFrom } from '~/utils/navFrom';
@@ -61,15 +62,11 @@ export const assignmentTypeLabel = (a: AssignmentRowData, isGitLab = false): str
 };
 
 // Repo=Amber, Quiz=Mint, Form=Orchid — the same hues CourseworkTypeTag uses
-// for this exact meaning, reusing the already-real .chip-asgn/.chip-quiz/
-// .chip-form classes rather than inventing a third color scheme.
-export const ASSIGNMENT_TYPE_META: Record<
-  string,
-  { label: string; icon: Icon; chipClass: string }
-> = {
-  REPO: { label: 'Repo', icon: IconFolder, chipClass: 'chip-asgn' },
-  QUIZ: { label: 'Quiz', icon: IconHelpCircle, chipClass: 'chip-quiz' },
-  FORM: { label: 'Form', icon: IconForms, chipClass: 'chip-form' },
+// for this exact meaning.
+export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; hue: ChipHue }> = {
+  REPO: { label: 'Repo', icon: IconFolder, hue: 'amber' },
+  QUIZ: { label: 'Quiz', icon: IconHelpCircle, hue: 'mint' },
+  FORM: { label: 'Form', icon: IconForms, hue: 'orchid' },
 };
 
 /** The type's display name. */
@@ -156,7 +153,7 @@ const AssignmentsTable = ({
           ) : (
             <span className="text-ink-1 truncate">{a.title}</span>
           )}
-          {a.is_extra_credit && <span className="chip chip-extra-credit">EC</span>}
+          {a.is_extra_credit && <Chip hue="mint">EC</Chip>}
         </div>
       ),
     },
@@ -166,11 +163,7 @@ const AssignmentsTable = ({
       width: 120,
       render: (_: unknown, a: AssignmentRowData) => {
         const meta = ASSIGNMENT_TYPE_META[a.type];
-        return (
-          <span className={`chip ${meta?.chipClass ?? 'chip-ghost'}`}>
-            {assignmentTypeLabel(a, web.isGitLab)}
-          </span>
-        );
+        return <Chip hue={meta?.hue ?? 'neutral'}>{assignmentTypeLabel(a, web.isGitLab)}</Chip>;
       },
     },
     {

@@ -7,7 +7,7 @@ import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } fro
 import { useMemo, useState } from 'react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { StatusChip } from '@classmoji/ui-components';
+import { Chip, StatusChip } from '@classmoji/ui-components';
 import { SearchInput } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import GradesReleasedControl, {
@@ -512,7 +512,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             <span>
               Weight <span className="text-ink-1 font-medium">{assignment.weight}%</span>
               {assignment.is_extra_credit && (
-                <span className="chip chip-extra-credit ml-1">EC</span>
+                <Chip hue="mint" className="ml-1">
+                  EC
+                </Chip>
               )}
             </span>
             {
