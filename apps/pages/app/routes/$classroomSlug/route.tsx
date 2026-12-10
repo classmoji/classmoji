@@ -181,9 +181,6 @@ export const loader = async ({
   const resolvedPages =
     resolvedRefs.size > 0 ? withResolvedHeaderImages(pages, resolvedRefs) : pages;
 
-  // The Ask Moji launcher: accepted members of this classroom only, never
-  // inside the webapp's reader frame. Decided here from the session and the
-  // classroom row; see utils/askMoji.server.ts.
   // The sidebar's pinned "Lexicon" row (its own rule, `lexiconSidebarRow`):
   // read only where the sidebar is drawn, never inside the webapp's frame.
   const lexicon =
@@ -195,6 +192,9 @@ export const loader = async ({
         })
       : null;
 
+  // The Ask Moji launcher: accepted members of this classroom only, never
+  // inside the webapp's reader frame. Decided here from the session and the
+  // classroom row; see utils/askMoji.server.ts.
   const askMoji = await askMojiHostData({
     userId: authData?.userId,
     classroom,

@@ -346,7 +346,12 @@ const ctxFor = (
     status = 'ACTIVE',
     roleCeiling,
     impersonatedBy,
-  }: { classroomId?: string; status?: string; roleCeiling?: Role; impersonatedBy?: string } = {}
+  }: {
+    classroomId?: string;
+    status?: string;
+    roleCeiling?: Role;
+    impersonatedBy?: string;
+  } = {}
 ): ToolContext =>
   ({
     viewer: {
@@ -1057,8 +1062,19 @@ describe('lexicon_term_delete', () => {
     expect(missing.refusal).toBeUndefined();
     expect(terms.some(t => t.id === TERM_B)).toBe(true);
     expect(auditRows).toEqual([]);
-    // A delete gets no error to read: one id-only read per refusal tells them apart.
-    expect(prismaCallsFor('lexiconTerm', 'findUnique')).toHaveLength(2);
+    // The service's answer says which it was: the tool reads nothing more.
+    expect(prismaCallsFor('lexiconTerm', 'findUnique')).toHaveLength(0);
+  });
+
+  it("records another classroom's term as the caller's accepted role", async () => {
+    let caught: unknown;
+    try {
+      await remove(ctxFor(TEACHER, 'TEACHER'), TERM_B);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ToolError);
+    expect((caught as ToolError).refusalRole).toBe('TEACHER');
   });
 
   it('refuses a pending teaching-team invite', async () => {

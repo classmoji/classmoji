@@ -190,7 +190,7 @@ export function PageReader({
   // terms of the body it adds.
   const lexiconCards = current.terms ?? NO_TERMS;
   const canKnow = current.lexicon?.canKnow === true;
-  const known = useLexiconKnown(page.id, lexiconCards, canKnow, { apiBase, notify });
+  const known = useLexiconKnown({ pageId: page.id }, lexiconCards, canKnow, { apiBase, notify });
   const termRender = useMemo<TermRenderValue>(
     () => ({ mode: 'reader', terms: lexiconCards }),
     [lexiconCards]

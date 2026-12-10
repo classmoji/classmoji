@@ -1,9 +1,12 @@
 /**
  * A save refused for a term mark (a term deleted since the page was opened):
  * the real page editor loads the class's whole list again (`all=1`), names
- * the words still marked with a term that is not in it, and takes those marks
- * off only when the person confirms. The API is mocked; the marks are read
- * from the editor's own document.
+ * the words this save marks anew (against the save baseline, by the server's
+ * own `addedTermMarks`) with a term that is not in it, and takes those marks
+ * off only when the person confirms. An older mark naming a deleted term
+ * stays, and an answer that is not the whole list (`complete`) removes
+ * nothing. The API is mocked; the marks are read from the editor's own
+ * document.
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -56,6 +59,22 @@ const BLOCKS = [
   },
 ];
 
+/**
+ * The document the last save held: the same words, without the marks this
+ * visit added (`ids`).
+ */
+function savedWithout(blocks: typeof BLOCKS, ids: string[]) {
+  return blocks.map(block => ({
+    ...block,
+    content: block.content.map(run =>
+      ids.includes(run.styles.term as string) ? text(run.text) : run
+    ),
+  }));
+}
+
+/** This visit marked both deleted terms: the last save held neither. */
+const SAVED = savedWithout(BLOCKS, [GONE, ALSO_GONE]);
+
 /** The editor opened while every term still existed. */
 const LEXICON = {
   terms: [EFFECT_CARD, card(GONE, 'useEffect'), card(ALSO_GONE, 'render')],
@@ -76,17 +95,22 @@ async function marks(page: Page) {
   );
 }
 
-const recover = (page: Page) =>
-  page.evaluate(() =>
-    (window as unknown as { __recoverUnknownTerms: () => Promise<string> }).__recoverUnknownTerms()
+const recover = (page: Page, baseline: unknown = SAVED) =>
+  page.evaluate(
+    saved =>
+      (
+        window as unknown as { __recoverUnknownTerms: (b: unknown) => Promise<string> }
+      ).__recoverUnknownTerms(saved),
+    baseline
   );
 
-async function listAnswers(page: Page, terms: unknown[] | null) {
+/** The list the server answers; `complete: false` is a server that caps it (no flag). */
+async function listAnswers(page: Page, terms: unknown[] | null, { complete = true } = {}) {
   const urls: string[] = [];
   await page.route('**/api/lexicon?**', route => {
     urls.push(route.request().url());
     if (!terms) return route.fulfill({ status: 500, json: { error: 'Something went wrong.' } });
-    return route.fulfill({ json: { terms } });
+    return route.fulfill({ json: complete ? { terms, complete: true } : { terms } });
   });
   return urls;
 }
@@ -190,6 +214,74 @@ test('a term far down a long list is not taken for a deleted one', async ({ page
   expect(await recover(page)).toBe('unavailable');
   await expect(dialog(page)).toHaveCount(0);
   expect(await marks(page)).toEqual(before);
+});
+
+test('an older mark naming a deleted term stays: only the marks this save adds are named', async ({
+  page,
+}) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
+  await listAnswers(page, [EFFECT_CARD]);
+  // The last save already held "useEffect"'s mark; this visit marked "render".
+  const outcome = recover(page, savedWithout(BLOCKS, [ALSO_GONE]));
+  await expect(dialog(page)).toHaveAccessibleName('A marked word names a deleted term');
+  await expect(dialog(page)).toContainText('“render” is marked as a term');
+  await expect(dialog(page)).not.toContainText('useEffect');
+  await dialog(page).getByRole('button', { name: 'Remove mark and save' }).click();
+  expect(await outcome).toBe('removed');
+  const after = (await marks(page)).flat().filter(([t, id]) => t !== '' && id !== null);
+  expect(after).toEqual([
+    ['useEffect', GONE],
+    ['effect', EFFECT],
+  ]);
+});
+
+test('every dangling mark already in the last save: nothing is asked', async ({ page }) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
+  await listAnswers(page, [EFFECT_CARD]);
+  const before = await marks(page);
+  expect(await recover(page, BLOCKS)).toBe('unavailable');
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await marks(page)).toEqual(before);
+});
+
+test('an answer that is not the whole list removes nothing; its terms are added', async ({
+  page,
+}) => {
+  const NEW = '5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d';
+  await mountEditor(page, {
+    blocks: [
+      ...BLOCKS,
+      {
+        id: 'p3',
+        type: 'paragraph',
+        props: {},
+        content: [text('A '), text('hook', { term: NEW }), text('.')],
+        children: [],
+      },
+    ],
+    lexicon: LEXICON,
+  });
+  // A server that caps the list and says nothing of `complete`.
+  await listAnswers(page, [EFFECT_CARD, card(NEW, 'Hook')], { complete: false });
+  const before = await marks(page);
+  expect(await recover(page)).toBe('unavailable');
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await marks(page)).toEqual(before);
+  // Nothing dropped: the loaded terms still draw, and the answer's term too.
+  await expect(
+    page.locator(`.bn-editor span.lx-term[data-term-id="${GONE}"][data-lx-defined]`)
+  ).toHaveText('useEffect');
+  await expect(
+    page.locator(`.bn-editor span.lx-term[data-term-id="${NEW}"][data-lx-defined]`)
+  ).toHaveText('hook');
+});
+
+test('no save baseline yet: nothing is asked and nothing is loaded', async ({ page }) => {
+  await mountEditor(page, { blocks: BLOCKS, lexicon: LEXICON });
+  const urls = await listAnswers(page, [EFFECT_CARD]);
+  expect(await recover(page, null)).toBe('unavailable');
+  await expect(dialog(page)).toHaveCount(0);
+  expect(urls).toHaveLength(0);
 });
 
 test('an editor who may not define terms asks nothing and loads nothing', async ({ page }) => {

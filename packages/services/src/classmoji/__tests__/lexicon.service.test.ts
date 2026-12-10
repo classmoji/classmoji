@@ -17,6 +17,7 @@ const db = vi.hoisted(() => ({
   termCount: vi.fn(),
   termCreate: vi.fn(),
   moduleFindFirst: vi.fn(),
+  moduleFindMany: vi.fn(),
   useFindMany: vi.fn(),
   useDeleteMany: vi.fn(),
   useCreateMany: vi.fn(),
@@ -40,14 +41,22 @@ vi.mock('../audit.service.ts', async () => {
 
 vi.mock('@classmoji/database', async () => {
   const client = {
-    classroomMembership: { findMany: (...a: unknown[]) => db.membershipFindMany(...a) },
+    classroomMembership: {
+      findMany: (...a: unknown[]) => db.membershipFindMany(...a),
+    },
     lexiconTerm: {
       findMany: (...a: unknown[]) => db.termFindMany(...a),
       findFirst: (...a: unknown[]) => db.termFindFirst(...a),
       count: (...a: unknown[]) => db.termCount(...a),
       create: (...a: unknown[]) => db.termCreate(...a),
+      // Built into the array transaction, whose result `db.transaction` gives.
+      deleteMany: () => 'lexiconTerm.deleteMany',
     },
-    module: { findFirst: (...a: unknown[]) => db.moduleFindFirst(...a) },
+    lexiconTermKnow: { deleteMany: () => 'lexiconTermKnow.deleteMany' },
+    module: {
+      findFirst: (...a: unknown[]) => db.moduleFindFirst(...a),
+      findMany: (...a: unknown[]) => db.moduleFindMany(...a),
+    },
     lexiconTermUse: {
       findMany: (...a: unknown[]) => db.useFindMany(...a),
       deleteMany: (...a: unknown[]) => db.useDeleteMany(...a),
@@ -422,7 +431,13 @@ describe('a term id of another classroom', () => {
         actor: null,
       });
     const know = () =>
-      lexicon.setKnown({ classroomId: CLASSROOM, termId: T1, userId: 'u1', known: true, actor: null });
+      lexicon.setKnown({
+        classroomId: CLASSROOM,
+        termId: T1,
+        userId: 'u1',
+        known: true,
+        actor: null,
+      });
 
     // Not in this classroom; another classroom holds it.
     db.termFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: T1 });
@@ -457,9 +472,110 @@ describe('a term id of another classroom', () => {
   });
 });
 
+describe('deleteTerm of a term this classroom does not hold', () => {
+  // The array transaction: uses, ticks, the term, the "See also" update.
+  const nothingDeleted = () =>
+    db.transaction.mockResolvedValue([{ count: 0 }, { count: 0 }, { count: 0 }, 0]);
+
+  it('marks another classroom’s term otherClassroom, after one id-only read', async () => {
+    nothingDeleted();
+    db.termFindFirst.mockResolvedValue({ id: T1 });
+    expect(
+      await lexicon.deleteTerm({
+        classroomId: CLASSROOM,
+        termId: T1,
+        actor: ACTOR,
+      })
+    ).toEqual({
+      deleted: false,
+      usedOnPages: 0,
+      otherClassroom: true,
+      audit: { written: 0, missed: 0 },
+    });
+    expect(db.termFindFirst).toHaveBeenCalledTimes(1);
+    expect(db.termFindFirst).toHaveBeenCalledWith({
+      where: { id: T1, classroom_id: { not: CLASSROOM } },
+      select: { id: true },
+    });
+    expect(db.record).not.toHaveBeenCalled();
+  });
+
+  it('answers a term that exists nowhere the same way, unmarked', async () => {
+    nothingDeleted();
+    db.termFindFirst.mockResolvedValue(null);
+    expect(
+      await lexicon.deleteTerm({
+        classroomId: CLASSROOM,
+        termId: T1,
+        actor: ACTOR,
+      })
+    ).toEqual({
+      deleted: false,
+      usedOnPages: 0,
+      audit: { written: 0, missed: 0 },
+    });
+    expect(db.record).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing more when the term was deleted', async () => {
+    db.transaction.mockResolvedValue([{ count: 1 }, { count: 0 }, { count: 1 }, 0]);
+    db.record.mockResolvedValue({ written: 1, missed: 0 });
+    expect(
+      await lexicon.deleteTerm({
+        classroomId: CLASSROOM,
+        termId: T1,
+        actor: ACTOR,
+      })
+    ).toEqual({
+      deleted: true,
+      usedOnPages: 1,
+      audit: { written: 1, missed: 0 },
+    });
+    expect(db.termFindFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe('countTerms and moduleChoices', () => {
+  it('countTerms: that classroom’s rows only; nothing read for a bad id', async () => {
+    db.termCount.mockResolvedValue(3);
+    expect(await lexicon.countTerms({ classroomId: CLASSROOM })).toBe(3);
+    expect(db.termCount).toHaveBeenCalledWith({
+      where: { classroom_id: CLASSROOM },
+    });
+    db.termCount.mockClear();
+    for (const bad of ['', { not: '' }, null]) {
+      expect(await lexicon.countTerms({ classroomId: bad as string })).toBe(0);
+    }
+    expect(db.termCount).not.toHaveBeenCalled();
+  });
+
+  it('moduleChoices: every module of that classroom, drafts included, in display order', async () => {
+    const rows = [
+      { id: 'm1', title: 'Week 1' },
+      { id: 'm2', title: 'Week 2 (draft)' },
+    ];
+    db.moduleFindMany.mockResolvedValue(rows);
+    expect(await lexicon.moduleChoices({ classroomId: CLASSROOM })).toEqual(rows);
+    expect(db.moduleFindMany).toHaveBeenCalledWith({
+      where: { classroom_id: CLASSROOM },
+      select: { id: true, title: true },
+      orderBy: [{ position: 'asc' }, { created_at: 'asc' }],
+    });
+    db.moduleFindMany.mockClear();
+    for (const bad of ['', { not: '' }, null]) {
+      expect(await lexicon.moduleChoices({ classroomId: bad as string })).toEqual([]);
+    }
+    expect(db.moduleFindMany).not.toHaveBeenCalled();
+  });
+});
+
 describe('createTerm input', () => {
   const create = (input: Record<string, unknown>) =>
-    lexicon.createTerm({ classroomId: CLASSROOM, input: input as never, actor: ACTOR });
+    lexicon.createTerm({
+      classroomId: CLASSROOM,
+      input: input as never,
+      actor: ACTOR,
+    });
 
   const code = async (promise: Promise<unknown>) => {
     try {

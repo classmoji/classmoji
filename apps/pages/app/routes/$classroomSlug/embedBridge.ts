@@ -290,8 +290,26 @@ function embedParams(currentSearch: string): URLSearchParams {
 /** The Lexicon page's path segment: `/{classroomSlug}/lexicon`. */
 export const LEXICON_SEGMENT = 'lexicon';
 
+const TERM_ANCHOR_PREFIX = 'term-';
+
 /** The id of a term's entry on the Lexicon page (`#term-<id>`). */
-export const termAnchorId = (termId: string) => `term-${termId}`;
+export const termAnchorId = (termId: string) => `${TERM_ANCHOR_PREFIX}${termId}`;
+
+/**
+ * The term an address's hash names (`#term-<id>`, percent-encoded or not),
+ * or null: any other hash, an empty id, or one that is not valid
+ * percent-encoding (`#%`), which names nothing.
+ */
+export function termIdFromHash(hash: string): string | null {
+  let raw: string;
+  try {
+    raw = decodeURIComponent(hash.replace(/^#/, ''));
+  } catch {
+    return null;
+  }
+  if (!raw.startsWith(TERM_ANCHOR_PREFIX)) return null;
+  return raw.slice(TERM_ANCHOR_PREFIX.length) || null;
+}
 
 /**
  * The Lexicon page, optionally at one term's entry, keeping the embed

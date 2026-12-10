@@ -2,32 +2,17 @@
    The Lexicon page (components/lexicon/page): the class's terms as a list,
    cards and flashcards, with the teaching team's term dialogs.
 
-   It reuses lexicon.css's "Know it" tick, chips, buttons and term form, so
-   it defines their `--lx-*` colours on its own root. Light and dark: `.dark`
-   on <html>, as everywhere in this app.
+   It reuses lexicon.css's palette (`.lxp` is among its roots), "Know it"
+   tick, chips, buttons and term form. Light and dark: `.dark` on <html>, as
+   everywhere in this app.
    ========================================================================== */
 
+/* The page's own tokens; the rest of the `--lx-*` palette is lexicon.css's. */
 .lxp {
-  --lx-bg: #fff;
-  --lx-subtle: #f7f7f5;
-  --lx-hover: #f0f0ee;
   --lx-active: #e5e7eb;
-  --lx-ink: #37352f;
-  --lx-ink2: rgba(55, 53, 47, 0.65);
-  --lx-ink3: rgba(55, 53, 47, 0.42);
-  --lx-line: rgba(0, 0, 0, 0.08);
-  --lx-line2: rgba(0, 0, 0, 0.14);
-  --lx-green: #1f883d;
-  /* The primary button's fill: white text on it is at least 4.5:1. */
-  --lx-primary: #1a7f37;
-  --lx-danger: #b42318;
-  --lx-link: #2563eb;
-  --lx-code-bg: #f5f5f5;
-  --lx-code-fg: #36464e;
   --lx-target: rgba(31, 136, 61, 0.09);
   --lx-unused-fg: #7a5800;
   --lx-unused-bg: #fef3e0;
-  --lx-shadow: 0 4px 8px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12);
   color: var(--lx-ink);
   font-family: 'Noto Sans', Inter, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
   max-width: 900px;
@@ -37,26 +22,10 @@
 }
 
 .dark .lxp {
-  --lx-bg: #191919;
-  --lx-subtle: #252525;
-  --lx-hover: rgba(255, 255, 255, 0.07);
   --lx-active: #2f2f2f;
-  --lx-ink: rgba(255, 255, 255, 0.9);
-  --lx-ink2: rgba(255, 255, 255, 0.6);
-  --lx-ink3: rgba(255, 255, 255, 0.38);
-  --lx-line: rgba(255, 255, 255, 0.08);
-  --lx-line2: rgba(255, 255, 255, 0.15);
-  --lx-green: #3fb950;
-  --lx-primary: #238636;
-  --lx-danger: #ff8a80;
-  --lx-link: #60a5fa;
-  --lx-code-bg: #141414;
-  --lx-code-fg: #fff;
   --lx-target: rgba(63, 185, 80, 0.14);
   --lx-unused-fg: #ffd580;
   --lx-unused-bg: #3d3020;
-  --lx-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
-  color-scheme: dark;
 }
 
 /* --- the head ------------------------------------------------------------ */
@@ -643,35 +612,6 @@
 
 .lxp-dialog .lx-form {
   padding: 16px 18px 18px;
-}
-
-.lxp-confirm {
-  padding: 18px 20px;
-  display: grid;
-  gap: 10px;
-}
-
-.lxp-confirm-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.lxp-confirm p {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.55;
-  color: var(--lx-ink2);
-}
-
-.lxp-btn-danger {
-  background: var(--lx-danger);
-  color: #fff;
-}
-
-.dark .lxp-btn-danger {
-  color: #1d0c0b;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,11 +1,12 @@
 import type { RoleCeiling } from './roleCeiling.ts';
-import { ClassmojiService, prisma } from './db.server.ts';
+import { ClassmojiService } from './db.server.ts';
 import { lexiconSidebarRow, type LexiconSidebarRow } from './lexiconSidebar.ts';
 
 /**
  * The sidebar's "Lexicon" row for this user in this classroom
- * (`lexiconSidebarRow`), read with the lexicon rule and one count. A failed
- * read leaves the row out; the page list still loads.
+ * (`lexiconSidebarRow`), read with the lexicon rule and the service's term
+ * count (the row shows it). A failed read leaves the row out; the page list
+ * still loads.
  */
 export async function loadLexiconSidebarRow({
   userId,
@@ -22,8 +23,7 @@ export async function loadLexiconSidebarRow({
       classroomId,
       roleCeiling,
     });
-    if (!viewer.canRead) return null;
-    const termCount = await prisma.lexiconTerm.count({ where: { classroom_id: classroomId } });
+    const termCount = await ClassmojiService.lexicon.countTerms({ classroomId });
     return lexiconSidebarRow({ viewer, termCount });
   } catch (error) {
     console.warn('[pages] lexicon sidebar row unavailable:', error);

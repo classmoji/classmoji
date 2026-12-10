@@ -8,6 +8,11 @@ import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
 import type { LexiconPageDeps } from './lexiconPage.server.ts';
 
 type ServiceViewer = Parameters<typeof ClassmojiService.lexicon.listTerms>[0]['viewer'];
+/** A term as `listTerms` views it, less what the page does not show. */
+type PageTermView = Omit<
+  Awaited<ReturnType<typeof ClassmojiService.lexicon.listTerms>>['terms'][number],
+  'updatedAt'
+>;
 
 /** The real I/O behind the Lexicon page's loader (`lexiconPage.server.ts` holds the rule). */
 export function lexiconPageDeps(): LexiconPageDeps {
@@ -32,31 +37,18 @@ export function lexiconPageDeps(): LexiconPageDeps {
     lexiconViewer: ({ userId, classroomId, roleCeiling }) =>
       ClassmojiService.lexicon.lexiconViewer({ userId, classroomId, roleCeiling }),
 
+    // The service's own views, as this viewer sees them, without the
+    // timestamp the page does not show.
     async listTerms({ classroomId, viewer, userId }) {
       const { terms } = await ClassmojiService.lexicon.listTerms({
         classroomId,
         viewer: viewer as ServiceViewer,
         userId,
       });
-      return terms.map(view => ({
-        id: view.id,
-        term: view.term,
-        aliases: view.aliases,
-        definition: view.definition,
-        example: view.example,
-        module: view.module,
-        related: view.related,
-        known: view.known,
-        pages: view.pages,
-      }));
+      return terms.map(({ updatedAt: _updatedAt, ...view }): PageTermView => view);
     },
 
-    async listModules({ id, slug }) {
-      const modules = await ClassmojiService.module.findByClassroomSlug(slug);
-      return modules
-        .filter(module => module.classroom_id === id)
-        .map(module => ({ id: module.id, title: module.title }));
-    },
+    listModules: classroomId => ClassmojiService.lexicon.moduleChoices({ classroomId }),
 
     recordMemberOrNonMemberRefusal,
 

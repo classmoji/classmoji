@@ -4,7 +4,8 @@
  *
  *   GET  /api/lexicon?pageId=&q=&all=1           → `{ terms: LexiconCard[] }`
  *                            (≤ 50; with `all=1`, every term, at most
- *                            `LEXICON_LIMITS.maxTermsPerClassroom`)
+ *                            `LEXICON_LIMITS.maxTermsPerClassroom`, and
+ *                            `complete: true`)
  *   POST /api/lexicon        `{ pageId, intent: 'create', term, definition,
  *                               aliases?, example?, module_id?, related_ids? }`
  *                            `{ pageId, intent: 'update', term_id, …fields }`
@@ -135,8 +136,8 @@ export interface LexiconApiDeps<P extends LexiconApiPage = LexiconApiPage> {
   }): Promise<LexiconCard>;
   /**
    * Delete a term of this classroom (`ClassmojiService.lexicon.deleteTerm`).
-   * Nothing deleted: `otherClassroom` says whether the id names another
-   * classroom's term.
+   * Nothing deleted: `otherClassroom` (the service's) says whether the id
+   * names another classroom's term.
    */
   deleteTerm(args: { classroomId: string; termId: string; actor: AuditActor }): Promise<{
     deleted: boolean;
@@ -201,6 +202,37 @@ export function canDefineTerms({
     })
   );
 }
+
+/** Why "Know it" is refused, as the ACCESS_DENIED row's reason; null when it is allowed. */
+export type KnowTermsRefusal = 'role' | 'classroom_unpublished' | 'impersonating';
+
+/**
+ * The "Know it" rule, in the order `POST /api/lexicon-know` refuses: an
+ * accepted member (any role, `canKnow`), the classroom open to them (the
+ * entry rule, `classroomOpenFor`: allowed while LOCKED), not under View as.
+ */
+export function knowTermsRefusal({
+  viewer,
+  classroomStatus,
+  impersonated,
+}: {
+  viewer: Pick<LexiconApiViewer, 'canKnow' | 'acceptedRole' | 'role'>;
+  classroomStatus: string | null | undefined;
+  impersonated: boolean;
+}): KnowTermsRefusal | null {
+  if (!viewer.canKnow || viewer.acceptedRole === null) return 'role';
+  if (!classroomOpenFor({ status: classroomStatus, viewer })) return 'classroom_unpublished';
+  if (impersonated) return 'impersonating';
+  return null;
+}
+
+/**
+ * May this viewer tick "Know it" here (`knowTermsRefusal` refuses nothing)?
+ * Read by the Lexicon page loader for its `canKnow`, so the page never offers
+ * a tick the API refuses.
+ */
+export const canKnowTerms = (args: Parameters<typeof knowTermsRefusal>[0]): boolean =>
+  knowTermsRefusal(args) === null;
 
 // ── Transport ──────────────────────────────────────────────────────────────
 
@@ -445,13 +477,16 @@ export function handleLexiconGet<P extends LexiconApiPage>(
         fail(403, 'FORBIDDEN', 'Only the teaching team can define terms')
       );
     }
+    const all = url.searchParams.get('all') === '1';
     const terms = await deps.listCards({
       classroomId: page.classroom_id,
       viewer,
       q: url.searchParams.get('q'),
-      limit: url.searchParams.get('all') === '1' ? LEXICON_ALL_LIMIT : LEXICON_SEARCH_LIMIT,
+      limit: all ? LEXICON_ALL_LIMIT : LEXICON_SEARCH_LIMIT,
     });
-    return json({ terms });
+    // `complete`: this answer is the whole lexicon, so a term missing from it
+    // is no longer in it.
+    return json(all ? { terms, complete: true } : { terms });
   });
 }
 
@@ -633,7 +668,12 @@ export function handleLexiconKnowPost<P extends LexiconApiPage>(
     if (!resolved.ok) return resolved.response;
     const { session, page, viewer } = resolved;
 
-    if (!viewer.canKnow || viewer.acceptedRole === null) {
+    const refusal = knowTermsRefusal({
+      viewer,
+      classroomStatus: page.classroom.status,
+      impersonated: session.impersonated,
+    });
+    if (refusal === 'role' || viewer.acceptedRole === null) {
       // A pending invite: a member, refused on their (pending) role.
       return refuse(
         request,
@@ -645,7 +685,7 @@ export function handleLexiconKnowPost<P extends LexiconApiPage>(
     }
     const role = viewer.acceptedRole;
     const caller = { session, page, role };
-    if (!classroomOpenFor({ status: page.classroom.status, viewer })) {
+    if (refusal === 'classroom_unpublished') {
       return refuse(
         request,
         deps,
@@ -654,7 +694,7 @@ export function handleLexiconKnowPost<P extends LexiconApiPage>(
         fail(403, 'CLASSROOM_UNPUBLISHED', 'This classroom is not open yet')
       );
     }
-    if (session.impersonated) {
+    if (refusal === 'impersonating') {
       return refuse(
         request,
         deps,

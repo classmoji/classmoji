@@ -13,6 +13,8 @@
  *        flash 'error'.
  */
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 import {
   opsPathEligible,
@@ -21,7 +23,6 @@ import {
   deriveSaveConflict,
   isCodeFallbackRefusal,
   isTermMarkRefusal,
-  nothingLeftToSave,
   saveRefusalNotice,
   type SaveBaseline,
   type SaveFetcherData,
@@ -152,19 +153,33 @@ test.describe('saveRefusalNotice', () => {
   });
 });
 
-test.describe('nothingLeftToSave (after the marks of deleted terms come off)', () => {
-  const saved: SaveBaseline = { sha: 'sha-1', content: '[{"id":"a"}]' };
+test.describe('after the marks of deleted terms come off (the page route)', () => {
+  const ROUTE = readFileSync(
+    fileURLToPath(new URL('../../app/routes/$classroomSlug.$pageId/route.tsx', import.meta.url)),
+    'utf8'
+  );
+  const between = (from: string, to: string) => {
+    const start = ROUTE.indexOf(from);
+    expect(start, from).toBeGreaterThan(-1);
+    return ROUTE.slice(start, ROUTE.indexOf(to, start));
+  };
 
-  test('the saved document again: nothing to post, the page reads as saved', () => {
-    expect(nothingLeftToSave(saved, '[{"id":"a"}]')).toBe(true);
+  test('recovery reads the save baseline, then saves again through handleSave', () => {
+    const recovery = between('if (recover) {', '} else {');
+    expect(recovery).toContain('const saved = savedBaselineRef.current;');
+    expect(recovery).toContain('recover(saved ? JSON.parse(saved.content) : null)');
+    expect(recovery).toContain("if (outcome === 'removed') handleSaveRef.current();");
+    expect(ROUTE).toContain('handleSaveRef.current = handleSave;');
   });
 
-  test('other changes remain: save them', () => {
-    expect(nothingLeftToSave(saved, '[{"id":"a"},{"id":"b"}]')).toBe(false);
-  });
-
-  test('no baseline or no editor yet: save (the save decides)', () => {
-    expect(nothingLeftToSave(null, '[]')).toBe(false);
-    expect(nothingLeftToSave(saved, null)).toBe(false);
+  test('a save with nothing to post (those marks the only change) marks the page saved, unless one is on its way', () => {
+    const branch = between(
+      'if (baseline && baseline.content === currentContentStr) {',
+      'lastPostedContentRef.current = currentContentStr;'
+    );
+    expect(branch).toContain("if (fetcher.state === 'idle') {");
+    expect(branch).toContain('setHasUnsavedChanges(false);');
+    expect(branch).toContain("setSaveStatus('saved');");
+    expect(branch).toContain('return;');
   });
 });

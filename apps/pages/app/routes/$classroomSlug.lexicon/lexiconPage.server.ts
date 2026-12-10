@@ -4,8 +4,9 @@
  * Every member of the classroom, pending invites included, reads every term
  * (`ClassmojiService.lexicon.lexiconViewer`, the one rule; the embedding
  * host's `roleCeiling` clamps it, as the page reader's). A signed-in
- * stranger is refused (403) with the day's non-member row. There is no
- * Lexicon page for anonymous readers or on class sites.
+ * stranger is refused (403) with the day's non-member row, the standard one
+ * every gate writes. There is no Lexicon page for anonymous readers or on
+ * class sites.
  *
  * What ships, per viewer:
  *   - every term as `listTerms` builds it for this viewer: "Appears on"
@@ -16,7 +17,8 @@
  *   - `canDefine`: the term controls work (`canDefineTerms`, the rule
  *     `POST /api/lexicon` applies: the classroom writable for their accepted
  *     role, never under View as), with the class's modules for the form;
- *   - `canKnow`: the "Know it" ticks work (an accepted member, the classroom
+ *   - `canKnow`: the "Know it" ticks work (`canKnowTerms`, the rule
+ *     `POST /api/lexicon-know` applies: an accepted member, the classroom
  *     open to them (the entry rule), never under View as).
  *
  * View as: the viewed user's ticks are drawn with every control inert, and a
@@ -30,8 +32,7 @@
 import type { RefusedCaller, RefusalRow } from '@classmoji/auth/refusal-audit';
 
 import type { LexiconApiViewer } from '~/utils/lexiconApi.server.ts';
-import { canDefineTerms } from '~/utils/lexiconApi.server.ts';
-import { classroomOpenFor } from '~/utils/pageSections.server.ts';
+import { canDefineTerms, canKnowTerms } from '~/utils/lexiconApi.server.ts';
 import { parseRoleCeiling, type RoleCeiling } from '~/utils/roleCeiling.ts';
 import type {
   LexiconPageAccess,
@@ -81,8 +82,8 @@ export interface LexiconPageDeps {
     viewer: LexiconApiViewer;
     userId: string;
   }): Promise<LexiconPageTerm[]>;
-  /** The classroom's modules in their order, drafts included. */
-  listModules(classroom: { id: string; slug: string }): Promise<LexiconPageModule[]>;
+  /** The classroom's modules in their order, drafts included (`lexicon.moduleChoices`). */
+  listModules(classroomId: string): Promise<LexiconPageModule[]>;
   recordMemberOrNonMemberRefusal(
     request: Request,
     caller: RefusedCaller,
@@ -91,9 +92,6 @@ export interface LexiconPageDeps {
   /** The pages audit funnel (`recordAudit`): never throws. */
   recordView(row: LexiconPageViewRow, impersonatedBy: string | null): Promise<void>;
 }
-
-/** The refused-call tool name of this page's ACCESS_DENIED rows. */
-export const LEXICON_PAGE_TOOL = 'pages.lexicon.page';
 
 export async function loadLexiconPage(
   { request, url, classroomSlug }: { request: Request; url: URL; classroomSlug: string },
@@ -111,10 +109,12 @@ export async function loadLexiconPage(
     roleCeiling: parseRoleCeiling(url.searchParams.get('roleCeiling')),
   });
   if (!viewer.canRead) {
+    // No role here: the day's one non-member row, the standard shape (the
+    // row given only names this surface in the log of a failed write).
     await deps.recordMemberOrNonMemberRefusal(
       request,
       { userId: session.userId, classroom: { id: classroom.id }, role: null },
-      { tool: LEXICON_PAGE_TOOL, reason: 'role' }
+      { tool: 'pages.lexicon', reason: 'role' }
     );
     throw new Response('You are not a member of this class', { status: 403 });
   }
@@ -126,7 +126,7 @@ export async function loadLexiconPage(
   });
   const [terms, classModules] = await Promise.all([
     deps.listTerms({ classroomId: classroom.id, viewer, userId: session.userId }),
-    deps.listModules(classroom),
+    deps.listModules(classroom.id),
   ]);
 
   // The filter offers the modules the terms name (already only those this
@@ -142,8 +142,11 @@ export async function loadLexiconPage(
     staff: viewer.canWrite,
     canDefine,
     showKnown,
-    canKnow:
-      showKnown && !session.impersonated && classroomOpenFor({ status: classroom.status, viewer }),
+    canKnow: canKnowTerms({
+      viewer,
+      classroomStatus: classroom.status,
+      impersonated: session.impersonated,
+    }),
     viewingAs: session.impersonated,
   };
 

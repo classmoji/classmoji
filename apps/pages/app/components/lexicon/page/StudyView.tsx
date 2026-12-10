@@ -43,14 +43,15 @@ export function StudyView({
   const cardRef = useRef<HTMLButtonElement | null>(null);
 
   const deck = studyDeck(terms, moduleId, known, again);
-  // A fixed deck (again, or no ticks kept) ends after its last card; the
-  // deck of unknown terms comes round again until each is known.
-  const fixed = again;
-  const index = fixed ? position : deck.length > 0 ? position % deck.length : 0;
-  const done = deck.length === 0 || (fixed && position >= deck.length);
+  // Going through them all (again, or no ticks kept) ends after the last
+  // card; the deck of unknown terms comes round again until each is known.
+  // `position` counts every move, so Previous works after it wraps.
+  const index = again ? position : deck.length > 0 ? position % deck.length : 0;
+  const done = deck.length === 0 || (again && position >= deck.length);
   const current = done ? null : deck[index];
 
-  const scope = terms.filter(term => !moduleId || term.module?.id === moduleId);
+  // Every term of the module (known or not), for the progress line.
+  const scope = studyDeck(terms, moduleId, known, true);
   const knownCount = scope.filter(term => known(term.id)).length;
 
   const move = (step: number) => {
@@ -130,7 +131,7 @@ export function StudyView({
           <div>
             <div className="lxp-face-term">All done</div>
             <div className="lxp-face-hint">
-              {showKnown && !fixed
+              {showKnown && !again
                 ? 'You marked every term here as known.'
                 : 'You went through every term here.'}
             </div>
@@ -138,7 +139,7 @@ export function StudyView({
         </div>
         <div className="lxp-study-buttons">
           <button type="button" className="lx-btn lx-btn-ghost" onClick={restart}>
-            {showKnown && !fixed ? 'Study them all again' : 'Start again'}
+            {showKnown && !again ? 'Study them all again' : 'Start again'}
           </button>
         </div>
       </div>
@@ -180,7 +181,7 @@ export function StudyView({
           type="button"
           className="lx-btn lx-btn-ghost"
           onClick={() => move(-1)}
-          disabled={index === 0}
+          disabled={position === 0}
         >
           Previous
         </button>
@@ -198,7 +199,7 @@ export function StudyView({
               if (canTick) {
                 onKnow(current.id);
                 // The term leaves the deck; the next one takes its place.
-                if (fixed) setPosition(p => p + 1);
+                if (again) setPosition(p => p + 1);
               } else {
                 setPosition(p => p + 1);
               }

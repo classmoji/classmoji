@@ -19,9 +19,11 @@ import {
   LEXICON_ALL_LIMIT,
   LEXICON_SEARCH_LIMIT,
   canDefineTerms,
+  canKnowTerms,
   handleLexiconGet,
   handleLexiconKnowPost,
   handleLexiconPost,
+  knowTermsRefusal,
   type LexiconApiDeps,
   type LexiconApiPage,
   type LexiconApiServiceError,
@@ -309,6 +311,52 @@ test.describe('canDefineTerms', () => {
   });
 });
 
+test.describe('canKnowTerms', () => {
+  const student = { canKnow: true, acceptedRole: 'STUDENT', role: 'STUDENT' } as const;
+  test('an accepted member, in a classroom open to their role, not under View as', () => {
+    expect(canKnowTerms({ viewer: student, classroomStatus: 'ACTIVE', impersonated: false })).toBe(
+      true
+    );
+    // Reader state: allowed while LOCKED.
+    expect(canKnowTerms({ viewer: student, classroomStatus: 'LOCKED', impersonated: false })).toBe(
+      true
+    );
+  });
+
+  test('a pending invite and a non-member: refused on their role', () => {
+    for (const viewer of [
+      { canKnow: false, acceptedRole: null, role: 'STUDENT' },
+      { canKnow: false, acceptedRole: null, role: 'TEACHER' },
+      { canKnow: false, acceptedRole: null, role: null },
+      // Whatever `canKnow` says, no accepted role is no tick.
+      { canKnow: true, acceptedRole: null, role: 'STUDENT' },
+    ] as const) {
+      const args = { viewer, classroomStatus: 'ACTIVE' as const, impersonated: false };
+      expect(canKnowTerms(args), JSON.stringify(viewer)).toBe(false);
+      expect(knowTermsRefusal(args), JSON.stringify(viewer)).toBe('role');
+    }
+  });
+
+  test('UNPUBLISHED refuses a student; View as refuses everyone; the role is read first', () => {
+    expect(
+      knowTermsRefusal({ viewer: student, classroomStatus: 'UNPUBLISHED', impersonated: false })
+    ).toBe('classroom_unpublished');
+    expect(
+      knowTermsRefusal({ viewer: student, classroomStatus: 'ACTIVE', impersonated: true })
+    ).toBe('impersonating');
+    expect(
+      knowTermsRefusal({
+        viewer: { canKnow: false, acceptedRole: null, role: 'STUDENT' },
+        classroomStatus: 'UNPUBLISHED',
+        impersonated: true,
+      })
+    ).toBe('role');
+    expect(
+      knowTermsRefusal({ viewer: student, classroomStatus: 'UNPUBLISHED', impersonated: true })
+    ).toBe('classroom_unpublished');
+  });
+});
+
 // ── GET /api/lexicon ─────────────────────────────────────────────────────────
 
 test.describe('GET /api/lexicon', () => {
@@ -382,15 +430,21 @@ test.describe('GET /api/lexicon', () => {
   test('all=1: the whole lexicon (at most the classroom cap), for the same teaching team', async () => {
     const { deps, state } = setup();
     expect(LEXICON_ALL_LIMIT).toBe(500);
-    expect((await handleLexiconGet(get('teacher', 'pageId=page-x&all=1'), deps)).status).toBe(200);
+    const whole = await answer(await handleLexiconGet(get('teacher', 'pageId=page-x&all=1'), deps));
+    expect(whole.status).toBe(200);
+    // The whole list says so, so the editor may replace its terms with it.
+    expect(whole.body.complete).toBe(true);
     expect(state.calls[0].args).toMatchObject({
       classroomId: X,
       q: null,
       limit: LEXICON_ALL_LIMIT,
     });
-    // Any other value is the search page.
-    await handleLexiconGet(get('teacher', 'pageId=page-x&all=true'), deps);
+    // Any other value is the search page, which claims nothing.
+    const search = await answer(
+      await handleLexiconGet(get('teacher', 'pageId=page-x&all=true'), deps)
+    );
     expect(state.calls[1].args).toMatchObject({ limit: LEXICON_SEARCH_LIMIT });
+    expect(search.body).not.toHaveProperty('complete');
     // Still the teaching team only.
     expect((await handleLexiconGet(get('student', 'pageId=page-x&all=1'), deps)).status).toBe(403);
     expect(reasons(state)).toEqual([`${X}:STUDENT:pages.lexicon:role`]);

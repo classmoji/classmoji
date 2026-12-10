@@ -92,7 +92,6 @@ import {
   deriveSaveConflict,
   fetcherMatchesPage,
   isTermMarkRefusal,
-  nothingLeftToSave,
   saveRefusalNotice,
   type SaveBaseline,
   type SaveFetcherData,
@@ -578,7 +577,16 @@ const PageRoute = () => {
     const currentContentStr = JSON.stringify(currentContent);
 
     const baseline = savedBaselineRef.current;
-    if (baseline && baseline.content === currentContentStr) return;
+    if (baseline && baseline.content === currentContentStr) {
+      // The document is the saved one (its changes undone, or the marks a
+      // refused save added taken off): nothing to post, and the page reads
+      // as saved, unless a save is still on its way.
+      if (fetcher.state === 'idle') {
+        setHasUnsavedChanges(false);
+        setSaveStatus('saved');
+      }
+      return;
+    }
 
     // Preserved for the save-merge chooser and the whole-doc fallback: a
     // conflict re-submit must carry the SAME document that produced the report.
@@ -633,20 +641,11 @@ const PageRoute = () => {
       { method: 'POST', encType: 'application/json' }
     );
   }, [saveEnabled, fetcher, contentToken, page.id]);
-  // After a term-mark refusal, once the marks of deleted terms are off: save
-  // again, or, when those marks were the only change, the page is saved as it
-  // stands. Held by ref: the completion effect calls it after the dialog.
-  const saveAfterTermRepair = useCallback(() => {
-    const current = editorRef.current ? JSON.stringify(editorRef.current.getContent()) : null;
-    if (nothingLeftToSave(savedBaselineRef.current, current)) {
-      setHasUnsavedChanges(false);
-      setSaveStatus('saved');
-      return;
-    }
-    handleSave();
-  }, [handleSave]);
-  const saveAfterTermRepairRef = useRef(saveAfterTermRepair);
-  saveAfterTermRepairRef.current = saveAfterTermRepair;
+  // Held by ref: after a term-mark refusal the completion effect saves again
+  // once the person has taken the marks off (when those marks were the only
+  // change, that save finds nothing to post and the page reads as saved).
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
 
   // Apply the save-merge chooser's decisions (Phase 7.5): re-submit the SAME
   // posted content with one {id, choose} per conflict and the report's
@@ -889,8 +888,11 @@ const PageRoute = () => {
           ? editorRef.current?.recoverUnknownTerms
           : undefined;
         if (recover) {
-          void recover().then(outcome => {
-            if (outcome === 'removed') saveAfterTermRepairRef.current();
+          // Only the marks this save adds can refuse it: those against the
+          // document the last successful save or load holds.
+          const saved = savedBaselineRef.current;
+          void recover(saved ? JSON.parse(saved.content) : null).then(outcome => {
+            if (outcome === 'removed') handleSaveRef.current();
             else if (outcome === 'unavailable') toast.error(notice);
           });
         } else {

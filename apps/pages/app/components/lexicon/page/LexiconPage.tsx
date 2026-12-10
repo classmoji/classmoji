@@ -1,24 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useOutletContext, useRevalidator } from 'react-router';
 import { toast } from 'react-toastify';
+import { IconPlus, IconSearch } from '@tabler/icons-react';
 
+import { ConfirmDialog } from '~/components/forms/ConfirmDialog.tsx';
+import { toastNotify } from '~/components/reader/notify.ts';
 import {
   buildEmbeddedLexiconHref,
   buildEmbeddedPageHref,
   buildScrollMessage,
   termAnchorId,
+  termIdFromHash,
 } from '~/routes/$classroomSlug/embedBridge.ts';
-import { TermForm, type TermFormValues } from '../editor/TermForm.tsx';
+import { plural } from '~/utils/listText.ts';
+import { TermForm, termInputOf, type TermFormValues } from '../editor/TermForm.tsx';
+import {
+  createLexiconTerm,
+  deleteLexiconTerm,
+  isTermGone,
+  updateLexiconTerm,
+  type LexiconLocator,
+} from '../lexiconApi.ts';
+import { useLexiconKnown } from '../useLexiconKnown.ts';
 
 import { LexiconDialog } from './LexiconDialog.tsx';
-import { PlusIcon, SearchIcon } from './icons.tsx';
-import * as api from './lexiconPageApi.ts';
 import {
   LETTERS,
   NO_FILTERS,
   filterTerms,
   letterOf,
-  plural,
   summaryLine,
   type LexiconFilters,
 } from './lexiconView.ts';
@@ -42,11 +52,19 @@ const HIGHLIGHT_MS = 2400;
 const VIEWING_AS = 'Not available while viewing as another user';
 const READ_ONLY = 'This class is read-only';
 const NOT_OPEN = 'This class is not open yet';
+const TERM_GONE = 'That term is no longer in the class’s lexicon.';
 
-const termIdFromHash = (hash: string) => {
-  const raw = decodeURIComponent(hash.replace(/^#/, ''));
-  return raw.startsWith('term-') ? raw.slice('term-'.length) : null;
-};
+/** What deleting `term` does, for the confirmation. */
+function deleteBody(term: LexiconPageTerm): string {
+  const pages = term.pages.length;
+  const where =
+    pages > 0
+      ? `It is marked on ${plural(pages, 'page')}. The words stay on ${
+          pages === 1 ? 'that page' : 'those pages'
+        } as plain text.`
+      : 'No page marks it.';
+  return `${where} Everyone’s “Know it” tick on it goes too. This can’t be undone.`;
+}
 
 type Dialog =
   | { kind: 'new' }
@@ -72,15 +90,21 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
   const [busy, setBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  // What had focus when a dialog opened: it gets it back when the dialog closes.
+  const returnFocus = useRef<HTMLElement | null>(null);
 
-  // "Know it", as the server sent it, with this reader's ticks since.
-  const [knownMap, setKnownMap] = useState<Record<string, boolean>>({});
-  const [knowPending, setKnowPending] = useState<Record<string, true>>({});
-  useEffect(() => {
-    setKnownMap(Object.fromEntries(terms.map(term => [term.id, term.known === true])));
-  }, [terms]);
-  const known = useCallback((termId: string) => knownMap[termId] === true, [knownMap]);
-  const knownCount = terms.filter(term => knownMap[term.id]).length;
+  // "Know it", as the server sent it, with this reader's ticks since (a new
+  // load, after a term write, is the server's word again).
+  const locator = useMemo<LexiconLocator>(() => ({ classroom: classroom.slug }), [classroom.slug]);
+  const knownSource = useMemo(
+    () => Object.fromEntries(terms.map(term => [term.id, term])),
+    [terms]
+  );
+  const knowState = useLexiconKnown(locator, knownSource, access.canKnow, {
+    notify: toastNotify,
+  });
+  const known = knowState.isKnown;
+  const knownCount = terms.filter(term => known(term.id)).length;
 
   const defineBlocked = access.canDefine ? null : access.viewingAs ? VIEWING_AS : READ_ONLY;
   const knowBlocked = access.canKnow ? null : access.viewingAs ? VIEWING_AS : NOT_OPEN;
@@ -97,7 +121,7 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
         filterTerms(
           terms.filter(term => term.id === termId),
           current,
-          id => knownMap[id] === true
+          known
         ).length > 0
           ? current
           : NO_FILTERS
@@ -111,7 +135,7 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
         // The address bar keeps the old hash; the jump still happens.
       }
     },
-    [terms, knownMap]
+    [terms, known]
   );
 
   useEffect(() => {
@@ -151,38 +175,28 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
     return () => window.clearTimeout(timer);
   }, [highlightId]);
 
-  // ── "Know it" ─────────────────────────────────────────────────────────────
-  const toggleKnown = useCallback(
-    async (termId: string, next?: boolean) => {
-      if (!access.canKnow || knowPending[termId]) return;
-      const value = next ?? !(knownMap[termId] === true);
-      setKnownMap(map => ({ ...map, [termId]: value }));
-      setKnowPending(map => ({ ...map, [termId]: true }));
-      try {
-        const held = await api.setKnown(classroom.slug, termId, value);
-        setKnownMap(map => ({ ...map, [termId]: held }));
-      } catch (error) {
-        setKnownMap(map => ({ ...map, [termId]: !value }));
-        toast.error(error instanceof Error ? error.message : 'Couldn’t save “Know it”.');
-      } finally {
-        setKnowPending(({ [termId]: _done, ...rest }) => rest);
-      }
-    },
-    [access.canKnow, classroom.slug, knowPending, knownMap]
-  );
-
   // ── Term writes ───────────────────────────────────────────────────────────
   const openDialog = (next: Dialog) => {
+    returnFocus.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setDialogError(null);
     setDialog(next);
   };
-  const closeDialog = () => {
+  const closeDialog = useCallback(() => {
     if (busy) return;
     setDialog(null);
     setDialogError(null);
-  };
+  }, [busy]);
 
-  const run = async (write: () => Promise<void>, done: string) => {
+  useEffect(() => {
+    if (dialog !== null) return;
+    const back = returnFocus.current;
+    returnFocus.current = null;
+    if (back?.isConnected) back.focus();
+  }, [dialog]);
+
+  const run = async (write: () => Promise<unknown>, done: string) => {
+    const onTerm = dialog?.kind === 'edit' || dialog?.kind === 'delete';
     setBusy(true);
     setDialogError(null);
     try {
@@ -191,25 +205,26 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
       toast.success(done);
       revalidator.revalidate();
     } catch (error) {
-      setDialogError(error instanceof Error ? error.message : 'Something went wrong. Try again.');
+      if (onTerm && isTermGone(error)) {
+        // Someone else deleted it: nothing here to change; the list catches up.
+        setDialog(null);
+        toast.error(TERM_GONE);
+        revalidator.revalidate();
+      } else {
+        setDialogError(error instanceof Error ? error.message : 'Something went wrong. Try again.');
+      }
     } finally {
       setBusy(false);
     }
   };
 
   const submitTerm = (values: TermFormValues) => {
-    const input: api.LexiconPageTermInput = {
-      term: values.term.trim(),
-      definition: values.definition.trim(),
-      aliases: values.aliases,
-      example: values.example.trim() ? values.example : null,
-      ...(values.moduleId !== undefined ? { module_id: values.moduleId } : {}),
-    };
+    const input = termInputOf(values);
     if (dialog?.kind === 'edit') {
       const termId = dialog.term.id;
-      void run(() => api.updateTerm(classroom.slug, termId, input), 'Term saved');
+      void run(() => updateLexiconTerm('', locator, termId, input), 'Term saved');
     } else {
-      void run(() => api.createTerm(classroom.slug, input), 'Term added');
+      void run(() => createLexiconTerm('', locator, input), 'Term added');
     }
   };
 
@@ -238,8 +253,7 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
     defineBlocked,
     knowBlocked,
     known,
-    knowPending: termId => knowPending[termId] === true,
-    onToggleKnown: termId => void toggleKnown(termId),
+    onToggleKnown: knowState.toggle,
     onEdit: term => openDialog({ kind: 'edit', term }),
     onDelete: term => openDialog({ kind: 'delete', term }),
     onJump: jumpTo,
@@ -285,7 +299,7 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
               title={defineBlocked ?? undefined}
               onClick={() => openDialog({ kind: 'new' })}
             >
-              <PlusIcon />
+              <IconPlus size={15} stroke={2} aria-hidden="true" />
               New term
             </button>
           ) : null}
@@ -340,7 +354,7 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
                 showKnown={access.showKnown}
                 known={known}
                 knowBlocked={knowBlocked}
-                onKnow={termId => void toggleKnown(termId, true)}
+                onKnow={knowState.toggle}
                 paused={dialog !== null}
               />
             </>
@@ -348,7 +362,7 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
             <>
               <div className="lxp-tools">
                 <label className="lxp-search">
-                  <SearchIcon />
+                  <IconSearch size={16} stroke={2} aria-hidden="true" />
                   <input
                     type="search"
                     value={filters.q}
@@ -446,10 +460,20 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
                     definition: dialog.term.definition,
                     example: dialog.term.example ?? '',
                     moduleId: dialog.term.module?.id ?? null,
+                    related: dialog.term.related,
                   }
-                : { term: '', aliases: [], definition: '', example: '', moduleId: null }
+                : {
+                    term: '',
+                    aliases: [],
+                    definition: '',
+                    example: '',
+                    moduleId: null,
+                    related: [],
+                  }
             }
             modules={formModules}
+            relatedOptions={terms}
+            termId={dialog.kind === 'edit' ? dialog.term.id : null}
             submitLabel={dialog.kind === 'edit' ? 'Save' : 'Add term'}
             busy={busy}
             error={dialogError}
@@ -459,52 +483,21 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
         </LexiconDialog>
       ) : null}
 
-      {dialog?.kind === 'delete' ? (
-        <LexiconDialog
-          label={`Delete ${dialog.term.term}`}
-          role="alertdialog"
-          onClose={closeDialog}
-          busy={busy}
-        >
-          <div className="lxp-confirm">
-            <h2 className="lxp-confirm-title">Delete “{dialog.term.term}”?</h2>
-            <p>
-              {dialog.term.pages.length > 0
-                ? `It is marked on ${plural(dialog.term.pages.length, 'page')}. The words stay on ${
-                    dialog.term.pages.length === 1 ? 'that page' : 'those pages'
-                  } as plain text.`
-                : 'No page marks it.'}{' '}
-              Everyone’s “Know it” tick on it goes too. This can’t be undone.
-            </p>
-            {dialogError ? (
-              <p className="lx-form-error" role="alert">
-                {dialogError}
-              </p>
-            ) : null}
-            <div className="lx-form-buttons">
-              <button
-                type="button"
-                className="lx-btn lx-btn-ghost"
-                onClick={closeDialog}
-                disabled={busy}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="lx-btn lxp-btn-danger"
-                disabled={busy}
-                onClick={() => {
-                  const termId = dialog.term.id;
-                  void run(() => api.deleteTerm(classroom.slug, termId), 'Term deleted');
-                }}
-              >
-                {busy ? 'Deleting…' : 'Delete term'}
-              </button>
-            </div>
-          </div>
-        </LexiconDialog>
-      ) : null}
+      <ConfirmDialog
+        open={dialog?.kind === 'delete'}
+        title={dialog?.kind === 'delete' ? `Delete “${dialog.term.term}”?` : ''}
+        body={dialog?.kind === 'delete' ? deleteBody(dialog.term) : ''}
+        confirmLabel={busy ? 'Deleting…' : 'Delete term'}
+        variant="danger"
+        busy={busy}
+        error={dialogError}
+        onCancel={closeDialog}
+        onConfirm={() => {
+          if (dialog?.kind !== 'delete') return;
+          const termId = dialog.term.id;
+          void run(() => deleteLexiconTerm('', locator, termId), 'Term deleted');
+        }}
+      />
     </div>
   );
 }

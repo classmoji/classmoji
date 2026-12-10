@@ -7,17 +7,21 @@ import { lexiconPageUrl } from './pageLinks';
  * Lexicon page in the pages app, in a new tab, as the other links into the
  * pages app open (CommonLayout's `usePagesFromParam` adds where it came from).
  * Its loader decides whether it is drawn (the class has at least one term).
+ * `roleCeiling` is the view's own (the student or assistant view), as its
+ * docked reader carries.
  */
 export default function LexiconLink({
   pagesUrl,
   classSlug,
+  roleCeiling,
 }: {
   pagesUrl: string;
   classSlug: string;
+  roleCeiling?: 'ASSISTANT' | 'STUDENT';
 }) {
   return (
     <a
-      href={lexiconPageUrl(pagesUrl, classSlug)}
+      href={lexiconPageUrl(pagesUrl, classSlug, roleCeiling)}
       target="_blank"
       rel="noreferrer"
       data-cm-lexicon-link=""

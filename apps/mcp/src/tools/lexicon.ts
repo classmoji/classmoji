@@ -37,9 +37,8 @@
  * Every service call names the classroom the registry resolved; the service
  * answers NOT_FOUND for a term of another classroom, marked `otherClassroom`,
  * which the tool reads only to record it as `other_classroom`: a missing term
- * and another classroom's answer the same. `lexicon_term_delete` gets no
- * error to read (the service answers `deleted: false`), so it tells the two
- * apart with one id-only read on that refusal (`refuseUnknownTerm`). A module
+ * and another classroom's answer the same. `lexicon_term_delete` reads the
+ * same mark off the service's `deleted: false` answer (`refuseUnknownTerm`). A module
  * or related term of another classroom given to a create or update is
  * answered as an id that exists nowhere (`INVALID_TERM`), recorded the same
  * way.
@@ -60,7 +59,6 @@
  */
 
 import { z } from 'zod';
-import getPrisma from '@classmoji/database';
 import type { Role } from '@classmoji/database/client';
 import { ClassmojiService } from '@classmoji/services';
 import { LEXICON_LIMITS } from '@classmoji/utils';
@@ -71,7 +69,6 @@ import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import { MEMBER } from '../resources/shape.ts';
 import {
   TEACHING_TEAM,
-  assertRowInClassroom,
   foreignNotFound,
   noteServiceAudit,
   ok,
@@ -148,23 +145,12 @@ function writerRole(viewer: LexiconViewer, ctx: ToolContext) {
 
 /**
  * Refuse a term id `deleteTerm` did not delete in this classroom: the same
- * answer for a missing term and another classroom's, the second recorded as
- * `other_classroom`, as the caller's accepted `role` (one id-only read, on
- * this path only). Always throws.
+ * answer for a missing term and another classroom's (`otherClassroom`, which
+ * the service read), the second recorded as `other_classroom`, as the
+ * caller's accepted `role`.
  */
-async function refuseUnknownTerm(termId: string, ctx: ToolContext, role: Role): Promise<never> {
-  const row = await getPrisma().lexiconTerm.findUnique({
-    where: { id: termId },
-    select: { classroom_id: true },
-  });
-  try {
-    assertRowInClassroom(row, row?.classroom_id, ctx, 'Term');
-  } catch (error) {
-    throw recordedAs(error, role);
-  }
-  // A term of this classroom the service did not find: answered as missing,
-  // and not recorded (no other classroom is involved).
-  throw scopedNotFound('Term');
+function refuseUnknownTerm(otherClassroom: boolean, role: Role): unknown {
+  return otherClassroom ? recordedAs(foreignNotFound('Term'), role) : scopedNotFound('Term');
 }
 
 /**
@@ -468,14 +454,15 @@ export const lexiconTermDeleteTool: ToolDefinition<DeleteArgs> = {
     refuseViewAs(ctx, VIEW_AS_REFUSAL);
     const viewer = await viewerFor(ctx);
     const role = writerRole(viewer, ctx);
-    const { deleted, usedOnPages, audit } = await ClassmojiService.lexicon.deleteTerm({
-      classroomId,
-      termId: args.term_id,
-      actor: { ...serviceActor(ctx, 'lexicon_term_delete'), role },
-    });
+    const { deleted, usedOnPages, otherClassroom, audit } =
+      await ClassmojiService.lexicon.deleteTerm({
+        classroomId,
+        termId: args.term_id,
+        actor: { ...serviceActor(ctx, 'lexicon_term_delete'), role },
+      });
     noteServiceAudit(ctx, audit);
     // Nothing deleted: no such term in this classroom (or already gone).
-    if (!deleted) await refuseUnknownTerm(args.term_id, ctx, role);
+    if (!deleted) throw refuseUnknownTerm(otherClassroom === true, role);
     return ok({ term_id: args.term_id, deleted, used_on_pages: usedOnPages });
   },
 };

@@ -74,19 +74,26 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
   const { homePage, pages, pagesUrl, siteOrigin, siteSlugByPageId, hasLexicon, rolePath } =
     loaderData;
   const classSlug = params.class!;
+  // The view's role, which the docked reader and the Lexicon link both carry:
+  // a staff member browsing this view gets that role's pages.
+  const roleCeiling = rolePath === '/assistant' ? 'ASSISTANT' : 'STUDENT';
 
   // Follows the reader as it moves through the hub, so the header title and the
   // ↗ target describe what is actually on screen.
   const [current, setCurrent] = useState<{ pageId: string; title: string } | null>(
     homePage ? { pageId: homePage.id, title: homePage.title } : null
   );
-  const onNav = useCallback(
-    (message: PageNavMessage) => setCurrent({ pageId: message.pageId, title: message.title || '' }),
-    []
-  );
+  // Set while the docked reader shows the class's Lexicon page, which is no
+  // page: Ask Moji is told of no page until the next nav.
+  const [onLexiconPage, setOnLexiconPage] = useState(false);
+  const onNav = useCallback((message: PageNavMessage) => {
+    setOnLexiconPage(false);
+    setCurrent({ pageId: message.pageId, title: message.title || '' });
+  }, []);
+  const onLexicon = useCallback(() => setOnLexiconPage(true), []);
   // What the docked reader shows, as it moves through the hub.
   useAskMojiViewing(
-    current
+    current && !onLexiconPage
       ? { kind: 'page', id: current.pageId, title: current.title || homePage?.title || '' }
       : null
   );
@@ -94,7 +101,9 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
   const Title = (
     <div className="flex items-center justify-between gap-3 mt-2 mb-4">
       <h1 className="text-base font-semibold text-ink-2">Pages</h1>
-      {hasLexicon && <LexiconLink pagesUrl={pagesUrl} classSlug={classSlug} />}
+      {hasLexicon && (
+        <LexiconLink pagesUrl={pagesUrl} classSlug={classSlug} roleCeiling={roleCeiling} />
+      )}
     </div>
   );
 
@@ -117,10 +126,11 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
             title={current?.title || homePage.title}
             openTarget={openTarget}
             onNav={onNav}
+            onLexicon={onLexicon}
             homeRef={homePage.id}
             homeTitle={homePage.title}
             autoHeight
-            roleCeiling={rolePath === '/assistant' ? 'ASSISTANT' : 'STUDENT'}
+            roleCeiling={roleCeiling}
           />
         </div>
       </div>

@@ -15,6 +15,8 @@ import {
   type VideoOptions,
 } from '@classmoji/ui-components/media-options';
 
+import { useDialogKeys } from '~/components/ui/useDialogKeys.ts';
+
 import {
   MediaLibraryList,
   type MediaLibraryItem,
@@ -176,41 +178,6 @@ export function PageMediaProvider({
       )}
     </PageMediaContext.Provider>
   );
-}
-
-/**
- * Escape to close and Tab kept inside the panel — the pages app's hand-rolled
- * dialog idiom (see `ConfirmDialog`), shared by the two dialogs here.
- */
-function useDialogKeys(panelRef: React.RefObject<HTMLDivElement | null>, onClose: () => void) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onClose();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const panel = panelRef.current;
-      if (!panel) return;
-      const focusable = panel.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled])'
-      );
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const active = document.activeElement;
-      if (event.shiftKey && (active === first || !panel.contains(active))) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (active === last || !panel.contains(active))) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [panelRef, onClose]);
 }
 
 /**

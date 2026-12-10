@@ -376,14 +376,29 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
         })
       )
     ).toEqual({ code: 'NOT_FOUND', otherClassroom: undefined });
+    // A delete answers both alike, `otherClassroom` marking the foreign one.
     expect(
       await lexicon.deleteTerm({
         classroomId: X.classroomId,
         termId: scopeY,
         actor: actor(X.owner),
       })
-    ).toMatchObject({
+    ).toEqual({
       deleted: false,
+      usedOnPages: 0,
+      otherClassroom: true,
+      audit: { written: 0, missed: 0 },
+    });
+    expect(
+      await lexicon.deleteTerm({
+        classroomId: X.classroomId,
+        termId: randomUUID(),
+        actor: actor(X.owner),
+      })
+    ).toEqual({
+      deleted: false,
+      usedOnPages: 0,
+      audit: { written: 0, missed: 0 },
     });
     expect(await prisma.lexiconTerm.count({ where: { id: scopeY } })).toBe(1);
 
@@ -579,6 +594,63 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
     ).toEqual(['Hoisting']);
   });
 
+  it('an owner clamped to STUDENT (the Lexicon page under the host’s ceiling) sees a student’s lexicon', async () => {
+    const term = await lexicon.createTerm({
+      classroomId: X.classroomId,
+      input: {
+        term: `Clamped ${suite}`,
+        definition: 'd',
+        module_id: X.hiddenModule,
+      },
+      actor: null,
+    });
+    await lexicon.recordTermUses({
+      classroomId: X.classroomId,
+      pageId: X.publishedPage,
+      // The page keeps the mark the other cases read.
+      blocks: marked(closureId, term.id),
+    });
+    await lexicon.recordTermUses({
+      classroomId: X.classroomId,
+      pageId: X.draftPage,
+      blocks: marked(term.id),
+    });
+    const viewOf = async (viewer: lexicon.LexiconViewer) =>
+      (
+        await lexicon.listTerms({
+          classroomId: X.classroomId,
+          viewer,
+          userId: X.owner,
+        })
+      ).terms.find(t => t.id === term.id);
+
+    const clamped = await viewerOf(X.owner, X, 'STUDENT');
+    expect(clamped).toMatchObject({
+      role: 'STUDENT',
+      canWrite: false,
+      seesDrafts: false,
+    });
+    const asStudent = await viewOf(clamped);
+    expect(asStudent?.pages.map(p => p.id)).toEqual([X.publishedPage]);
+    expect(asStudent?.module).toBeNull();
+
+    // Unclamped, the same owner sees the draft page and the unpublished module.
+    const asOwner = await viewOf(await viewerOf(X.owner));
+    expect(asOwner?.pages.map(p => p.id).sort()).toEqual([X.publishedPage, X.draftPage].sort());
+    expect(asOwner?.module).toEqual({ id: X.hiddenModule, title: 'Week 9 x' });
+
+    await lexicon.deleteTerm({
+      classroomId: X.classroomId,
+      termId: term.id,
+      actor: null,
+    });
+    await lexicon.recordTermUses({
+      classroomId: X.classroomId,
+      pageId: X.draftPage,
+      blocks: [],
+    });
+  });
+
   it("lets a page save add a mark of its own classroom's term only (assertTermMarksAddable)", async () => {
     const add = (classroomId: string, incoming: unknown, held: unknown = null) =>
       lexicon.assertTermMarksAddable({ classroomId, incoming, held });
@@ -654,8 +726,25 @@ describe.skipIf(!RUN)('lexicon.service (integration)', () => {
       actor: null,
     });
     expect(await lexicon.hasTerms({ classroomId: empty.classroomId })).toBe(true);
-    await lexicon.deleteTerm({ classroomId: empty.classroomId, termId: t.id, actor: null });
+    expect(await lexicon.countTerms({ classroomId: empty.classroomId })).toBe(1);
+    await lexicon.deleteTerm({
+      classroomId: empty.classroomId,
+      termId: t.id,
+      actor: null,
+    });
     expect(await lexicon.hasTerms({ classroomId: empty.classroomId })).toBe(false);
+    expect(await lexicon.countTerms({ classroomId: empty.classroomId })).toBe(0);
+  });
+
+  it("lists a classroom's modules for the term form: drafts included, in order, that classroom's only", async () => {
+    expect(await lexicon.moduleChoices({ classroomId: X.classroomId })).toEqual([
+      { id: X.publishedModule, title: 'Week 1 x' },
+      { id: X.hiddenModule, title: 'Week 9 x' },
+    ]);
+    expect((await lexicon.moduleChoices({ classroomId: Y.classroomId })).map(m => m.id)).toEqual([
+      Y.publishedModule,
+      Y.hiddenModule,
+    ]);
   });
 
   it('searches term, other names and definition as plain text, A to Z', async () => {

@@ -28,6 +28,11 @@ import { useEffect, useRef } from 'react';
  * Focus goes to the DISMISSING button on open, not the confirming one. A
  * stray Return keypress arriving a frame after the dialog mounts should cancel
  * a deletion, never complete one.
+ *
+ * `error` is the last try's sentence, shown under the body (the dialog stays
+ * open). Inside the webapp's auto-height frame, where "fixed" spans the whole
+ * tall document, the box sits in the part the host shows
+ * (`--embed-viewport-top`).
  */
 export function ConfirmDialog({
   open,
@@ -37,6 +42,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   variant = 'primary',
   busy = false,
+  error = null,
   onConfirm,
   onCancel,
 }: {
@@ -48,6 +54,8 @@ export function ConfirmDialog({
   cancelLabel?: string;
   variant?: 'primary' | 'danger';
   busy?: boolean;
+  /** Why the last try failed, or null. */
+  error?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -95,7 +103,7 @@ export function ConfirmDialog({
   const paragraphs = Array.isArray(body) ? body : [body];
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 [:root[data-auto-height]_&]:items-start [:root[data-auto-height]_&]:pt-[calc(var(--embed-viewport-top,0px)+48px)]">
       <div
         className="absolute inset-0 bg-black/40"
         onClick={onCancel}
@@ -122,6 +130,11 @@ export function ConfirmDialog({
                 {paragraph}
               </p>
             ))}
+            {error ? (
+              <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+                {error}
+              </p>
+            ) : null}
           </div>
         </div>
         <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-3 dark:border-gray-700">

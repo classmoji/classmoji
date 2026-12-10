@@ -22,6 +22,7 @@ import {
   buildLexiconNavMessage,
   buildNavMessage,
   termAnchorId,
+  termIdFromHash,
   resolveEmbedParentOrigin,
   resolveNavGridHref,
 } from '../../app/routes/$classroomSlug/embedBridge.ts';
@@ -273,6 +274,32 @@ test.describe('the cover message and coverHost', () => {
 });
 
 test.describe('the Lexicon page in the frame', () => {
+  test('a term anchor and its hash read back as the same id', () => {
+    const id = '0b6d7a52-3c1e-4d8f-9a2b-6f1e2d3c4b5a';
+    expect(termIdFromHash(`#${termAnchorId(id)}`)).toBe(id);
+    expect(termIdFromHash(`#${encodeURIComponent(termAnchorId(id))}`)).toBe(id);
+    expect(termIdFromHash(termAnchorId(id))).toBe(id);
+    // The href the page's links build reads back too.
+    const href = buildEmbeddedLexiconHref('cs52', 'embed=true', id);
+    expect(termIdFromHash(href.slice(href.indexOf('#')))).toBe(id);
+  });
+
+  test('a hash that names no term is null, never an error', () => {
+    for (const hash of [
+      '',
+      '#',
+      '#term-',
+      '#top',
+      '#terms-abc',
+      '#%',
+      '#term-%E0%A4',
+      '#%E0%A4%A',
+    ]) {
+      expect(() => termIdFromHash(hash), hash).not.toThrow();
+      expect(termIdFromHash(hash), hash).toBeNull();
+    }
+  });
+
   test('its nav message is its own type, so a host never takes it for a page', () => {
     const message = buildLexiconNavMessage({ classroomSlug: 'cs52' });
     expect(message).toEqual({

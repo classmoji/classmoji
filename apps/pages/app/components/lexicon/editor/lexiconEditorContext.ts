@@ -7,8 +7,9 @@ import type { EditorLexicon, LexiconCard, LexiconCards, LexiconModuleOption } fr
  * The page editor's lexicon: the class's terms (the loader's plus those
  * written in this visit, replaced by the class's whole list whenever it is
  * loaded again: as the Define panel opens, and when a save is refused for a
- * term mark), the class's modules (for a term's module), whether this editor
- * may define terms, and the Define panel's open request.
+ * term mark; an answer that is not the whole list is merged in instead), the
+ * class's modules (for a term's module), whether this editor may define
+ * terms, and the Define panel's open request.
  *
  * Handed down by context: the formatting toolbar is passed to BlockNote by
  * reference (`PageFormattingToolbar`), so its Define button reads it here.
@@ -31,11 +32,13 @@ export interface LexiconEditorValue {
   /** Merge cards the API sent for a write. */
   upsert: (cards: LexiconCard | readonly LexiconCard[]) => void;
   /**
-   * Load the class's whole list again. It replaces the terms here, so a term
-   * deleted elsewhere stops resolving (its marks draw as plain text); a term
-   * written here while the list was on its way stays. Resolves with the terms
-   * now in effect, or null when the list could not be loaded or this editor
-   * may not load it (what is here is kept).
+   * Load the class's whole list again. The whole list (`complete`) replaces
+   * the terms here, so a term deleted elsewhere stops resolving (its marks
+   * draw as plain text); a term written here while the list was on its way
+   * stays. Resolves with the terms now in effect, or null when the list could
+   * not be loaded, this editor may not load it (what is here is kept), or the
+   * answer was not the whole list (its terms are merged in, none removed, and
+   * no term can be taken for deleted).
    */
   refresh: () => Promise<LexiconCards | null>;
   request: DefineRequest | null;
@@ -101,7 +104,13 @@ export function useLexiconEditorState(
       const written = new Map<string, LexiconCard>();
       writtenDuringRefresh.current = written;
       inFlight.current = listLexiconTerms(apiBase, pageId)
-        .then(list => {
+        .then(({ terms: list, complete }) => {
+          if (!complete) {
+            // Only some of the terms (a server that caps the list): add them,
+            // drop nothing.
+            setTerms(prev => ({ ...prev, ...cardsOf(list), ...Object.fromEntries(written) }));
+            return null;
+          }
           const next = cardsOf(list);
           for (const [id, card] of written) next[id] = card;
           setTerms(next);

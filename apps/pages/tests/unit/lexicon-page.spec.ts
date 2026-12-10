@@ -15,7 +15,6 @@ import { canMutateClassroom } from '@classmoji/auth/predicates';
 import { resolveSiteRequest, type SiteHostConfig } from '../../server/siteHost.ts';
 
 import {
-  LEXICON_PAGE_TOOL,
   loadLexiconPage,
   type LexiconPageDeps,
   type LexiconPageTerm,
@@ -139,7 +138,7 @@ function setup(over: Partial<Pick<State, 'status'>> = {}) {
         }),
       ];
     },
-    listModules: async ({ id }) => (id === X ? [WEEK1, DRAFT_MODULE, WEEK2] : []),
+    listModules: async classroomId => (classroomId === X ? [WEEK1, DRAFT_MODULE, WEEK2] : []),
     async recordMemberOrNonMemberRefusal(_request, caller, row) {
       state.refusals.push({ caller, row });
     },
@@ -240,7 +239,8 @@ test.describe('the Lexicon page loader: who opens it', () => {
     expect(state.refusals).toEqual([
       {
         caller: { userId: 'teacher-y', classroom: { id: X }, role: null },
-        row: { tool: LEXICON_PAGE_TOOL, reason: 'role' },
+        // The standard daily non-member row: the tool names only a failed write's log.
+        row: { tool: 'pages.lexicon', reason: 'role' },
       },
     ]);
     expect(state.listed).toEqual([]);

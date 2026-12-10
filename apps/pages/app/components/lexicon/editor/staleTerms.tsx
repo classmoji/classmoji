@@ -1,6 +1,8 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { addedTermMarks } from '@classmoji/utils';
 
 import { ConfirmDialog } from '~/components/forms/ConfirmDialog.tsx';
+import { listJoin } from '~/utils/listText.ts';
 import type { LexiconCards } from '../types.ts';
 import type { LexiconEditorValue } from './lexiconEditorContext.ts';
 import {
@@ -14,8 +16,9 @@ import {
  * What became of a save refused for a term mark:
  * - `removed`: the person took the marks of deleted terms off; save again.
  * - `declined`: they kept them; the page stays unsaved.
- * - `unavailable`: no such mark was found (the list could not be loaded, this
- *   editor may not load it, or every mark still names a term), so the
+ * - `unavailable`: no such mark was found (the list could not be loaded or
+ *   was not the whole list, this editor may not load it, there is no save
+ *   baseline, or every mark this save adds still names a term), so the
  *   server's sentence is all there is to show.
  */
 export type StaleTermOutcome = 'removed' | 'declined' | 'unavailable';
@@ -28,39 +31,66 @@ export function namedWords(words: readonly MarkedWord[]): string {
   const quoted = unique.slice(0, WORDS_NAMED).map(text => `“${text}”`);
   const more = unique.length - quoted.length;
   if (more > 0) return `${quoted.join(', ')} and ${more} more`;
-  if (quoted.length <= 1) return quoted.join('');
-  return `${quoted.slice(0, -1).join(', ')} and ${quoted[quoted.length - 1]}`;
+  return listJoin(quoted);
 }
 
 /**
+ * The term ids a save adds: the `term` values the editor's document carries
+ * that `baseline` (the document the last successful save or load holds) does
+ * not, by the server's own rule (`addedTermMarks`). Only these can refuse a
+ * save; an older mark naming a deleted term is not one of them.
+ */
+function addedTermIds(document: unknown, baseline: unknown): Set<string> {
+  return new Set(
+    addedTermMarks(document, baseline).filter((value): value is string => typeof value === 'string')
+  );
+}
+
+/**
+ * Recover from a save refused for a term mark, given the editor's save
+ * baseline (the block document the last successful save or load holds; null
+ * when there is none yet).
+ */
+export type RecoverUnknownTerms = (baseline: unknown) => Promise<StaleTermOutcome>;
+
+/**
  * After a save is refused for a term mark (a term deleted since the page was
- * opened): load the class's whole list again, find the words still marked
- * with a term that is not in it, and ask whether to take those marks off.
- * Nothing is removed unless the list loaded and the person confirms; the
- * words themselves stay.
+ * opened): load the class's whole list again, find the words this save marks
+ * anew (against `baseline`) with a term that is not in it, and ask whether to
+ * take those marks off. Older marks stay as they are, whatever they name.
+ * Nothing is removed unless the whole list loaded and the person confirms;
+ * the words themselves stay.
  */
 export function useStaleTermRecovery(
-  editor: TermMarkEditor,
+  editor: TermMarkEditor & { readonly document: unknown },
   refresh: LexiconEditorValue['refresh']
-): { recover: () => Promise<StaleTermOutcome>; dialog: ReactNode } {
+): { recover: RecoverUnknownTerms; dialog: ReactNode } {
   const [words, setWords] = useState<MarkedWord[] | null>(null);
-  const pending = useRef<{ terms: LexiconCards; settle: (outcome: StaleTermOutcome) => void } | null>(
-    null
-  );
+  const pending = useRef<{
+    resolves: (termId: string) => boolean;
+    settle: (outcome: StaleTermOutcome) => void;
+  } | null>(null);
 
-  const recover = useCallback(async (): Promise<StaleTermOutcome> => {
-    // A second refusal while the question is open answers the same question.
-    pending.current?.settle('declined');
-    pending.current = null;
-    const terms = await refresh();
-    if (!terms) return 'unavailable';
-    const found = unresolvedTermMarks(editor.prosemirrorState, id => Object.hasOwn(terms, id));
-    if (found.length === 0) return 'unavailable';
-    return new Promise<StaleTermOutcome>(resolve => {
-      pending.current = { terms, settle: resolve };
-      setWords(found);
-    });
-  }, [editor, refresh]);
+  const recover = useCallback(
+    async (baseline: unknown): Promise<StaleTermOutcome> => {
+      // A second refusal while the question is open answers the same question.
+      pending.current?.settle('declined');
+      pending.current = null;
+      if (baseline === null || baseline === undefined) return 'unavailable';
+      const terms: LexiconCards | null = await refresh();
+      if (!terms) return 'unavailable';
+      // A mark resolves unless this save adds it and its term is gone.
+      const added = addedTermIds(editor.document, baseline);
+      const resolves = (id: string) => !added.has(id) || Object.hasOwn(terms, id);
+      const found = unresolvedTermMarks(editor.prosemirrorState, resolves);
+      if (found.length === 0) return 'unavailable';
+      return new Promise<StaleTermOutcome>(resolve => {
+        pending.current = { resolves, settle: resolve };
+        setWords(found);
+      });
+    },
+    [editor, refresh]
+  );
 
   const settle = useCallback(
     (outcome: StaleTermOutcome) => {
@@ -70,7 +100,7 @@ export function useStaleTermRecovery(
       if (!open) return;
       if (outcome === 'removed') {
         // Read the document again: the person may have typed meanwhile.
-        const removed = removeUnresolvedTermMarks(editor, id => Object.hasOwn(open.terms, id));
+        const removed = removeUnresolvedTermMarks(editor, open.resolves);
         open.settle(removed > 0 ? 'removed' : 'unavailable');
         return;
       }

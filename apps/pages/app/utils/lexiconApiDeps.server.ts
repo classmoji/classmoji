@@ -5,10 +5,9 @@ import {
   recordRefusal,
 } from '@classmoji/auth/refusal-audit';
 import type { Role } from '@classmoji/database/client';
-import { isTermId } from '@classmoji/utils';
 
 import { pageMutationBlocked } from './auth.server.ts';
-import { ClassmojiService, getAuthSession, prisma } from './db.server.ts';
+import { ClassmojiService, getAuthSession } from './db.server.ts';
 import type {
   LexiconApiDeps,
   LexiconApiPage,
@@ -72,25 +71,7 @@ export function lexiconApiDeps(): LexiconApiDeps {
         (await ClassmojiService.lexicon.updateTerm({ classroomId, termId, input, actor })).term
       ),
 
-    async deleteTerm({ classroomId, termId, actor }) {
-      const { deleted, usedOnPages } = await ClassmojiService.lexicon.deleteTerm({
-        classroomId,
-        termId,
-        actor,
-      });
-      if (deleted || !isTermId(termId)) return { deleted, usedOnPages };
-      // Nothing deleted: one id-only read, on this path only, tells another
-      // classroom's term (recorded) from a missing one.
-      const row = await prisma.lexiconTerm.findUnique({
-        where: { id: termId },
-        select: { classroom_id: true },
-      });
-      return {
-        deleted: false,
-        usedOnPages: 0,
-        otherClassroom: Boolean(row && row.classroom_id !== classroomId),
-      };
-    },
+    deleteTerm: args => ClassmojiService.lexicon.deleteTerm(args),
 
     setKnown: args => ClassmojiService.lexicon.setKnown(args),
 

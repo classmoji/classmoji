@@ -218,7 +218,7 @@ interface Fakes {
   commentViewers: boolean[];
   /** The `lexiconCards` calls: viewer (null or canKnow) and user. */
   lexiconAsked: Array<{ viewer: unknown; userId: string | null }>;
-  /** The classroom slugs the editor loader listed modules for. */
+  /** The classrooms the editor loader listed modules for. */
   modulesAsked: string[];
 }
 const fakes: Fakes = {
@@ -352,18 +352,12 @@ export const ClassmojiService = {
     listCards: async ({ classroomId }) => classroomId === d().PAGES[0].classroom_id
       ? [{ id: d().TERM_X, term: 'Closure', aliases: [], definition: 'd', example: null, moduleTitle: null, related: [] }]
       : [],
-  },
-  // The classroom's modules in display order, drafts included (another
-  // classroom's slug finds only its own).
-  module: {
-    findByClassroomSlug: async slug => {
-      f().modulesAsked.push(slug);
-      const classroomId = Object.values(d().SITES).find(s => s.classroom.slug === slug)?.classroom_id;
+    // The classroom's modules in display order, drafts included (another
+    // classroom finds only its own).
+    moduleChoices: async ({ classroomId }) => {
+      f().modulesAsked.push(classroomId);
       return classroomId === d().PAGES[0].classroom_id
-        ? [
-            { id: 'mod-1', title: 'Week 1', classroom_id: classroomId, is_published: true, position: 0 },
-            { id: 'mod-2', title: 'Week 2 (draft)', classroom_id: classroomId, is_published: false, position: 1 },
-          ]
+        ? [{ id: 'mod-1', title: 'Week 1' }, { id: 'mod-2', title: 'Week 2 (draft)' }]
         : [];
     },
   },
@@ -1769,7 +1763,7 @@ test.describe('the class lexicon: cards, "Know it" and the editor’s terms', ()
         { id: 'mod-2', title: 'Week 2 (draft)' },
       ],
     });
-    expect(fakes.modulesAsked).toEqual(['cs52']);
+    expect(fakes.modulesAsked).toEqual([X]);
     expect('lexicon' in (await appPage('student-x'))).toBe(false);
     // A pending teacher edits (any invite state) but may not define terms:
     // no modules, and none are read.

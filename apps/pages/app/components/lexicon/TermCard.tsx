@@ -21,6 +21,42 @@ export function BookIcon({ size = 14 }: { size?: number }) {
   );
 }
 
+/**
+ * The "Know it" tick: a toggle button with its box, in the reader's card and
+ * sheet and on the Lexicon page. `label` names the term where several ticks
+ * share a screen; `title` says why it is inert.
+ */
+export function KnowToggle({
+  known,
+  onToggle,
+  disabled = false,
+  label,
+  title,
+}: {
+  known: boolean;
+  onToggle: () => void;
+  disabled?: boolean;
+  label?: string;
+  title?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className="lx-know"
+      aria-pressed={known}
+      aria-label={label}
+      title={title}
+      disabled={disabled}
+      onClick={onToggle}
+    >
+      <span className="lx-know-box" aria-hidden="true">
+        {known ? '✓' : ''}
+      </span>
+      Know it
+    </button>
+  );
+}
+
 export interface TermCardBodyProps {
   card: LexiconCard;
   /**
@@ -112,18 +148,7 @@ export function TermCardBody({
       {know || openHref ? (
         <div className="lx-card-foot">
           {know ? (
-            <button
-              type="button"
-              className="lx-know"
-              aria-pressed={know.known}
-              disabled={know.disabled}
-              onClick={know.onToggle}
-            >
-              <span className="lx-know-box" aria-hidden="true">
-                {know.known ? '✓' : ''}
-              </span>
-              Know it
-            </button>
+            <KnowToggle known={know.known} disabled={know.disabled} onToggle={know.onToggle} />
           ) : null}
           {openHref ? (
             <a className="lx-card-open" href={openHref}>

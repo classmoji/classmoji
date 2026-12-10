@@ -8,6 +8,7 @@ export {
   buildViewportMessage,
   inAppPageUrl,
   lexiconPageUrl,
+  LEXICON_TITLE,
   originOf,
   readPagesMessage,
   resolveOpenTarget,
@@ -17,6 +18,7 @@ export {
 } from './pageLinks';
 export type {
   PageNavMessage,
+  LexiconNavMessage,
   PageEscMessage,
   PageCoverMessage,
   PageHeightMessage,

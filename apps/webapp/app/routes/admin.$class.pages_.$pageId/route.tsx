@@ -15,6 +15,7 @@ import {
   nearestScroller,
   originOf,
   readPagesMessage,
+  LEXICON_TITLE,
   type PageNavMessage,
 } from '~/components/features/pages';
 import type { Route } from './+types/route';
@@ -223,7 +224,13 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   pageIdRef.current = page.id;
   const [current, setCurrent] = useState({ pageId: page.id, title: page.title });
   useEffect(() => setCurrent({ pageId: page.id, title: page.title }), [page.id, page.title]);
-  useAskMojiViewing({ kind: 'page', id: current.pageId, title: current.title });
+  // Set while the frame shows the class's Lexicon page (`lexicon-nav`), which
+  // is no page: the header names it and drops the page's own controls (its
+  // status, menu switch, dates and links) until the frame is on a page again.
+  const [lexiconTitle, setLexiconTitle] = useState<string | null>(null);
+  useEffect(() => setLexiconTitle(null), [page.id]);
+  const onLexicon = lexiconTitle !== null;
+  useAskMojiViewing(onLexicon ? null : { kind: 'page', id: current.pageId, title: current.title });
 
   // The page's cover, drawn behind the whole screen's chrome. The editor frame
   // owns it (add, change, reposition, remove) and sends it out.
@@ -313,8 +320,14 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         scroller.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
         return;
       }
+      if (message.type === 'classmoji:lexicon-nav') {
+        setLexiconTitle(message.title || LEXICON_TITLE);
+        setCover(null);
+        return;
+      }
       if (message.type !== 'classmoji:page-nav') return;
       const nav = message as PageNavMessage;
+      setLexiconTitle(null);
       setCurrent(previous => ({ pageId: nav.pageId, title: nav.title || previous.title }));
       // Another page, opened by a link inside the editor: this route follows it,
       // so its loader reloads the header (status, menu switch, dates) for that
@@ -453,11 +466,13 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               )}
               <span className="text-ink-3">/</span>
               <span className="font-semibold text-ink-1 truncate max-w-[28rem]">
-                {current.title}
+                {lexiconTitle ?? current.title}
               </span>
-              <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
-                {STATUS_TAG[status].label}
-              </Tag>
+              {!onLexicon && (
+                <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
+                  {STATUS_TAG[status].label}
+                </Tag>
+              )}
             </nav>
             {recentViewers && recentViewers.viewers.length >= 2 && (
               <div className="hidden sm:flex shrink-0 pt-1.5">
@@ -470,94 +485,96 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
           </div>
 
           {/* Meta line, as on a repository's detail page */}
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
-            {page.createdBy && (
+          {!onLexicon && (
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
+              {page.createdBy && (
+                <span>
+                  Created by <span className="text-ink-1 font-medium">{page.createdBy}</span>
+                </span>
+              )}
               <span>
-                Created by <span className="text-ink-1 font-medium">{page.createdBy}</span>
+                Updated{' '}
+                <span className="text-ink-1 font-medium">
+                  {dayjs(page.updatedAt).format('MMM D, YYYY, h:mm A')}
+                </span>
               </span>
-            )}
-            <span>
-              Updated{' '}
-              <span className="text-ink-1 font-medium">
-                {dayjs(page.updatedAt).format('MMM D, YYYY, h:mm A')}
+              <span className="inline-flex items-center gap-2">
+                Status
+                <Select
+                  value={status}
+                  size="small"
+                  aria-label="Page status"
+                  classNames={{ popup: { root: 'cm-cover-popup' } }}
+                  style={{ width: 110 }}
+                  onChange={value => update('status', value)}
+                  options={[
+                    {
+                      value: 'draft',
+                      label: (
+                        <span className="flex items-center gap-1">
+                          <IconEyeOff size={14} /> Draft
+                        </span>
+                      ),
+                    },
+                    {
+                      value: 'private',
+                      label: (
+                        <span className="flex items-center gap-1">
+                          <IconLock size={14} /> Private
+                        </span>
+                      ),
+                    },
+                    {
+                      value: 'public',
+                      label: (
+                        <span className="flex items-center gap-1">
+                          <IconWorld size={14} /> Public
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
               </span>
-            </span>
-            <span className="inline-flex items-center gap-2">
-              Status
-              <Select
-                value={status}
-                size="small"
-                aria-label="Page status"
-                classNames={{ popup: { root: 'cm-cover-popup' } }}
-                style={{ width: 110 }}
-                onChange={value => update('status', value)}
-                options={[
-                  {
-                    value: 'draft',
-                    label: (
-                      <span className="flex items-center gap-1">
-                        <IconEyeOff size={14} /> Draft
-                      </span>
-                    ),
-                  },
-                  {
-                    value: 'private',
-                    label: (
-                      <span className="flex items-center gap-1">
-                        <IconLock size={14} /> Private
-                      </span>
-                    ),
-                  },
-                  {
-                    value: 'public',
-                    label: (
-                      <span className="flex items-center gap-1">
-                        <IconWorld size={14} /> Public
-                      </span>
-                    ),
-                  },
-                ]}
-              />
-            </span>
-            <span className="inline-flex items-center gap-2">
-              Student menu
-              <Switch
-                size="small"
-                aria-label="Show in the student menu"
-                checked={showInStudentMenu}
-                onChange={checked => update('show_in_student_menu', checked)}
-              />
-            </span>
-            {page.linkedTo.length > 0 && (
-              <Dropdown
-                trigger={['click']}
-                placement="bottomLeft"
-                menu={{
-                  items: page.linkedTo.map(target => ({
-                    key: `${target.type}:${target.id}`,
-                    label: target.title,
-                  })),
-                  onClick: ({ key }) => {
-                    const target = page.linkedTo.find(t => `${t.type}:${t.id}` === key);
-                    if (!target) return;
-                    const href =
-                      target.type === 'repository'
-                        ? `/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(target.title)}`
-                        : `/${rolePrefix}/${classSlug}/assignments/${target.id}`;
-                    navigate(href);
-                  },
-                }}
-              >
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+              <span className="inline-flex items-center gap-2">
+                Student menu
+                <Switch
+                  size="small"
+                  aria-label="Show in the student menu"
+                  checked={showInStudentMenu}
+                  onChange={checked => update('show_in_student_menu', checked)}
+                />
+              </span>
+              {page.linkedTo.length > 0 && (
+                <Dropdown
+                  trigger={['click']}
+                  placement="bottomLeft"
+                  menu={{
+                    items: page.linkedTo.map(target => ({
+                      key: `${target.type}:${target.id}`,
+                      label: target.title,
+                    })),
+                    onClick: ({ key }) => {
+                      const target = page.linkedTo.find(t => `${t.type}:${t.id}` === key);
+                      if (!target) return;
+                      const href =
+                        target.type === 'repository'
+                          ? `/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(target.title)}`
+                          : `/${rolePrefix}/${classSlug}/assignments/${target.id}`;
+                      navigate(href);
+                    },
+                  }}
                 >
-                  Linked to
-                  <IconChevronDown size={13} className="shrink-0" />
-                </button>
-              </Dropdown>
-            )}
-          </div>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+                  >
+                    Linked to
+                    <IconChevronDown size={13} className="shrink-0" />
+                  </button>
+                </Dropdown>
+              )}
+            </div>
+          )}
         </div>
 
         {fetcher.data?.error && (
@@ -594,7 +611,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               key={`${framePageId}:${theme}`}
               ref={frameRef}
               src={src}
-              title={current.title || 'Page'}
+              title={(lexiconTitle ?? current.title) || 'Page'}
               // Cross-origin frames need this for the code blocks' Copy buttons.
               allow="clipboard-write"
               onLoad={() => setLoaded(true)}

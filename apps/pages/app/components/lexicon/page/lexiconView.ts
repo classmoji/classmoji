@@ -1,3 +1,5 @@
+import { plural } from '~/utils/listText.ts';
+
 /**
  * What the Lexicon page shows, as plain functions of the terms and the
  * reader's choices (search, module, letter, "Still learning", "Not on any
@@ -105,10 +107,6 @@ export function studyDeck<T extends ViewTerm>(
     term => (!moduleId || term.module?.id === moduleId) && (again || !known(term.id))
   );
 }
-
-/** "1 term", "3 terms". */
-export const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count} ${count === 1 ? one : many}`;
 
 /** The line under the title. */
 export function summaryLine({

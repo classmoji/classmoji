@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   INITIAL_PEEK_STATE,
+  LEXICON_TITLE,
   buildEmbedUrl,
   inAppPageUrl,
   lexiconPageUrl,
@@ -107,6 +108,16 @@ describe('lexiconPageUrl', () => {
   it("is the class's Lexicon page on the pages host, whatever the trailing slash", () => {
     expect(lexiconPageUrl(PAGES_URL, 'cs52')).toBe(`${PAGES_ORIGIN}/cs52/lexicon`);
     expect(lexiconPageUrl(`${PAGES_URL}/`, 'cs 52')).toBe(`${PAGES_ORIGIN}/cs%2052/lexicon`);
+  });
+
+  it("carries the view's role ceiling, as the docked reader does", () => {
+    expect(lexiconPageUrl(PAGES_URL, 'cs52', 'STUDENT')).toBe(
+      `${PAGES_ORIGIN}/cs52/lexicon?roleCeiling=STUDENT`
+    );
+    expect(lexiconPageUrl(PAGES_URL, 'cs52', 'ASSISTANT')).toBe(
+      `${PAGES_ORIGIN}/cs52/lexicon?roleCeiling=ASSISTANT`
+    );
+    expect(lexiconPageUrl(PAGES_URL, 'cs52', undefined)).toBe(`${PAGES_ORIGIN}/cs52/lexicon`);
   });
 });
 
@@ -228,6 +239,59 @@ describe('readPagesMessage', () => {
       pageSlug: null,
       title: '',
     });
+  });
+});
+
+describe('the Lexicon nav message', () => {
+  const frameWindow = { name: 'frame' };
+  const ctx = { pagesOrigin: PAGES_ORIGIN, frameWindow, classSlug: 'cs52' };
+  const lexiconNav = { type: 'classmoji:lexicon-nav', classroomSlug: 'cs52', title: 'Lexicon' };
+
+  it('accepts it from the pages origin, our own frame and this classroom', () => {
+    expect(
+      readPagesMessage({ origin: PAGES_ORIGIN, data: lexiconNav, source: frameWindow }, ctx)
+    ).toEqual(lexiconNav);
+  });
+
+  it('refuses it from another origin, another window or another classroom', () => {
+    expect(
+      readPagesMessage(
+        { origin: 'https://evil.example', data: lexiconNav, source: frameWindow },
+        ctx
+      )
+    ).toBeNull();
+    expect(
+      readPagesMessage({ origin: PAGES_ORIGIN, data: lexiconNav, source: { name: 'other' } }, ctx)
+    ).toBeNull();
+    expect(
+      readPagesMessage(
+        {
+          origin: PAGES_ORIGIN,
+          data: { ...lexiconNav, classroomSlug: 'other' },
+          source: frameWindow,
+        },
+        ctx
+      )
+    ).toBeNull();
+  });
+
+  it('needs a classroom, and names the Lexicon when it sends no title', () => {
+    expect(
+      readPagesMessage(
+        { origin: PAGES_ORIGIN, data: { type: 'classmoji:lexicon-nav' }, source: frameWindow },
+        ctx
+      )
+    ).toBeNull();
+    expect(
+      readPagesMessage(
+        {
+          origin: PAGES_ORIGIN,
+          data: { type: 'classmoji:lexicon-nav', classroomSlug: 'cs52', title: 7 },
+          source: frameWindow,
+        },
+        ctx
+      )
+    ).toEqual({ type: 'classmoji:lexicon-nav', classroomSlug: 'cs52', title: LEXICON_TITLE });
   });
 });
 

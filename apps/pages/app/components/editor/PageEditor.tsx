@@ -92,7 +92,7 @@ import { LexiconEditorLayer } from '~/components/lexicon/editor/LexiconEditorLay
 import { termPasteExtension } from '~/components/lexicon/editor/termPaste.ts';
 import {
   useStaleTermRecovery,
-  type StaleTermOutcome,
+  type RecoverUnknownTerms,
 } from '~/components/lexicon/editor/staleTerms.tsx';
 
 import '~/styles/page-sections.css';
@@ -136,11 +136,12 @@ export interface PageEditorHandle {
   getContent: () => unknown;
   getMarkdown?: () => string;
   /**
-   * After a save refused for a term mark: find the words marked with a term
-   * no longer in the class's lexicon and ask whether to unmark them
-   * (`useStaleTermRecovery`). `removed` means save again.
+   * After a save refused for a term mark: find the words this save marks,
+   * against the save baseline given, with a term no longer in the class's
+   * lexicon and ask whether to unmark them (`useStaleTermRecovery`).
+   * `removed` means save again.
    */
-  recoverUnknownTerms?: () => Promise<StaleTermOutcome>;
+  recoverUnknownTerms?: RecoverUnknownTerms;
 }
 
 /**

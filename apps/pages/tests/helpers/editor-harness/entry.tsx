@@ -112,8 +112,10 @@ function Page() {
   (window as unknown as { __content: () => unknown }).__content = () =>
     editorRef.current?.getContent();
   // What the page route calls after a save refused for a term mark.
-  (window as unknown as { __recoverUnknownTerms: () => Promise<unknown> }).__recoverUnknownTerms =
-    () => editorRef.current!.recoverUnknownTerms!();
+  // `baseline`: the document the last save or load held (the route's save baseline).
+  (
+    window as unknown as { __recoverUnknownTerms: (baseline: unknown) => Promise<unknown> }
+  ).__recoverUnknownTerms = baseline => editorRef.current!.recoverUnknownTerms!(baseline);
   (window as unknown as { __rerender: () => void }).__rerender = () => setRenders(n => n + 1);
   // With live editing the page route re-renders the editor on every awareness
   // change (the collab session's peers, `useCollabSession`): the cursor moves,

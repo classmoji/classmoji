@@ -1,9 +1,10 @@
 import { Link } from 'react-router';
+import { IconPencil, IconTrash } from '@tabler/icons-react';
 
 import { termAnchorId } from '~/routes/$classroomSlug/embedBridge.ts';
+import { KnowToggle } from '../TermCard.tsx';
 import type { LexiconPageAccess, LexiconPageTerm } from './types.ts';
 
-import { PenIcon, TrashIcon } from './icons.tsx';
 import { groupByLetter } from './lexiconView.ts';
 
 export interface TermControls {
@@ -13,7 +14,6 @@ export interface TermControls {
   /** Why "Know it" is inert, or null when it works. */
   knowBlocked: string | null;
   known: (termId: string) => boolean;
-  knowPending: (termId: string) => boolean;
   onToggleKnown: (termId: string) => void;
   onEdit: (term: LexiconPageTerm) => void;
   onDelete: (term: LexiconPageTerm) => void;
@@ -27,23 +27,14 @@ export interface TermControls {
 
 /** The "Know it" tick (theirs only), drawn for a reader who keeps one. */
 function KnowButton({ term, controls }: { term: LexiconPageTerm; controls: TermControls }) {
-  const known = controls.known(term.id);
-  const inert = controls.knowBlocked !== null || controls.knowPending(term.id);
   return (
-    <button
-      type="button"
-      className="lx-know"
-      aria-pressed={known}
-      aria-label={`Know it: ${term.term}`}
-      disabled={inert}
+    <KnowToggle
+      known={controls.known(term.id)}
+      onToggle={() => controls.onToggleKnown(term.id)}
+      disabled={controls.knowBlocked !== null}
+      label={`Know it: ${term.term}`}
       title={controls.knowBlocked ?? undefined}
-      onClick={() => controls.onToggleKnown(term.id)}
-    >
-      <span className="lx-know-box" aria-hidden="true">
-        {known ? '✓' : ''}
-      </span>
-      Know it
-    </button>
+    />
   );
 }
 
@@ -59,7 +50,7 @@ function StaffButtons({ term, controls }: { term: LexiconPageTerm; controls: Ter
         disabled={blocked !== null}
         onClick={() => controls.onEdit(term)}
       >
-        <PenIcon />
+        <IconPencil size={15} stroke={2} aria-hidden="true" />
       </button>
       <button
         type="button"
@@ -69,7 +60,7 @@ function StaffButtons({ term, controls }: { term: LexiconPageTerm; controls: Ter
         disabled={blocked !== null}
         onClick={() => controls.onDelete(term)}
       >
-        <TrashIcon />
+        <IconTrash size={15} stroke={2} aria-hidden="true" />
       </button>
     </div>
   );
