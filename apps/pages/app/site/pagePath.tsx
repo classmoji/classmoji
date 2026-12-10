@@ -20,17 +20,18 @@ import { resolveSiteContext } from './tenant.server.ts';
  * classroom's and not a draft. Where to (`sitePageAddress`):
  *
  *  - `/{pageSlug}` when this visitor may read the page on the site (the page
- *    route's own rule, `mayReadOnSite`) and the slug is not one of the site's
- *    own paths (`/schedule` and the like answer before any page);
+ *    route's own rule, `mayReadOnSite`) and the slug is a page address: not one
+ *    of the site's own paths (`/schedule` and the like answer before any page)
+ *    and not id-shaped;
  *  - `/{pageId}` otherwise. A visitor who may not read the page is sent to its
  *    id address, not its slug; the page route there asks them to sign in, or
  *    answers 403, as it does for anyone who types that address. A custom
  *    domain has no session, so a members-only page always goes to its id there.
  *
- * Either way only when that address serves this same page. Everything else
- * gets the site's 404 (`siteNoPage`), so this address tells a visitor nothing
- * the address it points at would not: not whether a draft or another
- * classroom's page exists, nor any slug the site does not show them.
+ * Either address serves this same page. Everything else gets the site's 404
+ * (`siteNoPage`), so this address tells a visitor nothing the address it
+ * points at would not: not whether a draft or another classroom's page exists,
+ * nor any slug the site does not show them.
  *
  * The answer depends on the viewer, so it is never shared-cacheable
  * (`no-store`, `private, no-store` with a session).

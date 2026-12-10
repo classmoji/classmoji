@@ -1,6 +1,6 @@
 import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, { USER_PUBLIC_SELECT } from '@classmoji/database';
-import { titleToIdentifier, RESERVED_PAGE_SLUGS, withLogins } from '@classmoji/utils';
+import { titleToIdentifier, isUsableSitePageSlug, withLogins } from '@classmoji/utils';
 import { uniqueViolationTarget } from './uniqueViolation.ts';
 import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 import { ContentService } from '../content/ContentService.ts';
@@ -100,14 +100,18 @@ export function isPageSlugConflict(error: unknown): boolean {
  *
  * A base that lands on a RESERVED_PAGE_SLUGS entry is skipped rather than
  * offered: `{subdomain}/app` and `{subdomain}/schedule` belong to the platform,
- * so a page titled "Schedule" starts at `schedule-2`.
+ * so a page titled "Schedule" starts at `schedule-2`. So is an id-shaped base
+ * (a title that is a uuid): the site reads `/{segment}` slug first, so that
+ * slug would take the address of the page whose id it is. Such a title starts
+ * at `{uuid}-2`. Both are `isUsableSitePageSlug`, the rule site links read.
  *
  * `keep` is a slug the page already holds elsewhere: an imported page's
  * slug in its source classroom. It goes first, so the copy keeps its address
  * (`{subdomain}/{slug}`) wherever the target leaves it free, and only a taken
  * one falls back to the title's candidates. A title can differ from the slug
  * it was created with (a renamed page keeps its slug), so without it a copy
- * of a renamed page got a new address. Empty or reserved, it is not offered.
+ * of a renamed page got a new address. Empty, reserved or id-shaped, it is not
+ * offered.
  *
  * `avoid` holds the slugs the other pages of the same import keep. The title's
  * candidates in it go last, so a page that falls back never takes the address
@@ -115,11 +119,11 @@ export function isPageSlugConflict(error: unknown): boolean {
  * every other candidate is taken still gets one, as it did before.
  */
 export function pageSlugCandidates(title: string, { keep, avoid }: PageSlugOptions = {}): string[] {
-  const kept = keep && !RESERVED_PAGE_SLUGS.has(keep.toLowerCase()) ? keep : null;
+  const kept = isUsableSitePageSlug(keep) ? keep : null;
   const base = titleToIdentifier(title);
   const fromTitle: string[] = [];
   if (base) {
-    if (!RESERVED_PAGE_SLUGS.has(base)) fromTitle.push(base);
+    if (isUsableSitePageSlug(base)) fromTitle.push(base);
     for (let n = 2; n <= PAGE_SLUG_MAX_SUFFIX; n++) fromTitle.push(`${base}-${n}`);
   }
   const rest = fromTitle.filter(slug => slug !== kept);

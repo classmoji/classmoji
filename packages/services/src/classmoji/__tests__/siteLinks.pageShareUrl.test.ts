@@ -85,6 +85,15 @@ describe('pageShareUrlFor', () => {
     expect(build(page({ slug: 'assets' }))).toBe('https://cs52.classmoji.test/page-1');
   });
 
+  it('uses the id address for an id-shaped slug, which the site would read as a page id', async () => {
+    const build = await pageShareUrlFor(CLASSROOM, 'cs52-26f');
+    const uuid = '0b6f3c2a-5d1e-4f7a-9c2b-8e4d1a7f3b90';
+    expect(build(page({ slug: uuid }))).toBe('https://cs52.classmoji.test/page-1');
+    expect(build(page({ slug: uuid.toUpperCase() }))).toBe('https://cs52.classmoji.test/page-1');
+    // Only the exact shape.
+    expect(build(page({ slug: `${uuid}-2` }))).toBe(`https://cs52.classmoji.test/${uuid}-2`);
+  });
+
   it('falls back to the pages app when the classroom has no site', async () => {
     getSiteForClassroom.mockResolvedValue(null);
     const build = await pageShareUrlFor(CLASSROOM, 'cs52-26f');

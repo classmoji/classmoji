@@ -1031,6 +1031,18 @@ describe('page.pageSlugCandidates', () => {
     expect(pageSlugCandidates('Health', { keep: 'health' })[0]).toBe('health-2');
   });
 
+  it('skips an id-shaped base: a title that is a uuid starts at `-2`', () => {
+    // The site reads `/{segment}` slug first, so this slug would take the
+    // address of the page whose id it is.
+    const id = '0b6f3c2a-5d1e-4f7a-9c2b-8e4d1a7f3b90';
+    const candidates = pageSlugCandidates(id);
+    expect(candidates[0]).toBe(`${id}-2`);
+    expect(candidates).not.toContain(id);
+    expect(pageSlugCandidates(id.toUpperCase())[0]).toBe(`${id}-2`);
+    // Only the exact shape: a title that merely contains one keeps its slug.
+    expect(pageSlugCandidates(`${id} notes`)[0]).toBe(`${id}-notes`);
+  });
+
   it('returns nothing for a title with no slug-usable characters', () => {
     expect(pageSlugCandidates('!!!')).toEqual([]);
     expect(pageSlugCandidates('')).toEqual([]);
@@ -1059,6 +1071,17 @@ describe('page.pageSlugCandidates', () => {
     expect(pageSlugCandidates('Lab 1', { keep: '' })).toEqual(pageSlugCandidates('Lab 1'));
     expect(pageSlugCandidates('Lab 1', { keep: 'schedule' })).toEqual(pageSlugCandidates('Lab 1'));
     expect(pageSlugCandidates('Lab 1', { keep: 'Forms' })).toEqual(pageSlugCandidates('Lab 1'));
+  });
+
+  it('offers nothing to keep when it is id-shaped, in any case', () => {
+    const id = '0b6f3c2a-5d1e-4f7a-9c2b-8e4d1a7f3b90';
+    expect(pageSlugCandidates('Lab 1', { keep: id })).toEqual(pageSlugCandidates('Lab 1'));
+    expect(pageSlugCandidates('Lab 1', { keep: id.toUpperCase() })).toEqual(
+      pageSlugCandidates('Lab 1')
+    );
+    expect(pageSlugCandidates('!!!', { keep: id })).toEqual([]);
+    // A kept `{uuid}-2` is an ordinary slug.
+    expect(pageSlugCandidates('Lab 1', { keep: `${id}-2` })[0]).toBe(`${id}-2`);
   });
 
   it('offers the kept slug alone when the title gives none', () => {

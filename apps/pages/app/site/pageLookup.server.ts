@@ -1,4 +1,4 @@
-import { isReservedPageSlug } from '@classmoji/utils';
+import { sitePageSegment } from '@classmoji/utils';
 
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
 import type { SitePageRow } from './pageRender.server.ts';
@@ -48,21 +48,23 @@ export function mayReadOnSite(
 
 /**
  * The site address of page `pageId` of this classroom for this viewer, encoded
- * for a `Location` header:
+ * for a `Location` header (`sitePageSegment`):
  *
  *  - `/{slug}` when the viewer may read the page (`mayReadOnSite`) and the slug
- *    is not one of the site's own paths (`RESERVED_PAGE_SLUGS`, answered by a
- *    static route, never by the page);
+ *    is a page address: not one of the site's own paths (answered by a static
+ *    route, never by the page) and not id-shaped;
  *  - `/{id}` otherwise, and for a page with no slug. A visitor who may not read
  *    the page is sent to its id address, not its slug; the page route answers
  *    sign-in or 403 there as it does at the slug.
  *
- * Null when the chosen address would answer `siteNoPage` or would serve a
- * different page, so the caller answers exactly what that address answers.
+ * Either address serves this page by `findSitePage`'s slug-first lookup: the
+ * slug is unique in the classroom, and no page holds an id-shaped slug, so no
+ * slug shadows the id.
  *
- * The id is read together with the classroom id (a page of another classroom
- * is no page here) and without drafts, so a draft stops at the same one read
- * as an unknown id.
+ * Null when there is no such page here, so the caller answers what an unknown
+ * address answers (`siteNoPage`). The id is read together with the classroom
+ * id (a page of another classroom is no page here) and without drafts, so a
+ * draft stops at the same one read as an unknown id.
  */
 export async function sitePageAddress(
   classroomId: string,
@@ -75,17 +77,8 @@ export async function sitePageAddress(
   });
   if (!row) return null;
 
-  // Static segments match in any case, so the reserved test does too.
-  const segment =
-    row.slug && mayReadOnSite(row, viewer) && !isReservedPageSlug(row.slug.toLowerCase())
-      ? row.slug
-      : row.id;
-
-  // What `/{segment}` serves, by the page route's own lookup and rule. Only
-  // this page: an author-chosen slug equal to this page's id would make its
-  // id address another page's.
-  const served = await findSitePage(classroomId, segment);
-  if (!served || served.id !== row.id) return null;
-
+  // Ask the site's rule only for a page with a slug: without one the id is the
+  // address whoever reads.
+  const segment = sitePageSegment(row, !!row.slug && mayReadOnSite(row, viewer));
   return `/${encodeURIComponent(segment)}`;
 }

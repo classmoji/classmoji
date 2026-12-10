@@ -184,7 +184,10 @@ export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set([
  *     `assets`.
  *   - what actually claims these paths: the site route table for most, the
  *     pages server ahead of the site rewrite for `health` and `assets`.
- * page.service's create() DOES import it, so new pages can never land here.
+ * Everything else reads it through `isUsableSitePageSlug` below: page.service's
+ * slug walker (`pageSlugCandidates`), so new pages can never land here, and
+ * every link to a page on a site (`sitePageSegment`), so a page that still
+ * holds one is linked by its id.
  *
  * ADDING AN ENTRY IS TWO CHANGES, not one. Listing a slug here stops new pages
  * from taking it; it does nothing about the pages already holding it, which
@@ -219,4 +222,45 @@ export function isReservedSubdomain(subdomain: string | null | undefined): boole
 /** Is this page slug a platform-owned path inside a course site? */
 export function isReservedPageSlug(slug: string | null | undefined): boolean {
   return RESERVED_PAGE_SLUGS.has(String(slug ?? ''));
+}
+
+/**
+ * The shape of a page id: a uuid, in any case.
+ *
+ * A site resolves `/{segment}` slug first, then id (`getPageBySlugForSite`),
+ * so a page whose slug had this shape would take the address of the page
+ * whose id it is. No page may hold one: the slug walker never offers one, and
+ * 20261211120000_evict_id_shaped_page_slugs moved the pages that held one.
+ * That migration repeats this pattern in SQL (`~*`, the same text), and
+ * `subdomains.test.ts` asserts the two agree. A slug that only starts with a
+ * uuid (`<uuid>-2`) is not id-shaped.
+ */
+export const ID_SHAPED_SLUG_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Is this slug shaped like a page id (`ID_SHAPED_SLUG_REGEX`)? */
+export function isIdShapedSlug(slug: string | null | undefined): boolean {
+  return typeof slug === 'string' && ID_SHAPED_SLUG_REGEX.test(slug);
+}
+
+/**
+ * May this slug be a page's address on a class site? Not empty, not one of the
+ * site's own paths (`RESERVED_PAGE_SLUGS`, compared lowercased because the
+ * site's static segments match in any case) and not id-shaped.
+ */
+export function isUsableSitePageSlug(slug: string | null | undefined): slug is string {
+  return !!slug && !isReservedPageSlug(slug.toLowerCase()) && !isIdShapedSlug(slug);
+}
+
+/**
+ * A page's path segment on its class site: its slug when the caller allows the
+ * slug (`slugAllowed`: the caller's own visibility rule) and the slug is usable
+ * (`isUsableSitePageSlug`), else its id. Not encoded: the caller encodes it
+ * for where it goes.
+ */
+export function sitePageSegment(
+  page: { id: string; slug: string | null },
+  slugAllowed: boolean
+): string {
+  return slugAllowed && isUsableSitePageSlug(page.slug) ? page.slug : page.id;
 }

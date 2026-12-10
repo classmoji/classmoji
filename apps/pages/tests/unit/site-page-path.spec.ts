@@ -44,6 +44,7 @@ const routes = toRouteObjects(routeConfig as unknown as ConfigEntry[]);
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 const X = 'class-x';
+const UUID_SLUG = '0b6f3c2a-5d1e-4f7a-9c2b-8e4d1a7f3b90';
 const Y = 'class-y';
 
 const PAGES = [
@@ -62,26 +63,11 @@ const PAGES = [
   // and the client build), from pages made before the reservation.
   { id: 'p-health', classroom_id: X, slug: 'health', is_public: true, is_draft: false },
   { id: 'p-assets', classroom_id: X, slug: 'assets', is_public: false, is_draft: false },
-  // A members-only page whose id address serves another page.
-  {
-    id: 'p-members-shadowed',
-    classroom_id: X,
-    slug: 'members-shadowed',
-    is_public: false,
-    is_draft: false,
-  },
-  {
-    id: 'p-members-squatter',
-    classroom_id: X,
-    slug: 'p-members-shadowed',
-    is_public: true,
-    is_draft: false,
-  },
   // Characters a `Location` header must not carry raw.
   { id: 'p-odd', classroom_id: X, slug: 'a b/c?d#e\\f%', is_public: true, is_draft: false },
-  // A slug that is another page's id: `/p-shadowed` serves p-squatter.
-  { id: 'p-shadowed', classroom_id: X, slug: null, is_public: true, is_draft: false },
-  { id: 'p-squatter', classroom_id: X, slug: 'p-shadowed', is_public: true, is_draft: false },
+  // A slug shaped like a page id (a title that is a uuid), which no page may
+  // hold: never a page's address.
+  { id: 'p-uuid-slug', classroom_id: X, slug: UUID_SLUG, is_public: true, is_draft: false },
   { id: 'p-y', classroom_id: Y, slug: 'y-page', is_public: true, is_draft: false },
   { id: 'p-y-members', classroom_id: Y, slug: 'y-members', is_public: false, is_draft: false },
 ].map(page => ({ ...page, title: page.slug ?? '', content_path: `pages/${page.id}` }));
@@ -389,15 +375,7 @@ test.describe('the redirect lands where the page route answers the same', () => 
     return { kind: String(result.status), result };
   }
 
-  const pages = [
-    'p-pub',
-    'p-noslug',
-    'p-odd',
-    'p-members',
-    'p-members-shadowed',
-    'p-reserved',
-    'p-reserved-members',
-  ];
+  const pages = ['p-pub', 'p-noslug', 'p-odd', 'p-members', 'p-reserved', 'p-reserved-members'];
   const visitors: Array<[label: string, visitor: Visit]> = [
     ['anonymous', {}],
     ['a signed-in non-member', { who: 'stranger' }],
@@ -433,17 +411,6 @@ test.describe('the redirect lands where the page route answers the same', () => 
         const answer = JSON.stringify(await snapshot(response));
         // Never the slug to a visitor who may not read the page.
         if (page.slug && atSlug?.kind !== 'served') expect(answer).not.toContain(page.slug);
-
-        // The id address serves another page and the slug is not for this
-        // visitor: the site's 404, never that other page.
-        if (
-          atSlug?.kind !== 'served' &&
-          atId.kind === 'served' &&
-          (atId.result as { served: string }).served !== pageId
-        ) {
-          expect(await snapshot(response)).toEqual(await notFoundFor(visitor));
-          return;
-        }
 
         expect(response.status).toBe(302);
         const location = response.headers.get('Location')!;
@@ -503,6 +470,21 @@ test.describe("a slug that is one of the site's own paths", () => {
       await expectRedirect(`/${CLASS}/pages/p-health`, '/p-health', { who });
     }
     await expectRedirect(`/${CLASS}/pages/p-assets`, '/p-assets', { who: 'student-x' });
+  });
+});
+
+test.describe('a slug shaped like a page id', () => {
+  test('goes to the id, which the page route serves, in one read', async () => {
+    for (const who of [null, 'student-x']) {
+      fakes.pageReads = [];
+      fakes.slugReads = [];
+      await expectRedirect(`/${CLASS}/pages/p-uuid-slug?q=1`, '/p-uuid-slug?q=1', { who });
+      expect(fakes.pageReads, String(who)).toHaveLength(1);
+      expect(fakes.slugReads, String(who)).toEqual([]);
+      const { route, result } = await visit('/p-uuid-slug', { who });
+      expect(route).toBe('site/page.tsx');
+      expect(result).toEqual({ served: 'p-uuid-slug' });
+    }
   });
 });
 
@@ -582,10 +564,6 @@ test.describe('everything else: the site 404, identical to not-found.tsx', () =>
     await expect404(`/${CLASS}/pages/week-1`);
   });
 
-  test('a page whose site address serves another page', async () => {
-    await expect404(`/${CLASS}/pages/p-shadowed`);
-  });
-
   test('hostile params never reach a Location', async () => {
     for (const hostile of [
       '/%2Fevil.example/pages/p-pub',
@@ -649,7 +627,6 @@ test.describe('on a custom domain: the same answers, for its anonymous visitors'
       `/${CLASS}/pages/p-y`,
       `/${CLASS}/pages/no-such-page`,
       '/dartmouth-cs53-26f/pages/p-y',
-      `/${CLASS}/pages/p-shadowed`,
     ]) {
       await expect404(address, custom);
     }

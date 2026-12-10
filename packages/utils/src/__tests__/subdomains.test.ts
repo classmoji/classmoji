@@ -2,13 +2,17 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import {
+  ID_SHAPED_SLUG_REGEX,
   SUBDOMAIN_REGEX,
   RESERVED_PAGE_SLUGS,
   RESERVED_SUBDOMAINS,
+  isIdShapedSlug,
   isReservedPageSlug,
   isReservedSubdomain,
+  isUsableSitePageSlug,
   isValidSubdomain,
   normalizeSubdomain,
+  sitePageSegment,
 } from '../subdomains.ts';
 
 describe('normalizeSubdomain', () => {
@@ -90,6 +94,67 @@ describe('reserved registries', () => {
   });
 });
 
+const PAGE_ID = '0b6f3c2a-5d1e-4f7a-9c2b-8e4d1a7f3b90';
+
+describe('isIdShapedSlug', () => {
+  it('is true for a uuid, in any case', () => {
+    expect(isIdShapedSlug(PAGE_ID)).toBe(true);
+    expect(isIdShapedSlug(PAGE_ID.toUpperCase())).toBe(true);
+    expect(isIdShapedSlug('00000000-0000-0000-0000-000000000000')).toBe(true);
+  });
+
+  it('is false for anything else, a uuid with a suffix included', () => {
+    expect(isIdShapedSlug(`${PAGE_ID}-2`)).toBe(false);
+    expect(isIdShapedSlug(`x${PAGE_ID}`)).toBe(false);
+    expect(isIdShapedSlug(PAGE_ID.replace(/-/g, ''))).toBe(false);
+    expect(isIdShapedSlug(PAGE_ID.replace('0b6f', '0g6f'))).toBe(false);
+    expect(isIdShapedSlug('week-1')).toBe(false);
+    expect(isIdShapedSlug('')).toBe(false);
+    expect(isIdShapedSlug(null)).toBe(false);
+    expect(isIdShapedSlug(undefined)).toBe(false);
+  });
+});
+
+describe('isUsableSitePageSlug', () => {
+  it('accepts an ordinary slug, and one that only starts with a uuid', () => {
+    expect(isUsableSitePageSlug('week-1')).toBe(true);
+    expect(isUsableSitePageSlug(`${PAGE_ID}-2`)).toBe(true);
+  });
+
+  it('refuses no slug, a reserved one in any case, and an id-shaped one', () => {
+    expect(isUsableSitePageSlug(null)).toBe(false);
+    expect(isUsableSitePageSlug(undefined)).toBe(false);
+    expect(isUsableSitePageSlug('')).toBe(false);
+    expect(isUsableSitePageSlug('schedule')).toBe(false);
+    expect(isUsableSitePageSlug('Schedule')).toBe(false);
+    expect(isUsableSitePageSlug('ASSETS')).toBe(false);
+    expect(isUsableSitePageSlug(PAGE_ID)).toBe(false);
+    expect(isUsableSitePageSlug(PAGE_ID.toUpperCase())).toBe(false);
+  });
+});
+
+describe('sitePageSegment', () => {
+  const page = (slug: string | null) => ({ id: 'p-1', slug });
+
+  it('is the slug when the caller allows it and the slug is usable', () => {
+    expect(sitePageSegment(page('week-1'), true)).toBe('week-1');
+    expect(sitePageSegment(page('Week-1'), true)).toBe('Week-1');
+    expect(sitePageSegment(page(`${PAGE_ID}-2`), true)).toBe(`${PAGE_ID}-2`);
+  });
+
+  it('is the id when the caller does not allow the slug', () => {
+    expect(sitePageSegment(page('week-1'), false)).toBe('p-1');
+  });
+
+  it('is the id for no slug, a reserved slug and an id-shaped slug', () => {
+    expect(sitePageSegment(page(null), true)).toBe('p-1');
+    expect(sitePageSegment(page(''), true)).toBe('p-1');
+    expect(sitePageSegment(page('health'), true)).toBe('p-1');
+    expect(sitePageSegment(page('Schedule'), true)).toBe('p-1');
+    expect(sitePageSegment(page(PAGE_ID), true)).toBe('p-1');
+  });
+});
+
 // The two copies of these lists that cannot import each other. A drift here is
 // silent in production: a page keeps a slug the router will never reach.
 describe('cross-file registry agreement', () => {
@@ -136,6 +201,18 @@ describe('cross-file registry agreement', () => {
         true
       );
     }
+  });
+
+  it('ID_SHAPED_SLUG_REGEX matches the migration that evicted id-shaped slugs', () => {
+    const sql = repoFile(
+      '../../../database/migrations/20261211120000_evict_id_shaped_page_slugs/migration.sql'
+    );
+    const pattern = sql.match(/id_shaped CONSTANT TEXT := '([^']+)'/);
+    if (!pattern) throw new Error('id_shaped pattern not found in the migration');
+    expect(pattern[1]).toBe(ID_SHAPED_SLUG_REGEX.source);
+    // Both case-insensitive: `~*` there, `/i` here.
+    expect(sql).toMatch(/"slug" ~\* id_shaped/);
+    expect(ID_SHAPED_SLUG_REGEX.flags).toBe('i');
   });
 
   it('SUBDOMAIN_REGEX matches the CHECK constraint that enforces it', () => {
