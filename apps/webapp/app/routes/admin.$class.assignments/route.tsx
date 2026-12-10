@@ -1,7 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useLocation, useParams } from 'react-router';
-import { IconLoader2, IconRefresh } from '@tabler/icons-react';
-import RowActionButton from '~/components/ui/buttons/RowActionButton';
+import { useParams } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
 import { feedbackPlaceRefusal, openToStudents, titleToIdentifier } from '@classmoji/utils';
 
@@ -23,7 +21,6 @@ import AssignmentsStatsRow from '~/components/features/assignments/AssignmentsSt
 import AssignmentsTabsCard, {
   type AssignmentRow,
 } from '~/components/features/assignments/AssignmentsTabsCard';
-import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { feedbackPlaceRefusalMessage } from '~/utils/submissionFeedback';
@@ -510,16 +507,6 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
   const [formOpen, setFormOpen] = useState(false);
   const formSet = useMemo(() => new Set(boundFormIds), [boundFormIds]);
 
-  // Sync acts on the repository a REPO assignment submits through, via the
-  // repositories route's action — the same one the Repositories page and
-  // Modules' per-assignment Sync post to (ModuleCard), so the surfaces cannot
-  // drift. That action is OWNER-only (requireClassroomAdmin): the teacher
-  // re-export of the repos route carries no action at all, so the button only
-  // renders under /admin, same as Modules' canEdit.
-  const rolePrefix = useLocation().pathname.split('/')[1] || 'admin';
-  const isOwner = rolePrefix === 'admin';
-  const { confirmSync, pending } = useRepositoryActions(`/${rolePrefix}/${classSlug}/repos`);
-
   return (
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
@@ -541,24 +528,12 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
           completedEmptyCopy="Nothing closed yet."
           gradeColumnLabel="Grades"
           showGraders={false}
-          showActions
+          // Sync (pushing updated repo content) acts on the repository, not
+          // the assignment, and lives only on the Repositories page now;
+          // this list never offered Publish either — that stays on
+          // Repositories too — so there is no per-row action left to show.
+          showActions={false}
           narrowDue
-          renderRowAction={row =>
-            isOwner && row.type === 'REPO' && row.repositoryId ? (
-              pending?.id === row.repositoryId ? (
-                <span className="inline-flex items-center gap-1.5 text-sm text-ink-3">
-                  <IconLoader2 size={14} className="animate-spin" />
-                  {pending.label}
-                </span>
-              ) : (
-                <RowActionButton
-                  icon={IconRefresh}
-                  label="Sync"
-                  onClick={() => confirmSync(row.repositoryId!)}
-                />
-              )
-            ) : null
-          }
         />
       </div>
 

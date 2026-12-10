@@ -16,7 +16,6 @@ import {
   IconPencil,
   IconPlus,
   IconPresentation,
-  IconRefresh,
   IconSend,
   IconTrash,
   IconWorld,
@@ -299,7 +298,7 @@ const ModuleCard = ({
   // Publish acts on the repository a REPO assignment submits through, via the
   // repositories route's action — the same one the Repositories page posts to,
   // so the two surfaces cannot drift.
-  const { confirmPublishAssignment, confirmSync, pending } = useRepositoryActions(
+  const { confirmPublishAssignment, pending } = useRepositoryActions(
     `/${rolePrefix}/${classSlug}/repos`
   );
   const { modal } = App.useApp();
@@ -786,7 +785,10 @@ const ModuleCard = ({
                   action={
                     // Something outstanding — the assignment is a draft, or its
                     // repositories do not exist — offers Publish. Once both are
-                    // done the row offers Sync, as the Repositories page does.
+                    // done there is nothing left at the assignment level; Sync
+                    // (pushing updated repo content) lives only on the
+                    // Repositories page, where it actually operates — the
+                    // repository, not the assignment, is what it acts on.
                     !a.is_published || needsRepo
                       ? {
                           label: a.is_published
@@ -802,9 +804,7 @@ const ModuleCard = ({
                               instructionsPageDraft,
                             }),
                         }
-                      : repoId
-                        ? { label: 'Sync', icon: IconRefresh, onClick: () => confirmSync(repoId) }
-                        : undefined
+                      : undefined
                   }
                   menuItems={[
                     ...(editTargetHref(a)
