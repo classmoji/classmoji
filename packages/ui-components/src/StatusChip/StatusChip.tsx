@@ -35,9 +35,9 @@ const HUE_CLASS: Record<ChipHue, string> = {
  * and the hue's color via a `.chip-<hue>` class — bordered rounded-rect,
  * 5px radius, for the thing's own entity-level state (Published/Draft,
  * Public/Private, Archived, a membership's Active/Pending/No account, a
- * quiz's own no-new-attempts flag). Its counterpart is Tag (the same box,
+ * quiz's own no-new-attempts flag). Its counterpart is Chip (the same box,
  * natural case, no `.chip-status` — see `.chip`/`.chip-*` in components.css
- * and `RoleTag`), used for fixed/categorical labels.
+ * and `RoleChip`), used for fixed/categorical labels.
  *
  * This does NOT render the borderless, fully-rounded Pill look (`.pill`)
  * used for one student's or one submission's own transient coursework

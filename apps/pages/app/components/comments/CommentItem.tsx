@@ -47,7 +47,7 @@ export function Avatar({ author, size = 24 }: { author: CommentAuthor | null; si
 // fixed/categorical shape, see packages/ui-components/DESIGN.md): Instructor
 // (Owner or Teacher; this badge doesn't distinguish the two) = Orchid,
 // matching the Teacher role elsewhere; TA = Indigo, matching Assistant.
-// Can't import the shared RoleTag component (pages stays self-contained,
+// Can't import the shared RoleChip component (pages stays self-contained,
 // see Service Isolation in AGENTS.md) — reads the same tokens directly,
 // imported via tokens.css in this app's tailwind.css.
 export function RoleBadge({ badge }: { badge: CommentAuthor['badge'] }) {

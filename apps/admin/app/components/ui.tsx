@@ -5,7 +5,7 @@
  */
 import { Form, Link, useLocation, useSearchParams } from 'react-router';
 import { IconInfoCircle, IconSearch } from '@tabler/icons-react';
-import { RoleTag, StatusChip } from '@classmoji/ui-components';
+import { RoleChip as SharedRoleChip, StatusChip } from '@classmoji/ui-components';
 import type { MembershipRole } from '@classmoji/ui-components';
 import { useDebouncedSearch } from '~/hooks/useDebouncedSearch';
 import { formatNumber } from '~/utils/time';
@@ -334,14 +334,15 @@ const isKnownRole = (value: string): value is MembershipRole => KNOWN_ROLES.has(
 
 /**
  * Owner=Rose, Teacher=Orchid, Assistant=Indigo, Student=Mint, Pending=Honey —
- * the 5 membership roles delegate to the shared `RoleTag` (packages/
- * ui-components), which already encodes that color mapping (matches the
- * webapp's RoleChip and pages' comment RoleBadge). Any other value keeps the
- * old neutral chip fallback.
+ * the 5 membership roles delegate to the shared `RoleChip` (packages/
+ * ui-components, imported here as `SharedRoleChip` to avoid colliding with
+ * this file's own exported `RoleChip`), which already encodes that color
+ * mapping (matches the webapp's RoleChip and pages' comment RoleBadge). Any
+ * other value keeps the old neutral chip fallback.
  */
 export const RoleChip = ({ of }: { of: string }) =>
   isKnownRole(of) ? (
-    <RoleTag role={of} label={ROLE_LABEL[of]} />
+    <SharedRoleChip role={of} label={ROLE_LABEL[of]} />
   ) : (
     <span className="chip chip-ghost">{ROLE_LABEL[of] ?? of}</span>
   );
