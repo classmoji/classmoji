@@ -230,7 +230,11 @@ html[data-theme='dark'] .evt:hover {
   border: 1px solid var(--danger);
 }
 .btn-danger:hover {
-  background: var(--danger-hover);
+  /* !important: on an antd Button (.btn-danger paired with ant-btn-dangerous,
+     e.g. a Popconfirm's confirm button), antd's own hover background rule
+     reaches specificity (0,4,0) — higher than any plain class selector —
+     and would otherwise paint its own light-red tint over this. */
+  background: var(--danger-hover) !important;
   border-color: var(--danger-hover);
   color: #fff;
 }
