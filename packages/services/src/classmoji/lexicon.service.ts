@@ -1132,8 +1132,8 @@ export const assertTermMarksAddable = async ({
  * Replace which terms each page marks ("Appears on"): every listed page's
  * rows in this classroom are cleared, then one row per id that is a term of
  * this classroom (each page's ids deduplicated and capped at
- * `LEXICON_LIMITS.maxTermsPerClassroom`). Ids that are not row ids are
- * skipped. One term read and one transaction for the whole batch. Answers how
+ * `LEXICON_LIMITS.maxTermsPerClassroom`). Page ids that are not row ids are
+ * skipped; a term id that is no term of this classroom matches nothing. One term read and one transaction for the whole batch. Answers how
  * many uses it wrote.
  *
  * The one writer of term uses: a page save (`recordTermUses`) and the

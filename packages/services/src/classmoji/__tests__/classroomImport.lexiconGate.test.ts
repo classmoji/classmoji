@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   jobCreate: vi.fn(),
   termCount: vi.fn(),
+  pageCount: vi.fn(),
   trigger: vi.fn(),
 }));
 
@@ -21,7 +22,8 @@ vi.mock('@classmoji/database', () => ({
       update: vi.fn(),
     },
     lexiconTerm: { count: (...a: unknown[]) => mocks.termCount(...a) },
-    page: { count: async () => 0 },
+    page: { count: (...a: unknown[]) => mocks.pageCount(...a) },
+    mediaObject: { count: async () => 0 },
     slide: { count: async () => 0 },
     repository: { findMany: async () => [] },
   }),
@@ -45,6 +47,7 @@ vi.mock('../audit.service.ts', async importOriginal => ({
 }));
 
 const { run, backgroundPhases } = await import('../classroomImport.service.ts');
+const { LEXICON_LEFT_NOTE } = await import('../importProgress.ts');
 
 const SOURCE = 'class-source';
 const CREATOR = {
@@ -77,7 +80,7 @@ const importWith = (contentSelections: Record<string, boolean>) =>
 /** The progress the created job was given. */
 const createdProgress = () => {
   const [args] = mocks.jobCreate.mock.calls[0] as [
-    { data: { progress: { phases: Record<string, unknown> } } },
+    { data: { progress: { phases: Record<string, { status: string; total?: number }> } } },
   ];
   return args.data.progress;
 };
@@ -95,6 +98,7 @@ beforeEach(() => {
     warnings: [],
   }));
   mocks.trigger.mockResolvedValue({ id: 'run-1' });
+  mocks.pageCount.mockResolvedValue(0);
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -144,5 +148,38 @@ describe('classroomImport.run: the lexicon phase', () => {
 
     expect(result.importJobId).toBe('job-1');
     expect(createdProgress().phases.lexicon).toEqual({ status: 'pending' });
+  });
+});
+
+describe('classroomImport.run: the note on pages copied without the lexicon', () => {
+  it('adds it for a source with terms and pages, and sizes the pages bar from the pages', async () => {
+    // Different counts, so the terms and pages can never be read for each other.
+    mocks.termCount.mockResolvedValue(3);
+    mocks.pageCount.mockResolvedValue(5);
+
+    const result = await importWith({ pages: true, lexicon: false });
+
+    expect(result.importWarnings).toContain(LEXICON_LEFT_NOTE);
+    expect(createdProgress().phases.pages).toMatchObject({ status: 'pending', total: 5 });
+    // The pages read once, for the note and the bar.
+    expect(mocks.pageCount).toHaveBeenCalledOnce();
+  });
+
+  it('adds none for a source with terms and no pages', async () => {
+    mocks.termCount.mockResolvedValue(3);
+    mocks.pageCount.mockResolvedValue(0);
+
+    const result = await importWith({ pages: true, lexicon: false });
+
+    expect(result.importWarnings).not.toContain(LEXICON_LEFT_NOTE);
+  });
+
+  it('adds none for a source with pages and no terms', async () => {
+    mocks.termCount.mockResolvedValue(0);
+    mocks.pageCount.mockResolvedValue(5);
+
+    const result = await importWith({ pages: true, lexicon: false });
+
+    expect(result.importWarnings).not.toContain(LEXICON_LEFT_NOTE);
   });
 });

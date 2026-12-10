@@ -782,7 +782,7 @@ describe('setKnown and deleteTerm with unusable ids', () => {
 });
 
 describe('replaceTermUses', () => {
-  it('writes a batch with one term read and one transaction, skipping ids that are not row ids', async () => {
+  it('writes a batch with one term read and one transaction, skipping page ids that are not row ids', async () => {
     db.termFindMany.mockResolvedValue([{ id: T1 }, { id: T2 }]);
     db.useDeleteMany.mockReturnValue('delete-op');
     db.useCreateMany.mockReturnValue('create-op');

@@ -194,7 +194,7 @@ The short rules every change must follow live in `AGENTS.md`, "Writing audit row
 - It records for the `auditActor` its payload carries (the create flow's `web:classroom.import`, the retry's `web:import_job.retry`), and as a system row (with `requested_by`) when it carries none.
 - One row per attempt, none for the phases. The lexicon's terms (the `import-lexicon` phase) are counted in it as `lexicon_terms` (copied and adopted). That phase writes no row of its own, `LEXICON` or other, and neither does the modules phase when it fills in the copied terms' modules (`placeImportedTermModules`).
 - A job the create request itself ends FAILED (no worker configured, or the hand-off threw), or a retry whose run could not start, gets the same row from that request. A retry clears the job's `phase`, so an attempt that stops before any phase reads `start`.
-- An import with nothing for the background (no template copies, pages, decks or modules, and no lexicon from a source that has terms) makes no job and writes no such row.
+- An import with nothing for the background (no template copies, pages, decks or modules, and no lexicon from a source that has terms) makes no job and writes no such row. When the commit cannot read the source's term count, the lexicon phase runs, so that import makes a job.
 
 ## Classroom deletion
 

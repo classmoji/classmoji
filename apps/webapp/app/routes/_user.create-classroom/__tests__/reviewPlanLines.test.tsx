@@ -234,8 +234,8 @@ describe('create wizard Review step: the template copies', () => {
 });
 
 describe('create wizard Review step: pages copied without the lexicon', () => {
-  const counts = (lexicon_terms: number) => ({
-    pages: 3,
+  const counts = (lexicon_terms: number, pages = 3) => ({
+    pages,
     slides: 0,
     modules: 0,
     forms: 0,
@@ -244,8 +244,8 @@ describe('create wizard Review step: pages copied without the lexicon', () => {
     letter_grade_mappings: 0,
     lexicon_terms,
   });
-  const withTerms = (lexicon_terms: number) =>
-    ({ ...SOURCE, _count: counts(lexicon_terms) }) as typeof SOURCE;
+  const withTerms = (lexicon_terms: number, pages = 3) =>
+    ({ ...SOURCE, _count: counts(lexicon_terms, pages) }) as typeof SOURCE;
   const note = shown(LEXICON_LEFT_NOTE);
 
   it('says the term marks are dropped when the pages come and the lexicon does not', () => {
@@ -256,6 +256,16 @@ describe('create wizard Review step: pages copied without the lexicon', () => {
     });
     expect(html).toContain('data-testid="review-notes"');
     expect(html).toContain(note);
+  });
+
+  it('says nothing for a source with terms and no pages, the Pages switch on', () => {
+    expect(
+      review({
+        picked: [['R1', true]],
+        selections: { pages: true, modules: true },
+        source: withTerms(4, 0),
+      })
+    ).not.toContain(note);
   });
 
   it('says nothing with the lexicon copied, no pages, no terms or no background', () => {
