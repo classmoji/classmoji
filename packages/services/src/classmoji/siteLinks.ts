@@ -15,7 +15,7 @@
  * module-level snapshot would pin a stale value for the life of the server.
  */
 
-import { isReservedPageSlug } from '@classmoji/utils';
+import { sitePageSegment } from '@classmoji/utils';
 
 import * as siteService from './site.service.ts';
 import * as subscriptionService from './subscription.service.ts';
@@ -250,8 +250,9 @@ export async function publicFormUrlFor(
  * apps/pages):
  *
  * - On a serving site, a public page with a slug: `{siteOrigin}/{slug}`.
- * - On a serving site, any other page (members-only, no slug, or a slug that is
- *   one of the site's own paths, `RESERVED_PAGE_SLUGS`): `{siteOrigin}/{pageId}`.
+ * - On a serving site, any other page (members-only, no slug, or a slug no page
+ *   may be addressed by: one of the site's own paths or a page id,
+ *   `sitePageSegment`): `{siteOrigin}/{pageId}`.
  *   A members-only link may reach someone outside the class, and its id names
  *   nothing; the site answers sign-in or 403 there for anyone who may not read
  *   the page, as at the slug.
@@ -266,7 +267,12 @@ export async function pageShareUrlFor(
   classroom: { id: string; status?: string; is_archived?: boolean },
   classroomSlug: string
 ): Promise<
-  (page: { id: string; slug: string | null; is_draft: boolean; is_public: boolean }) => string | null
+  (page: {
+    id: string;
+    slug: string | null;
+    is_draft: boolean;
+    is_public: boolean;
+  }) => string | null
 > {
   const origin = await servingSiteOrigin(classroom);
   return page => {
@@ -274,11 +280,6 @@ export async function pageShareUrlFor(
     if (!origin) {
       return `${pagesUrl()}/${encodeURIComponent(classroomSlug)}/${encodeURIComponent(page.id)}`;
     }
-    // Static site segments match in any case, so the reserved test does too.
-    const segment =
-      page.is_public && page.slug && !isReservedPageSlug(page.slug.toLowerCase())
-        ? page.slug
-        : page.id;
-    return `${origin}/${encodeURIComponent(segment)}`;
+    return `${origin}/${encodeURIComponent(sitePageSegment(page, page.is_public))}`;
   };
 }

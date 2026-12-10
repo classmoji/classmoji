@@ -581,8 +581,8 @@ describe('site.getHomePageForViewer', () => {
 
 describe('site.getPageBySlugForSite', () => {
   it('resolves by slug first, and never runs the id query when the slug matches', async () => {
-    // Determinism: slugs are author-controlled text, so a page could be titled
-    // after another page's uuid. Slug always wins.
+    // Slug first, then id: a segment that matches a slug never reaches the id
+    // query.
     pageFindFirst.mockResolvedValueOnce({ id: 'page-9', slug: 'page-1' });
 
     const page = await getPageBySlugForSite('class-1', 'page-1');

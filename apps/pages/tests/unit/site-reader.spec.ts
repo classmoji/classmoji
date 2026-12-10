@@ -826,14 +826,21 @@ test.describe('members and staff', () => {
   });
 });
 
-test.describe('a page whose slug is one of the site’s own paths', () => {
+test.describe('a page whose slug is one of the site’s own paths, or id-shaped', () => {
   // Pages made before the reservation (RESERVED_PAGE_SLUGS): the site answers
   // `/health`, `/assets` and `/schedule` itself, so their links name the id,
-  // which `getPageBySlugForSite` resolves to the same page.
+  // which `getPageBySlugForSite` resolves to the same page. So does a slug
+  // shaped like a page id, which the site would read as one.
   const RESERVED = [
     { id: 'p-health', slug: 'health', title: 'Health', is_public: true },
     { id: 'p-assets', slug: 'assets', title: 'Assets', is_public: false },
     { id: 'p-sched', slug: 'Schedule', title: 'Sched', is_public: true },
+    {
+      id: 'p-uuid',
+      slug: '0b6f3c2a-5d1e-4f7a-9c2b-8e4d1a7f3b90',
+      title: 'Uuid',
+      is_public: true,
+    },
   ].map(page => ({
     ...page,
     classroom_id: X,
@@ -865,6 +872,7 @@ test.describe('a page whose slug is one of the site’s own paths', () => {
     expect(member['p-health']).toEqual({ href: '/p-health', title: 'Health', membersOnly: false });
     expect(member['p-assets']).toEqual({ href: '/p-assets', title: 'Assets', membersOnly: true });
     expect(member['p-sched']).toEqual({ href: '/p-sched', title: 'Sched', membersOnly: false });
+    expect(member['p-uuid']).toEqual({ href: '/p-uuid', title: 'Uuid', membersOnly: false });
 
     const anonymous = (await sitePage('week-1', null)).island.payload.links;
     expect(anonymous['p-health']).toEqual({
