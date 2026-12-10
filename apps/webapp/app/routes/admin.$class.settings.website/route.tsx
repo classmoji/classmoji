@@ -902,7 +902,8 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                     </span>
                   }
                   okText="Disconnect"
-                  okButtonProps={{ danger: true }}
+                  okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                  cancelButtonProps={{ className: 'btn btn-sm' }}
                   cancelText="Cancel"
                   onConfirm={removeDomain}
                 >
@@ -1126,7 +1127,8 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                         </span>
                       }
                       okText="Disconnect"
-                      okButtonProps={{ danger: true }}
+                      okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                      cancelButtonProps={{ className: 'btn btn-sm' }}
                       cancelText="Cancel"
                       onConfirm={removeDomain}
                     >
@@ -1167,7 +1169,8 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                 </span>
               }
               okText="Remove site"
-              okButtonProps={{ danger: true }}
+              okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
               cancelText="Cancel"
               disabled={!site}
               onConfirm={removeSite}
