@@ -1,9 +1,10 @@
-import { Button, Checkbox, Popover, Table, Tooltip } from 'antd';
+import { Checkbox, Popover, Table } from 'antd';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
-import { IconBrandGithub, IconEye, IconLayoutKanban } from '@tabler/icons-react';
+import { IconBrandGithub, IconEye } from '@tabler/icons-react';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import RepoProjectLink from '~/components/features/repositories/RepoProjectLink';
 import {
   UserThumbnailView,
   TeamThumbnailView,
@@ -254,17 +255,7 @@ const SubmissionsTable = ({
               )}
               <span className="truncate">{repo.name}</span>
             </TextLink>
-            {projectUrl && (
-              <Tooltip title="Open Project">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<IconLayoutKanban size={16} className="text-gray-600 dark:text-gray-300" />}
-                  href={projectUrl}
-                  target="_blank"
-                />
-              </Tooltip>
-            )}
+            <RepoProjectLink projectUrl={projectUrl} />
           </div>
         );
       },

@@ -1,4 +1,4 @@
-import { App, Alert, Button, Checkbox, Popover, Skeleton, Table, Tooltip } from 'antd';
+import { App, Alert, Checkbox, Popover, Skeleton, Table, Tooltip } from 'antd';
 import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
@@ -10,7 +10,6 @@ import {
   IconAlertTriangle,
   IconBrandGithub,
   IconCheck,
-  IconLayoutKanban,
   IconRotate,
   IconUserCircle,
 } from '@tabler/icons-react';
@@ -23,6 +22,7 @@ import {
   TextLink,
 } from '~/components';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
+import RepoProjectLink from '~/components/features/repositories/RepoProjectLink';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import UserAvatar from '~/components/shared/UserAvatar';
 import { ActionTypes } from '~/constants';
@@ -470,17 +470,7 @@ const SubmissionsTable = ({
               )}
               <span className="truncate">{repo.name}</span>
             </TextLink>
-            {projectUrl && (
-              <Tooltip title="Open Project">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<IconLayoutKanban size={16} className="text-gray-600 dark:text-gray-300" />}
-                  href={projectUrl}
-                  target="_blank"
-                />
-              </Tooltip>
-            )}
+            <RepoProjectLink projectUrl={projectUrl} />
           </div>
         );
         const extra = repo.submission && (
