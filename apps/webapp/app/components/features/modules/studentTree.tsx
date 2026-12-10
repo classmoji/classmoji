@@ -1,5 +1,6 @@
 import { Tag } from 'antd';
 import { Link } from 'react-router';
+import { IconUsers } from '@tabler/icons-react';
 import Emoji from '~/components/ui/display/Emoji';
 import TextLink from '~/components/ui/links/TextLink';
 import {
@@ -159,8 +160,12 @@ export const buildAssignmentLeaf = (
     : null;
   const teamAction =
     selfFormed && teamHref && !(selfFormed.deadlinePassed && !selfFormed.hasTeam) ? (
-      <Link to={teamHref} className="btn btn-sm text-ink-0! hover:text-ink-0!">
-        {selfFormed.hasTeam ? 'View team' : 'Join a team'}
+      <Link
+        to={teamHref}
+        className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100"
+      >
+        <IconUsers size={17} />
+        <span>{selfFormed.hasTeam ? 'View team' : 'Join a team'}</span>
       </Link>
     ) : null;
   const teamStatus =
