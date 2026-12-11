@@ -392,17 +392,12 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
                       the impersonation prefix only has an assistant and a
                       teacher form. Platform admins only (canViewAs). */}
                   {canViewAs && member.role !== 'OWNER' && (
-                    <span className={impersonating ? 'opacity-50' : ''}>
-                      <RowActionButton
-                        icon={IconUserSearch}
-                        label="View as"
-                        onClick={() => {
-                          if (!impersonating) {
-                            handleImpersonate(member);
-                          }
-                        }}
-                      />
-                    </span>
+                    <RowActionButton
+                      icon={IconUserSearch}
+                      label="View as"
+                      onClick={() => handleImpersonate(member)}
+                      disabled={impersonating}
+                    />
                   )}
                   {atStake > 0 && (
                     <RowActionButton

@@ -300,15 +300,12 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
           deleteConfirmDescription="Anything pointing at this file will show as missing. This cannot be undone."
         >
           {isActionable(row) && (
-            <span className={downloadingId === row.id ? 'cursor-wait' : ''}>
-              <RowActionButton
-                icon={IconDownload}
-                label={downloadingId === row.id ? 'Preparing…' : 'Download'}
-                onClick={() => {
-                  if (downloadingId !== row.id) startDownload(row.id);
-                }}
-              />
-            </span>
+            <RowActionButton
+              icon={IconDownload}
+              label={downloadingId === row.id ? 'Preparing…' : 'Download'}
+              onClick={() => startDownload(row.id)}
+              disabled={downloadingId === row.id}
+            />
           )}
         </TableActionButtons>
       ),
