@@ -3,7 +3,7 @@ import { auth } from '@trigger.dev/sdk';
 import { nanoid } from 'nanoid';
 
 import { ClassmojiService } from '@classmoji/services';
-import { releasedToRepos, studentReposDue } from '@classmoji/utils';
+import { needsTeamTag, releasedToRepos, studentReposDue } from '@classmoji/utils';
 import Tasks from '@classmoji/tasks';
 import { openAssignmentInExistingRepos } from '@classmoji/tasks/assignment-release';
 import { syncRepository } from '@classmoji/tasks/repo-sync';
@@ -26,6 +26,15 @@ const skippedNote = (count: number) =>
 const unassignedNote = (repos: string) =>
   `No assignment uses this yet, so students only see it under ${repos}. ` +
   'Add it to an assignment in a module to give it a deadline and a grade.';
+
+/**
+ * The answer to a publish or Sync that `needsTeamTag` refuses (@classmoji/utils:
+ * an instructor-assigned team repository with no tag and no team repositories
+ * yet), in the assignment form's words.
+ */
+export const teamTagRefusal = (repo: string) => ({
+  error: `Pick the team tag whose teams each get a ${repo}.`,
+});
 
 /** Join a publish's notes into the one `info` line the callout shows. */
 const withNotes = <T extends object>(
@@ -215,8 +224,15 @@ export const publishAssignment = async (
         unassigned
       );
     } else {
-      // Instructor-assigned teams
-      const teams = await ClassmojiService.organizationTag.findTeamsByTag(repository.tag_id!);
+      // Instructor-assigned teams. No team repositories exist here (the
+      // re-publish above returned), so a repository with no tag is refused.
+      if (await needsTeamTag(repository, () => existingRepos.length)) {
+        return teamTagRefusal(terms.repo);
+      }
+      const teams = await ClassmojiService.team.findByTagId(
+        repository.classroom_id,
+        repository.tag_id
+      );
 
       // No teams tagged yet — same pre-term staging case as the INDIVIDUAL
       // branch above. Publish the container; team repos are created by Sync once
@@ -329,6 +345,18 @@ export const publishAssignmentAndRepository = async (
         classroomId
       );
       if (!templateCheck.ok) return { error: templateCheck.error };
+      // Then the tag rule (needsTeamTag), which the repository publish below
+      // would also refuse on: refused here first, so the assignment stays a
+      // draft. One with team repositories goes on to the repository publish
+      // (its template having passed the check above).
+      const teamRepositories = () =>
+        ClassmojiService.gitRepo
+          .findByRepository(classroomSlug, repository.id)
+          .then(repos => repos.length);
+      if (await needsTeamTag(repository, teamRepositories)) {
+        const classroom = await ClassmojiService.classroom.findById(classroomId);
+        return teamTagRefusal(gitTerms(classroom?.git_organization?.provider === 'GITLAB').repo);
+      }
       await ClassmojiService.assignment.publish(assignmentId);
       assignmentPublished = true;
       repoResult = await publishAssignment(

@@ -246,6 +246,14 @@ html.dark body {
   overflow-y: hidden;
 }
 
+/* A dialog's layer (`cm-dialog-layer`: ConfirmDialog, the Lexicon page's
+   term dialog) inside the auto-height frame, where "fixed" is the whole tall
+   document: the box goes where the host shows it. */
+:root[data-auto-height] .cm-dialog-layer {
+  align-items: flex-start;
+  padding-top: calc(var(--embed-viewport-top, 0px) + 48px);
+}
+
 /* react-toastify's container is `position: fixed`, pinned to a spot in THIS
    document's own (now very tall) box — not the browser's viewport, which
    the host's own scrolling now carries this box within, the same problem

@@ -86,7 +86,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       isGitLab,
       canEdit: false,
       editBlockedReason: null,
-      error: `The Classmoji GitHub App isn't installed on "${gitOrgLogin}". Install it to manage repository settings.`,
+      error: `The Classmoji Github App isn't installed on "${gitOrgLogin}". Install it to manage repository settings.`,
     };
   }
 

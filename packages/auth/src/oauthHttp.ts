@@ -1,7 +1,7 @@
 /**
- * The authorization server over HTTP, as the webapp serves it: the 1.4 paths
- * MCP clients may still call, CORS for the endpoints browser-based clients
- * call from another origin, and the limits on a form body.
+ * The authorization server over HTTP, as the webapp serves it: CORS for the
+ * endpoints browser-based clients call from another origin, and the limits on
+ * a form body.
  *
  * Dependency-free (no betterAuth, no Prisma), like ./oauthRedirect.ts; the
  * upload-limit helpers use web APIs only.
@@ -57,41 +57,6 @@ export const OAUTH_PATHS_NOT_USED = [
   "/oauth2/continue",
   "/token",
 ] as const;
-
-/**
- * The 1.4 mcp plugin's endpoints, and the oauth-provider endpoint each one is
- * now. An MCP client can keep the discovery document it read before the move
- * (the MCP SDK stores it) and refresh or register at the old address; the
- * webapp's `api.auth.$` sends those requests on. The 1.4 document also named
- * `/mcp/userinfo` and `/mcp/jwks`: userinfo is off (OAUTH_PATHS_NOT_USED) and
- * 1.4 served no keys there, so neither is mapped.
- */
-export const LEGACY_MCP_PATHS: Readonly<Record<string, string>> = {
-  "/api/auth/mcp/authorize": "/api/auth/oauth2/authorize",
-  "/api/auth/mcp/token": "/api/auth/oauth2/token",
-  "/api/auth/mcp/register": "/api/auth/oauth2/register",
-};
-
-/**
- * `request` at its oauth-provider path when it names a 1.4 path
- * (LEGACY_MCP_PATHS), with the same method, headers, query and body; any other
- * request unchanged.
- */
-export async function withLegacyMcpPathMapped(
-  request: Request,
-): Promise<Request> {
-  const url = new URL(request.url);
-  const target = LEGACY_MCP_PATHS[url.pathname];
-  if (!target) return request;
-  url.pathname = target;
-  const hasBody = request.method !== "GET" && request.method !== "HEAD";
-  return new Request(url, {
-    method: request.method,
-    headers: request.headers,
-    body: hasBody ? await request.arrayBuffer() : undefined,
-    signal: request.signal,
-  });
-}
 
 /**
  * The most a form body sent to better-auth may hold. The largest real one is a

@@ -21,9 +21,10 @@ import { ClassmojiService } from '@classmoji/services';
  */
 export const IMPORTED_CONTENT_NAMESPACE = '3b8f2c1e-7a4d-4e5b-9c6f-1d2e3f4a5b6c';
 
-export type ImportedContentKind = 'page' | 'slide';
+/** What a derived id names: a page, a deck, or a lexicon term. */
+export type ImportedContentKind = 'page' | 'slide' | 'term';
 
-/** The id an import job gives its copy of a source page or deck. */
+/** The id an import job gives its copy of a source page, deck or lexicon term. */
 export function importedContentId(
   seed: string,
   kind: ImportedContentKind,

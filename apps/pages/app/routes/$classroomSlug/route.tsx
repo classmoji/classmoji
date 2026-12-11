@@ -9,6 +9,7 @@ import {
   redirect,
   Outlet,
   useLocation,
+  useMatch,
   useNavigate,
   useParams,
 } from 'react-router';
@@ -20,7 +21,10 @@ import useLocalStorageState from 'use-local-storage-state';
 import {
   PAGE_ESC_MESSAGE,
   buildHeightMessage,
+  LEXICON_SEGMENT,
+  buildLexiconNavMessage,
   buildNavMessage,
+  forwardPageEscape,
   parseViewportMessage,
   resolveEmbedParentOrigin,
   resolveNavGridHref,
@@ -38,6 +42,7 @@ import { pageMutationBlocked } from '~/utils/auth.server.ts';
 import { closeLivePageForDelete } from '~/utils/collab.server.ts';
 import { assetResolveContext } from '~/utils/assetRefs.server.ts';
 import { askMojiHostData } from '~/utils/askMoji.server.ts';
+import { loadLexiconSidebarRow } from '~/utils/lexiconSidebar.server.ts';
 import { headerImageRefs, withResolvedHeaderImages } from '~/utils/headerImages.ts';
 
 import PagesLayout from '~/components/layout/PagesLayout.tsx';
@@ -89,9 +94,10 @@ export const loader = async ({
   let membership: { role: string } | null = null;
   let pages: Awaited<ReturnType<typeof ClassmojiService.page.findByClassroomId>> = [];
 
-  // The embedding host asking to see no more than this role's capability —
-  // see roleCeiling.ts. Only a real embed (the webapp's student/assistant
-  // page view) sends this; anything else is ignored.
+  // A request asking to see no more than this role's capability — see
+  // roleCeiling.ts. The webapp's student and assistant views send it, and the
+  // links built from such a page keep it, framed or in a new tab. It only
+  // ever lowers the role.
   const roleCeiling = parseRoleCeiling(url.searchParams.get('roleCeiling'));
 
   if (authData) {
@@ -177,6 +183,17 @@ export const loader = async ({
   const resolvedPages =
     resolvedRefs.size > 0 ? withResolvedHeaderImages(pages, resolvedRefs) : pages;
 
+  // The sidebar's pinned "Lexicon" row (its own rule, `lexiconSidebarRow`):
+  // read only where the sidebar is drawn, never inside the webapp's frame.
+  const lexicon =
+    authData && membership && !isEmbedded
+      ? await loadLexiconSidebarRow({
+          userId: authData.userId,
+          classroomId: classroom.id,
+          roleCeiling,
+        })
+      : null;
+
   // The Ask Moji launcher: accepted members of this classroom only, never
   // inside the webapp's reader frame. Decided here from the session and the
   // classroom row; see utils/askMoji.server.ts.
@@ -237,6 +254,7 @@ export const loader = async ({
     classHomeUrl,
     askMojiEnabled: askMoji.askMojiEnabled,
     askMojiOrigin: askMoji.askMojiOrigin,
+    lexicon,
   };
 };
 
@@ -484,6 +502,7 @@ const ClassroomLayout = () => {
     classHomeUrl,
     askMojiEnabled,
     askMojiOrigin,
+    lexicon,
   } = useLoaderData<typeof loader>();
   // The signed-in reader, for the top bar's avatar; the root loader already has it.
   const rootData = useRouteLoaderData('root') as { user?: PagesUser | null } | undefined;
@@ -511,6 +530,8 @@ const ClassroomLayout = () => {
 
   const canEdit = !!(membership && ['OWNER', 'TEACHER'].includes(membership.role));
   const currentPageId = params.pageId;
+  // The Lexicon page (`/:classroomSlug/lexicon`) is a child of this layout too.
+  const onLexicon = useMatch(`/:classroomSlug/${LEXICON_SEGMENT}`) !== null;
 
   // The webapp page this tab was opened from (`?from=`, added by the webapp's
   // links; see utils/cameFrom.ts). Kept per tab in sessionStorage so it outlives
@@ -692,24 +713,28 @@ const ClassroomLayout = () => {
     );
   }, [currentPageId, pages, classroom.slug]);
 
-  // Escape belongs to the host's drawer, but focus is in this document, so the
-  // keydown never reaches it. Forward the intent rather than acting on it —
-  // UNLESS something in this document already handled the Escape. In the peek
-  // drawer a staff user's page is still editable, and BlockNote calls
-  // preventDefault on every Escape it consumes (closing a menu, blurring). Left
-  // unchecked, that Escape would close the whole drawer and discard typed edits.
+  // The same for the Lexicon page, which is no page: its own message, so a
+  // host that follows page ids never follows one that does not exist.
+  useEffect(() => {
+    const parentOrigin = parentOriginRef.current;
+    if (!onLexicon || !parentOrigin || typeof window === 'undefined') return;
+    if (window.parent === window) return;
+    window.parent.postMessage(
+      buildLexiconNavMessage({ classroomSlug: classroom.slug }),
+      parentOrigin
+    );
+  }, [onLexicon, classroom.slug]);
+
+  // An Escape nothing here handled closes the host's drawer
+  // (`forwardPageEscape`).
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (window.parent === window) return;
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (event.defaultPrevented) return;
+    return forwardPageEscape(window, () => {
       const parentOrigin = parentOriginRef.current;
       if (!parentOrigin) return;
       window.parent.postMessage({ type: PAGE_ESC_MESSAGE }, parentOrigin);
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
+    });
   }, []);
 
   // Resolve the authored page-directory hub. NavGridStatic deliberately emits
@@ -793,6 +818,8 @@ const ClassroomLayout = () => {
           onToggleCollapse={() => setCollapsed(!collapsed)}
           mobileOpen={mobileOpen}
           onMobileClose={() => setMobileOpen(false)}
+          lexicon={lexicon}
+          lexiconActive={onLexicon}
         />
       }
     >

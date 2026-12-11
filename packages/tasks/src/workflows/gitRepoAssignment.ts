@@ -1010,7 +1010,8 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
               .map((user: StudentRecord) => user.login || '')
               .filter(login => login !== '');
           } else if (repository.tag_id) {
-            const teams: TeamRecord[] = await ClassmojiService.organizationTag.findTeamsByTag(
+            const teams: TeamRecord[] = await ClassmojiService.team.findByTagId(
+              classroom.id,
               repository.tag_id
             );
             logins = teams.map((team: TeamRecord) => team.slug);

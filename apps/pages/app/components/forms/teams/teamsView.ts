@@ -52,6 +52,7 @@ import {
 import type { TeamSetMetrics, TeamSetPlacement } from '@classmoji/services/team-set-metrics';
 import type { TeamSetSolveStatus } from '@classmoji/services/team-set-problem';
 
+import { listJoin, plural } from '~/utils/listText.ts';
 import { createFailureSentence, teamsErrorSentence } from './teamsErrors.ts';
 import type {
   AnswerCount,
@@ -87,16 +88,7 @@ export const UNNAMED = 'Unnamed person';
 /** What an option no longer on the form is called. */
 export const GONE_OPTION = 'An option no longer on the form';
 
-/** `1 team`, `2 teams`. */
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
-/** "A", "A and B", "A, B and C". */
-export function listJoin(items: readonly string[]): string {
-  if (items.length <= 1) return items[0] ?? '';
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
-}
+export { plural, listJoin };
 
 /** 1st, 2nd, 3rd, 4th, 11th, 12th, 13th, 21st, 102nd. */
 export function ordinal(n: number): string {

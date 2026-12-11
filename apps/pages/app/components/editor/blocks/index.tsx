@@ -32,6 +32,7 @@ import { PageLink } from './PageLinkBlock.tsx';
 import { NavGrid } from './NavGridBlock.tsx';
 import { ResponsiveImage } from './ImageBlock.tsx';
 import { LockedSection, focusLockedSectionTitle } from './LockedSectionBlock.tsx';
+import { appStyleSpecs } from './TermStyle.ts';
 
 /**
  * BlockNote schema with all built-in + custom block specs.
@@ -47,6 +48,9 @@ import { LockedSection, focusLockedSectionTitle } from './LockedSectionBlock.tsx
  *
  * `heading` is the shared page heading (BlockNote's plus `checkable`), from
  * `pageDefaultBlockSpecs()`.
+ *
+ * Styles: the lexicon's `term` first, then BlockNote's defaults
+ * (`TermStyle.ts`).
  *
  * Every block's CONFIG (type, propSchema, content) comes from
  * @classmoji/page-schema; this file attaches the React renderers. The collab
@@ -93,7 +97,16 @@ export const pageBlockSpecs = {
   lockedSection: LockedSection(), // Body hidden from a student until they unlock it
 };
 
-export const schema = BlockNoteSchema.create({ blockSpecs: pageBlockSpecs });
+/**
+ * The style specs, explicit and in the server's order (the term first,
+ * `TermStyle.ts`): every schema made from `pageBlockSpecs` passes these too.
+ */
+export { appStyleSpecs };
+
+export const schema = BlockNoteSchema.create({
+  blockSpecs: pageBlockSpecs,
+  styleSpecs: appStyleSpecs,
+});
 
 export type PageBlockEditor =
   typeof schema extends BlockNoteSchema<infer BSchema, infer ISchema, infer SSchema>

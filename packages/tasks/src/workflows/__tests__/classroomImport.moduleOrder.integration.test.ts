@@ -134,6 +134,7 @@ describe.skipIf(!RUN)('the links phase orders the copied modules once per import
       state: prepared.state,
       classroom: { id: T, slug: slugOf[T] },
       gitOrgLogin: `ot-${suite}`,
+      target: { provider: 'GITHUB', organizationId: null },
       actor: { userId: owner, role: 'OWNER', tool: 'web:classroom.import' },
     });
     const job = await jobOf(T);
@@ -445,6 +446,7 @@ describe.skipIf(!RUN)('the links phase orders the copied modules once per import
       state: prepared.state,
       classroom: { id: T, slug: slugOf[T] },
       gitOrgLogin: `ot-${suite}`,
+      target: { provider: 'GITHUB', organizationId: null },
       actor: { userId: owner, role: 'OWNER', tool: 'web:classroom.import' },
     });
     const { id: jobId } = await jobOf(T);

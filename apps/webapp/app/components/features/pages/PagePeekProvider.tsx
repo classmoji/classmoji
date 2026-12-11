@@ -15,6 +15,7 @@ import {
   inAppPageUrl,
   peekReducer,
   resolveOpenTarget,
+  type LexiconNavMessage,
   type PageNavMessage,
 } from './pageLinks';
 
@@ -83,6 +84,11 @@ const PagePeekProvider = ({
 
   const onNav = useCallback((message: PageNavMessage) => {
     dispatch({ type: 'nav', pageId: message.pageId, title: message.title });
+  }, []);
+
+  // The frame shows the class's Lexicon page: the drawer's name follows it.
+  const onLexicon = useCallback((message: LexiconNavMessage) => {
+    dispatch({ type: 'lexicon', title: message.title });
   }, []);
 
   // Slide-in on the frame after mount so the transform has something to
@@ -176,6 +182,7 @@ const PagePeekProvider = ({
                   openTarget={openTarget}
                   onClose={closePeek}
                   onNav={onNav}
+                  onLexicon={onLexicon}
                   onEsc={closePeek}
                 />
               </div>

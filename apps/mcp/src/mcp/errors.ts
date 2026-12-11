@@ -15,6 +15,8 @@
  *   never hang the request or crash the process.
  */
 
+import type { Role } from '@classmoji/database/client';
+
 export type ToolErrorKind =
   | 'invalid_params'
   | 'forbidden'
@@ -73,22 +75,30 @@ export class ToolError extends Error {
    * (mcp/refusalAudit.ts). Never part of what the caller is sent. A
    * `forbidden` error without one is recorded only when its `code` names the
    * reason (REFUSAL_BY_CODE there); otherwise it writes nothing. Set on a
-   * `not_found` only for a row of another classroom (`other_classroom`).
+   * `not_found` (or the `invalid_params` a missing id in a field answers) only
+   * for an id of a row in another classroom (`other_classroom`).
    */
   refusal?: RefusalReason;
+  /**
+   * The role the refusing check read, when the handler decided from something
+   * stricter than the registry's membership (e.g. the ACCEPTED role a lexicon
+   * tool acts as): the audit row is recorded as it instead of the role the
+   * call runs as. Never part of what the caller is sent.
+   */
+  refusalRole?: Role;
 
   /**
    * `options.cause`: the failure an `internal` ToolError stands for. The
    * registry reports the cause instead of the ToolError (mcp/registry.ts);
-   * it is never part of what the caller is sent. `options.refusal`: see
-   * `refusal`.
+   * it is never part of what the caller is sent. `options.refusal` and
+   * `options.refusalRole`: see those fields.
    */
   constructor(
     kind: ToolErrorKind,
     message: string,
     code?: string,
     data?: Record<string, unknown>,
-    options?: { cause?: unknown; refusal?: RefusalReason }
+    options?: { cause?: unknown; refusal?: RefusalReason; refusalRole?: Role }
   ) {
     super(message, options && 'cause' in options ? { cause: options.cause } : undefined);
     this.name = 'ToolError';
@@ -96,6 +106,7 @@ export class ToolError extends Error {
     this.code = code;
     this.data = data;
     if (options?.refusal) this.refusal = options.refusal;
+    if (options?.refusalRole) this.refusalRole = options.refusalRole;
   }
 }
 

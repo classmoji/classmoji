@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   compareBranches: vi.fn(),
   userFindById: vi.fn(),
   auditCreate: vi.fn(),
+  assertTermMarksAddable: vi.fn(),
   collabEnvMissing: { value: false },
 }));
 
@@ -97,6 +98,9 @@ vi.mock('@classmoji/services', async () => {
         resolvePageAssetUrl: (...a: unknown[]) => mocks.resolvePageAssetUrl(...a),
         canonicalizePageCoverRef: (...a: unknown[]) => mocks.canonicalizePageCoverRef(...a),
       },
+      lexicon: {
+        assertTermMarksAddable: (...a: unknown[]) => mocks.assertTermMarksAddable(...a),
+      },
       audit: {
         create: (...a: unknown[]) => mocks.auditCreate(...a),
         record: (row: unknown) =>
@@ -117,6 +121,32 @@ const {
   pagePreviewDiscardTool,
   pageAssetUploadTool,
 } = await import('../pageContent.ts');
+
+const { PageTermNotInClassroomError } = await vi.importActual<
+  typeof import('../../../../../packages/services/src/classmoji/pageContent.service.ts')
+>('../../../../../packages/services/src/classmoji/pageContent.service.ts');
+const { addedTermMarks } = await import('@classmoji/utils');
+
+/** A term of the page's classroom (class-1) and one of another classroom. */
+const OWN_TERM_ID = '2d8f9c74-5e3a-4fab-9c4d-8b3a4f5e6d7c';
+const FOREIGN_TERM_ID = '3e9a0d85-6f4b-4abc-8d5e-9c4b5a6f7e8d';
+const TERM_CLASSROOM = new Map([
+  [OWN_TERM_ID, 'class-1'],
+  [FOREIGN_TERM_ID, 'class-2'],
+]);
+
+/** The shared save rule (`lexicon.assertTermMarksAddable`) over TERM_CLASSROOM. */
+function fakeTermRule(args: { classroomId: unknown; incoming: unknown; held: unknown }) {
+  const unknown = addedTermMarks(args.incoming, args.held).filter(
+    id => TERM_CLASSROOM.get(id as string) !== args.classroomId
+  );
+  if (unknown.length === 0) return Promise.resolve();
+  return Promise.reject(
+    new PageTermNotInClassroomError({
+      otherClassroom: unknown.some(id => TERM_CLASSROOM.has(id as string)),
+    })
+  );
+}
 
 const CTX: ToolContext = {
   viewer: { userId: 'teacher-1', clientId: 'c', scopes: new Set(['read', 'write']) },
@@ -229,6 +259,7 @@ beforeEach(() => {
   fakeFetch.mockClear();
   vi.stubGlobal('fetch', fakeFetch);
   mocks.pageFindById.mockResolvedValue(LIVE_DRAFT);
+  mocks.assertTermMarksAddable.mockImplementation(fakeTermRule);
   mocks.getPreviewStatus.mockResolvedValue({ exists: false });
   mocks.loadPageContent.mockResolvedValue({
     format: 'json',
@@ -584,6 +615,84 @@ describe('live apply', () => {
     expect(calls.some(call => call.method === 'POST')).toBe(false);
     expect(mocks.savePageContent).not.toHaveBeenCalled();
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  describe('lexicon term marks, against the live page the apply read', () => {
+    const TERM_ID = '0b6d7a52-3c1e-4d8f-9a2b-6f1e2d3c4b5a';
+    const OTHER_TERM_ID = '1c7e8b63-4d2f-4e9a-8b3c-7a2f3e4d5c6b';
+    const markedP1 = (termId: string) => ({
+      id: 'p1',
+      type: 'paragraph',
+      props: {},
+      content: [{ type: 'text', text: 'closure', styles: { term: termId } }],
+    });
+    const applyUpdate = (block: unknown) =>
+      pageContentApplyTool.handler(
+        {
+          classroom: 'org/x',
+          page_id: PAGE_ID,
+          expected_sha: 'live:1.7',
+          ops: [{ op: 'update', id: 'p1', block } as never],
+        },
+        CTX
+      );
+    /** A live page whose p1 already marks TERM_ID. */
+    const liveWithMark = () =>
+      route('GET', 'snapshot', () => ({
+        status: 200,
+        body: {
+          epoch: 1,
+          version: 7,
+          live: true,
+          content: { blocks: [LIVE_BLOCKS()[0], markedP1(TERM_ID)], coverImage: null },
+        },
+      }));
+
+    it('refuses an added mark that is no term of the class, sending nothing', async () => {
+      for (const [termId, refusal] of [
+        [TERM_ID, undefined],
+        [FOREIGN_TERM_ID, 'other_classroom'],
+      ] as const) {
+        calls = [];
+        const error = await applyUpdate(markedP1(termId)).then(
+          () => null,
+          (e: unknown) => e as { refusal?: string }
+        );
+        expect(error).toMatchObject({
+          kind: 'invalid_params',
+          code: 'UNKNOWN_TERM',
+          message:
+            "This page names a term that isn't in this class's lexicon. lexicon_list lists this class's term ids.",
+        });
+        expect(error?.refusal).toBe(refusal);
+        expect(calls.map(call => call.method)).toEqual(['GET']);
+      }
+      expect(mocks.savePageContent).not.toHaveBeenCalled();
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+    });
+
+    it("sends an added mark of a term of the page's own classroom", async () => {
+      const result = parse(await applyUpdate(markedP1(OWN_TERM_ID)));
+      expect(result.committed_to).toBe('live');
+      expect(calls.some(call => call.method === 'POST')).toBe(true);
+    });
+
+    it('sends an edit that keeps a mark the live page holds', async () => {
+      liveWithMark();
+      const result = parse(
+        await applyUpdate({ ...markedP1(TERM_ID), props: { textAlignment: 'center' } })
+      );
+      expect(result.committed_to).toBe('live');
+      expect(calls.some(call => call.method === 'POST')).toBe(true);
+    });
+
+    it('refuses a new unknown term id beside one the live page holds', async () => {
+      liveWithMark();
+      await expect(applyUpdate(markedP1(OTHER_TERM_ID))).rejects.toMatchObject({
+        code: 'UNKNOWN_TERM',
+      });
+      expect(calls.some(call => call.method === 'POST')).toBe(false);
+    });
   });
 
   it('says the live service is down rather than writing git', async () => {
