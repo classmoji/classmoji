@@ -54,9 +54,6 @@ export type { StatusBadgeProps, StatusState } from './StatusBadge/index.ts';
 export { EmojiScale } from './EmojiScale/index.ts';
 export type { EmojiScaleProps, EmojiGrade } from './EmojiScale/index.ts';
 
-export { IconButton } from './IconButton/index.ts';
-export type { IconButtonProps } from './IconButton/index.ts';
-
 // Callout system
 export { CalloutProvider, CalloutSlot, useCallout } from './Callout/index.ts';
 export type {
