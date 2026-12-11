@@ -48,8 +48,6 @@ import ProfilePillTrigger from './layout/navigation/ProfilePillTrigger';
 import UserHeader from './layout/navigation/UserHeader';
 
 // Feature Components
-import TextEditor from './features/editor/text-editor';
-
 import EmojiGrader from './features/grading/EmojiGrader';
 import EmojisDisplay from './features/grading/EmojisDisplay';
 import GradeBadge from './features/grading/GradeBadge';
@@ -133,9 +131,6 @@ export {
   ProfilePillTrigger,
   SettingSection,
   UserHeader,
-
-  // Feature Components - Editor
-  TextEditor,
 
   // Feature Components - Grading
   EmojiGrader,

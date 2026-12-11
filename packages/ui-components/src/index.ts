@@ -48,15 +48,6 @@ export type { ButtonProps, ButtonVariant } from './Button/index.ts';
 export { Avatar } from './Avatar/index.ts';
 export type { AvatarProps } from './Avatar/index.ts';
 
-export { Breadcrumb } from './Breadcrumb/index.ts';
-export type { BreadcrumbProps } from './Breadcrumb/index.ts';
-
-export { StatusBadge } from './StatusBadge/index.ts';
-export type { StatusBadgeProps, StatusState } from './StatusBadge/index.ts';
-
-export { EmojiScale } from './EmojiScale/index.ts';
-export type { EmojiScaleProps, EmojiGrade } from './EmojiScale/index.ts';
-
 // Callout system
 export { CalloutProvider, CalloutSlot, useCallout } from './Callout/index.ts';
 export type {
