@@ -27,7 +27,7 @@ new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
 
 Everything **not** covered below (modals, drawers, dropdowns, selects, tables) is antd, themed from
 the same brand values — intentional, not a gap. AGENTS.md's **Standard Page Layout** recipe (list
-page header + floating-card) is the other written UI convention in this codebase; see the Card
+page header + floating-card) is the other written UI convention in this codebase; see the Panel
 entry below for how it's diverged from this package.
 
 ## Colors
@@ -170,19 +170,32 @@ CAPS use.
 
 ## Components
 
-- **`Card`** — any resting content surface, the base visual unit of the app. Prop: `padding?`. The
-  *only* correct "card" look — re-themes if `--panel`/`--line-cool`/`--shadow-card` ever change.
-  **Open drift**: three other card looks compete with it. AGENTS.md's Standard Page Layout recipe
-  wraps list pages in literal Tailwind grays (`rounded-2xl bg-white dark:bg-neutral-900 ring-1
-  ring-stone-200 dark:ring-neutral-800`), not `var(--panel)`/`var(--line-cool)`/
-  `var(--shadow-card)`. `apps/webapp/app/components/ui/cards/CardContainer.tsx` uses
-  `border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-800`.
-  `apps/webapp/app/components/shared/stats/StatsCard.tsx` wraps antd's `<Card>` with
-  `border-gray-100` and `primary`-token hover/accent utilities. None of the three re-theme correctly
-  if `--panel`/`--line-cool` ever change; use `Card` (or `.card`) for any new surface.
+- **`Panel`** (`packages/ui-components/src/Panel`) — any resting content surface, the base visual
+  unit of the app; replaced `Card`, which is now deleted (zero real importers when removed, along
+  with `apps/webapp/app/components/ui/cards/CardContainer.tsx`, also zero call sites). Props:
+  `children`, `className`, `padding?` (inline style — avoids Tailwind class-order collisions),
+  `elevated?` (adds `--shadow-card`, for a panel floating over other content), `as?`
+  (`'div'`\|`'section'`\|`'aside'`, default `'div'`), ref-forwarded, plus native div attributes.
+  Implemented as Tailwind arbitrary-value classes against the raw CSS vars
+  (`bg-[var(--panel)] ring-1 ring-[var(--line)]`), not the theme-registered `bg-panel`/`ring-line`
+  utilities, so it also renders correctly in `apps/slides` (which never loads `theme.css`). Carries
+  **no padding of its own** — every caller supplies it via `className` or `padding`. AGENTS.md's
+  Standard Page Layout recipe now names `Panel` directly (`className="p-5 sm:p-6
+  min-h-[calc(100vh-10rem)]"`), not a literal Tailwind-gray class string.
+  **Open drift, bigger than before**: a whole cluster of dashboard/analytics widgets
+  (`TAOpsTable.tsx`, `AtRiskStudents.tsx`, `MyDayQueue.tsx`, `AssignmentHeatmap.tsx`,
+  `ThroughputSparkline.tsx`, `StreakBadge.tsx`, `OwnVsClassHistogram.tsx`,
+  `StatsGradingProgress.tsx`) use antd's own `<Card>` plus a surviving local `CardHeader.tsx`
+  (`apps/webapp/app/components/ui/cards/`, a plain `<h1>` header strip) as their resting surface —
+  none of these were touched by the `Card`→`Panel` migration. `StatsCard.tsx` is a separate case:
+  it was never the deleted `Card` to begin with — it imports antd's `Card` directly, wrapped with
+  `hover:shadow-lg`/`border-t-2 border-t-primary` and other hand-tuned classes, including
+  `primary-200`/`primary-900` utilities `theme.css` never defines (silently falling back to
+  Tailwind's raw default indigo). None of this cluster re-themes correctly if `--panel`/
+  `--line-cool` ever change; use `Panel` for any new surface.
   Separately, `apps/webapp/app/components/ui/display/StatCard.tsx` (singular — a different file)
-  renders `.stat-card`/`-value`/`-label`, none of which are defined anywhere in
-  the repo's CSS; it appears unstyled, confirm before reusing it.
+  renders `.stat-card`/`-value`/`-label`, none of which are defined anywhere in the repo's CSS; it
+  appears unstyled, confirm before reusing it.
 - **`StatusChip`** (`packages/ui-components/src/StatusChip`) — the chip color system's bordered,
   `chip-status` shape as a component. `hue`: `neutral`\|`honey`\|`mint`\|`amber`\|`rose`\|`indigo`\|
   `orchid` (not Teal — EventChip only). Most real chips draw their own classes/inline styles
