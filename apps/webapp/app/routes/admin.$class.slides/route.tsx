@@ -24,7 +24,7 @@ import {
 import { classroomForClient } from '~/utils/classroomForClient';
 import { ClassmojiService, isDeckSlide, slideKindLabel, slideLinkHost } from '@classmoji/services';
 import { TableActionButtons, RecentViewers } from '~/components';
-import { SlideActionLink, SlideKindChip } from '~/components/features/slides';
+import { SlideActionLink, SlideKindPill } from '~/components/features/slides';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
@@ -308,7 +308,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
       render: (title: string, record: Slide) => (
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
-            <SlideKindChip label={record.kindLabel} />
+            <SlideKindPill label={record.kindLabel} />
             <a
               href={`${slidesUrl}/${record.id}`}
               target="_blank"

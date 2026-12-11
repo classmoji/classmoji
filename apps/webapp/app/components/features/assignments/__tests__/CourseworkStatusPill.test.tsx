@@ -17,9 +17,9 @@ describe('CourseworkStatusPill', () => {
     expect(html).toContain('class="pill pill-honey ant-tooltip-open"');
   });
 
-  it('keeps the casing of a label of its own', () => {
+  it('shows a label of its own in place of the status', () => {
     expect(
-      renderToStaticMarkup(<CourseworkStatusPill status="SCHEDULED" label="Nov 10" />)
-    ).toContain('text-transform:none');
+      renderToStaticMarkup(<CourseworkStatusPill status="SCHEDULED" label="Opens Nov 10" />)
+    ).toBe('<span class="pill pill-indigo">Opens Nov 10</span>');
   });
 });

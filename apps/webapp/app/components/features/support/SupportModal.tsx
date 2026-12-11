@@ -1,3 +1,4 @@
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import { Modal } from 'antd';
 import { IconExternalLink, IconMail } from '@tabler/icons-react';
 
@@ -23,12 +24,10 @@ const BOARD_OPTIONS = [
 const optionClass =
   'flex items-center justify-between gap-3 rounded-xl ring-1 ring-line px-4 py-3 no-underline hover:bg-nav-hover transition-colors';
 
-const GroupTitle = ({ label, chip, tone }: { label: string; chip: string; tone: string }) => (
+const GroupTitle = ({ label, chip, hue }: { label: string; chip: string; hue: PillHue }) => (
   <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
     {label}
-    <span className={`rounded-full px-2 py-0.5 text-[11px] normal-case tracking-normal ${tone}`}>
-      {chip}
-    </span>
+    <Pill hue={hue}>{chip}</Pill>
   </div>
 );
 
@@ -42,7 +41,7 @@ const SupportModal = ({ open, onClose }: SupportModalProps) => {
     <Modal open={open} onCancel={onClose} footer={null} width={520}>
       <h2 className="mb-5 pr-6 text-lg font-semibold text-ink-0">How can we help?</h2>
 
-      <GroupTitle label="Feedback board" chip="Public" tone="bg-indigo-bg text-indigo-ink" />
+      <GroupTitle label="Feedback board" chip="Public" hue="indigo" />
       <div className="flex flex-col gap-2">
         {BOARD_OPTIONS.map(option => (
           <a
@@ -59,11 +58,7 @@ const SupportModal = ({ open, onClose }: SupportModalProps) => {
       </div>
 
       <div className="mt-5">
-        <GroupTitle
-          label="Private support"
-          chip="Only our team"
-          tone="bg-stone-100 text-ink-2 dark:bg-neutral-800"
-        />
+        <GroupTitle label="Private support" chip="Only our team" hue="neutral" />
         {/* mailto opens the mail client, so it stays in this tab. */}
         <a href={`mailto:${SUPPORT_EMAIL}`} onClick={onClose} className={optionClass}>
           <span className="font-semibold text-ink-0">Email us</span>

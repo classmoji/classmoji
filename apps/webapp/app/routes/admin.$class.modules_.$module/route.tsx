@@ -16,7 +16,7 @@ import {
 } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { Chip, StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import FolderTabs from '~/components/ui/FolderTabs';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import AddContentItemModal from '~/components/features/modules/AddContentItemModal';
@@ -272,12 +272,12 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                   {note && (
                     <span className="shrink-0 text-xs text-ink-3 whitespace-nowrap">{note}</span>
                   )}
-                  <Chip hue={meta.hue} className="shrink-0">
+                  <Pill hue={meta.hue} className="shrink-0">
                     {typeLabel(item.item_type)}
-                  </Chip>
-                  <StatusChip hue={published ? 'mint' : 'honey'} className="shrink-0">
+                  </Pill>
+                  <Pill hue={published ? 'mint' : 'honey'} className="shrink-0">
                     {published ? 'Published' : 'Draft'}
-                  </StatusChip>
+                  </Pill>
 
                   <Popconfirm
                     title="Remove from module"

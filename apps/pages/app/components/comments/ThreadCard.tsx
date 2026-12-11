@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useState } from 'react';
 import { IconCheck, IconArrowBackUp } from '@tabler/icons-react';
 
@@ -18,15 +19,9 @@ export function ThreadAnchor({
   resolution: AnchorResolution | undefined;
 }) {
   const chip = (label: string, tone: 'plain' | 'warn' = 'plain') => (
-    <span
-      className={
-        tone === 'warn'
-          ? 'shrink-0 rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
-          : 'shrink-0 rounded-full bg-stone-100 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-stone-600 dark:bg-neutral-800 dark:text-neutral-300'
-      }
-    >
+    <Pill hue={tone === 'warn' ? 'amber' : 'neutral'} className="shrink-0">
       {label}
-    </span>
+    </Pill>
   );
 
   if (!blockId) return <span className="flex items-center gap-1.5">{chip('Page')}</span>;

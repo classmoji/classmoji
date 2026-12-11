@@ -90,7 +90,7 @@ describe('UpNextCard', () => {
     for (const text of ['Recursion quiz', 'Pointers quiz', 'Lab 2', 'Team sign-up']) {
       expect(html).toContain(text);
     }
-    for (const tag of ['>QUIZ<', '>REPO<', '>FORM<']) expect(html).toContain(tag);
+    for (const tag of ['>Quiz<', '>Repo<', '>Form<']) expect(html).toContain(tag);
     expect(html).toContain('>Start quiz<');
     expect(html).toContain('>Resume<');
     expect(html).toContain('href="/student/intro-101/assignments/repo"');

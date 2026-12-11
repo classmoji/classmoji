@@ -5,7 +5,7 @@ import { createContext, useEffect, useRef, useState } from 'react';
 import { IconMenu2 } from '@tabler/icons-react';
 import { IconApple } from '~/components/ui/display/tablerIcons';
 import useLocalStorageState from 'use-local-storage-state';
-import { Logo } from '@classmoji/ui-components';
+import { Logo, Pill } from '@classmoji/ui-components';
 import { RequireRole, RecentViewers } from '~/components';
 import { useRoleSettings, useSubscription, useRole, useDarkMode } from '~/hooks';
 import { routes, routeCategories, DEMO_ORG_ID, getThemeByKey } from '~/constants';
@@ -321,11 +321,7 @@ const CommonLayout = ({
             <>
               <item.icon size={20} strokeWidth={1.75} className="shrink-0" />
               <span className="flex-1">{displayLabel}</span>
-              {isDemoClassroom && item.isProTier && (
-                <span className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30 px-1.5 py-0.5 rounded-sm">
-                  Pro
-                </span>
-              )}
+              {isDemoClassroom && item.isProTier && <Pill hue="orchid">Pro</Pill>}
             </>
           )}
         </Link>

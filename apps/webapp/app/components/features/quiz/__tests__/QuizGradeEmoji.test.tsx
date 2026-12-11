@@ -12,7 +12,7 @@ describe('QuizGradeEmoji', () => {
   it('shows the emoji alone for an untouched grade', () => {
     const html = renderToStaticMarkup(<QuizGradeEmoji emoji="+1" />);
     expect(html).toContain('👍');
-    expect(html).not.toContain('adjusted');
+    expect(html).not.toMatch(/adjusted/i);
     expect(html).not.toContain('late');
   });
 
@@ -41,9 +41,9 @@ describe('QuizGradeEmoji', () => {
   it('shows a "needs remap" chip for an orphaned adjustment (staff, E17)', () => {
     const html = renderToStaticMarkup(<QuizGradeEmoji emoji="eyes" orphaned />);
     expect(html).toContain('data-testid="quiz-grade-needs-remap"');
-    expect(html).toContain('needs remap');
+    expect(html).toContain('Needs remap');
     expect(html).not.toContain('data-testid="quiz-grade-adjusted"');
-    expect(renderToStaticMarkup(<QuizGradeEmoji emoji="eyes" />)).not.toContain('needs remap');
+    expect(renderToStaticMarkup(<QuizGradeEmoji emoji="eyes" />)).not.toContain('Needs remap');
   });
 
   it('shows an em dash with no grade', () => {

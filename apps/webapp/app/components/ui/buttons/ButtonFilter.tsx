@@ -1,4 +1,5 @@
-import { Tag, Checkbox } from 'antd';
+import { Pill } from '@classmoji/ui-components';
+import { Checkbox } from 'antd';
 import { IconX } from '@tabler/icons-react';
 import { useState } from 'react';
 import { useClickAway } from '@uidotdev/usehooks';
@@ -37,9 +38,7 @@ const ButtonFilter = ({ label }: ButtonFilterProps) => {
       >
         <div className="flex gap-2 items-center">
           <span className="text-gray-500">{label}</span>
-          <Tag color="green" className="mr-0">
-            5
-          </Tag>
+          <Pill hue="mint">5</Pill>
           <span className="font-bold text-ink-0">selected</span>
           <IconX
             size={16}

@@ -35,7 +35,7 @@ const FONT_SIZE: Record<NonNullable<QuizGradeEmojiProps['size']>, number> = {
 /** The "adjusted" chip (D8). Orchid — shared with Late waived below. */
 export const AdjustedChip = () => (
   <Pill hue="orchid" data-testid="quiz-grade-adjusted">
-    adjusted
+    Adjusted
   </Pill>
 );
 
@@ -48,7 +48,7 @@ export const AdjustedChip = () => (
 export const NeedsRemapChip = () => (
   <Tooltip title="This adjusted emoji is no longer on the grading scale. The AI's grade counts until the classroom owner remaps it in Grade settings.">
     <Pill hue="rose" data-testid="quiz-grade-needs-remap">
-      needs remap
+      Needs remap
     </Pill>
   </Tooltip>
 );

@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import {
   useLoaderData,
   useFetcher,
@@ -190,9 +191,7 @@ function EmbeddedFloatingToolbar({
       className={`${
         viewportTracking ? 'absolute' : 'fixed top-6'
       } right-3 z-40 flex items-center gap-3`}
-      style={
-        viewportTracking ? { top: 'calc(var(--embed-viewport-top, 0px) + 1rem)' } : undefined
-      }
+      style={viewportTracking ? { top: 'calc(var(--embed-viewport-top, 0px) + 1rem)' } : undefined}
     >
       {liveHeader && (
         <>
@@ -1697,11 +1696,7 @@ const PageRoute = () => {
             the right only, exactly the asymmetry this was meant to fix. */}
         <div
           className={
-            coverHostOrigin
-              ? comments?.panelOpen
-                ? 'pl-4'
-                : 'pl-4 pr-[min(7rem,8vw)]'
-              : undefined
+            coverHostOrigin ? (comments?.panelOpen ? 'pl-4' : 'pl-4 pr-[min(7rem,8vw)]') : undefined
           }
         >
           <div
@@ -1751,9 +1746,9 @@ const PageRoute = () => {
             </div>
 
             {page.is_draft && (
-              <span className="inline-block px-2 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 rounded-full mb-2">
+              <Pill hue="honey" className="mb-2">
                 Draft
-              </span>
+              </Pill>
             )}
 
             {/* The page's own open threads (page-level), above every host:

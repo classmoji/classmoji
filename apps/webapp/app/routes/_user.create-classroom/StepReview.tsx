@@ -1,4 +1,5 @@
-import { Card, Tag, Avatar } from 'antd';
+import { Pill } from '@classmoji/ui-components';
+import { Card, Avatar } from 'antd';
 import {
   CheckCircleOutlined,
   BookOutlined,
@@ -274,22 +275,25 @@ const StepReview = ({
             </div>
             <div className="flex justify-between items-center">
               <span className="text-gray-500">Repositories</span>
-              <Tag color="blue" icon={<BookOutlined />}>
+              <Pill hue="indigo">
+                <BookOutlined />
                 {selectedModules.size}
-              </Tag>
+              </Pill>
             </div>
             <div className="flex justify-between items-center">
               <span className="text-gray-500">Assignments</span>
-              <Tag color="green" icon={<FileTextOutlined />}>
+              <Pill hue="mint">
+                <FileTextOutlined />
                 {totalAssignments}
-              </Tag>
+              </Pill>
             </div>
             {quizzesOffered && (
               <div className="flex justify-between items-center">
                 <span className="text-gray-500">Quizzes</span>
-                <Tag color="purple" icon={<QuestionCircleOutlined />}>
+                <Pill hue="orchid">
+                  <QuestionCircleOutlined />
                   {totalQuizzes}
-                </Tag>
+                </Pill>
               </div>
             )}
             <div className="pt-2 border-t border-gray-200 dark:border-neutral-700 text-sm text-gray-500">
@@ -316,9 +320,10 @@ const StepReview = ({
           {totalQuizzes > 0 && (
             <div className="flex justify-between items-center mt-3">
               <span className="text-gray-500">Quizzes</span>
-              <Tag color="purple" icon={<QuestionCircleOutlined />}>
+              <Pill hue="orchid">
+                <QuestionCircleOutlined />
                 {totalQuizzes}
-              </Tag>
+              </Pill>
             </div>
           )}
         </Card>

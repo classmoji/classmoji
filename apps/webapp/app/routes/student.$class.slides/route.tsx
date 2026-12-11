@@ -2,11 +2,11 @@ import { Table } from 'antd';
 import { IconDownload, IconExternalLink, IconEyeOff } from '@tabler/icons-react';
 import getPrisma from '@classmoji/database';
 import { slideKindLabel, slideLinkHost } from '@classmoji/services';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import type { Route } from './+types/route';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { TableActionButtons } from '~/components';
-import { SlideActionLink, SlideKindChip } from '~/components/features/slides';
+import { SlideActionLink, SlideKindPill } from '~/components/features/slides';
 import { useGitWeb } from '~/hooks/useGitWeb';
 
 /**
@@ -109,13 +109,13 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
       render: (title: string, record: SlideRow) => (
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
-            <SlideKindChip label={record.kindLabel} />
+            <SlideKindPill label={record.kindLabel} />
             <span className="font-medium">{title}</span>
             {record.is_draft && (
-              <StatusChip hue="honey">
+              <Pill hue="honey">
                 <IconEyeOff size={12} />
                 Draft
-              </StatusChip>
+              </Pill>
             )}
           </div>
           {record.linkHost && (

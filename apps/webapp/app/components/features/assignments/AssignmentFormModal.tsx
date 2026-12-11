@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { FeedbackPlacePicker } from './SubmissionFeedback';
 import { useFetcher } from 'react-router';
@@ -531,11 +531,7 @@ const AssignmentFormModal = ({
       title={
         <span className="flex items-center gap-2.5">
           <span>{isEdit ? `Edit assignment: ${assignment?.title}` : 'New assignment'}</span>
-          {knownModule && (
-            <span className="rounded-full border border-line bg-stone-100 dark:bg-neutral-800 px-2.5 py-0.5 text-xs font-normal text-ink-3">
-              {knownModule.title}
-            </span>
-          )}
+          {knownModule && <Pill hue="neutral">{knownModule.title}</Pill>}
         </span>
       }
       footer={
@@ -800,7 +796,7 @@ const AssignmentFormModal = ({
                   <span className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2">
                       <span className="font-medium">{t.full_name}</span>
-                      {t.private && <StatusChip hue="honey">Private</StatusChip>}
+                      {t.private && <Pill hue="honey">Private</Pill>}
                     </span>
                     <span className="text-xs text-ink-3">
                       {Number(t.stargazers_count) > 0 && `⭐${t.stargazers_count} `}

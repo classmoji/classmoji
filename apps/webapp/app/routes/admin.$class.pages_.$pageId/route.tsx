@@ -11,7 +11,7 @@ import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { Dropdown, Select, Switch } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
-import { StatusChip, useCallout } from '@classmoji/ui-components';
+import { Pill, useCallout } from '@classmoji/ui-components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
 import { RecentViewers } from '~/components';
@@ -523,9 +523,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
                 {lexiconTitle ?? current.title}
               </span>
               {!onLexicon && (
-                <StatusChip hue={STATUS_TAG[status].hue} className="ml-1">
+                <Pill hue={STATUS_TAG[status].hue} className="ml-1">
                   {STATUS_TAG[status].label}
-                </StatusChip>
+                </Pill>
               )}
             </nav>
             {!onLexicon && recentViewers && recentViewers.viewers.length >= 2 && (

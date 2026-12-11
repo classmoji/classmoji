@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useFetcher, useLocation } from 'react-router';
 import { App, Button, Input } from 'antd';
 import dayjs from 'dayjs';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Pill } from '@classmoji/ui-components';
 import type { StaffAttemptGradePanel } from '~/utils/quizPayloads';
 import Emoji from '~/components/ui/display/Emoji';
 import { LateChip, LateWaivedChip, NeedsRemapChip } from './QuizGradeEmoji';
@@ -194,9 +194,7 @@ export function QuizRegradeRequestBanner({
         <span className="font-semibold text-amber-800 dark:text-amber-300">
           Regrade/resubmit request
         </span>
-        <span className="rounded px-1.5 py-0.5 text-xs font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300">
-          In Review
-        </span>
+        <Pill hue="indigo">In Review</Pill>
       </div>
       {request.comment && (
         <div className="whitespace-pre-wrap rounded-md bg-white px-3 py-2 text-sm text-gray-800 ring-1 ring-amber-200 dark:bg-neutral-900 dark:text-gray-100 dark:ring-amber-500/30">

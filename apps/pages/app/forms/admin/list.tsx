@@ -21,7 +21,7 @@ import { assertFormAdmin, formMutationBlocked } from '~/utils/formAuth.server.ts
 import { ConfirmDialog } from '~/components/forms/ConfirmDialog.tsx';
 import { BackToClassroom } from '~/components/forms/BackToClassroom.tsx';
 import { useCopyLink } from '~/components/forms/useCopyLink.ts';
-import { BorderedChip, HUE_TOKENS } from '~/components/forms/BorderedChip.tsx';
+import { Pill, type PillHue } from '~/components/ui/Pill.tsx';
 import { formsListUrl, publicFormUrlFor } from './adminLinks.server.ts';
 
 dayjs.extend(relativeTime);
@@ -258,18 +258,24 @@ export const action = async ({
 };
 
 // Mint for Public, Indigo for Classroom — same mapping as the form builder's
-// own Access badge (both read BorderedChip's shared HUE_TOKENS).
-const ACCESS_HUE: Record<FormAccess, keyof typeof HUE_TOKENS> = {
+// own Access badge.
+const ACCESS_HUE: Record<FormAccess, PillHue> = {
   PUBLIC: 'mint',
   CLASSROOM: 'indigo',
 };
 
 // Draft = Honey (the chip color system's "not yet committed" meaning),
 // Open = Mint (active), Closed = Neutral (not active).
-const STATUS_HUE: Record<FormStatus, keyof typeof HUE_TOKENS> = {
+const STATUS_HUE: Record<FormStatus, PillHue> = {
   DRAFT: 'honey',
   OPEN: 'mint',
   CLOSED: 'neutral',
+};
+
+const STATUS_LABEL: Record<FormStatus, string> = {
+  DRAFT: 'Draft',
+  OPEN: 'Open',
+  CLOSED: 'Closed',
 };
 
 export default function FormsList() {
@@ -385,13 +391,13 @@ export default function FormsList() {
                     <div className="text-xs text-gray-400">/{form.slug}</div>
                   </td>
                   <td className="px-4 py-3">
-                    <BorderedChip tokens={HUE_TOKENS[ACCESS_HUE[form.access]]}>
+                    <Pill hue={ACCESS_HUE[form.access]}>
                       {form.access === 'PUBLIC' ? 'Public' : 'Classroom'}
-                    </BorderedChip>
+                    </Pill>
                   </td>
                   <td className="px-4 py-3">
                     {/* A real <select>, invisible, handles the click and keyboard
-                        interaction; a plain BorderedChip span paints the look.
+                        interaction; a plain Pill paints the look.
                         Two separate native-<select> quirks made styling it
                         directly a losing fight: Chromium reserves its own
                         internal space for the (removed) dropdown arrow inside
@@ -417,13 +423,13 @@ export default function FormsList() {
                         </option>
                         <option value="CLOSED">Closed</option>
                       </select>
-                      <BorderedChip
+                      <Pill
                         aria-hidden="true"
                         className="peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500"
-                        tokens={HUE_TOKENS[STATUS_HUE[form.status]]}
+                        hue={STATUS_HUE[form.status]}
                       >
-                        {form.status}
-                      </BorderedChip>
+                        {STATUS_LABEL[form.status]}
+                      </Pill>
                     </span>
                   </td>
                   <td className="px-4 py-3 text-sm text-gray-600 dark:text-gray-300">

@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { Link, useFetcher, useLoaderData } from 'react-router';
 import dayjs from 'dayjs';
@@ -8,7 +9,7 @@ import { NewSetDialog } from '~/components/forms/teams/NewSetDialog.tsx';
 import { teamsErrorSentence } from '~/components/forms/teams/teamsErrors.ts';
 import {
   FORM_NOT_PUBLISHED_TEXT,
-  SET_STATUS_TONES,
+  SET_STATUS_HUE,
   TEAMS_LABELS,
   isRunActive,
   listEmptyText,
@@ -293,12 +294,9 @@ function SetRow({
         </Link>
       </td>
       <td className="px-4 py-3">
-        <span
-          data-testid="team-sets-status"
-          className={`whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${SET_STATUS_TONES[status]}`}
-        >
+        <Pill data-testid="team-sets-status" hue={SET_STATUS_HUE[status]}>
           {chip}
-        </span>
+        </Pill>
       </td>
       <td
         data-testid="team-sets-latest"

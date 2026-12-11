@@ -1,8 +1,5 @@
-import {
-  StatItem,
-  RingChart,
-  type AssignmentHealthRow,
-} from '~/components/features/dashboard';
+import { Pill } from '@classmoji/ui-components';
+import { StatItem, RingChart, type AssignmentHealthRow } from '~/components/features/dashboard';
 
 interface GradingProgressItem {
   id?: string;
@@ -31,10 +28,7 @@ interface GradingStatsRowProps {
 // Matches the gradebook's "good" green below 4%, the dashboard's in-progress tan below 8%.
 const accuracyColor = (pct: number) => (pct <= 4 ? '#619462' : pct <= 8 ? '#D4A289' : '#dc2626');
 
-const LETTER_CHIP_CLASS =
-  'px-1.5 py-0.5 rounded text-[11px] font-bold bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300';
-
-/** Mean/median course grade, same chip as the gradebook's own Letter column. */
+/** Mean/median course grade, same pill as the gradebook's own Letter column. */
 const ClassAveragesCard = ({ summary }: { summary: ClassGradeSummary | null }) => (
   <div className="min-w-0 flex flex-col rounded-2xl bg-panel ring-1 ring-line px-4 sm:px-5 py-4">
     <div className="text-xs font-medium text-ink-3">Class averages</div>
@@ -51,7 +45,7 @@ const ClassAveragesCard = ({ summary }: { summary: ClassGradeSummary | null }) =
               <span className="text-2xl sm:text-3xl font-semibold tracking-tight leading-tight tabular-nums text-ink-0">
                 {value.toFixed(1)}
               </span>
-              {letter && <span className={LETTER_CHIP_CLASS}>{letter}</span>}
+              {letter && <Pill hue="mint">{letter}</Pill>}
             </div>
             <div className="text-xs text-ink-3 mt-0.5">{label}</div>
           </div>
@@ -80,7 +74,8 @@ const GradingStatsRow = ({
 
   const overallRegrade = assignmentHealth.length
     ? Math.round(
-        (assignmentHealth.reduce((sum, a) => sum + a.regradeRate, 0) / assignmentHealth.length) * 100
+        (assignmentHealth.reduce((sum, a) => sum + a.regradeRate, 0) / assignmentHealth.length) *
+          100
       )
     : 0;
 

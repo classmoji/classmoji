@@ -13,6 +13,7 @@
  * for both roles now.
  */
 
+import DraftPill from './DraftPill';
 import type { ReactNode } from 'react';
 import { getEventTypeDarkText, getEventTypeLightBg } from './utils';
 import type { CalendarEventWithLinks } from './types';
@@ -55,11 +56,7 @@ const EventChip = ({ event, onClick, subtitle, title, className = '' }: EventChi
       >
         <span className="flex items-center gap-1 min-w-0">
           <span className="text-xs font-medium leading-tight truncate">{event.title}</span>
-          {event.is_unpublished && (
-            <span className="shrink-0 text-xs px-1 rounded bg-yellow-200 dark:bg-yellow-800 text-yellow-800 dark:text-yellow-200">
-              Draft
-            </span>
-          )}
+          {event.is_unpublished && <DraftPill />}
         </span>
         {subtitle && (
           <span className="block text-xs opacity-80 leading-tight truncate">{subtitle}</span>

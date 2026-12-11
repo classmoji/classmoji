@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, NavLink, Outlet, useLoaderData, useLocation, useNavigate } from 'react-router';
 import dayjs from 'dayjs';
@@ -6,7 +7,7 @@ import { BackToClassroom } from '~/components/forms/BackToClassroom.tsx';
 import { FormAdminTabs } from '~/components/forms/FormAdminTabs.tsx';
 import {
   SETUP_ROW_IDS,
-  SET_STATUS_TONES,
+  SET_STATUS_HUE,
   TEAMS_LABELS,
   changesSinceRunText,
   createLeadsSet,
@@ -127,10 +128,7 @@ export default function TeamSetLayout() {
                 {set.name}
               </span>
             </h1>
-            <span
-              data-testid="team-set-status"
-              className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${SET_STATUS_TONES[status]}`}
-            >
+            <Pill data-testid="team-set-status" hue={SET_STATUS_HUE[status]}>
               {setStatusChipText(status, {
                 runCount: layout.runCount,
                 activeRun,
@@ -138,7 +136,7 @@ export default function TeamSetLayout() {
                 createRun: create?.run_number ?? null,
                 createdOn,
               })}
-            </span>
+            </Pill>
             <FormAdminTabs
               classroomSlug={classroom.slug}
               formSlug={form.slug}

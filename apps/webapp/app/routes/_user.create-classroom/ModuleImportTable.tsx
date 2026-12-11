@@ -1,4 +1,5 @@
-import { Table, Checkbox, Tag, Empty } from 'antd';
+import { Pill } from '@classmoji/ui-components';
+import { Table, Checkbox, Empty } from 'antd';
 
 interface ImportModule {
   id: string;
@@ -58,7 +59,11 @@ const ModuleImportTable = ({
       title: 'Type',
       dataIndex: 'type',
       width: 100,
-      render: (type: string) => <Tag color={type === 'GROUP' ? 'blue' : 'green'}>{type}</Tag>,
+      render: (type: string) => (
+        <Pill hue={type === 'GROUP' ? 'indigo' : 'mint'}>
+          {type === 'GROUP' ? 'Group' : 'Individual'}
+        </Pill>
+      ),
     },
     {
       title: 'Assignments',
