@@ -19,7 +19,13 @@ import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { TrophyOutlined, PlayCircleOutlined, ClearOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
-import { BackButton, UserThumbnailView, SectionHeader, QuizLateWaiverButton } from '~/components';
+import {
+  BackButton,
+  RowActionButton,
+  UserThumbnailView,
+  SectionHeader,
+  QuizLateWaiverButton,
+} from '~/components';
 import Emoji from '~/components/ui/display/Emoji';
 import {
   CountedEmoji,
@@ -711,16 +717,11 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       title: 'Actions',
       width: 120,
       render: (_: unknown, record: QuizAttempt) => (
-        <Tooltip title="View Attempt">
-          <AntButton
-            type="default"
-            size="small"
-            icon={<IconEye size={18} />}
-            onClick={() => handleViewAttempt(record.id)}
-          >
-            View
-          </AntButton>
-        </Tooltip>
+        <RowActionButton
+          icon={IconEye}
+          label="View"
+          onClick={() => handleViewAttempt(record.id)}
+        />
       ),
     },
   ];

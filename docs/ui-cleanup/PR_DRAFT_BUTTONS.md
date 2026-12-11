@@ -489,6 +489,17 @@ longer applies - see below).
   tight for this taller row - asked for a middle ground between that and the
   original `rounded-xl`) - all while keeping the row's own sizing and
   icon-trailing layout, which doesn't fit `.btn`'s single-line shape.
+- Two more live-flagged fixes: the "Update student repositories" form's
+  (`FormModule.tsx`) Discard button was the shared `Button`'s `variant="ghost"`
+  - borderless, 400-weight, no wave - sitting beside a `variant="primary"`
+  Update; dropped the `ghost` variant so it renders plain `.btn` instead,
+  picking up the current bordered/hover-token/wave secondary treatment like
+  every other Discard-style action on this branch. A quiz's attempts table
+  (`admin.$class.quizzes_.$quizId.tsx`) had its own bordered antd
+  `<Button type="default" size="small" icon={<IconEye />}>View</Button>` for
+  an in-progress attempt row's Actions cell - replaced with `RowActionButton`
+  (icon + label, no border, gray-to-ink on hover), matching every other
+  table's row actions instead of standing out as its own pill.
 
 ## Why?
 

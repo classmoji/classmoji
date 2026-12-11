@@ -767,9 +767,7 @@ const FormModule = ({
 
         {/* Form Actions */}
         <div className="flex justify-end gap-2 pt-5 mt-5 border-t border-line">
-          <Button variant="ghost" onClick={close}>
-            Discard
-          </Button>
+          <Button onClick={close}>Discard</Button>
           <Button data-tour="repos-form-submit" variant="primary" type="submit">
             {isNew ? `Create ${terms.repo}` : `Update ${terms.repo}`}
           </Button>
