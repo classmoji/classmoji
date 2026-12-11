@@ -5,7 +5,7 @@
  */
 
 // Logo components
-export { Logo, LogoIcon } from './Logo/index.ts';
+export { Logo } from './Logo/index.ts';
 
 // Sandpack components
 export {
