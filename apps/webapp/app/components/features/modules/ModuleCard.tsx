@@ -231,7 +231,7 @@ const ItemRow = ({
         {note && <span className="ml-2 text-xs text-ink-3">{note}</span>}
       </span>
     </button>
-    <Pill hue={published ? 'mint' : 'honey'} className="shrink-0">
+    <Pill hue={published ? 'mint' : 'honey'} className="shrink-0 mr-2">
       {published ? 'Published' : 'Draft'}
     </Pill>
     {canEdit && (
