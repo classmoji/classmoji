@@ -21,6 +21,7 @@ import {
 } from '~/utils/quizPayloads';
 import { effectiveDeadline } from '@classmoji/utils';
 import { useStartQuiz } from '~/components/features/quiz/useStartQuiz';
+import { FolderTabBar } from '~/components/ui/FolderTabs';
 import { CountedEmoji, LateChip, QuizGradeEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import { navFromItem } from '~/utils/navFrom';
 
@@ -749,39 +750,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
             <h1 className="text-lg font-semibold text-ink-1">Quizzes</h1>
           </div>
 
-          <div className="flex -mb-px relative">
-            {tabs.map((tab, idx) => {
-              const isActive = tab.key === activeTab;
-              const baseZ = tabs.length - idx;
-              const zStyle = { zIndex: isActive ? 10 : baseZ };
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveTab(tab.key)}
-                  style={
-                    isActive
-                      ? { ...zStyle, color: 'var(--accent)', borderTopColor: 'var(--accent)' }
-                      : zStyle
-                  }
-                  className={`relative px-4 py-2 text-sm font-medium rounded-t-2xl border whitespace-nowrap transition-colors ${
-                    idx > 0 ? '-ml-2' : ''
-                  } ${
-                    isActive
-                      ? 'bg-panel border-line border-b-transparent'
-                      : 'bg-nav-hover text-ink-3 border-line hover:text-gray-800 dark:hover:text-gray-200'
-                  }`}
-                >
-                  {tab.label}
-                  <span
-                    className={`ml-2 text-xs tabular-nums ${isActive ? 'text-ink-3' : 'text-ink-4'}`}
-                  >
-                    {tab.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <FolderTabBar tabs={tabs} activeKey={activeTab} onChange={setActiveTab} />
 
           <section className="rounded-2xl rounded-tl-none bg-panel ring-1 ring-line min-h-[calc(100vh-14rem)] p-5 sm:p-6">
             <Table
