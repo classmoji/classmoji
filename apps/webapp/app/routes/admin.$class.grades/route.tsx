@@ -362,7 +362,7 @@ const Grades = ({ loaderData }: Route.ComponentProps) => {
         <Await
           resolve={allData}
           errorElement={
-            <div className="text-center py-12 text-gray-500 dark:text-gray-400">
+            <div className="text-center py-12 text-gray-500">
               <div className="font-medium">The gradebook could not be loaded</div>
               <div className="text-sm">Reload the page to try again.</div>
             </div>

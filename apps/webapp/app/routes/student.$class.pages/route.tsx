@@ -135,7 +135,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
       {Title}
       <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         {pages.length === 0 ? (
-          <div className="text-center py-12 text-ink-3">
+          <div className="text-center py-12 text-gray-500">
             <div className="font-medium">No pages yet</div>
             <div className="text-sm">Your instructor hasn&apos;t published any pages.</div>
           </div>

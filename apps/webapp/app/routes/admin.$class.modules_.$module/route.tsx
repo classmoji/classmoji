@@ -234,7 +234,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
       ),
       children:
         items.length === 0 ? (
-          <div className="text-center py-10 text-gray-500">
+          <div className="text-center py-12 text-gray-500">
             <div className="font-medium">No content in this module</div>
             <div className="text-sm">
               Use “Add item” to place pages, slides or forms in reading order.
