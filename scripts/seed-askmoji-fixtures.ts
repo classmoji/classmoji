@@ -104,7 +104,6 @@ async function main() {
         created_by: owner.user_id,
         is_draft: f.is_draft,
         is_public: false,
-        show_in_student_menu: !f.is_draft,
       },
     });
 

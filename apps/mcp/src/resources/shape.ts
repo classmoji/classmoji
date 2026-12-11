@@ -143,7 +143,7 @@ export function quizPlacement(quiz: QuizPlacementSource, now: Date = new Date())
  * NOT a licence to widen the remaining surfaces by default. The pages list
  * (pagesResource / `list_pages`) deliberately still gives the FULL, draft-
  * inclusive listing to OWNER/TEACHER only, with assistants on the published
- * student-menu list alongside students — mirroring admin.$class.pages in the
+ * pages list alongside students — mirroring admin.$class.pages in the
  * web app. That is out of scope for this policy change: whether assistants
  * should read the whole page tree is its own product question, to be decided on
  * its own evidence rather than by analogy to decks.

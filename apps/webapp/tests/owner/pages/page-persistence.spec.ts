@@ -6,8 +6,8 @@ import { getTestPrisma, getUserByLogin, getClassroomBySlug } from '../../helpers
 /**
  * Page persistence + publish/unpublish E2E.
  *
- * The admin pages list renders a Status Select (Draft / Private / Public) and a
- * "Menu" Switch per row. Status maps to Prisma fields as:
+ * The admin pages list renders a Status Select (Draft / Private / Public) per
+ * row. Status maps to Prisma fields as:
  *   draft   => is_draft=true,  is_public=false
  *   private => is_draft=false, is_public=false
  *   public  => is_draft=false, is_public=true
@@ -23,7 +23,6 @@ interface SeedPageOpts {
   title: string;
   is_draft?: boolean;
   is_public?: boolean;
-  show_in_student_menu?: boolean;
 }
 
 async function seedPage(classroomId: string, createdBy: string, opts: SeedPageOpts): Promise<void> {
@@ -42,7 +41,6 @@ async function seedPage(classroomId: string, createdBy: string, opts: SeedPageOp
       created_by: createdBy,
       is_draft: opts.is_draft ?? true,
       is_public: opts.is_public ?? false,
-      show_in_student_menu: opts.show_in_student_menu ?? false,
     },
   });
 }
@@ -159,7 +157,7 @@ test.describe('Pages publish/unpublish persistence', () => {
       .toBe('false/false');
   });
 
-  test('owner toggles a page into the student menu and the preference persists in the database', async ({
+  test('the pages list offers no student-menu switch', async ({
     authenticatedPage: page,
     testUser,
     testOrg,
@@ -167,37 +165,15 @@ test.describe('Pages publish/unpublish persistence', () => {
     const user = await getUserByLogin(testUser.login);
     const classroom = await getClassroomBySlug(TEST_CLASSROOM);
     const pageId = '11111111-1111-4111-8111-000000000004';
-    const title = `${TAG} menu toggle`;
-    await seedPage(classroom.id, user.id, {
-      id: pageId,
-      title,
-      is_draft: false,
-      is_public: true,
-      show_in_student_menu: false,
-    });
+    const title = `${TAG} no menu switch`;
+    await seedPage(classroom.id, user.id, { id: pageId, title, is_draft: false, is_public: true });
 
     await page.goto(`/admin/${testOrg}/pages`);
     await waitForDataLoad(page);
 
     const row = page.getByRole('row', { name: new RegExp(title) });
     await expect(row).toBeVisible();
-    const menuSwitch = row.getByRole('switch');
-    await expect(menuSwitch).not.toBeChecked();
-
-    await Promise.all([
-      page.waitForResponse(
-        r => r.url().includes(`/admin/${testOrg}/pages`) && r.request().method() === 'POST'
-      ),
-      menuSwitch.click(),
-    ]);
-
-    const prisma = getTestPrisma();
-    await expect
-      .poll(async () => {
-        const row = await prisma.page.findUnique({ where: { id: pageId } });
-        return row?.show_in_student_menu ?? null;
-      })
-      .toBe(true);
+    await expect(row.getByRole('switch')).toHaveCount(0);
   });
 });
 

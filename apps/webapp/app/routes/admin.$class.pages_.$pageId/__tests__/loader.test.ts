@@ -45,7 +45,6 @@ const BASE_PAGE = {
   classroom_id: 'class-X',
   is_draft: false,
   is_public: true,
-  show_in_student_menu: true,
   updated_at: new Date(),
   creator: null,
   links: [],
@@ -87,6 +86,7 @@ describe('page editor window loader', () => {
       classroom_id: 'class-X',
       is_draft: false,
       is_public: true,
+      // A stored column the header does not show: never returned.
       show_in_student_menu: true,
       updated_at: new Date('2026-11-24T20:00:00Z'),
       created_by: 'user-1',
@@ -104,7 +104,6 @@ describe('page editor window loader', () => {
       title: 'Syllabus',
       status: 'public',
       shareUrl: 'https://cs1.site.test/p-1',
-      showInStudentMenu: true,
       updatedAt: '2026-11-24T20:00:00.000Z',
       createdBy: 'Kate',
       linkedTo: [
@@ -123,7 +122,6 @@ describe('page editor window loader', () => {
       id: 'p-1',
       title: 'T',
       classroom_id: 'class-X',
-      show_in_student_menu: false,
       updated_at: new Date(),
       creator: null,
       links: [],
@@ -195,7 +193,7 @@ describe("the breadcrumb's back link (?assignmentId / ?moduleId)", () => {
     mocks.findById.mockResolvedValue(BASE_PAGE);
   });
 
-  it('names the assignment it was opened from, when it is this classroom\'s own', async () => {
+  it("names the assignment it was opened from, when it is this classroom's own", async () => {
     mocks.findAssignmentByIdInClassroom.mockResolvedValue({
       id: 'a-1',
       title: 'Hello World Part 1',
@@ -207,7 +205,7 @@ describe("the breadcrumb's back link (?assignmentId / ?moduleId)", () => {
     expect(mocks.findModuleById).not.toHaveBeenCalled();
   });
 
-  it('carries the assignment page\'s own ?from along, for the round trip back to it', async () => {
+  it("carries the assignment page's own ?from along, for the round trip back to it", async () => {
     mocks.findAssignmentByIdInClassroom.mockResolvedValue({
       id: 'a-1',
       title: 'Hello World Part 1',

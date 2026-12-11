@@ -1,7 +1,8 @@
 /**
- * `page.findStudentStartPage` against a REAL Postgres: it answers a page only
- * for the classroom it belongs to, and only when students may land on it (in
- * the student menu, published). Classroom X vs Y.
+ * `page.findStudentStartPage` and `page.findPublishedForClassroom` against a
+ * REAL Postgres: each answers only the classroom's own pages, and only
+ * published ones; the stored `show_in_student_menu` column plays no part.
+ * Classroom X vs Y.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * (deleting the git organization cascades classrooms and everything in them).
@@ -11,14 +12,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import getPrisma from '@classmoji/database';
-import { findStudentStartPage } from '../page.service.ts';
+import { findPublishedForClassroom, findStudentStartPage } from '../page.service.ts';
 
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
 const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
 const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
 
-describe.skipIf(!RUN)('page.findStudentStartPage', () => {
+describe.skipIf(!RUN)('page.findStudentStartPage and findPublishedForClassroom', () => {
   const suite = randomUUID().slice(0, 8);
   const prisma = getPrisma();
   let orgId: string;
@@ -74,11 +75,11 @@ describe.skipIf(!RUN)('page.findStudentStartPage', () => {
     ).id;
     X = await classroom('x');
     Y = await classroom('y');
-    const listed = { show_in_student_menu: true, is_draft: false };
-    ids.x = await page(X, 'welcome', listed);
-    ids.y = await page(Y, 'elsewhere', listed);
+    ids.x = await page(X, 'welcome', { is_draft: false });
+    ids.y = await page(Y, 'elsewhere', { is_draft: false });
     ids.draft = await page(X, 'draft', { show_in_student_menu: true, is_draft: true });
-    ids.hidden = await page(X, 'hidden', { show_in_student_menu: false, is_draft: false });
+    // A stored menu flag left off: still a published page like any other.
+    ids.unflagged = await page(X, 'basics', { show_in_student_menu: false, is_draft: false });
   });
 
   afterAll(async () => {
@@ -86,9 +87,10 @@ describe.skipIf(!RUN)('page.findStudentStartPage', () => {
     if (owner) await prisma.user.delete({ where: { id: owner } }).catch(() => {});
   });
 
-  it("answers a listed, published page of the classroom's own", async () => {
+  it("answers a published page of the classroom's own, whatever its stored menu flag", async () => {
     expect(await findStudentStartPage(X, ids.x)).toEqual({ id: ids.x });
     expect(await findStudentStartPage(Y, ids.y)).toEqual({ id: ids.y });
+    expect(await findStudentStartPage(X, ids.unflagged)).toEqual({ id: ids.unflagged });
   });
 
   it("never answers another classroom's page", async () => {
@@ -96,8 +98,17 @@ describe.skipIf(!RUN)('page.findStudentStartPage', () => {
     expect(await findStudentStartPage(Y, ids.x)).toBeNull();
   });
 
-  it('answers no draft and no page out of the student menu', async () => {
+  it('answers no draft', async () => {
     expect(await findStudentStartPage(X, ids.draft)).toBeNull();
-    expect(await findStudentStartPage(X, ids.hidden)).toBeNull();
+  });
+
+  it("lists the classroom's own published pages by title, id and title only", async () => {
+    expect(await findPublishedForClassroom(X)).toEqual([
+      { id: ids.unflagged, title: `basics ${suite}` },
+      { id: ids.x, title: `welcome ${suite}` },
+    ]);
+    expect(await findPublishedForClassroom(Y)).toEqual([
+      { id: ids.y, title: `elsewhere ${suite}` },
+    ]);
   });
 });
