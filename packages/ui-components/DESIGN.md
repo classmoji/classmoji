@@ -346,13 +346,14 @@ labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS
   `variant`: `'tabs'` (default — `role="tablist"`/`"tab"`, `aria-selected`, ring-1 active state,
   optional count badges) or `'toggle'` (`aria-pressed`, no tablist role, no counts, a visibly
   different size/look). Don't force one variant's look onto the other's use case.
-- **`IconButton`** — icon-only utility buttons (topbar: GitHub, bell, settings). `label` (required —
-  used for both `title` and `aria-label`), `icon`. Always ghost-styled.
 - **`NavIconButton`** / **`ProfilePillTrigger`**
   (`apps/webapp/app/components/layout/navigation/`, app-local) — the topbar's icon-only nav button
   and its profile-pill dropdown trigger, shared between the signed-in header (`UserHeader.tsx`) and
-  the landing page's own header (`AppBar.tsx`). Narrower than `IconButton` above (header-chrome
-  specific); don't reach for these outside a page header.
+  the landing page's own header (`AppBar.tsx`). Header-chrome specific; don't reach for these
+  outside a page header. (The package used to also ship a wider `IconButton` for this same job —
+  deleted, zero call sites anywhere in webapp, admin or slides once `NavIconButton` took over; if
+  another app ever needs an icon-only ghost button outside a page header, build it fresh from a
+  real call site rather than reviving the old one.)
 - **`DisclosureChevronButton`** (`apps/webapp/app/components/ui/buttons/`, app-local) — a row or
   group's own expand/collapse toggle (not a `Dropdown` trigger that opens a menu — a different
   control; `GradesReleasedControl`'s own chevron stays separate). `expanded`, `onClick`, `label`.
