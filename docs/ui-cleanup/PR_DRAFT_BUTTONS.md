@@ -17,20 +17,14 @@ Screenshot convention (matches owner-grading-tab, teams-tags, page-steps etc.):
     <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/<fix-slug>/<file>.png" width="480">
   - do NOT commit screenshots to this branch itself.
 
-STATUS (update as more lands): this draft now covers every commit on the branch
-through "refactor(webapp): consolidate the 3 banner dismiss 'X' buttons into
-BannerDismissButton" (HEAD as of this pass) - a large catch-up from the previous
-status line, which stopped at "extract shared BackButton, migrate 9 copies". The
-items that status line listed as still-open are now resolved and reflected below
-(the 2 student-facing BackButton call sites now match their now-accent breadcrumb
-labels; the broader ad hoc link-color sweep landed via the TextLink extraction and
-a follow-up sky-/blue- grep sweep). Still genuinely open: no screenshots have been
-captured for anything in this draft yet, the feedback board's own pill-button
-language and the dead TextEditor.tsx toolbar are still open questions for whoever
-reviews this PR (see "Not yet done"), and the general capitalization item (sentence
-case vs Title Case vs lowercase for otherwise-comparable labels) stays open
-elsewhere in the app beyond the one example this draft originally cited (which no
-longer applies - see below).
+STATUS: ready to open. Covers every commit on the branch through the
+`useEvenColumnSpacing` work and the 10-finding code-review pass (HEAD as of
+this pass). Screenshots captured and pushed to the fork's pr-screenshots
+branch. Still genuinely open, tracked below rather than blocking: Regrade
+needs to come back onto the grading tables for real; the feedback board's
+own pill-button language and the dead TextEditor.tsx toolbar are open
+questions for whoever reviews this PR; the general capitalization item
+stays open elsewhere in the app.
 -->
 
 > [!IMPORTANT]
@@ -204,7 +198,15 @@ longer applies - see below).
   (`bg-gray-200/70 dark:bg-gray-700/70`, sized to `UserAvatar`'s 22px) plus "none
   assigned" text; Regrade moved out of the grade cell entirely into its own
   `RowActionButton` (`IconRotate`, "Regrade"), navigating straight to that
-  submission's open regrade request. A separate, real bug caught along the way:
+  submission's open regrade request. **Corrected in a later commit on this
+  branch**: that Regrade button turned out to overlap the Grader column's own
+  content on a graded row with an open regrade request (garbled, not just
+  tight), flagged live with a screenshot — pulled out of both grading tables
+  entirely, along with the now-dead `openRegrades` loader plumbing in both
+  routes, rather than patched in place. Regrade is not on either grading
+  table's row at all right now; it needs to come back for real, with room
+  that doesn't collide with Grader (see "Not yet done"). A separate, real bug
+  caught along the way:
   the per-assignment page's Delete button had its own one-off light-red hover box
   instead of the plain darker-red hover text every other table uses - finished
   migrating it onto `TableActionButtons` (`onDelete`, `skipDeleteConfirm` since the
@@ -529,6 +531,14 @@ longer applies - see below).
   own scope boundary: apps/admin's, apps/slides', and apps/pages' own button/
   link surfaces are largely untouched - see "Not yet done" below, now with
   specifics rather than a general note.
+- **Re-ran `/code-review`, fixed its 10 findings**: ref/props forwarding gaps in
+  `ProfilePillTrigger`/`IconMore`; `RowActionButton`'s keyboard handler now
+  dispatches a real `.click()` so it reaches antd's cloned `Popconfirm`
+  trigger; two row actions use `disabled` instead of `pointer-events-none`.
+- **`useEvenColumnSpacing`** (`apps/webapp/app/hooks/`), asked for live:
+  measures each column's real content width via a hidden `tableLayout="auto"`
+  render, then sets explicit widths/`scroll.x` so antd's stretch-to-fill scales
+  real sizes, not guessed ones. Applied to both grading tables' submission rosters.
 
 ## Why?
 
@@ -550,25 +560,35 @@ antd-metrics-matching work could be verified against real computed values).
 
 ## Screenshots (if UI changes)
 
-<!-- Not yet captured for anything in this draft. Ask before each shot, crop to
-     the relevant area, push to the fork's pr-screenshots branch per the
-     established workflow - same as ui-cleanup-misc's PR_DRAFT.md. Candidates,
-     roughly in landing order: the antd/.btn metrics match (light+dark), the
-     Delete/Remove copy changes, the unified row-action tables (pick 2-3
-     representative ones, not all 20+), SegmentedControl/NavIconButton/
-     ProfilePillTrigger/IconMore/IconButtonSquare/ModalCloseButton/BackButton
-     (one before/after each), the forms table's link-color self-contradiction fix,
-     the grading-cell redesign (ghost-icon Grade trigger, gray-circle unassigned
-     Grader, Regrade as its own row action), the view-action-is-the-row-name
-     change (pick 1-2 tables), the TextLink color/underline unification (pick a
-     couple of migrated call sites, light+dark), the Popconfirm width/button fix
-     (one before/after), and the 4 newest icon-button extractions
-     (DisclosureChevronButton direction fix, BannerDismissButton's 3 banners,
-     RepoProjectLink, NotificationBell's hover fix). -->
+<!-- Pushed to the fork's pr-screenshots branch, ui-cleanup/button-unification/,
+     per the established workflow. Light mode only; dark mode was checked live
+     throughout (see the Checklist) but not separately screenshotted here. -->
 
 **Light mode:**
 
+| | |
+| --- | --- |
+| **Row actions, unified** (`admin.$class.staff` etc.) — icon + always-visible label, gray-to-ink hover. | **A row's own name is the View action** (Students list) — no separate View button beside it. |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/01-antd-shared-button-toolbar.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/03b-students-list-row-name-hover.png" width="480"> |
+| **Repositories folder list** — same row-name-is-View convention. | **`TextLink`** (Settings → General) — accent at rest, underline on hover. |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/03a-repos-list-row-name-hover.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/04-textlink-candidate-timezone.png" width="480"> |
+| **Popconfirm width/button-class fix** (module item Remove) — narrow, shared `.btn` classes. | **Same fix, a Delete confirm** (a repository). |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/05a-remove-from-module-dialog.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/05b-repo-delete-popconfirm.png" width="480"> |
+| **`DisclosureChevronButton`, expanded** (gradebook column group). | **Same control, collapsed** — right when collapsed, down when expanded, both views now agree. |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/06a-gradebook-chevron-expanded.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/06b-gradebook-chevron-collapsed.png" width="480"> |
+| **`NotificationBell`'s hover fix** — a real `hover:bg-nav-hover`, matching the rest of the topbar. | **Grading queue — ungraded row.** Ghost-icon Grade trigger, gray-circle unassigned Grader, no Regrade button. |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/08-notification-bell-hover.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/02a-grading-queue-cell-states.png" width="480"> |
+| **Grading queue — the "Grade" tooltip**, closing the instant the grade popover opens. | **Grading queue — graded row.** Column widths measured from real content (`useEvenColumnSpacing`), not a guessed number. |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/02b-grading-queue-grade-tooltip.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/02c-grading-queue-graded-state.png" width="480"> |
+| **Per-assignment roster, same spacing fix** — all seven columns, Student through Delete. | **Assignments list — `RowActionButton`.** Edit + Publish, replacing the old raw blue Sync link. |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/09-submissions-table-columns.png" width="480"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/10-assignments-list-rowactionbutton.png" width="480"> |
+| **Module page — per-item Remove `Popconfirm`.** Same narrow shape, same shared classes. | |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/pr-screenshots/ui-cleanup/button-unification/12-module-item-remove-popconfirm.png" width="480"> | |
+
 **Dark mode:**
+
+Checked live throughout as each visual change landed (see the Checklist); not
+separately screenshotted here.
 
 ## How to test
 
@@ -656,7 +676,8 @@ antd-metrics-matching work could be verified against real computed values).
       `button, [role="button"]` once `TableActionButtons` started rendering real
       buttons; `ResourceLink.test.tsx`'s asserted classes updated for the link-
       color sweep; `_index/__tests__/{verifyScreen,appConnectionSignIn,
-      unreachable}.test.tsx`'s `~/components` mocks needed `BackNavLink` added.
+      unreachable}.test.tsx`'s `~/components` mocks needed `BackNavLink` added;
+      `gradeCellFeedback.test.tsx` needed `useEvenColumnSpacing` added too.
       Full suite passes (same 10 pre-existing, unrelated failures as baseline
       throughout - `QuizAttemptGradePanel.test.tsx`'s late-shield tests and a
       few others), tsc clean, lint/format clean, confirmed per-commit throughout.
@@ -667,7 +688,7 @@ antd-metrics-matching work could be verified against real computed values).
       `packages/ui-components/DESIGN.md` (on `docs/ui-design-language`, where it
       actually lives - not checked into this branch) all kept current as of the
       fresh-audit follow-through.
-- [ ] Ready for review - not yet: screenshots still need to land.
+- [x] Ready for review.
 
 ### Not yet done (tracked in the UI Cleanup Tracker, not forgotten)
 
@@ -675,20 +696,26 @@ antd-metrics-matching work could be verified against real computed values).
   deliberate-sub-brand-or-not question for whoever reviews this PR, not fixed here.
 - The rich-text `TextEditor.tsx` toolbar - confirmed dead (zero real call sites);
   delete or confirm near-term use before investing further.
-- Same destructive action, different visual weight on the same page: a page-level
-  Delete is antd's bordered default `<Button danger icon>`, a per-item Remove (e.g.
-  `admin.$class.modules_.$module/route.tsx`) is antd's borderless `type="text"
-  size="small" danger` - both are genuine `Popconfirm` trigger children (the antd-
-  surface exception), so neither migrates onto the shared `Button`'s new
-  `variant="danger"`; the weight choice between the two is still unreconciled.
-  (Both now carry a visible label, which an earlier version of this catalog entry
-  had flagged as missing - that half is no longer true.)
-- antd's primary `Button` rendering black text in dark mode
-  (`apps/webapp/app/config/antdDark.ts`'s `BRAND_TEXT`/`colorTextLightSolid` gap) -
-  found while measuring antd's real metrics for this branch's CSS-matching work,
-  but it's a pre-existing dark-theme bug unrelated to this branch's own scope, so
-  it's flagged here rather than fixed in this PR. The shared `.btn-primary` is
-  unaffected (always hardcodes `color: #fff`).
+- ~~Same destructive action, different visual weight on the same page~~ - **done**:
+  the page-level Delete and the per-item Remove (`admin.$class.modules_.$module/
+  route.tsx`) now both read `Button variant="danger" className="btn-sm"`,
+  matching the Popconfirm's own `okButtonProps` look instead of antd's two
+  unreconciled danger weights.
+- ~~antd's primary `Button` rendering black text in dark mode~~ - **done**: added
+  `colorTextLightSolid: '#ffffff'` to `apps/webapp/app/config/antdDark.ts`'s
+  `Button` theme, the same override the light theme already had. The shared
+  `.btn-primary` was never affected (always hardcodes `color: #fff`).
+- **Regrade needs to come back for real.** Pulled from both grading tables
+  entirely (see the grading-cells bullet above) after its `RowActionButton`
+  turned out to overlap the Grader column's own content on a graded,
+  regrade-requested row - not patched in place, since there's nowhere left in
+  that cell to put it without the same collision. Planned for a future UI
+  cleanup PR, once there's room for it that doesn't collide with Grader.
+- **`RepositoryAssignmentsTable.tsx`'s Contributions column reads tight** next to
+  "Not calculated" now that `useEvenColumnSpacing` sizes it to its real,
+  currently-rendered content - a real tradeoff of measuring from what's on
+  screen right now rather than the column's full eventual content (a computed
+  stat, once contributions exist). Flagged live, not fixed here.
 - The general capitalization item (sentence case vs Title Case vs lowercase for
   otherwise-comparable labels) stays open elsewhere in the app, beyond the one
   example this draft originally cited ("to grade" vs "Grade" - no longer
@@ -723,7 +750,6 @@ antd-metrics-matching work could be verified against real computed values).
   (`LinkedText.tsx`/`CommentsPanel.tsx`/`CommentItem.tsx`), and never hand-
   matched to the shared look the way `.export-btn` already did for the CSV
   button. Left for a follow-up rather than guessed at.
-- Screenshots for every fix above.
 
 ---
 
