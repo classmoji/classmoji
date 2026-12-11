@@ -196,28 +196,34 @@ CAPS use.
   Separately, `apps/webapp/app/components/ui/display/StatCard.tsx` (singular — a different file)
   renders `.stat-card`/`-value`/`-label`, none of which are defined anywhere in the repo's CSS; it
   appears unstyled, confirm before reusing it.
-- **`StatusChip`** (`packages/ui-components/src/StatusChip`) — the chip color system's bordered,
-  `chip-status` shape as a component. `hue`: `neutral`\|`honey`\|`mint`\|`amber`\|`rose`\|`indigo`\|
-  `orchid` (not Teal — EventChip only). Most real chips draw their own classes/inline styles
-  against the same tokens rather than importing this — migrating them is unstarted.
-- **`RoleTag`** (`packages/ui-components/src/RoleTag`) — a membership role as the plain `.chip`
-  shape. `role`: `OWNER`\|`TEACHER`\|`ASSISTANT`\|`STUDENT`\|`PENDING`. Used by the webapp's landing
-  cards; admin's `ui.tsx` `RoleChip` reaches the same colors through `.chip chip-owner/-teacher/
-  -assistant/-student/-pending` instead of importing this (it's built on `.chip`); pages'
-  `CommentItem.tsx` `RoleBadge` can't import a React component across the self-contained service
-  boundary (see Service Isolation, AGENTS.md) but reads the same tokens directly.
-  `.chip`/`.chip-*` (`components.css`) is this shape's CSS: `-quiz`/`-asgn`/`-lect`/`-proj`/
-  `-mod`/`-lab` are content-kind tones (quiz/assignment/lecture/project/module/lab);
-  `-owner`/`-teacher`/`-assistant`/`-student`/`-pending` are the role tones;
-  `-teacher`/`-form`/`-issue` share Orchid (Teacher role, Form content, the "issue" submission-mode
-  tag) — there is no `.chip-pro`: the Pro/Maintainer marker moved to `.pill-orchid` (a status, not a
-  fixed label);
-  `-danger` is Rose (banned/declined/deleted — an admin-only generic indicator, never actually
-  about lateness despite living next to `-submitted`); `-done`/`-locked`/`-upcoming`/`-inprog`/
-  `-submitted`/`-ghost` are generic status tones (Mint/Neutral/Neutral/accent/Amber/Neutral), used
-  almost entirely inside `apps/admin` (`_shell.ops.activity`, `_shell.feedback`,
-  `_shell.classrooms*`, `_shell.people_.$id`) as a 7-ish-color categorical tag, detached from any
-  one literal status meaning — check the call site's actual intent before reusing one.
+- **`Pill`** (`packages/ui-components/src/Pill`) — the one badge shape, for every status, role,
+  type and count label app-wide. Props: `hue` (`PillHue`: `neutral`\|`honey`\|`mint`\|`amber`\|
+  `rose`\|`indigo`\|`orchid` — no Teal, `EventChip`'s month view only), `children`, plus native span
+  attributes, ref-forwarded. Renders `.pill .pill-<hue>` (`components.css`); for a clicked filter or
+  suggestion, add `.pill-button` alongside the hue class. `apps/pages` keeps its own identical local
+  `Pill` (`apps/pages/app/components/ui/Pill.tsx`) reading `.cm-pill`/`.cm-pill-<hue>` instead, since
+  it can't load `components.css` — same props, same hues, a separate CSS copy to keep in sync by
+  hand. `CourseworkTypeTag`/`CourseworkStatusPill`
+  (`apps/webapp/app/components/features/assignments/CourseworkTags.tsx`) are this component's own
+  real content-type and status wrappers for student coursework rows (Assignments page, dashboard's
+  Up Next card) — REPO=Amber, QUIZ=Mint, FORM=Orchid for type; see that file's own
+  `STATUS_PILL_HUE` for the status mapping (Submitted/Published=Mint, Not submitted/Not
+  started/Draft=Honey, Scheduled/Preparing/In progress=Indigo, Closed=Neutral).
+- **`RolePill`** (`packages/ui-components/src/RolePill`) — a membership role as a `Pill`, wrapping
+  it with the role→hue mapping baked in. Props: `role` (`OWNER`\|`TEACHER`\|`ASSISTANT`\|`STUDENT`\|
+  `PENDING`), `label?` (defaults to the role's own Title Case label, `"Pending invite"` for
+  `PENDING`). The webapp's landing cards (`components/features/landing/RolePill.tsx`, a thin local
+  wrapper translating its own `LandingRole` union, which spells pending `'PENDING INVITE'` with a
+  space for back-compat, onto this component's `role`) and admin's `ui.tsx` (imported directly,
+  aliased `SharedRolePill` to avoid colliding with that file's own exported `RolePill` wrapper) now
+  genuinely import the same component. Pages' `CommentItem.tsx` `RoleBadge` is the one holdout —
+  it can't import a React component across the self-contained service boundary (see Service
+  Isolation, AGENTS.md) — but reads the same hue mapping by hand.
+  A generic categorical tag with no single status meaning (used almost entirely inside `apps/admin`:
+  `_shell.ops.activity`, `_shell.feedback`, `_shell.classrooms*`, `_shell.people_.$id`) now picks its
+  hue through a per-call-site `Record<string, PillHue>` lookup (e.g. `STATUS_HUE`, `TYPE_HUE`)
+  rather than a named class — check the call site's own lookup table for what a given hue actually
+  means there before reusing it elsewhere.
 - **`Button`** — any button outside a genuine antd surface. `variant`: `default`\|`primary`\|
   `ghost`\|`danger`. No `size` prop — pass `className="btn-sm"` for the compact size (an orthogonal
   size modifier, stackable on any variant, not a fourth variant). Default (secondary) is transparent
