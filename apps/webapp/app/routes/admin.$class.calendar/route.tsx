@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Button, Modal } from 'antd';
+import { Modal } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import { PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import invariant from 'tiny-invariant';
@@ -684,14 +685,14 @@ const AdminCalendar = ({ loaderData }: Route.ComponentProps) => {
           </span>
           {canEdit && (
             <Button
-              type="primary"
-              icon={<PlusOutlined />}
+              variant="primary"
               onClick={() => {
                 setAddEventDefaults(null);
                 setAddModalOpen(true);
               }}
               data-tour="calendar-add-event"
             >
+              <PlusOutlined />
               Add Event
             </Button>
           )}

@@ -1,6 +1,6 @@
-import { Button, Dropdown } from 'antd';
+import { Dropdown } from 'antd';
 import { useNavigate, useParams } from 'react-router';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Button } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
 

@@ -16,8 +16,9 @@
 
 import { useEffect, useState } from 'react';
 import { useNavigate, useLocation, useFetcher, useRouteLoaderData } from 'react-router';
-import { Tour, Button } from 'antd';
+import { Tour } from 'antd';
 import type { TourProps } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import useStore from '~/store';
 
 type Placement = NonNullable<TourProps['steps']>[number]['placement'];
@@ -775,10 +776,10 @@ export function InClassroomTour() {
       actionsRender={(origin, info) =>
         tourPhase === 'instructor' && info.current === info.total - 1 ? (
           <div style={{ display: 'flex', gap: 8 }}>
-            <Button size="small" onClick={skip}>
+            <Button className="btn-sm" onClick={skip}>
               Skip
             </Button>
-            <Button size="small" type="primary" onClick={finishPhase}>
+            <Button className="btn-sm" variant="primary" onClick={finishPhase}>
               Next
             </Button>
           </div>

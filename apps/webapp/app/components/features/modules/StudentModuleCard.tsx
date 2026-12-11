@@ -84,14 +84,10 @@ const StudentModuleCard = ({
   ];
   return (
     <div className="rounded-2xl bg-panel ring-1 ring-line" data-testid={`module-card-${module.id}`}>
-      <div
-        role="button"
-        tabIndex={0}
+      <button
+        type="button"
         onClick={onToggle}
-        onKeyDown={e => {
-          if (e.key === 'Enter' || e.key === ' ') onToggle();
-        }}
-        className="flex items-center gap-3 px-4 sm:px-5 py-3.5 cursor-pointer select-none"
+        className="flex w-full items-center gap-3 px-4 sm:px-5 py-3.5 text-left cursor-pointer select-none"
       >
         <span className="text-ink-3">
           {expanded ? <IconChevronDown size={18} /> : <IconChevronRight size={18} />}
@@ -103,7 +99,7 @@ const StudentModuleCard = ({
         <span className="text-xs text-ink-3 whitespace-nowrap">
           {leaves.length} item{leaves.length === 1 ? '' : 's'}
         </span>
-      </div>
+      </button>
 
       {expanded && (
         <div className="border-t border-line px-4 sm:px-5 pb-3">
@@ -142,7 +138,6 @@ const StudentModuleCard = ({
                     </li>
                   ) : null;
                 const { label, icon: RowIcon } = kindOf(node);
-                const titleText = typeof node.name === 'string' ? node.name : '';
                 // The whole row is the link. A page opens in the same docked
                 // view its own "Open"/"Continue" CTA opens it in (so the
                 // breadcrumb there can name this module) — never a new tab. An
@@ -179,11 +174,10 @@ const StudentModuleCard = ({
                     }
                   },
                 };
-                // `group` lets the title underline on hover, the usual "this opens
-                // something" cue; without it a row only shifts background and
-                // reads as decoration.
+                // The row background shift is the "this opens something" cue,
+                // matching the owner's own module card — no title underline.
                 const hover = open
-                  ? 'group cursor-pointer hover:bg-stone-50 dark:hover:bg-neutral-800'
+                  ? 'cursor-pointer hover:bg-stone-50 dark:hover:bg-neutral-800'
                   : '';
                 const action = node.actionNode && (
                   <span role="presentation" onClick={e => e.stopPropagation()}>
@@ -201,14 +195,8 @@ const StudentModuleCard = ({
                           className={`${ASSIGNMENT_GRID} py-2.5 px-2 -mx-2 rounded-lg transition-colors ${hover}`}
                         >
                           <RowIcon size={18} className="text-gray-400" />
-                          <span className="min-w-0 truncate text-ink-1 group-hover:underline underline-offset-2 decoration-ink-3">
-                            {/* The "Assignments" section heading already says what these
-                                are; only a quiz or form row needs its kind spelled out.
-                                A space inside the bold span, not a margin after it: a
-                                margin breaks the hover underline into two segments. */}
-                            {label !== 'Assignment' && (
-                              <span className="font-semibold">{label}: </span>
-                            )}
+                          <span className="min-w-0 truncate text-ink-1">
+                            <span className="font-semibold">{label}: </span>
                             {node.name}
                           </span>
                           <span className="min-w-0">{node.submissionNode ?? node.statusNode}</span>
@@ -224,9 +212,7 @@ const StudentModuleCard = ({
                           className={`flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-lg transition-colors ${hover}`}
                         >
                           <RowIcon size={18} className="text-gray-400 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate text-ink-1 group-hover:underline underline-offset-2 decoration-ink-3">
-                            {/* A space inside the bold span, not a margin after it: a
-                                margin breaks the hover underline into two segments. */}
+                          <span className="min-w-0 flex-1 truncate text-ink-1">
                             <span className="font-semibold">{label}: </span>
                             {node.name}
                           </span>

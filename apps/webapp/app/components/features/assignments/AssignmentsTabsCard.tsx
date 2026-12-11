@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import dayjs from 'dayjs';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { motion, useReducedMotion } from 'framer-motion';
-import { IconClipboardList, IconExternalLink } from '@tabler/icons-react';
+import { IconClipboardList, IconExternalLink, IconRotate } from '@tabler/icons-react';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import { Pill } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
+import SegmentedControl from '~/components/ui/SegmentedControl';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import TokenExtensionPopover from '~/components/features/TokenExtensionPopover';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
@@ -186,6 +189,7 @@ const AssignmentsTabsCard = ({
 }: AssignmentsTabsCardProps) => {
   const reducedMotion = useReducedMotion();
   const { class: classSlug } = useParams();
+  const navigate = useNavigate();
 
   // A scheduled row (published, opening later) has its own tab, and so does
   // a draft one (not published at all, classroom-wide viewer only): neither
@@ -267,35 +271,14 @@ const AssignmentsTabsCard = ({
 
   return (
     <div className="h-full flex flex-col">
-      <div
-        data-tour="assignments-tabs"
-        role="tablist"
-        aria-label="Filter assignments"
-        className="flex gap-1 p-1 mb-3 rounded-lg bg-stone-100 dark:bg-neutral-800 w-fit"
-      >
-        {tabs.map(({ key, label }) => {
-          const isActive = key === active;
-          return (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setActive(key)}
-              className={`h-7 px-2.5 rounded-md text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
-                isActive
-                  ? 'bg-white dark:bg-neutral-900 text-ink-1 ring-1 ring-line'
-                  : 'text-ink-2 hover:text-ink-1'
-              }`}
-            >
-              {label}
-              <span className={`tabular-nums ${isActive ? 'text-ink-3' : 'text-ink-4'}`}>
-                {counts[key]}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <SegmentedControl
+        items={tabs.map(({ key, label }) => ({ key, label, count: counts[key] }))}
+        activeKey={active}
+        onChange={setActive}
+        ariaLabel="Filter assignments"
+        className="mb-3 w-fit"
+        dataTour="assignments-tabs"
+      />
 
       <section className="flex-1 rounded-2xl bg-panel ring-1 ring-line min-h-[calc(100vh-22rem)] flex flex-col">
         {filtered.length === 0 ? (
@@ -330,7 +313,9 @@ const AssignmentsTabsCard = ({
                   >
                     Due
                   </th>
-                  {showActions && <th className="pl-4 pr-6 py-3 w-24" aria-label="Actions" />}
+                  {showActions && (
+                    <th className="text-left pl-4 pr-6 py-3 font-semibold w-44">Actions</th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -524,7 +509,7 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showActions && (
-                        <td className="pl-4 pr-6 py-3 text-right">
+                        <td className="pl-4 pr-6 py-3">
                           {
                             renderRowAction ? (
                               renderRowAction(row)
@@ -536,12 +521,11 @@ const AssignmentsTabsCard = ({
                                 Join a team
                               </Link>
                             ) : extendTarget || canRequestRegrade ? (
-                              // Column, not row: at this column's width "Request
-                              // regrade/resubmit" alone needs every line it can
-                              // get (and more, with Extend beside it), so each
-                              // control gets its own line rather than fighting
-                              // the other for horizontal room.
-                              <span className="flex flex-col items-end gap-2">
+                              // Column, not row: at this column's width the two
+                              // controls still read better each on their own
+                              // line than fighting each other for horizontal
+                              // room.
+                              <span className="flex flex-col items-start gap-2">
                                 {extendTarget && (
                                   <TokenExtensionPopover
                                     target={extendTarget}
@@ -551,27 +535,27 @@ const AssignmentsTabsCard = ({
                                   />
                                 )}
                                 {canRequestRegrade && (
-                                  // A plain link, not a pill: a pill's rounded
-                                  // ends read fine on one line but look broken
-                                  // wrapped to two or three at this width.
-                                  <Link
-                                    to={`/student/${classSlug}/regrade-requests/new`}
-                                    state={{
-                                      assignment: {
-                                        id: repo!.gitRepoAssignmentId,
-                                        title: row.title,
-                                      },
-                                    }}
-                                    className="block w-full text-right text-xs font-medium text-ink-1! hover:text-ink-0! hover:underline underline-offset-2 break-words"
-                                  >
-                                    Regrade/
-                                    <wbr />
-                                    resubmit
-                                  </Link>
+                                  <TableActionButtons>
+                                    <RowActionButton
+                                      icon={IconRotate}
+                                      label="Request regrade"
+                                      onClick={() =>
+                                        navigate(`/student/${classSlug}/regrade-requests/new`, {
+                                          state: {
+                                            assignment: {
+                                              id: repo!.gitRepoAssignmentId,
+                                              title: row.title,
+                                            },
+                                          },
+                                        })
+                                      }
+                                    />
+                                  </TableActionButtons>
                                 )}
                               </span>
-                            ) : null /* No header names this column: nothing to do reads as
-                                       blank, not a dash that implies a value is missing. */
+                            ) : null /* The Actions header always shows; nothing to do
+                                       for this row reads as blank, not a dash that
+                                       implies a value is missing. */
                           }
                         </td>
                       )}

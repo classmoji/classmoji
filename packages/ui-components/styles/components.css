@@ -1,9 +1,9 @@
 /* Classmoji design-system component classes — SHARED across apps.
    Moved verbatim from apps/webapp/app/styles/global.css.
 
-   These back the class-only shells in ../src (Button -> .btn/.btn-primary,
-   Card -> .card, Pill -> .pill). Import this wherever those are used or
-   they render unstyled. Depends on ./tokens.css. */
+   These back the class-only shells in ../src (Button -> .btn/.btn-primary/
+   .btn-danger, Card -> .card, Pill -> .pill). Import this wherever those are
+   used or they render unstyled. Depends on ./tokens.css. */
 
 /* Card — the one real card/panel look */
 .card {
@@ -209,36 +209,109 @@ html[data-theme='dark'] .evt:hover {
   border-color: var(--accent-soft-2);
 }
 
-/* Buttons — flat 8px radius */
+/* Buttons — padding/font-size/line-height/radius matched to antd's real
+   rendered Button (see the Button & Link Catalog), so the two systems read
+   as one component when mixed in a view. Font-weight and fill deliberately
+   depart from antd (which is 400 and filled): secondary reads as a
+   bordered, see-through button — border/ring, no background, slightly
+   bolder text — so it sits correctly on any surface behind it without a
+   contextual override (see the removed per-surface tint this replaced). */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 4px 12px;
-  border-radius: 8px;
-  font-size: 0.875rem;
-  /* Explicit line-height so the box doesn't inherit the body's 1.45 and grow
-     past min-height — keeps .btn at a true 32px to match the Antd buttons used
-     in page headers elsewhere. */
-  line-height: 1.4;
+  padding: 0 15px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 500;
-  border: 1px solid var(--line-2);
-  background: var(--panel);
-  color: var(--ink-0);
+  border: 1px solid var(--btn-border);
+  background: transparent;
+  color: var(--btn-text);
+  /* The wave ring (see below) rests at 6px/0%-alpha — same fully-invisible
+     state as any other width/alpha-0 combination, but chosen so :active's
+     own 0px/20%-alpha jump has somewhere to transition TO once it lets go:
+     releasing animates both values at once, from a small near-the-edge
+     ring at low alpha out to a wide, fully-faded one, over 650ms (slowed
+     from an initial 450ms, asked for live as "a bit too fast") — a
+     growing, dissolving ripple, the same idea as antd's own real Wave
+     (0 → 6px, 0.2 → 0 opacity, ~0.4s ease-out-circ) but unhurried, rather
+     than a shrinking, flat-opacity pulse back down to the edge. */
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--burst-color) 0%, transparent);
   transition:
     background 100ms,
-    border-color 100ms;
+    border-color 100ms,
+    box-shadow 650ms cubic-bezier(0.08, 0.82, 0.17, 1);
   cursor: pointer;
   white-space: nowrap;
   min-height: 32px;
 }
-.btn:hover {
-  background: var(--panel-hover);
-  border-color: var(--line-strong);
-}
+/* Hover: --btn-hover-bg/-border now share the exact sign-in page provider
+   buttons' own values (signInStyles.ts's optionButton), asked for live after
+   comparing the two side by side — a visible light-gray fill, not the
+   near-invisible warm tint this replaced (see tokens.css's own note on the
+   correction). */
+.btn:hover,
 .btn:active {
-  background: var(--line);
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border);
+}
+/* The wave: a brief ring in the accent (--burst-color, so a filled primary
+   still gets the darker ink version if this is ever extended to it) —
+   antd's real click feedback on its own Button, lost when a button moved
+   off antd onto .btn (plain CSS has no equivalent), restored here for
+   every secondary. Not ghost (meant to stay quiet), primary or danger
+   (both already get a background change on click). Low alpha (20%, matching
+   antd's own 0.2 opacity) and 0 width: press jumps here instantly (0ms),
+   then release's transition (declared on the base rule above) carries it
+   out to a wide, fully-transparent ring — the width and the fade happen
+   together, which is what the ring growing out from near-nothing is for. */
+.btn:active:not(.btn-ghost):not(.btn-primary):not(.btn-danger) {
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--burst-color) 20%, transparent);
+  transition:
+    background 100ms,
+    border-color 100ms,
+    box-shadow 0ms;
+}
+
+/* The same wave, on a search bar: asked for live after tuning the button's
+   own version above, so it shares that exact recipe (0 → 6px, 20% → 0%
+   alpha, 650ms, same easing) rather than inventing a second one. A real
+   antd focus ring is a sustained box-shadow for as long as focus holds,
+   not a one-shot click release like .btn's :active — so this can't reuse
+   .btn's transition-on-release trick (there's no "release" event to carry
+   it, and animating the wrapper's own box-shadow would fight antd's own
+   focus ring on that exact property). A `::after` overlay sidesteps both
+   problems: it owns a box-shadow antd never touches, and a CSS `animation`
+   (not `transition`) restarts every time the wrapper's focused class is
+   re-applied, which a plain state-change transition can't do for a state
+   that's re-entered many times without ever fully leaving the DOM. Scoped
+   to `.search-wave` (SearchInput's own wrapper class) rather than every
+   antd Input app-wide — asked for on "a search bar" specifically, not
+   every text field (a password/email/form field re-dropping and re-
+   gaining focus on every tab-through is a different, noisier case). */
+@keyframes input-wave {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--burst-color) 20%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--burst-color) 0%, transparent);
+  }
+}
+.search-wave {
+  position: relative;
+}
+.search-wave::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.search-wave.ant-input-affix-wrapper-focused::after,
+.search-wave.ant-input-focused::after {
+  animation: input-wave 650ms cubic-bezier(0.08, 0.82, 0.17, 1);
 }
 
 .btn-primary {
@@ -249,22 +322,110 @@ html[data-theme='dark'] .evt:hover {
 .btn-primary:hover {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
+  /* Restate color: antd's own `a:hover { color }` reset (specificity
+     0,1,1) otherwise beats this rule's un-redeclared color (0,1,0) on the
+     rare .btn-primary that's a real <a>, not a <button>. */
+  color: #fff;
 }
 
+/* Danger — same solid-fill shape as primary, antd's own default error red
+   (--danger, tokens.css) in place of the accent. */
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+  border: 1px solid var(--danger);
+}
+.btn-danger:hover {
+  /* !important: on an antd Button (.btn-danger paired with ant-btn-dangerous,
+     e.g. a Popconfirm's confirm button), antd's own hover rule for both
+     background and border reaches specificity (0,4,0) — higher than any
+     plain class selector — and would otherwise paint its own light-red
+     tint/border over this. */
+  background: var(--danger-hover) !important;
+  border-color: var(--danger-hover) !important;
+  color: #fff;
+}
+
+/* .btn itself is already 500 (secondary's own weight, matched below); the
+   real antd primary button still needs its own bump, since it isn't built
+   on .btn — the antd pairing matches .btn-primary's own --burst-color rule
+   in tokens.css. */
+.ant-btn-primary:not(.ant-btn-dangerous) {
+  font-weight: 500;
+}
+/* font-weight has no effect on an SVG icon; bump stroke-width instead so a
+   button's icon reads at the same weight as its text. antd's real icons
+   here are @tabler/icons-react (stroke 2 by default); the package's own
+   icon set (this package's Button) defaults to 1.75 — bumped to tabler's
+   own 2, not matched 1:1, since +0.25 would barely register. Ghost stays
+   at the lighter weight (not bumped, see .btn-ghost below), so it's
+   excluded here too. */
+.ant-btn-primary:not(.ant-btn-dangerous) svg {
+  stroke-width: 2.25;
+}
+.btn:not(.btn-ghost) svg {
+  stroke-width: 2;
+}
+
+/* The one variant kept at the original, lighter weight: ghost is a quiet,
+   low-emphasis action (icon-only buttons, Cancel-style links), not meant
+   to read with the same density as secondary/primary now that those are
+   bumped to 500. */
 .btn-ghost {
   background: transparent;
   border-color: transparent;
   color: var(--ink-1);
+  font-weight: 400;
 }
-.btn-ghost:hover {
+/* Reasserts border-color against .btn:hover/:active's new darker border
+   (same specificity, but this comes later): ghost stays borderless at
+   every state. */
+.btn-ghost:hover,
+.btn-ghost:active {
   background: var(--nav-hover);
+  border-color: transparent;
 }
 
+/* Small size — a compact secondary that reads as its own thing (toolbar
+   row actions like Export CSV, Release final grades, Breakpoints), not
+   just a shrunk default .btn: antd has no small-Button spec to match, so
+   these metrics were chosen directly against those three buttons' prior
+   ad hoc Tailwind classes (px-2.5 py-1 rounded-md text-sm font-medium
+   gap-1.5), which all three now replace. line-height is unitless so it
+   scales with font-size rather than pinning a px value. */
 .btn-sm {
-  padding: 3px 9px;
-  min-height: 26px;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem;
+  min-height: 28px;
   font-size: 0.8125rem;
-  border-radius: 7px;
+  line-height: 1.4286;
+  border-radius: 0.375rem;
+}
+
+/* Icon-leading (icon first, text after) reads as more left padding than
+   right even though the gap is geometrically even: a sparse glyph (a plus
+   sign, an arrow) carries less visual ink than the solid text beside it.
+   Pulls the icon a few px closer to the edge to balance that, wherever this
+   pattern occurs — not just one button. */
+.btn:has(> svg:first-child) {
+  padding-left: 11px;
+}
+.btn-sm:has(> svg:first-child) {
+  padding-left: 0.4375rem;
+}
+
+/* The support modal's own option rows (SupportModal.tsx): a taller, full-
+   width, icon-trailing shape .btn itself doesn't cover, but folded into the
+   same secondary-button system for border/hover/weight rather than its own
+   ad hoc ring/fill — asked for live, keeping the row's own sizing and icon
+   alignment exactly as they were. */
+.support-option {
+  border: 1px solid var(--btn-border);
+  font-weight: 500;
+}
+.support-option:hover {
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border);
 }
 
 /* Progress bars */
@@ -281,11 +442,7 @@ html[data-theme='dark'] .evt:hover {
   transition: width 300ms;
 }
 .bar .fill.done {
-  background: #2f9b55;
-}
-html.dark .bar .fill.done,
-html[data-theme='dark'] .bar .fill.done {
-  background: #4fd47d;
+  background: var(--bar-fill-done);
 }
 .bar.thin {
   height: 4px;

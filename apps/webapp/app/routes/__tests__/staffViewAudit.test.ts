@@ -83,6 +83,9 @@ vi.mock('@classmoji/services', () => ({
       latePercentage: vi.fn(() => 0),
     },
     submissionFeedback: { findManyForStaff: vi.fn(async () => new Map()) },
+    regradeRequest: {
+      openForGradebook: vi.fn(async () => ({ submissions: {}, quizzes: {} })),
+    },
     classroom: { getClassroomSettingsForServer: vi.fn(async () => ({})) },
     emojiMapping: { findByClassroomId: vi.fn(async () => []) },
     page: { findFirstLinkedByAssignmentIds: vi.fn(async () => new Map()) },

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
-import { App, Form, Switch, Input, Select, Button, Alert, Divider } from 'antd';
+import { App, Form, Switch, Input, Select, Alert, Divider, Button as AntButton } from 'antd';
 import { IconInfoCircle } from '@tabler/icons-react';
-import { Pill } from '@classmoji/ui-components';
+import { Button, Pill } from '@classmoji/ui-components';
 
 import { namedAction } from '~/utils/namedAction.server';
 
@@ -14,7 +14,7 @@ import {
 import { ALLOWED_MODELS, isAllowedModel } from '@classmoji/utils/ai-models';
 import { ASK_MOJI_AVAILABILITY_COPY } from '@classmoji/utils/ask-moji/copy';
 import { INSTRUCTIONS_MAX_CHARS } from '@classmoji/utils/ask-moji/limits';
-import { SettingSection } from '~/components';
+import { SettingSection, TextLink } from '~/components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher } from '~/hooks';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
@@ -323,13 +323,7 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
       <IconInfoCircle size={16} className="mt-0.5 shrink-0" />
       <span>
         {feature} is available on the Pro plan.{' '}
-        <a
-          href="/settings/billing"
-          className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-        >
-          Upgrade to enable it
-        </a>
-        .
+        <TextLink href="/settings/billing">Upgrade to enable it</TextLink>.
       </span>
     </div>
   );
@@ -394,9 +388,9 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
               <Form.Item name="anthropic_api_key" noStyle>
                 <Input.Password placeholder="sk-ant-..." visibilityToggle />
               </Form.Item>
-              <Button type="primary" htmlType="submit">
+              <AntButton type="primary" htmlType="submit">
                 Save
-              </Button>
+              </AntButton>
             </div>
           </Form.Item>
         </SettingSection>
@@ -442,9 +436,9 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
           </div>
 
           {/* Without a key the selects are disabled and a Save sends nothing. */}
-          <Button type="primary" htmlType="submit" disabled={!hasAnthropicKey}>
+          <AntButton type="primary" htmlType="submit" disabled={!hasAnthropicKey}>
             Save
-          </Button>
+          </AntButton>
         </SettingSection>
 
         <Divider />
@@ -477,9 +471,9 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
             </Form.Item>
           </div>
 
-          <Button type="primary" htmlType="submit" disabled={!hasAnthropicKey}>
+          <AntButton type="primary" htmlType="submit" disabled={!hasAnthropicKey}>
             Save
-          </Button>
+          </AntButton>
 
           {/* Not a Form.Item: the instructions save on their own, never with
               the model and effort choices above. */}
@@ -497,14 +491,14 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
               autoSize={{ minRows: 4, maxRows: 14 }}
             />
             <p className="mt-6 mb-3 text-xs text-ink-3">Only owners of this class see these.</p>
-            <Button
+            <AntButton
               type="primary"
               htmlType="button"
               onClick={handleSaveInstructions}
               disabled={instructions === savedInstructions}
             >
               Save instructions
-            </Button>
+            </AntButton>
           </div>
         </SettingSection>
       </Form>
@@ -514,7 +508,7 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
         <>
           <Divider />
           <SettingSection title="Reset">
-            <Button type="primary" onClick={handleClearSettings}>
+            <Button variant="primary" onClick={handleClearSettings}>
               Clear all AI settings
             </Button>
           </SettingSection>

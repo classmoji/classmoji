@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { IconExternalLink, IconX } from '@tabler/icons-react';
 import { Tooltip } from 'antd';
+import { IconButtonSquare } from '~/components/ui/buttons/IconButtonSquare';
 import { useDarkMode } from '~/hooks';
 import { nearestScroller } from './domScroll';
 import {
@@ -301,74 +302,67 @@ const PageViewPanel = ({
       {/* Header: title + actions. Matches the mockup's peek-head in both
           containers; the docked one simply has no ✕. */}
       {showHeader && (
-      <div className="flex items-center gap-2 border-b border-stone-200 px-4 py-2.5 dark:border-neutral-800">
-        {!showTitle ? (
-          <span className="min-w-0 flex-1" />
-        ) : canGoHome ? (
-          // Docked, off the front page: a flat two-level "Home › {current}"
-          // crumb. "Home" navigates the iframe back to the front page (goHome);
-          // the current title is the terminal, non-interactive crumb. The peek
-          // drawer never reaches here — it passes no homeRef, so canGoHome is
-          // false and it keeps the plain title below.
-          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
-            <button
-              type="button"
-              onClick={goHome}
-              title={`Back to ${homeTitle || 'the front page'}`}
-              className="flex-none font-semibold text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
-            >
-              Home
-            </button>
-            <span aria-hidden="true" className="flex-none text-gray-400 dark:text-gray-600">
-              ›
-            </span>
-            <span
-              aria-current="page"
-              className="truncate font-semibold text-gray-700 dark:text-gray-200"
-            >
-              {shownTitle}
-            </span>
-          </nav>
-        ) : (
-          <h2 className="truncate text-sm font-semibold text-gray-700 dark:text-gray-200">
-            {shownTitle}
-          </h2>
-        )}
-
-        <div className="ml-auto flex flex-none items-center gap-1.5">
-          {shownOpenTarget?.url ? (
-            <Tooltip
-              title={shownOpenTarget.isSite ? 'Open on the course website' : 'Open full page'}
-              placement="bottom"
-            >
-              <a
-                href={shownOpenTarget.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={
-                  shownOpenTarget.isSite ? 'Open on the course website' : 'Open full page'
-                }
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-stone-200 text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-800 dark:border-neutral-700 dark:text-gray-400 dark:hover:bg-neutral-800 dark:hover:text-gray-100"
-              >
-                <IconExternalLink size={15} strokeWidth={1.9} />
-              </a>
-            </Tooltip>
-          ) : null}
-
-          {onClose ? (
-            <Tooltip title="Close (Esc)" placement="bottom">
+        <div className="flex items-center gap-2 border-b border-stone-200 px-4 py-2.5 dark:border-neutral-800">
+          {!showTitle ? (
+            <span className="min-w-0 flex-1" />
+          ) : canGoHome ? (
+            // Docked, off the front page: a flat two-level "Home › {current}"
+            // crumb. "Home" navigates the iframe back to the front page (goHome);
+            // the current title is the terminal, non-interactive crumb. The peek
+            // drawer never reaches here — it passes no homeRef, so canGoHome is
+            // false and it keeps the plain title below.
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
               <button
                 type="button"
-                onClick={onClose}
-                aria-label="Close page preview"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-stone-200 text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-800 dark:border-neutral-700 dark:text-gray-400 dark:hover:bg-neutral-800 dark:hover:text-gray-100"
+                onClick={goHome}
+                title={`Back to ${homeTitle || 'the front page'}`}
+                className="flex-none font-semibold text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
               >
-                <IconX size={15} strokeWidth={1.9} />
+                Home
               </button>
-            </Tooltip>
-          ) : null}
+              <span aria-hidden="true" className="flex-none text-gray-400 dark:text-gray-600">
+                ›
+              </span>
+              <span
+                aria-current="page"
+                className="truncate font-semibold text-gray-700 dark:text-gray-200"
+              >
+                {shownTitle}
+              </span>
+            </nav>
+          ) : (
+            <h2 className="truncate text-sm font-semibold text-gray-700 dark:text-gray-200">
+              {shownTitle}
+            </h2>
+          )}
+
+          <div className="ml-auto flex flex-none items-center gap-1.5">
+            {shownOpenTarget?.url ? (
+              <Tooltip
+                title={shownOpenTarget.isSite ? 'Open on the course website' : 'Open full page'}
+                placement="bottom"
+              >
+                <IconButtonSquare
+                  href={shownOpenTarget.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  label={shownOpenTarget.isSite ? 'Open on the course website' : 'Open full page'}
+                  icon={<IconExternalLink size={15} strokeWidth={1.9} />}
+                />
+              </Tooltip>
+            ) : null}
+
+            {onClose ? (
+              <Tooltip title="Close (Esc)" placement="bottom">
+                <IconButtonSquare
+                  onClick={onClose}
+                  label="Close page preview"
+                  icon={<IconX size={15} strokeWidth={1.9} />}
+                />
+              </Tooltip>
+            ) : null}
+          </div>
         </div>
-      </div>
       )}
 
       {/* Body: the page itself — autoHeight grows the card to fit it instead

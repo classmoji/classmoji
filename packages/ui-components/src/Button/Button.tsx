@@ -1,7 +1,7 @@
 import { forwardRef } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
-export type ButtonVariant = 'default' | 'primary' | 'ghost';
+export type ButtonVariant = 'default' | 'primary' | 'ghost' | 'danger';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
@@ -13,7 +13,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   ref
 ) {
   const variantClass =
-    variant === 'primary' ? 'btn-primary' : variant === 'ghost' ? 'btn-ghost' : '';
+    variant === 'primary'
+      ? 'btn-primary'
+      : variant === 'ghost'
+        ? 'btn-ghost'
+        : variant === 'danger'
+          ? 'btn-danger'
+          : '';
   const classes = ['btn', variantClass, className].filter(Boolean).join(' ');
   return (
     <button ref={ref} className={classes} {...rest}>

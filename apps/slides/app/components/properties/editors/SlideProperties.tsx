@@ -540,6 +540,8 @@ export default function SlideProperties({ element }: { element: HTMLElement }) {
                             }}
                             onCancel={e => e?.stopPropagation()}
                             okText="Delete"
+                            okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                            cancelButtonProps={{ className: 'btn btn-sm' }}
                             cancelText="Cancel"
                             placement="left"
                           >
@@ -666,6 +668,8 @@ export default function SlideProperties({ element }: { element: HTMLElement }) {
                             }}
                             onCancel={e => e?.stopPropagation()}
                             okText="Delete"
+                            okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                            cancelButtonProps={{ className: 'btn btn-sm' }}
                             cancelText="Cancel"
                             placement="left"
                           >

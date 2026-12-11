@@ -16,7 +16,7 @@ const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promis
 // better-auth's client keeps the `fetch` it finds when it is created.
 vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => fetchMock(input, init));
 
-vi.mock('~/components', () => ({ Emoji: () => null }));
+vi.mock('~/components', () => ({ Emoji: () => null, BackNavLink: () => null }));
 const captureHandledError = vi.fn();
 vi.mock('~/utils/sentry.client', () => ({ captureHandledError }));
 

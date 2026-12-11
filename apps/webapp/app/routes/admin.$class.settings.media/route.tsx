@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFetcher, useRevalidator } from 'react-router';
-import { Button, Table } from 'antd';
-import { IconUpload } from '@tabler/icons-react';
+import { Table } from 'antd';
+import { IconDownload, IconUpload } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 
 import { ClassmojiService } from '@classmoji/services';
-import { Pill } from '@classmoji/ui-components';
+import { Button, Pill } from '@classmoji/ui-components';
 import { uploadMultipart } from '@classmoji/ui-components/upload';
 
-import { TableActionButtons } from '~/components';
+import { TableActionButtons, RowActionButton } from '~/components';
 import MediaUploadDialog from '~/components/features/media/MediaUploadDialog';
 import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 import {
@@ -300,15 +300,12 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
           deleteConfirmDescription="Anything pointing at this file will show as missing. This cannot be undone."
         >
           {isActionable(row) && (
-            <button
-              type="button"
-              aria-label="Download"
-              disabled={downloadingId === row.id}
+            <RowActionButton
+              icon={IconDownload}
+              label={downloadingId === row.id ? 'Preparing…' : 'Download'}
               onClick={() => startDownload(row.id)}
-              className="cursor-pointer text-gray-600 hover:text-gray-800 disabled:cursor-wait dark:text-gray-300 dark:hover:text-gray-100"
-            >
-              {downloadingId === row.id ? 'Preparing…' : 'Download'}
-            </button>
+              disabled={downloadingId === row.id}
+            />
           )}
         </TableActionButtons>
       ),
@@ -325,12 +322,8 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
           </p>
         </div>
         {canUpload && (
-          <Button
-            type="primary"
-            icon={<IconUpload size={16} />}
-            onClick={() => setDialogOpen(true)}
-            className="shrink-0"
-          >
+          <Button variant="primary" onClick={() => setDialogOpen(true)} className="shrink-0">
+            <IconUpload size={16} />
             Upload
           </Button>
         )}

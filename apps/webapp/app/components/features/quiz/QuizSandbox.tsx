@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from 'antd';
+import { Button as ClassmojiButton } from '@classmoji/ui-components';
 import {
   CaretRightOutlined,
   ExpandAltOutlined,
@@ -196,14 +197,14 @@ export default function QuizSandbox({
       className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-2"
       style={{ background: isDarkMode ? '#151515' : '#f8f9fb' }}
     >
-      <Button
-        size="small"
-        icon={<CaretRightOutlined />}
+      <ClassmojiButton
+        className="btn-sm"
         onClick={() => setRunning(true)}
         data-testid="quiz-sandbox-run"
       >
+        <CaretRightOutlined />
         Run
-      </Button>
+      </ClassmojiButton>
     </div>
   );
 
@@ -311,15 +312,15 @@ function carriedOnto(
 /** The Expand / Collapse toggle: only the layout's height changes. */
 function ExpandToggle({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
   return (
-    <Button
-      size="small"
-      icon={expanded ? <ShrinkOutlined /> : <ExpandAltOutlined />}
+    <ClassmojiButton
+      className="btn-sm"
       onClick={onToggle}
       data-testid="quiz-sandbox-expand"
       data-expanded={expanded ? 'true' : 'false'}
     >
+      {expanded ? <ShrinkOutlined /> : <ExpandAltOutlined />}
       {expanded ? COLLAPSE_LABEL : EXPAND_LABEL}
-    </Button>
+    </ClassmojiButton>
   );
 }
 
@@ -407,15 +408,14 @@ function SandboxFooter({
           </span>
         ) : null}
         {liveElsewhere ? (
-          <Button
-            type="link"
-            size="small"
-            className="!px-0"
+          <ClassmojiButton
+            variant="ghost"
+            className="btn-sm !px-0"
             onClick={goToLive}
             data-testid="quiz-sandbox-go-live"
           >
             Continue in the sandbox below
-          </Button>
+          </ClassmojiButton>
         ) : null}
         <div className="ml-auto">
           <ExpandToggle expanded={expanded} onToggle={onToggleExpand} />
@@ -474,15 +474,15 @@ function SandboxFooter({
         <span className="text-xs text-gray-500 dark:text-gray-400">{label}</span>
         <div className="ml-auto flex flex-wrap justify-end gap-2">
           <ExpandToggle expanded={expanded} onToggle={onToggleExpand} />
-          <Button
-            size="small"
-            icon={<UndoOutlined />}
+          <ClassmojiButton
+            className="btn-sm"
             disabled={!live || submitting}
             onClick={() => updateFiles(starter)}
             data-testid="quiz-sandbox-reset"
           >
+            <UndoOutlined />
             Reset to starter
-          </Button>
+          </ClassmojiButton>
           <Button
             type="primary"
             size="small"

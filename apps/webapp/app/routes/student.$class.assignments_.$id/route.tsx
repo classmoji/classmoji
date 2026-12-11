@@ -4,7 +4,6 @@ import { Link, redirect, useLocation, useNavigate } from 'react-router';
 import { Dropdown } from 'antd';
 import { navFromItem } from '~/utils/navFrom';
 import {
-  IconChevronLeft,
   IconChevronDown,
   IconExternalLink,
   IconFileText,
@@ -14,6 +13,7 @@ import { ClassmojiService } from '@classmoji/services';
 import { Pill } from '@classmoji/ui-components';
 import { openToStudents } from '@classmoji/utils';
 import type { Route } from './+types/route';
+import { BackButton, TextLink } from '~/components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { gitContextFor } from '~/utils/gitWeb';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -325,17 +325,13 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
         aria-label="Breadcrumb"
         className="flex items-center gap-1.5 mt-2 mb-3 text-sm text-gray-500 dark:text-gray-400 flex-wrap"
       >
-        <button
-          type="button"
+        <BackButton
           onClick={() => navigate(backTo)}
-          className="hover:text-gray-800 dark:hover:text-gray-200"
-          aria-label={`Back to ${backLabel}`}
-        >
-          <IconChevronLeft size={16} className="shrink-0" />
-        </button>
-        <Link to={backTo} className="hover:text-gray-800 dark:hover:text-gray-200">
-          {backLabel}
-        </Link>
+          label={`Back to ${backLabel}`}
+          size={16}
+          className="hover:text-accent"
+        />
+        <TextLink to={backTo}>{backLabel}</TextLink>
         <span aria-hidden="true" className="text-gray-400 dark:text-gray-600">
           ›
         </span>

@@ -8,8 +8,9 @@ import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import codemark from 'prosemirror-codemark';
 import 'prosemirror-codemark/dist/codemark.css';
 import { createLowlight } from 'lowlight';
-import { Button, Select } from 'antd';
+import { Button as AntdButton, Select } from 'antd';
 import { CodeOutlined, SendOutlined } from '@ant-design/icons';
+import { Button } from '@classmoji/ui-components';
 import { useDarkMode } from '~/hooks';
 import './ChatEditor.css';
 
@@ -199,8 +200,7 @@ const ChatEditor = ({
           onChange={setSelectedLanguage}
         />
         <Button
-          size="small"
-          icon={<CodeOutlined />}
+          className="btn-sm"
           onClick={() => insertCodeBlock(selectedLanguage)}
           style={{
             backgroundColor: editor?.isActive('codeBlock') ? '#ffc53d' : '#fadb14',
@@ -220,6 +220,7 @@ const ChatEditor = ({
               : '#fadb14';
           }}
         >
+          <CodeOutlined />
           Insert Code
         </Button>
         <span className={`text-xs ml-auto ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>
@@ -232,7 +233,7 @@ const ChatEditor = ({
 
       {/* Send button */}
       <div className={`border-t px-2 py-1 flex justify-end ${isDarkMode ? 'border-gray-700' : ''}`}>
-        <Button
+        <AntdButton
           icon={<SendOutlined />}
           {...(sendButtonTestId ? { 'data-testid': sendButtonTestId } : {})}
           onClick={handleSend}
@@ -253,7 +254,7 @@ const ChatEditor = ({
           }}
         >
           Send
-        </Button>
+        </AntdButton>
       </div>
     </div>
   );

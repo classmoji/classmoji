@@ -1,8 +1,7 @@
 import { useEffect } from 'react';
 import { useFetcher } from 'react-router';
-import { Table, Button, Select, Switch, Tooltip } from 'antd';
+import { Table, Select, Switch, Tooltip } from 'antd';
 import {
-  IconPlus,
   IconPresentation,
   IconEyeOff,
   IconLock,
@@ -23,8 +22,8 @@ import {
 } from '~/utils/helpers';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { ClassmojiService, isDeckSlide, slideKindLabel, slideLinkHost } from '@classmoji/services';
-import { TableActionButtons, RecentViewers } from '~/components';
-import { SlideActionLink, SlideKindPill } from '~/components/features/slides';
+import { TableActionButtons, RowActionAnchor, RecentViewers, ButtonNew } from '~/components';
+import { SlideKindPill } from '~/components/features/slides';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
@@ -313,7 +312,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
               href={`${slidesUrl}/${record.id}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-medium !text-gray-600 dark:!text-gray-100 hover:!text-blue-600 dark:hover:!text-blue-400"
+              className="font-medium !text-ink-1 hover:!underline underline-offset-2"
             >
               {title}
             </a>
@@ -450,15 +449,15 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'FILE') {
           return (
             <TableActionButtons onDelete={deleteSlide} skipDeleteConfirm>
-              <SlideActionLink href={`${slidesUrl}/${record.id}`} icon={<IconDownload size={16} />}>
+              <RowActionAnchor newTab href={`${slidesUrl}/${record.id}`} icon={<IconDownload size={16} />}>
                 Download
-              </SlideActionLink>
-              <SlideActionLink
+              </RowActionAnchor>
+              <RowActionAnchor newTab
                 href={`${slidesUrl}/${org.slug}/${record.id}/replace`}
                 icon={<IconReplace size={16} />}
               >
                 Replace
-              </SlideActionLink>
+              </RowActionAnchor>
             </TableActionButtons>
           );
         }
@@ -466,35 +465,39 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'LINK') {
           return (
             <TableActionButtons onDelete={deleteSlide} skipDeleteConfirm>
-              <SlideActionLink
+              <RowActionAnchor newTab
                 href={`${slidesUrl}/${record.id}`}
                 icon={<IconExternalLink size={16} />}
               >
                 Open
-              </SlideActionLink>
-              <SlideActionLink
+              </RowActionAnchor>
+              <RowActionAnchor newTab
                 href={`${slidesUrl}/${org.slug}/${record.id}/link`}
                 icon={<IconPencil size={16} />}
               >
                 Edit link
-              </SlideActionLink>
+              </RowActionAnchor>
             </TableActionButtons>
           );
         }
 
         return (
+          // No onView: the Title column's own link already opens this exact
+          // address (view mode) — unlike Download/Open above, a deck's View
+          // isn't self-describing a different destination, so it's the
+          // redundant button the View-unification rule removes, not a third
+          // action needing an overflow menu.
           <TableActionButtons
-            onView={() => window.open(`${slidesUrl}/${record.id}`, '_blank')}
             onEdit={() => window.open(`${slidesUrl}/${record.id}?mode=edit`, '_blank')}
             onDelete={deleteSlide}
             skipDeleteConfirm
           >
-            <SlideActionLink
+            <RowActionAnchor newTab
               href={`${slidesUrl}/${record.id}/present`}
               icon={<IconPresentation size={16} />}
             >
               Present
-            </SlideActionLink>
+            </RowActionAnchor>
           </TableActionButtons>
         );
       },
@@ -509,13 +512,9 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
           {/* One button, because there is one screen behind it: the slides
               app's New Slide page is the source picker — start a blank deck,
               upload a file, or paste a link. */}
-          <Button
-            type="primary"
-            icon={<IconPlus size={16} />}
-            onClick={() => window.open(`${slidesUrl}/${org.slug}/new`, '_blank')}
-          >
-            New Slide
-          </Button>
+          <ButtonNew action={() => window.open(`${slidesUrl}/${org.slug}/new`, '_blank')}>
+            New slide
+          </ButtonNew>
         </div>
       </div>
 

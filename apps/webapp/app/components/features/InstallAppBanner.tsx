@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { Alert, Button } from 'antd';
+import { Button as ClassmojiButton } from '@classmoji/ui-components';
 import { useFetcher } from 'react-router';
 import { useGitHubAppInstallPopup } from '~/hooks';
 import {
@@ -68,9 +69,9 @@ export default function InstallAppBanner({ orgLogin, githubAppName, classSlug }:
                 button rather than offer it: "Check again" still works, and the
                 banner still names the problem. */}
             {githubAppName && (
-              <Button type="primary" onClick={openInstallPopup}>
+              <ClassmojiButton variant="primary" onClick={openInstallPopup}>
                 Install Github App
-              </Button>
+              </ClassmojiButton>
             )}
             {/* A Form, not an onClick: with lazy route discovery the client
                 only learns about the API route the first time something

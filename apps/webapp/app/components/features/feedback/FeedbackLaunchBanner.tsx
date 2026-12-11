@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { XIcon } from 'lucide-react';
+import { BannerDismissButton } from '~/components';
 
 const DISMISSED_KEY = 'classmoji.feedbackLaunchBanner.dismissed';
 
@@ -39,23 +39,14 @@ export function FeedbackLaunchBanner() {
         <strong>New: the Classmoji feedback board.</strong> Report bugs, request features and vote
         on what we build next. Posts are public.
       </p>
-      <a
-        href="/feedback"
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={dismiss}
-        className="inline-flex h-8 items-center rounded-lg bg-accent! px-3 text-[13px] font-semibold text-white! no-underline hover:bg-accent-hover!"
-      >
+      {/* A real anchor, not the shared Button (it can't render <a>) — the
+          accepted exception the house rule itself names. .btn/.btn-primary
+          are the shared classes, same technique GradesTable's "Export CSV"
+          link already uses. */}
+      <a href="/feedback" target="_blank" rel="noopener noreferrer" onClick={dismiss} className="btn btn-primary">
         Open the board
       </a>
-      <button
-        type="button"
-        onClick={dismiss}
-        aria-label="Dismiss"
-        className="grid h-8 w-8 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-accent-ink hover:bg-accent-soft-2"
-      >
-        <XIcon className="h-4 w-4" aria-hidden />
-      </button>
+      <BannerDismissButton onClick={dismiss} className="text-accent-ink hover:bg-accent-soft-2" />
     </div>
   );
 }

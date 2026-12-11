@@ -2,11 +2,17 @@ import { useNavigate, useParams, Outlet } from 'react-router';
 import { useState } from 'react';
 
 import { IconUserSearch, IconTrash } from '@tabler/icons-react';
-import { Table, Radio, Popconfirm, Modal } from 'antd';
+import { Table, Radio, Modal } from 'antd';
 
 import { authClient } from '@classmoji/auth/client';
 import { rememberImpersonationReturn } from '~/utils/impersonationReturn';
-import { ButtonNew, UserThumbnailView, SearchInput, TableActionButtons } from '~/components';
+import {
+  ButtonNew,
+  UserThumbnailView,
+  SearchInput,
+  TableActionButtons,
+  RowActionButton,
+} from '~/components';
 import { ClassmojiService, type UngradedChoice as UngradedChoiceValue } from '@classmoji/services';
 import { useCallout, Pill, RolePill } from '@classmoji/ui-components';
 export { action } from './action';
@@ -280,7 +286,27 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       key: 'name',
       width: 220,
       render: (_: unknown, member: StaffMember) => {
-        return <UserThumbnailView user={member} />;
+        // The detail drawer is a grading-progress view, offered for the
+        // roles that grade only, and only to someone who can manage staff.
+        return (
+          <UserThumbnailView
+            user={member}
+            onClick={
+              canManage && member.role !== 'OWNER'
+                ? () => {
+                    if (member.login) {
+                      navigate(`/admin/${classSlug}/staff/${member.login}`);
+                    } else {
+                      callout.show({
+                        variant: 'error',
+                        title: 'This staff member has not accepted their invite.',
+                      });
+                    }
+                  }
+                : undefined
+            }
+          />
+        );
       },
     },
     {
@@ -349,79 +375,38 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
             key: 'actions',
             width: 200,
             render: (_: unknown, member: StaffMember) => {
+              // With ungraded submissions at stake the removal needs a
+              // decision, which a popover has no room for — open the
+              // dialog instead. Otherwise TableActionButtons' own Popconfirm
+              // handles the confirm.
+              const atStake = ungradedAtStake(member, staff, ungradedByUser);
               return (
                 <TableActionButtons
-                  // The detail drawer is a grading-progress view, so it is
-                  // offered for the roles that grade only.
-                  onView={
-                    member.role === 'OWNER'
-                      ? undefined
-                      : () => {
-                          if (member.login) {
-                            navigate(`/admin/${classSlug}/staff/${member.login}`);
-                          } else {
-                            callout.show({
-                              variant: 'error',
-                              title: 'This staff member has not accepted their invite.',
-                            });
-                          }
-                        }
-                  }
+                  onDelete={atStake > 0 ? undefined : () => removeStaffMember(member)}
+                  deleteLabel="Remove"
+                  deleteConfirmTitle={`Remove ${ROLE_LABEL[member.role].label}`}
+                  deleteConfirmDescription={removalDescription(member)}
                 >
                   {/* Same roles the drawer offers it for: an owner viewing as
                       another owner would be looking at their own shell, and
                       the impersonation prefix only has an assistant and a
                       teacher form. Platform admins only (canViewAs). */}
                   {canViewAs && member.role !== 'OWNER' && (
-                    <div
-                      onClick={e => {
-                        e.stopPropagation();
-                        if (!impersonating) {
-                          handleImpersonate(member);
-                        }
-                      }}
-                      className={`flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 cursor-pointer ${impersonating ? 'opacity-50' : ''}`}
-                    >
-                      <IconUserSearch size={16} />
-                      <span>View as</span>
-                    </div>
+                    <RowActionButton
+                      icon={IconUserSearch}
+                      label="View as"
+                      onClick={() => handleImpersonate(member)}
+                      disabled={impersonating}
+                    />
                   )}
-                  {(() => {
-                    const trigger = (
-                      <div className="flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer">
-                        <IconTrash size={16} />
-                        <span>Remove</span>
-                      </div>
-                    );
-                    // With ungraded submissions at stake the removal needs a
-                    // decision, which a popover has no room for — open the
-                    // dialog instead. Otherwise the confirm is unchanged.
-                    const atStake = ungradedAtStake(member, staff, ungradedByUser);
-                    if (atStake > 0) {
-                      return (
-                        <div
-                          onClick={e => {
-                            e.stopPropagation();
-                            openRemovalDialog(member, atStake);
-                          }}
-                        >
-                          {trigger}
-                        </div>
-                      );
-                    }
-                    return (
-                      <Popconfirm
-                        title={`Remove ${ROLE_LABEL[member.role].label}`}
-                        description={removalDescription(member)}
-                        onConfirm={() => removeStaffMember(member)}
-                        okButtonProps={{ danger: true }}
-                        okText="Remove"
-                        cancelText="Cancel"
-                      >
-                        {trigger}
-                      </Popconfirm>
-                    );
-                  })()}
+                  {atStake > 0 && (
+                    <RowActionButton
+                      icon={IconTrash}
+                      label="Remove"
+                      color="danger"
+                      onClick={() => openRemovalDialog(member, atStake)}
+                    />
+                  )}
                 </TableActionButtons>
               );
             },

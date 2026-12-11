@@ -81,7 +81,7 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
         onCancel={() => setPendingDelete(null)}
       >
         <p className="text-sm text-ink-2">
-          Removes the team from Classmoji, with its memberships and its {web.terms.repo} records
+          Deletes the team from Classmoji, with its memberships and its {web.terms.repo} records
           (submissions, grades and analytics). The {web.label} {web.isGitLab ? 'subgroup' : 'team'}{' '}
           and the {web.terms.repos} stay in the {web.terms.org} unless you choose otherwise.
         </p>

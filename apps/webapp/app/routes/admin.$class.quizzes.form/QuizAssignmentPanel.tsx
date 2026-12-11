@@ -295,7 +295,7 @@ export const EditableAssignmentPanel = ({
                 to={`/admin/${classSlug}/modules`}
                 target="_blank"
                 rel="noreferrer"
-                className="font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-800 dark:text-blue-300 dark:hover:text-blue-200"
+                className="font-semibold text-ink-1 underline underline-offset-2 hover:text-ink-0"
                 data-testid="quiz-add-module-link"
               >
                 Add a module

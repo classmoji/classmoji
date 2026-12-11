@@ -1,8 +1,8 @@
 import { useState } from 'react';
 
 import { SettingSection, TableActionButtons } from '~/components';
-import { Input, Button, Table } from 'antd';
-import { Pill, useCallout } from '@classmoji/ui-components';
+import { Input, Table } from 'antd';
+import { Button, Pill, useCallout } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
 
 interface Tag {
@@ -56,7 +56,7 @@ const TagSection = ({ tags }: TagSectionProps) => {
       render: (tag: string) => <Pill hue="indigo">#{tag}</Pill>,
     },
     {
-      title: 'Action(s)',
+      title: 'Actions',
       width: 200,
 
       render: (_: unknown, tag: Tag) => {
@@ -78,7 +78,7 @@ const TagSection = ({ tags }: TagSectionProps) => {
             placeholder="Enter a tag name"
           />
 
-          <Button type="primary" onClick={createTag}>
+          <Button variant="primary" onClick={createTag}>
             Create
           </Button>
         </div>

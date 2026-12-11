@@ -1,8 +1,9 @@
 import { Link, useLocation } from 'react-router';
 import { useState } from 'react';
-import { Alert, Button } from 'antd';
+import { Alert } from 'antd';
 import { IconChevronLeft } from '@tabler/icons-react';
 
+import { Button } from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
 import getPrisma from '@classmoji/database';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
@@ -120,7 +121,8 @@ const SubmissionAnalytics = ({ loaderData }: Route.ComponentProps) => {
     <div className="flex flex-col gap-4" data-testid="submission-analytics">
       <div className="flex items-center gap-2">
         <Link to={backHref}>
-          <Button size="small" icon={<IconChevronLeft size={14} />} className="flex items-center">
+          <Button className="btn-sm flex items-center">
+            <IconChevronLeft size={14} />
             Back
           </Button>
         </Link>

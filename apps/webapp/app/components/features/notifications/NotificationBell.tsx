@@ -29,19 +29,6 @@ const feedbackStatusLabel = (metadata: unknown) => {
   return typeof label === 'string' ? label.toLowerCase() : 'updated';
 };
 
-const iconBtn: React.CSSProperties = {
-  width: 36,
-  height: 36,
-  borderRadius: 8,
-  display: 'grid',
-  placeItems: 'center',
-  color: 'var(--ink-2)',
-  background: 'transparent',
-  border: 'none',
-  cursor: 'pointer',
-  position: 'relative',
-};
-
 function formatRelative(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
   const m = Math.floor(diff / 60_000);
@@ -140,7 +127,12 @@ export function NotificationBell({ initialItems, initialUnreadCount, membershipR
       <button
         type="button"
         title="Notifications"
-        style={iconBtn}
+        // Same size/shape/hover as the topbar's other icon button
+        // (NavIconButton's "Help & docs") — this one can't share that
+        // component directly (it needs the unread badge overlay and the
+        // outside-click ref), but it should still look and behave like its
+        // neighbor, which it didn't: no hover feedback at all before this.
+        className="relative grid h-9 w-9 place-items-center rounded-lg border-none bg-transparent text-ink-3 transition-colors hover:bg-nav-hover cursor-pointer"
         onClick={() => setOpen(o => !o)}
         aria-label={`Notifications${unread > 0 ? ` (${unread} unread)` : ''}`}
       >
@@ -282,15 +274,7 @@ export function NotificationBell({ initialItems, initialUnreadCount, membershipR
                       e.stopPropagation();
                       dismiss(n.id);
                     }}
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--ink-3)',
-                      cursor: 'pointer',
-                      padding: 4,
-                      fontSize: 14,
-                      lineHeight: 1,
-                    }}
+                    className="rounded border-none bg-transparent p-1 leading-none text-ink-3 transition-colors hover:bg-nav-hover cursor-pointer"
                   >
                     <IconX size={14} />
                   </button>

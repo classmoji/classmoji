@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useGitContext } from '~/hooks/useGitWeb';
 import { useLocation } from 'react-router';
-import { Button } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { isReleased, resolveRepoAssignmentHref } from '@classmoji/utils';
@@ -489,7 +489,7 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
             {/* Matches are always shown open, so collapsing waits for the search to clear. */}
             {modules.length > 1 && !searching && (
               <Button
-                size="small"
+                className="btn-sm"
                 onClick={() =>
                   setCollapsed(allCollapsed ? new Set() : new Set(shown.map(m => m.id)))
                 }

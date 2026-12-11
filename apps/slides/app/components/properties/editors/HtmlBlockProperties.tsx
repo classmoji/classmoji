@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, ConfigProvider, Input, Modal, Segmented, theme } from 'antd';
+import { Button as AntdButton, ConfigProvider, Input, Modal, Segmented, theme } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import { relativeToDeck } from '@classmoji/services/slides/frame-refs';
 
 import { useIsDarkMode } from '~/hooks/useIsDarkMode';
@@ -132,8 +133,7 @@ export default function HtmlBlockProperties({ block }: { block: HTMLElement }) {
               />
             </div>
             <Button
-              size="small"
-              block
+              className="btn-sm w-full"
               onClick={() => setBrowsing(true)}
               disabled={locked || !canUseRepo}
             >
@@ -211,21 +211,21 @@ function RepoFilePicker({
         title="Choose an HTML file"
         onCancel={onCancel}
         footer={[
-          <Button key="cancel" onClick={onCancel}>
+          <AntdButton key="cancel" onClick={onCancel}>
             Cancel
-          </Button>,
+          </AntdButton>,
         ]}
         width={520}
         centered
       >
         <div className="mb-2 flex items-center gap-2">
-          <Button
+          <AntdButton
             size="small"
             disabled={folder === ''}
             onClick={() => setFolder(parentFolder(folder))}
           >
             Up
-          </Button>
+          </AntdButton>
           <code className="truncate font-mono text-xs text-gray-600 dark:text-gray-400">
             /{folder}
           </code>

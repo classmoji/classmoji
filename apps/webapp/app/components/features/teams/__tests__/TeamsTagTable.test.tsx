@@ -9,7 +9,8 @@
  *     collapsed tags from before it, and a new search opens every tag again;
  *   - a tag lists TEAMS_PER_TAG teams and a "Show all" row (named with its tag),
  *     except under a search; a tag of exactly TEAMS_PER_TAG gets no such row;
- *   - View and Delete hand back the team of their row.
+ *   - clicking the team's thumbnail (View) and Delete hand back the team of
+ *     their row.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -88,7 +89,7 @@ const teamsUnder = (tag: string) => {
   for (const row of container.querySelectorAll<HTMLTableRowElement>('tr.ant-table-row')) {
     if (row.classList.contains('ant-table-row-level-0')) {
       inGroup = row.querySelector('td')!.textContent!.trim() === tag;
-    } else if (inGroup && row.querySelector('[data-testid="table-action-view"]')) {
+    } else if (inGroup && row.querySelector('[data-testid="team-thumbnail-view"]')) {
       // The thumbnail's bold line is the team name.
       out.push(row.querySelector('td .font-bold')!.textContent!.trim());
     }
@@ -200,7 +201,9 @@ describe('TeamsTagTable', () => {
   });
 
   it('gives a tag of TEAMS_PER_TAG + 1 a "Show all" row and one of TEAMS_PER_TAG none', async () => {
-    const exact = Array.from({ length: TEAMS_PER_TAG }, (_, i) => team(`Exact ${i + 1}`, ['exact']));
+    const exact = Array.from({ length: TEAMS_PER_TAG }, (_, i) =>
+      team(`Exact ${i + 1}`, ['exact'])
+    );
     const over = Array.from({ length: TEAMS_PER_TAG + 1 }, (_, i) =>
       team(`Over ${i + 1}`, ['over'])
     );
@@ -256,7 +259,7 @@ describe('TeamsTagTable', () => {
   it('hands View and Delete the team of their row', async () => {
     await render(TEAMS);
     const birch = rows(1).find(r => r.textContent?.includes('Birch'))!;
-    await click(birch.querySelector('[data-testid="table-action-view"]')!);
+    await click(birch.querySelector('[data-testid="team-thumbnail-view"]')!);
     expect(onView).toHaveBeenCalledTimes(1);
     expect(onView.mock.calls[0][0]).toMatchObject({ id: 'id-Birch', slug: 'birch' });
 
