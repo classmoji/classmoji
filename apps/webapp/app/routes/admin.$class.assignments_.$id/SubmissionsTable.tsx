@@ -21,7 +21,7 @@ import { ActionTypes } from '~/constants';
 import { useEvenColumnSpacing, useGlobalFetcher } from '~/hooks';
 import useStore from '~/store';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
-import ImportedBadge from './ImportedBadge';
+import ImportedBadge from '~/components/features/repositories/ImportedBadge';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import {
   IssueFeedbackIcon,
