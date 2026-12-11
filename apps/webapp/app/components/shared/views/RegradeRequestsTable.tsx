@@ -345,15 +345,14 @@ const RegradeRequestsTable = ({
               />
             )}
             {request.status === 'IN_REVIEW' && staffCanResolve && submission && (
-              <span className={repoBusy ? 'pointer-events-none opacity-50' : ''}>
-                <RowActionButton
-                  icon={IconCheck}
-                  label={repoResolving === request.id && repoBusy ? 'Resolving…' : 'Resolve'}
-                  color="positive"
-                  onClick={resolveRepo}
-                  testId="regrade-repo-resolve"
-                />
-              </span>
+              <RowActionButton
+                icon={IconCheck}
+                label={repoResolving === request.id && repoBusy ? 'Resolving…' : 'Resolve'}
+                color="positive"
+                onClick={resolveRepo}
+                testId="regrade-repo-resolve"
+                disabled={repoBusy}
+              />
             )}
           </TableActionButtons>
         );

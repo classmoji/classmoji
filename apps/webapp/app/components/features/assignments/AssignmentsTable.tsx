@@ -255,20 +255,19 @@ const AssignmentsTable = ({
       key: 'actions',
       width: 130,
       render: (_: unknown, a: AssignmentRowData) => (
-        <span className={busy ? 'opacity-50 pointer-events-none' : ''}>
-          <TableActionButtons
-            onEdit={() => onEdit(a)}
-            // A quiz's assignment goes with the quiz: delete the quiz, or
-            // move it to another module in the quiz form.
-            onDelete={a.type !== 'QUIZ' ? () => onDelete(a) : undefined}
-            deleteConfirmTitle="Delete assignment"
-            deleteConfirmDescription={
-              a.type === 'REPO'
-                ? 'This deletes the assignment and every student submission and grade under it.'
-                : 'This deletes the assignment. The form itself is kept.'
-            }
-          />
-        </span>
+        <TableActionButtons
+          onEdit={() => onEdit(a)}
+          // A quiz's assignment goes with the quiz: delete the quiz, or
+          // move it to another module in the quiz form.
+          onDelete={a.type !== 'QUIZ' ? () => onDelete(a) : undefined}
+          deleteConfirmTitle="Delete assignment"
+          deleteConfirmDescription={
+            a.type === 'REPO'
+              ? 'This deletes the assignment and every student submission and grade under it.'
+              : 'This deletes the assignment. The form itself is kept.'
+          }
+          disabled={busy}
+        />
       ),
     },
   ];

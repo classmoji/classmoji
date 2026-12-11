@@ -183,14 +183,13 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
         // just relabeled.
         const busy = fetcher!.state === 'loading' || fetcher!.state === 'submitting';
         return (
-          <span className={busy ? 'opacity-50 pointer-events-none' : ''}>
-            <TableActionButtons
-              onDelete={() => onCancelTransaction(transaction)}
-              deleteLabel="Cancel"
-              deleteConfirmTitle="Cancel purchase"
-              deleteConfirmDescription="Are you sure you want to cancel this purchase? This cannot be undone."
-            />
-          </span>
+          <TableActionButtons
+            onDelete={() => onCancelTransaction(transaction)}
+            deleteLabel="Cancel"
+            deleteConfirmTitle="Cancel purchase"
+            deleteConfirmDescription="Are you sure you want to cancel this purchase? This cannot be undone."
+            disabled={busy}
+          />
         );
       },
     },

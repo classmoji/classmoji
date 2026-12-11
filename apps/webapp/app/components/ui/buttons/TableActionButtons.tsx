@@ -17,6 +17,10 @@ interface TableActionButtonsProps {
   hideViewText?: boolean;
   hideDeleteText?: boolean;
   skipDeleteConfirm?: boolean;
+  /** Blocks real activation (click and keyboard), not just pointer hit-testing
+   * — a caller that only wraps this in a dimmed, `pointer-events-none` span
+   * while a request is in flight still lets a focused button fire on Enter/Space. */
+  disabled?: boolean;
 }
 
 const TableActionButtons = ({
@@ -31,6 +35,7 @@ const TableActionButtons = ({
   hideViewText = false,
   hideDeleteText = false,
   skipDeleteConfirm = false,
+  disabled = false,
 }: TableActionButtonsProps) => {
   const size = 17;
 
@@ -40,9 +45,10 @@ const TableActionButtons = ({
         <button
           type="button"
           onClick={onView}
+          disabled={disabled}
           aria-label="View"
           data-testid="table-action-view"
-          className={`flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES.default}`}
+          className={`flex items-center gap-1 cursor-pointer disabled:cursor-default disabled:opacity-50 ${ROW_ACTION_COLOR_CLASSES.default}`}
         >
           <IconEye size={size} />
           {!hideViewText && <span>View</span>}
@@ -53,9 +59,10 @@ const TableActionButtons = ({
         <button
           type="button"
           onClick={onEdit}
+          disabled={disabled}
           aria-label="Edit"
           data-testid="table-action-edit"
-          className={`flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES.default}`}
+          className={`flex items-center gap-1 cursor-pointer disabled:cursor-default disabled:opacity-50 ${ROW_ACTION_COLOR_CLASSES.default}`}
         >
           <IconPencil size={size} />
           <span>Edit</span>
@@ -66,9 +73,10 @@ const TableActionButtons = ({
         <button
           type="button"
           onClick={onAutograde}
+          disabled={disabled}
           aria-label="Autograde"
           data-testid="table-action-autograde"
-          className={`flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES.default}`}
+          className={`flex items-center gap-1 cursor-pointer disabled:cursor-default disabled:opacity-50 ${ROW_ACTION_COLOR_CLASSES.default}`}
         >
           <IconRobot size={size} />
           <span>Autograde</span>
@@ -82,9 +90,10 @@ const TableActionButtons = ({
           <button
             type="button"
             onClick={onDelete}
+            disabled={disabled}
             aria-label={deleteLabel}
             data-testid="table-action-delete"
-            className={`flex items-center gap-1 cursor-pointer delete-react-intro ${ROW_ACTION_COLOR_CLASSES.danger}`}
+            className={`flex items-center gap-1 cursor-pointer disabled:cursor-default disabled:opacity-50 delete-react-intro ${ROW_ACTION_COLOR_CLASSES.danger}`}
           >
             <IconTrash size={size} />
             {!hideDeleteText && <span>{deleteLabel}</span>}
@@ -114,9 +123,10 @@ const TableActionButtons = ({
           >
             <button
               type="button"
+              disabled={disabled}
               aria-label={deleteLabel}
               data-testid="table-action-delete"
-              className={`flex items-center gap-1 cursor-pointer delete-react-intro ${ROW_ACTION_COLOR_CLASSES.danger}`}
+              className={`flex items-center gap-1 cursor-pointer disabled:cursor-default disabled:opacity-50 delete-react-intro ${ROW_ACTION_COLOR_CLASSES.danger}`}
             >
               <IconTrash size={size} />
               {!hideDeleteText && <span>{deleteLabel}</span>}

@@ -16,6 +16,10 @@ interface RowActionButtonProps {
   color?: RowActionColor;
   /** For a call site that needs to find this exact action in a test. */
   testId?: string;
+  /** Blocks real activation (click and keyboard), not just pointer
+   * hit-testing — see TableActionButtons' own `disabled` for why a
+   * `pointer-events-none` wrapper alone isn't enough for a focusable control. */
+  disabled?: boolean;
 }
 
 /** A custom row action to sit alongside TableActionButtons' View/Edit/Delete
@@ -31,31 +35,33 @@ const RowActionButton = ({
   popconfirmProps,
   color = 'default',
   testId,
+  disabled = false,
 }: RowActionButtonProps) => {
   const size = 17;
 
   const button = (
     <div
-      onClick={onClick}
+      onClick={disabled ? undefined : onClick}
       onKeyDown={e => {
-        if (onClick && (e.key === 'Enter' || e.key === ' ')) {
+        if (!disabled && onClick && (e.key === 'Enter' || e.key === ' ')) {
           // Space would otherwise scroll the page.
           e.preventDefault();
           onClick();
         }
       }}
       role="button"
-      tabIndex={0}
+      tabIndex={disabled ? -1 : 0}
       aria-label={label}
+      aria-disabled={disabled}
       data-testid={testId}
-      className={`flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES[color]}`}
+      className={`flex items-center gap-1 ${disabled ? 'cursor-default opacity-50' : 'cursor-pointer'} ${ROW_ACTION_COLOR_CLASSES[color]}`}
     >
       <Icon size={size} />
       <span>{label}</span>
     </div>
   );
 
-  if (popconfirmProps) {
+  if (popconfirmProps && !disabled) {
     // Same width cap and shared small-button classes as TableActionButtons'
     // own delete Popconfirm, merged under whatever the caller passes (a
     // caller's own styles/okButtonProps/cancelButtonProps win on conflict).
