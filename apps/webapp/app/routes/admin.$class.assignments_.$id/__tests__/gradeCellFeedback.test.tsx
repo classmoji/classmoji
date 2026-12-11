@@ -29,7 +29,7 @@ vi.mock('@classmoji/ui-components', async importOriginal => {
 });
 vi.mock('~/hooks', () => ({
   useGlobalFetcher: () => ({ fetcher: { submit: vi.fn(), state: 'idle' }, notify: vi.fn() }),
-  useEvenColumnWidths: (columns: unknown) => ({
+  useEvenColumnSpacing: (columns: unknown) => ({
     columns,
     scrollX: undefined,
     tableLayout: 'auto' as const,

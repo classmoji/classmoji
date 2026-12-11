@@ -3,11 +3,15 @@ import type { RefObject } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 
 /**
- * Measures each column's real content width once, then hands back explicit
- * per-column widths plus a matching `scroll.x`, so antd's own stretch-to-fill
- * behavior (every column's rendered width scaled by the same ratio when the
- * card is wider than `scroll.x`) spreads the extra space in proportion to
- * what each column's content actually needs — not a hand-guessed number.
+ * Not "give every column the same width" — a table's columns rarely hold
+ * comparable content, so equal widths would leave a tiny pill with acres of
+ * trailing space next to a column that's packed edge to edge. The actual
+ * goal: the gap after each column's content should *look* even, which means
+ * sizing every column close to what it really needs, not a hand-guessed
+ * number — so when the card is wider than the content needs and antd
+ * stretches every column by the same ratio, that extra space lands in
+ * proportion to each column's own real size instead of pooling unevenly
+ * wherever a column happened to be given too much room.
  *
  * How: render once with `tableLayout="auto"`, no `width` on any column and no
  * `scroll.x`, so the browser's own table-layout algorithm sizes every `<td>`
@@ -26,12 +30,20 @@ import type { ColumnsType } from 'antd/es/table';
  * Needs the table's own row count and shape to match `columns` one-to-one:
  * does not yet account for a selection or expand column antd adds beside it.
  * Wrap the `Table` in a plain `<div ref={containerRef}>` to use it.
+ *
+ * Several differently-rendered `Table`s that must share one column model (a
+ * grouped table rendered as one `<Table>` per group, say) can't each call
+ * this hook — one hidden instance measures instead, fed every group's rows
+ * flattened together so a column's width reflects the real max across all
+ * of them, and `widths` (not just `columns`) is exposed so every group's own
+ * `columns` can have that same array applied via `withEvenColumnSpacing`.
  */
-export function useEvenColumnWidths<RecordType>(
+export function useEvenColumnSpacing<RecordType>(
   columns: ColumnsType<RecordType>,
   measureKey: unknown
 ): {
   columns: ColumnsType<RecordType>;
+  widths: number[] | null;
   scrollX: number | undefined;
   tableLayout: 'auto' | undefined;
   containerRef: RefObject<HTMLDivElement | null>;
@@ -67,8 +79,22 @@ export function useEvenColumnWidths<RecordType>(
 
   return {
     columns: measuredColumns,
+    widths,
     scrollX: widths ? widths.reduce((sum, w) => sum + w, 0) : undefined,
     tableLayout: widths ? undefined : 'auto',
     containerRef,
   };
+}
+
+/**
+ * Applies one hook's measured `widths` to another, differently-labeled
+ * `columns` array of the same shape — for a group of `Table`s that must all
+ * share one column model but can't each call the hook (see above).
+ */
+export function withEvenColumnSpacing<RecordType>(
+  columns: ColumnsType<RecordType>,
+  widths: number[] | null
+): ColumnsType<RecordType> {
+  if (!widths) return columns.map(col => ({ ...col, width: undefined }));
+  return columns.map((col, i) => ({ ...col, width: widths[i] }));
 }

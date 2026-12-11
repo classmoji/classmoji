@@ -18,7 +18,7 @@ import RepoProjectLink from '~/components/features/repositories/RepoProjectLink'
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import UserAvatar from '~/components/shared/UserAvatar';
 import { ActionTypes } from '~/constants';
-import { useEvenColumnWidths, useGlobalFetcher } from '~/hooks';
+import { useEvenColumnSpacing, useGlobalFetcher } from '~/hooks';
 import useStore from '~/store';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import ImportedBadge from './ImportedBadge';
@@ -839,7 +839,7 @@ const SubmissionsTable = ({
     scrollX,
     tableLayout,
     containerRef,
-  } = useEvenColumnWidths(
+  } = useEvenColumnSpacing(
     columns,
     `${repos.length}:${autogradingEnabled}:${isIndividual}:${anyImported}:${canDeleteSubmissions}`
   );

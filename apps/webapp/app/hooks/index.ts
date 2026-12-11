@@ -14,4 +14,4 @@ export { useGitProvider } from './useGitProvider';
 export { useGitWeb, useGitContext } from './useGitWeb';
 export { useDragReorder, dragRowClass } from './useDragReorder';
 export type { DropTarget } from './useDragReorder';
-export { useEvenColumnWidths } from './useEvenColumnWidths';
+export { useEvenColumnSpacing, withEvenColumnSpacing } from './useEvenColumnSpacing';

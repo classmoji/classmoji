@@ -2,7 +2,7 @@ import { Switch, Table, Skeleton, Alert, Popover, Checkbox, Tooltip } from 'antd
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { useLocation, useParams, useNavigate } from 'react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useGlobalFetcher } from '~/hooks';
+import { useEvenColumnSpacing, useGlobalFetcher, withEvenColumnSpacing } from '~/hooks';
 import { ActionTypes } from '~/constants';
 import {
   IconCircleCheck,
@@ -227,7 +227,6 @@ const emptyStates: Record<TabKey, EmptyState> = {
   },
 };
 
-const OWNER_COLUMN_WIDTH = 185;
 /** "See distribution" (the grade popover trigger)'s own "text, not a box" style. */
 const smallTextActionClass =
   'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
@@ -591,16 +590,12 @@ const RepositoryAssignmentsTable = ({
     // When switching data sources, reset page implicitly via key (Table handles this)
   }, [showMyAssignments]);
 
-  // Commits/Contributions live in the analytics panel instead of their own columns.
-  const scrollX = 185 + 215 + 80 + 100 + 60 + 100;
-
   // Built per group: the owner label (Student/Team) depends on that assignment's own repo type.
   const buildColumns = (ownerLabel: string) => [
     {
       title: ownerLabel,
       dataIndex: ['git_repo'],
       key: 'student',
-      width: OWNER_COLUMN_WIDTH,
       ellipsis: true,
       render: (repo: RepositoryInfo | null | undefined) => {
         const user = resolveOwner(repo);
@@ -615,7 +610,6 @@ const RepositoryAssignmentsTable = ({
       title: web.terms.Repo,
       dataIndex: ['git_repo', 'repository', 'title'],
       key: 'repository',
-      width: 215,
       render: (_: unknown, record: RepoAssignment) => {
         const isAnalyticsOpen = openIds.has(record.id);
         // Reflects what's already loaded this session, not a proactive check of every row.
@@ -676,7 +670,6 @@ const RepositoryAssignmentsTable = ({
     {
       title: 'Issue',
       key: 'issue',
-      width: 80,
       render: (_: unknown, record: RepoAssignment) => (
         <CenteredCell
           main={
@@ -703,7 +696,6 @@ const RepositoryAssignmentsTable = ({
       // of each state getting its own column.
       title: 'Submitted',
       key: 'status',
-      width: 100,
       render: (_: unknown, record: RepoAssignment) => {
         const isClosed = record.status === 'CLOSED';
         const isPushMode = record.assignment.submission_mode === 'REPO';
@@ -768,7 +760,6 @@ const RepositoryAssignmentsTable = ({
       title: 'Grade',
       key: 'grades',
       dataIndex: ['grades'],
-      width: 60,
       render: (grades: GradeEntry[], record: RepoAssignment) => {
         const grader = {
           id: record.id,
@@ -848,7 +839,6 @@ const RepositoryAssignmentsTable = ({
     {
       title: 'Grader',
       key: 'graders',
-      width: 100,
       render: (_: unknown, record: RepoAssignment) => {
         const deadline = record.assignment.grader_deadline;
         const isOverdue = Boolean(deadline) && dayjs().isAfter(dayjs(deadline));
@@ -961,6 +951,27 @@ const RepositoryAssignmentsTable = ({
     },
   ];
 
+  // One shared measurement for every group's own, separately-rendered Table:
+  // a group's rows alone don't reflect what another group's content needs,
+  // so a single hidden Table (below, in the rendered JSX) measures against
+  // rows pooled across every currently-shown group, capped to a sample so a
+  // large queue doesn't double its render cost just to measure. The real
+  // label ("Student" vs "Team") only affects each group's own header text,
+  // not a column's measured content width, so one fixed label is enough here.
+  const MEASURE_SAMPLE_SIZE = 100;
+  const measureSample = useMemo(
+    () => displayedRows.slice(0, MEASURE_SAMPLE_SIZE),
+    [displayedRows]
+  );
+  const measuringColumns = buildColumns('Student');
+  const {
+    columns: hiddenMeasuringColumns,
+    widths: columnWidths,
+    scrollX,
+    tableLayout,
+    containerRef: measureRef,
+  } = useEvenColumnSpacing(measuringColumns, `${active}:${displayedRows.length}`);
+
   // expandedRowKeys is shared mountedIds, so each group's table only expands its own matching rows.
   const expandableConfig = {
     expandedRowKeys: [...mountedIds],
@@ -1005,6 +1016,23 @@ const RepositoryAssignmentsTable = ({
 
   return (
     <div className="flex flex-col">
+      {/* Hidden: exists only so useEvenColumnSpacing has one real table to
+          measure, pooling rows across every group so every group's own
+          Table below can share the same widths instead of each measuring
+          only its own (possibly narrower) rows. */}
+      <div
+        ref={measureRef}
+        aria-hidden="true"
+        className="absolute invisible pointer-events-none h-0 overflow-hidden"
+      >
+        <Table
+          columns={hiddenMeasuringColumns}
+          dataSource={measureSample}
+          rowKey="id"
+          tableLayout={tableLayout}
+          pagination={false}
+        />
+      </div>
       <div className="flex items-center justify-between gap-3 mt-2 mb-4 sm:min-h-8">
         <h1 className="text-lg font-semibold text-ink-1 shrink-0">Grading</h1>
         {(role === 'OWNER' || role === 'TEACHER') && (
@@ -1112,7 +1140,9 @@ const RepositoryAssignmentsTable = ({
               // A team assignment's repos carry a team, not a student — the
               // column says which this group's rows actually are.
               const ownerLabel = group.rows.some(r => r.git_repo?.team) ? 'Team' : 'Student';
-              const groupColumns = buildColumns(ownerLabel);
+              // Every group shares the one measurement above, so widths stay
+              // aligned group to group instead of each fitting only its own rows.
+              const groupColumns = withEvenColumnSpacing(buildColumns(ownerLabel), columnWidths);
               return (
                 <div key={group.assignmentId}>
                   {/* Borrows the Modules page's module-card header style. No box of its own — a border per group inside the section's own border would read as a border within a border. */}
@@ -1173,8 +1203,9 @@ const RepositoryAssignmentsTable = ({
                         rowKey="id"
                         rowHoverable={false}
                         size="middle"
+                        tableLayout={tableLayout}
                         // scroll.x is a floor so columns stay aligned across groups/tabs instead of spilling past the card.
-                        scroll={{ x: scrollX }}
+                        scroll={scrollX ? { x: scrollX } : undefined}
                         pagination={false}
                         expandable={expandableConfig}
                         onRow={record =>
