@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   addCollaborator: vi.fn(),
   gitRepoCreate: vi.fn(),
   assertReusable: vi.fn(),
+  findGitReposByRepository: vi.fn(),
 }));
 
 vi.mock('@trigger.dev/sdk', () => {
@@ -71,9 +72,13 @@ vi.mock('@classmoji/services', () => ({
     gitRepo: {
       create: (...a: unknown[]) => mocks.gitRepoCreate(...a),
       assertReusable: (...a: unknown[]) => mocks.assertReusable(...a),
+      findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a),
     },
     // No stored Github id: the add is not cross-checked.
-    user: { githubAccountId: async () => null },
+    user: {
+      githubAccountId: async () => null,
+      findProviderUsernames: async () => new Map([['u-1', 'Student-A-GL']]),
+    },
   },
   HelperService: {},
   ensureClassroomTeam: vi.fn(async () => ({ slug: 'assistants' })),
@@ -86,6 +91,7 @@ vi.mock('@classmoji/services', () => ({
 }));
 
 vi.mock('@classmoji/utils', () => ({
+  GITHUB_REPO_NAME_MAX: 100,
   // The real rule: which assignments a new repo gets is what these tests pin.
   studentReposDue: (
     assignments: { release_at?: Date | string | null; is_published?: boolean | null }[],
@@ -233,6 +239,7 @@ beforeEach(() => {
   mocks.addCollaborator.mockResolvedValue(undefined);
   mocks.gitRepoCreate.mockResolvedValue({ id: 'gitrepo-1', project_id: null });
   mocks.assertReusable.mockResolvedValue(undefined);
+  mocks.findGitReposByRepository.mockResolvedValue([]);
 });
 
 describe('create_git_repos — repository publish side effect', () => {
@@ -257,6 +264,89 @@ describe('create_git_repos — repository publish side effect', () => {
     ];
     expect(reposData).toHaveLength(1);
     expect(reposData[0].payload.provisionOnly).toBe(true);
+  });
+});
+
+/**
+ * The name each run is handed is decided once, here: the stored name of a
+ * student or team that already has a repo in this classroom, else the usual
+ * name with the class-specific one to fall back on.
+ */
+describe('create_git_repos — the name each run is handed', () => {
+  const handedPayloads = () =>
+    (
+      mocks.batchTriggerCreateRepo.mock.calls[0] as [
+        Array<{ payload: { repoName: string; fallbackRepoName?: string } }>,
+      ]
+    )[0].map(({ payload }) => payload);
+
+  it('the usual name, with the class-specific one to fall back on', async () => {
+    await runCreateRepositories();
+
+    expect(mocks.findGitReposByRepository).toHaveBeenCalledWith('cs52-26f', 'repo-1');
+    expect(handedPayloads()).toEqual([
+      expect.objectContaining({
+        repoName: 'lab-1-student-a',
+        fallbackRepoName: 'lab-1-cs52-26f-student-a',
+      }),
+    ]);
+  });
+
+  it('the stored name of a student who already has a repo here, with no fallback', async () => {
+    mocks.findGitReposByRepository.mockResolvedValue([
+      { name: 'lab-1-cs52-26f-student-a', student_id: 'u-1', team_id: null },
+      { name: 'lab-1-student-b', student_id: 'u-2', team_id: null },
+    ]);
+
+    await runCreateRepositories();
+
+    const [handed] = handedPayloads();
+    expect(handed.repoName).toBe('lab-1-cs52-26f-student-a');
+    expect(handed).not.toHaveProperty('fallbackRepoName');
+  });
+
+  it('the same pattern for a team repo', async () => {
+    mocks.findBySlugAndTitle.mockResolvedValue({ ...repositoryRow(), type: 'GROUP' });
+    mocks.findTeamsByClassroomId.mockResolvedValue([{ id: 'team-1', slug: 'team-a' }]);
+
+    await (
+      createRepositoriesTask as unknown as {
+        run: (p: Record<string, unknown>) => Promise<unknown>;
+      }
+    ).run({ logins: ['team-a'], assignmentTitle: 'Lab 1', org: 'cs52-26f', sessionId: 's' });
+
+    expect(handedPayloads()).toEqual([
+      expect.objectContaining({
+        repoName: 'lab-1-team-a',
+        fallbackRepoName: 'lab-1-cs52-26f-team-a',
+      }),
+    ]);
+  });
+
+  it('the Gitlab username form, lowercased', async () => {
+    mocks.findClassroomBySlug.mockResolvedValue({
+      ...classroomRow,
+      git_namespace: 'cs52/26f',
+      git_organization: { login: 'cs52', provider: 'GITLAB', gitlab_instance_id: null },
+    });
+
+    await runCreateRepositories();
+
+    expect(handedPayloads()).toEqual([
+      expect.objectContaining({
+        repoName: 'lab-1-student-a-gl',
+        fallbackRepoName: 'lab-1-cs52-26f-student-a-gl',
+      }),
+    ]);
+  });
+
+  it('lowercases the Gitlab form', () => {
+    expect(gitRepo.classSpecificRepoName('lab-1', 'cs52-26f', 'Alice-GL', true)).toBe(
+      'lab-1-cs52-26f-alice-gl'
+    );
+    expect(gitRepo.classSpecificRepoName('lab-1', 'cs52-26f', 'Alice', false)).toBe(
+      'lab-1-cs52-26f-Alice'
+    );
   });
 });
 
@@ -583,6 +673,107 @@ describe('gh-create_git_repo — a name that is already taken', () => {
       })
     );
     expect(mocks.addAssignment).toHaveBeenCalledTimes(1);
+  });
+
+  describe('the class-specific name', () => {
+    const FALLBACK = 'lab-1-cs52-26f-student-a';
+    beforeEach(() => vi.mocked(metadata.set).mockClear());
+    const runWithFallback = (fallbackRepoName: string = FALLBACK) =>
+      (
+        createRepositoryTask as unknown as {
+          run: (p: Record<string, unknown>, c: unknown) => Promise<unknown>;
+        }
+      ).run(
+        {
+          repoName: 'lab-1-student-a',
+          fallbackRepoName,
+          classroom: classroomRow,
+          repository: repositoryRow([assignment('a-1', true)]),
+          templateOwner: 'dev-org',
+          templateRepo: 'template',
+          organizationGithubPlan: 'free',
+          student: { id: 'u-1', login: 'student-a' },
+        },
+        { ctx: { run: { tags: [] } } }
+      );
+
+    it("creates the repo under it when the usual name is another class's repo", async () => {
+      existingRepo('gh-old-9');
+      mocks.createRepository.mockResolvedValueOnce('gh-new-1');
+      mocks.assertReusable.mockRejectedValueOnce(ownerConflict());
+
+      await runWithFallback();
+
+      const names = mocks.createRepository.mock.calls.map(
+        ([p]) => (p as { repoName: string }).repoName
+      );
+      expect(names).toEqual(['lab-1-student-a', FALLBACK]);
+      // The other class's repo is never reused: only its owner check ran.
+      expect(mocks.assertReusable).toHaveBeenCalledTimes(1);
+      expect(mocks.assertReusable).toHaveBeenCalledWith(
+        expect.objectContaining({ repoName: 'lab-1-student-a', providerId: 'gh-old-9' })
+      );
+      expect(mocks.addCollaborator).toHaveBeenCalledWith(
+        'dev-org',
+        FALLBACK,
+        'student-a',
+        'maintain'
+      );
+      expect(mocks.provisionAutograde).toHaveBeenCalledWith(
+        expect.objectContaining({ repoName: FALLBACK })
+      );
+      expect(mocks.gitRepoCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ repoName: FALLBACK, providerId: 'gh-new-1' })
+      );
+      // The assignment issue is opened in the repo made, by its name.
+      expect(mocks.addAssignment).toHaveBeenCalledWith(
+        expect.objectContaining({ repoName: FALLBACK }),
+        expect.anything()
+      );
+      expect(metadata.set).not.toHaveBeenCalledWith('reason', 'repo_name_taken');
+    });
+
+    it('fails clearly when that name is another owner’s repo too', async () => {
+      existingRepo('gh-old-9');
+      existingRepo('gh-other-7');
+      mocks.assertReusable
+        .mockRejectedValueOnce(ownerConflict())
+        .mockRejectedValueOnce(ownerConflict());
+
+      await expect(runWithFallback()).rejects.toMatchObject({
+        name: 'AbortTaskRunError',
+        message: expect.stringContaining(`lab-1-student-a and ${FALLBACK} already exist`),
+      });
+      expect(metadata.set).toHaveBeenCalledWith('reason', 'repo_name_taken');
+      expect(mocks.addCollaborator).not.toHaveBeenCalled();
+      expect(mocks.gitRepoCreate).not.toHaveBeenCalled();
+      expect(mocks.provisionAutograde).not.toHaveBeenCalled();
+    });
+
+    it('fails clearly, creating nothing, when that name is too long for Github', async () => {
+      existingRepo('gh-old-9');
+      mocks.assertReusable.mockRejectedValueOnce(ownerConflict());
+      const tooLong = `lab-1-${'x'.repeat(95)}-student-a`;
+
+      await expect(runWithFallback(tooLong)).rejects.toMatchObject({
+        name: 'AbortTaskRunError',
+        message: expect.stringContaining('longer than the 100 characters allowed'),
+      });
+      expect(metadata.set).toHaveBeenCalledWith('reason', 'repo_name_too_long');
+      expect(mocks.createRepository).toHaveBeenCalledTimes(1);
+      expect(mocks.gitRepoCreate).not.toHaveBeenCalled();
+    });
+
+    it('is not used when the usual name is free or already this student’s', async () => {
+      existingRepo('gh-mine-3');
+
+      await runWithFallback();
+
+      expect(mocks.createRepository).toHaveBeenCalledTimes(1);
+      expect(mocks.gitRepoCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ repoName: 'lab-1-student-a', providerId: 'gh-mine-3' })
+      );
+    });
   });
 
   it('stops the same way when the row write finds another owner', async () => {

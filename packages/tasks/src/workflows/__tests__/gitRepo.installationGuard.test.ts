@@ -53,6 +53,8 @@ vi.mock('@classmoji/services', () => ({
     classroom: { findBySlug: (...a: unknown[]) => mocks.findClassroomBySlug(...a) },
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
     team: { findByClassroomId: (...a: unknown[]) => mocks.findTeamsByClassroomId(...a) },
+    // No repo made yet: each run is handed the usual name.
+    gitRepo: { findByRepository: async () => [] },
     assignment: {
       findReadyForRelease: (...a: unknown[]) => mocks.findReadyForRelease(...a),
       findPublishedReleasedSince: (...a: unknown[]) => mocks.findPublishedReleasedSince(...a),

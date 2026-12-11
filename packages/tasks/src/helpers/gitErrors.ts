@@ -90,12 +90,31 @@ export const isRepoOwnerConflict = (error: unknown): boolean =>
   error !== null &&
   (error as { code?: unknown }).code === 'GIT_REPO_OWNER_CONFLICT';
 
-/** What to tell the instructor when the repo's name is already another owner's repo. */
-export const repoNameTakenMessage = (repoName: string): string =>
+/**
+ * What to tell the instructor when every name tried for the repo (the usual
+ * one, then the class-specific one) is already another owner's repo.
+ */
+export const repoNameTakenMessage = (repoNames: string[]): string =>
+  repoNames.length > 1
+    ? `${repoNames.join(' and ')} already exist and belong to other students, teams or ` +
+      `classrooms in Classmoji, so neither was used and both stay with their owners. ` +
+      `Run Sync once one of those names is free in the organization.`
+    : `${repoNames[0]} already exists and belongs to another student, team or classroom in ` +
+      `Classmoji, so it was not used and stays with its owner. Run Sync once the name is ` +
+      `free in the organization.`;
+
+/**
+ * What to tell the instructor when the usual name is another owner's repo and
+ * the class-specific one is longer than the provider accepts.
+ */
+export const repoNameTooLongMessage = (
+  repoName: string,
+  fallbackRepoName: string,
+  limit: number
+): string =>
   `${repoName} already exists and belongs to another student, team or classroom in ` +
-  `Classmoji, so it was not saved for this one and stays with its owner. A repository's ` +
-  `name comes from its title and the student or team, so classes sharing an organization ` +
-  `need repositories with different titles.`;
+  `Classmoji, and the class-specific name ${fallbackRepoName} is longer than the ${limit} ` +
+  `characters allowed, so the repository was not created.`;
 
 /** What to tell the instructor when a repository's template cannot be read. */
 export const templateNotFoundMessage = (template: string): string =>

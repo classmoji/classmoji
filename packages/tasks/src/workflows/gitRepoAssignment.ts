@@ -269,11 +269,13 @@ const repoNamerFor = async (
 
 /**
  * login (a student's, or a team slug) -> their existing repo for this
- * repository. Matched by owner first: a repo keeps the name it was made with,
- * and a student who renames on Github gets a new login, so matching by name
- * would miss their repo and make them a second one. The name is the fallback.
+ * repository. Matched by owner first: a repo keeps the name it was made with
+ * (the class-specific one when the usual name was another class's repo), and
+ * a student who renames on Github gets a new login, so matching by name would
+ * miss their repo and make them a second one. The name is the fallback, among
+ * this classroom's rows only (`repos`), and never a row of another owner.
  */
-const repoFinderFor = async (
+export const repoFinderFor = async (
   classroom: ClassroomRecord,
   repositorySlug: string,
   repos: ExistingGitRepoRecord[]
@@ -290,11 +292,15 @@ const repoFinderFor = async (
 
   return login => {
     const studentId = studentIdByLogin.get(login);
-    return (
-      (studentId ? byStudent.get(studentId) : undefined) ??
-      byTeam.get(login) ??
-      byName.get(nameFor(login))
-    );
+    const byOwner = (studentId ? byStudent.get(studentId) : undefined) ?? byTeam.get(login);
+    if (byOwner) return byOwner;
+    const named = byName.get(nameFor(login));
+    // A row of another student or team that merely has this name (a login
+    // that reads like someone's class-specific name) is theirs, not this one's.
+    const ownedByOther = studentId
+      ? Boolean(named?.student_id && named.student_id !== studentId) || Boolean(named?.team)
+      : Boolean(named?.student_id) || Boolean(named?.team && named.team.slug !== login);
+    return ownedByOther ? undefined : named;
   };
 };
 
