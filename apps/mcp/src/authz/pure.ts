@@ -36,6 +36,11 @@ export interface ClassroomRef {
  * `slug String @unique`) and would resolve on its own, but naming the owning
  * org keeps a reference self-describing and makes a caller who means another
  * org's classroom fail loudly instead of landing somewhere unexpected.
+ *
+ * The org is everything before the LAST `/`: a Gitlab class's organization
+ * login is its group's full path, so a class in the nested group `school/dept`
+ * is `school/dept/slug`. A slug never contains `/`. Every org segment must be
+ * non-empty (`a//b/slug` is refused).
  */
 export function parseClassroomRef(ref: unknown): ClassroomRef {
   if (typeof ref !== 'string') {
@@ -44,14 +49,17 @@ export function parseClassroomRef(ref: unknown): ClassroomRef {
       "Classroom reference must be a string of the form 'org/slug'"
     );
   }
-  const parts = ref.split('/');
-  if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
+  const at = ref.lastIndexOf('/');
+  const org = ref.slice(0, Math.max(at, 0)).trim();
+  const slug = ref.slice(at + 1).trim();
+  const orgSegments = org.split('/');
+  if (at === -1 || !slug || orgSegments.some(segment => !segment.trim())) {
     throw new ToolError(
       'invalid_params',
-      `Invalid classroom reference '${ref}' — expected 'org/slug' (e.g. 'cs-dept/cs101-fall-2025')`
+      `Invalid classroom reference '${ref}' — expected 'org/slug' (e.g. 'cs-dept/cs101-fall-2025'), where a Gitlab org is its group's full path ('school/dept/cs101-fall-2025')`
     );
   }
-  return { org: parts[0].trim(), slug: parts[1].trim() };
+  return { org: orgSegments.map(segment => segment.trim()).join('/'), slug };
 }
 
 // ─── Classroom status gates ──────────────────────────────────────────────────
