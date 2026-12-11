@@ -12,6 +12,7 @@ import RowActionAnchor from './ui/buttons/RowActionAnchor';
 import RowActionButton from './ui/buttons/RowActionButton';
 import TableActionButtons from './ui/buttons/TableActionButtons';
 
+import BackNavLink from './ui/links/BackNavLink';
 import RowTitleLink from './ui/links/RowTitleLink';
 import TextLink from './ui/links/TextLink';
 
@@ -97,6 +98,7 @@ export {
   TableActionButtons,
 
   // UI Components - Links
+  BackNavLink,
   RowTitleLink,
   TextLink,
 

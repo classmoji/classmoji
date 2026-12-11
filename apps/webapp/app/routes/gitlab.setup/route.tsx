@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
+import BackNavLink from '~/components/ui/links/BackNavLink';
 import { ClassmojiService } from '@classmoji/services';
 import { Button } from '@classmoji/ui-components';
 import { Emoji } from '~/components';
@@ -284,10 +284,8 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
           </div>
         )}
 
-        <p className="mt-6 text-center text-xs text-ink-3">
-          <Link to="/" className="hover:underline">
-            Back to sign in
-          </Link>
+        <p className="mt-6 text-center">
+          <BackNavLink to="/">Back to sign in</BackNavLink>
         </p>
       </div>
     </div>

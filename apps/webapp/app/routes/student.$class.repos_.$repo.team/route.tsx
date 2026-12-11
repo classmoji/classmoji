@@ -6,7 +6,7 @@ import { namedAction } from '~/utils/namedAction.server';
 import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider, isReservedSlug } from '@classmoji/services';
 import { Button, useCallout } from '@classmoji/ui-components';
-import TextLink from '~/components/ui/links/TextLink';
+import BackNavLink from '~/components/ui/links/BackNavLink';
 import { ButtonNew } from '~/components';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
@@ -473,9 +473,9 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <TextLink to={`/student/${classSlug}/dashboard`} className="mb-4 inline-block">
-        ← Back to dashboard
-      </TextLink>
+      <BackNavLink to={`/student/${classSlug}/dashboard`} className="mb-4">
+        Back to dashboard
+      </BackNavLink>
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <h1 className="text-lg font-semibold text-ink-1 truncate">
