@@ -13,11 +13,10 @@ import {
   IconArrowDown,
   IconPlus,
 } from '@tabler/icons-react';
-import { Button } from '@classmoji/ui-components';
+import { Button, Pill } from '@classmoji/ui-components';
 
 import { ClassmojiService } from '@classmoji/services';
 import { BackButton } from '~/components';
-import { Pill } from '@classmoji/ui-components';
 import FolderTabs from '~/components/ui/FolderTabs';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import AddContentItemModal from '~/components/features/modules/AddContentItemModal';

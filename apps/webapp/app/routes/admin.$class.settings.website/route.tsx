@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { useFetcher, useParams } from 'react-router';
 import { Button as AntdButton, Input, Popconfirm, Select, Space, Switch, Tooltip } from 'antd';
 import { IconCrown, IconExternalLink } from '@tabler/icons-react';
-import { Pill, type PillHue } from '@classmoji/ui-components';
+import { Button, Pill, type PillHue } from '@classmoji/ui-components';
 import { namedAction } from '~/utils/namedAction.server';
 
 import { ClassmojiService, FlyCertService, isFlyCertsConfigured } from '@classmoji/services';
-import { Button } from '@classmoji/ui-components';
 import { SettingSection, TextLink } from '~/components';
 import {
   assertClassroomAccess,

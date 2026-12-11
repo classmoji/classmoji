@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { App, Table, Badge, Typography, Modal, Tooltip, Space, Select, Spin } from 'antd';
 import { TrophyOutlined } from '@ant-design/icons';
 import { IconCheck, IconEye, IconPlayerPlay } from '@tabler/icons-react';
-import { Button as ClassmojiButton } from '@classmoji/ui-components';
+import { Button as ClassmojiButton, Pill } from '@classmoji/ui-components';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import dayjs from 'dayjs';
@@ -20,7 +20,6 @@ import {
   studentQuizScoring,
 } from '~/utils/quizPayloads';
 import { effectiveDeadline } from '@classmoji/utils';
-import { Pill } from '@classmoji/ui-components';
 import { useStartQuiz } from '~/components/features/quiz/useStartQuiz';
 import { CountedEmoji, LateChip, QuizGradeEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import { navFromItem } from '~/utils/navFrom';

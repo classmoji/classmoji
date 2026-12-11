@@ -9,10 +9,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   IconAlertTriangle,
   IconBrandGithub,
-  IconCheck,
-  IconLayoutKanban,
   IconRotate,
-  IconTrash,
   IconUserCircle,
 } from '@tabler/icons-react';
 import { useLocation, useNavigate } from 'react-router';
