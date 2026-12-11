@@ -237,9 +237,9 @@ const SubmissionsTable = ({
     (anyImported ? 140 : 0) +
     80 + // Issue
     140 + // Submitted (the Late pill/waive button join it on their own line)
-    150 + // Grade
+    100 + // Grade
     125 + // Grader
-    (canDeleteSubmissions ? 66 : 0);
+    (canDeleteSubmissions ? 90 : 0);
 
   const graderHandler = useCallback(
     (record: SubmissionsRepo, graderId: string, action: 'ADD' | 'REMOVE') => {
@@ -652,7 +652,7 @@ const SubmissionsTable = ({
     {
       title: 'Grade',
       key: 'grade',
-      width: 150,
+      width: 100,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) return null;
@@ -740,6 +740,8 @@ const SubmissionsTable = ({
       title: 'Grader',
       key: 'graders',
       width: 125,
+      onCell: () => ({ style: { paddingLeft: 0 } }),
+      onHeaderCell: () => ({ style: { paddingLeft: 0 } }),
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) return null;
@@ -868,6 +870,7 @@ const SubmissionsTable = ({
             key: 'delete',
             width: 100,
             align: 'right' as const,
+            onCell: () => ({ style: { paddingLeft: 24 } }),
             render: (_: unknown, repo: SubmissionsRepo) => {
               const s = repo.submission;
               if (!s) return null;
