@@ -45,8 +45,8 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     return redirect('dashboard');
   }
 
-  // Specific page: one of THIS classroom's (the gate's), in the student menu
-  // and published, all decided by the query itself.
+  // Specific page: one of THIS classroom's (the gate's), published, all decided
+  // by the query itself.
   if (defaultPage.startsWith('page:')) {
     const pageId = defaultPage.slice('page:'.length);
     try {

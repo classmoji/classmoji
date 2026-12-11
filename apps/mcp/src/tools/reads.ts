@@ -312,7 +312,7 @@ export const listPagesTool = mirrorResourceTool({
     'Course pages. OWNER/TEACHER see every page incl. drafts, each with `share_url`: the ' +
     "address to share (the class site's when it is live, else the pages app's; members-only " +
     'for a private page; null for a draft). Assistants and students see the published ' +
-    'student-menu list. Any member.',
+    'pages (id and title). Any member.',
 });
 
 export const listModulesTool = mirrorResourceTool({

@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   getRecentViewersForPaths: vi.fn(),
   loadPagesNav: vi.fn(),
   pageFindFirst: vi.fn(),
-  pageFindMany: vi.fn(),
+  findPublishedForClassroom: vi.fn(),
 }));
 
 vi.mock('~/utils/helpers', () => ({
@@ -34,14 +34,16 @@ vi.mock('@classmoji/database', () => ({
   default: () => ({
     page: {
       findFirst: (...a: unknown[]) => mocks.pageFindFirst(...a),
-      findMany: (...a: unknown[]) => mocks.pageFindMany(...a),
     },
   }),
 }));
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     lexicon: { hasTerms: (...a: unknown[]) => mocks.hasTerms(...a) },
-    page: { findByClassroomId: (...a: unknown[]) => mocks.findByClassroomId(...a) },
+    page: {
+      findByClassroomId: (...a: unknown[]) => mocks.findByClassroomId(...a),
+      findPublishedForClassroom: (...a: unknown[]) => mocks.findPublishedForClassroom(...a),
+    },
     resourceView: {
       getRecentViewersForPaths: (...a: unknown[]) => mocks.getRecentViewersForPaths(...a),
     },
@@ -68,8 +70,12 @@ beforeEach(() => {
   mocks.requireClassroomMember.mockResolvedValue({ classroom: { id: X } });
   mocks.findByClassroomId.mockResolvedValue([]);
   mocks.getRecentViewersForPaths.mockResolvedValue(new Map());
-  mocks.loadPagesNav.mockResolvedValue({ homePageId: null, siteOrigin: null, siteSlugByPageId: {} });
-  mocks.pageFindMany.mockResolvedValue([]);
+  mocks.loadPagesNav.mockResolvedValue({
+    homePageId: null,
+    siteOrigin: null,
+    siteSlugByPageId: {},
+  });
+  mocks.findPublishedForClassroom.mockResolvedValue([]);
   mocks.hasTerms.mockResolvedValue(true);
 });
 
@@ -122,10 +128,14 @@ describe('the student pages view', () => {
     mocks.requireClassroomMember.mockResolvedValue({ classroom: { id: 'class-Y' } });
     await studentLoader(args('student', 'cs-x'));
     expect(mocks.hasTerms).toHaveBeenCalledWith({ classroomId: 'class-Y' });
+    // With no front page, the fallback list is the gate's classroom's too.
+    expect(mocks.findPublishedForClassroom).toHaveBeenCalledExactlyOnceWith('class-Y');
 
     mocks.hasTerms.mockClear();
+    mocks.findPublishedForClassroom.mockClear();
     mocks.requireClassroomMember.mockRejectedValue(refusal());
     await expect(studentLoader(args('student'))).rejects.toBeInstanceOf(Response);
     expect(mocks.hasTerms).not.toHaveBeenCalled();
+    expect(mocks.findPublishedForClassroom).not.toHaveBeenCalled();
   });
 });

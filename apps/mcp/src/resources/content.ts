@@ -1,15 +1,16 @@
 /**
  * Curriculum-content read surfaces:
- *   pages           — any member. There is no student-facing "list pages" web
- *                     loader; students only ever see the nav menu
- *                     (page.findForStudentMenu: is_draft=false +
- *                     show_in_student_menu). Staff pages listing
- *                     (admin.$class.pages) is OWNER+TEACHER and returns every
- *                     page. Mirrored: OWNER/TEACHER → full list, each
- *                     page with the editor's Copy link address
- *                     (`share_url`, null for a draft);
- *                     ASSISTANT/STUDENT → student-menu list; students get
- *                     {enabled:false} when show_pages=false (nav parity).
+ *   pages           — any member. The student Pages view
+ *                     (student.$class.pages) lists the class's published
+ *                     pages when it has no front page to dock
+ *                     (page.findPublishedForClassroom: is_draft=false, by
+ *                     title). The staff pages listing (admin.$class.pages,
+ *                     and its teacher and assistant routes) returns every
+ *                     page. Here: OWNER/TEACHER → full list, each page with the
+ *                     editor's Copy link address (`share_url`, null for a
+ *                     draft); ASSISTANT/STUDENT → the published pages, id
+ *                     and title; students get {enabled:false} when
+ *                     show_pages=false (nav parity).
  *   modules         — any member (mirrors student.$class.modules, which the
  *                     assistant route re-exports): show_modules=false →
  *                     {enabled:false}; staff see unpublished, students see
@@ -101,8 +102,6 @@ interface PageRow {
   slug?: string | null;
   is_draft?: boolean;
   is_public?: boolean;
-  show_in_student_menu?: boolean;
-  menu_order?: number | null;
   created_at?: Date;
   updated_at?: Date;
 }
@@ -115,7 +114,7 @@ export const pagesResource: ResourceDefinition = {
     'Course pages. OWNER/TEACHER see every page incl. drafts, each with `share_url`, the ' +
     "address the editor's Copy link gives (the class site's when it is live, else the pages " +
     "app's; members-only for a private page; null for a draft). Assistants and students see " +
-    'the published student-menu list, as the web app does.',
+    'the published pages (id and title, by title).',
   scope: 'read',
   roles: MEMBER,
   handler: async (_vars, ctx) => {
@@ -143,8 +142,6 @@ export const pagesResource: ResourceDefinition = {
           slug: p.slug ?? null,
           is_draft: p.is_draft ?? false,
           is_public: p.is_public ?? false,
-          show_in_student_menu: p.show_in_student_menu ?? false,
-          menu_order: p.menu_order ?? null,
           updated_at: p.updated_at ?? null,
           share_url: shareUrlFor
             ? shareUrlFor({
@@ -161,11 +158,11 @@ export const pagesResource: ResourceDefinition = {
     if (role === 'STUDENT' && sanitizedSettings(ctx).show_pages === false) {
       return { enabled: false, pages: [] };
     }
-    // Students + assistants: the published student-menu list (id/title/menu_order).
-    const pages = (await ClassmojiService.page.findForStudentMenu(classroomId)) as PageRow[];
+    // Students + assistants: the published pages (id and title, by title).
+    const pages = await ClassmojiService.page.findPublishedForClassroom(classroomId);
     return {
       enabled: true,
-      pages: pages.map(p => ({ id: p.id, title: p.title, menu_order: p.menu_order ?? null })),
+      pages: pages.map(p => ({ id: p.id, title: p.title })),
     };
   },
 };
@@ -284,8 +281,8 @@ function assignmentMaterials(assignment: ModuleAssignmentRow, staff: boolean, cl
     assignment.type === 'REPO'
       ? ((assignment.pages ?? [])
           .map(link => link.page)
-          .find((doc): doc is LinkedDoc => doc !== null && doc.classroom_id === classroomId)
-            ?.id ?? null)
+          .find((doc): doc is LinkedDoc => doc !== null && doc.classroom_id === classroomId)?.id ??
+        null)
       : null;
   const entry = (type: 'PAGE' | 'SLIDE', doc: LinkedDoc) => ({
     type,

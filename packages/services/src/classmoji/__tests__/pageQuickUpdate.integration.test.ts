@@ -71,21 +71,22 @@ describe.skipIf(!RUN)('page quickUpdateRecorded (integration)', () => {
     const page = await makePage(`a-${suite}`);
     const other = await makePage(`b-${suite}`);
 
-    const first = await quickUpdateRecorded(page.id, { width: 2, show_in_student_menu: true });
-    // width was already 2: only the menu flag changed.
-    expect(first.changedFields).toEqual(['show_in_student_menu']);
-    expect(first.page.show_in_student_menu).toBe(true);
+    const first = await quickUpdateRecorded(page.id, { width: 2, is_public: true });
+    // width was already 2: only the public flag changed.
+    expect(first.changedFields).toEqual(['is_public']);
+    expect(first.page.is_public).toBe(true);
 
-    const repeat = await quickUpdateRecorded(page.id, { width: 2, show_in_student_menu: true });
+    const repeat = await quickUpdateRecorded(page.id, { width: 2, is_public: true });
     expect(repeat.changedFields).toEqual([]);
 
-    const renamed = await quickUpdateRecorded(page.id, { title: `a2-${suite}`, menu_order: 3 });
-    expect(renamed.changedFields).toEqual(['title', 'menu_order']);
+    const renamed = await quickUpdateRecorded(page.id, { title: `a2-${suite}`, width: 3 });
+    expect(renamed.changedFields).toEqual(['title', 'width']);
 
     // The other page is untouched.
     expect(await prisma.page.findUnique({ where: { id: other.id } })).toMatchObject({
       title: other.title,
-      show_in_student_menu: false,
+      is_public: false,
+      width: 2,
     });
   });
 

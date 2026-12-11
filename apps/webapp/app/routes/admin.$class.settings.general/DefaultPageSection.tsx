@@ -6,10 +6,10 @@ import { SettingSection } from '~/components';
 
 interface DefaultPageSectionProps {
   currentDefault: string;
-  menuPages: { id: string; title: string }[];
+  publishedPages: { id: string; title: string }[];
 }
 
-const DefaultPageSection = ({ currentDefault, menuPages }: DefaultPageSectionProps) => {
+const DefaultPageSection = ({ currentDefault, publishedPages }: DefaultPageSectionProps) => {
   const [defaultPage, setDefaultPage] = useState(currentDefault);
 
   const { fetcher } = useGlobalFetcher();
@@ -27,10 +27,10 @@ const DefaultPageSection = ({ currentDefault, menuPages }: DefaultPageSectionPro
     );
   };
 
-  // Build options: Dashboard, then any menu pages
+  // Build options: Dashboard, then the class's published pages
   const pageOptions = [
     { value: 'dashboard', label: 'Dashboard' },
-    ...menuPages.map(page => ({
+    ...publishedPages.map(page => ({
       value: `page:${page.id}`,
       label: page.title,
     })),
@@ -47,16 +47,17 @@ const DefaultPageSection = ({ currentDefault, menuPages }: DefaultPageSectionPro
             value={defaultPage}
             onChange={setDefaultPage}
             options={pageOptions}
+            showSearch
+            optionFilterProp="label"
             style={{ width: '100%' }}
           />
         </Form.Item>
 
-        <p className="text-sm text-gray-500 mb-4">
+        <p className="text-sm text-ink-3 mb-4">
           Students will be automatically redirected to this page when they navigate to your course.
-          {menuPages.length === 0 && (
-            <span className="block mt-2 text-amber-600">
-              To add custom pages as options, first create a page and enable &quot;Show in student
-              menu&quot;.
+          {publishedPages.length === 0 && (
+            <span className="block mt-2 text-amber-600 dark:text-amber-400">
+              To add a page as an option, create a page and set its status to Private or Public.
             </span>
           )}
         </p>

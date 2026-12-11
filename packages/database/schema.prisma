@@ -2082,9 +2082,11 @@ model Page {
   content_path          String
   created_by            String
   width                 Int      @default(2)
+  /// Nothing reads or writes this column.
   show_in_student_menu  Boolean  @default(false)
   is_draft              Boolean  @default(true)
   is_public             Boolean  @default(false)
+  /// Nothing reads or writes this column.
   menu_order            Int?
   header_image_url      String?
   header_image_position Int      @default(50)

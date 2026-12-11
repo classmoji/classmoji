@@ -185,7 +185,6 @@ const ACTIONS: Record<string, Entry> = {
   // ── content ──
   'admin.$class.pages#delete': 'route:web:pages.delete',
   'admin.$class.pages#status': 'route:web:pages.status',
-  'admin.$class.pages#show_in_student_menu': 'route:web:pages.show_in_student_menu',
   'admin.$class.pages#*': REFUSES,
   'admin.$class.pages.new#import': 'route:web:pages.create_import',
   'admin.$class.pages.new#*': 'route:web:pages.create_blank',

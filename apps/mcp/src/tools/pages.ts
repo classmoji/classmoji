@@ -189,8 +189,6 @@ interface PageUpdateArgs {
   width?: number;
   is_draft?: boolean;
   is_public?: boolean;
-  show_in_student_menu?: boolean;
-  menu_order?: number;
 }
 
 export const pageUpdateTool: ToolDefinition<PageUpdateArgs> = {
@@ -199,8 +197,8 @@ export const pageUpdateTool: ToolDefinition<PageUpdateArgs> = {
   title: 'Update a page',
   description:
     "Updates a course page's metadata: title, layout width, draft/published state (publishing " +
-    'notifies students), public visibility, and student-menu placement. Page CONTENT is edited ' +
-    'with page_content_apply, not here.',
+    'notifies students) and public visibility. Page CONTENT is edited with page_content_apply, ' +
+    'not here.',
   scope: 'write',
   roles: OWNER_TEACHER,
   inputSchema: {
@@ -213,8 +211,6 @@ export const pageUpdateTool: ToolDefinition<PageUpdateArgs> = {
       .optional()
       .describe('true = draft (hidden from students), false = published'),
     is_public: z.boolean().optional().describe('Whether the page is publicly viewable'),
-    show_in_student_menu: z.boolean().optional().describe('Show in the student nav menu'),
-    menu_order: z.number().int().min(0).optional().describe('Position in the student menu'),
   },
   handler: async (args, ctx) => {
     const page = await loadPageInClassroom(args.page_id, ctx);
@@ -224,10 +220,6 @@ export const pageUpdateTool: ToolDefinition<PageUpdateArgs> = {
       ...(args.width !== undefined ? { width: args.width } : {}),
       ...(args.is_draft !== undefined ? { is_draft: args.is_draft } : {}),
       ...(args.is_public !== undefined ? { is_public: args.is_public } : {}),
-      ...(args.show_in_student_menu !== undefined
-        ? { show_in_student_menu: args.show_in_student_menu }
-        : {}),
-      ...(args.menu_order !== undefined ? { menu_order: args.menu_order } : {}),
     };
     const fields = Object.keys(updates);
     if (fields.length === 0) {
@@ -264,9 +256,7 @@ export const pageUpdateTool: ToolDefinition<PageUpdateArgs> = {
           title: updated.title,
           is_draft: updated.is_draft,
           is_public: updated.is_public,
-          show_in_student_menu: updated.show_in_student_menu,
           width: updated.width,
-          menu_order: updated.menu_order,
         },
       });
     } catch (error) {

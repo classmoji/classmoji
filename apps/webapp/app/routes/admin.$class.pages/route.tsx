@@ -1,14 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useFetcher, Link, Outlet, useSearchParams, useNavigate, useLocation } from 'react-router';
-import { Table, Button, Input, Select, Switch, Tooltip } from 'antd';
-import {
-  IconPlus,
-  IconEyeOff,
-  IconLock,
-  IconWorld,
-  IconMenu2,
-  IconSearch,
-} from '@tabler/icons-react';
+import { Table, Button, Input, Select } from 'antd';
+import { IconPlus, IconEyeOff, IconLock, IconWorld, IconSearch } from '@tabler/icons-react';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
@@ -28,8 +21,8 @@ import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = adminLoader;
 
-/** A page toggle's transaction (`updatePageInClassroom` in the action). */
-const PAGE_TOGGLE_TX = {
+/** A page status change's transaction (`updatePageInClassroom` in the action). */
+const PAGE_STATUS_TX = {
   isolationLevel: 'ReadCommitted' as const,
   maxWait: 5_000,
   timeout: 15_000,
@@ -103,7 +96,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         WHERE id = ${pageId} AND classroom_id = ${classroom.id} FOR NO KEY UPDATE`;
       const before = await tx.page.findFirst({
         where: { id: pageId, classroom_id: classroom.id },
-        select: { is_draft: true, is_public: true, show_in_student_menu: true },
+        select: { is_draft: true, is_public: true },
       });
       const { count } = await tx.page.updateMany({
         where: { id: pageId, classroom_id: classroom.id },
@@ -115,7 +108,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       )
         ? 'changed'
         : 'unchanged';
-    }, PAGE_TOGGLE_TX);
+    }, PAGE_STATUS_TX);
 
   // Handle delete action
   if (intent === 'delete') {
@@ -172,21 +165,6 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     return { success: true };
   }
 
-  // Handle boolean toggles (show_in_student_menu)
-  if (field === 'show_in_student_menu') {
-    const show_in_student_menu = value === 'true';
-    const outcome = await updatePageInClassroom({ show_in_student_menu });
-    if (outcome === 'not_found') return { error: 'Page not found' };
-    if (outcome === 'changed') {
-      await audit('UPDATE', pageId, {
-        tool: 'web:pages.show_in_student_menu',
-        field: 'show_in_student_menu',
-        value: show_in_student_menu,
-      });
-    }
-    return { success: true };
-  }
-
   return { error: 'Invalid action' };
 };
 
@@ -196,7 +174,6 @@ interface PageRecord {
   title: string;
   is_draft: boolean;
   is_public: boolean;
-  show_in_student_menu: boolean;
   updated_at: string;
   links?: Array<{ repository?: { title: string } | null; [key: string]: unknown }>;
   [key: string]: unknown;
@@ -227,7 +204,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
   // prefix the user actually arrived on rather than a hardcoded '/admin'.
   const rolePrefix = useLocation().pathname.split('/')[1];
   // The assistant section serves this same list read-only: they open a page to
-  // read it, but its status, menu visibility, creation and deletion belong to
+  // read it, but its status, creation and deletion belong to
   // the people who own the class. /admin and /teacher are gated in the loader,
   // so being under one of them is the permission.
   const canEdit = rolePrefix === 'admin' || rolePrefix === 'teacher';
@@ -373,29 +350,6 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
           />
         );
       },
-    },
-    {
-      title: (
-        <Tooltip title="Show this page in the student navigation menu">
-          <span className="flex items-center gap-1 cursor-help">
-            <IconMenu2 size={14} />
-            Menu
-          </span>
-        </Tooltip>
-      ),
-      key: 'show_in_student_menu',
-      width: 80,
-      align: 'center',
-      render: (_: unknown, record: PageRecord) =>
-        canEdit ? (
-          <Switch
-            size="small"
-            checked={record.show_in_student_menu}
-            onChange={checked => updatePageField(record.id, 'show_in_student_menu', checked)}
-          />
-        ) : (
-          <span className="text-sm text-ink-3">{record.show_in_student_menu ? 'Yes' : 'No'}</span>
-        ),
     },
     {
       title: 'Updated',
