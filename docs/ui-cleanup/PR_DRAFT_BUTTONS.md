@@ -500,6 +500,35 @@ longer applies - see below).
   an in-progress attempt row's Actions cell - replaced with `RowActionButton`
   (icon + label, no border, gray-to-ink on hover), matching every other
   table's row actions instead of standing out as its own pill.
+- A fresh-eyes cloud audit (a general-purpose agent with no prior context,
+  pointed at this branch, the component-layer-adoption plan and this draft,
+  asked for a comprehensive list of button/link violations/recommendations)
+  found 5 real, previously-unflagged gaps, worked through one at a time:
+  `ProBilling.tsx`'s "View all" was logged in both this draft and the Tracker
+  as already migrated onto the shared `Button` - it wasn't, still raw antd
+  `Button type="link"` (every other button in that file correctly used the
+  aliased `AppButton`, only this one didn't) - migrated onto `variant="ghost"`,
+  matching the original minimal-emphasis look. Two more `TextLink` stragglers
+  in `admin.$class.students_.$login` ("Edit" school ID, "Grade now") migrated;
+  `StaffNoteButton.tsx`'s private-note icon's literal blue checked against
+  precedent (`EventCard.tsx`, `RecentViewers.tsx` already use the exact same
+  hex pair) and left as an existing informal convention, not drift - just
+  named once instead of repeated per button state. The shared package's
+  `IconButton` component, still genuinely zero call sites anywhere (webapp,
+  admin, slides) with `NavIconButton` already doing its exact documented job,
+  deleted outright rather than migrated onto - keeping an unused component
+  around with docs implying it's live was the actual bug. Back-navigation
+  found still split 5-6 ways beyond `BackButton`'s own 9 sites (found by
+  switching icon-library search terms - Tabler's `IconChevronLeft` import
+  can't catch a lucide or literal-character reinvention): a `TextLink` with a
+  literal "←" character, a `Link` with no icon at all, a lucide `ArrowLeftIcon`
+  button, a lucide `ChevronLeftIcon` link - consolidated onto new `BackNavLink`
+  (ink-token color + Tabler `IconChevronLeft`, same dual-mode shape as
+  `TextLink` - not the same component as `BackButton`, which is icon-only and
+  precedes a separate sibling `Link`). The same audit also found this branch's
+  own scope boundary: apps/admin's, apps/slides', and apps/pages' own button/
+  link surfaces are largely untouched - see "Not yet done" below, now with
+  specifics rather than a general note.
 
 ## Why?
 
@@ -626,15 +655,19 @@ antd-metrics-matching work could be verified against real computed values).
       `~/components` mock; `ModuleCard.quizRows.test.tsx`'s selector widened to
       `button, [role="button"]` once `TableActionButtons` started rendering real
       buttons; `ResourceLink.test.tsx`'s asserted classes updated for the link-
-      color sweep. Full suite passes, tsc clean, lint/format clean, confirmed
-      per-commit throughout.
+      color sweep; `_index/__tests__/{verifyScreen,appConnectionSignIn,
+      unreachable}.test.tsx`'s `~/components` mocks needed `BackNavLink` added.
+      Full suite passes (same 10 pre-existing, unrelated failures as baseline
+      throughout - `QuizAttemptGradePanel.test.tsx`'s late-shield tests and a
+      few others), tsc clean, lint/format clean, confirmed per-commit throughout.
 - [x] Dark mode support added (if UI changes) - every visual change (antd/.btn
       metrics, the dark-mode black-text-on-primary fix, components extracted) was
       checked in both themes as it landed.
-- [ ] Documentation updated (if needed) - this draft itself; `packages/ui-components/
-      DESIGN.md` still needs a pass once the branch is closer to done.
-- [ ] Ready for review - not yet: screenshots and the remaining open items below
-      still need to land first.
+- [x] Documentation updated (if needed) - this draft, the Tracker, and
+      `packages/ui-components/DESIGN.md` (on `docs/ui-design-language`, where it
+      actually lives - not checked into this branch) all kept current as of the
+      fresh-audit follow-through.
+- [ ] Ready for review - not yet: screenshots still need to land.
 
 ### Not yet done (tracked in the UI Cleanup Tracker, not forgotten)
 
@@ -661,6 +694,35 @@ antd-metrics-matching work could be verified against real computed values).
   example this draft originally cited ("to grade" vs "Grade" - no longer
   applicable, since `GradingCallToAction` and its lowercase text were deleted in
   the grading-cells redesign above).
+- **apps/admin's own button/link surface** - left untouched on purpose. Its own
+  `BTN_XS`/`BTN_PRIMARY_XS` constants (`ui.tsx`) hand-reinvent `.btn.btn-sm`,
+  which its `tailwind.css` already imports and simply never reaches for; 15+
+  more one-off buttons across `_shell`, `root.tsx`, `_shell.ops.delivery`,
+  `_shell.ops.gitlab`; a third pagination implementation (`Pager`, beyond the
+  two already decided to stay separate - not re-litigated here); its own
+  unmigrated back-navigation (`PageHeader.back`) and a row-title-link
+  convention that adds a hover-underline `RowTitleLink` deliberately dropped.
+  A fuller apps/admin pass is its own separate effort - possibly the planned
+  component-layer-adoption branch, since admin is a real dependent of
+  `packages/ui-components` that branch's own scope already names.
+- **apps/slides' icon-button family** - also left untouched. `SlideToolbar.tsx`'s
+  local `ToolbarButton` (~25 live call sites) uses literal colors, not design
+  tokens - the live twin of webapp's dead `TextEditor.tsx` toolbar. Five raw
+  hand-written `<svg>` X icons duplicate `ModalCloseButton`'s exact glyph
+  (`SlideOverview.tsx`, `SlideThumbnail.tsx`, two in `$slideId/route.tsx`),
+  one of them a genuinely unaudited 4th banner-dismiss candidate
+  (`$slideId/route.tsx`'s save-conflict banner). Slides already imports from
+  `packages/ui-components` (unlike apps/pages), so the right fix is likely
+  promoting `ModalCloseButton`/`BannerDismissButton` there rather than
+  hand-rolling slides-local copies - a call worth making deliberately, not
+  as a drive-by.
+- **apps/pages' Forms feature** (`forms/admin/list.tsx`,
+  `forms/admin/teams/list.tsx`, `forms/fill/fill.tsx`) has its own extensive,
+  never-flagged literal-blue-link family (row titles, action icons, a "View"
+  label) - distinct from the already-known comments subsystem
+  (`LinkedText.tsx`/`CommentsPanel.tsx`/`CommentItem.tsx`), and never hand-
+  matched to the shared look the way `.export-btn` already did for the CSV
+  button. Left for a follow-up rather than guessed at.
 - Screenshots for every fix above.
 
 ---
