@@ -32,7 +32,7 @@
 
 import { UriTemplate } from '@modelcontextprotocol/server';
 import { ClassmojiService } from '@classmoji/services';
-import { gitUsername, type WithGitAccounts } from '@classmoji/utils';
+import { gitUsername, isAssignableGrader, type WithGitAccounts } from '@classmoji/utils';
 import { IssueStatus, type Role } from '@classmoji/database/client';
 import { z } from 'zod';
 import { uuidString } from '@classmoji/utils/zod-formats';
@@ -497,23 +497,17 @@ interface TeachingMembershipRow {
 
 const TEACHING_ROLE_SET: ReadonlySet<Role> = new Set(TEACHING_TEAM);
 
-/**
- * The roles that can be a grader — gitRepoAssignmentGrader.GRADER_ROLES in
- * packages/services, which findEligibleGrader (and so grader_assign) checks.
- * OWNER is not one.
- */
-const GRADER_ROLE_SET: ReadonlySet<Role> = new Set<Role>(['ASSISTANT', 'TEACHER']);
-
 export const listTeachingTeamTool: ToolDefinition<ListTeachingTeamArgs> = {
   name: 'list_teaching_team',
   title: 'List teaching team',
   description:
     "The classroom's staff — OWNER, TEACHER, and ASSISTANT members — each with { id, login, name, " +
     'roles[], grader_eligible }. One person may hold several roles; those are returned in their ' +
-    '`roles` array. grader_eligible is true when they hold ASSISTANT or TEACHER marked as a ' +
-    'grader (is_grader) and have a login: only those can be the `grader_id` for grader_assign. ' +
-    'OWNERs cannot be graders; staff_update sets is_grader. Any currently assigned grader can ' +
-    'be removed with grader_unassign. Teaching team only.',
+    '`roles` array. grader_eligible is true when they are an OWNER, or hold ASSISTANT or ' +
+    'TEACHER marked as a grader (is_grader), and have a login: only those can be the ' +
+    '`grader_id` for grader_assign. Owners are never drawn by grader_assign_bulk RANDOM; ' +
+    'staff_update sets is_grader. Any currently assigned grader can be removed with ' +
+    'grader_unassign. Teaching team only.',
   scope: 'read',
   roles: TEACHING_TEAM,
   inputSchema: {
@@ -543,9 +537,9 @@ export const listTeachingTeamTool: ToolDefinition<ListTeachingTeamArgs> = {
     for (const m of memberships) {
       if (!TEACHING_ROLE_SET.has(m.role) || !m.user) continue;
       const login = gitUsername(m.user, provider);
-      // The same test findEligibleGrader applies: a grader-role membership
-      // with is_grader, and a stored login to assign on GitHub.
-      const eligibleHere = GRADER_ROLE_SET.has(m.role) && m.is_grader === true && !!login;
+      // The same test findEligibleGrader applies: an owner, or a grader-role
+      // membership with is_grader, and a stored login to assign on GitHub.
+      const eligibleHere = isAssignableGrader(m) && !!login;
       const existing = byUser.get(m.user.id);
       if (existing) {
         if (!existing.roles.includes(m.role)) existing.roles.push(m.role);

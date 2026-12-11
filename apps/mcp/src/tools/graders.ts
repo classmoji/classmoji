@@ -16,10 +16,11 @@
  * one rule:
  *   - the submission is loaded from THIS classroom (gitRepoAssignment
  *     .findByIdInClassroom); a missing or foreign one is `submission_not_found`;
- *   - the grader must be in the classroom's grader pool
- *     (gitRepoAssignmentGrader.findEligibleGrader): an ASSISTANT or TEACHER
- *     membership with is_grader=true, and a stored login. An OWNER, or staff
- *     without is_grader, is `grader_not_eligible`;
+ *   - the grader must be assignable here
+ *     (gitRepoAssignmentGrader.findEligibleGrader): an OWNER, or an ASSISTANT
+ *     or TEACHER membership with is_grader=true, and a stored login. Staff
+ *     without is_grader are `grader_not_eligible`. Owners are never drawn by
+ *     grader_assign_bulk RANDOM, which keeps to the is_grader pool;
  *   - the repo name, issue number and login come from stored rows, never the
  *     request;
  *   - removal takes the grader from the submission's own grader rows, so
@@ -71,8 +72,8 @@ async function loadGitOrganization(classroomId: string) {
 
 /** The eligibility rule, worded for the caller (grader_not_eligible). */
 export const GRADER_NOT_ELIGIBLE_MESSAGE =
-  'That person cannot be a grader here: a grader must be an ASSISTANT or TEACHER in this ' +
-  'classroom marked as a grader (is_grader). staff_update can set is_grader.';
+  'That person cannot be a grader here: a grader must be an OWNER of this classroom, or an ' +
+  'ASSISTANT or TEACHER in it marked as a grader (is_grader). staff_update can set is_grader.';
 
 export const graderAssignTool: ToolDefinition<GraderArgs> = {
   name: 'grader_assign',
@@ -81,9 +82,9 @@ export const graderAssignTool: ToolDefinition<GraderArgs> = {
   description:
     'Assigns a grader to one submission and mirrors them onto the Github issue assignees ' +
     '(Gitlab issues are left unassigned: one assignee per issue on its free plan), like ' +
-    'the web assignment page. Owner or teacher. The grader must be an ASSISTANT or ' +
-    'TEACHER of this classroom marked as a grader (is_grader) — an owner, or staff without ' +
-    'is_grader, is refused; staff_update sets is_grader. git_repo_assignment_id is the `id` from ' +
+    'the web assignment page. Owner or teacher. The grader must be an OWNER of this classroom, ' +
+    'or an ASSISTANT or TEACHER marked as a grader (is_grader) — staff without is_grader are ' +
+    'refused; staff_update sets is_grader. git_repo_assignment_id is the `id` from ' +
     'list_submissions; grader_id is a user id from list_teaching_team (grader_eligible: true). ' +
     'An eligible grader already on the submission changes nothing and returns ' +
     'already_assigned: true.',
@@ -93,7 +94,7 @@ export const graderAssignTool: ToolDefinition<GraderArgs> = {
     classroom: z.string().describe("Classroom reference as 'org/slug'"),
     git_repo_assignment_id: submissionIdSchema().describe('Submission (GitRepoAssignment) id'),
     grader_id: uuidString().describe(
-      'User id of the grader (an ASSISTANT or TEACHER with is_grader)'
+      'User id of the grader (an OWNER, or an ASSISTANT or TEACHER with is_grader)'
     ),
   },
   handler: async (args, ctx) => {
