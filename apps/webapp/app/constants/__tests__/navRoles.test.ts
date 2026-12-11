@@ -135,6 +135,13 @@ describe('the assessment split', () => {
     expect(NAV.quizzes.roles).not.toContain('STUDENT');
   });
 
+  it('offers Pages to every role, a STUDENT included, with a route to land on', () => {
+    // A student's one way to the class's pages from the sidebar; CommonLayout
+    // still hides it when the class turns Pages off or has no readable page.
+    expect(NAV.pages.roles).toEqual(['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT']);
+    expect(routeExists('student.$class.pages')).toBe(true);
+  });
+
   it('offers quiz management to the whole teaching team', () => {
     for (const role of ['OWNER', 'TEACHER', 'ASSISTANT']) {
       expect(NAV.quizzes.roles).toContain(role);

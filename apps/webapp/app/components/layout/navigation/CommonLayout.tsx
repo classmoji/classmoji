@@ -278,8 +278,7 @@ const CommonLayout = ({
     // them; students/assistants only when the instructor enables them. Modules
     // also hides when the class has none, so the tab never shows up empty.
     if (item.link === '/modules' && role !== 'OWNER' && (!showModules || !hasModules)) return null;
-    // `show_pages` used to gate the group of per-page links; it now gates the
-    // one Pages entry that replaced them.
+    // `show_pages` gates the one Pages entry.
     if (item.link === '/pages' && role !== 'OWNER' && (!showPages || !hasPages)) return null;
     if (item.link === '/assignments' && role === 'STUDENT' && !hasAssignments) return null;
     // A student's repositories are on their assignments; the list is only for

@@ -112,11 +112,12 @@ export const routes = {
     label: 'Pages',
     icon: IconBook,
     // One entry for everyone, but it lands somewhere different per role: staff
-    // get the page CMS list, students/assistants get the class front page
-    // docked (the Option C reader). The sidebar no longer hangs one entry per
-    // page — CommonLayout hides this whole entry from non-owners when the
-    // class has no readable pages, the same way Modules hides.
-    roles: ['OWNER', 'TEACHER', 'ASSISTANT'],
+    // get the page CMS list, students get the class front page docked (or the
+    // list of published pages when none is chosen). The sidebar has no entry
+    // per page. CommonLayout hides this entry from non-owners when the class
+    // turns Pages off (`show_pages`) or has no readable pages, the same way
+    // Modules hides.
+    roles: ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'],
     category: 'content',
   },
   forms: {
