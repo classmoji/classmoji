@@ -35,7 +35,10 @@ vi.mock('~/components/features/ask-moji/viewing', () => ({
 }));
 vi.mock('~/utils/helpers', () => ({ assertClassroomAccess: vi.fn() }));
 vi.mock('@classmoji/services', () => ({ ClassmojiService: {} }));
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
+  useCallout: () => ({ show: vi.fn() }),
+}));
 
 import PageEditorWindow from '../route';
 
@@ -173,7 +176,7 @@ describe('the page editor window on the Lexicon page', () => {
     expect(avatars()).not.toBeNull();
   });
 
-  it("hides Copy link while the frame is on another page this loader has not caught up with", async () => {
+  it('hides Copy link while the frame is on another page this loader has not caught up with', async () => {
     await mount();
     expect(copyLink()).not.toBeNull();
     send({

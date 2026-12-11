@@ -1,4 +1,4 @@
-import { Alert, Card, Space, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Card, Space, Tooltip, Typography } from 'antd';
 import {
   BulbOutlined,
   CheckCircleOutlined,
@@ -10,6 +10,7 @@ import {
   QUIZ_MESSAGE_LIMIT_COPY,
   type QuizEvaluationRecordView,
 } from '@classmoji/utils/quiz-agent';
+import { Pill } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 import { formatDuration } from '~/utils/quizUtils';
 import { QuizGradeHero, effectiveBand, useQuizResultSlots } from './QuizResultContext';
@@ -226,24 +227,19 @@ function QuizResults({
                   <ClockCircleOutlined style={{ marginRight: 4 }} />
                   Time:
                 </Text>
-                <Tag style={{ fontSize: 12, margin: 0 }}>
-                  Total: {formatDuration(focusMetrics.totalMs)}
-                </Tag>
-                <Tag color="green" style={{ fontSize: 12, margin: 0 }}>
-                  Focused: {formatDuration(focusMetrics.focusedMs)}
-                </Tag>
-                <Tag
-                  color={
+                <Pill hue="neutral">Total: {formatDuration(focusMetrics.totalMs)}</Pill>
+                <Pill hue="mint">Focused: {formatDuration(focusMetrics.focusedMs)}</Pill>
+                <Pill
+                  hue={
                     focusMetrics.percentage > 98
-                      ? 'green'
+                      ? 'mint'
                       : focusMetrics.percentage >= 90
-                        ? 'orange'
-                        : 'red'
+                        ? 'amber'
+                        : 'rose'
                   }
-                  style={{ fontSize: 12, margin: 0 }}
                 >
                   {focusMetrics.percentage}% Time on Page
-                </Tag>
+                </Pill>
               </Space>
             </Tooltip>
           </div>

@@ -8,10 +8,10 @@ import {
   IconWorld,
 } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
-import { Dropdown, Select, Switch, Tag } from 'antd';
+import { Dropdown, Select, Switch } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { StatusChip, useCallout } from '@classmoji/ui-components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
 import { RecentViewers } from '~/components';
@@ -161,10 +161,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   };
 };
 
+// Draft=Honey (not yet committed), Public=Mint (fully open/active), Private=
+// Indigo (closest fit to its own real meaning — "restricted, not public" —
+// and the hue closest to the blue this used before).
 const STATUS_TAG = {
-  draft: { color: 'orange', label: 'Draft' },
-  private: { color: 'blue', label: 'Private' },
-  public: { color: 'green', label: 'Public' },
+  draft: { hue: 'honey', label: 'Draft' },
+  private: { hue: 'indigo', label: 'Private' },
+  public: { hue: 'mint', label: 'Public' },
 } as const;
 
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
@@ -489,9 +492,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       >
         {/* The header's text is in its final place and ink from the first frame, with or
             without a cover: it doesn't animate when one arrives. */}
-        <div
-          className={`cm-cover-glass relative z-10 w-full pt-1 pb-px ${cover ? 'px-4' : ''}`}
-        >
+        <div className={`cm-cover-glass relative z-10 w-full pt-1 pb-px ${cover ? 'px-4' : ''}`}>
           <div className="flex items-start justify-between gap-3">
             {/* Breadcrumb, as on a repository's detail page */}
             <nav
@@ -522,9 +523,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
                 {lexiconTitle ?? current.title}
               </span>
               {!onLexicon && (
-                <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
+                <StatusChip hue={STATUS_TAG[status].hue} className="ml-1">
                   {STATUS_TAG[status].label}
-                </Tag>
+                </StatusChip>
               )}
             </nav>
             {!onLexicon && recentViewers && recentViewers.viewers.length >= 2 && (

@@ -39,8 +39,12 @@ second process retries for 20 s, then exits 1 with `FATAL: another collab
 server holds the instance lock` — a second machine crash-loops visibly. The
 holder re-checks every 30 s. When its database session was replaced (a
 network drop, a Neon compute restart), it takes the lock again on the new
-session and keeps serving, with a warning in the log; only if the lock is
-held by another session does it stop serving and exit 1.
+session and keeps serving, with a warning in the log. If the old session is
+still holding it (its connection died without Postgres noticing), the
+holder recognises it by its `application_name` (`classmoji-collab:` + an id
+of this process), ends it (`pg_terminate_backend`, best effort) and takes the
+lock again at once, still serving. Only if the lock is held by
+another process's session does it stop serving and exit 1.
 
 A restart is safe — `stopOnSignals` flushes pending stores on SIGTERM
 (raise the platform's kill timeout to cover it) and clients reconnect — but

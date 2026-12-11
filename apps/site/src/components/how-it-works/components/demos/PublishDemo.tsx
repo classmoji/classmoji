@@ -423,9 +423,7 @@ function RepositoryForm({ s }: { s: State }) {
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button type="text">Discard</Button>
           <span data-cursor="create">
-            <Button type="primary" style={{ backgroundColor: '#1f883d', borderColor: '#1f883d' }}>
-              Create repository
-            </Button>
+            <Button type="primary">Create repository</Button>
           </span>
         </div>
       </div>

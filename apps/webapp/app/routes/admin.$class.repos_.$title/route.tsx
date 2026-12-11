@@ -1,4 +1,4 @@
-import { Tag, Button, Tooltip, Select } from 'antd';
+import { Button, Tooltip, Select } from 'antd';
 import {
   IconFolder,
   IconChevronLeft,
@@ -9,6 +9,7 @@ import {
 } from '@tabler/icons-react';
 import { useParams, useNavigate, useLocation, Outlet } from 'react-router';
 import { useState } from 'react';
+import { StatusChip } from '@classmoji/ui-components';
 import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
 
 import { useGlobalFetcher } from '~/hooks';
@@ -130,12 +131,9 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
           </button>
           <span className="text-ink-3">/</span>
           <span className="font-semibold text-ink-1">{repository!.title}</span>
-          <Tag
-            color={repository!.is_published ? 'green' : 'orange'}
-            className="m-0 ml-1 font-medium"
-          >
+          <StatusChip hue={repository!.is_published ? 'mint' : 'honey'} className="ml-1">
             {repository!.is_published ? 'Published' : 'Draft'}
-          </Tag>
+          </StatusChip>
         </div>
 
         {canEdit && (

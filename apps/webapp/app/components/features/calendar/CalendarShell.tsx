@@ -12,7 +12,7 @@
 
 import type { ReactNode } from 'react';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
-import { formatDayRange, formatMonthYear, getEventTypeDotColor, getEventTypeLabel } from './utils';
+import { formatDayRange, formatMonthYear, getEventTypeLabel, getEventTypeChipClass } from './utils';
 import type { CalendarView } from './useCalendarNavigation';
 
 /**
@@ -41,7 +41,7 @@ interface CalendarTypeFilterProps {
  * only lectures" was describing a control the class did not have.
  */
 export const CalendarTypeFilter = ({ selectedTypes, onToggleType }: CalendarTypeFilterProps) => (
-  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 sm:px-6 pb-3 text-xs text-gray-600 dark:text-gray-300">
+  <div className="flex flex-wrap items-center gap-2 px-5 sm:px-6 pb-3">
     {CALENDAR_EVENT_TYPES.map(type => {
       const isActive = selectedTypes.length === 0 || selectedTypes.includes(type);
       return (
@@ -50,11 +50,12 @@ export const CalendarTypeFilter = ({ selectedTypes, onToggleType }: CalendarType
           type="button"
           aria-pressed={isActive}
           onClick={() => onToggleType(type)}
-          className={`inline-flex items-center gap-1.5 rounded-full px-1 transition-opacity focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
+          className={`chip ${getEventTypeChipClass(
+            type
+          )} transition-opacity focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
             isActive ? '' : 'opacity-40'
           }`}
         >
-          <span className={`w-2 h-2 rounded-full ${getEventTypeDotColor(type)}`} />
           {getEventTypeLabel(type)}
         </button>
       );

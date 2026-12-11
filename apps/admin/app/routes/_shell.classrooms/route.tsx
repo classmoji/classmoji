@@ -1,4 +1,5 @@
 import { Link, useLoaderData, useSearchParams } from 'react-router';
+import { Pill } from '@classmoji/ui-components';
 import {
   Dot,
   Empty,
@@ -156,7 +157,7 @@ const Classrooms = () => {
                     </td>
                     <td className="py-1.5 pr-3">
                       {row.plan === 'Pro' ? (
-                        <span className="chip chip-done">Pro</span>
+                        <Pill hue="orchid">Pro</Pill>
                       ) : (
                         <span className="text-ink-4">Free</span>
                       )}

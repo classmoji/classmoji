@@ -1144,3 +1144,34 @@ describe('coded service refusals are reported, not swallowed (S5)', () => {
     expect(parsed.message).toBe('Internal server error');
   });
 });
+
+// ─── Gitlab nested groups (#1141) ────────────────────────────────────────────
+
+describe('a classroom in a Gitlab nested group', () => {
+  const nestedLookup = {
+    slug: 'cs101-fall-2025',
+    git_organization: { login: { equals: 'school/dept', mode: 'insensitive' } },
+  };
+
+  it('a tool resolves the reference school/dept/slug', async () => {
+    mockClassroom({ memberRole: 'TEACHER' });
+    const client = await connectClient(makeViewer(['read']));
+
+    const result = await callTool(client, 't_read_classroom', {
+      classroom: 'school/dept/cs101-fall-2025',
+    });
+    expect(result.isError).toBeFalsy();
+    expect(findAll).toHaveBeenCalledWith(nestedLookup);
+  });
+
+  it('a resource URI carrying the group path encoded (as template.expand writes it) resolves the same classroom', async () => {
+    mockClassroom({ memberRole: 'TEACHER' });
+    const client = await connectClient(makeViewer(['read']));
+
+    const result = await client.readResource({
+      uri: 'classmoji-test://school%2Fdept/cs101-fall-2025/staff',
+    });
+    expect(JSON.parse(String((result.contents[0] as { text: string }).text)).role).toBe('TEACHER');
+    expect(findAll).toHaveBeenCalledWith(nestedLookup);
+  });
+});

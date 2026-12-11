@@ -469,7 +469,8 @@ describe('staff_update', () => {
     await expect(staffUpdateTool.handler({ ...ARGS, role: 'OWNER' }, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
       message:
-        'is_grader applies to ASSISTANT and TEACHER only — owners do not join the grading pool',
+        'is_grader applies to ASSISTANT and TEACHER only — owners do not join the grading pool ' +
+        '(they can still be assigned to a submission by hand with grader_assign)',
     });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });

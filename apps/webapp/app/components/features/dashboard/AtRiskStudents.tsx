@@ -1,4 +1,5 @@
-import { Card, Tag } from 'antd';
+import { Card } from 'antd';
+import { Pill } from '@classmoji/ui-components';
 import { CardHeader } from '~/components';
 import UserAvatar from '~/components/shared/UserAvatar';
 
@@ -20,12 +21,9 @@ const AtRiskStudents = ({ atRiskCount, students }: AtRiskStudentsProps) => {
     <Card className="h-full !rounded-2xl" data-testid="at-risk-students">
       <div className="flex items-center justify-between">
         <CardHeader>At-Risk Students</CardHeader>
-        <Tag
-          className="border-0 bg-rose-bg dark:bg-red-900/30 text-rose-ink dark:text-red-300 font-semibold"
-          data-testid="at-risk-count"
-        >
+        <Pill hue="rose" className="font-semibold" data-testid="at-risk-count">
           {atRiskCount} total
-        </Tag>
+        </Pill>
       </div>
       {students.length === 0 ? (
         <div className="text-sm text-ink-3 py-6 text-center">No at-risk students. Nice work!</div>
@@ -51,9 +49,9 @@ const AtRiskStudents = ({ atRiskCount, students }: AtRiskStudentsProps) => {
                   {s.login && <div className="text-xs text-ink-3 truncate">@{s.login}</div>}
                 </div>
               </div>
-              <Tag className="border-0 bg-amber-bg dark:bg-yellow-900/30 text-amber-ink dark:text-yellow-300 font-medium">
+              <Pill hue="amber" className="font-medium">
                 {s.missedDeadlines} missed
-              </Tag>
+              </Pill>
             </div>
           ))}
         </div>

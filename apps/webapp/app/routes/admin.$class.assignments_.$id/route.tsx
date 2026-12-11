@@ -1,4 +1,4 @@
-import { Button, Dropdown, Tag, Tooltip } from 'antd';
+import { Button, Dropdown, Tooltip } from 'antd';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
@@ -7,6 +7,7 @@ import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } fro
 import { useMemo, useState } from 'react';
 
 import { ClassmojiService } from '@classmoji/services';
+import { Chip, StatusChip } from '@classmoji/ui-components';
 import { SearchInput } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import GradesReleasedControl, {
@@ -85,7 +86,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // The forms screen lives in a separate app/origin, so it can't resolve
     // `from=<section>` itself — hand it the label and a (still-relative; the
     // forms splat route below makes it absolute) URL back instead.
-    throw redirect(withPagesBackLink(`/${rolePrefix}/${classSlug}/forms${slug}`, backLabel, backTo));
+    throw redirect(
+      withPagesBackLink(`/${rolePrefix}/${classSlug}/forms${slug}`, backLabel, backTo)
+    );
   }
   if (!assignment.repository) throw new Response('Assignment has no repository', { status: 404 });
 
@@ -95,13 +98,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       // Removed students left out, as list_submissions does (#927).
       ClassmojiService.gitRepo.findByRepository(classSlug!, repositoryId, { onRosterOnly: true }),
       ClassmojiService.autogradingTest.findByRepositoryId(repositoryId),
-      // The grader pool spans every staff role that can be flagged as a grader,
-      // ASSISTANT and TEACHER, the same pair the RANDOM bulk assignment draws from.
-      ClassmojiService.classroomMembership.findUsersByRoles(
-        classroom.id,
-        ['ASSISTANT', 'TEACHER'],
-        { is_grader: true }
-      ),
+      // Who can be picked as a grader: the pool the RANDOM bulk assignment
+      // draws from (ASSISTANT and TEACHER marked as graders), plus the owners,
+      // who grade by hand but are never drawn automatically (#1060).
+      ClassmojiService.gitRepoAssignmentGrader.findAssignableGraders(classroom.id),
       ClassmojiService.emojiMapping.findByClassroomId(classroom.id),
       // Only this one number reaches the client — getClassroomSettingsForServer's
       // own result (secrets included) never does.
@@ -161,21 +161,28 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   );
 
   // What the assignment modal needs to edit this assignment.
-  const [allAssignments, modules, repositories, candidates, students, quizzesVisible, primaryPages] =
-    await Promise.all([
-      ClassmojiService.assignment.listForClassroom(classroom.id),
-      ClassmojiService.module.findByClassroomSlug(classSlug!),
-      ClassmojiService.repository.findByClassroomId(classroom.id),
-      ClassmojiService.module.getCandidateContent(classroom.id),
-      ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['STUDENT']),
-      loadQuizzesVisible(classroom.id),
-      // Draft-inclusive, unlike the student instructions screen: an owner or
-      // teacher editing a not-yet-published instructions page still needs to
-      // reach it from here.
-      ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
-        classroomId: classroom.id,
-      }),
-    ]);
+  const [
+    allAssignments,
+    modules,
+    repositories,
+    candidates,
+    students,
+    quizzesVisible,
+    primaryPages,
+  ] = await Promise.all([
+    ClassmojiService.assignment.listForClassroom(classroom.id),
+    ClassmojiService.module.findByClassroomSlug(classSlug!),
+    ClassmojiService.repository.findByClassroomId(classroom.id),
+    ClassmojiService.module.getCandidateContent(classroom.id),
+    ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['STUDENT']),
+    loadQuizzesVisible(classroom.id),
+    // Draft-inclusive, unlike the student instructions screen: an owner or
+    // teacher editing a not-yet-published instructions page still needs to
+    // reach it from here.
+    ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
+      classroomId: classroom.id,
+    }),
+  ]);
   const instructionsPage = primaryPages[assignment.id] ?? null;
 
   // The creator's own Student view: listed like any student, tagged in the table.
@@ -188,9 +195,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     })),
     contributors,
     // What the grader picker reads of each grader: id, login and name.
-    assistants: graderPool
-      .filter(({ is_grader }) => is_grader)
-      .map(({ id, login, name }) => ({ id, login, name })),
+    assistants: graderPool.map(({ id, login, name }) => ({ id, login, name })),
     emojiMappings,
     latePenaltyPointsPerHour,
     classroom: classroomForClient(classroom),
@@ -443,9 +448,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           </>
         )}
         <span className="font-semibold text-ink-1">{assignment.title}</span>
-        <Tag color={assignment.is_published ? 'green' : 'orange'} className="m-0 ml-1 font-medium">
+        <StatusChip hue={assignment.is_published ? 'mint' : 'honey'} className="ml-1">
           {assignment.is_published ? 'Published' : 'Draft'}
-        </Tag>
+        </StatusChip>
       </nav>
 
       {/* Header: facts on the left, controls on the right */}
@@ -502,9 +507,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             <span>
               Weight <span className="text-ink-1 font-medium">{assignment.weight}%</span>
               {assignment.is_extra_credit && (
-                <Tag color="green" variant="filled" className="text-xs m-0 ml-1">
+                <Chip hue="mint" className="ml-1">
                   EC
-                </Tag>
+                </Chip>
               )}
             </span>
             {

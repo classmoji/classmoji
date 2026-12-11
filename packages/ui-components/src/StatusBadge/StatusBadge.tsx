@@ -19,7 +19,7 @@ export function StatusBadge({ state, emoji, pct }: StatusBadgeProps) {
           gap: 6,
           padding: '3px 8px 3px 4px',
           borderRadius: 99,
-          background: 'white',
+          background: 'var(--panel)',
           border: '1px solid var(--line)',
           fontSize: 12,
           fontWeight: 600,
@@ -41,13 +41,13 @@ export function StatusBadge({ state, emoji, pct }: StatusBadgeProps) {
         gap: 5,
         padding: '3px 8px',
         borderRadius: 99,
-        background: 'var(--violet-soft)',
-        color: 'var(--violet-ink)',
+        background: 'var(--accent-soft)',
+        color: 'var(--accent-ink)',
         fontSize: 11.5,
         fontWeight: 600,
       }}
     >
-      <span className="dot" style={{ background: 'var(--violet)' }} />
+      <span className="dot" style={{ background: 'var(--accent)' }} />
       Open
     </span>
   );

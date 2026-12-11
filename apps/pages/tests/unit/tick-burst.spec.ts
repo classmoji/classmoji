@@ -148,8 +148,8 @@ const bursts = (page: Page) =>
 const lineCounts = async (page: Page) => (await bursts(page)).map(burst => burst.lines);
 const live = (page: Page) => page.locator('body > svg.cm-burst').count();
 const bursting = (page: Page) => page.locator('.pg-section-check--burst').count();
-/** `--pg-primary`'s colour (#1f883d without the page's tailwind tokens) and the dark burst's. */
-const GREEN = 'rgb(31, 136, 61)';
+/** `--pg-primary`'s colour (#21883d without the page's tailwind tokens) and the dark burst's. */
+const GREEN = 'rgb(33, 136, 61)';
 const DARK_BURST = 'rgb(63, 185, 80)';
 const headingBox = (page: Page, id: string) =>
   page.locator(`.bn-block[data-id="${id}"] .pg-section-check`);

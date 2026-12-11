@@ -772,11 +772,7 @@ const FormModule = ({
             <Button type="text" onClick={closeAgModal}>
               Discard
             </Button>
-            <Button
-              type="primary"
-              style={{ backgroundColor: '#1f883d', borderColor: '#1f883d' }}
-              onClick={saveTest}
-            >
+            <Button type="primary" onClick={saveTest}>
               {editingTestIndex === null ? 'Add test' : 'Save changes'}
             </Button>
           </div>
@@ -787,12 +783,7 @@ const FormModule = ({
           <Button onClick={close} type="text">
             Discard
           </Button>
-          <Button
-            data-tour="repos-form-submit"
-            type="primary"
-            htmlType="submit"
-            style={{ backgroundColor: '#1f883d', borderColor: '#1f883d' }}
-          >
+          <Button data-tour="repos-form-submit" type="primary" htmlType="submit">
             {isNew ? `Create ${terms.repo}` : `Update ${terms.repo}`}
           </Button>
         </div>

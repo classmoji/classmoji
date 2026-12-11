@@ -65,7 +65,7 @@
   /* The click burst's rays (@classmoji/ui-components/click-burst): the tick
      burst's green where page-sections.css is loaded (--pg-burst), the same
      values without it. */
-  --burst-color: var(--pg-burst, var(--color-primary, #1f883d));
+  --burst-color: var(--pg-burst, var(--color-primary, #21883d));
 }
 
 .dark {
@@ -116,17 +116,17 @@
   --radius-lg: 8px;
 
   /* Primary color palette (matching webapp) */
-  --color-primary: #1f883d;
+  --color-primary: #21883d;
   --color-primary-50: #e6f4ea;
-  --color-primary-100: #1f883d;
-  --color-primary-200: #1f883d;
-  --color-primary-300: #1f883d;
-  --color-primary-400: #1f883d;
-  --color-primary-500: #1f883d;
-  --color-primary-600: #1f883d;
-  --color-primary-700: #1f883d;
-  --color-primary-800: #1f883d;
-  --color-primary-900: #1f883d;
+  --color-primary-100: var(--color-primary);
+  --color-primary-200: var(--color-primary);
+  --color-primary-300: var(--color-primary);
+  --color-primary-400: var(--color-primary);
+  --color-primary-500: var(--color-primary);
+  --color-primary-600: var(--color-primary);
+  --color-primary-700: var(--color-primary);
+  --color-primary-800: var(--color-primary);
+  --color-primary-900: var(--color-primary);
 }
 
 /* Global styles - exactly match webapp */
@@ -321,6 +321,53 @@ html[data-cover-host].dark .page-title-editable:hover {
 html[data-cover-host] .bn-editor,
 html[data-cover-host] .bn-container {
   background: transparent !important;
+}
+
+/* The chip color system's Orchid, Rose, Mint, Indigo, Honey and
+   chip-neutral (`packages/ui-components/styles/tokens.css`), for the comment RoleBadge,
+   the preview merge-conflict pill and the forms Access/Status badges (list and
+   builder) — copied here, under the same global names the components already
+   reference, because this app does not load those tokens (see the page-outline note
+   just below for why, and keep this block in sync if any hue's value ever changes
+   there). Honey here is the bordered-only lightened fill (components.css's
+   `.chip-pending`/`.pill-honey`, not the shared `--honey-bg` capsules keep). */
+:root {
+  --orchid-bg: oklch(62.7% 0.285 303.9 / 8%);
+  --orchid-bord: oklch(62.7% 0.285 303.9 / 40%);
+  --orchid-ink: oklch(49.6% 0.285 301.924);
+  --rose-bg: oklch(64.5% 0.246 16.439 / 8%);
+  --rose-ink: oklch(51.4% 0.222 16.935);
+  --mint-bg: oklch(98.84% 0.025 128.7);
+  --mint-bord: oklch(88.27% 0.131 132.5);
+  --mint-ink: oklch(52% 0.165 139.4);
+  --indigo-bg: oklch(96.49% 0.017 286.1);
+  --indigo-bord: oklch(82.79% 0.089 285);
+  --indigo-ink: oklch(45.7% 0.24 277.023);
+  --honey-bg: oklch(97.6% 0.036 90.9);
+  --honey-bord: oklch(92.44% 0.098 90.5);
+  --honey-ink: oklch(59% 0.15 72);
+  --chip-neutral-bg: #eef1f7;
+  --chip-neutral-border: #d8dde8;
+  --chip-neutral-ink: #5b6272;
+}
+.dark {
+  --orchid-bg: oklch(71.4% 0.223 305.504 / 13%);
+  --orchid-bord: oklch(71.4% 0.223 305.504 / 45%);
+  --orchid-ink: oklch(82.7% 0.139 306.383);
+  --rose-bg: oklch(71.2% 0.194 13.428 / 13%);
+  --rose-ink: oklch(81% 0.117 11.638);
+  --mint-bg: oklch(83.23% 0.184 133.5 / 18%);
+  --mint-bord: oklch(83.23% 0.184 133.5 / 45%);
+  --mint-ink: oklch(79.23% 0.195 133.5);
+  --indigo-bg: oklch(67.3% 0.182 276.935 / 13%);
+  --indigo-bord: oklch(67.3% 0.182 276.935 / 45%);
+  --indigo-ink: oklch(78.5% 0.115 274.713);
+  --honey-bg: oklch(85% 0.19 85 / 26%);
+  --honey-bord: oklch(82% 0.19 85 / 45%);
+  --honey-ink: oklch(90.5% 0.182 98.111);
+  --chip-neutral-bg: #242839;
+  --chip-neutral-border: #323648;
+  --chip-neutral-ink: #a4a9b8;
 }
 
 /* The page outline's grays are the Classmoji UI's own (`packages/ui-components/styles/

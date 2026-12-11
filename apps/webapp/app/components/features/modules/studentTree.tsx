@@ -1,6 +1,10 @@
-import { Tag } from 'antd';
 import { Link } from 'react-router';
 import Emoji from '~/components/ui/display/Emoji';
+import {
+  CourseworkStatusPill,
+  HONEY_PILL_CLASSES,
+  MINT_PILL_CLASSES,
+} from '~/components/features/assignments/CourseworkTags';
 import {
   type ModuleTreeNode,
   type QuizLeafInput,
@@ -76,19 +80,17 @@ export interface StudentTreeCtx {
   isStaff?: boolean;
 }
 
-/** Marks content students cannot see yet. Matches the module row's own chip. */
-const DRAFT_TAG = <Tag color="orange">Draft</Tag>;
+/**
+ * Marks content students cannot see yet. Honey, like every other
+ * draft/not-submitted state — the shared `CourseworkStatusPill` reused here
+ * instead of an inline-duplicated antd `<Tag>`.
+ */
+const DRAFT_TAG = <CourseworkStatusPill status="DRAFT" />;
 
 export const submittedPill = (status?: string) => {
   const submitted = status === 'CLOSED';
   return (
-    <span
-      className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full ${
-        submitted
-          ? 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]'
-          : 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]'
-      }`}
-    >
+    <span className={`pill ${submitted ? MINT_PILL_CLASSES : HONEY_PILL_CLASSES}`}>
       {submitted ? 'Submitted' : 'Not submitted'}
     </span>
   );

@@ -4,6 +4,7 @@ import { Avatar, Tooltip } from 'antd';
 import dayjs from 'dayjs';
 import { IconArrowRight, IconBrandGithub } from '@tabler/icons-react';
 import type { StudentGradeSummary } from '@classmoji/utils';
+import { Pill, type ChipHue } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
@@ -87,11 +88,18 @@ const TAB_ORDER: { key: TabKey; label: string }[] = [
   { key: 'resubmits', label: 'Regrade/Resubmit' },
 ];
 
-const statusStyles: Record<string, string> = {
-  IN_REVIEW: 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-900/30 dark:text-amber-200',
-  APPROVED:
-    'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-200',
-  DENIED: 'bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-900/30 dark:text-rose-200',
+const STATUS_LABEL: Record<string, string> = {
+  IN_REVIEW: 'In Review',
+  APPROVED: 'Resolved',
+  DENIED: 'Denied',
+};
+
+// Matches RegradeRequestsTable's Status column: In Review=Indigo,
+// Resolved/Approved=Mint, Denied=Rose.
+const STATUS_PILL_HUE: Record<string, ChipHue> = {
+  IN_REVIEW: 'indigo',
+  APPROVED: 'mint',
+  DENIED: 'rose',
 };
 
 const fromNow = (date: string | Date) => {
@@ -394,13 +402,9 @@ const ResubmitsPanel = ({ items, classSlug }: { items: ResubmitItem[]; classSlug
                 {fromNow(item.createdAt)}
               </div>
             </div>
-            <span
-              className={`text-xs font-bold tracking-wider px-2 py-0.5 rounded-full ring-1 ${
-                statusStyles[item.status] ?? 'bg-gray-50 text-gray-700 ring-gray-200'
-              }`}
-            >
-              {item.status.replace('_', ' ')}
-            </span>
+            <Pill hue={STATUS_PILL_HUE[item.status] ?? 'neutral'}>
+              {STATUS_LABEL[item.status] ?? item.status}
+            </Pill>
           </li>
         ))}
       </ul>

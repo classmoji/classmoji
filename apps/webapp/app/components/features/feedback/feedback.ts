@@ -77,16 +77,16 @@ export const STATUS_META: Record<
   IN_REVIEW: {
     label: 'In review',
     description: 'Under consideration',
-    ink: 'text-sky-ink',
+    ink: 'text-indigo-ink',
     glyph: '🔍',
-    badge: 'bg-sky-bg border-sky-bord text-sky-ink',
+    badge: 'bg-indigo-bg border-indigo-bord text-indigo-ink',
   },
   PLANNED: {
     label: 'Planned',
     description: 'Committed and queued',
-    ink: 'text-lilac-ink',
+    ink: 'text-orchid-ink',
     glyph: '◌',
-    badge: 'bg-lilac-bg border-lilac-bord text-lilac-ink',
+    badge: 'bg-orchid-bg border-orchid-bord text-orchid-ink',
   },
   IN_PROGRESS: {
     label: 'In progress',

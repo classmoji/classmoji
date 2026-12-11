@@ -7,7 +7,6 @@
 
 @theme {
   --color-mist: #656d76;
-  --color-iron: #d0d7de;
   --color-white: #ffffff;
   --color-lightGray: #f9f9f9;
 
@@ -67,32 +66,28 @@
   --color-accent-soft-2: var(--accent-soft-2);
   --color-accent-ink: var(--accent-ink);
 
-  /* Accent palettes — exposed as Tailwind utilities (bg-mint, text-peach-ink, etc.) */
-  --color-violet: var(--violet);
-  --color-violet-soft: var(--violet-soft);
-  --color-violet-ink: var(--violet-ink);
-
+  /* Accent palettes — exposed as Tailwind utilities (bg-mint, text-amber-ink, etc.) */
   --color-mint: var(--mint);
   --color-mint-soft: var(--mint-soft);
   --color-mint-ink: var(--mint-ink);
   --color-mint-bg: var(--mint-bg);
   --color-mint-bord: var(--mint-bord);
 
-  --color-peach: var(--peach);
-  --color-peach-soft: var(--peach-soft);
-  --color-peach-ink: var(--peach-ink);
-  --color-peach-bg: var(--peach-bg);
-  --color-peach-bord: var(--peach-bord);
+  --color-honey-bg: var(--honey-bg);
+  --color-honey-bord: var(--honey-bord);
+  --color-honey-ink: var(--honey-ink);
 
-  --color-sky: var(--sky);
-  --color-sky-soft: var(--sky-soft);
-  --color-sky-ink: var(--sky-ink);
-  --color-sky-bg: var(--sky-bg);
-  --color-sky-bord: var(--sky-bord);
+  --color-indigo-bg: var(--indigo-bg);
+  --color-indigo-bord: var(--indigo-bord);
+  --color-indigo-ink: var(--indigo-ink);
 
-  --color-lilac-bg: var(--lilac-bg);
-  --color-lilac-bord: var(--lilac-bord);
-  --color-lilac-ink: var(--lilac-ink);
+  --color-orchid-bg: var(--orchid-bg);
+  --color-orchid-bord: var(--orchid-bord);
+  --color-orchid-ink: var(--orchid-ink);
+
+  --color-teal-bg: var(--teal-bg);
+  --color-teal-bord: var(--teal-bord);
+  --color-teal-ink: var(--teal-ink);
 
   --color-rose: var(--rose);
   --color-rose-soft: var(--rose-soft);

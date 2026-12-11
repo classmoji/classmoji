@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Table, Tag } from 'antd';
+import { Table } from 'antd';
 import {
   IconBrandGithub,
   IconChevronDown,
@@ -12,6 +12,7 @@ import {
   IconRobot,
 } from '@tabler/icons-react';
 import { isClosed } from '@classmoji/utils';
+import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import { PageLink } from '~/components/features/pages';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -154,7 +155,8 @@ export const buildResourceLeaves = (
       resourceIcon: 'page',
       name: page.title,
       pageId: page.id,
-      statusNode: isStaff && page.is_draft === true ? <Tag color="orange">Draft</Tag> : null,
+      statusNode:
+        isStaff && page.is_draft === true ? <CourseworkStatusPill status="DRAFT" /> : null,
       href: `${ctx.pagesUrl}/${ctx.classSlug}/${page.id}`,
     })
   );
@@ -165,7 +167,8 @@ export const buildResourceLeaves = (
       level,
       resourceIcon: 'slide',
       name: slide.title,
-      statusNode: isStaff && slide.is_draft === true ? <Tag color="orange">Draft</Tag> : null,
+      statusNode:
+        isStaff && slide.is_draft === true ? <CourseworkStatusPill status="DRAFT" /> : null,
       href: `${ctx.slidesUrl}/${slide.id}`,
     })
   );
@@ -183,9 +186,9 @@ export const buildResourceLeaves = (
       name: q.name,
       statusNode:
         isStaff && q.published === false ? (
-          <Tag color="orange">Draft</Tag>
+          <CourseworkStatusPill status="DRAFT" />
         ) : isClosed(q.closesAt, Date.now()) ? (
-          <Tag>Closed</Tag>
+          <CourseworkStatusPill status="CLOSED" />
         ) : null,
       dueText: q.due ? new Date(q.due).toLocaleDateString() : undefined,
       href: withNavFrom(`${ctx.quizzesHref}/${encodeURIComponent(q.id)}`, 'modules'),
@@ -205,9 +208,9 @@ export const buildResourceLeaves = (
       typeText: form.access === 'PUBLIC' ? 'Public form' : 'Classroom form',
       statusNode:
         form.status === 'DRAFT' ? (
-          <Tag color="orange">Draft</Tag>
+          <CourseworkStatusPill status="DRAFT" />
         ) : isFormClosed(form) ? (
-          <Tag>Closed</Tag>
+          <CourseworkStatusPill status="CLOSED" />
         ) : form.closes_at ? (
           <span className="text-xs text-ink-3 whitespace-nowrap">
             Closes {formatCloseDate(form.closes_at)}

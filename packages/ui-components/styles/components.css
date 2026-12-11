@@ -5,25 +5,7 @@
    Card -> .card, Chip -> .chip). Import this wherever those are used or
    they render unstyled. Depends on ./tokens.css. */
 
-/* Panel — composable layout primitive */
-.panel {
-  background: var(--panel);
-  border: 1px solid var(--line-cool);
-  border-radius: var(--r-xl);
-  box-shadow: var(--shadow-card);
-}
-.panel-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--line-cool);
-}
-.panel-body {
-  padding: 16px 18px;
-}
-
-/* Card — alias to panel look so existing callers keep working */
+/* Card — the one real card/panel look */
 .card {
   background: var(--panel);
   border: 1px solid var(--line-cool);
@@ -31,97 +13,247 @@
   box-shadow: var(--shadow-card);
 }
 
-/* Chip — uppercase label */
+/* Chip — the bordered rounded-rect shape of the chip color system: 5px
+   radius, weight 500, border at 40%/45% opacity. Two case variants share
+   this one box: plain .chip shows its content's own case (Title Case, e.g.
+   "Owner") for a fixed/categorical label (content kind, role, submission
+   mode); .chip-status forces lowercase for the thing's own entity-level
+   state (Published/Draft, Public/Private, Archived, a membership's Active/
+   Pending/No account, a quiz's own no-new-attempts flag). See
+   packages/ui-components/DESIGN.md. */
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  padding: 5px 7px 4px;
+  border-radius: 5px;
+  font-size: 0.7rem;
+  font-weight: 500;
   border: 1px solid transparent;
-  line-height: 1.6;
+  line-height: 1;
+  white-space: nowrap;
   font-family: var(--font-sans);
 }
-.chip-quiz {
+.chip-status {
+  text-transform: lowercase;
+}
+.chip-quiz,
+.chip-extra-credit,
+.chip-done,
+.chip-student,
+.chip-mint {
   background: var(--mint-bg);
   color: var(--mint-ink);
   border-color: var(--mint-bord);
 }
-.chip-asgn {
-  background: var(--peach-bg);
-  color: var(--peach-ink);
-  border-color: var(--peach-bord);
+.chip-asgn,
+.chip-submitted,
+.chip-amber {
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+  border-color: var(--amber-bord);
 }
-.chip-lect {
-  background: var(--sky-bg);
-  color: var(--sky-ink);
-  border-color: var(--sky-bord);
+/* Repository submission mode: push (REPO) = Indigo, issue (ISSUE) = Orchid —
+   their own real hues, grouped with Lecture/Assistant and Teacher/Form below
+   rather than invented. */
+.chip-lect,
+.chip-push,
+.chip-assistant,
+.chip-lab,
+.chip-indigo {
+  background: var(--indigo-bg);
+  color: var(--indigo-ink);
+  border-color: var(--indigo-bord);
 }
-.chip-proj {
+.chip-proj,
+.chip-owner,
+.chip-danger,
+.chip-rose {
   background: var(--rose-bg);
   color: var(--rose-ink);
   border-color: var(--rose-bord);
 }
-.chip-mod {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border-color: var(--accent-soft-2);
-}
-.chip-lab {
-  background: var(--sky-bg);
-  color: var(--sky-ink);
-  border-color: var(--sky-bord);
-}
-.chip-late {
-  background: var(--rose-bg);
-  color: var(--rose-ink);
-  border-color: var(--rose-bord);
-}
-.chip-done {
-  background: var(--mint-bg);
-  color: var(--mint-ink);
-  border-color: var(--mint-bord);
-}
-.chip-locked {
-  background: var(--chip-neutral-bg);
-  color: var(--chip-neutral-ink);
-  border-color: var(--chip-neutral-border);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-.chip-upcoming {
-  background: var(--chip-neutral-bg);
-  color: var(--chip-neutral-ink);
-  border-color: var(--chip-neutral-border);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
-}
+.chip-mod,
 .chip-inprog {
   background: var(--accent-soft);
   color: var(--accent-ink);
   border-color: var(--accent-soft-2);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
 }
-.chip-submitted {
-  background: var(--amber-bg);
-  color: var(--amber-ink);
-  border-color: var(--amber-bord);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
+/* Teacher role, Form/Slides content and the "issue" submission-mode tag —
+   all Orchid, one rule. The "Pro"/"Maintainer" marker is Orchid too, as a
+   Pill (.pill-orchid, not a Chip — a status, not a fixed label). */
+.chip-teacher,
+.chip-form,
+.chip-issue,
+.chip-orchid {
+  background: var(--orchid-bg);
+  color: var(--orchid-ink);
+  border-color: var(--orchid-bord);
 }
-.chip-ghost {
+.chip-locked,
+.chip-upcoming,
+.chip-ghost,
+.chip-neutral {
   background: var(--chip-neutral-bg);
   color: var(--chip-neutral-ink);
   border-color: var(--chip-neutral-border);
+}
+/* Honey's fill here reads a touch dark next to Chip's thin border — a hair
+   lighter than the shared --honey-bg. Pill (below) and the event-type
+   colors (--event-bg-honey) read the unchanged token directly instead. */
+.chip-pending,
+.chip-honey {
+  background: oklch(97.6% 0.036 90.9);
+  color: var(--honey-ink);
+  border-color: var(--honey-bord);
+}
+html.dark .chip-pending,
+html.dark .chip-honey {
+  background: oklch(85% 0.19 85 / 26%);
+}
+/* Teal is otherwise scoped to EventChip, never offered for Tag/Role/Status
+   use — this is that same calendar domain (the event-type picker and
+   legend), not a general-purpose 8th hue. */
+.chip-teal {
+  background: var(--teal-bg);
+  color: var(--teal-ink);
+  border-color: var(--teal-bord);
+}
+
+/* Pill — the borderless, fully-rounded shape of the chip color system, for
+   one student's or one submission's own coursework status: several packed
+   densely into one row (a quiz grading table's Late/Late waived/Adjusted/
+   Regrade requested/Missing) read as too busy in Chip's heavier bordered
+   box. `.pill` + `.pill-<hue>` — no Teal (EventChip/calendar only, and
+   always Chip-shaped there). See packages/ui-components/DESIGN.md. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 10px;
+  border-radius: 9999px;
+  border: none;
+  font-size: 0.7rem;
+  line-height: 1.6;
+  text-transform: lowercase;
+  letter-spacing: normal;
+  font-family: var(--font-sans);
+}
+.pill-neutral {
+  background: var(--chip-neutral-bg);
+  color: var(--chip-neutral-ink);
+  border-color: var(--chip-neutral-border);
+}
+/* The unlightened --honey-bg: several pills packed into one row should read
+   the same Honey as every other hue there (Chip's own fill is a touch
+   lighter, see above, since it reads dark next to Chip's thin border). */
+.pill-honey {
+  background: var(--honey-bg);
+  color: var(--honey-ink);
+  border-color: var(--honey-bord);
+}
+/* The antd-matched --mint-bg reads almost white at this borderless size, so
+   Mint's fill is a touch darker here than Chip's own --mint-bg. */
+.pill-mint {
+  background: oklch(96.5% 0.035 128.7);
+  color: var(--mint-ink);
+  border-color: var(--mint-bord);
+}
+html.dark .pill-mint {
+  background: oklch(78% 0.184 133.5 / 18%);
+}
+.pill-amber {
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+  border-color: var(--amber-bord);
+}
+.pill-rose {
+  background: var(--rose-bg);
+  color: var(--rose-ink);
+  border-color: var(--rose-bord);
+}
+.pill-indigo {
+  background: var(--indigo-bg);
+  color: var(--indigo-ink);
+  border-color: var(--indigo-bord);
+}
+.pill-orchid {
+  background: var(--orchid-bg);
+  color: var(--orchid-ink);
+  border-color: var(--orchid-bord);
+}
+
+/* Event-type colors (calendar: EventCard's fill/border/text and the drag
+   preview; the legend and the event-type pickers use the bordered
+   `.pill-<hue>` system instead, see `getEventTypePillClass`).
+   calendar/utils.ts used to build Tailwind arbitrary-value
+   classes at runtime (`bg-[${hueVar}]`) from a lookup table — Tailwind's JIT
+   scanner never sees that string as a literal anywhere in the source, so it
+   generated no CSS for any of them and every event rendered colorless. These
+   are real classes instead, still reading the same hue vars, so a token edit
+   still reaches the calendar from one place. */
+.event-ink-neutral {
+  color: var(--chip-neutral-ink);
+}
+.event-ink-honey {
+  color: var(--honey-ink);
+}
+.event-ink-teal {
+  color: var(--teal-ink);
+}
+.event-ink-amber {
+  color: var(--amber-ink);
+}
+.event-ink-rose {
+  color: var(--rose-ink);
+}
+.event-ink-indigo {
+  color: var(--indigo-ink);
+}
+.event-ink-orchid {
+  color: var(--orchid-ink);
+}
+.event-border-neutral {
+  border-left-color: var(--chip-neutral-ink);
+}
+.event-border-honey {
+  border-left-color: var(--honey-ink);
+}
+.event-border-teal {
+  border-left-color: var(--teal-ink);
+}
+.event-border-amber {
+  border-left-color: var(--amber-ink);
+}
+.event-border-rose {
+  border-left-color: var(--rose-ink);
+}
+.event-border-indigo {
+  border-left-color: var(--indigo-ink);
+}
+.event-border-orchid {
+  border-left-color: var(--orchid-ink);
+}
+.event-bg-neutral {
+  background-color: var(--chip-neutral-bg);
+}
+.event-bg-honey {
+  background-color: var(--honey-bg);
+}
+.event-bg-teal {
+  background-color: var(--teal-bg);
+}
+.event-bg-amber {
+  background-color: var(--amber-bg);
+}
+.event-bg-rose {
+  background-color: var(--rose-bg);
+}
+.event-bg-indigo {
+  background-color: var(--indigo-bg);
+}
+.event-bg-orchid {
+  background-color: var(--orchid-bg);
 }
 
 /* Pastel filled event chip (calendar/dashboard week strip) */
@@ -337,8 +469,8 @@ html[data-theme='dark'] .cm-callout-tone-accent {
 .cm-callout-tone-rose {
   color: var(--rose-ink);
 }
-.cm-callout-tone-sky {
-  color: var(--sky-ink);
+.cm-callout-tone-indigo {
+  color: var(--indigo-ink);
 }
 
 .cm-callout-body {

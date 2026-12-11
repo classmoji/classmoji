@@ -1109,7 +1109,7 @@ describe('classroom_create, Ask Moji and View as', () => {
 });
 
 describe('classroom_create in a nested Gitlab group', () => {
-  it('does not offer a reference the job tools cannot take yet', async () => {
+  it('offers the nested group reference to poll the import with', async () => {
     mocks.findConnection.mockResolvedValue(null);
     mocks.createGitlab.mockResolvedValue(created({ importJobId: 'job-1' }));
     setPrismaRows({
@@ -1143,7 +1143,8 @@ describe('classroom_create in a nested Gitlab group', () => {
     });
     expect(result.classroom.classroom).toBe('school/dept/intro');
     expect(result.import.job).toMatchObject({ id: 'job-1', status: 'RUNNING' });
-    expect(result.next).not.toContain('import_job_get');
-    expect(result.next).toMatch(/web app/);
+    expect(result.next).toBe(
+      "Poll import_job_get with classroom 'school/dept/intro' until its status is COMPLETED or FAILED."
+    );
   });
 });

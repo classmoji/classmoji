@@ -188,7 +188,7 @@ describe('repository.assertInClassroom', () => {
 });
 
 describe('gitRepoAssignmentGrader.findEligibleGrader', () => {
-  it('matches a grader-flagged ASSISTANT or TEACHER membership of this classroom', async () => {
+  it('matches an owner, or a grader-flagged ASSISTANT or TEACHER membership of this classroom', async () => {
     db.membershipFindFirst.mockResolvedValue({ user: { id: 'u-ta', login: 'ta-bob' } });
 
     const user = await graders.findEligibleGrader('class-1', 'u-ta');
@@ -198,8 +198,7 @@ describe('gitRepoAssignmentGrader.findEligibleGrader', () => {
       where: {
         classroom_id: 'class-1',
         user_id: 'u-ta',
-        role: { in: ['ASSISTANT', 'TEACHER'] },
-        is_grader: true,
+        OR: [{ role: 'OWNER' }, { role: { in: ['ASSISTANT', 'TEACHER'] }, is_grader: true }],
       },
       include: { user: { include: GIT_IDENTITY } },
     });

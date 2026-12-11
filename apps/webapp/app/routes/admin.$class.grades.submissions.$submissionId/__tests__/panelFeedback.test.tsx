@@ -22,9 +22,13 @@ vi.mock('react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('react-router')>()),
   useFetcher: () => ({ submit: fetchers.submit, state: 'idle', data: undefined }),
 }));
-vi.mock('@classmoji/ui-components', () => ({
-  useCallout: () => ({ show: vi.fn(), update: vi.fn(), dismiss: vi.fn() }),
-}));
+vi.mock('@classmoji/ui-components', async importOriginal => {
+  const actual = await importOriginal<typeof import('@classmoji/ui-components')>();
+  return {
+    ...actual,
+    useCallout: () => ({ show: vi.fn(), update: vi.fn(), dismiss: vi.fn() }),
+  };
+});
 vi.mock('~/hooks', async () => ({
   useDarkMode: () => ({ isDarkMode: false }),
   useGitWeb: (await import('~/hooks/useGitWeb')).useGitWeb,

@@ -1,7 +1,7 @@
-import { Tag } from 'antd';
 import dayjs from 'dayjs';
 import { IconBook, IconArrowRight } from '@tabler/icons-react';
 import { useNavigate } from 'react-router';
+import { StatusChip } from '@classmoji/ui-components';
 
 export interface LinkedPage {
   id: string;
@@ -57,9 +57,9 @@ const LinkedPages = ({ classSlug, pages }: LinkedPagesProps) => {
               </div>
             </div>
             <div className="flex items-center gap-3 shrink-0">
-              <Tag color={p.isDraft ? 'orange' : 'green'} className="font-semibold m-0">
+              <StatusChip hue={p.isDraft ? 'honey' : 'mint'}>
                 {p.isDraft ? 'Draft' : 'Published'}
-              </Tag>
+              </StatusChip>
               <button
                 type="button"
                 onClick={() => navigate(`/admin/${classSlug}/pages/${p.pageId}`)}

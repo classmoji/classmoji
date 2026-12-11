@@ -1,7 +1,8 @@
-import { Modal, Button, Alert, Table, Tag, Input } from 'antd';
+import { Modal, Button, Alert, Table, Input } from 'antd';
 import { useState, useMemo } from 'react';
 import { PlusOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { IconUserPlus } from '@tabler/icons-react';
+import { Pill } from '@classmoji/ui-components';
 
 import { useParams } from 'react-router';
 import { useGlobalFetcher, useRouteDrawer } from '~/hooks';
@@ -117,9 +118,10 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       title: 'Status',
       width: 80,
       render: () => (
-        <Tag color="green" icon={<CheckCircleOutlined />}>
+        <Pill hue="mint">
+          <CheckCircleOutlined />
           OK
-        </Tag>
+        </Pill>
       ),
     },
   ];
@@ -131,9 +133,10 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'reason',
       width: 180,
       render: (reason: string) => (
-        <Tag color="red" icon={<CloseCircleOutlined />}>
+        <Pill hue="rose" style={{ textTransform: 'none' }}>
+          <CloseCircleOutlined />
           {reason}
-        </Tag>
+        </Pill>
       ),
     },
   ];
@@ -276,7 +279,6 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
             type="primary"
             onClick={handleParse}
             disabled={!inputText.trim()}
-            style={{ backgroundColor: '#1f883d', borderColor: '#1f883d' }}
           >
             Parse students
           </Button>
@@ -288,7 +290,6 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
             onClick={handleSubmit}
             disabled={!canAdd}
             loading={submitting}
-            style={{ backgroundColor: '#1f883d', borderColor: '#1f883d' }}
           >
             Add {categorized.valid.length} student{categorized.valid.length !== 1 && 's'}
           </Button>
