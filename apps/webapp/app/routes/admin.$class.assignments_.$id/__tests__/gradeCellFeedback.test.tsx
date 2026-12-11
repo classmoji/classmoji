@@ -29,6 +29,12 @@ vi.mock('@classmoji/ui-components', async importOriginal => {
 });
 vi.mock('~/hooks', () => ({
   useGlobalFetcher: () => ({ fetcher: { submit: vi.fn(), state: 'idle' }, notify: vi.fn() }),
+  useEvenColumnWidths: (columns: unknown) => ({
+    columns,
+    scrollX: undefined,
+    tableLayout: 'auto' as const,
+    containerRef: { current: null },
+  }),
 }));
 vi.mock('~/components', async () => ({
   UserThumbnailView: ({ user }: { user: { name?: string } }) => <span>{user.name}</span>,
