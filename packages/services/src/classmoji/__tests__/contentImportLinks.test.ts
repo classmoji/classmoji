@@ -254,6 +254,22 @@ describe('remapInternalUrl', () => {
       `/games/x.html?slideId=${NEW_X}#a`,
     ],
 
+    // Classroom screens: no id, only the slug (#1158).
+    [
+      'student calendar on the app host',
+      'https://app.classmoji.io/student/source-class/calendar',
+      'https://app.classmoji.io/student/target-class/calendar',
+    ],
+    ['teacher dashboard', '/teacher/source-class/dashboard', '/teacher/target-class/dashboard'],
+    ['assistant modules', '/assistant/source-class/modules', '/assistant/target-class/modules'],
+    ['admin settings', '/admin/source-class/settings', '/admin/target-class/settings'],
+    ['classroom home', '/student/source-class', '/student/target-class'],
+    [
+      'screen with query, hash and trailing slash',
+      '/student/source-class/calendar/?view=week#today',
+      '/student/target-class/calendar/?view=week#today',
+    ],
+
     // Left alone.
     ['another class', `/other-class/pages/${PAGE_A}`, null],
     ['another class, pages form', `/other-class/${PAGE_A}`, null],
@@ -266,7 +282,11 @@ describe('remapInternalUrl', () => {
     ['unknown deck action', `/${DECK_X}/edit`, null],
     ['class site by slug', 'https://source-site.classmoji.io/example-page', null],
     ['class site form', 'https://course.example/forms/example-form', null],
-    ['app link with slug, no id', 'https://app.classmoji.io/student/source-class/calendar', null],
+    ['screen that takes an id', '/student/source-class/quizzes/some-quiz', null],
+    ['unknown screen', '/student/source-class/not-a-screen', null],
+    ['screen of another class', '/student/other-class/calendar', null],
+    ['screen without a role', '/source-class/calendar', null],
+    ['screen on an outside host', 'https://other.example/student/source-class/calendar', null],
     ['product root', 'https://classmoji.io/', null],
     ['relative without a leading slash', `source-class/pages/${PAGE_A}`, null],
     ['double slash in path', `/source-class//pages/${PAGE_A}`, null],
@@ -285,6 +305,12 @@ describe('remapInternalUrl', () => {
   it('is idempotent: a rewritten URL is not rewritten again', () => {
     const once = remapInternalUrl(`/source-class/pages/${PAGE_A}`, ctx)!;
     expect(remapInternalUrl(once, ctx)).toBeNull();
+  });
+
+  it('leaves a classroom screen alone when either slug is empty', () => {
+    const noSlug = { ...ctx, sourceSlug: '' };
+    expect(remapInternalUrl('/student/source-class/calendar', noSlug)).toBeNull();
+    expect(remapInternalUrl('/student//calendar', noSlug)).toBeNull();
   });
 });
 
@@ -407,6 +433,33 @@ describe('rewriteImportedLinks: content.json', () => {
     ).toBeNull();
   });
 
+  it('rewrites a page whose only internal link is a classroom screen (#1158)', () => {
+    const original = JSON.stringify(
+      {
+        blocks: [
+          {
+            id: 'b1',
+            type: 'bulletListItem',
+            content: [
+              {
+                type: 'link',
+                href: 'https://app.classmoji.io/student/source-class/calendar',
+                content: [text('Calendar')],
+              },
+            ],
+          },
+        ],
+      },
+      null,
+      2
+    );
+    const out = rewriteImportedLinks('pages/example-page/content.json', original, ctx)!;
+    expect(JSON.parse(out).blocks[0].content[0].href).toBe(
+      'https://app.classmoji.io/student/target-class/calendar'
+    );
+    expect(rewriteImportedLinks('pages/example-page/content.json', out, ctx)).toBeNull();
+  });
+
   it('is idempotent', () => {
     const once = rewriteImportedLinks(
       'pages/example-page/content.json',
@@ -496,6 +549,22 @@ describe('rewriteImportedLinks: decks', () => {
     expect(stack.children![0]).toEqual(deck().slides[1].children![0]);
     expect(stack.children![1].html).toBe(
       `<p><a href="/other-class/pages/${PAGE_A}">other class</a> <a href=/${NEW_X}/follow>follow</a></p>`
+    );
+  });
+
+  it('rewrites a slide whose only internal link is a classroom screen (#1158)', () => {
+    const original = JSON.stringify({
+      ...deck(),
+      slides: [
+        {
+          id: 'fcae395b',
+          html: '<p><a href="https://app.classmoji.io/student/source-class/calendar">Calendar</a></p>',
+        },
+      ],
+    });
+    const out = rewriteImportedLinks('slides/deck-one/deck.json', original, ctx)!;
+    expect((JSON.parse(out) as DeckJson).slides[0].html).toBe(
+      '<p><a href="https://app.classmoji.io/student/target-class/calendar">Calendar</a></p>'
     );
   });
 
@@ -638,6 +707,23 @@ describe('rewriteImportedLinks: term marks', () => {
     expect(out).not.toContain(TERM_GONE);
     expect(out).toContain('"scope"');
     expect(termIdsInPageContent(out)).toEqual([COPY_A, TERM_B]);
+  });
+
+  it('rewrites a screen link and the term marks of a page naming no copied id', () => {
+    const doc = page();
+    (doc.blocks[0].content as unknown[]).push({
+      type: 'link',
+      href: '/student/source-class/calendar',
+      content: [run('calendar', TERM_A)],
+    } as never);
+    const out = rewriteImportedLinks(PATH, JSON.stringify(doc), {
+      ...ctx,
+      pages: new Map(),
+      slides: new Map(),
+      terms: new Map([[TERM_A, COPY_A]]),
+    })!;
+    expect(out).toContain('/student/target-class/calendar');
+    expect(termIdsInBlocks(blocksOf(out))).toEqual([COPY_A]);
   });
 
   it('drops every mark with an empty map (the lexicon not copied)', () => {
