@@ -1,6 +1,7 @@
 import { Card, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
+import { Pill, type ChipHue } from '@classmoji/ui-components';
 import { CardHeader } from '~/components';
 
 interface GradingProgressItem {
@@ -30,23 +31,14 @@ interface StatsGradingProgressProps {
   indent?: boolean;
 }
 
-const statusForPct = (pct: number) => {
-  if (pct >= 100) {
-    return {
-      label: 'Done',
-      className: 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]',
-    };
-  }
-  if (pct > 0) {
-    return {
-      label: 'In progress',
-      className: 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]',
-    };
-  }
-  return {
-    label: 'Not started',
-    className: 'bg-stone-100 text-gray-600 dark:bg-neutral-800 dark:text-gray-300',
-  };
+// Done=Mint, In progress=Indigo, Not started=Honey — the same hues
+// CourseworkTags.tsx's STATUS_PILL_STYLE uses for SUBMITTED/IN_PROGRESS/
+// NOT_STARTED, which this duplicated as literal pre-migration hex
+// (`#619462`/`#D4A289`) instead of reading the shared tokens.
+const statusForPct = (pct: number): { label: string; hue: ChipHue } => {
+  if (pct >= 100) return { label: 'Done', hue: 'mint' };
+  if (pct > 0) return { label: 'In progress', hue: 'indigo' };
+  return { label: 'Not started', hue: 'honey' };
 };
 
 const ProgressCell = ({ pct, color }: { pct: number; color: string }) => (
@@ -62,13 +54,7 @@ const ProgressCell = ({ pct, color }: { pct: number; color: string }) => (
 
 const StatusPill = ({ pct }: { pct: number }) => {
   const status = statusForPct(pct);
-  return (
-    <span
-      className={`justify-self-end inline-flex w-24 items-center justify-center text-xs font-semibold px-2 py-0.5 rounded-full ${status.className}`}
-    >
-      {status.label}
-    </span>
-  );
+  return <Pill hue={status.hue}>{status.label}</Pill>;
 };
 
 // Fixed percentages, not content-based sizing, so the "Overall" table below lines up column-for-column regardless of either table's content; less than 25% on status clips the pill's right edge.

@@ -6,7 +6,10 @@ import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { isReleased, resolveRepoAssignmentHref } from '@classmoji/utils';
 import { withNavFrom } from '~/utils/navFrom';
-import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
+import {
+  CourseworkStatusPill,
+  opensPillLabel,
+} from '~/components/features/assignments/CourseworkTags';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import type { ModuleTreeNode } from '~/components/features/modules/ReadOnlyModulesTree';
@@ -274,7 +277,9 @@ export const buildModuleLeaves = (
         resourceIcon: a.type === 'QUIZ' ? 'quiz' : a.type === 'FORM' ? 'form' : undefined,
         level: 0,
         name: a.title,
-        submissionNode: <CourseworkStatusPill status="SCHEDULED" label={opensLabel(a.opens_at)} />,
+        submissionNode: (
+          <CourseworkStatusPill status="SCHEDULED" label={opensPillLabel(a.opens_at)} />
+        ),
         dueText: a.student_deadline ? new Date(a.student_deadline).toLocaleDateString() : undefined,
       });
       continue;

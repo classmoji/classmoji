@@ -5,6 +5,8 @@
  */
 import { Form, Link, useLocation, useSearchParams } from 'react-router';
 import { IconInfoCircle, IconSearch } from '@tabler/icons-react';
+import { RoleChip as SharedRoleChip, StatusChip } from '@classmoji/ui-components';
+import type { MembershipRole } from '@classmoji/ui-components';
 import { useDebouncedSearch } from '~/hooks/useDebouncedSearch';
 import { formatNumber } from '~/utils/time';
 
@@ -319,14 +321,6 @@ export const Avatar = ({
     </span>
   );
 
-const ROLE_STYLE: Record<string, string> = {
-  OWNER: 'chip chip-inprog',
-  TEACHER: 'chip chip-upcoming',
-  ASSISTANT: 'chip chip-upcoming',
-  STUDENT: 'chip chip-upcoming',
-  PENDING: 'chip chip-submitted',
-};
-
 export const ROLE_LABEL: Record<string, string> = {
   OWNER: 'Owner',
   TEACHER: 'Teacher',
@@ -335,9 +329,23 @@ export const ROLE_LABEL: Record<string, string> = {
   PENDING: 'Pending',
 };
 
-export const RoleChip = ({ of }: { of: string }) => (
-  <span className={ROLE_STYLE[of] ?? 'chip chip-ghost'}>{ROLE_LABEL[of] ?? of}</span>
-);
+const KNOWN_ROLES = new Set<string>(['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT', 'PENDING']);
+const isKnownRole = (value: string): value is MembershipRole => KNOWN_ROLES.has(value);
+
+/**
+ * Owner=Rose, Teacher=Orchid, Assistant=Indigo, Student=Mint, Pending=Honey —
+ * the 5 membership roles delegate to the shared `RoleChip` (packages/
+ * ui-components, imported here as `SharedRoleChip` to avoid colliding with
+ * this file's own exported `RoleChip`), which already encodes that color
+ * mapping (matches the webapp's RoleChip and pages' comment RoleBadge). Any
+ * other value keeps the old neutral chip fallback.
+ */
+export const RoleChip = ({ of }: { of: string }) =>
+  isKnownRole(of) ? (
+    <SharedRoleChip role={of} label={ROLE_LABEL[of]} />
+  ) : (
+    <span className="chip chip-ghost">{ROLE_LABEL[of] ?? of}</span>
+  );
 
 export const StatusChips = ({
   status,
@@ -349,10 +357,10 @@ export const StatusChips = ({
   isExample?: boolean;
 }) => (
   <>
-    {isArchived ? <span className="chip chip-ghost">archived</span> : null}
-    {status === 'LOCKED' ? <span className="chip chip-locked">locked</span> : null}
-    {status === 'UNPUBLISHED' ? <span className="chip chip-upcoming">unpublished</span> : null}
-    {isExample ? <span className="chip chip-ghost">example</span> : null}
+    {isArchived ? <StatusChip hue="neutral">Archived</StatusChip> : null}
+    {status === 'LOCKED' ? <StatusChip hue="neutral">Locked</StatusChip> : null}
+    {status === 'UNPUBLISHED' ? <StatusChip hue="neutral">Unpublished</StatusChip> : null}
+    {isExample ? <StatusChip hue="neutral">Example</StatusChip> : null}
   </>
 );
 

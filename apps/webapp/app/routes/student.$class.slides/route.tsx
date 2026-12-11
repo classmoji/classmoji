@@ -1,7 +1,8 @@
-import { Table, Tag } from 'antd';
+import { Table } from 'antd';
 import { IconDownload, IconExternalLink, IconEyeOff } from '@tabler/icons-react';
 import getPrisma from '@classmoji/database';
 import { slideKindLabel, slideLinkHost } from '@classmoji/services';
+import { StatusChip } from '@classmoji/ui-components';
 import type { Route } from './+types/route';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { TableActionButtons } from '~/components';
@@ -111,10 +112,10 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
             <SlideKindChip label={record.kindLabel} />
             <span className="font-medium">{title}</span>
             {record.is_draft && (
-              <Tag color="default" className="flex items-center gap-1 w-fit m-0">
+              <StatusChip hue="honey">
                 <IconEyeOff size={12} />
                 Draft
-              </Tag>
+              </StatusChip>
             )}
           </div>
           {record.linkHost && (

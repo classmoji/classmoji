@@ -1,19 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
+import { StatusChip } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { FeedbackPlacePicker } from './SubmissionFeedback';
 import { useFetcher } from 'react-router';
-import {
-  Button,
-  DatePicker,
-  Drawer,
-  Form,
-  Input,
-  InputNumber,
-  Radio,
-  Select,
-  Spin,
-  Tag,
-} from 'antd';
+import { Button, DatePicker, Drawer, Form, Input, InputNumber, Radio, Select, Spin } from 'antd';
 import WithAddon from '~/components/ui/inputs/WithAddon';
 import { IconAlertTriangle, IconArrowRight } from '@tabler/icons-react';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -810,11 +800,7 @@ const AssignmentFormModal = ({
                   <span className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2">
                       <span className="font-medium">{t.full_name}</span>
-                      {t.private && (
-                        <Tag color="gold" className="m-0">
-                          Private
-                        </Tag>
-                      )}
+                      {t.private && <StatusChip hue="honey">Private</StatusChip>}
                     </span>
                     <span className="text-xs text-ink-3">
                       {Number(t.stargazers_count) > 0 && `⭐${t.stargazers_count} `}

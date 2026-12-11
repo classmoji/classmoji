@@ -1,6 +1,6 @@
 import { memo, useMemo } from 'react';
-import { Tag } from 'antd';
 import { CloseCircleOutlined, CodeOutlined } from '@ant-design/icons';
+import { Pill } from '@classmoji/ui-components';
 import type { CodeSubmissionData } from '@classmoji/utils/quiz-agent';
 
 /**
@@ -308,12 +308,13 @@ function CodeSubmissionCard({
       {submission.errors.map((e, k) => (
         <div key={k} className="flex flex-col gap-1" data-testid="quiz-submission-error">
           <div>
-            <Tag color="error" icon={<CloseCircleOutlined />} style={{ margin: 0 }}>
+            <Pill hue="rose" style={{ textTransform: 'none' }}>
+              <CloseCircleOutlined />
               {e.title}
               {e.path
                 ? ` · ${e.path.replace(/^\//, '')}${e.line !== null ? `:${e.line}` : ''}`
                 : ''}
-            </Tag>
+            </Pill>
           </div>
           <div
             className="text-[12px] break-words text-[#dc2626] dark:text-[#f87171]"

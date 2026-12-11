@@ -471,8 +471,13 @@ const MetaFieldList = ({
 
 const cardShell =
   'rounded-lg border border-rose-200 dark:border-rose-800/70 bg-white dark:bg-neutral-900 p-3';
+// Rose, read from the shared tokens (tokens.css) rather than Tailwind's own
+// rose scale — kept textually identical to pages' PreviewControls (this app
+// could use the real .pill class directly, but pages can't, so both sides
+// use the same literal recipe instead of one importing a class the other
+// has to hand-match).
 const cardBadge =
-  'rounded-full bg-rose-100 dark:bg-rose-900/60 px-2 py-0.5 text-[11px] text-rose-800 dark:text-rose-200';
+  'rounded-full bg-[var(--rose-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--rose-ink)]';
 
 /** One conflict card: side-by-side ours vs theirs with a choice per side. */
 const ConflictCard = ({

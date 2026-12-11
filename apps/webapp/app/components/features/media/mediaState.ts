@@ -1,4 +1,5 @@
 import type { MediaProcessing, MediaRecord, MediaStatus } from '@classmoji/services';
+import type { ChipHue } from '@classmoji/ui-components';
 
 import { formatBytes } from './mediaUploadOptions';
 
@@ -45,18 +46,16 @@ export const MEDIA_STATE_LABEL: Record<MediaState, string> = {
 };
 
 /**
- * The chip classes for each state, spelled out rather than built from a tone
- * name: Tailwind reads the source for class literals, so `bg-${tone}-bg` would
- * generate nothing. The border carries `!` for the reason `SlideKindChip`
- * documents — `.chip` is unlayered CSS and its transparent border would
- * otherwise win. One class pair covers both themes, because the tone variables
- * are redefined under `html.dark`.
+ * The chip color system's hue for each state — the media row's own
+ * entity-level state, shown the same way to every viewer on the staff media
+ * list, which is `StatusChip`'s case (bordered, forced lowercase), not
+ * Pill's (one submission's own transient status).
  */
-export const MEDIA_STATE_CHIP: Record<MediaState, string> = {
-  uploading: 'bg-sky-bg text-sky-ink !border-sky-bord',
-  optimising: 'bg-amber-bg text-amber-ink !border-amber-bord',
-  optimised: 'bg-mint-bg text-mint-ink !border-mint-bord',
-  failed: 'bg-peach-bg text-peach-ink !border-peach-bord',
+export const MEDIA_STATE_HUE: Record<MediaState, ChipHue> = {
+  uploading: 'indigo',
+  optimising: 'amber',
+  optimised: 'mint',
+  failed: 'rose',
 };
 
 /**

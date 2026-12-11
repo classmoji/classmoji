@@ -1,4 +1,7 @@
+import { forwardRef, type ComponentPropsWithoutRef } from 'react';
 import { IconCheck } from '@tabler/icons-react';
+import { Pill } from '@classmoji/ui-components';
+import type { ChipHue } from '@classmoji/ui-components';
 import type { CourseworkStatus, CourseworkType } from '@classmoji/services';
 
 /**
@@ -7,10 +10,12 @@ import type { CourseworkStatus, CourseworkType } from '@classmoji/services';
  * design tokens, which carry their own dark-mode values.
  */
 
+// REPO (Assignment) = Amber, QUIZ = Mint, FORM = Orchid (shared with Slides,
+// Teacher role, and the Pro/Maintainer marker — see the chip color system).
 const TYPE_TAG_STYLE: Record<CourseworkType, string> = {
-  REPO: 'bg-peach-bg text-peach-ink border-peach-bord',
+  REPO: 'bg-amber-bg text-amber-ink border-amber-bord',
   QUIZ: 'bg-mint-bg text-mint-ink border-mint-bord',
-  FORM: 'bg-lilac-bg text-lilac-ink border-lilac-bord',
+  FORM: 'bg-orchid-bg text-orchid-ink border-orchid-bord',
 };
 
 export const CourseworkTypeTag = ({ type }: { type: CourseworkType }) => (
@@ -34,37 +39,70 @@ export const COURSEWORK_STATUS_LABEL: Record<CourseworkStatus, string> = {
   PUBLISHED: 'Open',
 };
 
-const STATUS_PILL_STYLE: Record<CourseworkStatus, string> = {
-  SCHEDULED: 'bg-indigo-500/10 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300',
-  PREPARING: 'bg-stone-500/15 text-stone-600 dark:bg-stone-400/15 dark:text-stone-300',
-  NOT_SUBMITTED: 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]',
-  NOT_STARTED: 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]',
-  IN_PROGRESS: 'bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300',
-  SUBMITTED: 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]',
-  CLOSED: 'bg-stone-500/15 text-stone-600 dark:bg-stone-400/15 dark:text-stone-300',
-  DRAFT: 'bg-violet-500/10 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300',
-  PUBLISHED: 'bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300',
+// Shared Pill hue classes (the real `.pill`/`.pill-<hue>` in components.css —
+// see packages/ui-components/DESIGN.md) — exported so other files with their
+// own duplicated status pill (studentTree.tsx) read the same constants
+// instead of their own literal hex.
+export const MINT_PILL_CLASSES = 'pill-mint';
+export const HONEY_PILL_CLASSES = 'pill-honey';
+
+// Submitted=Mint, Not submitted/Not started/Draft=Honey, In review=Indigo,
+// Preparing/Scheduled=Indigo, inactive (Closed)=Neutral. Published ("Open")
+// is Mint too — it means the same active/positive thing as Submitted, not
+// an informational/scheduled state.
+//
+// Kept as its own hue map (not reusing MINT_PILL_CLASSES/HONEY_PILL_CLASSES,
+// which stay raw class strings for studentTree.tsx's own duplicated pill) so
+// this file's own Pill can take a `hue` prop instead of a className.
+const STATUS_PILL_HUE: Record<CourseworkStatus, ChipHue> = {
+  SCHEDULED: 'indigo',
+  PREPARING: 'indigo',
+  NOT_SUBMITTED: 'honey',
+  NOT_STARTED: 'honey',
+  IN_PROGRESS: 'indigo',
+  SUBMITTED: 'mint',
+  CLOSED: 'neutral',
+  DRAFT: 'honey',
+  PUBLISHED: 'mint',
 };
 
-export const CourseworkStatusPill = ({
-  status,
-  label,
-}: {
+interface CourseworkStatusPillProps extends Omit<ComponentPropsWithoutRef<typeof Pill>, 'hue'> {
   status: CourseworkStatus;
   /** Shown in place of the status's own label (a scheduled row's "Opens Tue 2:00 PM"). */
   label?: string;
-}) => (
-  <span
-    className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${STATUS_PILL_STYLE[status]}`}
-  >
-    {status === 'SUBMITTED' && <IconCheck size={12} stroke={3} />}
-    {label ?? COURSEWORK_STATUS_LABEL[status]}
-  </span>
+}
+
+/** Passes its ref and the rest of its props to the Pill, so a Tooltip around it opens. */
+export const CourseworkStatusPill = forwardRef<HTMLSpanElement, CourseworkStatusPillProps>(
+  function CourseworkStatusPill({ status, label, style, ...rest }, ref) {
+    return (
+      // Always capsule: every value here is a per-student coursework status
+      // (Submitted/Not submitted/In progress/…), never the entity's own
+      // published/open/closed/draft lifecycle — see the pill-shape rule in
+      // packages/ui-components/DESIGN.md. Shape follows that category alone,
+      // not whether a sibling pill (Late, Missing) happens to be shown too.
+      //
+      // `.pill`'s lowercase styling is meant for the fixed status words
+      // (COURSEWORK_STATUS_LABEL), not a caller's own pre-formatted `label` —
+      // opensPillLabel()'s weekday/month/AM-PM casing matches every other date
+      // display in the app, and forcing it through CSS lowercase broke that.
+      <Pill
+        ref={ref}
+        hue={STATUS_PILL_HUE[status]}
+        style={label ? { ...style, textTransform: 'none' } : style}
+        {...rest}
+      >
+        {status === 'SUBMITTED' && <IconCheck size={12} stroke={3} />}
+        {label ?? COURSEWORK_STATUS_LABEL[status]}
+      </Pill>
+    );
+  }
 );
 
 /**
  * "Opens Tue, Nov 10, 2:00 PM": when a scheduled assignment opens, in the
- * reader's own time zone. The Assignments and Modules pages both use it.
+ * reader's own time zone. Normal sentence case — for plain text (a heading,
+ * an inline note). Use `opensPillLabel` instead inside a `.pill`.
  */
 export const opensLabel = (opensAt: string | Date | null | undefined, now = new Date()) => {
   if (!opensAt) return 'Scheduled';
@@ -78,4 +116,15 @@ export const opensLabel = (opensAt: string | Date | null | undefined, now = new 
     hour: 'numeric',
     minute: '2-digit',
   })}`;
+};
+
+/**
+ * `opensLabel`, lowercased to match a Pill's sentence-case convention — for
+ * the two real call sites that pass it as `CourseworkStatusPill`'s `label`
+ * (which overrides the Pill's own lowercase CSS to keep the date/time's own
+ * casing, so the leading word needs to already be lowercase in the string).
+ */
+export const opensPillLabel = (opensAt: string | Date | null | undefined, now = new Date()) => {
+  const label = opensLabel(opensAt, now);
+  return label.charAt(0).toLowerCase() + label.slice(1);
 };

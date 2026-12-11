@@ -16,9 +16,9 @@
   --mj-hint-border: var(--line);
   --mj-muted: var(--ink-4);
   --mj-shadow: var(--shadow-float);
-  --mj-error-bg: var(--peach-bg);
-  --mj-error-border: var(--peach-bord);
-  --mj-error-ink: var(--peach-ink);
+  --mj-error-bg: var(--amber-bg);
+  --mj-error-border: var(--amber-bord);
+  --mj-error-ink: var(--amber-ink);
   --mj-ref-bg: var(--accent-soft);
   --mj-ref-border: var(--accent-soft-2);
   --mj-ref-ink: var(--accent-ink);

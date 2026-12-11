@@ -380,73 +380,59 @@ export const isCurrentMonth = (date: DateInput, referenceDate: DateInput) => {
 };
 
 /**
+ * The chip color system's hue per event kind (packages/ui-components/
+ * DESIGN.md): Office Hours=Orchid, Lecture=Indigo, Lab/Section=Teal (EventChip
+ * is the one surface Teal is offered on), Assessment=Honey, Review
+ * Session=Amber, Holiday/Other=Neutral, Deadline=Rose. SECTION and
+ * REVIEW_SESSION are not real creatable `EventType` values today (only
+ * OFFICE_HOURS | LECTURE | LAB | ASSESSMENT are) but keep a real tone here in
+ * case something later reads these lookup tables for them.
+ *
+ * The functions below return real CSS classes (`.event-ink-<hue>` etc. in
+ * components.css), not a Tailwind arbitrary value built from this map at
+ * runtime (`bg-[var(--orchid-ink)]`) — Tailwind's JIT scanner only picks up
+ * class names it can find as a literal substring in the source, and a string
+ * assembled from a lookup table's value is never that, so every such class
+ * silently had no matching CSS. Real classes still read the same hue vars
+ * from one place (tokens.css), so a token edit still reaches the calendar.
+ */
+const EVENT_TYPE_HUE: Record<string, string> = {
+  OFFICE_HOURS: 'orchid',
+  LECTURE: 'indigo',
+  LAB: 'teal',
+  SECTION: 'teal',
+  ASSESSMENT: 'honey',
+  REVIEW_SESSION: 'amber',
+  HOLIDAY: 'neutral',
+  DEADLINE: 'rose',
+  OTHER: 'neutral',
+};
+
+const eventTypeHue = (eventType: string) => EVENT_TYPE_HUE[eventType] ?? EVENT_TYPE_HUE.OTHER;
+
+/**
  * Get Notion-style left border color for event type
  */
-export const getEventTypeBorderColor = (eventType: string) => {
-  const colors: Record<string, string> = {
-    OFFICE_HOURS: 'border-l-violet-500',
-    LECTURE: 'border-l-sky-500',
-    LAB: 'border-l-teal-500',
-    SECTION: 'border-l-teal-600',
-    ASSESSMENT: 'border-l-amber-500',
-    REVIEW_SESSION: 'border-l-orange-500',
-    HOLIDAY: 'border-l-gray-400',
-    DEADLINE: 'border-l-rose-500',
-    OTHER: 'border-l-gray-400',
-  };
-  return colors[eventType] || colors.OTHER;
-};
+export const getEventTypeBorderColor = (eventType: string) =>
+  `event-border-${eventTypeHue(eventType)}`;
 
 /**
- * Get dot color for event type (for month view compact display)
+ * Get light background color for event type (for month view event badges).
+ * One class covers both themes: the var it reads is redefined under
+ * `html.dark` in tokens.css.
  */
-export const getEventTypeDotColor = (eventType: string) => {
-  const colors: Record<string, string> = {
-    OFFICE_HOURS: 'bg-violet-500',
-    LECTURE: 'bg-sky-500',
-    LAB: 'bg-teal-500',
-    SECTION: 'bg-teal-600',
-    ASSESSMENT: 'bg-amber-500',
-    REVIEW_SESSION: 'bg-orange-500',
-    HOLIDAY: 'bg-gray-400',
-    DEADLINE: 'bg-rose-500',
-    OTHER: 'bg-gray-400',
-  };
-  return colors[eventType] || colors.OTHER;
-};
+export const getEventTypeLightBg = (eventType: string) => `event-bg-${eventTypeHue(eventType)}`;
 
 /**
- * Get light background color for event type (for month view event badges)
+ * Get text color for event type (for month view event badges). Same
+ * one-class-covers-both-themes reasoning as `getEventTypeLightBg`.
  */
-export const getEventTypeLightBg = (eventType: string) => {
-  const colors: Record<string, string> = {
-    OFFICE_HOURS: 'bg-violet-100 dark:bg-violet-900/30',
-    LECTURE: 'bg-sky-100 dark:bg-sky-900/30',
-    LAB: 'bg-teal-100 dark:bg-teal-900/30',
-    SECTION: 'bg-teal-100 dark:bg-teal-900/30',
-    ASSESSMENT: 'bg-amber-100 dark:bg-amber-900/30',
-    REVIEW_SESSION: 'bg-orange-100 dark:bg-orange-900/30',
-    HOLIDAY: 'bg-gray-100 dark:bg-neutral-800/50',
-    DEADLINE: 'bg-rose-100 dark:bg-rose-900/30',
-    OTHER: 'bg-gray-100 dark:bg-neutral-800/50',
-  };
-  return colors[eventType] || colors.OTHER;
-};
+export const getEventTypeDarkText = (eventType: string) => `event-ink-${eventTypeHue(eventType)}`;
 
 /**
- * Get dark text color for event type (for month view event badges)
+ * The bordered `.chip-<hue>` variant for an event type (combine with plain
+ * `chip`, Title Case — the event type is a fixed category, not the event's
+ * own configured state), for the legend/filter, the event-type picker, and
+ * EventCard's own type badge.
  */
-export const getEventTypeDarkText = (eventType: string) => {
-  const colors: Record<string, string> = {
-    OFFICE_HOURS: 'text-violet-800 dark:text-violet-200',
-    LECTURE: 'text-sky-800 dark:text-sky-200',
-    LAB: 'text-teal-800 dark:text-teal-200',
-    SECTION: 'text-teal-800 dark:text-teal-200',
-    ASSESSMENT: 'text-amber-800 dark:text-amber-200',
-    REVIEW_SESSION: 'text-orange-800 dark:text-orange-200',
-    HOLIDAY: 'text-gray-700 dark:text-gray-300',
-    DEADLINE: 'text-rose-800 dark:text-rose-200',
-    OTHER: 'text-gray-700 dark:text-gray-300',
-  };
-  return colors[eventType] || colors.OTHER;
-};
+export const getEventTypeChipClass = (eventType: string) => `chip-${eventTypeHue(eventType)}`;

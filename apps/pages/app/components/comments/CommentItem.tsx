@@ -43,15 +43,23 @@ export function Avatar({ author, size = 24 }: { author: CommentAuthor | null; si
   );
 }
 
+// Tag-shaped (bordered rounded-rect, 5px radius — the chip color system's
+// fixed/categorical shape, see packages/ui-components/DESIGN.md): Instructor
+// (Owner or Teacher; this badge doesn't distinguish the two) = Orchid,
+// matching the Teacher role elsewhere; TA = Indigo, matching Assistant.
+// Can't import the shared RoleChip component (pages stays self-contained,
+// see Service Isolation in AGENTS.md) — reads the same tokens directly,
+// imported via tokens.css in this app's tailwind.css.
 export function RoleBadge({ badge }: { badge: CommentAuthor['badge'] }) {
   if (!badge) return null;
+  const tokens =
+    badge === 'Instructor'
+      ? { bg: 'var(--orchid-bg)', ink: 'var(--orchid-ink)', bord: 'var(--orchid-bord)' }
+      : { bg: 'var(--indigo-bg)', ink: 'var(--indigo-ink)', bord: 'var(--indigo-bord)' };
   return (
     <span
-      className={
-        badge === 'Instructor'
-          ? 'rounded-full bg-emerald-100 px-1.5 py-px text-[10px] font-semibold text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200'
-          : 'rounded-full bg-sky-100 px-1.5 py-px text-[10px] font-semibold text-sky-800 dark:bg-sky-900/50 dark:text-sky-200'
-      }
+      className="rounded-[5px] border px-1.5 py-px text-[10px] font-semibold"
+      style={{ background: tokens.bg, color: tokens.ink, borderColor: tokens.bord }}
     >
       {badge}
     </span>

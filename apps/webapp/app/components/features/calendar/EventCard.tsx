@@ -10,6 +10,7 @@ import {
   isEventNow,
   getEventTypeLightBg,
   getEventTypeDarkText,
+  getEventTypeChipClass,
 } from './utils';
 import { blockLayout } from './geometry';
 import ResourceLink, { RESOURCE_ICONS, resourceKey } from './ResourceLink';
@@ -271,11 +272,7 @@ const EventCard = ({
 
           {/* Event Type + Tags Row */}
           <div className="flex items-center gap-2 flex-wrap pt-1">
-            <span
-              className={`text-xs px-2 py-0.5 rounded-full ${getEventTypeLightBg(
-                event.event_type
-              )} ${getEventTypeDarkText(event.event_type)}`}
-            >
+            <span className={`chip ${getEventTypeChipClass(event.event_type)}`}>
               {getEventTypeLabel(event.event_type)}
             </span>
 

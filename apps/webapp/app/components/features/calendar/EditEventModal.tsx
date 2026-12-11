@@ -24,8 +24,8 @@ import {
 import dayjs from 'dayjs';
 import {
   buildEventWindow,
-  getEventTypeDotColor,
   getEventTypeLabel,
+  getEventTypeChipClass,
   meetingLinkRule,
 } from './utils';
 import EventLinks from './EventLinks';
@@ -142,13 +142,20 @@ interface EditEventModalProps {
 
 const InlineRow = ({
   icon: Icon,
+  iconMarginTop = 'mt-2.5',
   children,
 }: {
   icon: React.ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
+  /**
+   * The icon's `mt-*` class, tuned per-row against its content's actual
+   * rendered height: plain text/inputs line up at the default `mt-2.5`, but
+   * the event-type row's pill badge is taller, so its icon needs less.
+   */
+  iconMarginTop?: string;
   children: React.ReactNode;
 }) => (
   <div className="flex items-start gap-3 py-1.5">
-    <Icon size={18} strokeWidth={1.75} className="shrink-0 mt-2.5 text-ink-4" />
+    <Icon size={18} strokeWidth={1.75} className={`shrink-0 ${iconMarginTop} text-ink-4`} />
     <div className="flex-1 min-w-0">{children}</div>
   </div>
 );
@@ -485,7 +492,7 @@ const EditEventModal = ({
 
           <div className="h-px bg-line" />
 
-          <InlineRow icon={IconCalendarEvent}>
+          <InlineRow icon={IconCalendarEvent} iconMarginTop="mt-[7px]">
             <Form.Item
               name="event_type"
               rules={[{ required: true, message: 'Please select an event type' }]}
@@ -497,8 +504,7 @@ const EditEventModal = ({
                 options={eventTypes.map(type => ({
                   value: type,
                   label: (
-                    <span className="inline-flex items-center gap-2">
-                      <span className={`w-2 h-2 rounded-full ${getEventTypeDotColor(type)}`} />
+                    <span className={`chip ${getEventTypeChipClass(type)}`}>
                       {getEventTypeLabel(type)}
                     </span>
                   ),
@@ -507,7 +513,7 @@ const EditEventModal = ({
             </Form.Item>
           </InlineRow>
 
-          <InlineRow icon={IconClock}>
+          <InlineRow icon={IconClock} iconMarginTop="mt-[7px]">
             <div className="grid grid-cols-[1fr_auto_auto] gap-2 items-center">
               <Form.Item
                 name="date"

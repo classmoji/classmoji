@@ -24,7 +24,10 @@ vi.mock('~/components/features/ask-moji/viewing', () => ({
 }));
 vi.mock('~/utils/helpers', () => ({ assertClassroomAccess: vi.fn() }));
 vi.mock('@classmoji/services', () => ({ ClassmojiService: {} }));
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
+  useCallout: () => ({ show }),
+}));
 
 import PageEditorWindow from '../route';
 

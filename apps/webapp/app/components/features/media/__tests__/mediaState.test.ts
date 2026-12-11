@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  MEDIA_STATE_CHIP,
+  MEDIA_STATE_HUE,
   MEDIA_STATE_LABEL,
   ORIGINAL_NOT_KEPT_LABEL,
   hasPendingProcessing,
@@ -39,11 +39,10 @@ describe('mediaState', () => {
     expect(mediaState({ status: 'UPLOADING', processing: 'FAILED' })).toBe('uploading');
   });
 
-  it('has a chip and a label for every state', () => {
+  it('has a hue and a label for every state', () => {
+    const hues = ['indigo', 'amber', 'mint', 'rose'];
     for (const state of ['uploading', 'optimising', 'optimised', 'failed'] as const) {
-      expect(MEDIA_STATE_CHIP[state]).toMatch(/bg-\w+-bg/);
-      // The border needs the important marker to beat unlayered `.chip` CSS.
-      expect(MEDIA_STATE_CHIP[state]).toContain('!border-');
+      expect(hues).toContain(MEDIA_STATE_HUE[state]);
       expect(MEDIA_STATE_LABEL[state].length).toBeGreaterThan(0);
     }
     expect(MEDIA_STATE_LABEL.optimising).toBe('Optimising');

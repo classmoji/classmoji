@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, ConfigProvider, Drawer, Input, Tag, theme } from 'antd';
+import { Button, ConfigProvider, Drawer, Input, theme } from 'antd';
 import { IconX } from '@tabler/icons-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
+import { Pill, type ChipHue } from '@classmoji/ui-components';
 
 import { useDarkMode, useGitWeb, useGlobalFetcher, useUser } from '~/hooks';
 import Emoji from '~/components/ui/display/Emoji';
@@ -123,13 +124,16 @@ const SubmissionPanel = ({ data, context }: SubmissionPanelProps) => {
   const isPush = assignment.submission_mode === 'REPO';
   const otherGrades = submission.grades.filter(g => g.grader_id !== user?.id);
 
-  const status = data.open_regrade
-    ? { color: 'purple', text: 'Regrade requested' }
+  // Regrade requested shares Indigo with the quiz system's own
+  // RegradeRequestedPill, and "Not submitted" is Honey everywhere it shows —
+  // see RepositoryAssignmentStatus.tsx and CourseworkTags.tsx.
+  const status: { hue: ChipHue; text: string } = data.open_regrade
+    ? { hue: 'indigo', text: 'Regrade requested' }
     : graded
-      ? { color: 'green', text: 'Graded' }
+      ? { hue: 'mint', text: 'Graded' }
       : submitted
-        ? { color: late ? 'gold' : 'blue', text: late ? 'Late · to grade' : 'To grade' }
-        : { color: 'default', text: 'Not submitted' };
+        ? { hue: late ? 'amber' : 'indigo', text: late ? 'Late · to grade' : 'To grade' }
+        : { hue: 'honey', text: 'Not submitted' };
 
   // Late hours count to "now" until there is a submission, so they show only
   // once there is one.
@@ -238,9 +242,9 @@ const SubmissionPanel = ({ data, context }: SubmissionPanelProps) => {
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
-              <Tag color={status.color} className="m-0" data-testid="submission-panel-status">
+              <Pill hue={status.hue} data-testid="submission-panel-status">
                 {status.text}
-              </Tag>
+              </Pill>
               {submitted && submission.closed_at && (
                 <span>Submitted {when(submission.closed_at)}</span>
               )}

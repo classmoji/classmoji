@@ -1,8 +1,8 @@
 import { Link, useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
-import { App, Table, Button, Tag, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
-import { useCallout } from '@classmoji/ui-components';
+import { App, Table, Button, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
+import { useCallout, Pill } from '@classmoji/ui-components';
 import { IconEye, IconClock, IconTrophy, IconChevronLeft } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { TrophyOutlined, PlayCircleOutlined, ClearOutlined } from '@ant-design/icons';
@@ -12,6 +12,7 @@ import { UserThumbnailView, SectionHeader, QuizLateWaiverButton } from '~/compon
 import Emoji from '~/components/ui/display/Emoji';
 import {
   CountedEmoji,
+  LateChip,
   LateWaivedChip,
   QuizGradeEmoji,
 } from '~/components/features/quiz/QuizGradeEmoji';
@@ -50,21 +51,14 @@ const LateCell = ({ hours, waived = false }: { hours: number | null; waived?: bo
   if (waived) return <LateWaivedChip />;
   if (hours === null) return <span className="text-gray-400 dark:text-gray-500">—</span>;
   if (hours === 0) return <span className="text-xs text-gray-500 dark:text-gray-400">On time</span>;
-  return (
-    <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 whitespace-nowrap">
-      {hours}h late
-    </span>
-  );
+  return <LateChip hours={hours} />;
 };
 
-/** A student with an open regrade/resubmit request on this quiz. */
+/** A student with an open regrade/resubmit request on this quiz. Indigo — shared with "In review". */
 const RegradeRequestedPill = () => (
-  <span
-    data-testid="quiz-regrade-requested"
-    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 whitespace-nowrap"
-  >
+  <Pill data-testid="quiz-regrade-requested" hue="indigo">
     Regrade requested
-  </span>
+  </Pill>
 );
 
 /**
@@ -79,9 +73,7 @@ const CurrentScoreCell = ({ student }: { student: QuizStudent }) => {
   if (student.countsAsZero) {
     return (
       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-red-500/15 text-red-700 dark:text-red-300 whitespace-nowrap">
-          Missing
-        </span>
+        <Pill hue="rose">Missing</Pill>
         {pill}
       </span>
     );
@@ -602,10 +594,14 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       width: 120,
       render: (_: unknown, record: QuizAttempt) => {
         if (record.completed_at) {
-          return <Tag color="green">Completed</Tag>;
+          return <Pill hue="mint">Completed</Pill>;
         }
         // An unfinished attempt from the retired ai-agent runtime never finishes.
-        return record.open ? <Tag color="blue">In Progress</Tag> : <Tag>Not finished</Tag>;
+        return record.open ? (
+          <Pill hue="indigo">In Progress</Pill>
+        ) : (
+          <Pill hue="neutral">Not finished</Pill>
+        );
       },
     },
     {
@@ -775,7 +771,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       width: 150,
       dataIndex: 'lateHours',
       render: (lateHours: number | null, record: QuizStudent) => (
-        <span className="inline-flex items-center gap-2 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1 whitespace-nowrap">
           <LateCell hours={lateHours} waived={record.lateWaived} />
           {lateWaiver?.canWaive && waivable.has(record.userId) && (
             <QuizLateWaiverButton
@@ -896,10 +892,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             onClick={() => navigate(backTo)}
             aria-label={`Back to ${backLabel.toLowerCase()}`}
           />
-          <Link
-            to={backTo}
-            className="text-sm text-ink-2 hover:text-ink-1 shrink-0"
-          >
+          <Link to={backTo} className="text-sm text-ink-2 hover:text-ink-1 shrink-0">
             {backLabel}
           </Link>
           <span className="text-ink-3 shrink-0">/</span>

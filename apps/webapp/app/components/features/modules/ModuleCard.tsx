@@ -1,10 +1,11 @@
 import { forwardRef, useEffect, useState } from 'react';
 import { useFetcher, useLocation, useNavigate } from 'react-router';
+import { StatusChip } from '@classmoji/ui-components';
 import {
   useOrphanedRepositoryPrompt,
   type OrphanedRepository,
 } from '~/components/features/assignments/useOrphanedRepositoryPrompt';
-import { App, Dropdown, Switch, Tag, Tooltip } from 'antd';
+import { App, Dropdown, Switch, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   IconArrowDown,
@@ -248,9 +249,9 @@ const ItemRow = ({
         {note && <span className="ml-2 text-xs text-ink-3">{note}</span>}
       </span>
     </button>
-    <Tag color={published ? 'green' : 'orange'} className="m-0 shrink-0 font-medium">
+    <StatusChip hue={published ? 'mint' : 'honey'} className="shrink-0">
       {published ? 'Published' : 'Draft'}
-    </Tag>
+    </StatusChip>
     {canEdit &&
       (busyLabel ? (
         <span className="inline-flex items-center gap-1.5 text-sm text-ink-3 whitespace-nowrap">
@@ -682,9 +683,9 @@ const ModuleCard = ({
           // Read-only: the state still matters to an assistant (a draft module
           // is one students cannot see yet), so it reads as a tag, not a switch.
           !module.is_published && (
-            <Tag color="orange" className="m-0 shrink-0 font-medium">
+            <StatusChip hue="honey" className="shrink-0">
               Hidden
-            </Tag>
+            </StatusChip>
           )
         )}
         {canEdit && (
