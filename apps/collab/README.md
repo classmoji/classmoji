@@ -42,8 +42,8 @@ network drop, a Neon compute restart), it takes the lock again on the new
 session and keeps serving, with a warning in the log. If the old session is
 still holding it (its connection died without Postgres noticing), the
 holder recognises it by its `application_name` (`classmoji-collab:` + an id
-of this process), ends it (`pg_terminate_backend`, best effort) and keeps
-serving, taking the lock again at a later check. Only if the lock is held by
+of this process), ends it (`pg_terminate_backend`, best effort) and takes the
+lock again at once, still serving. Only if the lock is held by
 another process's session does it stop serving and exit 1.
 
 A restart is safe — `stopOnSignals` flushes pending stores on SIGTERM

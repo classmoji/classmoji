@@ -67,8 +67,25 @@ describe('holdSingleInstance', () => {
     await held.stop();
   });
 
-  it("keeps serving when the holder is this process's own stale session (#945)", async () => {
+  it('ends its own stale session and takes the lock again in the same recheck (#945)', async () => {
     const lock = Object.assign(stubLock([true, false, true]), {
+      freeOwnStaleSession: vi.fn(async () => 4242),
+    });
+    const onLost = vi.fn();
+    const held = await holdSingleInstance(lock, {
+      recheckMs: 200,
+      onLost,
+      sleep: async () => {},
+    });
+    await vi.waitFor(() => expect(lock.calls).toBe(3), { timeout: 2000, interval: 5 });
+    // Far from the next recheck: the retake did not wait for it.
+    expect(lock.freeOwnStaleSession).toHaveBeenCalledTimes(1);
+    expect(onLost).not.toHaveBeenCalled();
+    await held.stop();
+  });
+
+  it('keeps serving, with a warning, while its own stale session will not end', async () => {
+    const lock = Object.assign(stubLock([true, false]), {
       freeOwnStaleSession: vi.fn(async () => 4242),
     });
     const onLost = vi.fn();
@@ -77,6 +94,7 @@ describe('holdSingleInstance', () => {
       recheckMs: 10,
       onLost,
       log: { warn, error: warn },
+      sleep: async () => {},
     });
     await vi.waitFor(
       () =>
@@ -85,8 +103,34 @@ describe('holdSingleInstance', () => {
         ),
       { timeout: 2000 }
     );
-    // The next recheck takes it again; nothing was lost.
-    await vi.waitFor(() => expect(lock.calls).toBeGreaterThanOrEqual(3), { timeout: 2000 });
+    expect(onLost).not.toHaveBeenCalled();
+    await held.stop();
+  });
+
+  it('stops serving when another instance takes the lock its stale session freed', async () => {
+    const lock = Object.assign(stubLock([true, false]), {
+      freeOwnStaleSession: vi
+        .fn<() => Promise<number | null>>()
+        .mockResolvedValueOnce(4242)
+        .mockResolvedValue(null),
+    });
+    const onLost = vi.fn();
+    const held = await holdSingleInstance(lock, {
+      recheckMs: 10,
+      onLost,
+      sleep: async () => {},
+    });
+    await vi.waitFor(() => expect(onLost).toHaveBeenCalled(), { timeout: 2000 });
+    await held.stop();
+  });
+
+  it('does not stop when its stale session ends between the two reads', async () => {
+    const lock = Object.assign(stubLock([true, false, true]), {
+      freeOwnStaleSession: vi.fn(async () => null),
+    });
+    const onLost = vi.fn();
+    const held = await holdSingleInstance(lock, { recheckMs: 10, onLost });
+    await vi.waitFor(() => expect(lock.calls).toBeGreaterThanOrEqual(4), { timeout: 2000 });
     expect(onLost).not.toHaveBeenCalled();
     await held.stop();
   });

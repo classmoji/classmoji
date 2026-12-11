@@ -31,8 +31,8 @@
  * tagged with this process's own `application_name` (SESSION_TAG_PREFIX + a
  * random id), so a recheck that finds the lock held asks who holds it. Our own
  * tag means no other instance is involved: the stale session is ended (best
- * effort, `pg_terminate_backend`) and the process keeps serving, taking the
- * lock again at a later recheck. Any other holder is another instance (#945).
+ * effort, `pg_terminate_backend`) and the lock taken again at once, so no other
+ * instance can take it meanwhile. Any other holder is another instance (#945).
  */
 import { randomUUID } from 'node:crypto';
 import { createPgPrismaClient } from '@classmoji/database/pg-client';
@@ -45,6 +45,10 @@ export const LOCK_QUERY_TIMEOUT_MS = 10_000;
 
 /** The `application_name` prefix of a session holding the lock (+ the process's id). */
 export const SESSION_TAG_PREFIX = 'classmoji-collab:';
+
+/** After ending its own stale session, a holder tries to take the lock this often, this many times. */
+const RETAKE_EVERY_MS = 100;
+const RETAKE_ATTEMPTS = 20;
 
 export interface InstanceLock {
   /** Take the lock if free (or already ours); true when this process holds it. */
@@ -225,26 +229,43 @@ export async function holdSingleInstance(
     await sleep(retryEveryMs);
   }
   let stopped = false;
+  let checking = false;
+  /** True when the lock is ours, or held by our own session that will not end yet. */
+  const confirm = async (): Promise<boolean> => {
+    for (let attempt = 0; ; attempt++) {
+      if (stopped || (await lock.acquire())) return true;
+      // Held by this process's own previous session (its connection died
+      // without the database noticing): end it and take the lock again at once.
+      // Waiting for the next recheck would leave the lock free while this
+      // process still serves, for a starting instance to take (#945).
+      const stale = await lock.freeOwnStaleSession?.();
+      if (stale == null) {
+        // Someone else's, unless our stale session ended between the two reads.
+        return stopped || (await lock.acquire());
+      }
+      if (attempt >= RETAKE_ATTEMPTS) {
+        log.warn(
+          `[collab] the instance lock is still held by this process's own previous database session ${stale}, which has not ended; still serving, and trying again at the next check`
+        );
+        return true;
+      }
+      await sleep(RETAKE_EVERY_MS);
+    }
+  };
   const timer = setInterval(() => {
+    if (checking) return;
+    checking = true;
     void (async () => {
       try {
-        if (stopped || (await lock.acquire())) return;
-        // Held by this process's own previous session (its connection died
-        // without the database noticing): no other instance is involved, so
-        // keep serving; the lock is taken again at a later recheck (#945).
-        const stale = await lock.freeOwnStaleSession?.();
-        if (stale != null) {
-          log.warn(
-            `[collab] the instance lock is still held by this process's own previous database session ${stale}; ended it, still serving, and taking the lock again at the next check`
-          );
-          return;
-        }
+        if (await confirm()) return;
         onLost(
           'this process no longer holds the instance lock and could not take it again (another database session holds it)'
         );
       } catch (err) {
         // A DB blip: the lock may well still be held; look again next time.
         log.warn('[collab] could not confirm the instance lock:', err);
+      } finally {
+        checking = false;
       }
     })();
   }, recheckMs);
