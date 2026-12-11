@@ -1769,7 +1769,7 @@ describe('resource tiers', () => {
     expect(denied.error?.code).toBe(RESOURCE_FORBIDDEN);
   });
 
-  it('pages: OWNER/TEACHER full listing, ASSISTANT/STUDENT student-menu listing', async () => {
+  it('pages: OWNER/TEACHER full listing, ASSISTANT/STUDENT published listing', async () => {
     const teacherPages = await readResource(teacher, `classmoji://${DEV_REF}/pages`);
     expect(teacherPages.error).toBeUndefined();
     const fullRows = teacherPages.payload!.pages as Array<Record<string, unknown>>;
@@ -1777,9 +1777,9 @@ describe('resource tiers', () => {
     expect(fullRows[0]).toHaveProperty('is_draft');
 
     for (const token of [ta, student1]) {
-      const menu = await readResource(token, `classmoji://${DEV_REF}/pages`);
-      expect(menu.error).toBeUndefined();
-      for (const row of menu.payload!.pages as Array<Record<string, unknown>>) {
+      const published = await readResource(token, `classmoji://${DEV_REF}/pages`);
+      expect(published.error).toBeUndefined();
+      for (const row of published.payload!.pages as Array<Record<string, unknown>>) {
         expect(row).not.toHaveProperty('is_draft');
         expect(row).not.toHaveProperty('is_public');
       }

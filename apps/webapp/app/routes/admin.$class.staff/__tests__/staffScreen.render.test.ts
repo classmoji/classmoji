@@ -42,7 +42,10 @@ vi.mock('~/constants', () => ({
   ActionTypes: { SAVE_USER: 'save-user', REMOVE_USER: 'remove-user' },
 }));
 
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => {
+  const actual = await importOriginal<typeof import('@classmoji/ui-components')>();
+  return { ...actual, useCallout: () => ({ show: vi.fn() }) };
+});
 
 vi.mock('@classmoji/auth/client', () => ({
   authClient: { admin: { impersonateUser: vi.fn() } },

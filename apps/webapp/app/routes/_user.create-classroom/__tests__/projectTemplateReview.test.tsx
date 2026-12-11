@@ -37,13 +37,14 @@ const review = ({
       importEnabled: true,
       sourceClassroom: {
         id: 'source-1',
-        name: 'CS 52',
+        name: 'Source Class',
         is_owner: true,
         git_organization: { id: 'org-source', login: 'school' },
         repositories: REPOSITORIES,
       },
       selectedModules: new Map(picked.map(id => [id, { includeQuizzes: false }])),
       quizzesOffered: false,
+      backgroundAvailable: false,
       onPro: true,
     })
   );
@@ -54,7 +55,7 @@ const shown = (titles: string[]) => projectTemplateNote(titles).replaceAll("'", 
 describe('create wizard Review step: a copied Github Project template', () => {
   it('names the picked team repository, under its copy title, for another organization', () => {
     const html = review({ targetOrgId: 'org-new' });
-    expect(html).toContain('data-testid="project-template-notes"');
+    expect(html).toContain('data-testid="review-notes"');
     // Not the individual repository with a template, nor the one without.
     expect(html).toContain(shown(['team-project']));
   });

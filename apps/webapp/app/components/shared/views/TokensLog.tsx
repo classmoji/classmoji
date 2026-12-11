@@ -1,17 +1,20 @@
-import { Table, Tag } from 'antd';
+import { Table } from 'antd';
 import dayjs from 'dayjs';
 import { IconCoin } from '@tabler/icons-react';
 import { transactionAssignmentTitle } from '@classmoji/utils';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 
 import { useRole, useGlobalFetcher } from '~/hooks';
 import UserAvatar from '~/components/shared/UserAvatar';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
-const colors: Record<string, string> = {
-  PURCHASE: 'red',
-  GAIN: 'green',
-  REMOVAL: 'orange',
-  REFUND: 'blue',
+// GAIN and REFUND both add to the balance (Mint/Indigo); PURCHASE and REMOVAL
+// both spend it (Honey/Rose).
+const HUES: Record<string, PillHue> = {
+  PURCHASE: 'honey',
+  GAIN: 'mint',
+  REMOVAL: 'rose',
+  REFUND: 'indigo',
 };
 
 interface TokenTransaction {
@@ -79,9 +82,9 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
         const type = record.type as string;
         return (
           <div className="flex items-center gap-2">
-            <Tag color={colors[type]} variant="filled">
+            <Pill hue={HUES[type]}>
               {type.charAt(0).toUpperCase() + type.slice(1).toLowerCase()}
-            </Tag>
+            </Pill>
             {record.is_cancelled && <span className="text-red-500 text-xs">Cancelled</span>}
           </div>
         );
@@ -127,7 +130,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       width: 100,
       render: (amount: number, record: TokenTransaction) => {
         const isSpent = record.type === 'PURCHASE' || record.type === 'REMOVAL';
-        const color = colors[record.type as string];
+        const color = `var(--${HUES[record.type as string]}-ink)`;
         return (
           <div className="flex items-center gap-1">
             <IconCoin size={16} color={color} />

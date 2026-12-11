@@ -1,8 +1,7 @@
-/** Marks a post or comment written by a Classmoji maintainer. */
+import { Pill } from '@classmoji/ui-components';
+
+/** Marks a post or comment written by a Classmoji maintainer. Orchid — the
+ * same "Pro"/"Maintainer" marker as ProPill and the admin "Pro" chip. */
 export function MaintainerBadge() {
-  return (
-    <span className="inline-flex items-center rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent-ink">
-      Maintainer
-    </span>
-  );
+  return <Pill hue="orchid">Maintainer</Pill>;
 }

@@ -1,4 +1,4 @@
-import { Button, Input, Select, Tag, Tooltip } from 'antd';
+import { Button, Input, Select, Tooltip } from 'antd';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
 import dayjs from 'dayjs';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { Button as ClassmojiButton } from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
+import { Pill } from '@classmoji/ui-components';
 import {
   gitUsername,
   calculateAssignmentGrade,
@@ -443,29 +444,6 @@ const Tile = ({ label, children }: { label: string; children: React.ReactNode })
   </div>
 );
 
-const Pill = ({
-  tone,
-  children,
-}: {
-  tone: 'green' | 'amber' | 'red' | 'blue' | 'grey';
-  children: React.ReactNode;
-}) => {
-  const cls = {
-    green: 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300',
-    amber: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
-    red: 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
-    blue: 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300',
-    grey: 'bg-stone-100 text-stone-600 dark:bg-neutral-800 dark:text-neutral-300',
-  }[tone];
-  return (
-    <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold whitespace-nowrap ${cls}`}
-    >
-      {children}
-    </span>
-  );
-};
-
 /** School id, editable in place by the owner. */
 const SchoolIdField = ({ value, editable }: { value: string | null; editable: boolean }) => {
   const fetcher = useFetcher<{ ok?: boolean; error?: string }>();
@@ -669,30 +647,34 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
     if (a.type === 'REPO') {
       const ra = byAssignment[a.id];
       if (!ra) {
-        status = <Pill tone="grey">No {web.terms.repo} yet</Pill>;
+        status = <Pill hue="neutral">No {web.terms.repo} yet</Pill>;
       } else {
         const submitted = ra.status === 'CLOSED';
         const graded = (ra.grades?.length ?? 0) > 0;
         const late = ra.is_late && !ra.is_late_override;
         if (!submitted)
-          status = (
-            <Pill tone={ra.should_be_zero ? 'red' : 'grey'}>
-              {ra.should_be_zero ? 'Missing' : 'Not submitted'}
-            </Pill>
+          status = ra.should_be_zero ? (
+            <Pill hue="rose">Missing</Pill>
+          ) : (
+            // Honey everywhere "Not submitted" shows — see RepositoryAssignmentStatus.tsx,
+            // SubmissionPanel.tsx and CourseworkTags.tsx's same convention.
+            <Pill hue="honey">Not submitted</Pill>
           );
         else if (late)
           status = (
-            <Pill tone="amber">
+            <Pill hue="amber">
               {latePillText(ra.num_late_hours ?? 0, repoPointsLost(ra, mappings, orgSettings))}
             </Pill>
           );
-        else if (ra.is_late_override) status = <Pill tone="grey">Late waived</Pill>;
-        else status = <Pill tone="green">Submitted {fmt(ra.closed_at) ?? ''}</Pill>;
+        else if (ra.is_late_override)
+          // Orchid — the same hue as the quiz system's LateWaivedChip.
+          status = <Pill hue="orchid">Late waived</Pill>;
+        else status = <Pill hue="mint">Submitted {fmt(ra.closed_at) ?? ''}</Pill>;
         if (submitted && !graded)
           status = (
             <span className="inline-flex gap-1.5">
               {status}
-              <Pill tone="blue">To grade</Pill>
+              <Pill hue="indigo">To grade</Pill>
             </span>
           );
 
@@ -758,26 +740,28 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
       const waived = quizWaived.has(a.id) || item?.late_waived === true;
       if (item?.counts_as_zero) {
         // Counts 0, whether or not an attempt is still running.
-        status = <Pill tone="red">Missing</Pill>;
+        status = <Pill hue="rose">Missing</Pill>;
       } else if (item && item.late_hours > 0) {
         // Hours only: the points a quiz lost are a number, and quiz grades
         // show as emoji (E1).
-        status = <Pill tone="amber">{latePillText(item.late_hours, 0)}</Pill>;
+        status = <Pill hue="amber">{latePillText(item.late_hours, 0)}</Pill>;
       } else if (waived && q?.completed) {
-        // As a waived repo submission reads in place of "Submitted".
-        status = <Pill tone="grey">Late waived</Pill>;
+        // As a waived repo submission reads in place of "Submitted" — same
+        // Orchid as the quiz system's LateWaivedChip.
+        status = <Pill hue="orchid">Late waived</Pill>;
       } else if (!item && unopened.has(a.id)) {
-        status = <Pill tone="grey">Opens {fmt(a.release_at) ?? ''}</Pill>;
+        // Indigo, matching CourseworkStatusPill's SCHEDULED.
+        status = <Pill hue="indigo">Opens {fmt(a.release_at) ?? ''}</Pill>;
       } else {
         status = !q?.attempted ? (
-          <Pill tone="grey">Not attempted</Pill>
+          <Pill hue="neutral">Not attempted</Pill>
         ) : q.completed ? (
-          <Pill tone="green">Completed</Pill>
+          <Pill hue="mint">Completed</Pill>
         ) : q.inProgress ? (
-          <Pill tone="blue">In progress</Pill>
+          <Pill hue="indigo">In progress</Pill>
         ) : (
           // Only unfinished attempts from the retired ai-agent runtime.
-          <Pill tone="grey">Not finished</Pill>
+          <Pill hue="neutral">Not finished</Pill>
         );
       }
       // The late shield (#813): offered where the counting attempt is late,
@@ -831,11 +815,12 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
       const f = formStatus[a.id];
       href = `${base}/forms${a.form?.slug ? `/${encodeURIComponent(a.form.slug)}` : ''}`;
       status = f?.responded ? (
-        <Pill tone="green">Responded</Pill>
+        <Pill hue="mint">Responded</Pill>
       ) : f?.draft ? (
-        <Pill tone="blue">Draft</Pill>
+        // Honey — matches Draft/started-not-submitted everywhere else.
+        <Pill hue="honey">Draft</Pill>
       ) : (
-        <Pill tone="grey">No response</Pill>
+        <Pill hue="neutral">No response</Pill>
       );
     }
 
@@ -907,9 +892,9 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             <>
               {Math.round(totals.finalNumericGrade * 10) / 10}
               {shownLetter && (
-                <Tag color="green" className="align-middle m-0 ml-2.5 font-bold">
+                <Pill hue="mint" className="align-middle ml-2.5">
                   {shownLetter}
-                </Tag>
+                </Pill>
               )}
             </>
           ) : (
@@ -992,7 +977,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 <div className="text-sm">
                   <span className="font-semibold text-ink-1">{team.name}</span>
                   {team.teamSets.map(set => (
-                    <span key={set} className="text-xs text-sky-ink">
+                    <span key={set} className="text-xs text-indigo-ink">
                       {' '}
                       · {set}
                     </span>

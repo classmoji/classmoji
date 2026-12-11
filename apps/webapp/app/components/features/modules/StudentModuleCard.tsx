@@ -1,9 +1,9 @@
 import { Fragment } from 'react';
 import { useNavigate } from 'react-router';
-import { Tag } from 'antd';
 import { IconChevronDown, IconChevronRight, type Icon } from '@tabler/icons-react';
 
 import { inAppPageUrl } from '~/components/features/pages';
+import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import { TYPE_META, typeLabel } from './moduleItemMeta';
 import type { ModuleTreeNode } from './ReadOnlyModulesTree';
 
@@ -95,7 +95,7 @@ const StudentModuleCard = ({
         <span className="w-6 text-right tabular-nums text-ink-3 font-semibold">{index + 1}</span>
         <span className="h-5 border-l border-line" />
         <span className="min-w-0 flex-1 truncate font-semibold text-ink-1">{module.title}</span>
-        {isStaff && !module.is_published && <Tag color="orange">Draft</Tag>}
+        {isStaff && !module.is_published && <CourseworkStatusPill status="DRAFT" />}
         <span className="text-xs text-ink-3 whitespace-nowrap">
           {leaves.length} item{leaves.length === 1 ? '' : 's'}
         </span>

@@ -246,6 +246,14 @@ html.dark body {
   overflow-y: hidden;
 }
 
+/* A dialog's layer (`cm-dialog-layer`: ConfirmDialog, the Lexicon page's
+   term dialog) inside the auto-height frame, where "fixed" is the whole tall
+   document: the box goes where the host shows it. */
+:root[data-auto-height] .cm-dialog-layer {
+  align-items: flex-start;
+  padding-top: calc(var(--embed-viewport-top, 0px) + 48px);
+}
+
 /* react-toastify's container is `position: fixed`, pinned to a spot in THIS
    document's own (now very tall) box — not the browser's viewport, which
    the host's own scrolling now carries this box within, the same problem
@@ -354,6 +362,81 @@ html[data-cover-host] .bn-container {
   --eb-text: #e5e5e5;
   --eb-hover-bg: #1e2232;
   --eb-hover-border: #474c62;
+}
+
+/* Pill: the one badge shape (components/ui/Pill.tsx). A copy of `.pill` in
+   packages/ui-components/styles/components.css and the colours it reads from
+   tokens.css, neither of which this app loads: change both together. Named
+   `cm-pill` so a page's own content cannot collide with it. */
+.cm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 10px;
+  border-radius: 9999px;
+  border: none;
+  font-size: 0.7rem;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+.cm-pill-mint {
+  background: oklch(96.5% 0.035 128.7);
+  color: oklch(52% 0.165 139.4);
+}
+.cm-pill-honey {
+  background: oklch(96.49% 0.046 90.9);
+  color: oklch(59% 0.15 72);
+}
+.cm-pill-amber {
+  background: oklch(94.75% 0.032 58.4);
+  color: oklch(55.3% 0.195 38.402);
+}
+.cm-pill-rose {
+  background: oklch(96.15% 0.02 2.3);
+  color: oklch(51.4% 0.222 16.935);
+}
+.cm-pill-indigo {
+  background: oklch(96.49% 0.017 286.1);
+  color: oklch(45.7% 0.24 277.023);
+}
+.cm-pill-orchid {
+  background: oklch(96.45% 0.024 313.1);
+  color: oklch(49.6% 0.285 301.924);
+}
+.cm-pill-neutral {
+  background: #eef1f7;
+  color: #5b6272;
+}
+.dark .cm-pill-mint {
+  background: oklch(78% 0.184 133.5 / 18%);
+  color: oklch(79.23% 0.195 133.5);
+}
+.dark .cm-pill-honey {
+  background: oklch(82% 0.19 85 / 23%);
+  color: oklch(90.5% 0.182 98.111);
+}
+.dark .cm-pill-amber {
+  background: oklch(75% 0.183 55.934 / 15%);
+  color: oklch(83.7% 0.128 66.29);
+}
+.dark .cm-pill-rose {
+  background: oklch(71.2% 0.194 13.428 / 13%);
+  color: oklch(81% 0.117 11.638);
+}
+.dark .cm-pill-indigo {
+  background: oklch(67.3% 0.182 276.935 / 13%);
+  color: oklch(78.5% 0.115 274.713);
+}
+.dark .cm-pill-orchid {
+  background: oklch(71.4% 0.223 305.504 / 13%);
+  color: oklch(82.7% 0.139 306.383);
+}
+.dark .cm-pill-neutral {
+  background: #242839;
+  color: #a4a9b8;
 }
 
 /* The page outline's grays are the Classmoji UI's own (`packages/ui-components/styles/

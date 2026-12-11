@@ -31,7 +31,7 @@ export function StatusBadge({ state, emoji, pct }: StatusBadgeProps) {
     );
   }
   if (state === 'upcoming') {
-    return <span className="chip chip-ghost">Upcoming</span>;
+    return <span className="pill pill-neutral">Upcoming</span>;
   }
   return (
     <span

@@ -2,7 +2,7 @@ import { useNavigate, useParams, Outlet } from 'react-router';
 import { useState } from 'react';
 
 import { IconUserSearch, IconTrash } from '@tabler/icons-react';
-import { Table, Radio, Modal, Tag } from 'antd';
+import { Table, Radio, Modal } from 'antd';
 
 import { authClient } from '@classmoji/auth/client';
 import { rememberImpersonationReturn } from '~/utils/impersonationReturn';
@@ -14,7 +14,7 @@ import {
   RowActionButton,
 } from '~/components';
 import { ClassmojiService, type UngradedChoice as UngradedChoiceValue } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Pill, RolePill } from '@classmoji/ui-components';
 export { action } from './action';
 import FormStaff from './FormStaff';
 import UngradedChoice from './UngradedChoice';
@@ -65,10 +65,14 @@ interface StaffMember {
   has_accepted_invite: boolean;
 }
 
-const ROLE_LABEL: Record<StaffRole, { label: string; color: string }> = {
-  OWNER: { label: 'Owner', color: 'purple' },
-  TEACHER: { label: 'Teacher', color: 'blue' },
-  ASSISTANT: { label: 'Assistant', color: 'cyan' },
+// Owner=Rose, Teacher=Orchid, Assistant=Indigo — rendered via the shared
+// RolePill component, the same role-color system already migrated in the
+// webapp's landing RolePill and apps/admin's own RolePill, not antd's
+// purple/blue/cyan.
+const ROLE_LABEL: Record<StaffRole, { label: string }> = {
+  OWNER: { label: 'Owner' },
+  TEACHER: { label: 'Teacher' },
+  ASSISTANT: { label: 'Assistant' },
 };
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
@@ -311,12 +315,8 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       key: 'role',
       width: 120,
       render: (_: unknown, member: StaffMember) => {
-        const { label, color } = ROLE_LABEL[member.role];
-        return (
-          <Tag color={color} className="font-semibold">
-            {label}
-          </Tag>
-        );
+        const { label } = ROLE_LABEL[member.role];
+        return <RolePill role={member.role} label={label} />;
       },
     },
     {
@@ -358,13 +358,9 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       width: 110,
       render: (_: unknown, member: StaffMember) => {
         return member.has_accepted_invite ? (
-          <Tag color="green" className="font-semibold">
-            Active
-          </Tag>
+          <Pill hue="mint">Active</Pill>
         ) : (
-          <Tag color="orange" className="font-semibold">
-            Pending
-          </Tag>
+          <Pill hue="honey">Pending</Pill>
         );
       },
     },

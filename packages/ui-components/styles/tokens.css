@@ -93,32 +93,61 @@
   /* Flat page background (no gradients). */
   --bg-page: #fafaf9;
 
-  --mint-bg: #e3f3e8;
-  --mint-bord: #c1dfcb;
-  --mint-ink: #1a6b3e;
-  --peach-bg: #fdecea;
-  --peach-bord: #f7cfca;
-  --peach-ink: #8a2a16;
-  --sky-bg: #e6effb;
-  --sky-bord: #c9d9ee;
-  --sky-ink: #1d4f8f;
-  --lilac-bg: #ece9ff;
-  --lilac-bord: #d6d0fa;
-  --lilac-ink: #4a3fbb;
-  --amber-bg: #fbf1dc;
-  --amber-bord: #ead8b1;
-  --amber-ink: #8a5a12;
-  --rose-bg: #fde5ea;
-  --rose-bord: #f5c5d0;
-  --rose-ink: #9a1f3a;
+  /* 2026-12-08: matched exactly to antd's own green Tag preset (outlined
+     variant — green-1/green-3/green-6 from @ant-design/colors), per the
+     Quizzes list page's still-unmigrated "Published" tag, which the user
+     preferred over every prior lime value. Measured live: bg #F6FFED,
+     border #B7EB8F, ink #389E0D — three independently-curated steps of
+     antd's ramp (hue drifts ~129→139° across them), not alpha tints of one
+     base, so bg/bord are flat opaque colors here rather than the usual
+     alpha-over-panel recipe. Dark mode below is NOT part of this match (the
+     reference was light-mode only) and keeps the prior alpha-based values. */
+  --mint-bg: oklch(98.84% 0.025 128.7);
+  --mint-bord: oklch(88.27% 0.131 132.5);
+  --mint-ink: oklch(52% 0.165 139.4); /* antd's green-6, darkened to 4.5:1 on a Pill */
+
+  /* ============ CHIP COLOR SYSTEM (7 hues + Teal) ============
+     Tag swatch = bg + ink + bord (border at Tag's 40%/45% opacity); Pill
+     swatch = bg + ink only (borderless).
+     2026-12-08: light-mode bg/bord below are flat opaque colors, not alpha
+     tints — each is its old alpha value (still named in its comment) blended
+     over --panel (#fff), so it reads pixel-identical on the plain app
+     background while matching Mint's own flat-opaque recipe above (every
+     hue now has the same "solid, not translucent" quality in light mode).
+     This trades the old any-backdrop portability for that consistency: one
+     of these would look wrong, not translucent, over a non-white card.
+     Dark mode (below) is untouched and still genuinely alpha-blended — only
+     Mint's dark block changed, and only light mode needed matching to it.
+     The hue/token/meaning reference table lives in
+     packages/ui-components/DESIGN.md on docs/ui-design-language (this
+     branch doesn't carry that file). */
+  --honey-bg: oklch(96.49% 0.046 90.9); /* was 18% alpha */
+  --honey-bord: oklch(92.44% 0.098 90.5); /* was 40% alpha */
+  --honey-ink: oklch(59% 0.15 72);
+  /* Amber's background stays at its original 15% opacity (both modes,
+     matching the real pre-migration LateChip's bg-orange-500/15) rather
+     than the standard 8%/13% — the lighter standard fill read as too faint
+     against the identical, unchanged orange-700 ink text. */
+  --amber-bg: oklch(94.75% 0.032 58.4); /* was 15% alpha */
+  --amber-bord: oklch(86.15% 0.088 56.2); /* was 40% alpha */
+  --amber-ink: oklch(55.3% 0.195 38.402);
+  --rose-bg: oklch(96.15% 0.02 2.3); /* was 8% alpha */
+  --rose-bord: oklch(81.85% 0.108 4.4); /* was 40% alpha */
+  --rose-ink: oklch(51.4% 0.222 16.935);
+  --indigo-bg: oklch(96.49% 0.017 286.1); /* was 8% alpha */
+  --indigo-bord: oklch(82.79% 0.089 285); /* was 40% alpha */
+  --indigo-ink: oklch(45.7% 0.24 277.023);
+  --orchid-bg: oklch(96.45% 0.024 313.1); /* was 8% alpha */
+  --orchid-bord: oklch(82.64% 0.119 311.1); /* was 40% alpha */
+  --orchid-ink: oklch(49.6% 0.285 301.924);
+  /* Teal — EventChip (calendar) only; never offered for Tag/Role/Status use. */
+  --teal-bg: oklch(97.35% 0.016 187.3); /* was 8% alpha */
+  --teal-bord: oklch(86.76% 0.075 187.5); /* was 40% alpha */
+  --teal-ink: oklch(51.1% 0.096 186.391);
 
   /* Legacy aliases for chips that referenced *-soft/*-ink */
   --mint: var(--mint-ink);
   --mint-soft: var(--mint-bg);
-  --peach: var(--peach-ink);
-  --peach-soft: var(--peach-bg);
-  --sky: var(--sky-ink);
-  --sky-soft: var(--sky-bg);
   --rose: var(--rose-ink);
   --rose-soft: var(--rose-bg);
   --amber: var(--amber-ink);
@@ -197,25 +226,28 @@ html[data-theme='dark'] {
   --accent-soft: #23204a;
   --accent-soft-2: #2e2a5e;
   --accent-ink: #b7b0ff;
-  --mint-bg: #132a1f;
-  --mint-bord: #1f4431;
-  --mint-ink: #6be39b;
-  --peach-bg: #3a1612;
-  --peach-bord: #552520;
-  --peach-ink: #ffab9b;
-  --sky-bg: #112036;
-  --sky-bord: #1e3556;
-  --sky-ink: #8fc0ff;
-  --lilac-bg: #201c3f;
-  --lilac-bord: #342c66;
-  --lilac-ink: #c1b7ff;
-  --amber-bg: #362710;
-  --amber-bord: #523c1b;
-  --amber-ink: #f3c76a;
+  --mint-bg: oklch(83.23% 0.184 133.5 / 18%);
+  --mint-bord: oklch(83.23% 0.184 133.5 / 45%);
+  --mint-ink: oklch(79.23% 0.195 133.5);
+  --honey-bg: oklch(82% 0.19 85 / 23%);
+  --honey-bord: oklch(82% 0.19 85 / 45%);
+  --honey-ink: oklch(90.5% 0.182 98.111);
+  --amber-bg: oklch(75% 0.183 55.934 / 15%);
+  --amber-bord: oklch(75% 0.183 55.934 / 45%);
+  --amber-ink: oklch(83.7% 0.128 66.29);
   --amber-bg-strong: var(--amber-bord);
-  --rose-bg: #3a1222;
-  --rose-bord: #571c36;
-  --rose-ink: #ff9bb8;
+  --rose-bg: oklch(71.2% 0.194 13.428 / 13%);
+  --rose-bord: oklch(71.2% 0.194 13.428 / 45%);
+  --rose-ink: oklch(81% 0.117 11.638);
+  --indigo-bg: oklch(67.3% 0.182 276.935 / 13%);
+  --indigo-bord: oklch(67.3% 0.182 276.935 / 45%);
+  --indigo-ink: oklch(78.5% 0.115 274.713);
+  --orchid-bg: oklch(71.4% 0.223 305.504 / 13%);
+  --orchid-bord: oklch(71.4% 0.223 305.504 / 45%);
+  --orchid-ink: oklch(82.7% 0.139 306.383);
+  --teal-bg: oklch(77.7% 0.152 181.912 / 13%);
+  --teal-bord: oklch(77.7% 0.152 181.912 / 45%);
+  --teal-ink: oklch(85.5% 0.138 181.071);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
 }

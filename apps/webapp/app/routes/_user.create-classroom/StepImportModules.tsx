@@ -332,6 +332,12 @@ const StepImportModules = ({
                           sublabel: 'questions and assignments, without responses',
                         },
                         {
+                          key: 'lexicon',
+                          label: 'Lexicon',
+                          count: sourceClassroom?._count?.lexicon_terms ?? 0,
+                          sublabel: 'terms and definitions; copied pages keep their term marks',
+                        },
+                        {
                           key: 'duplicateTemplates',
                           label: 'Duplicate template repos',
                           count: distinctTemplates,

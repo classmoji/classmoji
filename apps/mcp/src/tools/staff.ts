@@ -106,7 +106,8 @@ function mapStaffError(error: unknown): unknown {
     case 'grader_flag_invalid':
       return new ToolError(
         'invalid_params',
-        'is_grader applies to ASSISTANT and TEACHER only — owners do not join the grading pool'
+        'is_grader applies to ASSISTANT and TEACHER only — owners do not join the grading pool ' +
+          '(they can still be assigned to a submission by hand with grader_assign)'
       );
     case 'ungraded_choice_required': {
       // Refused BEFORE anything is queued: the caller must decide.
@@ -293,8 +294,8 @@ export const staffUpdateTool: ToolDefinition<StaffUpdateArgs> = {
   description:
     'Sets whether a staff member is a grader (is_grader) on their membership at the given role in ' +
     'this classroom. Owner only. Only grader-flagged ASSISTANT and TEACHER members take part in ' +
-    'grader_assign_bulk RANDOM distribution; owners do not join the grading pool, so role:OWNER ' +
-    'is refused here. Because roles are additive, the role argument picks WHICH membership to ' +
+    'grader_assign_bulk RANDOM distribution; owners do not join the grading pool (grader_assign ' +
+    'can still name an owner), so role:OWNER is refused here. Because roles are additive, the role argument picks WHICH membership to ' +
     'update for someone who holds more than one. Identify them by GitHub username; ' +
     'list_teaching_team shows the current staff and their roles.',
   scope: 'write',

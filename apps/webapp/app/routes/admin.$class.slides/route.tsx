@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useFetcher } from 'react-router';
-import { Table, Tag, Select, Switch, Tooltip } from 'antd';
+import { Table, Select, Switch, Tooltip } from 'antd';
 import {
   IconPresentation,
   IconEyeOff,
@@ -23,7 +23,7 @@ import {
 import { classroomForClient } from '~/utils/classroomForClient';
 import { ClassmojiService, isDeckSlide, slideKindLabel, slideLinkHost } from '@classmoji/services';
 import { TableActionButtons, RowActionAnchor, RecentViewers, ButtonNew } from '~/components';
-import { SlideKindChip } from '~/components/features/slides';
+import { SlideKindPill } from '~/components/features/slides';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
@@ -247,22 +247,6 @@ function getSlideStatus(slide: { is_draft: boolean; is_public: boolean }) {
   return 'private';
 }
 
-// Status badge component (currently unused - kept for reference)
-function _StatusBadge({ status }: { status: 'draft' | 'private' | 'public' }) {
-  const config: Record<string, { color: string; icon: typeof IconEyeOff; label: string }> = {
-    draft: { color: 'default', icon: IconEyeOff, label: 'Draft' },
-    private: { color: 'blue', icon: IconLock, label: 'Private' },
-    public: { color: 'green', icon: IconWorld, label: 'Public' },
-  };
-  const { color, icon: Icon, label } = config[status];
-  return (
-    <Tag color={color} className="flex items-center gap-1 w-fit">
-      <Icon size={12} />
-      {label}
-    </Tag>
-  );
-}
-
 export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
   const { slides, org, slidesUrl, slideViewers } = loaderData;
   const fetcher = useFetcher();
@@ -323,7 +307,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
       render: (title: string, record: Slide) => (
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
-            <SlideKindChip label={record.kindLabel} />
+            <SlideKindPill label={record.kindLabel} />
             <a
               href={`${slidesUrl}/${record.id}`}
               target="_blank"

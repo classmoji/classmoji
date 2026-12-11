@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useFetcher, useLocation, useNavigate, useParams, Outlet } from 'react-router';
-import { useCallout } from '@classmoji/ui-components';
-import { Table, Button, Typography, Tag, Space, Popconfirm } from 'antd';
+import { useCallout, Pill, type PillHue } from '@classmoji/ui-components';
+import { Table, Button, Typography, Space, Popconfirm } from 'antd';
 import { IconSend, IconBook, IconTrash } from '@tabler/icons-react';
 import { IconCalendar } from '~/components/ui/display/tablerIcons';
 import {
@@ -568,12 +568,15 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   } satisfies Record<QuizAction, () => Promise<unknown>>);
 };
 
-const STATUS_TAGS: Record<QuizListStatus, { color: string; text: string }> = {
-  PUBLISHED: { color: 'green', text: 'Published' },
-  SCHEDULED: { color: 'blue', text: 'Scheduled' },
-  DRAFT: { color: 'orange', text: 'Draft' },
-  CLOSED: { color: 'default', text: 'Closed' },
-  NO_MODULE: { color: 'red', text: 'No module' },
+// Published=Mint, Scheduled=Indigo, Draft=Honey, Closed=Neutral,
+// No module=Rose — the shared chip color system's hues (components.css),
+// not antd's own green/blue/orange/default/red presets.
+const STATUS_TAGS: Record<QuizListStatus, { hue: PillHue; text: string }> = {
+  PUBLISHED: { hue: 'mint', text: 'Published' },
+  SCHEDULED: { hue: 'indigo', text: 'Scheduled' },
+  DRAFT: { hue: 'honey', text: 'Draft' },
+  CLOSED: { hue: 'neutral', text: 'Closed' },
+  NO_MODULE: { hue: 'rose', text: 'No module' },
 };
 
 export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
@@ -727,10 +730,9 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       sorter: (a: AdminQuiz, b: AdminQuiz) => a.status.localeCompare(b.status),
       render: (status: QuizListStatus, record: AdminQuiz) => {
         const config = STATUS_TAGS[status] ?? STATUS_TAGS.DRAFT;
+        const scheduled = status === 'SCHEDULED';
         return (
-          <Tag color={config.color} className="font-semibold">
-            {status === 'SCHEDULED' ? scheduledLabel(record.releaseAt) : config.text}
-          </Tag>
+          <Pill hue={config.hue}>{scheduled ? scheduledLabel(record.releaseAt) : config.text}</Pill>
         );
       },
     },

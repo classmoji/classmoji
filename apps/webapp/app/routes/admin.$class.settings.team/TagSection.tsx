@@ -1,8 +1,8 @@
 import { useState } from 'react';
 
 import { SettingSection, TableActionButtons } from '~/components';
-import { Input, Table, Tag } from 'antd';
-import { Button, useCallout } from '@classmoji/ui-components';
+import { Input, Table } from 'antd';
+import { Button, Pill, useCallout } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
 
 interface Tag {
@@ -53,7 +53,7 @@ const TagSection = ({ tags }: TagSectionProps) => {
       title: 'Tag',
       dataIndex: 'name',
       width: 200,
-      render: (tag: string) => <Tag>#{tag}</Tag>,
+      render: (tag: string) => <Pill hue="indigo">#{tag}</Pill>,
     },
     {
       title: 'Actions',

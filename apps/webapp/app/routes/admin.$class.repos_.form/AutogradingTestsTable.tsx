@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { Table, Tag } from 'antd';
+import { Table } from 'antd';
 import { IconGripVertical } from '@tabler/icons-react';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import { Pill } from '@classmoji/ui-components';
 import type { AutogradingTestData } from './FormAutogradingTest';
 
 const METHOD_LABELS: Record<string, string> = {
@@ -83,7 +84,7 @@ const AutogradingTestsTable = ({ tests, onEdit, onRemove, onMove }: AutogradingT
       title: 'Method',
       dataIndex: 'method',
       key: 'method',
-      render: (method: string) => <Tag>{METHOD_LABELS[method] ?? method}</Tag>,
+      render: (method: string) => <Pill hue="neutral">{METHOD_LABELS[method] ?? method}</Pill>,
     },
     {
       title: 'Run command',

@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useSortable } from '@dnd-kit/sortable';
 import {
   IconChevronDown,
@@ -94,17 +95,17 @@ export default function FieldCard({
             <IconChevronRight size={15} className="mt-1 shrink-0 text-gray-400" />
           )}
           <span className="min-w-0 flex-1">
-            <span className="mr-2 rounded bg-gray-100 px-1.5 py-0.5 text-[11px] uppercase tracking-wide text-gray-500 dark:bg-gray-700 dark:text-gray-300">
+            <Pill hue="neutral" className="mr-2">
               {meta?.label ?? field.type}
-            </span>
+            </Pill>
             <span className="text-sm text-gray-800 dark:text-gray-100">{summarize(field)}</span>
             {field.required ? <span className="ml-1 text-red-500">*</span> : null}
             {/* Derived from the flag alone: nothing records which preset, if
                 any, a question came from. */}
             {isIdentityQuestion(field) ? (
-              <span className="ml-2 whitespace-nowrap rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-medium text-violet-800 dark:bg-violet-900 dark:text-violet-200">
+              <Pill hue="orchid" className="ml-2">
                 Identity question
-              </span>
+              </Pill>
             ) : null}
           </span>
         </button>

@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { motion, useReducedMotion } from 'framer-motion';
 import { IconClipboardList, IconExternalLink, IconRotate } from '@tabler/icons-react';
 import type { StudentCourseworkRow } from '@classmoji/services';
+import { Pill } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import SegmentedControl from '~/components/ui/SegmentedControl';
@@ -20,10 +21,7 @@ import { formatDeadline } from './formatDeadline';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { extensionNote } from './extensionNote';
 
-const NOTE_TONE = {
-  info: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300',
-  good: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
-} as const;
+const NOTE_HUE = { info: 'indigo', good: 'mint' } as const;
 
 /** The Current / Completed split: a done row is submitted, completed or closed. */
 export type AssignmentStatus = 'current' | 'completed';
@@ -302,7 +300,7 @@ const AssignmentsTabsCard = ({
                 <tr className="border-b border-line">
                   <th className="text-left px-4 py-3 font-semibold">Assignment</th>
                   <th className="text-left px-4 py-3 font-semibold w-48">Status</th>
-                  <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-24">
+                  <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-40">
                     {gradeColumnLabel}
                   </th>
                   {showGraders && (
@@ -421,16 +419,8 @@ const AssignmentsTabsCard = ({
                             ) : (
                               <CourseworkStatusPill status={row.status} />
                             )}
-                            {isLate && (
-                              <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300">
-                                {row.numLateHours}h late
-                              </span>
-                            )}
-                            {row.missing && (
-                              <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-red-500/15 text-red-700 dark:text-red-300">
-                                Missing
-                              </span>
-                            )}
+                            {isLate && <Pill hue="amber">{row.numLateHours}h late</Pill>}
+                            {row.missing && <Pill hue="rose">Missing</Pill>}
                           </div>
                         )}
                       </td>
@@ -441,15 +431,9 @@ const AssignmentsTabsCard = ({
                           row.gradesReleasedState === null ? (
                             <Dash />
                           ) : (
-                            <span
-                              className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full ${
-                                row.gradesReleasedState === 'RELEASED'
-                                  ? 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]'
-                                  : 'bg-stone-500/15 text-stone-600 dark:bg-stone-400/15 dark:text-stone-300'
-                              }`}
-                            >
+                            <Pill hue={row.gradesReleasedState === 'RELEASED' ? 'mint' : 'neutral'}>
                               {row.gradesReleasedState === 'RELEASED' ? 'Released' : 'Hidden'}
-                            </span>
+                            </Pill>
                           )
                         ) : repo ? (
                           <div className="flex items-center gap-1">
@@ -518,13 +502,7 @@ const AssignmentsTabsCard = ({
                                 ? dayjs(row.deadline).format('ddd MMM D, h:mm A')
                                 : formatDeadline(row.deadline, tab)}
                             </span>
-                            {note && (
-                              <span
-                                className={`text-xs font-medium px-2 py-0.5 rounded-md ${NOTE_TONE[note.tone]}`}
-                              >
-                                {note.text}
-                              </span>
-                            )}
+                            {note && <Pill hue={NOTE_HUE[note.tone]}>{note.text}</Pill>}
                           </div>
                         ) : (
                           <Dash />

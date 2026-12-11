@@ -9,13 +9,18 @@
  *
  * A reference is changed ONLY when it has an exact known shape AND its id is
  * one the import copies (and, where the shape names a classroom, that
- * classroom is the source). Everything else stays byte for byte: a link into
- * another classroom, an item past the plan limit, a uuid in prose or in code.
+ * classroom is the source). The one shape without an id is a classroom-level
+ * screen of the source (`/student/<sourceSlug>/calendar`), which is repointed
+ * at the target's slug. Everything else stays byte for byte: a link into
+ * another classroom, an item past the plan limit, a screen that takes an id
+ * the import does not map, a uuid in prose or in code.
  *
  * Read by `cloneContentRepo` (packages/tasks) in its one per-file pass, after
  * the repo-URL and media rewrites.
  */
 import { remapPageReferences } from '@classmoji/page-schema/references';
+import { isTermId, remapTermMarks, termIdsInBlocks } from '@classmoji/utils';
+import { parseBlocksStrict } from './pageContentJson.ts';
 
 export interface ImportLinkContext {
   /**
@@ -35,6 +40,17 @@ export interface ImportLinkContext {
   pages: ReadonlyMap<string, string>;
   /** Source slide id → the target slide's id (lowercase uuids). */
   slides: ReadonlyMap<string, string>;
+  /**
+   * Source lexicon term id → the term the copy's marks name (lowercase
+   * uuids). Set, every page's term marks are rewritten: a mark naming a term
+   * in it is repointed, every other mark (a term not copied, a malformed
+   * value) is dropped and its text kept, since a term id resolves only in its
+   * own classroom. Empty drops every mark (pages copied without the lexicon,
+   * or from a source with no terms).
+   * Absent: marks are pushed as they were (a job made before the lexicon was
+   * copied).
+   */
+  terms?: ReadonlyMap<string, string>;
 }
 
 const UUID_SOURCE = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
@@ -43,6 +59,33 @@ const UUID_SCAN_RE = new RegExp(UUID_SOURCE, 'g');
 
 /** The webapp's role namespaces that carry `/<role>/<slug>/pages/<id>`. */
 const ROLE_PREFIXES = new Set(['student', 'assistant', 'teacher', 'admin']);
+/**
+ * The webapp's classroom-level screens that name no item:
+ * `/<role>/<slug>/<screen>`. A link to one of these in the source classroom
+ * (a "see the calendar" link on a welcome page) means the same screen of the
+ * class it now sits in. A screen that takes an id (a quiz, a module, a
+ * repository, a student) is not here: the import has no map for those ids.
+ */
+const CLASSROOM_SCREENS = new Set([
+  'assignments',
+  'ask-moji',
+  'calendar',
+  'dashboard',
+  'forms',
+  'grades',
+  'grading',
+  'modules',
+  'pages',
+  'quizzes',
+  'regrade-requests',
+  'repos',
+  'settings',
+  'slides',
+  'staff',
+  'students',
+  'teams',
+  'tokens',
+]);
 /** The slides app's per-deck routes: `/<slideId>/<action>`. */
 const DECK_ACTIONS = new Set(['present', 'speaker', 'follow', 'download']);
 
@@ -130,6 +173,16 @@ function remapPath(path: string, ctx: ImportLinkContext): string | null {
     if (next) return build([segs[0], ctx.targetSlug, 'pages', next]);
   }
 
+  // Classroom screens: /<role>/<slug> and /<role>/<slug>/<screen>, no id.
+  if (
+    slugged &&
+    (segs.length === 2 || (segs.length === 3 && CLASSROOM_SCREENS.has(segs[2]))) &&
+    ROLE_PREFIXES.has(segs[0]) &&
+    segs[1] === ctx.sourceSlug
+  ) {
+    return build([segs[0], ctx.targetSlug, ...segs.slice(2)]);
+  }
+
   // Decks: /<slideId>, /<slideId>/<action>.
   if (segs.length === 1) {
     const next = mapped(ctx.slides, segs[0]);
@@ -165,6 +218,9 @@ function remapQuery(query: string, ctx: ImportLinkContext): string | null {
  * Scheme, host, hash and the rest of the query are kept as they were. Shapes:
  * - `/<sourceSlug>/pages/<pageId>`, `/<sourceSlug>/<pageId>` (pages app) and
  *   `/(student|assistant|teacher|admin)/<sourceSlug>/pages/<pageId>`
+ * - `/(student|assistant|teacher|admin)/<sourceSlug>` and
+ *   `/(student|…|admin)/<sourceSlug>/<screen>` for a screen in
+ *   `CLASSROOM_SCREENS` (calendar, dashboard, modules, …): no id, only the slug
  * - `/<slideId>` and `/<slideId>/(present|speaker|follow|download)`
  * - a `slideId=<slideId>` query parameter
  * Only a relative URL (no scheme, no `//host`) or one on `ctx.ownHosts` is
@@ -310,12 +366,24 @@ export function importLinkFileKind(repoPath: string): ImportLinkFileKind | null 
   return null;
 }
 
+/** A `"term"` key in JSON text: the cheap gate before parsing a page for its marks. */
+const TERM_KEY_RE = /"term"\s*:/;
+
 /** Does the text name any id the import copies? The cheap gate before parsing. */
 function mentionsMappedId(text: string, ctx: ImportLinkContext): boolean {
   if (ctx.pages.size === 0 && ctx.slides.size === 0) return false;
   for (const match of text.matchAll(UUID_SCAN_RE)) {
     const id = match[0].toLowerCase();
     if (ctx.pages.has(id) || ctx.slides.has(id)) return true;
+  }
+  return false;
+}
+
+/** Whether `text` may name a screen of the source classroom (`/student/<sourceSlug>…`). */
+function mentionsSourceScreen(text: string, ctx: ImportLinkContext): boolean {
+  if (ctx.sourceSlug === '' || ctx.targetSlug === '') return false;
+  for (const role of ROLE_PREFIXES) {
+    if (text.includes(`/${role}/${ctx.sourceSlug}`)) return true;
   }
   return false;
 }
@@ -349,8 +417,14 @@ function rewritePageContent(text: string, ctx: ImportLinkContext): string | null
     pageId: id => mapped(ctx.pages, id),
     url: href => remapInternalUrl(href, ctx),
   });
-  if (!result.changed) return null;
-  const next = isObject(parsed) ? { ...parsed, blocks: result.blocks } : result.blocks;
+  const terms = ctx.terms;
+  const marks = terms
+    ? remapTermMarks(result.blocks, raw =>
+        isTermId(raw) ? (terms.get(raw.toLowerCase()) ?? null) : null
+      )
+    : { blocks: result.blocks, changed: false };
+  if (!result.changed && !marks.changed) return null;
+  const next = isObject(parsed) ? { ...parsed, blocks: marks.blocks } : marks.blocks;
   return stringifyLike(text, next);
 }
 
@@ -419,8 +493,9 @@ function rewriteDeckJson(text: string, ctx: ImportLinkContext): string | null {
  * or nothing in it changed (write nothing then).
  *
  * - `pages/<slug>/content.json`: the blocks, through `remapPageReferences`
- *   (raw JSON: never `parsePageContent`, which normalises code blocks),
- *   written back with the file's own indent and trailing newline.
+ *   (raw JSON: never `parsePageContent`, which normalises code blocks), and
+ *   with `ctx.terms` set their term marks through `remapTermMarks`, written
+ *   back with the file's own indent and trailing newline.
  * - `slides/<slug>/deck.json`: each slide's `html` and `notes` (HTML) and the
  *   string values of its `attrs`, parsed, never regexed in the escaped JSON
  *   text.
@@ -433,7 +508,10 @@ export function rewriteImportedLinks(
   ctx: ImportLinkContext
 ): string | null {
   const kind = importLinkFileKind(repoPath);
-  if (!kind || !mentionsMappedId(text, ctx)) return null;
+  if (!kind) return null;
+  // A page is also read for its term marks when the context carries terms.
+  const marked = kind === 'page-content' && ctx.terms !== undefined && TERM_KEY_RE.test(text);
+  if (!marked && !mentionsMappedId(text, ctx) && !mentionsSourceScreen(text, ctx)) return null;
   switch (kind) {
     case 'page-content':
       return rewritePageContent(text, ctx);
@@ -441,5 +519,24 @@ export function rewriteImportedLinks(
       return rewriteDeckJson(text, ctx);
     case 'deck-html':
       return rewriteHtmlUrlAttributes(text, ctx);
+  }
+}
+
+/**
+ * The term ids a pushed page document marks (`termIdsInBlocks` over its
+ * blocks, the `{ blocks }` wrapper or a bare array, read by
+ * `parseBlocksStrict`), as written. None for text that is not a page
+ * document, and none for one too deeply nested to walk: never throws. What
+ * the import records as the copied page's term uses.
+ */
+export function termIdsInPageContent(text: string): string[] {
+  if (!TERM_KEY_RE.test(text)) return [];
+  const blocks = parseBlocksStrict(text);
+  if (!blocks) return [];
+  try {
+    return termIdsInBlocks(blocks);
+  } catch {
+    // Nested past the stack: no uses, and the page is copied as it is.
+    return [];
   }
 }

@@ -20,7 +20,10 @@ import {
   deriveSaveMergeReport,
   deriveSaveConflict,
   isCodeFallbackRefusal,
-  saveTooLargeNotice,
+  isTermMarkRefusal,
+  saveRefusalNotice,
+  saveStart,
+  termRecoveryBaseline,
   type SaveBaseline,
   type SaveFetcherData,
 } from '../../app/routes/$classroomSlug.$pageId/saveState.ts';
@@ -108,23 +111,70 @@ test.describe('isCodeFallbackRefusal (P9)', () => {
   });
 });
 
-// ─── A save refused for its size shows the server's sentence ─────────────────
+// ─── A save refused for its size or content shows the server's sentence ──────
 
-test.describe('saveTooLargeNotice', () => {
+test.describe('saveRefusalNotice', () => {
   const SENTENCE = 'This page is larger than the 4 MB a page can hold.';
 
   test('the sentence of a save refused for its size', () => {
-    expect(saveTooLargeNotice({ error: SENTENCE, tooLarge: true })).toBe(SENTENCE);
+    expect(saveRefusalNotice({ error: SENTENCE, tooLarge: true })).toBe(SENTENCE);
   });
 
   test('nothing for any other failure, a fallback in flight, or success', () => {
     // A failure without the flag keeps the header's status alone: its text
     // comes from wherever the save failed.
-    expect(saveTooLargeNotice({ error: 'Request failed' })).toBeNull();
-    expect(saveTooLargeNotice({ error: 'x', code: 'OPS_MALFORMED' })).toBeNull();
-    expect(saveTooLargeNotice({ conflict: true, message: 'changed' })).toBeNull();
-    expect(saveTooLargeNotice({ tooLarge: true })).toBeNull();
-    expect(saveTooLargeNotice({ success: true, sha: 'sha-1' })).toBeNull();
-    expect(saveTooLargeNotice(undefined)).toBeNull();
+    expect(saveRefusalNotice({ error: 'Request failed' })).toBeNull();
+    expect(saveRefusalNotice({ error: 'x', code: 'OPS_MALFORMED' })).toBeNull();
+    expect(saveRefusalNotice({ conflict: true, message: 'changed' })).toBeNull();
+    expect(saveRefusalNotice({ tooLarge: true })).toBeNull();
+    expect(saveRefusalNotice({ success: true, sha: 'sha-1' })).toBeNull();
+    expect(saveRefusalNotice(undefined)).toBeNull();
+  });
+
+  test('the sentence of a save refused for a lexicon term mark, never a fallback', () => {
+    const refused = {
+      error: 'Nothing was saved: lexicon terms cannot be written.',
+      notWritable: true,
+    };
+    expect(saveRefusalNotice(refused)).toBe(refused.error);
+    // No code: the editor does not retry it as a whole-document save.
+    expect(isCodeFallbackRefusal(refused)).toBe(false);
+    expect(saveRefusalNotice({ notWritable: true })).toBeNull();
+  });
+
+  test('a term-mark refusal is the one the editor first offers to repair', () => {
+    expect(isTermMarkRefusal({ error: 'x', notWritable: true })).toBe(true);
+    // Size, a fallback in flight, a conflict, success: not one.
+    expect(isTermMarkRefusal({ error: 'x', tooLarge: true })).toBe(false);
+    expect(isTermMarkRefusal({ error: 'x', notWritable: true, code: 'OPS_MALFORMED' })).toBe(false);
+    expect(isTermMarkRefusal({ conflict: true })).toBe(false);
+    expect(isTermMarkRefusal({ success: true })).toBe(false);
+    expect(isTermMarkRefusal(undefined)).toBe(false);
+  });
+});
+
+test.describe('saveStart (a save with nothing to post)', () => {
+  const saved: SaveBaseline = { sha: 'sha-1', content: '[{"id":"a"}]' };
+
+  test('the saved document again (the marks a refused save added taken off): the page reads as saved', () => {
+    expect(saveStart(saved, '[{"id":"a"}]', false)).toBe('saved');
+  });
+
+  test('the saved document again while a save is on its way: nothing posted, that answer decides', () => {
+    expect(saveStart(saved, '[{"id":"a"}]', true)).toBe('wait');
+  });
+
+  test('other changes remain, or there is no baseline yet: post', () => {
+    expect(saveStart(saved, '[{"id":"a"},{"id":"b"}]', false)).toBe('post');
+    expect(saveStart(saved, '[{"id":"a"},{"id":"b"}]', true)).toBe('post');
+    expect(saveStart(null, '[]', false)).toBe('post');
+  });
+});
+
+test.describe('termRecoveryBaseline', () => {
+  test("the baseline's blocks, or null when there is none", () => {
+    expect(termRecoveryBaseline({ sha: 'sha-1', content: '[{"id":"a"}]' })).toEqual([{ id: 'a' }]);
+    expect(termRecoveryBaseline({ sha: null, content: '[]' })).toEqual([]);
+    expect(termRecoveryBaseline(null)).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import {
   DndContext,
   KeyboardSensor,
@@ -127,9 +128,7 @@ function SortableInnerField({
           >
             <IconGripVertical size={14} />
           </button>
-          <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">
-            {metaFor(field.type)?.label ?? field.type}
-          </span>
+          <Pill hue="neutral">{metaFor(field.type)?.label ?? field.type}</Pill>
         </div>
         <button
           type="button"

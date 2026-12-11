@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { WarningOutlined } from '@ant-design/icons';
 
 import { SettingSection, Emoji } from '~/components';
-import { Button, useCallout } from '@classmoji/ui-components';
+import { Button, useCallout, Pill } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
@@ -411,9 +411,9 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-ink-0">Emoji Mappings</span>
-                <span className="text-xs text-ink-3 bg-nav-hover px-2 py-0.5 rounded-full tabular-nums">
+                <Pill hue="neutral" className="tabular-nums">
                   {emojiMappings?.length || 0}
-                </span>
+                </Pill>
               </div>
               <div className="flex items-center gap-2">
                 <Select

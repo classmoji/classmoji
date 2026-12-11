@@ -6,6 +6,7 @@ import { IconAdjustmentsHorizontal, IconDownload, IconSearch } from '@tabler/ico
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
 import { mean } from 'simple-statistics';
+import { Pill } from '@classmoji/ui-components';
 
 import { UserThumbnailView, DisclosureChevronButton } from '~/components';
 import GradeSettings from './GradeSettings';
@@ -335,23 +336,6 @@ const useRemembered = <T extends string>(key: string, initial: T, allowed: reado
 const LATE_TINT = 'bg-amber-50 dark:bg-amber-950/30';
 const MISSING_TINT = 'bg-red-50 dark:bg-red-950/30';
 
-const Chip = ({
-  tone,
-  children,
-}: {
-  tone: 'blue' | 'red' | 'amber' | 'grey' | 'violet';
-  children: React.ReactNode;
-}) => {
-  const cls = {
-    violet: 'text-violet-700 dark:text-violet-300',
-    blue: 'text-sky-700 dark:text-sky-300',
-    red: 'text-red-700 dark:text-red-300',
-    amber: 'text-amber-700 dark:text-amber-300',
-    grey: 'text-ink-3',
-  }[tone];
-  return <span className={`text-xs font-semibold whitespace-nowrap ${cls}`}>{children}</span>;
-};
-
 /**
  * The gradebook: students as rows, one column per published assignment
  * grouped under its module, each module closing with its own total, and the
@@ -630,7 +614,7 @@ const GradesTable = (props: GradesTableProps) => {
           body: (
             <span className="inline-flex items-center gap-1.5">
               {cell.body}
-              <Chip tone="grey">waived</Chip>
+              <Pill hue="orchid">Waived</Pill>
             </span>
           ),
           tint: cell.tint,
@@ -645,7 +629,10 @@ const GradesTable = (props: GradesTableProps) => {
     const item = quizItemOf(student, assignment.id);
     if (item?.counts_as_zero) {
       // Counts 0 in the totals; a running attempt past the deadline is one too.
-      return { body: <Chip tone="red">Missing</Chip>, tint: MISSING_TINT };
+      return {
+        body: <Pill hue="rose">Missing</Pill>,
+        tint: MISSING_TINT,
+      };
     }
     const value = item ? gradedItemValue(item) : null;
     if (item && value !== null) {
@@ -664,17 +651,17 @@ const GradesTable = (props: GradesTableProps) => {
     }
     if (!item && opensLater(assignment)) {
       return {
-        body: <Chip tone="grey">Opens {dayjs(assignment.release_at).format('MMM D')}</Chip>,
+        body: <Pill hue="indigo">Opens {dayjs(assignment.release_at).format('MMM D')}</Pill>,
         tint: '',
       };
     }
     const q = activity.quiz[assignment.id]?.[student.id];
     const body = !q ? (
-      <Chip tone="grey">Not attempted</Chip>
+      <Pill hue="neutral">Not attempted</Pill>
     ) : !q.completed ? (
-      <Chip tone="blue">In progress</Chip>
+      <Pill hue="indigo">In progress</Pill>
     ) : q.emoji === null ? (
-      <span className="font-semibold">Completed</span>
+      <Pill hue="mint">Completed</Pill>
     ) : (
       <QuizGradeEmoji emoji={q.emoji} orphaned={q.orphaned === true} />
     );
@@ -694,7 +681,7 @@ const GradesTable = (props: GradesTableProps) => {
           className="hover:underline underline-offset-2"
           data-testid="gradebook-quiz-regrade"
         >
-          <Chip tone="violet">Regrade</Chip>
+          <Pill hue="indigo">Regrade</Pill>
         </Link>
       ) : null;
       const cell = href ? (
@@ -717,9 +704,9 @@ const GradesTable = (props: GradesTableProps) => {
     if (assignment.type === 'FORM') {
       const f = activity.form[assignment.id]?.[student.id];
       return f?.submitted ? (
-        <Chip tone="grey">Responded</Chip>
+        <Pill hue="mint">Responded</Pill>
       ) : (
-        <Chip tone="grey">No response</Chip>
+        <Pill hue="neutral">No response</Pill>
       );
     }
     const hit = findSubmissionWithRepo(student, assignment.id);
@@ -746,7 +733,7 @@ const GradesTable = (props: GradesTableProps) => {
         );
       body = regradeOpen ? (
         <span className="inline-flex items-center gap-1.5">
-          <Chip tone="violet">Regrade ·</Chip>
+          <Pill hue="indigo">Regrade ·</Pill>
           {grade}
         </span>
       ) : (
@@ -757,23 +744,25 @@ const GradesTable = (props: GradesTableProps) => {
         body = (
           <span className="inline-flex items-center gap-1.5">
             {body}
-            <Chip tone="grey">waived</Chip>
+            <Pill hue="orchid">Waived</Pill>
           </span>
         );
     } else if (regradeOpen) {
-      body = <Chip tone="violet">Regrade</Chip>;
+      body = <Pill hue="indigo">Regrade</Pill>;
     } else if (isSubmitted(sub)) {
       body = (
-        <Chip tone={isLate(sub) ? 'amber' : 'blue'}>
+        <Pill hue={isLate(sub) ? 'amber' : 'indigo'}>
           {isLate(sub) ? 'Late · to grade' : 'To grade'}
-        </Chip>
+        </Pill>
       );
       if (isLate(sub)) tint = LATE_TINT;
     } else if (sub.should_be_zero) {
-      body = <Chip tone="red">Missing</Chip>;
+      body = <Pill hue="rose">Missing</Pill>;
       tint = MISSING_TINT;
     } else {
-      body = <Chip tone="grey">Not submitted</Chip>;
+      // Honey everywhere "Not submitted" shows — see RepositoryAssignmentStatus.tsx,
+      // SubmissionPanel.tsx and CourseworkTags.tsx's same convention.
+      body = <Pill hue="honey">Not submitted</Pill>;
     }
 
     // Grade right here with the same picker and API as the assignment page.
@@ -864,7 +853,7 @@ const GradesTable = (props: GradesTableProps) => {
                   className="cursor-pointer hover:underline underline-offset-2"
                   data-testid="gradebook-column-start"
                 >
-                  <Chip tone="blue">{pending} to grade · Start</Chip>
+                  <Pill hue="indigo">{pending} to grade · Start</Pill>
                 </button>
               </span>
             )}
@@ -1059,13 +1048,9 @@ const GradesTable = (props: GradesTableProps) => {
           if (!letter) return <span className="text-ink-4">–</span>;
           return (
             <Tooltip title={override ? `Students see the override, ${override}` : undefined}>
-              <span
-                className={`px-1.5 py-0.5 rounded text-[11px] font-bold bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 ${
-                  override ? 'line-through opacity-50' : ''
-                }`}
-              >
+              <Pill hue="mint" className={override ? 'line-through opacity-50' : undefined}>
                 {letter}
-              </span>
+              </Pill>
             </Tooltip>
           );
         },
@@ -1324,9 +1309,9 @@ const GradesTable = (props: GradesTableProps) => {
         <div className="flex items-center gap-3 shrink-0">
           <h1 className="text-lg font-semibold text-ink-1">Gradebook</h1>
           {(searchQuery || rowFilter !== 'all') && (
-            <span className="text-xs text-ink-3 bg-nav-hover px-2.5 py-1 rounded-full">
+            <Pill hue="neutral">
               {rows.length} of {viewRows.length}
-            </span>
+            </Pill>
           )}
         </div>
         <div className="flex items-center gap-3 justify-end min-w-0">

@@ -41,6 +41,8 @@ export interface ImportableClassroom {
     /** Its `GitOrganization` row id, compared with the new classroom's. */
     id?: string;
     login: string;
+    /** Its provider (`GITHUB` / `GITLAB`): whose installation reads a template. */
+    provider?: string;
     avatar_url?: string | null;
     [key: string]: unknown;
   } | null;
@@ -62,6 +64,7 @@ export interface ImportableClassroom {
     calendar_events: number;
     emoji_mappings: number;
     letter_grade_mappings: number;
+    lexicon_terms?: number;
   };
 }
 
@@ -83,6 +86,11 @@ export interface ImportSelections {
   modules: boolean;
   /** Copy each form's definition and assignment (never its responses). */
   forms: boolean;
+  /**
+   * Copy the lexicon's terms ("Know it" ticks stay behind). Without it, the
+   * copied pages' term marks are dropped and their words kept.
+   */
+  lexicon: boolean;
   /** Copy each imported repo's template into this org as a private repo. */
   duplicateTemplates: boolean;
 }

@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { ConfigProvider, Drawer, Button, Tag, Card, Progress, Collapse, theme, Empty } from 'antd';
+import { ConfigProvider, Drawer, Button, Card, Progress, Collapse, theme, Empty } from 'antd';
 import { IconX, IconUserSearch, IconClock } from '@tabler/icons-react';
 
 import { useRouteDrawer, useDarkMode } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Pill, RolePill } from '@classmoji/ui-components';
 import { StatsCard, Emoji } from '~/components';
 import UserAvatar from '~/components/shared/UserAvatar';
 import { mayViewAs, requireClassroomAdmin } from '~/utils/routeAuth.server';
@@ -207,9 +207,9 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
         label: (
           <div className="flex items-center justify-between w-full pr-4">
             <span className="font-medium">{repository.name}</span>
-            <Tag color={gradedCount === totalCount ? 'green' : 'orange'}>
+            <Pill hue={gradedCount === totalCount ? 'mint' : 'honey'}>
               {gradedCount}/{totalCount} graded
-            </Tag>
+            </Pill>
           </div>
         ),
         children: (
@@ -225,14 +225,14 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
                 </div>
                 <div className="flex items-center gap-2 ml-2">
                   {assignment.isGraded ? (
-                    <Tag color="green" className="flex items-center gap-1">
+                    <Pill hue="mint">
                       <Emoji emoji={assignment.gradeEmoji ?? ''} fontSize={16} />
-                    </Tag>
+                    </Pill>
                   ) : (
-                    <Tag color="orange" className="flex items-center gap-1">
+                    <Pill hue="honey">
                       <IconClock size={12} />
                       Needs Grading
-                    </Tag>
+                    </Pill>
                   )}
                 </div>
               </div>
@@ -287,15 +287,16 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
                 <h3 className="text-lg font-semibold">{staffMember.name}</h3>
                 <p className="text-gray-500">@{staffMember.login}</p>
                 <div className="flex gap-2 mt-2">
-                  <Tag color={membership.role === 'TEACHER' ? 'blue' : 'cyan'}>
-                    {membership.role === 'TEACHER' ? 'Teacher' : 'Assistant'}
-                  </Tag>
+                  <RolePill
+                    role={membership.role === 'TEACHER' ? 'TEACHER' : 'ASSISTANT'}
+                    label={membership.role === 'TEACHER' ? 'Teacher' : 'Assistant'}
+                  />
                   {membership?.has_accepted_invite !== false ? (
-                    <Tag color="green">Active</Tag>
+                    <Pill hue="mint">Active</Pill>
                   ) : (
-                    <Tag color="orange">Pending</Tag>
+                    <Pill hue="honey">Pending</Pill>
                   )}
-                  {membership?.is_grader && <Tag color="blue">Grader</Tag>}
+                  {membership?.is_grader && <Pill hue="indigo">Grader</Pill>}
                 </div>
               </div>
             </div>

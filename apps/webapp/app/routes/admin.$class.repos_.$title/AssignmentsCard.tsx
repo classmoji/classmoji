@@ -1,5 +1,5 @@
-import { Tag } from 'antd';
 import dayjs from 'dayjs';
+import { Pill } from '@classmoji/ui-components';
 import {
   ASSIGNMENT_TYPE_META,
   type AssignmentRowData,
@@ -86,9 +86,9 @@ const AssignmentsCard = ({
                 <span className="text-xs text-ink-2 whitespace-nowrap">Grades released</span>
               )
             )}
-            <Tag color={a.is_published ? 'green' : 'orange'} className="m-0 shrink-0 font-medium">
+            <Pill hue={a.is_published ? 'mint' : 'honey'} className="shrink-0">
               {a.is_published ? 'Published' : 'Draft'}
-            </Tag>
+            </Pill>
             {canEdit && <TableActionButtons onEdit={() => onEdit(a)} />}
           </div>
         ))

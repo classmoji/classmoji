@@ -36,7 +36,10 @@ vi.mock('~/utils/helpers', () => ({
 vi.mock('~/utils/classroomProFlag.server', () => ({
   quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisibleOrThrow(...a),
 }));
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
+  useCallout: () => ({ show: vi.fn() }),
+}));
 vi.mock('~/hooks', () => ({
   useRouteDrawer: () => ({ opened: true, close: vi.fn() }),
   useDarkMode: () => ({ isDarkMode: false }),

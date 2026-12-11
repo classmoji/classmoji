@@ -2,7 +2,7 @@
    Moved verbatim from apps/webapp/app/styles/global.css.
 
    These back the class-only shells in ../src (Button -> .btn/.btn-primary/
-   .btn-danger, Card -> .card, Chip -> .chip). Import this wherever those are
+   .btn-danger, Card -> .card, Pill -> .pill). Import this wherever those are
    used or they render unstyled. Depends on ./tokens.css. */
 
 /* Card — the one real card/panel look */
@@ -13,97 +13,157 @@
   box-shadow: var(--shadow-card);
 }
 
-/* Chip — uppercase label */
-.chip {
+/* Pill: the one badge shape, for every status, role, type and count label.
+   Fully rounded, no border, its content's own case. `.pill` + `.pill-<hue>`;
+   in React use `Pill`. Pages cannot load this file and keeps its own copy
+   (`.cm-pill`, apps/pages/app/styles/tailwind.css): change both together. */
+.pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  border: 1px solid transparent;
+  padding: 1px 10px;
+  border-radius: 9999px;
+  border: none;
+  font-size: 0.7rem;
+  font-weight: 400;
   line-height: 1.6;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
   font-family: var(--font-sans);
 }
-.chip-quiz {
-  background: var(--mint-bg);
-  color: var(--mint-ink);
-  border-color: var(--mint-bord);
-}
-.chip-asgn {
-  background: var(--peach-bg);
-  color: var(--peach-ink);
-  border-color: var(--peach-bord);
-}
-.chip-lect {
-  background: var(--sky-bg);
-  color: var(--sky-ink);
-  border-color: var(--sky-bord);
-}
-.chip-proj {
-  background: var(--rose-bg);
-  color: var(--rose-ink);
-  border-color: var(--rose-bord);
-}
-.chip-mod {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border-color: var(--accent-soft-2);
-}
-.chip-lab {
-  background: var(--sky-bg);
-  color: var(--sky-ink);
-  border-color: var(--sky-bord);
-}
-.chip-late {
-  background: var(--rose-bg);
-  color: var(--rose-ink);
-  border-color: var(--rose-bord);
-}
-.chip-done {
-  background: var(--mint-bg);
-  color: var(--mint-ink);
-  border-color: var(--mint-bord);
-}
-.chip-locked {
+.pill-neutral {
   background: var(--chip-neutral-bg);
   color: var(--chip-neutral-ink);
-  border-color: var(--chip-neutral-border);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
 }
-.chip-upcoming {
-  background: var(--chip-neutral-bg);
-  color: var(--chip-neutral-ink);
-  border-color: var(--chip-neutral-border);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
+.pill-honey {
+  background: var(--honey-bg);
+  color: var(--honey-ink);
 }
-.chip-inprog {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border-color: var(--accent-soft-2);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
+/* --mint-bg reads almost white without a border, so Mint's fill is a touch
+   darker here. */
+.pill-mint {
+  background: oklch(96.5% 0.035 128.7);
+  color: var(--mint-ink);
 }
-.chip-submitted {
+html.dark .pill-mint {
+  background: oklch(78% 0.184 133.5 / 18%);
+}
+.pill-amber {
   background: var(--amber-bg);
   color: var(--amber-ink);
-  border-color: var(--amber-bord);
-  text-transform: none;
-  font-weight: 500;
-  letter-spacing: 0;
 }
-.chip-ghost {
-  background: var(--chip-neutral-bg);
+.pill-rose {
+  background: var(--rose-bg);
+  color: var(--rose-ink);
+}
+.pill-indigo {
+  background: var(--indigo-bg);
+  color: var(--indigo-ink);
+}
+.pill-orchid {
+  background: var(--orchid-bg);
+  color: var(--orchid-ink);
+}
+/* Teal is the calendar's alone (event types), so `Pill` does not offer it. */
+.pill-teal {
+  background: var(--teal-bg);
+  color: var(--teal-ink);
+}
+
+/* A pill that is clicked: a filter, a suggestion. Neutral at rest, Indigo when
+   chosen; taller than a badge so it is easier to hit. */
+.pill-button {
+  padding: 3px 12px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: filter 150ms;
+}
+.pill-button:hover {
+  filter: brightness(0.96);
+}
+html.dark .pill-button:hover {
+  filter: brightness(1.2);
+}
+.pill-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.pill-button:disabled {
+  cursor: default;
+}
+
+/* Event-type colors (calendar: EventCard's fill/border/text and the drag
+   preview; the legend and the event-type pickers use the
+   `.pill-<hue>` classes instead, see `getEventTypePillClass`).
+   calendar/utils.ts used to build Tailwind arbitrary-value
+   classes at runtime (`bg-[${hueVar}]`) from a lookup table — Tailwind's JIT
+   scanner never sees that string as a literal anywhere in the source, so it
+   generated no CSS for any of them and every event rendered colorless. These
+   are real classes instead, still reading the same hue vars, so a token edit
+   still reaches the calendar from one place. */
+.event-ink-neutral {
   color: var(--chip-neutral-ink);
-  border-color: var(--chip-neutral-border);
+}
+.event-ink-honey {
+  color: var(--honey-ink);
+}
+.event-ink-teal {
+  color: var(--teal-ink);
+}
+.event-ink-amber {
+  color: var(--amber-ink);
+}
+.event-ink-rose {
+  color: var(--rose-ink);
+}
+.event-ink-indigo {
+  color: var(--indigo-ink);
+}
+.event-ink-orchid {
+  color: var(--orchid-ink);
+}
+.event-border-neutral {
+  border-left-color: var(--chip-neutral-ink);
+}
+.event-border-honey {
+  border-left-color: var(--honey-ink);
+}
+.event-border-teal {
+  border-left-color: var(--teal-ink);
+}
+.event-border-amber {
+  border-left-color: var(--amber-ink);
+}
+.event-border-rose {
+  border-left-color: var(--rose-ink);
+}
+.event-border-indigo {
+  border-left-color: var(--indigo-ink);
+}
+.event-border-orchid {
+  border-left-color: var(--orchid-ink);
+}
+.event-bg-neutral {
+  background-color: var(--chip-neutral-bg);
+}
+.event-bg-honey {
+  background-color: var(--honey-bg);
+}
+.event-bg-teal {
+  background-color: var(--teal-bg);
+}
+.event-bg-amber {
+  background-color: var(--amber-bg);
+}
+.event-bg-rose {
+  background-color: var(--rose-bg);
+}
+.event-bg-indigo {
+  background-color: var(--indigo-bg);
+}
+.event-bg-orchid {
+  background-color: var(--orchid-bg);
 }
 
 /* Pastel filled event chip (calendar/dashboard week strip) */
@@ -475,8 +535,8 @@ html[data-theme='dark'] .cm-callout-tone-accent {
 .cm-callout-tone-rose {
   color: var(--rose-ink);
 }
-.cm-callout-tone-sky {
-  color: var(--sky-ink);
+.cm-callout-tone-indigo {
+  color: var(--indigo-ink);
 }
 
 .cm-callout-body {
@@ -494,6 +554,8 @@ html[data-theme='dark'] .cm-callout-tone-accent {
   line-height: 1.4;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
+  /* A long unbroken string (a URL) wraps instead of running out of the card. */
+  overflow-wrap: anywhere;
 }
 /* Single-line variants read as one sentence: title, then the rest beside it. */
 .cm-callout-line {

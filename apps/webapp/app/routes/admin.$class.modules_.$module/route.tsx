@@ -4,7 +4,7 @@ import {
 } from '~/components/features/assignments/useOrphanedRepositoryPrompt';
 import { useEffect, useState } from 'react';
 import { data, useFetcher, useNavigate, useParams } from 'react-router';
-import { Tag, Popconfirm, Switch, Tooltip, Button as AntButton } from 'antd';
+import { Popconfirm, Switch, Tooltip } from 'antd';
 import {
   IconStack2,
   IconPencil,
@@ -17,6 +17,7 @@ import { Button } from '@classmoji/ui-components';
 
 import { ClassmojiService } from '@classmoji/services';
 import { BackButton } from '~/components';
+import { Pill } from '@classmoji/ui-components';
 import FolderTabs from '~/components/ui/FolderTabs';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import AddContentItemModal from '~/components/features/modules/AddContentItemModal';
@@ -275,10 +276,12 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                   {note && (
                     <span className="shrink-0 text-xs text-ink-3 whitespace-nowrap">{note}</span>
                   )}
-                  <Tag className="shrink-0">{typeLabel(item.item_type)}</Tag>
-                  <Tag color={published ? 'green' : 'orange'} className="shrink-0">
+                  <Pill hue={meta.hue} className="shrink-0">
+                    {typeLabel(item.item_type)}
+                  </Pill>
+                  <Pill hue={published ? 'mint' : 'honey'} className="shrink-0">
                     {published ? 'Published' : 'Draft'}
-                  </Tag>
+                  </Pill>
 
                   <Popconfirm
                     title="Remove from module"
@@ -290,9 +293,10 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                     okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
                     cancelButtonProps={{ className: 'btn btn-sm' }}
                   >
-                    <AntButton type="text" size="small" danger icon={<IconTrash size={15} />}>
+                    <Button variant="danger" className="btn-sm">
+                      <IconTrash size={15} />
                       Remove
-                    </AntButton>
+                    </Button>
                   </Popconfirm>
                 </li>
               );
@@ -364,9 +368,10 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
               onConfirm={deleteModule}
               styles={{ root: { maxWidth: 300 } }}
             >
-              <AntButton danger icon={<IconTrash size={16} />}>
+              <Button variant="danger" className="btn-sm">
+                <IconTrash size={16} />
                 Delete
-              </AntButton>
+              </Button>
             </Popconfirm>
           )}
         </div>

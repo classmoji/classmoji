@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { IconDots } from '@tabler/icons-react';
 
@@ -43,19 +44,10 @@ export function Avatar({ author, size = 24 }: { author: CommentAuthor | null; si
   );
 }
 
+/** Instructor (owner or teacher, not told apart) or TA, in the hue that role has elsewhere. */
 export function RoleBadge({ badge }: { badge: CommentAuthor['badge'] }) {
   if (!badge) return null;
-  return (
-    <span
-      className={
-        badge === 'Instructor'
-          ? 'rounded-full bg-emerald-100 px-1.5 py-px text-[10px] font-semibold text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200'
-          : 'rounded-full bg-sky-100 px-1.5 py-px text-[10px] font-semibold text-sky-800 dark:bg-sky-900/50 dark:text-sky-200'
-      }
-    >
-      {badge}
-    </span>
-  );
+  return <Pill hue={badge === 'Instructor' ? 'orchid' : 'indigo'}>{badge}</Pill>;
 }
 
 interface CommentItemProps {

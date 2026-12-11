@@ -1,5 +1,5 @@
-import { Dropdown, Tag, Tooltip } from 'antd';
-import { Button } from '@classmoji/ui-components';
+import { Dropdown, Tooltip } from 'antd';
+import { Button, Pill } from '@classmoji/ui-components';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
@@ -99,13 +99,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       // Removed students left out, as list_submissions does (#927).
       ClassmojiService.gitRepo.findByRepository(classSlug!, repositoryId, { onRosterOnly: true }),
       ClassmojiService.autogradingTest.findByRepositoryId(repositoryId),
-      // The grader pool spans every staff role that can be flagged as a grader,
-      // ASSISTANT and TEACHER, the same pair the RANDOM bulk assignment draws from.
-      ClassmojiService.classroomMembership.findUsersByRoles(
-        classroom.id,
-        ['ASSISTANT', 'TEACHER'],
-        { is_grader: true }
-      ),
+      // Who can be picked as a grader: the pool the RANDOM bulk assignment
+      // draws from (ASSISTANT and TEACHER marked as graders), plus the owners,
+      // who grade by hand but are never drawn automatically (#1060).
+      ClassmojiService.gitRepoAssignmentGrader.findAssignableGraders(classroom.id),
       ClassmojiService.emojiMapping.findByClassroomId(classroom.id),
       // Only this one number reaches the client — getClassroomSettingsForServer's
       // own result (secrets included) never does.
@@ -207,9 +204,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     })),
     contributors,
     // What the grader picker reads of each grader: id, login and name.
-    assistants: graderPool
-      .filter(({ is_grader }) => is_grader)
-      .map(({ id, login, name }) => ({ id, login, name })),
+    assistants: graderPool.map(({ id, login, name }) => ({ id, login, name })),
     emojiMappings,
     latePenaltyPointsPerHour,
     classroom: classroomForClient(classroom),
@@ -457,9 +452,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           </>
         )}
         <span className="font-semibold text-ink-1">{assignment.title}</span>
-        <Tag color={assignment.is_published ? 'green' : 'orange'} className="m-0 ml-1 font-medium">
+        <Pill hue={assignment.is_published ? 'mint' : 'honey'} className="ml-1">
           {assignment.is_published ? 'Published' : 'Draft'}
-        </Tag>
+        </Pill>
       </nav>
 
       {/* Header: facts on the left, controls on the right */}
@@ -516,9 +511,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             <span>
               Weight <span className="text-ink-1 font-medium">{assignment.weight}%</span>
               {assignment.is_extra_credit && (
-                <Tag color="green" variant="filled" className="text-xs m-0 ml-1">
+                <Pill hue="mint" className="ml-1">
                   EC
-                </Tag>
+                </Pill>
               )}
             </span>
             {

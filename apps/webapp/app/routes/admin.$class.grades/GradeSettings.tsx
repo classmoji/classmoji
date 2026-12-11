@@ -1,4 +1,4 @@
-import { Card, Input, Table } from 'antd';
+import { Input, Table } from 'antd';
 import type { ChangeEvent } from 'react';
 
 interface LetterGradeMapping {
@@ -43,17 +43,14 @@ const GradeSettings = ({ letterGradeMappings, changeLetterGradeMapping }: GradeS
   ];
 
   return (
-    <div className="">
-      <Card className="w-[210px] shadow-xl z-10" size="small">
-        <Table
-          dataSource={letterGradeMappings}
-          columns={columns}
-          size="small"
-          pagination={false}
-          rowHoverable={false}
-          scroll={{ x: 'max-content' }}
-        />
-      </Card>
+    <div className="w-[210px]">
+      <Table
+        dataSource={letterGradeMappings}
+        columns={columns}
+        size="small"
+        pagination={false}
+        rowHoverable={false}
+      />
     </div>
   );
 };

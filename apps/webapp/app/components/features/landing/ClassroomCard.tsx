@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { useFetcher } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ClassMark } from './ClassMark';
-import { RoleChip } from './RoleChip';
+import { RolePill } from './RolePill';
 import type { LandingClass } from './types';
 import { useClassroomStatusModals } from '~/utils/classroomStatusModals';
-import { IconGithub } from '@classmoji/ui-components';
+import { IconGithub, Pill } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { IconLock } from '@tabler/icons-react';
 
@@ -165,26 +165,18 @@ export function ClassroomCard({
 
         {/* Bottom row: role + status chips */}
         <div className="mt-auto pt-4 flex items-center gap-2">
-          <RoleChip role={c.role} />
+          <RolePill role={c.role} />
           {c.needsConnect && (
-            <span
-              className="inline-flex items-center gap-1 rounded-md bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300 ring-1 ring-gray-200 dark:ring-gray-700 px-2 py-0.5 text-xs font-medium"
+            <Pill
+              hue="neutral"
               title={`Connect your ${c.provider === 'GITLAB' ? 'Gitlab' : 'Github'} account to open this class`}
             >
               <IconLock size={12} stroke={2} />
               No access yet
-            </span>
+            </Pill>
           )}
-          {c.status === 'LOCKED' && (
-            <span className="inline-flex items-center rounded-md bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-200 ring-1 ring-amber-200 dark:ring-amber-800/50 px-2 py-0.5 text-xs font-medium">
-              Read-only
-            </span>
-          )}
-          {c.status === 'UNPUBLISHED' && (
-            <span className="inline-flex items-center rounded-md bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300 ring-1 ring-gray-200 dark:ring-gray-700 px-2 py-0.5 text-xs font-medium">
-              Unpublished
-            </span>
-          )}
+          {c.status === 'LOCKED' && <Pill hue="amber">Read-only</Pill>}
+          {c.status === 'UNPUBLISHED' && <Pill hue="neutral">Unpublished</Pill>}
           {/* Where the class lives. */}
           <span
             className="ml-auto inline-flex text-gray-900 dark:text-gray-100"

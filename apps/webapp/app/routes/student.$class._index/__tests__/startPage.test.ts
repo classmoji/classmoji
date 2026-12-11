@@ -4,12 +4,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // pages: a setting naming a page of another classroom lands on the dashboard.
 const requireStudentAccessMock = vi.fn();
 // The pages as the database holds them; the lookup applies its own where.
-type Row = { id: string; classroom_id: string; show_in_student_menu: boolean; is_draft: boolean };
+type Row = { id: string; classroom_id: string; is_draft: boolean };
 let pages: Row[] = [];
 const findStudentStartPageMock = vi.fn(async (classroomId: string, pageId: string) => {
-  const row = pages.find(
-    p => p.id === pageId && p.classroom_id === classroomId && p.show_in_student_menu && !p.is_draft
-  );
+  const row = pages.find(p => p.id === pageId && p.classroom_id === classroomId && !p.is_draft);
   return row ? { id: row.id } : null;
 });
 
@@ -49,7 +47,6 @@ const load = async (setting: string) => {
 const page = (id: string, classroomId: string, extra: Partial<Row> = {}): Row => ({
   id,
   classroom_id: classroomId,
-  show_in_student_menu: true,
   is_draft: false,
   ...extra,
 });
@@ -70,12 +67,8 @@ describe('student start page', () => {
     expect(findStudentStartPageMock).toHaveBeenCalledWith(X, 'page-y');
   });
 
-  it('sends them to the dashboard for a draft or a page out of the student menu', async () => {
-    pages = [
-      page('draft', X, { is_draft: true }),
-      page('hidden', X, { show_in_student_menu: false }),
-    ];
+  it('sends them to the dashboard for a draft', async () => {
+    pages = [page('draft', X, { is_draft: true })];
     expect(await load('page:draft')).toBe('dashboard');
-    expect(await load('page:hidden')).toBe('dashboard');
   });
 });

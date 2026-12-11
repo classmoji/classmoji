@@ -1,14 +1,15 @@
 import { Link, useLoaderData, useSearchParams } from 'react-router';
+import { Pill } from '@classmoji/ui-components';
 import {
   Dot,
   Empty,
-  FilterChips,
+  FilterPills,
   PageHeader,
   Pager,
   SearchBox,
   Sheet,
   SortHeader,
-  StatusChips,
+  StatusPills,
   TABLE_HEAD,
   useReturnTo,
   withParams,
@@ -38,9 +39,7 @@ const Classrooms = () => {
       to={to}
       preventScrollReset
       aria-current={on ? 'true' : undefined}
-      className={`rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${
-        on ? 'bg-ink-0 text-panel border-ink-0' : 'border-line text-ink-2 bg-panel hover:text-ink-0'
-      }`}
+      className={`pill pill-button ${on ? 'pill-indigo' : 'pill-neutral'}`}
     >
       {label}
     </Link>
@@ -59,7 +58,7 @@ const Classrooms = () => {
 
       <Sheet className="min-h-[calc(100vh-14rem)]">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
-          <FilterChips param="status" options={statusFilters} />
+          <FilterPills param="status" options={statusFilters} />
           <div className="flex flex-wrap gap-1.5">
             {toggle(
               problemsOn,
@@ -116,7 +115,7 @@ const Classrooms = () => {
                         {row.name}
                       </Link>{' '}
                       <span className="text-xs text-ink-3">{row.slug}</span>{' '}
-                      <StatusChips
+                      <StatusPills
                         status={row.status}
                         isArchived={row.isArchived}
                         isExample={row.isExample}
@@ -156,7 +155,7 @@ const Classrooms = () => {
                     </td>
                     <td className="py-1.5 pr-3">
                       {row.plan === 'Pro' ? (
-                        <span className="chip chip-done">Pro</span>
+                        <Pill hue="orchid">Pro</Pill>
                       ) : (
                         <span className="text-ink-4">Free</span>
                       )}

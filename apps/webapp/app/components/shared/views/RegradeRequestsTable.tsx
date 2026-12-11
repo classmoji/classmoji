@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Table, Tag } from 'antd';
-import { Button } from '@classmoji/ui-components';
+import { Table } from 'antd';
+import { Button, Pill, type PillHue } from '@classmoji/ui-components';
 import dayjs from 'dayjs';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { IconCheck, IconEye } from '@tabler/icons-react';
@@ -13,6 +13,7 @@ import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import UserThumbnailView from '~/components/features/profile/UserThumbnailView';
 import { openRepositoryAssignmentInGithub } from '~/utils/helpers.client';
 import GradeBadges from '~/components/features/grading/GradeBadges';
+import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import ResolveQuizRegradeModal from '~/components/features/regrade/ResolveQuizRegradeModal';
 import { quizRequestLabel, type RegradeRequestRowData } from '~/components/features/regrade/types';
 import { QUIZ_STATUS_LABEL, QuizRemedy } from '~/components/features/regrade/QuizRemedy';
@@ -39,26 +40,19 @@ const STATUS_LABEL: Record<string, string> = {
   DENIED: 'Denied',
 };
 
+// In review=Indigo (the same hue as a quiz's own "Regrade requested" pill),
+// Resolved/Approved=Mint, Denied=Rose.
+const STATUS_PILL_HUE: Record<string, PillHue> = {
+  IN_REVIEW: 'indigo',
+  APPROVED: 'mint',
+  DENIED: 'rose',
+};
+
 /** The real anchor's style for the quiz row's View — a true navigable link,
  * so it needs its own classes rather than RowActionButton (which always
  * renders a div); matches RowActionButton's default (gray) look. */
 const viewLinkClass =
   'flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 cursor-pointer';
-
-/**
- * What a request is on: a QUIZ attempt or a REPOSITORY submission. The design
- * system's `.chip` tones (mint / peach), which carry their own dark-mode
- * colours, at the small size the queue's mockup uses.
- */
-const KindChip = ({ kind }: { kind: 'quiz' | 'repository' }) => (
-  <span
-    data-testid={`regrade-kind-${kind}`}
-    className={`chip shrink-0 ${kind === 'quiz' ? 'chip-quiz' : 'chip-asgn'}`}
-    style={{ fontSize: '0.625rem', padding: '0 6px' }}
-  >
-    {kind === 'quiz' ? 'Quiz' : 'Repository'}
-  </span>
-);
 
 const fmtDate = (value: string | Date | null | undefined) =>
   value ? dayjs(value).format('MMM D') : null;
@@ -150,16 +144,20 @@ const RegradeRequestsTable = ({
       title: 'Assignment',
       key: 'assignment',
       width: 260,
-      render: (_: unknown, request: RegradeRequestRowData) => (
-        <div className="flex items-center gap-2 min-w-0">
-          <KindChip kind={request.quiz ? 'quiz' : 'repository'} />
-          <span className="truncate font-medium text-ink-1">
-            {request.quiz
-              ? quizRequestLabel(request.quiz)
-              : request.git_repo_assignment?.assignment.title}
-          </span>
-        </div>
-      ),
+      render: (_: unknown, request: RegradeRequestRowData) => {
+        const meta = ASSIGNMENT_TYPE_META[request.quiz ? 'QUIZ' : 'REPO'];
+        const TypeIcon = meta.icon;
+        return (
+          <div className="flex items-center gap-2 min-w-0">
+            <TypeIcon size={18} className="text-gray-400 shrink-0" title={meta.label} />
+            <span className="truncate font-medium text-ink-1">
+              {request.quiz
+                ? quizRequestLabel(request.quiz)
+                : request.git_repo_assignment?.assignment.title}
+            </span>
+          </div>
+        );
+      },
     },
     {
       title: 'Status',
@@ -170,12 +168,7 @@ const RegradeRequestsTable = ({
         const labels = request.quiz ? QUIZ_STATUS_LABEL : STATUS_LABEL;
         return (
           <div>
-            <Tag
-              color={status === 'IN_REVIEW' ? 'orange' : status === 'APPROVED' ? 'green' : 'red'}
-              className="font-semibold"
-            >
-              {labels[status] ?? status}
-            </Tag>
+            <Pill hue={STATUS_PILL_HUE[status] ?? 'neutral'}>{labels[status] ?? status}</Pill>
             {request.quiz && status !== 'IN_REVIEW' && (
               <div className="text-xs text-ink-3 mt-1">
                 <QuizRemedy

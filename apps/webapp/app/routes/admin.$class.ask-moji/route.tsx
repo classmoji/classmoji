@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { ClassmojiService } from '@classmoji/services';
@@ -186,12 +187,7 @@ const MaterialList = ({
 };
 
 const RatingFilter = ({ rating }: { rating: 'UP' | 'DOWN' }) => {
-  const pill = (active: boolean) =>
-    `rounded-full px-3 py-1 text-xs font-medium ring-1 transition-colors ${
-      active
-        ? 'bg-stone-100 text-gray-900 ring-stone-300 dark:bg-neutral-800 dark:text-gray-100 dark:ring-neutral-600'
-        : 'text-gray-600 ring-stone-200 hover:bg-stone-50 dark:text-gray-400 dark:ring-neutral-800 dark:hover:bg-neutral-800/60'
-    }`;
+  const pill = (active: boolean) => `pill pill-button ${active ? 'pill-indigo' : 'pill-neutral'}`;
   return (
     <div className="flex gap-2" role="group" aria-label="Filter by rating">
       <Link
@@ -238,11 +234,7 @@ const ReviewList = ({ rows, rating }: { rows: ReviewRowView[]; rating: 'UP' | 'D
             )}
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
               <span className="font-medium text-gray-600 dark:text-gray-300">{row.askerName}</span>
-              {row.askerRole !== ROLE_LABEL.STUDENT && (
-                <span className="rounded-sm bg-stone-100 px-1.5 py-0.5 dark:bg-neutral-800">
-                  {row.askerRole}
-                </span>
-              )}
+              {row.askerRole !== ROLE_LABEL.STUDENT && <Pill hue="neutral">{row.askerRole}</Pill>}
               <span>{row.when}</span>
               {row.viewing && (
                 <span className="min-w-0 truncate">

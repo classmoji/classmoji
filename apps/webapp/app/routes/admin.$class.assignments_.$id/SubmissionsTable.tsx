@@ -10,7 +10,9 @@ import {
   IconAlertTriangle,
   IconBrandGithub,
   IconCheck,
+  IconLayoutKanban,
   IconRotate,
+  IconTrash,
   IconUserCircle,
 } from '@tabler/icons-react';
 import { useLocation, useNavigate } from 'react-router';
@@ -38,6 +40,7 @@ import {
 import type { StaffFeedbackView } from '~/utils/submissionFeedback';
 import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
+import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import {
   GitHubStatsPanel,
   hasAnomalies,
@@ -236,8 +239,7 @@ const SubmissionsTable = ({
     (!isIndividual ? 280 : 0) + // Contributions
     (anyImported ? 140 : 0) +
     80 + // Issue
-    90 + // Submitted
-    122 + // Late
+    140 + // Submitted (the Late pill/waive button join it on their own line)
     150 + // Grade
     125 + // Grader
     (canDeleteSubmissions ? 66 : 0);
@@ -572,9 +574,13 @@ const SubmissionsTable = ({
       },
     },
     {
+      // Same submitted/not submitted pill a student sees on their own
+      // Assignments table (CourseworkStatusPill) — the Late pill and waive
+      // button join it, on their own line, only once the submission is
+      // actually late. Matches the Grading page's merged Submitted column.
       title: 'Submitted',
       key: 'submission',
-      width: 90,
+      width: 140,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) {
@@ -601,58 +607,41 @@ const SubmissionsTable = ({
           : isClosed
             ? 'Submitted'
             : undefined;
-        const main = (
-          <Tooltip title={tip}>
-            {isClosed ? (
-              <IconCheck size={18} className="text-ink-1" />
-            ) : (
-              <span className="text-ink-3">—</span>
-            )}
-          </Tooltip>
-        );
-        return <CenteredCell main={main} />;
-      },
-    },
-    {
-      title: 'Late',
-      key: 'late',
-      width: 122,
-      render: (_: unknown, repo) => {
-        const s = repo.submission;
-        if (!s) return <CenteredCell main={<span className="text-ink-3">—</span>} />;
-        const isClosed = s.status === 'CLOSED';
         const lateHours = s.num_late_hours ?? 0;
         const extensionHours = s.extension_hours ?? 0;
         const hasLateHours = lateHours > 0;
         const isLateOverride = Boolean(s.is_late_override);
         const isLate = hasLateHours && !isLateOverride;
         const isExcused = hasLateHours && isLateOverride;
-        const badge = !isClosed ? (
-          <span className="text-ink-3">—</span>
-        ) : isExcused ? (
-          <LateWaivedChip />
-        ) : isLate ? (
-          <LateChip hours={lateHours} />
-        ) : (
-          <span className="text-xs text-gray-500 dark:text-gray-400">On time</span>
-        );
         const main = (
-          <div className="inline-flex items-center gap-2 whitespace-nowrap">
-            {badge}
-            <LateShieldButton
-              overridden={isExcused}
-              visible={isClosed && isLate}
-              action={`/api/gitRepoAssignment/${classroom?.slug}?action=updateLateOverride`}
-              body={value => ({ git_repo_assignment_id: s.id, is_late_override: value })}
-              actionType={ActionTypes.UPDATE_LATE_OVERRIDE}
-              labels={{
-                add: 'Waive late penalty',
-                remove: 'Restore late penalty',
-                adding: 'Waiving late penalty',
-                removing: 'Restoring late penalty',
-              }}
-              tooltip
-            />
+          <div className="flex flex-col gap-1">
+            <Tooltip title={tip}>
+              <CourseworkStatusPill status={isClosed ? 'SUBMITTED' : 'NOT_SUBMITTED'} />
+            </Tooltip>
+            {/* Unsubmitted shows the pill alone: num_late_hours counts
+                against now before a submission exists. A waiver still
+                shows its shield, to restore the penalty. */}
+            {(isExcused || (isClosed && isLate)) && (
+              <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                {isClosed && isExcused && <LateWaivedChip />}
+                {isClosed && isLate && <LateChip hours={lateHours} />}
+                <LateShieldButton
+                  overridden={isExcused}
+                  visible={isClosed && isLate}
+                  action={`/api/gitRepoAssignment/${classroom?.slug}?action=updateLateOverride`}
+                  body={value => ({ git_repo_assignment_id: s.id, is_late_override: value })}
+                  actionType={ActionTypes.UPDATE_LATE_OVERRIDE}
+                  labels={{
+                    add: 'Waive late penalty',
+                    remove: 'Restore late penalty',
+                    adding: 'Waiving late penalty',
+                    removing: 'Restoring late penalty',
+                  }}
+                  activeFill="orchid"
+                  tooltip
+                />
+              </div>
+            )}
           </div>
         );
         const extra = isClosed && isLate && extensionHours > 0 && (

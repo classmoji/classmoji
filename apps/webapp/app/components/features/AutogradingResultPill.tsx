@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Modal, Tag } from 'antd';
+import { Modal } from 'antd';
+import { Pill } from '@classmoji/ui-components';
 import AutogradingResultCard, { type AutogradingResultData } from './AutogradingResultCard';
 
 interface AutogradingResultPillProps {
@@ -24,13 +25,13 @@ const AutogradingResultPill = ({ result, org, repoName }: AutogradingResultPillP
 
   return (
     <>
-      <Tag
-        color={allPassed ? 'green' : 'red'}
-        className="font-semibold cursor-pointer"
+      <Pill
+        hue={allPassed ? 'mint' : 'rose'}
+        className="cursor-pointer"
         onClick={() => setOpen(true)}
       >
         {total > 0 ? `${passed}/${total}` : result.conclusion}
-      </Tag>
+      </Pill>
       <Modal
         open={open}
         onCancel={() => setOpen(false)}

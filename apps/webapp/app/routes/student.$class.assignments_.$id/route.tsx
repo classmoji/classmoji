@@ -10,6 +10,7 @@ import {
   IconPresentation,
 } from '@tabler/icons-react';
 import { ClassmojiService } from '@classmoji/services';
+import { Pill } from '@classmoji/ui-components';
 import { openToStudents } from '@classmoji/utils';
 import type { Route } from './+types/route';
 import { BackButton, TextLink } from '~/components';
@@ -395,11 +396,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
         {!blocked && (
           <span className="flex items-center gap-1.5">
             <CourseworkStatusPill status={status!} />
-            {isLate && (
-              <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300">
-                {numLateHours}h late
-              </span>
-            )}
+            {isLate && <Pill hue="amber">{numLateHours}h late</Pill>}
           </span>
         )}
         {assignment.isExtraCredit && <span className="text-ink-3">Extra credit</span>}

@@ -33,7 +33,6 @@ vi.mock('@classmoji/database', () => ({
 vi.mock('../emojiMapping.service.ts', () => ({
   ensureDefaultScale: (...a: unknown[]) => mocks.ensureDefaultScale(...a),
 }));
-vi.mock('../templateImport.service.ts', () => ({ groupTemplateRefs: () => [] }));
 vi.mock('../../git/index.ts', () => ({
   describeTokenMintError: () => '',
   getGitProvider: () => ({}),
@@ -44,7 +43,11 @@ vi.mock('../../helper/triggerConfig.ts', () => ({
 vi.mock('@trigger.dev/sdk', () => ({
   tasks: { trigger: (...a: unknown[]) => mocks.trigger(...a) },
 }));
-vi.mock('../entitlement.service.ts', () => ({ quizzesVisibleOrThrow: async () => true }));
+vi.mock('../entitlement.service.ts', () => ({
+  quizzesVisibleOrThrow: async () => true,
+  // No quiz runtime: the import copies no quizzes and says nothing of them.
+  isQuizRuntimeConfigured: () => false,
+}));
 // The real row builder; only the write is captured.
 vi.mock('../audit.service.ts', async importOriginal => ({
   ...(await importOriginal<typeof import('../audit.service.ts')>()),
@@ -134,6 +137,7 @@ const FAILED_ROW = {
       calendar_events: 0,
       pages: 0,
       slides: 0,
+      lexicon_terms: 0,
       media_files: 0,
       modules: 0,
       duplicated_templates: 0,

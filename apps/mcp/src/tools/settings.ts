@@ -115,8 +115,7 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
     'released grades on their dashboard and in my_grades. final_grades_released shows every ' +
     'student their final grade there instead (the gradebook letter, overrides included); false ' +
     'hides it. default_student_page takes "dashboard", "repositories", or "page:{pageId}" (a ' +
-    'page in this classroom, published and shown in the student menu, or students fall back to ' +
-    'the dashboard). timezone is the course IANA zone (e.g. "America/New_York"; null clears it) ' +
+    'published page in this classroom, or students fall back to the dashboard). timezone is the course IANA zone (e.g. "America/New_York"; null clears it) ' +
     'that deadlines are shown in. syllabus_bot_instructions is your guidance to Ask Moji (at ' +
     `most ${INSTRUCTIONS_MAX_CHARS} characters after trimming; null or blank clears it); only owners can read ` +
     'it (ask_moji_settings_get). AI provider keys and the Ask Moji and quiz model and effort ' +

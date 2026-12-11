@@ -2,10 +2,10 @@ import { Link, useLoaderData } from 'react-router';
 import {
   Avatar,
   Empty,
-  FilterChips,
+  FilterPills,
   PageHeader,
   Pager,
-  RoleChip,
+  RolePill,
   SearchBox,
   Sheet,
   SortHeader,
@@ -45,7 +45,7 @@ const People = () => {
 
       <Sheet className="min-h-[calc(100vh-14rem)]">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
-          <FilterChips param="role" options={filters} />
+          <FilterPills param="role" options={filters} />
           {query ? <span className="text-xs text-ink-3">matching “{query}”</span> : null}
         </div>
 
@@ -85,7 +85,7 @@ const People = () => {
                     </td>
                     <td className="py-1.5 pr-3">
                       {row.role ? (
-                        <RoleChip of={row.role} />
+                        <RolePill of={row.role} />
                       ) : (
                         <span className="text-ink-4">—</span>
                       )}

@@ -1,7 +1,7 @@
 import { Dropdown } from 'antd';
 import { IconCheck, IconChevronDown, IconEye } from '@tabler/icons-react';
 import { useNavigate } from 'react-router';
-import { RoleChip } from '~/components/features/landing/RoleChip';
+import { RolePill } from '~/components/features/landing/RolePill';
 import { roleSettings } from '~/constants/roleSettings';
 import { viewableRoles } from '~/utils/classMemberships';
 
@@ -73,7 +73,7 @@ export function ViewAsMenu({
               label: (
                 <span className="flex items-center gap-2.5 min-w-[140px] py-0.5">
                   <span className="flex-1">
-                    <RoleChip role={r.role as StaffOrStudent} />
+                    <RolePill role={r.role as StaffOrStudent} />
                   </span>
                   {r.id === current.id && (
                     <IconCheck size={16} className="text-[var(--accent)]" aria-hidden />
@@ -92,7 +92,7 @@ export function ViewAsMenu({
       >
         <IconEye size={16} stroke={1.75} aria-hidden />
         <span>View as</span>
-        <RoleChip role={current.role as StaffOrStudent} />
+        <RolePill role={current.role as StaffOrStudent} />
         <IconChevronDown size={14} className="text-ink-4" aria-hidden />
       </button>
     </Dropdown>

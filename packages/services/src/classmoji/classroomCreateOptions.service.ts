@@ -59,6 +59,9 @@ export async function loadImportableClassrooms(
           // template may not work in another one (`projectTemplateNotes`).
           id: true,
           login: true,
+          // With the login, whose installation reads a template the import
+          // copies (`templateReaderFor`): the plan and the Review step read it.
+          provider: true,
         },
       },
       // Copied with the "features" settings group: when it says no, the new
@@ -74,6 +77,7 @@ export async function loadImportableClassrooms(
           calendar_events: true,
           emoji_mappings: true,
           letter_grade_mappings: true,
+          lexicon_terms: true,
           // The quizzes in no module with no repository: the import copies
           // them whenever it copies quizzes (`quizzes_in_no_module` below).
           // Each repository's `quizzes` counts all of its quizzes.

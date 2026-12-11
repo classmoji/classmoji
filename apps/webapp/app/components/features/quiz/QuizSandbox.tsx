@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, Tag } from 'antd';
+import { Button } from 'antd';
 import { Button as ClassmojiButton } from '@classmoji/ui-components';
 import {
   CaretRightOutlined,
@@ -18,6 +18,7 @@ import {
   type CaptureLimits,
   type SandboxCapture,
 } from '@classmoji/ui-components/sandpack';
+import { Pill } from '@classmoji/ui-components';
 import {
   MAX_CONSOLE_LINE_CHARS,
   MAX_CONSOLE_LINES,
@@ -394,11 +395,12 @@ function SandboxFooter({
     return (
       <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="quiz-sandbox-frozen">
         {submitted ? (
-          <Tag icon={<LockOutlined />} style={{ margin: 0 }}>
+          <Pill hue="mint" className="inline-flex items-center gap-1">
+            <LockOutlined />
             Attempt {submitted.attempt} submitted
-          </Tag>
+          </Pill>
         ) : (
-          <Tag style={{ margin: 0 }}>Not submitted</Tag>
+          <Pill hue="honey">Not submitted</Pill>
         )}
         {seededFrom !== null ? (
           <span className="text-xs text-gray-500 dark:text-gray-400">

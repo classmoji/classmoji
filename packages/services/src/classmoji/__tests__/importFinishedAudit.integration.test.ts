@@ -139,6 +139,7 @@ describe.skipIf(!RUN)('import_finished rows through the real writers (integratio
         calendar_events: 0,
         pages: 7,
         slides: 0,
+        lexicon_terms: 0,
         media_files: 0,
         modules: 0,
         duplicated_templates: 0,

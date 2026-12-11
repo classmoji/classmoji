@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import {
   useLoaderData,
   useFetcher,
@@ -79,6 +80,7 @@ import {
 import { LIVE_PAGE_MESSAGE } from '~/utils/liveGates.ts';
 import { createAssetResolver } from '~/utils/liveAssets.ts';
 import type { PageEditorHandle } from '~/components/editor/PageEditor.tsx';
+import type { EditorLexicon } from '~/components/lexicon/types.ts';
 import { LegacyPageNotice } from '~/components/LegacyPageNotice.tsx';
 import {
   hasPreviewChanges,
@@ -90,7 +92,10 @@ import {
   deriveSaveMergeReport,
   deriveSaveConflict,
   fetcherMatchesPage,
-  saveTooLargeNotice,
+  isTermMarkRefusal,
+  saveRefusalNotice,
+  saveStart,
+  termRecoveryBaseline,
   type SaveBaseline,
   type SaveFetcherData,
 } from './saveState.ts';
@@ -186,9 +191,7 @@ function EmbeddedFloatingToolbar({
       className={`${
         viewportTracking ? 'absolute' : 'fixed top-6'
       } right-3 z-40 flex items-center gap-3`}
-      style={
-        viewportTracking ? { top: 'calc(var(--embed-viewport-top, 0px) + 1rem)' } : undefined
-      }
+      style={viewportTracking ? { top: 'calc(var(--embed-viewport-top, 0px) + 1rem)' } : undefined}
     >
       {liveHeader && (
         <>
@@ -312,6 +315,10 @@ function CoverAdder({
 }
 
 const PageRoute = () => {
+  const loaderData = useLoaderData<typeof import('./route.server.ts').loader>();
+  // The class's lexicon for the editors (staff editors only; absent for a
+  // reader, whose terms come in the reader payload).
+  const editorLexicon = (loaderData as { lexicon?: EditorLexicon | null }).lexicon ?? null;
   const {
     page,
     classroom,
@@ -343,7 +350,7 @@ const PageRoute = () => {
     // absent otherwise, and then nothing comment-related is drawn). The
     // reader's are in its payload.
     readerComments,
-  } = useLoaderData<typeof import('./route.server.ts').loader>();
+  } = loaderData;
   // Loading the page again: the reader's refresh (after an unlock, or once on
   // an expired signature) and the editors' asset retry. Resolves once the new
   // loader data is in.
@@ -571,7 +578,14 @@ const PageRoute = () => {
     const currentContentStr = JSON.stringify(currentContent);
 
     const baseline = savedBaselineRef.current;
-    if (baseline && baseline.content === currentContentStr) return;
+    const start = saveStart(baseline, currentContentStr, fetcher.state !== 'idle');
+    if (start !== 'post') {
+      if (start === 'saved') {
+        setHasUnsavedChanges(false);
+        setSaveStatus('saved');
+      }
+      return;
+    }
 
     // Preserved for the save-merge chooser and the whole-doc fallback: a
     // conflict re-submit must carry the SAME document that produced the report.
@@ -626,6 +640,11 @@ const PageRoute = () => {
       { method: 'POST', encType: 'application/json' }
     );
   }, [saveEnabled, fetcher, contentToken, page.id]);
+  // Held by ref: after a term-mark refusal the completion effect saves again
+  // once the person has taken the marks off (when those marks were the only
+  // change, that save finds nothing to post and the page reads as saved).
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
 
   // Apply the save-merge chooser's decisions (Phase 7.5): re-submit the SAME
   // posted content with one {id, choose} per conflict and the report's
@@ -858,11 +877,25 @@ const PageRoute = () => {
       // effect above — keep showing 'saving' for the recovery round-trip, not
       // 'error' (the two effects fire in the same commit).
       if (fetcher.data?.code && !fetcher.data?.conflict) return;
-      // A save refused for its size says so, beside the failed status.
-      const notice = saveTooLargeNotice(fetcher.data);
+      // A save refused for its size or its content says so, beside the failed
+      // status. One refused for a term mark first offers to unmark the words
+      // whose term was deleted, and saves again once they are unmarked.
+      const notice = saveRefusalNotice(fetcher.data);
       if (notice && toastedSaveRef.current !== fetcher.data) {
         toastedSaveRef.current = fetcher.data;
-        toast.error(notice);
+        const recover = isTermMarkRefusal(fetcher.data)
+          ? editorRef.current?.recoverUnknownTerms
+          : undefined;
+        if (recover) {
+          // The marks this save adds, against the document the last
+          // successful save or load holds, are looked for first.
+          void recover(termRecoveryBaseline(savedBaselineRef.current)).then(outcome => {
+            if (outcome === 'removed') handleSaveRef.current();
+            else if (outcome === 'unavailable') toast.error(notice);
+          });
+        } else {
+          toast.error(notice);
+        }
       }
       // Conflict (409) keeps hasUnsavedChanges true — the chooser/banner
       // offers a way out; the editor content is preserved until the user
@@ -1663,11 +1696,7 @@ const PageRoute = () => {
             the right only, exactly the asymmetry this was meant to fix. */}
         <div
           className={
-            coverHostOrigin
-              ? comments?.panelOpen
-                ? 'pl-4'
-                : 'pl-4 pr-[min(7rem,8vw)]'
-              : undefined
+            coverHostOrigin ? (comments?.panelOpen ? 'pl-4' : 'pl-4 pr-[min(7rem,8vw)]') : undefined
           }
         >
           <div
@@ -1717,9 +1746,9 @@ const PageRoute = () => {
             </div>
 
             {page.is_draft && (
-              <span className="inline-block px-2 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 rounded-full mb-2">
+              <Pill hue="honey" className="mb-2">
                 Draft
-              </span>
+              </Pill>
             )}
 
             {/* The page's own open threads (page-level), above every host:
@@ -1771,6 +1800,7 @@ const PageRoute = () => {
                       classroomSlug={classroom.slug}
                       embedParentOrigin={embedParentOrigin}
                       viewportTracking={viewportTracking}
+                      lexicon={editorLexicon}
                     />
                   </Suspense>
                 ) : (
@@ -1826,6 +1856,7 @@ const PageRoute = () => {
                     classroomSlug={classroom.slug}
                     embedParentOrigin={embedParentOrigin}
                     viewportTracking={viewportTracking}
+                    lexicon={editorLexicon}
                   />
                 </Suspense>
               )}

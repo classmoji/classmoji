@@ -36,6 +36,7 @@ import {
 } from './contentAssets.service.ts';
 import { enqueueDeckThumbnail } from './deckThumbnail.service.ts';
 import { indexOneFile } from './contentIndex.service.ts';
+import { recordTermUsesFromContent } from './lexicon.service.ts';
 import { getGitProvider } from '../git/index.ts';
 import * as contentManifestService from './contentManifest.service.ts';
 import { contentAllowance, skippedOverLimitText, slidesWithinAllowance } from './planLimits.ts';
@@ -56,6 +57,7 @@ export {
   ownHostsOf,
   remapInternalUrl,
   rewriteImportedLinks,
+  termIdsInPageContent,
   type ImportLinkContext,
   type ImportLinkFileKind,
 } from './contentImportLinks.ts';
@@ -1573,8 +1575,6 @@ async function importPages({
               is_draft: true,
               is_public: false,
               width: item.source.width,
-              show_in_student_menu: item.source.show_in_student_menu,
-              menu_order: item.source.menu_order,
               // Same source→target URL repoint as the file contents get.
               header_image_url: item.source.header_image_url
                 ? rewriteContentUrls(item.source.header_image_url, {
@@ -1618,6 +1618,14 @@ async function importPages({
           docHint: { kind: 'page', id: row.id, title: item.targetTitle },
         });
       }
+
+      // The lexicon terms the copied page marks: only ids that are terms of
+      // the target classroom count. Never throws, so it cannot fail the import.
+      await recordTermUsesFromContent({
+        classroomId: target.classroomId,
+        pageId: row.id,
+        content: importedBodies.get(jsonPath),
+      });
     } catch (error: unknown) {
       // A slug collision must never be downgraded to a warning. The walker
       // above already absorbs every 23505 it can act on and exhausts into

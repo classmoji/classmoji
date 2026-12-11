@@ -1,9 +1,10 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { IconChevronDown, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
+import { IconChevronDown, IconEyeOff, IconLink, IconLock, IconWorld } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
-import { Dropdown, Select, Switch, Tag } from 'antd';
+import { Dropdown, Select } from 'antd';
 import dayjs from 'dayjs';
-import { ClassmojiService } from '@classmoji/services';
+import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
+import { Pill, useCallout } from '@classmoji/ui-components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
 import { BackButton, RecentViewers } from '~/components';
@@ -15,6 +16,7 @@ import {
   nearestScroller,
   originOf,
   readPagesMessage,
+  LEXICON_TITLE,
   type PageNavMessage,
 } from '~/components/features/pages';
 import type { Route } from './+types/route';
@@ -53,8 +55,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     throw new Response('Page not found', { status: 404 });
   }
 
-  // What the header row says about the page: its status, author, last change,
-  // whether students see it in their menu, and what it is linked to. Each
+  // What the header row says about the page: its status, author, last change
+  // and what it is linked to. Each
   // target carries enough to navigate there (id, title, which kind of row),
   // deduped by that id/kind pair rather than by title alone.
   const linkedTo = (() => {
@@ -123,12 +125,24 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     ? { id: trailAssignment.id, title: trailAssignment.title, from: assignmentFrom }
     : null;
 
+  // The address the header's "Copy link" copies: the class site's when the
+  // site serves this classroom, else the pages app's (`pageShareUrlFor`, the
+  // rule the MCP's `share_url` reads too). Built as if published: whether
+  // the button shows is the header's decision, by the status it displays.
+  const shareUrlFor = await pageShareUrlFor(classroom, classroom.slug);
+  const shareUrl = shareUrlFor({
+    id: page.id,
+    slug: page.slug ?? null,
+    is_draft: false,
+    is_public: page.is_public,
+  });
+
   return {
     page: {
       id: page.id,
       title: page.title,
       status,
-      showInStudentMenu: page.show_in_student_menu,
+      shareUrl,
       updatedAt: new Date(page.updated_at).toISOString(),
       createdBy: page.creator?.name ?? null,
       linkedTo,
@@ -139,10 +153,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   };
 };
 
+// Draft=Honey (not yet committed), Public=Mint (fully open/active), Private=
+// Indigo (closest fit to its own real meaning — "restricted, not public" —
+// and the hue closest to the blue this used before).
 const STATUS_TAG = {
-  draft: { color: 'orange', label: 'Draft' },
-  private: { color: 'blue', label: 'Private' },
-  public: { color: 'green', label: 'Public' },
+  draft: { hue: 'honey', label: 'Draft' },
+  private: { hue: 'indigo', label: 'Private' },
+  public: { hue: 'mint', label: 'Public' },
 } as const;
 
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
@@ -162,7 +179,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   // student/assistant reader's same breadcrumb.
   const crumbPath = assignmentPath ?? (module ? modulesPath : listPath);
 
-  // Status and the student menu change through the Pages list's own action: the
+  // Status changes through the Pages list's own action: the
   // same gate (owner and teacher, writable classroom), the same classroom-bound
   // update and the same audit rows. The loader revalidates afterwards, and the
   // control shows the pending value meanwhile.
@@ -170,7 +187,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   const recentViewers = useContext(RecentViewersContext);
 
   const fetcher = useFetcher<{ error?: string }>();
-  const update = (field: 'status' | 'show_in_student_menu', value: string | boolean) =>
+  const update = (field: 'status', value: string) =>
     fetcher.submit(
       { pageId: page.id, field, value: String(value) },
       { method: 'post', action: listPath }
@@ -178,10 +195,25 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   const pending = (field: string) =>
     fetcher.formData?.get('field') === field ? String(fetcher.formData.get('value')) : null;
   const status = (pending('status') ?? page.status) as typeof page.status;
-  const showInStudentMenu =
-    pending('show_in_student_menu') !== null
-      ? pending('show_in_student_menu') === 'true'
-      : page.showInStudentMenu;
+
+  const callout = useCallout();
+  const copyLink = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // The clipboard is permission-gated and blocked in some contexts: say so,
+      // with the address, rather than claim a copy that did not happen.
+      callout.show({
+        variant: 'error',
+        title: 'Could not copy the link.',
+        message: url,
+        // Stays until closed, so there is time to copy the address by hand.
+        persistent: true,
+      });
+      return;
+    }
+    callout.show({ variant: 'success', title: 'Page link copied', autoDismissMs: 2000 });
+  };
 
   const frameRef = useRef<HTMLIFrameElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
@@ -201,8 +233,8 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   const theme = isDarkMode ? 'dark' : 'light';
 
   // The page the frame was loaded with. A page link followed INSIDE the editor
-  // moves this route to that page (below), so the header's status and menu
-  // controls act on the page on screen; the frame is already showing it, so it
+  // moves this route to that page (below), so the header's status control
+  // acts on the page on screen; the frame is already showing it, so it
   // keeps its document instead of loading it again. Any other change of page
   // (the breadcrumb, the browser's back button) loads the frame anew.
   const navigatedInFrame = useRef<string | null>(null);
@@ -223,7 +255,26 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   pageIdRef.current = page.id;
   const [current, setCurrent] = useState({ pageId: page.id, title: page.title });
   useEffect(() => setCurrent({ pageId: page.id, title: page.title }), [page.id, page.title]);
-  useAskMojiViewing({ kind: 'page', id: current.pageId, title: current.title });
+  // Set while the frame shows the class's Lexicon page (`lexicon-nav`), which
+  // is no page: the header names it and drops the page's own controls (its
+  // status, dates and links, and its recent readers) until the
+  // frame is on a page again.
+  const [lexiconTitle, setLexiconTitle] = useState<string | null>(null);
+  useEffect(() => setLexiconTitle(null), [page.id]);
+  const onLexicon = lexiconTitle !== null;
+  useAskMojiViewing(onLexicon ? null : { kind: 'page', id: current.pageId, title: current.title });
+
+  // The page's shareable address: the browser's address bar shows this admin
+  // screen, not the page. Shown for a Public or Private page (Private copies
+  // the members-only link), never for a Draft, by the status displayed above;
+  // and not while the frame has moved to another page and this loader has not
+  // caught up, when it would still be the last page's; nor while a status
+  // change is saving, since the link differs between Public (the slug) and
+  // Private (the id) and this loader has not run again yet.
+  const shareUrl =
+    status === 'draft' || pending('status') !== null || current.pageId !== page.id
+      ? null
+      : page.shareUrl;
 
   // The page's cover, drawn behind the whole screen's chrome. The editor frame
   // owns it (add, change, reposition, remove) and sends it out.
@@ -313,12 +364,18 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         scroller.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
         return;
       }
+      if (message.type === 'classmoji:lexicon-nav') {
+        setLexiconTitle(message.title || LEXICON_TITLE);
+        setCover(null);
+        return;
+      }
       if (message.type !== 'classmoji:page-nav') return;
       const nav = message as PageNavMessage;
+      setLexiconTitle(null);
       setCurrent(previous => ({ pageId: nav.pageId, title: nav.title || previous.title }));
       // Another page, opened by a link inside the editor: this route follows it,
-      // so its loader reloads the header (status, menu switch, dates) for that
-      // page. Without it those controls kept changing the page first opened.
+      // so its loader reloads the header (status, dates) for that
+      // page, and the status control changes the page on screen.
       if (nav.pageId !== pageIdRef.current) {
         navigatedInFrame.current = nav.pageId;
         navigate(`${listPath}/${nav.pageId}`);
@@ -447,13 +504,15 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               )}
               <span className="text-ink-3">/</span>
               <span className="font-semibold text-ink-1 truncate max-w-[28rem]">
-                {current.title}
+                {lexiconTitle ?? current.title}
               </span>
-              <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
-                {STATUS_TAG[status].label}
-              </Tag>
+              {!onLexicon && (
+                <Pill hue={STATUS_TAG[status].hue} className="ml-1">
+                  {STATUS_TAG[status].label}
+                </Pill>
+              )}
             </nav>
-            {recentViewers && recentViewers.viewers.length >= 2 && (
+            {!onLexicon && recentViewers && recentViewers.viewers.length >= 2 && (
               <div className="hidden sm:flex shrink-0 pt-1.5">
                 <RecentViewers
                   viewers={recentViewers.viewers}
@@ -464,94 +523,98 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
           </div>
 
           {/* Meta line, as on a repository's detail page */}
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
-            {page.createdBy && (
+          {!onLexicon && (
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm text-ink-3">
+              {page.createdBy && (
+                <span>
+                  Created by <span className="text-ink-1 font-medium">{page.createdBy}</span>
+                </span>
+              )}
               <span>
-                Created by <span className="text-ink-1 font-medium">{page.createdBy}</span>
+                Updated{' '}
+                <span className="text-ink-1 font-medium">
+                  {dayjs(page.updatedAt).format('MMM D, YYYY, h:mm A')}
+                </span>
               </span>
-            )}
-            <span>
-              Updated{' '}
-              <span className="text-ink-1 font-medium">
-                {dayjs(page.updatedAt).format('MMM D, YYYY, h:mm A')}
+              <span className="inline-flex items-center gap-2">
+                Status
+                <Select
+                  value={status}
+                  size="small"
+                  aria-label="Page status"
+                  classNames={{ popup: { root: 'cm-cover-popup' } }}
+                  style={{ width: 110 }}
+                  onChange={value => update('status', value)}
+                  options={[
+                    {
+                      value: 'draft',
+                      label: (
+                        <span className="flex items-center gap-1">
+                          <IconEyeOff size={14} /> Draft
+                        </span>
+                      ),
+                    },
+                    {
+                      value: 'private',
+                      label: (
+                        <span className="flex items-center gap-1">
+                          <IconLock size={14} /> Private
+                        </span>
+                      ),
+                    },
+                    {
+                      value: 'public',
+                      label: (
+                        <span className="flex items-center gap-1">
+                          <IconWorld size={14} /> Public
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
               </span>
-            </span>
-            <span className="inline-flex items-center gap-2">
-              Status
-              <Select
-                value={status}
-                size="small"
-                aria-label="Page status"
-                classNames={{ popup: { root: 'cm-cover-popup' } }}
-                style={{ width: 110 }}
-                onChange={value => update('status', value)}
-                options={[
-                  {
-                    value: 'draft',
-                    label: (
-                      <span className="flex items-center gap-1">
-                        <IconEyeOff size={14} /> Draft
-                      </span>
-                    ),
-                  },
-                  {
-                    value: 'private',
-                    label: (
-                      <span className="flex items-center gap-1">
-                        <IconLock size={14} /> Private
-                      </span>
-                    ),
-                  },
-                  {
-                    value: 'public',
-                    label: (
-                      <span className="flex items-center gap-1">
-                        <IconWorld size={14} /> Public
-                      </span>
-                    ),
-                  },
-                ]}
-              />
-            </span>
-            <span className="inline-flex items-center gap-2">
-              Student menu
-              <Switch
-                size="small"
-                aria-label="Show in the student menu"
-                checked={showInStudentMenu}
-                onChange={checked => update('show_in_student_menu', checked)}
-              />
-            </span>
-            {page.linkedTo.length > 0 && (
-              <Dropdown
-                trigger={['click']}
-                placement="bottomLeft"
-                menu={{
-                  items: page.linkedTo.map(target => ({
-                    key: `${target.type}:${target.id}`,
-                    label: target.title,
-                  })),
-                  onClick: ({ key }) => {
-                    const target = page.linkedTo.find(t => `${t.type}:${t.id}` === key);
-                    if (!target) return;
-                    const href =
-                      target.type === 'repository'
-                        ? `/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(target.title)}`
-                        : `/${rolePrefix}/${classSlug}/assignments/${target.id}`;
-                    navigate(href);
-                  },
-                }}
-              >
+              {shareUrl && (
                 <button
                   type="button"
+                  title={shareUrl}
+                  onClick={() => copyLink(shareUrl)}
                   className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
                 >
-                  Linked to
-                  <IconChevronDown size={13} className="shrink-0" />
+                  <IconLink size={14} className="shrink-0" />
+                  Copy link
                 </button>
-              </Dropdown>
-            )}
-          </div>
+              )}
+              {page.linkedTo.length > 0 && (
+                <Dropdown
+                  trigger={['click']}
+                  placement="bottomLeft"
+                  menu={{
+                    items: page.linkedTo.map(target => ({
+                      key: `${target.type}:${target.id}`,
+                      label: target.title,
+                    })),
+                    onClick: ({ key }) => {
+                      const target = page.linkedTo.find(t => `${t.type}:${t.id}` === key);
+                      if (!target) return;
+                      const href =
+                        target.type === 'repository'
+                          ? `/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(target.title)}`
+                          : `/${rolePrefix}/${classSlug}/assignments/${target.id}`;
+                      navigate(href);
+                    },
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+                  >
+                    Linked to
+                    <IconChevronDown size={13} className="shrink-0" />
+                  </button>
+                </Dropdown>
+              )}
+            </div>
+          )}
         </div>
 
         {fetcher.data?.error && (
@@ -588,7 +651,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               key={`${framePageId}:${theme}`}
               ref={frameRef}
               src={src}
-              title={current.title || 'Page'}
+              title={(lexiconTitle ?? current.title) || 'Page'}
               // Cross-origin frames need this for the code blocks' Copy buttons.
               allow="clipboard-write"
               onLoad={() => setLoaded(true)}

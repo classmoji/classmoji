@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import { Avatar, Tooltip, Dropdown } from 'antd';
 
 interface ViewerUser {
@@ -135,9 +136,9 @@ const RecentViewers = ({
     <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-lg border border-gray-200 dark:border-neutral-700 p-3 min-w-[280px] max-h-[70vh] overflow-y-auto">
       <div className="text-xs font-semibold text-ink-3 uppercase tracking-wider mb-3 flex items-center justify-between">
         <span>Last viewed by</span>
-        <span className="bg-gray-100 dark:bg-neutral-700 px-1.5 py-0.5 rounded text-xs font-medium">
+        <Pill hue="neutral">
           {displayTotal} {displayTotal === 1 ? 'viewer' : 'viewers'}
-        </span>
+        </Pill>
       </div>
 
       {groupByRole && groupedViewers ? (

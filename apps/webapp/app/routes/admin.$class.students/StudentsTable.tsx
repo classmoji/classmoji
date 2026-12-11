@@ -1,9 +1,9 @@
 import { useLocation, useNavigate } from 'react-router';
-import { Table, Tag, Tooltip } from 'antd';
+import { Table, Tooltip } from 'antd';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher } from '~/hooks';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 
 interface Student {
@@ -117,11 +117,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
     width: 110,
     render: (_: unknown, student: Student) => {
       if (student.has_accepted_invite) {
-        return (
-          <Tag color="green" className="font-semibold">
-            Active
-          </Tag>
-        );
+        return <Pill hue="mint">Active</Pill>;
       }
       // An invite nobody can claim looks identical to one that is merely
       // waiting, which is what let a mistyped address sit pending for six
@@ -141,17 +137,11 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
               'Check the address, or ask the student which one they signed up with.'
             }
           >
-            <Tag color="red" className="font-semibold">
-              No account{days !== null && days > 0 ? ` · ${days}d` : ''}
-            </Tag>
+            <Pill hue="rose">No account{days !== null && days > 0 ? ` · ${days}d` : ''}</Pill>
           </Tooltip>
         );
       }
-      return (
-        <Tag color="orange" className="font-semibold">
-          Pending
-        </Tag>
-      );
+      return <Pill hue="honey">Pending</Pill>;
     },
   };
 

@@ -190,7 +190,7 @@ describe('gradebook repo cells', () => {
       openRegrades: { submissions: { 'sub-ada': 'req-1' }, quizzes: {} },
     });
 
-    expect(html).toContain('text-violet-700 dark:text-violet-300">Regrade ·<');
+    expect(html).toContain('pill pill-indigo">Regrade ·<');
     expect(html).toContain('1 to grade · Start');
   });
 

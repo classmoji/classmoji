@@ -29,8 +29,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     attemptedAction: 'view_general_settings',
   });
 
-  // Fetch pages that appear in student menu (potential default page options)
-  const menuPages = await ClassmojiService.page.findForStudentMenu(classroom.id);
+  // The class's published pages: the start pages students can land on.
+  const publishedPages = await ClassmojiService.page.findPublishedForClassroom(classroom.id);
 
   // The zone picker's options come from the SERVER's Intl, the same data the
   // save validates against (see timeZoneOptions.ts). The stored zone is read
@@ -41,14 +41,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // the git organization's credentials by classroomForClient)
   return {
     classroom: classroomForClient(classroom),
-    menuPages,
+    publishedPages,
     timeZone,
     timeZones: listTimeZones(),
   };
 };
 
 const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
-  const { classroom, menuPages, timeZone, timeZones } = loaderData;
+  const { classroom, publishedPages, timeZone, timeZones } = loaderData;
   const { fetcher } = useGlobalFetcher();
 
   const handleRecentViewersToggle = (checked: boolean) => {
@@ -72,7 +72,7 @@ const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
       />
       <DefaultPageSection
         currentDefault={classroom.settings?.default_student_page || 'dashboard'}
-        menuPages={menuPages}
+        publishedPages={publishedPages}
       />
       <TimeZoneSection current={timeZone} zones={timeZones} />
       <SettingSection

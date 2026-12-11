@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Dropdown, Table, Tag, Tooltip } from 'antd';
+import { Dropdown, Table, Tooltip } from 'antd';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { titleToIdentifier } from '@classmoji/utils';
+import { Pill } from '@classmoji/ui-components';
 import type { MenuProps } from 'antd';
 import {
   IconFileText,
@@ -270,18 +271,11 @@ const RepositoriesTable = ({
               <IconFileText size={16} className="text-gray-400 shrink-0" />
               <span className="text-ink-1">{record.name}</span>
               {record.showMode && (
-                <Tag
-                  color={a.submission_mode === 'REPO' ? 'geekblue' : 'purple'}
-                  className="m-0 shrink-0 font-medium"
-                >
-                  {a.submission_mode === 'REPO' ? 'push' : terms.issue}
-                </Tag>
+                <Pill hue={a.submission_mode === 'REPO' ? 'indigo' : 'orchid'}>
+                  {a.submission_mode === 'REPO' ? 'Push' : terms.Issue}
+                </Pill>
               )}
-              {record.is_extra_credit && (
-                <Tag color="green" className="m-0 shrink-0 font-medium">
-                  Extra credit
-                </Tag>
-              )}
+              {record.is_extra_credit && <Pill hue="mint">Extra credit</Pill>}
             </span>
           );
         }
@@ -303,30 +297,16 @@ const RepositoriesTable = ({
             >
               {record.name}
             </RowTitleLink>
-            {hasPush && (
-              <Tag color="geekblue" className="m-0 shrink-0 font-medium">
-                push
-              </Tag>
-            )}
-            {record.folded?.is_extra_credit && (
-              <Tag color="green" className="m-0 shrink-0 font-medium">
-                Extra credit
-              </Tag>
-            )}
-            {issues.length > 0 && (
-              <Tag color="purple" className="m-0 shrink-0 font-medium">
-                issue
-              </Tag>
-            )}
+            {hasPush && <Pill hue="indigo">Push</Pill>}
+            {record.folded?.is_extra_credit && <Pill hue="mint">Extra credit</Pill>}
+            {issues.length > 0 && <Pill hue="orchid">{terms.Issue}</Pill>}
             {/* Handed out on its own, it reaches students only through their
                 Repositories page: no module, deadline or grade. */}
             {(r.assignments ?? []).length === 0 && (
               <Tooltip
                 title={`Students only find this under ${terms.Repos}. Add it to an assignment in a module to give it a deadline, a grade and a place in their modules.`}
               >
-                <Tag className="m-0 shrink-0 font-medium text-gray-600! dark:text-gray-300!">
-                  No assignment
-                </Tag>
+                <Pill hue="neutral">No assignment</Pill>
               </Tooltip>
             )}
           </span>
@@ -365,9 +345,9 @@ const RepositoriesTable = ({
       key: 'status',
       width: 110,
       render: (_: unknown, record: TreeNode) => (
-        <Tag color={record.is_published ? 'green' : 'orange'} className="font-semibold">
+        <Pill hue={record.is_published ? 'mint' : 'honey'}>
           {record.is_published ? 'Published' : 'Draft'}
-        </Tag>
+        </Pill>
       ),
     },
     {

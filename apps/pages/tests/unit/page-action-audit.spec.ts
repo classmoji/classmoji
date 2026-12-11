@@ -14,6 +14,9 @@
  *   and the route's cover row; an outside address is recorded as outside only.
  * - save: a git save that made a commit is one row with its sha; a refused
  *   save, none.
+ * - a lexicon term mark the save service refuses (the save, the cover, the
+ *   cover upload): another classroom's term writes one ACCESS_DENIED row
+ *   (`other_classroom`), an id of no term none; both answer the same 422.
  */
 import { test, expect } from '@playwright/test';
 import { ContentService } from '@classmoji/services';
@@ -33,11 +36,23 @@ class PreviewResolutionError extends Error {
   ids: string[] = [];
 }
 class PageOpsBaseMismatchError extends Error {}
+/** The service's term refusal: the same sentence whichever id it names. */
+class PageTermNotInClassroomError extends Error {
+  readonly status = 422;
+  readonly code = 'UNKNOWN_TERM';
+  readonly otherClassroom?: true;
+  constructor(options?: { otherClassroom?: boolean }) {
+    super("This page names a term that isn't in this class's lexicon.");
+    if (options?.otherClassroom) this.otherClassroom = true;
+  }
+}
 
 interface Fakes {
   live: boolean;
   impersonatedBy: string | null;
   rows: Row[];
+  /** The ACCESS_DENIED rows `recordRefusal` was asked for. */
+  refusals: Array<{ caller: unknown; row: unknown }>;
   calls: Array<{ name: string; args: unknown[] }>;
   /** The cover content.json holds before the change. */
   storedCover: { url: string; position: number } | null;
@@ -45,20 +60,29 @@ interface Fakes {
   accept: Record<string, unknown>;
   /** What the live merge answers: applied, or a conflict. */
   liveMerge: 'applied' | 'conflict';
-  /** What a plain save does. */
-  save: 'commits' | 'conflicts';
+  /** What a plain save (and a cover write) does. */
+  save: 'commits' | 'conflicts' | 'foreign-term' | 'unknown-term';
 }
 
 const fakes: Fakes = {
   live: false,
   impersonatedBy: null,
   rows: [],
+  refusals: [],
   calls: [],
   storedCover: null,
   accept: {},
   liveMerge: 'applied',
   save: 'commits',
 };
+
+/** The save service's refusal for a term mark, as the fakes are set. */
+const termRefusal = () =>
+  fakes.save === 'foreign-term'
+    ? new PageTermNotInClassroomError({ otherClassroom: true })
+    : fakes.save === 'unknown-term'
+      ? new PageTermNotInClassroomError()
+      : null;
 
 const BLOCKS = [
   { id: 'a', type: 'paragraph', props: {}, content: [{ type: 'text', text: 'One', styles: {} }] },
@@ -105,6 +129,7 @@ const services = {
   pageContent: {
     PreviewResolutionError,
     PageOpsBaseMismatchError,
+    PageTermNotInClassroomError,
     previewBranchName: (path: string) => `preview/${path}`,
     ensureBlockIds: (blocks: unknown) => blocks,
     coverMediaRefAllowed: async () => true,
@@ -117,6 +142,8 @@ const services = {
     savePageContent: async (...args: unknown[]) => {
       fakes.calls.push({ name: 'savePageContent', args });
       if (fakes.save === 'conflicts') throw Object.assign(new Error('stale'), { status: 409 });
+      const refused = termRefusal();
+      if (refused) throw refused;
       return { sha: 'saved-sha', commit: 'saved-commit', coverImage: null };
     },
     savePageContentWithMerge: async (...args: unknown[]) => {
@@ -180,6 +207,13 @@ export const prisma = {
 };
 `),
   '/app/utils/auth.server.ts': stubModule('export const pageMutationBlocked = () => null;'),
+  // The refusal recorders: the real ones write through the audit service's
+  // database client; these keep what they were asked to record.
+  '@classmoji/auth/refusal-audit': stubModule(`${F}
+export const recordRefusal = async (_request, caller, row) => { f().refusals.push({ caller, row }); };
+export const recordMemberOrNonMemberRefusal = async (_request, caller, row) => { f().refusals.push({ caller, row }); };
+export const recordMutationRefusal = async () => {};
+`),
   '/app/utils/classroomRole.server.ts': stubModule(
     "export const findClassroomRole = async () => 'TEACHER'; export const canEditPages = () => true;"
   ),
@@ -243,6 +277,7 @@ test.beforeEach(() => {
     live: false,
     impersonatedBy: null,
     rows: [],
+    refusals: [],
     calls: [],
     storedCover: null,
     accept: {},
@@ -480,4 +515,50 @@ test.describe('a git save', () => {
     expect(callsOf('savePageContent')).toEqual([]);
     expect(fakes.rows).toEqual([]);
   });
+});
+
+test.describe('a lexicon term mark the save service refuses', () => {
+  const TOKEN = 'a'.repeat(40);
+  const SENTENCE = "This page names a term that isn't in this class's lexicon.";
+  const writes = {
+    save: () => postJson({ intent: 'save', content: JSON.stringify(BLOCKS), content_sha: TOKEN }),
+    cover: () =>
+      postJson({ intent: 'set-header-image', url: 'pages/syllabus/assets/hero.png', position: 40 }),
+    upload: () => {
+      const form = new FormData();
+      form.set('intent', 'upload-header-image');
+      form.set('file', new File([new Uint8Array([1, 2, 3])], 'hero.png', { type: 'image/png' }));
+      return withSession(new Request('http://pages/cs1/page-1', { method: 'POST', body: form }));
+    },
+  };
+
+  for (const [name, write] of Object.entries(writes)) {
+    test(`${name}: another classroom's term is recorded, an id of no term is not; one answer`, async () => {
+      fakes.impersonatedBy = 'admin-1';
+      fakes.save = 'foreign-term';
+      const foreign = await action(write());
+      expect(foreign.status).toBe(422);
+      expect(await foreign.json()).toEqual({ error: SENTENCE, notWritable: true });
+      expect(fakes.refusals).toEqual([
+        {
+          caller: {
+            userId: 'teacher-1',
+            classroom: { id: 'class-1' },
+            role: 'TEACHER',
+            impersonatedBy: 'admin-1',
+          },
+          row: { tool: 'pages.edit', reason: 'other_classroom' },
+        },
+      ]);
+
+      fakes.refusals = [];
+      fakes.save = 'unknown-term';
+      const unknown = await action(write());
+      expect(unknown.status).toBe(422);
+      expect(await unknown.json()).toEqual({ error: SENTENCE, notWritable: true });
+      expect(fakes.refusals).toEqual([]);
+      // Nothing was written, so no change row either.
+      expect(fakes.rows.filter(row => row.data.tool !== 'pages:page.cover_upload')).toEqual([]);
+    });
+  }
 });

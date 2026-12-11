@@ -122,11 +122,7 @@ export function SurveyPrompt({ questions }: SurveyPromptProps) {
                               aria-pressed={on}
                               disabled={busy}
                               onClick={() => setDetail(on ? '' : s)}
-                              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer disabled:cursor-default ${
-                                on
-                                  ? 'border-accent bg-accent text-white'
-                                  : 'border-line bg-bg-0 text-ink-1 hover:bg-bg-1 hover:border-line-strong'
-                              }`}
+                              className={`pill pill-button ${on ? 'pill-indigo' : 'pill-neutral'}`}
                             >
                               {s}
                             </button>

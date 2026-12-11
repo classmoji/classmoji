@@ -33,11 +33,15 @@ export const buildLoader =
       attemptedAction: 'view_pages',
     });
 
-    // Get all pages for this classroom
-    const pages = await ClassmojiService.page.findByClassroomId(classroom.id, {
-      includeCreator: true,
-      includeLinks: true,
-    });
+    // Get all pages for this classroom, and whether it has a lexicon term (the
+    // Lexicon link shows only then).
+    const [pages, hasLexicon] = await Promise.all([
+      ClassmojiService.page.findByClassroomId(classroom.id, {
+        includeCreator: true,
+        includeLinks: true,
+      }),
+      ClassmojiService.lexicon.hasTerms({ classroomId: classroom.id }),
+    ]);
 
     // Fetch recent viewers for all pages in one query (with total counts and roles for admin UI)
     const resourcePaths = pages.map(page => `pages/${page.id}`);
@@ -57,6 +61,8 @@ export const buildLoader =
       classroom: classroomForClient(classroom),
       pages,
       pageViewers,
+      hasLexicon,
+      pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
     };
   };
 

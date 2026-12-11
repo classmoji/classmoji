@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useFetcher, useLocation, useNavigate } from 'react-router';
+import { Pill } from '@classmoji/ui-components';
 import {
   useOrphanedRepositoryPrompt,
   type OrphanedRepository,
 } from '~/components/features/assignments/useOrphanedRepositoryPrompt';
-import { App, Dropdown, Switch, Tag, Tooltip } from 'antd';
+import { App, Dropdown, Switch, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   IconArrowDown,
@@ -230,9 +231,26 @@ const ItemRow = ({
         {note && <span className="ml-2 text-xs text-ink-3">{note}</span>}
       </span>
     </button>
-    <Tag color={published ? 'green' : 'orange'} className="m-0 shrink-0 font-medium">
+    <Pill hue={published ? 'mint' : 'honey'} className="shrink-0">
       {published ? 'Published' : 'Draft'}
-    </Tag>
+    </Pill>
+    {canEdit &&
+      (busyLabel ? (
+        <span className="inline-flex items-center gap-1.5 text-sm text-ink-3 whitespace-nowrap">
+          <IconLoader2 size={14} className="animate-spin" />
+          {busyLabel}
+        </span>
+      ) : (
+        action && (
+          <button
+            type="button"
+            onClick={action.onClick}
+            className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
+          >
+            {action.label}
+          </button>
+        )
+      ))}
     {canEdit && (
       <TableActionButtons onEdit={onEdit}>
         {busyLabel ? (
@@ -650,9 +668,9 @@ const ModuleCard = ({
           // Read-only: the state still matters to an assistant (a draft module
           // is one students cannot see yet), so it reads as a tag, not a switch.
           !module.is_published && (
-            <Tag color="orange" className="m-0 shrink-0 font-medium">
+            <Pill hue="honey" className="shrink-0">
               Hidden
-            </Tag>
+            </Pill>
           )
         )}
         {canEdit && (

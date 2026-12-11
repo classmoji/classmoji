@@ -1,7 +1,7 @@
 import { recordMutationRefusal, refusalRecorded } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher } from 'react-router';
-import { Dropdown, Modal, Select, Table, Tag } from 'antd';
+import { Dropdown, Modal, Select, Table } from 'antd';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -19,7 +19,7 @@ import {
 
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, publicFormUrlFor } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Pill } from '@classmoji/ui-components';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
@@ -432,9 +432,9 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       key: 'access',
       width: 95,
       render: (access: FormAccess) => (
-        <Tag color={access === 'PUBLIC' ? 'green' : 'blue'}>
+        <Pill hue={access === 'PUBLIC' ? 'mint' : 'indigo'}>
           {access === 'PUBLIC' ? 'Public' : 'Classroom'}
-        </Tag>
+        </Pill>
       ),
     },
     {

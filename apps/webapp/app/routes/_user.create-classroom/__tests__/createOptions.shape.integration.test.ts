@@ -156,7 +156,9 @@ describe.skipIf(!RUN)("the create wizard's import and Gitlab options", () => {
         id: S,
         slug: `createopts-src-${suite}`,
         name: `Create options ${suite}`,
-        git_organization: { id: orgId, login: `createopts-${suite}` },
+        // The provider, with the login: whose installation reads a template
+        // the import copies (the Review step's forecast, `importPlanLines`).
+        git_organization: { id: orgId, login: `createopts-${suite}`, provider: 'GITHUB' },
         quizzes_enabled: false,
         repositories: [
           {
@@ -177,6 +179,7 @@ describe.skipIf(!RUN)("the create wizard's import and Gitlab options", () => {
           calendar_events: 0,
           emoji_mappings: 0,
           letter_grade_mappings: 0,
+          lexicon_terms: 0,
         },
         quizzes_in_no_module: 1,
         placed_quizzes_without_repository: 1,

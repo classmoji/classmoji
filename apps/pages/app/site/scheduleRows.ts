@@ -147,7 +147,7 @@ export type ScheduleSection = { id: string; title: string; rows: ScheduleRow[] }
  * the layer that knows the host and has the site row.
  */
 export type ScheduleTargets = {
-  /** A page on this site: its slug, or its id when the title reduced to nothing. */
+  /** A page on this site: its slug, or its id when it has no usable slug (`sitePageSegment`). */
   pagePath: (page: { slug: string | null; id: string }) => string;
   /** Origin of the slides service. */
   slidesUrl: string;

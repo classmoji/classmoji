@@ -121,15 +121,10 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   // Reassigning graders is owner/teacher only; an assistant gets the read-only name the row already shows.
   const graderPool =
     membership?.role === 'OWNER' || membership?.role === 'TEACHER'
-      ? (
-          await ClassmojiService.classroomMembership.findUsersByRoles(
-            classroom.id,
-            ['ASSISTANT', 'TEACHER'],
-            { is_grader: true }
-          )
+      ? // The grading pool plus the owners, who can grade by hand (#1060).
+        (await ClassmojiService.gitRepoAssignmentGrader.findAssignableGraders(classroom.id)).map(
+          ({ id, login, name, image }) => ({ id, login, name, image })
         )
-          .filter(({ is_grader }) => is_grader)
-          .map(({ id, login, name, image }) => ({ id, login, name, image }))
       : [];
 
   return {

@@ -21,6 +21,7 @@
  * testable without React Router.
  */
 
+import type { PillHue } from '~/components/ui/Pill.tsx';
 import type {
   ClosedProvenanceView,
   CompareMetricKey,
@@ -52,6 +53,7 @@ import {
 import type { TeamSetMetrics, TeamSetPlacement } from '@classmoji/services/team-set-metrics';
 import type { TeamSetSolveStatus } from '@classmoji/services/team-set-problem';
 
+import { listJoin, plural } from '~/utils/listText.ts';
 import { createFailureSentence, teamsErrorSentence } from './teamsErrors.ts';
 import type {
   AnswerCount,
@@ -87,16 +89,7 @@ export const UNNAMED = 'Unnamed person';
 /** What an option no longer on the form is called. */
 export const GONE_OPTION = 'An option no longer on the form';
 
-/** `1 team`, `2 teams`. */
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
-/** "A", "A and B", "A, B and C". */
-export function listJoin(items: readonly string[]): string {
-  if (items.length <= 1) return items[0] ?? '';
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
-}
+export { plural, listJoin };
 
 /** 1st, 2nd, 3rd, 4th, 11th, 12th, 13th, 21st, 102nd. */
 export function ordinal(n: number): string {
@@ -292,17 +285,12 @@ export function setStatusChipText(status: TeamSetStatus, facts: SetStatusChipFac
 }
 
 /** The status chip's colours, on the sets list and in the set header. */
-export const SET_STATUS_TONES: Readonly<Record<TeamSetStatus, string>> = {
-  setting_up:
-    'border-gray-200 bg-gray-50 text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200',
-  creating:
-    'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200',
-  created:
-    'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200',
-  partial:
-    'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200',
-  create_failed:
-    'border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200',
+export const SET_STATUS_HUE: Readonly<Record<TeamSetStatus, PillHue>> = {
+  setting_up: 'neutral',
+  creating: 'indigo',
+  created: 'mint',
+  partial: 'amber',
+  create_failed: 'rose',
 };
 
 /** The sets list's fact line for an unpublished CLASSROOM form. */

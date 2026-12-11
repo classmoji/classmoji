@@ -111,6 +111,11 @@ export interface ImportLinkContext {
   slides: ReadonlyMap<string, string>;
   /** The product's own hosts: an absolute URL is rewritten only on one of them. */
   ownHosts: ReadonlySet<string>;
+  /**
+   * Source lexicon term id → the term the copy's marks name. Set, every page's
+   * term marks are repointed or dropped; absent, they are pushed as they were.
+   */
+  terms?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -171,6 +176,14 @@ export type CloneContentRepoResult =
        * answer "did that file come along?" identically.
        */
       copied: ReadonlySet<string>;
+      /**
+       * With `links.terms` set: each pushed page folder (`pages/<slug>`, a
+       * page row's `content_path`) → the term ids its pushed `content.json`
+       * marks, for the copied pages' term uses. Absent without `links.terms`.
+       * A page over the size cap, or one the rewrite could not walk, is not
+       * read: its marks name no term of the target, so it has no uses.
+       */
+      termUses?: ReadonlyMap<string, string[]>;
       skipped?: never;
     }
   | {
@@ -295,9 +308,14 @@ function listFilesRecursive(dir: string): string[] {
  * get their links to the source's pages and decks repointed at the target's
  * rows (`rewriteImportedLinks`, which parses the document). Not on a file over
  * the size cap: the oversized warning already says its links were left as
- * they were. A document the rewrite cannot walk (nested past the stack, say)
- * keeps its links as they were and is named in one warning; the import goes
- * on. One that is not JSON at all is left as it is, without a warning.
+ * they were. With `links.terms` set, a page's term marks are repointed at the
+ * copied terms (or dropped) in the same parse, and the ids it marks after
+ * that are handed back (`termUses`). A page over the cap keeps its marks as
+ * written: they name the source's terms, which resolve to nothing here. A
+ * document the rewrite cannot walk (nested past the stack, say) keeps its
+ * links and its marks as they were, is named in one warning and has no term
+ * uses; the import goes on. One that is not JSON at all is left as it is,
+ * without a warning.
  */
 async function rewriteAssetUrls({
   root,
@@ -313,13 +331,30 @@ async function rewriteAssetUrls({
   media?: RolloverMediaCopy;
   warn?: (detail: string) => void;
   links?: ImportLinkContext;
-}): Promise<{ rewritten: number; files: number; copied: ReadonlySet<string> }> {
-  const { rewriteContentUrls, isTextContentPath, mayReferenceMedia, rewriteImportedLinks } =
-    ClassmojiService.contentImport;
+}): Promise<{
+  rewritten: number;
+  files: number;
+  copied: ReadonlySet<string>;
+  termUses?: ReadonlyMap<string, string[]>;
+}> {
+  const {
+    rewriteContentUrls,
+    isTextContentPath,
+    mayReferenceMedia,
+    rewriteImportedLinks,
+    importLinkFileKind,
+    termIdsInPageContent,
+  } = ClassmojiService.contentImport;
+  /** Each pushed page folder → the term ids it marks (only with `links.terms`). */
+  const termUses = links?.terms ? new Map<string, string[]>() : undefined;
   /** Page and deck documents whose links could not be rewritten: one warning. */
   const unlinked: string[] = [];
-  /** The file with the course's own links repointed (a no-op without `links`). */
-  const relink = (posixPath: string, text: string): string => {
+  /**
+   * The file with the course's own links repointed (a no-op without `links`),
+   * or null when the rewrite cannot walk it: the file is pushed as it is, and
+   * named in the one warning.
+   */
+  const relink = (posixPath: string, text: string): string | null => {
     if (!links) return text;
     try {
       return rewriteImportedLinks(posixPath, text, links) ?? text;
@@ -329,7 +364,7 @@ async function rewriteAssetUrls({
         error: error instanceof Error ? error.message : String(error),
       });
       unlinked.push(posixPath);
-      return text;
+      return null;
     }
   };
   const files = listFilesRecursive(root);
@@ -389,20 +424,25 @@ async function rewriteAssetUrls({
     }
 
     const original = fs.readFileSync(file, 'utf8');
-    const updated = relink(
-      posixPath,
-      rewriteContentUrls(original, {
-        sourceLogin: source.orgLogin,
-        sourceRepo: source.repo,
-        sourcePath: '',
-        targetLogin: target.orgLogin,
-        targetRepo: target.repo,
-        targetPath: '',
-        targetHasPath,
-        onUncopiedRef,
-        ...(media ? { rewriteMedia: (text: string) => media.rewrite(text) } : {}),
-      })
-    );
+    const urlsRewritten = rewriteContentUrls(original, {
+      sourceLogin: source.orgLogin,
+      sourceRepo: source.repo,
+      sourcePath: '',
+      targetLogin: target.orgLogin,
+      targetRepo: target.repo,
+      targetPath: '',
+      targetHasPath,
+      onUncopiedRef,
+      ...(media ? { rewriteMedia: (text: string) => media.rewrite(text) } : {}),
+    });
+    const relinked = relink(posixPath, urlsRewritten);
+    const updated = relinked ?? urlsRewritten;
+    // The uses of a page whose marks were rewritten: one the rewrite could
+    // not walk still names the source's terms, so it has none.
+    if (termUses && relinked !== null && importLinkFileKind(posixPath) === 'page-content') {
+      const ids = termIdsInPageContent(updated);
+      if (ids.length > 0) termUses.set(path.posix.dirname(posixPath), ids);
+    }
     if (updated === original) continue;
     fs.writeFileSync(file, updated, 'utf8');
     rewritten++;
@@ -421,7 +461,7 @@ async function rewriteAssetUrls({
   if (oversized.length > 0) warn?.(oversizedWarning(oversized));
   if (unlinked.length > 0) warn?.(unlinkedWarning(unlinked));
 
-  return { rewritten, files: files.length, copied };
+  return { rewritten, files: files.length, copied, ...(termUses ? { termUses } : {}) };
 }
 
 /** How many oversized files one warning names before it summarizes the rest. */
@@ -543,7 +583,7 @@ export const cloneContentRepo = async (
     }
     fs.rmSync(path.join(localPath, MANIFEST_PATH), { force: true });
 
-    const { rewritten, files, copied } = await rewriteAssetUrls({
+    const { rewritten, files, copied, termUses } = await rewriteAssetUrls({
       root: localPath,
       source,
       target,
@@ -606,7 +646,7 @@ export const cloneContentRepo = async (
       rewritten,
     });
 
-    return { pushed: true, rewritten, files, copied };
+    return { pushed: true, rewritten, files, copied, ...(termUses ? { termUses } : {}) };
   } catch (error: unknown) {
     // Nothing reached the target, so the media copies made for this tree are
     // referenced by nothing. A push that failed AFTER the remote took it is

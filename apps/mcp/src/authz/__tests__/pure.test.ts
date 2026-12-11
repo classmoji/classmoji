@@ -110,13 +110,36 @@ describe('parseClassroomRef', () => {
     });
   });
 
+  it('reads a Gitlab nested group path as the org, splitting at the last slash', () => {
+    expect(parseClassroomRef('school/dept/cs101-fall-2025')).toEqual({
+      org: 'school/dept',
+      slug: 'cs101-fall-2025',
+    });
+    expect(parseClassroomRef('a/b/c/d/slug')).toEqual({ org: 'a/b/c/d', slug: 'slug' });
+  });
+
+  it('trims whitespace around every segment of a nested group', () => {
+    expect(parseClassroomRef(' school / dept / cs101 ')).toEqual({
+      org: 'school/dept',
+      slug: 'cs101',
+    });
+  });
+
+  it('round-trips one-segment and nested logins as classroomRef writes them', () => {
+    for (const login of ['dev-org', 'school/dept', 'school/dept/sub']) {
+      expect(parseClassroomRef(`${login}/my-class`)).toEqual({ org: login, slug: 'my-class' });
+    }
+  });
+
   const invalid: Array<[string, unknown]> = [
     ['missing slash', 'just-a-slug'],
     ['empty org part', '/slug-only'],
     ['empty slug part', 'org-only/'],
     ['whitespace-only org', '   /slug'],
     ['whitespace-only slug', 'org/   '],
-    ['too many slashes', 'org/slug/extra'],
+    ['empty nested group segment', 'school//slug'],
+    ['leading slash before a nested group', '/school/dept/slug'],
+    ['trailing slash after a nested group', 'school/dept/'],
     ['empty string', ''],
     ['bare slash', '/'],
     ['non-string (number)', 42],

@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { gitWeb } from '@classmoji/utils';
@@ -4297,22 +4298,15 @@ export default function SlideViewer() {
             )}
             {/* Status badges */}
             {!collabMode && isEditing && (
-              <span className="px-2 py-0.5 text-xs bg-yellow-100 text-yellow-800 rounded-full">
+              <Pill hue="honey">
                 {savingInFlight ? 'Saving…' : hasChanges ? 'Unsaved' : 'Editing'}
-              </span>
+              </Pill>
             )}
-            {saveSuccess && !hasChanges && !isEditing && (
-              <span className="px-2 py-0.5 text-xs bg-green-100 text-green-800 rounded-full">
-                Saved
-              </span>
-            )}
+            {saveSuccess && !hasChanges && !isEditing && <Pill hue="mint">Saved</Pill>}
             {saveError && (
-              <span
-                className="px-2 py-0.5 text-xs bg-red-100 text-red-800 rounded-full"
-                title={saveError}
-              >
+              <Pill hue="rose" title={saveError}>
                 Error
-              </span>
+              </Pill>
             )}
 
             {/* Action buttons */}

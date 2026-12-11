@@ -1,3 +1,5 @@
+import { Pill } from '@classmoji/ui-components';
+import DraftPill from './DraftPill';
 import type { ReactNode } from 'react';
 import { ClockCircleOutlined, EnvironmentOutlined, VideoCameraOutlined } from '@ant-design/icons';
 import {
@@ -10,6 +12,7 @@ import {
   isEventNow,
   getEventTypeLightBg,
   getEventTypeDarkText,
+  getEventTypePillClass,
 } from './utils';
 import { blockLayout } from './geometry';
 import ResourceLink, { RESOURCE_ICONS, resourceKey } from './ResourceLink';
@@ -191,11 +194,7 @@ const EventCard = ({
         <span className="truncate" title={compact ? event.title : undefined}>
           {event.title}
         </span>
-        {compact && event.is_unpublished && (
-          <span className="shrink-0 text-xs px-1.5 py-0.5 rounded bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400 font-normal">
-            Draft
-          </span>
-        )}
+        {compact && event.is_unpublished && <DraftPill />}
         {cluster.length > 0 && (
           // Decorative: the count is in the button's accessible name, and
           // reading three icon names in the middle of the event's title is
@@ -271,36 +270,20 @@ const EventCard = ({
 
           {/* Event Type + Tags Row */}
           <div className="flex items-center gap-2 flex-wrap pt-1">
-            <span
-              className={`text-xs px-2 py-0.5 rounded-full ${getEventTypeLightBg(
-                event.event_type
-              )} ${getEventTypeDarkText(event.event_type)}`}
-            >
+            <span className={`pill ${getEventTypePillClass(event.event_type)}`}>
               {getEventTypeLabel(event.event_type)}
             </span>
 
-            {event.is_unpublished && (
-              <span className="text-xs px-2 py-0.5 rounded-full bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400">
-                Draft
-              </span>
-            )}
+            {event.is_unpublished && <DraftPill />}
 
-            {event.is_recurring && (
-              <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 dark:bg-neutral-700 text-ink-2">
-                Recurring
-              </span>
-            )}
+            {event.is_recurring && <Pill hue="neutral">Recurring</Pill>}
 
-            {event.is_overridden && (
-              <span className="text-xs px-2 py-0.5 rounded-full bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400">
-                Modified
-              </span>
-            )}
+            {event.is_overridden && <Pill hue="amber">Modified</Pill>}
 
             {isHappeningNow && (
-              <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 animate-pulse">
+              <Pill hue="indigo" className="animate-pulse">
                 Now
-              </span>
+              </Pill>
             )}
           </div>
 

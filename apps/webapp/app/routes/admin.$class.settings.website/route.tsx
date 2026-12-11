@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useFetcher, useParams } from 'react-router';
 import { Button as AntdButton, Input, Popconfirm, Select, Space, Switch, Tooltip } from 'antd';
 import { IconCrown, IconExternalLink } from '@tabler/icons-react';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import { namedAction } from '~/utils/namedAction.server';
 
 import { ClassmojiService, FlyCertService, isFlyCertsConfigured } from '@classmoji/services';
@@ -431,18 +432,15 @@ const RowError = ({ fetcher }: { fetcher: { state: string; data?: ActionResult }
     <div className="pt-2 text-sm text-red-600 dark:text-red-400">{fetcher.data.error}</div>
   ) : null;
 
-/** Tailwind for each chip tone, light and dark. */
-const CHIP_TONES: Record<string, string> = {
-  active:
-    'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300 ring-green-600/20 dark:ring-green-400/20',
-  issuing:
-    'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300 ring-blue-600/20 dark:ring-blue-400/20',
-  pending:
-    'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 ring-amber-600/20 dark:ring-amber-400/20',
-  unknown:
-    'bg-gray-100 text-gray-700 dark:bg-neutral-800 dark:text-neutral-300 ring-gray-500/20 dark:ring-neutral-400/20',
-  manual:
-    'bg-gray-100 text-gray-700 dark:bg-neutral-800 dark:text-neutral-300 ring-gray-500/20 dark:ring-neutral-400/20',
+/** The chip color system's hue for each cert tone — active=Mint (done),
+ * issuing=Indigo (in progress), pending=Amber (needs the instructor's DNS
+ * edit), unknown/manual=Neutral (nothing to report). */
+const TONE_PILL: Record<string, PillHue> = {
+  active: 'mint',
+  issuing: 'indigo',
+  pending: 'amber',
+  unknown: 'neutral',
+  manual: 'neutral',
 };
 
 /**
@@ -475,12 +473,12 @@ const DnsTable = ({ rows }: { rows: DnsRow[] }) => (
   </div>
 );
 
-/** The Pro badge on the locked row. */
+/** The Pro badge on the locked row — Orchid, the "Pro"/"Maintainer" marker. */
 const ProPill = () => (
-  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-600/20 dark:bg-amber-900/40 dark:text-amber-300 dark:ring-amber-400/20">
+  <Pill hue="orchid">
     <IconCrown size={12} />
     Pro
-  </span>
+  </Pill>
 );
 
 const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
@@ -965,11 +963,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
               ) : (
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="font-mono text-base text-ink-0">{claimedDomain}</span>
-                  <span
-                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${CHIP_TONES[chip.tone] ?? CHIP_TONES.unknown}`}
-                  >
-                    {chip.label}
-                  </span>
+                  <Pill hue={TONE_PILL[chip.tone] ?? TONE_PILL.unknown}>{chip.label}</Pill>
                   <AntdButton
                     size="small"
                     loading={certFetcher.state !== 'idle'}

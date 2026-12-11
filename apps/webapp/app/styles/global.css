@@ -4,7 +4,7 @@
    These sit at the top because CSS requires @import to precede other
    rules, so components.css lands earlier in the cascade than it used to.
    Verified safe: nothing between defines or references
-   .panel/.card/.chip/.btn/.avatar/.bar/.sep/.dot/.row-hover/.evt. */
+   .panel/.card/.pill/.btn/.avatar/.bar/.sep/.dot/.row-hover/.evt. */
 @import '@classmoji/ui-components/styles/tokens.css';
 @import '@classmoji/ui-components/styles/fonts.css';
 @import '@classmoji/ui-components/styles/components.css';
@@ -466,7 +466,7 @@ label {
 }
 
 .dark .text-green-500 {
-  color: var(--accent);
+  color: #21883d;
 }
 
 .dark .text-blue-600 {

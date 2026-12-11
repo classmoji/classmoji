@@ -5,14 +5,14 @@ import { IconDownload, IconUpload } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 
 import { ClassmojiService } from '@classmoji/services';
-import { Button } from '@classmoji/ui-components';
+import { Button, Pill } from '@classmoji/ui-components';
 import { uploadMultipart } from '@classmoji/ui-components/upload';
 
 import { TableActionButtons, RowActionButton } from '~/components';
 import MediaUploadDialog from '~/components/features/media/MediaUploadDialog';
 import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 import {
-  MEDIA_STATE_CHIP,
+  MEDIA_STATE_HUE,
   MEDIA_STATE_LABEL,
   ORIGINAL_NOT_KEPT_LABEL,
   isActionable,
@@ -246,9 +246,9 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate font-medium text-ink-0">{filename}</span>
                 {state && (
-                  <span className={`chip shrink-0 ${MEDIA_STATE_CHIP[state]}`}>
+                  <Pill hue={MEDIA_STATE_HUE[state]} className="shrink-0">
                     {MEDIA_STATE_LABEL[state]}
-                  </span>
+                  </Pill>
                 )}
               </div>
               {state === 'failed' && row.processingError && (
@@ -335,7 +335,7 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
       <UsageMeter usedBytes={usage.usedBytes} quotaBytes={usage.quotaBytes} />
 
       {!usage.isPro && (
-        <p className="mb-5 rounded-xl bg-sky-bg px-4 py-3 text-sm text-sky-ink ring-1 ring-sky-bord">
+        <p className="mb-5 rounded-xl bg-indigo-bg px-4 py-3 text-sm text-indigo-ink ring-1 ring-indigo-bord">
           Media storage is a Pro feature. Upgrading gives this classroom{' '}
           {formatBytes(proQuotaBytes)} for lecture recordings and other files that are too large for
           the content repository.
@@ -358,7 +358,7 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
       )}
 
       {notice && (
-        <p className="mb-5 rounded-xl bg-peach-bg px-4 py-3 text-sm text-peach-ink ring-1 ring-peach-bord">
+        <p className="mb-5 rounded-xl bg-amber-bg px-4 py-3 text-sm text-amber-ink ring-1 ring-amber-bord">
           {notice}
         </p>
       )}

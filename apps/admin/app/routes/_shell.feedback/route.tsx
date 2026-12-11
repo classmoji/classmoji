@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, useFetcher, useLoaderData, useNavigate, useSearchParams } from 'react-router';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import {
   BTN_PRIMARY_XS,
   BTN_XS,
   Empty,
-  FilterChips,
+  FilterPills,
   SearchBox,
   Sheet,
   TABLE_HEAD,
@@ -29,13 +30,13 @@ const CATEGORY_LABEL: Record<Category, string> = {
 
 const ROLE_LABELS = { INSTRUCTOR: 'Instructor', TA: 'TA', STUDENT: 'Student', OTHER: 'No class' };
 
-const STATUS_CHIP: Record<string, string> = {
-  IN_REVIEW: 'chip chip-upcoming',
-  PLANNED: 'chip chip-inprog',
-  IN_PROGRESS: 'chip chip-submitted',
-  COMPLETED: 'chip chip-done',
-  FIXED: 'chip chip-done',
-  ANSWERED: 'chip chip-done',
+const STATUS_HUE: Record<string, PillHue> = {
+  IN_REVIEW: 'neutral',
+  PLANNED: 'indigo',
+  IN_PROGRESS: 'amber',
+  COMPLETED: 'mint',
+  FIXED: 'mint',
+  ANSWERED: 'mint',
 };
 
 /** Instructor · TA · student share of the voters, as one small bar. */
@@ -328,8 +329,12 @@ const Detail = ({ data }: { data: Data }) => {
                   ) : (
                     <span className="font-medium text-ink-1">{c.who}</span>
                   )}
-                  {c.maintainer ? <span className="chip chip-inprog ml-1.5">team</span> : null} ·{' '}
-                  {relativeTime(c.at, now)}
+                  {c.maintainer ? (
+                    <Pill hue="orchid" className="ml-1.5">
+                      Team
+                    </Pill>
+                  ) : null}{' '}
+                  · {relativeTime(c.at, now)}
                 </div>
                 <p className="text-ink-1 whitespace-pre-wrap">{c.body}</p>
               </li>
@@ -382,7 +387,7 @@ const Feedback = () => {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_420px]">
         <Sheet className="min-w-0">
           <div className="mb-3 px-1">
-            <FilterChips
+            <FilterPills
               param="state"
               options={[
                 { value: '', label: 'Open', count: data.stateCounts.open },
@@ -460,11 +465,11 @@ const Feedback = () => {
                         )}
                         <td className="py-1.5 pr-3">
                           {p.status ? (
-                            <span className={STATUS_CHIP[p.status] ?? 'chip chip-ghost'}>
+                            <Pill hue={STATUS_HUE[p.status] ?? 'neutral'}>
                               {data.statusLabels[p.status] ?? p.status}
-                            </span>
+                            </Pill>
                           ) : (
-                            <span className="chip chip-ghost">No status</span>
+                            <Pill hue="neutral">No status</Pill>
                           )}
                         </td>
                         <td

@@ -23,6 +23,20 @@ export interface PageNavMessage {
   title: string;
 }
 
+/** The header title while the frame shows the class's Lexicon page. */
+export const LEXICON_TITLE = 'Lexicon';
+
+/**
+ * The embedded pages app is showing the class's Lexicon page, which is no
+ * page: the host names it in its header and hides what belongs to a page (its
+ * ↗ link, its status and settings) until the next `page-nav`.
+ */
+export interface LexiconNavMessage {
+  type: 'classmoji:lexicon-nav';
+  classroomSlug: string;
+  title: string;
+}
+
 /** Escape pressed while focus was inside the iframe. */
 export interface PageEscMessage {
   type: 'classmoji:page-esc';
@@ -72,6 +86,7 @@ export interface PageScrollMessage {
 
 export type PagesMessage =
   | PageNavMessage
+  | LexiconNavMessage
   | PageEscMessage
   | PageCoverMessage
   | PageHeightMessage
@@ -137,6 +152,21 @@ export function sitePageUrl(siteOrigin: string | null, slug: string | null | und
 export function inAppPageUrl(rolePath: string, classSlug: string, pageId: string): string {
   const prefix = rolePath.startsWith('/') ? rolePath : `/${rolePath}`;
   return `${prefix}/${classSlug}/pages/${pageId}`;
+}
+
+/**
+ * The class's Lexicon page in the pages app, e.g. `https://pages…/cs52/lexicon`.
+ * `roleCeiling` clamps the viewer as `buildEmbedUrl`'s does: a staff member
+ * browsing the student or assistant view gets that role's Lexicon page.
+ */
+export function lexiconPageUrl(
+  pagesUrl: string,
+  classSlug: string,
+  roleCeiling?: 'ASSISTANT' | 'STUDENT'
+): string {
+  const base = String(pagesUrl ?? '').replace(/\/+$/, '');
+  const url = `${base}/${encodeURIComponent(classSlug)}/lexicon`;
+  return roleCeiling ? `${url}?${new URLSearchParams({ roleCeiling })}` : url;
 }
 
 /**
@@ -282,6 +312,15 @@ function parseMessage(data: unknown): PagesMessage | null {
     };
   }
 
+  if (raw.type === 'classmoji:lexicon-nav') {
+    if (typeof raw.classroomSlug !== 'string' || !raw.classroomSlug) return null;
+    return {
+      type: 'classmoji:lexicon-nav',
+      classroomSlug: raw.classroomSlug,
+      title: typeof raw.title === 'string' && raw.title ? raw.title : LEXICON_TITLE,
+    };
+  }
+
   if (raw.type !== 'classmoji:page-nav') return null;
   if (typeof raw.pageId !== 'string' || !raw.pageId) return null;
   if (typeof raw.classroomSlug !== 'string' || !raw.classroomSlug) return null;
@@ -321,6 +360,7 @@ export function readPagesMessage(
   if (!message) return null;
   if (
     (message.type === 'classmoji:page-nav' ||
+      message.type === 'classmoji:lexicon-nav' ||
       message.type === 'classmoji:page-cover' ||
       message.type === 'classmoji:page-height' ||
       message.type === 'classmoji:page-scroll') &&
@@ -349,7 +389,9 @@ export type PeekAction =
   | { type: 'open'; pageId: string; title: string }
   | { type: 'close' }
   /** The embedded document navigated itself; follow it in the header + ↗. */
-  | { type: 'nav'; pageId: string; title: string };
+  | { type: 'nav'; pageId: string; title: string }
+  /** The embedded document shows the class's Lexicon page: the drawer is named after it. */
+  | { type: 'lexicon'; title: string };
 
 export const INITIAL_PEEK_STATE: PeekState = {
   open: false,
@@ -379,6 +421,10 @@ export function peekReducer(state: PeekState, action: PeekAction): PeekState {
         currentPageId: action.pageId,
         title: action.title || state.title,
       };
+    case 'lexicon':
+      // Stale from a closed drawer, as a nav is.
+      if (!state.open) return state;
+      return { ...state, title: action.title || LEXICON_TITLE };
     default:
       return state;
   }

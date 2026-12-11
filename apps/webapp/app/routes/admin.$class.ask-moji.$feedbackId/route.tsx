@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import type { ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { ConfigProvider, Drawer, theme } from 'antd';
@@ -58,7 +59,7 @@ const markdown: Components = {
     ) : (
       <>{children}</>
     ),
-  img: ({ alt }) => <span className="italic text-gray-500">{alt}</span>,
+  img: ({ alt }) => <Pill hue="neutral">{alt}</Pill>,
   pre: ({ children }) => (
     <pre className="my-2 overflow-x-auto rounded-lg bg-stone-100 p-3 text-xs dark:bg-neutral-800">
       {children}
