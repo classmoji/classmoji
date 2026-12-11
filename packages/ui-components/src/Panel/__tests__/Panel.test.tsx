@@ -46,4 +46,14 @@ describe('Panel', () => {
     const div = renderPanel(<Panel padding={12}>content</Panel>);
     expect(div.style.padding).toBe('12px');
   });
+
+  it('renders as a div by default', () => {
+    const el = renderPanel(<Panel>content</Panel>);
+    expect(el.tagName).toBe('DIV');
+  });
+
+  it('renders as a section when asked', () => {
+    const el = renderPanel(<Panel as="section">content</Panel>);
+    expect(el.tagName).toBe('SECTION');
+  });
 });
