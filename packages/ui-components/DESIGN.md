@@ -125,18 +125,17 @@ Tailwind's stock `text-*` px values apply. Full scale: `text-xs` 11px, `-sm` 13p
 `theme.css`/`tokens.css` — tracking is always ad hoc per element (`tracking-wide`, `-wider`,
 `-tight`, `-[0.06em]`), never tokenized.
 
-**Headers & labels** — there is no shared heading component (`PageHeader` was removed per
-AGENTS.md and must not be reintroduced; no `SectionHeader` exists either). Every role below is a
-real, repeated styling pattern found across the app, not a component to import:
+**Headers & labels** — `PageTitle` (`apps/webapp/app/components/ui/display/PageTitle.tsx`,
+Components below) is the one shared heading component, for the list-title role only. `PageHeader`
+isn't merely discouraged, it's deleted outright — removed in the same commit that extracted
+`PageTitle`; no `SectionHeader` exists either. Every other role below is still a real, repeated
+styling pattern found across the app, not a component to import:
 
-- **Page title (list)** — `text-lg font-semibold text-ink-1` (17px/600), Title Case. The current,
-  token-based convention — e.g. `admin.$class.staff`, `admin.$class.forms`,
-  `admin.$class.calendar`, `admin.$class.tokens`, `admin.$class.teams`, `admin.$class.students`.
-  **Open drift**: roughly half the app's list routes (e.g. `admin.$class.modules`,
-  `admin.$class.assignments`, `student.$class.repos`, `student.$class.pages`) still use AGENTS.md's
-  older Standard Page Layout spec instead: `text-base font-semibold text-gray-600
-  dark:text-gray-400` (15px, literal gray). New list pages use the token-based convention;
-  AGENTS.md's own spec is the one that's now behind.
+- **Page title (list)** — `PageTitle`: `text-lg font-semibold text-ink-1` (17px/600), Title Case.
+  **Resolved**: the old half-the-app literal-gray drift (`text-base font-semibold text-gray-600
+  dark:text-gray-400`) is gone — 38 call sites now use `PageTitle`, zero remaining instances of the
+  old pattern anywhere in `apps/webapp`. AGENTS.md's Standard Page Layout recipe itself now names
+  `PageTitle`, not a literal class string.
 - **Page title (detail/record)** — `text-2xl font-bold text-ink-1 truncate` (22px/700), Title Case
   or a literal value (e.g. a username) — e.g. `admin.$class.students_.$login`,
   `admin.$class.assignments_.$id`.
@@ -155,18 +154,19 @@ real, repeated styling pattern found across the app, not a component to import:
 - **Form label** — `block text-sm font-medium text-ink-1 mb-1` (13px/500), sentence case. A global
   `label { font-size: 0.8125rem; }` reset (`apps/webapp/app/styles/global.css`) backs every plain
   `<label>` and antd `Form.Item label="..."` string.
-- **Eyebrow / category label** — `text-xs font-semibold uppercase tracking-wide text-ink-3` (11px/
-  600, sometimes `text-ink-4`), ALL CAPS. Nav section headers (`CommonLayout.tsx`), module-group
-  dividers, stat/analytics labels (`GitHubStatsPanel.tsx`, `AssignmentHeatmap.tsx`), card eyebrows
-  (`SupportModal.tsx`, `TweaksSection.tsx`) — always a small, structural/categorical label, never
-  primary content.
+- **Eyebrow / category label** — `Eyebrow` (Components below): `text-xs font-semibold uppercase
+  tracking-wide text-ink-3` (11px/600), ALL CAPS. Nav section headers (`CommonLayout.tsx`),
+  module-group dividers, stat/analytics labels (`GitHubStatsPanel.tsx`, `AssignmentHeatmap.tsx`),
+  card eyebrows (`SupportModal.tsx`, `TweaksSection.tsx`) — always a small, structural/categorical
+  label, never primary content.
 
 **Title Case vs sentence case vs ALL CAPS**, the rule that actually holds: uppercase + letter-
 spacing is reserved for small (11–13px) structural or categorical labels — nav groups, stat labels
-— never for anything a person reads as a title, name or sentence. Plain `.chip`/`.chip-*` keeps its
-content's own Title Case; `.chip-status` and `.pill` force their own lowercase — none of the chip
-color system's shapes use ALL CAPS. Everything else (page titles, modal titles, table headers, form
-labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS use.
+— never for anything a person reads as a title, name or sentence. `Pill` forces no case of its
+own — it renders whatever label text the caller passes, almost always Title Case in practice
+(`Owner`, `Scheduled`, `Quiz`) and never ALL CAPS. Everything else (page titles, modal titles,
+table headers, form labels) stays Title Case or sentence case; there is no other legitimate ALL
+CAPS use.
 
 ## Components
 
