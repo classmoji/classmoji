@@ -50,6 +50,7 @@ export function AppBar({ user, notifications, unreadCount, membershipRoles }: Ap
               avatarAlt={user?.name ?? user?.login ?? 'User'}
               initials={initials}
               ariaLabel="Open profile menu"
+              hoverClassName="hover:bg-nav-hover"
             />
           </ProfileDropdown>
         </div>
