@@ -30,6 +30,7 @@ const ProfilePillTrigger = forwardRef<HTMLButtonElement, ProfilePillTriggerProps
       ariaLabel,
       dataOnboarding,
       hoverClassName = 'hover:bg-panel-hover',
+      className,
       ...rest
     },
     ref
@@ -40,8 +41,8 @@ const ProfilePillTrigger = forwardRef<HTMLButtonElement, ProfilePillTriggerProps
         type="button"
         aria-label={ariaLabel}
         data-onboarding={dataOnboarding}
-        className={`flex items-center gap-2 py-0.5 pl-0.5 pr-2.5 rounded-full border border-line bg-panel ${hoverClassName} cursor-pointer ml-1 transition-colors text-sm`}
         {...rest}
+        className={`flex items-center gap-2 py-0.5 pl-0.5 pr-2.5 rounded-full border border-line bg-panel ${hoverClassName} cursor-pointer ml-1 transition-colors text-sm ${className ?? ''}`}
       >
         {avatarUrl ? (
           <img src={avatarUrl} alt={avatarAlt} className="w-7 h-7 rounded-full" />
