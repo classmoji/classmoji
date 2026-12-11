@@ -592,7 +592,7 @@ const RepositoryAssignmentsTable = ({
   }, [showMyAssignments]);
 
   // Commits/Contributions live in the analytics panel instead of their own columns.
-  const scrollX = 185 + 215 + 80 + 140 + 60 + 100;
+  const scrollX = 185 + 215 + 80 + 100 + 60 + 100;
 
   // Built per group: the owner label (Student/Team) depends on that assignment's own repo type.
   const buildColumns = (ownerLabel: string) => [
@@ -703,7 +703,7 @@ const RepositoryAssignmentsTable = ({
       // of each state getting its own column.
       title: 'Submitted',
       key: 'status',
-      width: 140,
+      width: 100,
       render: (_: unknown, record: RepoAssignment) => {
         const isClosed = record.status === 'CLOSED';
         const isPushMode = record.assignment.submission_mode === 'REPO';

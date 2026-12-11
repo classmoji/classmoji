@@ -220,7 +220,7 @@ const SubmissionsTable = ({
     (!isIndividual ? 280 : 0) + // Contributions
     (anyImported ? 140 : 0) +
     80 + // Issue
-    140 + // Submitted (the Late pill/waive button join it on their own line)
+    100 + // Submitted (the Late pill/waive button join it on their own line)
     90 + // Grade
     100 + // Grader
     (canDeleteSubmissions ? 90 : 0);
@@ -561,7 +561,7 @@ const SubmissionsTable = ({
       // actually late. Matches the Grading page's merged Submitted column.
       title: 'Submitted',
       key: 'submission',
-      width: 140,
+      width: 100,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) {
