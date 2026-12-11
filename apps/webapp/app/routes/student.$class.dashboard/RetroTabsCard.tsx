@@ -4,7 +4,7 @@ import { Avatar, Tooltip } from 'antd';
 import dayjs from 'dayjs';
 import { IconArrowRight, IconBrandGithub } from '@tabler/icons-react';
 import type { StudentGradeSummary } from '@classmoji/utils';
-import { Pill, type ChipHue } from '@classmoji/ui-components';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
@@ -96,7 +96,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 // Matches RegradeRequestsTable's Status column: In Review=Indigo,
 // Resolved/Approved=Mint, Denied=Rose.
-const STATUS_PILL_HUE: Record<string, ChipHue> = {
+const STATUS_PILL_HUE: Record<string, PillHue> = {
   IN_REVIEW: 'indigo',
   APPROVED: 'mint',
   DENIED: 'rose',

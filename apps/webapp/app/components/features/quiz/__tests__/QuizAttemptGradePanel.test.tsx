@@ -247,7 +247,7 @@ describe('an orphaned adjustment (E17)', () => {
   it('shows the AI grade with a "needs remap" chip', async () => {
     await mount(() => orphaned());
     const chip = byTestId('quiz-grade-needs-remap');
-    expect(chip?.textContent).toBe('needs remap');
+    expect(chip?.textContent).toBe('Needs remap');
     expect(container.querySelector('[data-emoji="eyes"]')).not.toBeNull();
     expect(container.querySelector('[data-emoji="heart"]')).toBeNull();
   });

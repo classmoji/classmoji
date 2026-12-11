@@ -1,8 +1,8 @@
 import { Popconfirm, Table } from 'antd';
 import { Link } from 'react-router';
 import dayjs from 'dayjs';
-import { Chip, Pill, StatusChip } from '@classmoji/ui-components';
-import type { ChipHue } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
+import type { PillHue } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { gitTerms } from '~/utils/gitWeb';
 import { withNavFrom } from '~/utils/navFrom';
@@ -63,7 +63,7 @@ export const assignmentTypeLabel = (a: AssignmentRowData, isGitLab = false): str
 
 // Repo=Amber, Quiz=Mint, Form=Orchid — the same hues CourseworkTypeTag uses
 // for this exact meaning.
-export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; hue: ChipHue }> = {
+export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; hue: PillHue }> = {
   REPO: { label: 'Repo', icon: IconFolder, hue: 'amber' },
   QUIZ: { label: 'Quiz', icon: IconHelpCircle, hue: 'mint' },
   FORM: { label: 'Form', icon: IconForms, hue: 'orchid' },
@@ -153,7 +153,7 @@ const AssignmentsTable = ({
           ) : (
             <span className="text-ink-1 truncate">{a.title}</span>
           )}
-          {a.is_extra_credit && <Chip hue="mint">EC</Chip>}
+          {a.is_extra_credit && <Pill hue="mint">EC</Pill>}
         </div>
       ),
     },
@@ -163,7 +163,7 @@ const AssignmentsTable = ({
       width: 120,
       render: (_: unknown, a: AssignmentRowData) => {
         const meta = ASSIGNMENT_TYPE_META[a.type];
-        return <Chip hue={meta?.hue ?? 'neutral'}>{assignmentTypeLabel(a, web.isGitLab)}</Chip>;
+        return <Pill hue={meta?.hue ?? 'neutral'}>{assignmentTypeLabel(a, web.isGitLab)}</Pill>;
       },
     },
     {
@@ -227,9 +227,9 @@ const AssignmentsTable = ({
       key: 'status',
       width: 110,
       render: (_: unknown, a: AssignmentRowData) => (
-        <StatusChip hue={a.is_published ? 'mint' : 'honey'}>
+        <Pill hue={a.is_published ? 'mint' : 'honey'}>
           {a.is_published ? 'Published' : 'Draft'}
-        </StatusChip>
+        </Pill>
       ),
     },
     {

@@ -12,7 +12,7 @@
 
 import type { ReactNode } from 'react';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
-import { formatDayRange, formatMonthYear, getEventTypeLabel, getEventTypeChipClass } from './utils';
+import { formatDayRange, formatMonthYear, getEventTypeLabel, getEventTypePillClass } from './utils';
 import type { CalendarView } from './useCalendarNavigation';
 
 /**
@@ -50,7 +50,7 @@ export const CalendarTypeFilter = ({ selectedTypes, onToggleType }: CalendarType
           type="button"
           aria-pressed={isActive}
           onClick={() => onToggleType(type)}
-          className={`chip ${getEventTypeChipClass(
+          className={`pill ${getEventTypePillClass(
             type
           )} transition-opacity focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
             isActive ? '' : 'opacity-40'

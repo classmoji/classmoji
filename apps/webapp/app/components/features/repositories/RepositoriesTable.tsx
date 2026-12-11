@@ -2,7 +2,7 @@ import { forwardRef, useMemo, useState } from 'react';
 import { Dropdown, Table, Tooltip } from 'antd';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { titleToIdentifier } from '@classmoji/utils';
-import { Chip, StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import type { MenuProps } from 'antd';
 import {
   IconDotsVertical,
@@ -295,11 +295,11 @@ const RepositoriesTable = ({
               <IconFileText size={16} className="text-gray-400 shrink-0" />
               <span className="text-ink-1">{record.name}</span>
               {record.showMode && (
-                <Chip hue={a.submission_mode === 'REPO' ? 'indigo' : 'orchid'}>
+                <Pill hue={a.submission_mode === 'REPO' ? 'indigo' : 'orchid'}>
                   {a.submission_mode === 'REPO' ? 'Push' : terms.Issue}
-                </Chip>
+                </Pill>
               )}
-              {record.is_extra_credit && <Chip hue="mint">Extra credit</Chip>}
+              {record.is_extra_credit && <Pill hue="mint">Extra credit</Pill>}
             </span>
           );
         }
@@ -314,16 +314,16 @@ const RepositoriesTable = ({
           <span className={NAME_CELL}>
             <IconFolder size={18} className="text-gray-400 shrink-0" />
             <span className="font-semibold text-ink-1">{record.name}</span>
-            {hasPush && <Chip hue="indigo">Push</Chip>}
-            {record.folded?.is_extra_credit && <Chip hue="mint">Extra credit</Chip>}
-            {issues.length > 0 && <Chip hue="orchid">{terms.Issue}</Chip>}
+            {hasPush && <Pill hue="indigo">Push</Pill>}
+            {record.folded?.is_extra_credit && <Pill hue="mint">Extra credit</Pill>}
+            {issues.length > 0 && <Pill hue="orchid">{terms.Issue}</Pill>}
             {/* Handed out on its own, it reaches students only through their
                 Repositories page: no module, deadline or grade. */}
             {(r.assignments ?? []).length === 0 && (
               <Tooltip
                 title={`Students only find this under ${terms.Repos}. Add it to an assignment in a module to give it a deadline, a grade and a place in their modules.`}
               >
-                <Chip hue="neutral">No assignment</Chip>
+                <Pill hue="neutral">No assignment</Pill>
               </Tooltip>
             )}
           </span>
@@ -362,9 +362,9 @@ const RepositoriesTable = ({
       key: 'status',
       width: 110,
       render: (_: unknown, record: TreeNode) => (
-        <StatusChip hue={record.is_published ? 'mint' : 'honey'}>
+        <Pill hue={record.is_published ? 'mint' : 'honey'}>
           {record.is_published ? 'Published' : 'Draft'}
-        </StatusChip>
+        </Pill>
       ),
     },
     {

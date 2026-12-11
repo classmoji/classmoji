@@ -1,7 +1,7 @@
 import { Card, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
-import { Pill, type ChipHue } from '@classmoji/ui-components';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import { CardHeader } from '~/components';
 
 interface GradingProgressItem {
@@ -35,7 +35,7 @@ interface StatsGradingProgressProps {
 // CourseworkTags.tsx's STATUS_PILL_STYLE uses for SUBMITTED/IN_PROGRESS/
 // NOT_STARTED, which this duplicated as literal pre-migration hex
 // (`#619462`/`#D4A289`) instead of reading the shared tokens.
-const statusForPct = (pct: number): { label: string; hue: ChipHue } => {
+const statusForPct = (pct: number): { label: string; hue: PillHue } => {
   if (pct >= 100) return { label: 'Done', hue: 'mint' };
   if (pct > 0) return { label: 'In progress', hue: 'indigo' };
   return { label: 'Not started', hue: 'honey' };

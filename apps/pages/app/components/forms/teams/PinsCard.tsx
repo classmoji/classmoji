@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useState } from 'react';
 
 import { AddPinForm } from './AddPinForm.tsx';
@@ -86,9 +87,9 @@ export function PinsCard({ pins, viewerId, roster, options, locked, onPatch }: P
                 id={rowId}
                 className="flex scroll-mt-24 items-start gap-2.5 rounded-md py-2 data-[highlight=true]:ring-2 data-[highlight=true]:ring-blue-500 dark:data-[highlight=true]:ring-blue-400"
               >
-                <span className="mt-0.5 shrink-0 rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+                <Pill hue="neutral" className="mt-0.5 shrink-0">
                   {PIN_KIND_LABELS[pin.kind]}
-                </span>
+                </Pill>
                 <span className="min-w-0 flex-1">
                   <span
                     id={`${rowId}-people`}

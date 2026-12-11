@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import type { ReactNode } from 'react';
 
 import {
@@ -80,9 +81,9 @@ export function RunningCard({ run, viewerId, children }: RunningCardProps) {
             {runStartedText(run.created_by, run.progress.pins, viewerId)}
           </span>
           {run.status === 'QUEUED' ? (
-            <span className="ml-auto rounded-full border border-gray-200 px-2 py-0.5 text-xs text-gray-600 dark:border-gray-600 dark:text-gray-300">
+            <Pill hue="neutral" className="ml-auto">
               {RUN_STATUS_LABELS.QUEUED}
-            </span>
+            </Pill>
           ) : null}
         </header>
         <ol className="divide-y divide-gray-200 dark:divide-gray-700">

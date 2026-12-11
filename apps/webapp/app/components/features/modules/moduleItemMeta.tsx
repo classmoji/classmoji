@@ -6,7 +6,7 @@ import {
   IconPresentation,
   type Icon,
 } from '@tabler/icons-react';
-import type { ChipHue } from '@classmoji/ui-components';
+import type { PillHue } from '@classmoji/ui-components';
 import type { FormAccess, FormStatus, ModuleItemType } from '@classmoji/database/client';
 import { formatCloseDate } from './ReadOnlyModulesTree';
 
@@ -37,7 +37,7 @@ export const unhandledItemType = (type: never): never => {
   throw new Error(`Unhandled ModuleItemType: ${String(type)}`);
 };
 
-export const TYPE_META: Record<ModuleItemType, { label: string; icon: Icon; hue: ChipHue }> = {
+export const TYPE_META: Record<ModuleItemType, { label: string; icon: Icon; hue: PillHue }> = {
   // Quiz=Mint, Form/Slides=Orchid — the same content-kind hues the rest of
   // the app reads (CourseworkTypeTag, SlideKindChip). Page has no fixed hue
   // of its own elsewhere, so it falls back to Neutral; Repository is never

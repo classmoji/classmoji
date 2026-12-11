@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useFetcher, useLoaderData, useNavigate, useSearchParams } from 'react-router';
-import { StatusChip, type ChipHue } from '@classmoji/ui-components';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import {
   BTN_PRIMARY_XS,
   BTN_XS,
@@ -30,11 +30,9 @@ const CATEGORY_LABEL: Record<Category, string> = {
 
 const ROLE_LABELS = { INSTRUCTOR: 'Instructor', TA: 'TA', STUDENT: 'Student', OTHER: 'No class' };
 
-// PLANNED keeps its own raw `chip-inprog` span: that class reads the brand
-// --accent color, not one of the 7 chip-system hues, so it has no ChipHue to
-// pass a StatusChip. Every other status reads a real hue.
-const STATUS_HUE: Record<string, ChipHue> = {
+const STATUS_HUE: Record<string, PillHue> = {
   IN_REVIEW: 'neutral',
+  PLANNED: 'indigo',
   IN_PROGRESS: 'amber',
   COMPLETED: 'mint',
   FIXED: 'mint',
@@ -331,8 +329,12 @@ const Detail = ({ data }: { data: Data }) => {
                   ) : (
                     <span className="font-medium text-ink-1">{c.who}</span>
                   )}
-                  {c.maintainer ? <span className="chip chip-inprog ml-1.5">Team</span> : null} ·{' '}
-                  {relativeTime(c.at, now)}
+                  {c.maintainer ? (
+                    <Pill hue="orchid" className="ml-1.5">
+                      Team
+                    </Pill>
+                  ) : null}{' '}
+                  · {relativeTime(c.at, now)}
                 </div>
                 <p className="text-ink-1 whitespace-pre-wrap">{c.body}</p>
               </li>
@@ -463,17 +465,11 @@ const Feedback = () => {
                         )}
                         <td className="py-1.5 pr-3">
                           {p.status ? (
-                            p.status === 'PLANNED' ? (
-                              <span className="chip chip-inprog">
-                                {data.statusLabels[p.status] ?? p.status}
-                              </span>
-                            ) : (
-                              <StatusChip hue={STATUS_HUE[p.status] ?? 'neutral'}>
-                                {data.statusLabels[p.status] ?? p.status}
-                              </StatusChip>
-                            )
+                            <Pill hue={STATUS_HUE[p.status] ?? 'neutral'}>
+                              {data.statusLabels[p.status] ?? p.status}
+                            </Pill>
                           ) : (
-                            <StatusChip hue="neutral">No status</StatusChip>
+                            <Pill hue="neutral">No status</Pill>
                           )}
                         </td>
                         <td

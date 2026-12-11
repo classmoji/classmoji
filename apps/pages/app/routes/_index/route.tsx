@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useLoaderData } from 'react-router';
 import { ClassmojiService, getAuthSession } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
@@ -53,9 +54,7 @@ const Index = () => {
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 text-xs bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded uppercase">
-                        {c.content_namespace}
-                      </span>
+                      <Pill hue="mint">{c.content_namespace}</Pill>
                       <span className="font-medium text-gray-900 dark:text-white">{c.name}</span>
                     </div>
                     <span className="text-xs text-gray-400 uppercase">{c.role}</span>

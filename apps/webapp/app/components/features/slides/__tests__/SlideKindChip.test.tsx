@@ -15,10 +15,8 @@
  *    variables that `packages/ui-components/styles/tokens.css` redefines under
  *    `html.dark`, which is what makes one class pair enough for both themes.
  *
- * This component renders through the shared `Chip` component directly (no
- * raw Tailwind tone map of its own), so a tone is just the one `chip-<hue>`
- * class `Chip` applies — no `!border-*` escape hatch to assert here, unlike
- * a raw-chip call site that builds its own Tailwind classes.
+ * This component renders through the shared `Pill`, so a tone is just the one
+ * `pill-<hue>` class it applies.
  */
 
 import { readFileSync } from 'fs';
@@ -39,19 +37,19 @@ describe('SlideKindChip', () => {
   ])('draws %s in the %s tone as %s', (label, tone, text) => {
     const html = render(label);
 
-    expect(html).toContain(`chip-${tone}`);
+    expect(html).toContain(`pill-${tone}`);
     expect(html).toContain(`>${text}<`);
   });
 
-  it('always carries the shared .chip shell', () => {
-    expect(render('deck')).toMatch(/class="chip /);
+  it('always carries the shared .pill shell', () => {
+    expect(render('deck')).toMatch(/class="pill /);
   });
 
   it('falls back to the neutral chip for a label with no tone', () => {
     // `slideKindLabel` returns 'file' for an extension we have no colour for.
     const html = render('file');
 
-    expect(html).toContain('chip-neutral');
+    expect(html).toContain('pill-neutral');
     expect(html).not.toContain('-ink');
   });
 });

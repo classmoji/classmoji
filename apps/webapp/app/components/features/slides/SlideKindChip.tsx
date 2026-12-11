@@ -1,4 +1,4 @@
-import { Chip, type ChipHue } from '@classmoji/ui-components';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 
 /**
  * The little chip a slide list draws in front of a title.
@@ -17,18 +17,12 @@ import { Chip, type ChipHue } from '@classmoji/ui-components';
  *
  * ## The colours
  *
- * This renders through the shared `Chip` component (`packages/ui-components`)
- * directly — a fixed, categorical label (content kind), bordered, Title Case,
- * reading the same 7-hue token set every other chip/pill in the app does. No
- * raw Tailwind tone map and no `!border-*` workaround like some other raw-chip
- * call site might need: `Chip` renders `.chip-<hue>` classes, which are
- * themselves unlayered rules in the same stylesheet as `.chip`
- * (`packages/ui-components/styles/components.css`), so there's no Tailwind-
- * utility-vs-unlayered-CSS specificity fight to work around here.
+ * This renders through the shared `Pill`, so it reads the same hues as every
+ * other badge in the app.
  */
 
 /** deck → mint, pdf and the PowerPoint/Keynote family → amber, link → indigo. */
-const KIND_HUES: Record<string, ChipHue> = {
+const KIND_HUES: Record<string, PillHue> = {
   deck: 'mint',
   pdf: 'amber',
   pptx: 'amber',
@@ -37,7 +31,7 @@ const KIND_HUES: Record<string, ChipHue> = {
   link: 'indigo',
 };
 
-// The chip's displayed text: Title Case for real words, the file extension's
+// The pill's displayed text: Title Case for real words, the file extension's
 // own conventional capitalization (not Title Case) for an acronym-like one.
 const KIND_DISPLAY: Record<string, string> = {
   deck: 'Deck',
@@ -57,9 +51,9 @@ interface SlideKindChipProps {
 const SlideKindChip = ({ label }: SlideKindChipProps) => (
   // `neutral` is the fallback: an allowed extension we have no tone for reads
   // as a plain file rather than borrowing a colour that means something else.
-  <Chip hue={KIND_HUES[label] ?? 'neutral'} className="shrink-0">
+  <Pill hue={KIND_HUES[label] ?? 'neutral'} className="shrink-0">
     {KIND_DISPLAY[label] ?? label}
-  </Chip>
+  </Pill>
 );
 
 export default SlideKindChip;

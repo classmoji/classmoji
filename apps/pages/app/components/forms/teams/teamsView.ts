@@ -21,6 +21,7 @@
  * testable without React Router.
  */
 
+import type { PillHue } from '~/components/ui/Pill.tsx';
 import type {
   ClosedProvenanceView,
   CompareMetricKey,
@@ -284,17 +285,12 @@ export function setStatusChipText(status: TeamSetStatus, facts: SetStatusChipFac
 }
 
 /** The status chip's colours, on the sets list and in the set header. */
-export const SET_STATUS_TONES: Readonly<Record<TeamSetStatus, string>> = {
-  setting_up:
-    'border-gray-200 bg-gray-50 text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200',
-  creating:
-    'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200',
-  created:
-    'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200',
-  partial:
-    'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200',
-  create_failed:
-    'border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200',
+export const SET_STATUS_HUE: Readonly<Record<TeamSetStatus, PillHue>> = {
+  setting_up: 'neutral',
+  creating: 'indigo',
+  created: 'mint',
+  partial: 'amber',
+  create_failed: 'rose',
 };
 
 /** The sets list's fact line for an unpublished CLASSROOM form. */

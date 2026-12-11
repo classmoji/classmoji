@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useFetcher } from 'react-router';
 import { Button, ConfigProvider, Modal, theme } from 'antd';
@@ -294,9 +295,9 @@ const SlideFrame = ({ side, showNotes }: { side: SlideSide; showNotes: boolean }
       />
       {showNotes ? (
         <div className="border-t border-stone-200 dark:border-neutral-700 bg-stone-50 dark:bg-neutral-800 px-2 py-1 text-[11px] text-gray-500 dark:text-gray-400 truncate">
-          <span className="mr-1 rounded bg-amber-100 dark:bg-amber-900/60 px-1 py-px text-[10px] font-medium text-amber-800 dark:text-amber-200">
+          <Pill hue="amber" className="mr-1">
             Notes differ
-          </span>
+          </Pill>
           {side.notes || <span className="italic">no notes on this side</span>}
         </div>
       ) : null}
@@ -471,13 +472,6 @@ const MetaFieldList = ({
 
 const cardShell =
   'rounded-lg border border-rose-200 dark:border-rose-800/70 bg-white dark:bg-neutral-900 p-3';
-// Rose, read from the shared tokens (tokens.css) rather than Tailwind's own
-// rose scale — kept textually identical to pages' PreviewControls (this app
-// could use the real .pill class directly, but pages can't, so both sides
-// use the same literal recipe instead of one importing a class the other
-// has to hand-match).
-const cardBadge =
-  'rounded-full bg-[var(--rose-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--rose-ink)]';
 
 /** One conflict card: side-by-side ours vs theirs with a choice per side. */
 const ConflictCard = ({
@@ -557,7 +551,7 @@ const ConflictCard = ({
     <div data-testid={`conflict-card-${unit.id}`} className={cardShell}>
       <div className="flex items-center gap-2 text-xs">
         <span className="font-semibold text-gray-700 dark:text-gray-200">{title}</span>
-        <span className={cardBadge}>{reasonLabel(unit.reason)}</span>
+        <Pill hue="rose">{reasonLabel(unit.reason)}</Pill>
       </div>
       <div
         className={`mt-2 grid gap-2 ${

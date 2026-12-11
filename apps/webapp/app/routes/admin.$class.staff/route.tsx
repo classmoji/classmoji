@@ -8,7 +8,7 @@ import { authClient } from '@classmoji/auth/client';
 import { rememberImpersonationReturn } from '~/utils/impersonationReturn';
 import { ButtonNew, UserThumbnailView, SearchInput, TableActionButtons } from '~/components';
 import { ClassmojiService, type UngradedChoice as UngradedChoiceValue } from '@classmoji/services';
-import { useCallout, StatusChip, RoleChip } from '@classmoji/ui-components';
+import { useCallout, Pill, RoleChip } from '@classmoji/ui-components';
 export { action } from './action';
 import FormStaff from './FormStaff';
 import UngradedChoice from './UngradedChoice';
@@ -332,9 +332,9 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       width: 110,
       render: (_: unknown, member: StaffMember) => {
         return member.has_accepted_invite ? (
-          <StatusChip hue="mint">Active</StatusChip>
+          <Pill hue="mint">Active</Pill>
         ) : (
-          <StatusChip hue="honey">Pending</StatusChip>
+          <Pill hue="honey">Pending</Pill>
         );
       },
     },

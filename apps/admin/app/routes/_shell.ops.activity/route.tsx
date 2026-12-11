@@ -1,5 +1,5 @@
 import { Form, Link, useLoaderData, useSearchParams } from 'react-router';
-import { Chip, type ChipHue } from '@classmoji/ui-components';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import { Empty, FilterChips, Pager, Sheet, TABLE_HEAD } from '~/components/ui';
 import { useNow } from '~/hooks/useNow';
 import { formatDateTime, relativeTime } from '~/utils/time';
@@ -11,9 +11,8 @@ export const meta = () => [{ title: 'Activity log · Classmoji Admin' }];
 
 // Relabeled by meaning (not by prior per-action color): read/view action ->
 // Neutral, approve -> Mint, decline/delete -> Rose, toggle/settings change ->
-// Indigo. A fixed category per log row (never several-to-a-row), so Chip
-// (Title Case), not StatusChip.
-const ACTION_CHIP: Record<string, { label: string; hue: ChipHue }> = {
+// Indigo.
+const ACTION_CHIP: Record<string, { label: string; hue: PillHue }> = {
   impersonate: { label: 'View as', hue: 'neutral' },
   'impersonate.request': { label: 'View as (asked)', hue: 'neutral' },
   'impersonate.start': { label: 'View as', hue: 'neutral' },
@@ -89,7 +88,7 @@ const ActivityLog = () => {
               {rows.map(r => {
                 const chip = ACTION_CHIP[r.action] ?? {
                   label: r.action,
-                  hue: 'neutral' as ChipHue,
+                  hue: 'neutral' as PillHue,
                 };
                 return (
                   <tr key={r.id} className="border-t border-line row-hover">
@@ -111,7 +110,7 @@ const ActivityLog = () => {
                       )}
                     </td>
                     <td className="py-1.5 pr-3">
-                      <Chip hue={chip.hue}>{chip.label}</Chip>
+                      <Pill hue={chip.hue}>{chip.label}</Pill>
                     </td>
                     <td className="py-1.5 pr-3 text-ink-1">
                       {r.href ? (

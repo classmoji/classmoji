@@ -1,11 +1,11 @@
 /**
  * Building blocks every admin screen shares, on the shared design system
- * (packages/ui-components/styles: `.chip`, `.btn`, ink/line/panel tokens).
+ * (packages/ui-components/styles: `.pill`, `.btn`, ink/line/panel tokens).
  * Lists follow one pattern: filters and sort live in the URL, the server pages.
  */
 import { Form, Link, useLocation, useSearchParams } from 'react-router';
 import { IconInfoCircle, IconSearch } from '@tabler/icons-react';
-import { RoleChip as SharedRoleChip, StatusChip } from '@classmoji/ui-components';
+import { RoleChip as SharedRoleChip, Pill } from '@classmoji/ui-components';
 import type { MembershipRole } from '@classmoji/ui-components';
 import { useDebouncedSearch } from '~/hooks/useDebouncedSearch';
 import { formatNumber } from '~/utils/time';
@@ -338,13 +338,13 @@ const isKnownRole = (value: string): value is MembershipRole => KNOWN_ROLES.has(
  * ui-components, imported here as `SharedRoleChip` to avoid colliding with
  * this file's own exported `RoleChip`), which already encodes that color
  * mapping (matches the webapp's RoleChip and pages' comment RoleBadge). Any
- * other value keeps the old neutral chip fallback.
+ * other value is a neutral pill.
  */
 export const RoleChip = ({ of }: { of: string }) =>
   isKnownRole(of) ? (
     <SharedRoleChip role={of} label={ROLE_LABEL[of]} />
   ) : (
-    <span className="chip chip-ghost">{ROLE_LABEL[of] ?? of}</span>
+    <Pill hue="neutral">{ROLE_LABEL[of] ?? of}</Pill>
   );
 
 export const StatusChips = ({
@@ -357,10 +357,10 @@ export const StatusChips = ({
   isExample?: boolean;
 }) => (
   <>
-    {isArchived ? <StatusChip hue="neutral">Archived</StatusChip> : null}
-    {status === 'LOCKED' ? <StatusChip hue="neutral">Locked</StatusChip> : null}
-    {status === 'UNPUBLISHED' ? <StatusChip hue="neutral">Unpublished</StatusChip> : null}
-    {isExample ? <StatusChip hue="neutral">Example</StatusChip> : null}
+    {isArchived ? <Pill hue="neutral">Archived</Pill> : null}
+    {status === 'LOCKED' ? <Pill hue="neutral">Locked</Pill> : null}
+    {status === 'UNPUBLISHED' ? <Pill hue="neutral">Unpublished</Pill> : null}
+    {isExample ? <Pill hue="neutral">Example</Pill> : null}
   </>
 );
 

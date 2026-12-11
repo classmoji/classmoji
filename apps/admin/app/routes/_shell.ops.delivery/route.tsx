@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Form, Link, useActionData, useFetcher, useLoaderData, useNavigation } from 'react-router';
 import { IconAlertTriangle } from '@tabler/icons-react';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import { FilterChips, SearchBox } from '~/components/ui';
 import { useNow } from '~/hooks/useNow';
 import { relativeTime } from '~/utils/time';
@@ -270,9 +270,9 @@ const ContentDelivery = () => {
                       </Link>{' '}
                       <span className="text-ink-3 text-xs">{row.slug}</span>
                       {row.archived ? (
-                        <StatusChip hue="neutral" className="ml-1.5">
+                        <Pill hue="neutral" className="ml-1.5">
                           Archived
-                        </StatusChip>
+                        </Pill>
                       ) : null}
                     </td>
                     <td className="py-1.5 pr-4 text-ink-2">{row.orgLogin}</td>
@@ -291,7 +291,7 @@ const ContentDelivery = () => {
                     </td>
                     <td className="py-1.5 pr-4 whitespace-nowrap">
                       {row.checkpointErrors ? (
-                        <StatusChip hue="rose">{row.checkpointErrors} Failing</StatusChip>
+                        <Pill hue="rose">{row.checkpointErrors} Failing</Pill>
                       ) : (
                         <span className={row.collab ? 'text-ink-2' : 'text-ink-4'}>
                           {row.collab ? 'On' : 'Off'}

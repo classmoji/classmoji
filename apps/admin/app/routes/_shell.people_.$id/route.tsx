@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useLoaderData } from 'react-router';
 import { IconCopy } from '@tabler/icons-react';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import { Avatar, BTN_XS, Empty, PageHeader, Panel, RoleChip, StatusChips } from '~/components/ui';
 import { ViewAsButton } from '~/components/ViewAsButton';
 import { useNow } from '~/hooks/useNow';
@@ -85,9 +85,9 @@ const Person = () => {
               <span className="block text-ink-0">
                 {person.name}
                 {person.banned ? (
-                  <StatusChip hue="rose" className="ml-2">
+                  <Pill hue="rose" className="ml-2">
                     Banned
-                  </StatusChip>
+                  </Pill>
                 ) : null}
               </span>
               <span className="block text-xs font-normal text-ink-3">

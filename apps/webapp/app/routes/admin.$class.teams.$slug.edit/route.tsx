@@ -3,7 +3,7 @@ import _ from 'lodash';
 import { useEffect, useRef, useState } from 'react';
 
 import { Card, Button, Drawer, Input, Modal, Table, Select } from 'antd';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 
 import { useRouteDrawer, useGlobalFetcher } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
@@ -180,11 +180,7 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       key: 'name',
       width: 200,
 
-      render: (name: string) => (
-        <StatusChip hue="indigo" style={{ textTransform: 'none' }}>
-          #{name}
-        </StatusChip>
-      ),
+      render: (name: string) => <Pill hue="indigo">#{name}</Pill>,
     },
     {
       title: 'Action(s)',

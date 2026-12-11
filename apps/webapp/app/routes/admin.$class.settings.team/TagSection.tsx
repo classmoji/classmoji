@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 import { SettingSection, TableActionButtons } from '~/components';
 import { Input, Button, Table } from 'antd';
-import { StatusChip, useCallout } from '@classmoji/ui-components';
+import { Pill, useCallout } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
 
 interface Tag {
@@ -53,11 +53,7 @@ const TagSection = ({ tags }: TagSectionProps) => {
       title: 'Tag',
       dataIndex: 'name',
       width: 200,
-      render: (tag: string) => (
-        <StatusChip hue="indigo" style={{ textTransform: 'none' }}>
-          #{tag}
-        </StatusChip>
-      ),
+      render: (tag: string) => <Pill hue="indigo">#{tag}</Pill>,
     },
     {
       title: 'Action(s)',

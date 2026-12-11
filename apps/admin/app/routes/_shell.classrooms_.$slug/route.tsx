@@ -1,7 +1,7 @@
 import { Form, Link, useFetcher, useLoaderData, useSearchParams } from 'react-router';
 import { IconAlertTriangle } from '@tabler/icons-react';
-import { Chip, Pill } from '@classmoji/ui-components';
-import type { ChipHue } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
+import type { PillHue } from '@classmoji/ui-components';
 import {
   Avatar,
   Empty,
@@ -251,7 +251,7 @@ const PeopleTab = ({ data }: { data: Extract<Data, { people: unknown }> }) => {
   );
 };
 
-const TYPE_HUE: Record<string, ChipHue> = {
+const TYPE_HUE: Record<string, PillHue> = {
   REPO: 'amber',
   QUIZ: 'mint',
   FORM: 'orchid',
@@ -271,7 +271,7 @@ const CourseworkTab = ({ data }: { data: Extract<Data, { coursework: unknown }> 
         <div key={m.id}>
           <h3 className="text-sm font-semibold text-ink-0 flex items-center gap-2">
             {m.title}
-            {!m.published ? <span className="chip chip-upcoming">Draft</span> : null}
+            {!m.published ? <Pill hue="honey">Draft</Pill> : null}
           </h3>
           {m.assignments.length === 0 ? (
             <p className="text-xs text-ink-4 mt-1">No assignments</p>
@@ -281,13 +281,17 @@ const CourseworkTab = ({ data }: { data: Extract<Data, { coursework: unknown }> 
                 {m.assignments.map(a => (
                   <tr key={a.id} className="border-t border-line">
                     <td className="py-1.5 pr-3 w-16">
-                      <Chip hue={TYPE_HUE[a.type] ?? 'neutral'}>
+                      <Pill hue={TYPE_HUE[a.type] ?? 'neutral'}>
                         {TYPE_LABEL[a.type] ?? a.type}
-                      </Chip>
+                      </Pill>
                     </td>
                     <td className="py-1.5 pr-3 text-ink-1">
                       {a.title}
-                      {!a.published ? <span className="chip chip-upcoming ml-2">Draft</span> : null}
+                      {!a.published ? (
+                        <Pill hue="honey" className="ml-2">
+                          Draft
+                        </Pill>
+                      ) : null}
                     </td>
                     <td className="py-1.5 pr-3 text-ink-3 whitespace-nowrap">
                       {a.deadline

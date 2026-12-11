@@ -1,3 +1,4 @@
+import { Pill, type PillHue } from '~/components/ui/Pill.tsx';
 import {
   compareRowLabel,
   compareRowsShown,
@@ -38,14 +39,11 @@ export interface CompareMetricsTableProps {
   grouped?: boolean;
 }
 
-const TONE_CLASSES: Record<NonNullable<ReturnType<typeof deltaTone>>, string> = {
-  better:
-    'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200',
-  worse:
-    'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200',
-  same: 'border-gray-200 bg-gray-50 text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300',
-  neutral:
-    'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200',
+const TONE_HUE: Record<NonNullable<ReturnType<typeof deltaTone>>, PillHue> = {
+  better: 'mint',
+  worse: 'rose',
+  same: 'neutral',
+  neutral: 'indigo',
 };
 
 function DeltaBadge({ row }: { row: CompareMetricRow }) {
@@ -53,12 +51,9 @@ function DeltaBadge({ row }: { row: CompareMetricRow }) {
   const text = deltaText(row);
   if (tone === null || text === '') return null;
   return (
-    <span
-      data-tone={tone}
-      className={`inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-semibold tabular-nums ${TONE_CLASSES[tone]}`}
-    >
+    <Pill data-tone={tone} hue={TONE_HUE[tone]} className="tabular-nums">
       {text}
-    </span>
+    </Pill>
   );
 }
 

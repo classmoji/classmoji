@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import { createContext, useContext, type ReactNode } from 'react';
 import type { AttemptGradeView } from '~/utils/quizPayloads';
 import Emoji from '~/components/ui/display/Emoji';
@@ -67,12 +68,9 @@ export const effectiveBand = (
  * modal. Light and dark.
  */
 export const NotCountingNote = ({ className = '' }: { className?: string }) => (
-  <span
-    data-testid="quiz-grade-not-counting"
-    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-stone-100 text-gray-600 ring-1 ring-stone-200 dark:bg-neutral-800 dark:text-gray-300 dark:ring-neutral-700 ${className}`}
-  >
+  <Pill data-testid="quiz-grade-not-counting" hue="neutral" className={className}>
     Doesn&apos;t count toward your grade
-  </span>
+  </Pill>
 );
 
 /**

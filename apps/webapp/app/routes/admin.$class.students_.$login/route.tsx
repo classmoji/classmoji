@@ -670,12 +670,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         else if (ra.is_late_override)
           // Orchid — the same hue as the quiz system's LateWaivedChip.
           status = <Pill hue="orchid">Late waived</Pill>;
-        else
-          status = (
-            <Pill hue="mint" style={{ textTransform: 'none' }}>
-              submitted {fmt(ra.closed_at) ?? ''}
-            </Pill>
-          );
+        else status = <Pill hue="mint">Submitted {fmt(ra.closed_at) ?? ''}</Pill>;
         if (submitted && !graded)
           status = (
             <span className="inline-flex gap-1.5">
@@ -759,13 +754,8 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         // Orchid as the quiz system's LateWaivedChip.
         status = <Pill hue="orchid">Late waived</Pill>;
       } else if (!item && unopened.has(a.id)) {
-        // Indigo, matching CourseworkStatusPill's SCHEDULED; date casing
-        // preserved the same way opensLabel()'s pill is.
-        status = (
-          <Pill hue="indigo" style={{ textTransform: 'none' }}>
-            opens {fmt(a.release_at) ?? ''}
-          </Pill>
-        );
+        // Indigo, matching CourseworkStatusPill's SCHEDULED.
+        status = <Pill hue="indigo">Opens {fmt(a.release_at) ?? ''}</Pill>;
       } else {
         status = !q?.attempted ? (
           <Pill hue="neutral">Not attempted</Pill>
@@ -913,7 +903,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             <>
               {Math.round(totals.finalNumericGrade * 10) / 10}
               {shownLetter && (
-                <Pill hue="mint" className="align-middle ml-2.5" style={{ textTransform: 'none' }}>
+                <Pill hue="mint" className="align-middle ml-2.5">
                   {shownLetter}
                 </Pill>
               )}

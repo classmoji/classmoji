@@ -13,6 +13,7 @@
  * one stays put with a retry that RESUMES rather than restarts.
  */
 
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { useFetcher } from 'react-router';
 import {
@@ -52,17 +53,12 @@ const COARSE_PHASE_LABELS: Record<string, string> = {
 const isCounted = (key: ImportPhaseKey): boolean =>
   (COUNTED_PHASE_KEYS as readonly string[]).includes(key);
 
-/** Per-status chip colours, in both themes. */
-const CHIP_STYLES: Record<ImportPhaseStatus, string> = {
-  done: 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
-  running:
-    'border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-300',
-  failed:
-    'border-red-300 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-300',
-  pending:
-    'border-gray-200 bg-gray-50 text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-gray-400',
-  skipped:
-    'border-gray-200 bg-gray-50 text-gray-400 dark:border-neutral-700 dark:bg-neutral-800 dark:text-gray-500',
+const PHASE_HUE: Record<ImportPhaseStatus, PillHue> = {
+  done: 'mint',
+  running: 'indigo',
+  failed: 'rose',
+  pending: 'neutral',
+  skipped: 'neutral',
 };
 
 const Spinner = () => (
@@ -84,9 +80,7 @@ const PhaseChip = ({
   const showCount = counted && counted.total > 0 && phase.status !== 'pending';
 
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${CHIP_STYLES[phase.status]}`}
-    >
+    <Pill hue={PHASE_HUE[phase.status]}>
       {phase.status === 'done' && <span aria-hidden="true">✓</span>}
       {phase.status === 'failed' && <span aria-hidden="true">✕</span>}
       {IMPORT_PHASE_LABELS[phaseKey]}
@@ -95,7 +89,7 @@ const PhaseChip = ({
           {counted.done}/{counted.total}
         </span>
       )}
-    </span>
+    </Pill>
   );
 };
 

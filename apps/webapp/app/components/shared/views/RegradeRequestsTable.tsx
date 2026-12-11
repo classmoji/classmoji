@@ -3,7 +3,7 @@ import { Table, Button } from 'antd';
 import dayjs from 'dayjs';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { IconEye } from '@tabler/icons-react';
-import { Pill, type ChipHue } from '@classmoji/ui-components';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import { useGitContext } from '~/hooks/useGitWeb';
 import { useGlobalFetcher, useRole } from '~/hooks';
 import Emoji from '~/components/ui/display/Emoji';
@@ -41,7 +41,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 // In review=Indigo (the same hue as a quiz's own "Regrade requested" pill),
 // Resolved/Approved=Mint, Denied=Rose.
-const STATUS_PILL_HUE: Record<string, ChipHue> = {
+const STATUS_PILL_HUE: Record<string, PillHue> = {
   IN_REVIEW: 'indigo',
   APPROVED: 'mint',
   DENIED: 'rose',

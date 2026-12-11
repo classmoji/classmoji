@@ -33,7 +33,7 @@ import FieldCard from '~/components/forms/builder/FieldCard.tsx';
 import { BackToClassroom } from '~/components/forms/BackToClassroom.tsx';
 import { FormAdminTabs } from '~/components/forms/FormAdminTabs.tsx';
 import { useCopyLink } from '~/components/forms/useCopyLink.ts';
-import { BorderedChip, HUE_TOKENS } from '~/components/forms/BorderedChip.tsx';
+import { Pill, type PillHue } from '~/components/ui/Pill.tsx';
 import { formsListUrl, publicFormUrlFor } from './adminLinks.server.ts';
 import type { ScopeChoices } from '~/components/forms/builder/FieldConfig.tsx';
 import { FIELD_TYPE_META, makeField } from '~/components/forms/fieldTypes.ts';
@@ -73,7 +73,7 @@ import {
 type FormAccess = 'PUBLIC' | 'CLASSROOM';
 type FormStatus = 'DRAFT' | 'OPEN' | 'CLOSED';
 
-const ACCESS_HUE: Record<FormAccess, keyof typeof HUE_TOKENS> = {
+const ACCESS_HUE: Record<FormAccess, PillHue> = {
   PUBLIC: 'mint',
   CLASSROOM: 'indigo',
 };
@@ -711,9 +711,7 @@ export default function FormBuilder() {
         <span className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
           Access
         </span>
-        <BorderedChip tokens={HUE_TOKENS[ACCESS_HUE[access]]}>
-          {access === 'PUBLIC' ? 'Public link' : 'Classroom'}
-        </BorderedChip>
+        <Pill hue={ACCESS_HUE[access]}>{access === 'PUBLIC' ? 'Public link' : 'Classroom'}</Pill>
         <span className="text-xs text-gray-500 dark:text-gray-400">
           {access === 'PUBLIC'
             ? 'anyone with the link · identity is their email, verified by a link'

@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import {
@@ -47,16 +48,13 @@ function titleParts(run: RunlineRun): [string, string] {
   return full.startsWith(head) ? [head, full.slice(head.length)] : [full, ''];
 }
 
-const CHIP_TONES = {
-  changes:
-    'border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-200',
-  stale:
-    'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200',
-  plain:
-    'border-gray-200 bg-gray-50 text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200',
+const CHIP_HUE = {
+  changes: 'orchid',
+  stale: 'amber',
+  plain: 'neutral',
 } as const;
 
-type ChipTone = keyof typeof CHIP_TONES;
+type ChipTone = keyof typeof CHIP_HUE;
 
 /**
  * A chip that opens a short list under it. Escape or a click elsewhere closes
@@ -96,7 +94,7 @@ function ChipPopover({ label, items, tone }: { label: string; items: string[]; t
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen(value => !value)}
-        className={`rounded-full border px-2.5 py-0.5 text-left text-xs font-medium ${CHIP_TONES[tone]}`}
+        className={`cm-pill cm-pill-${CHIP_HUE[tone]}`}
       >
         {label}
         <span aria-hidden="true" className="ml-1 opacity-60">
@@ -116,14 +114,6 @@ function ChipPopover({ label, items, tone }: { label: string; items: string[]; t
         </ul>
       </div>
     </div>
-  );
-}
-
-function Chip({ label, tone }: { label: string; tone: ChipTone }) {
-  return (
-    <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${CHIP_TONES[tone]}`}>
-      {label}
-    </span>
   );
 }
 
@@ -153,12 +143,12 @@ export function Runline({ run, children }: RunlineProps) {
         run.stale_reasons.length > 0 ? (
           <ChipPopover label={staleLabel} items={run.stale_reasons} tone="stale" />
         ) : (
-          <Chip label={staleLabel} tone="stale" />
+          <Pill hue={CHIP_HUE.stale}>{staleLabel}</Pill>
         )
       ) : null}
 
       {previous && previous.since_run !== null && previous.items.length > 0 ? (
-        <Chip label={changedSinceRunText(previous.since_run, previous.items)} tone="plain" />
+        <Pill hue={CHIP_HUE.plain}>{changedSinceRunText(previous.since_run, previous.items)}</Pill>
       ) : null}
 
       {children ? (
