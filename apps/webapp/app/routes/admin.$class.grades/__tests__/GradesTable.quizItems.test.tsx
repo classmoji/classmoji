@@ -23,6 +23,7 @@ vi.mock('~/components/features/grading/EmojiGrader', () => ({ default: () => nul
 vi.mock('~/components', () => ({
   UserThumbnailView: ({ user }: { user: { name: string | null } }) => <span>{user.name}</span>,
   DisclosureChevronButton: () => null,
+  PageTitle: ({ children }: { children?: React.ReactNode }) => <h1>{children}</h1>,
 }));
 vi.mock('~/hooks', () => ({ useDarkMode: () => ({ isDarkMode: false }) }));
 vi.mock('~/components/ui/display/Emoji', () => ({
