@@ -133,7 +133,7 @@ Monorepo via npm workspaces + Turbo; Node 24+ required.
   - Path checks, redirects and `?redirect=`/`next=` targets come from `url`. A named search param or the origin may come from `request.url`.
   - Tests build `url` the way React Router does: `routerUrl` (webapp and admin `__tests__/support`), `dataRequest.helpers.ts` (pages and slides `tests/helpers`).
 - **Light and dark mode.** Every UI change works in both; the `dark` class on `<html>` is the switch (in the webapp `useDarkMode.ts` sets it from the stored theme: light, dark or system).
-  - Webapp and admin: use the theme tokens (`bg-panel`, `bg-paper`, `text-ink-0`…`4`, `border-line`, `accent`, and the `mint` / `amber` / `rose` / `sky` / `lilac` sets). They switch by themselves and follow the webapp's Tweaks panel. A `dark:` variant is for a colour no token has. When you touch a file, replace its neutral `dark:` pairs (gray, neutral, white) with the token.
+  - Webapp and admin: use the theme tokens (`bg-panel`, `bg-paper`, `text-ink-0`…`4`, `border-line`, `accent`, and the `mint` / `honey` / `amber` / `rose` / `indigo` / `orchid` sets). They switch by themselves and follow the webapp's Tweaks panel. A `dark:` variant is for a colour no token has. When you touch a file, replace its neutral `dark:` pairs (gray, neutral, white) with the token.
   - Pages and slides: `dark:` variants on stock Tailwind colours, or a `.dark` parent selector in custom CSS. They do not load `theme.css`, so those token classes do not exist there.
 
 ## Ship Runbook

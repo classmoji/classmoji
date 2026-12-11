@@ -196,7 +196,12 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
         return (
           <div className="flex flex-wrap gap-1">
             {tags.map(tag => (
-              <StatusChip key={tag.id} hue="indigo" className="mb-1">
+              <StatusChip
+                key={tag.id}
+                hue="indigo"
+                className="mb-1"
+                style={{ textTransform: 'none' }}
+              >
                 #{tag.tag.name}
               </StatusChip>
             ))}

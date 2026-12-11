@@ -78,7 +78,7 @@
      reference was light-mode only) and keeps the prior alpha-based values. */
   --mint-bg: oklch(98.84% 0.025 128.7);
   --mint-bord: oklch(88.27% 0.131 132.5);
-  --mint-ink: oklch(61.54% 0.191 139.4);
+  --mint-ink: oklch(52% 0.165 139.4); /* antd's green-6, darkened to 4.5:1 on a Pill */
 
   /* ============ CHIP COLOR SYSTEM (7 hues + Teal) ============
      Tag swatch = bg + ink + bord (border at Tag's 40%/45% opacity); Pill

@@ -180,7 +180,11 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       key: 'name',
       width: 200,
 
-      render: (name: string) => <StatusChip hue="indigo">#{name}</StatusChip>,
+      render: (name: string) => (
+        <StatusChip hue="indigo" style={{ textTransform: 'none' }}>
+          #{name}
+        </StatusChip>
+      ),
     },
     {
       title: 'Action(s)',

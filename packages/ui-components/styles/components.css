@@ -506,6 +506,8 @@ html[data-theme='dark'] .cm-callout-tone-accent {
   line-height: 1.4;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
+  /* A long unbroken string (a URL) wraps instead of running out of the card. */
+  overflow-wrap: anywhere;
 }
 /* Single-line variants read as one sentence: title, then the rest beside it. */
 .cm-callout-line {

@@ -1,3 +1,4 @@
+import { forwardRef, type ComponentPropsWithoutRef } from 'react';
 import { IconCheck } from '@tabler/icons-react';
 import { Pill } from '@classmoji/ui-components';
 import type { ChipHue } from '@classmoji/ui-components';
@@ -65,28 +66,37 @@ const STATUS_PILL_HUE: Record<CourseworkStatus, ChipHue> = {
   PUBLISHED: 'mint',
 };
 
-export const CourseworkStatusPill = ({
-  status,
-  label,
-}: {
+interface CourseworkStatusPillProps extends Omit<ComponentPropsWithoutRef<typeof Pill>, 'hue'> {
   status: CourseworkStatus;
   /** Shown in place of the status's own label (a scheduled row's "Opens Tue 2:00 PM"). */
   label?: string;
-}) => (
-  // Always capsule: every value here is a per-student coursework status
-  // (Submitted/Not submitted/In progress/…), never the entity's own
-  // published/open/closed/draft lifecycle — see the pill-shape rule in
-  // packages/ui-components/DESIGN.md. Shape follows that category alone,
-  // not whether a sibling pill (Late, Missing) happens to be shown too.
-  //
-  // `.pill`'s lowercase styling is meant for the fixed status words
-  // (COURSEWORK_STATUS_LABEL), not a caller's own pre-formatted `label` —
-  // opensPillLabel()'s weekday/month/AM-PM casing matches every other date
-  // display in the app, and forcing it through CSS lowercase broke that.
-  <Pill hue={STATUS_PILL_HUE[status]} style={label ? { textTransform: 'none' } : undefined}>
-    {status === 'SUBMITTED' && <IconCheck size={12} stroke={3} />}
-    {label ?? COURSEWORK_STATUS_LABEL[status]}
-  </Pill>
+}
+
+/** Passes its ref and the rest of its props to the Pill, so a Tooltip around it opens. */
+export const CourseworkStatusPill = forwardRef<HTMLSpanElement, CourseworkStatusPillProps>(
+  function CourseworkStatusPill({ status, label, style, ...rest }, ref) {
+    return (
+      // Always capsule: every value here is a per-student coursework status
+      // (Submitted/Not submitted/In progress/…), never the entity's own
+      // published/open/closed/draft lifecycle — see the pill-shape rule in
+      // packages/ui-components/DESIGN.md. Shape follows that category alone,
+      // not whether a sibling pill (Late, Missing) happens to be shown too.
+      //
+      // `.pill`'s lowercase styling is meant for the fixed status words
+      // (COURSEWORK_STATUS_LABEL), not a caller's own pre-formatted `label` —
+      // opensPillLabel()'s weekday/month/AM-PM casing matches every other date
+      // display in the app, and forcing it through CSS lowercase broke that.
+      <Pill
+        ref={ref}
+        hue={STATUS_PILL_HUE[status]}
+        style={label ? { ...style, textTransform: 'none' } : style}
+        {...rest}
+      >
+        {status === 'SUBMITTED' && <IconCheck size={12} stroke={3} />}
+        {label ?? COURSEWORK_STATUS_LABEL[status]}
+      </Pill>
+    );
+  }
 );
 
 /**

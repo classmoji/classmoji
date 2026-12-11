@@ -14,6 +14,7 @@
  */
 import 'dotenv/config';
 import { createPgPrismaClient } from '@classmoji/database/pg-client';
+import { isUsableSitePageSlug } from '@classmoji/utils';
 
 const CLASSROOM_SLUG = 'classmoji-dev-winter-2025';
 const REPO_OWNER = 'classmoji-development';
@@ -107,7 +108,10 @@ async function main() {
       data: {
         classroom_id: classroom.id,
         title,
-        slug,
+        // The directory name is the page's site address only when a page may
+        // be addressed by it: not one of the site's own paths, not a page id.
+        // Otherwise the page has none and its site address is its id.
+        slug: isUsableSitePageSlug(slug) ? slug : null,
         content_path: contentPath,
         created_by: userId,
         is_draft: false,

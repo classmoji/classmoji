@@ -30,17 +30,17 @@ const render = (label: string) => renderToStaticMarkup(<SlideKindChip label={lab
 
 describe('SlideKindChip', () => {
   it.each([
-    ['deck', 'mint'],
-    ['pdf', 'amber'],
-    ['pptx', 'amber'],
-    ['ppt', 'amber'],
-    ['key', 'amber'],
-    ['link', 'indigo'],
-  ])('draws %s in the %s tone', (label, tone) => {
+    ['deck', 'mint', 'Deck'],
+    ['pdf', 'amber', 'PDF'],
+    ['pptx', 'amber', 'PPTX'],
+    ['ppt', 'amber', 'PPT'],
+    ['key', 'amber', 'Key'],
+    ['link', 'indigo', 'Link'],
+  ])('draws %s in the %s tone as %s', (label, tone, text) => {
     const html = render(label);
 
     expect(html).toContain(`chip-${tone}`);
-    expect(html).toContain(`>${label}<`);
+    expect(html).toContain(`>${text}<`);
   });
 
   it('always carries the shared .chip shell', () => {

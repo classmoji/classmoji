@@ -14,7 +14,7 @@ import { siteLoadContext } from '../../server/loadContext.ts';
 // what happened when this module first stopped defining them.
 import { canonicalOriginForSite, seoOriginFor } from '@classmoji/services';
 import { GIT_IDENTITY } from '@classmoji/database';
-import { displayUsername } from '@classmoji/utils';
+import { displayUsername, sitePageSegment } from '@classmoji/utils';
 
 /**
  * Site types are derived from the service's own return type rather than
@@ -523,11 +523,14 @@ export function hasPublicPages(pages: SitePageIndexEntry[]): boolean {
 
 /**
  * The link target for a page inside a site: its slug, or its id when the title
- * reduced to nothing. Mirrors `getPageBySlugForSite`'s slug-first resolution,
- * so every link this produces resolves back to the same row.
+ * reduced to nothing or the slug is no page's address (one of the site's own
+ * paths, answered before the page, or id-shaped: `sitePageSegment`). Mirrors
+ * `getPageBySlugForSite`'s slug-first resolution, so every link this produces
+ * resolves back to the same row: no page holds an id-shaped slug, so no slug
+ * shadows an id address.
  */
 export function sitePagePath(page: { slug: string | null; id: string }): string {
-  return `/${page.slug || page.id}`;
+  return `/${sitePageSegment(page, true)}`;
 }
 
 /**

@@ -730,14 +730,15 @@ const RepositoryAssignmentsTable = ({
             {/* On its own line, so a row with nothing late doesn't carry the
                 empty space this cluster would otherwise leave beside the
                 pill. Unsubmitted shows the pill alone: num_late_hours counts
-                against now before a submission exists. */}
-            {isClosed && (isLate || isExcused) && (
+                against now before a submission exists. A waiver still
+                shows its shield, to restore the penalty. */}
+            {(isExcused || (isClosed && isLate)) && (
               <div className="inline-flex items-center gap-1 whitespace-nowrap">
-                {isExcused && <LateWaivedChip />}
-                {isLate && <LateChip hours={lateHours} />}
+                {isClosed && isExcused && <LateWaivedChip />}
+                {isClosed && isLate && <LateChip hours={lateHours} />}
                 <LateShieldButton
                   overridden={isExcused}
-                  visible={isLate}
+                  visible={isClosed && isLate}
                   action={`/api/gitRepoAssignment/${classroom?.slug}?action=updateLateOverride`}
                   body={value => ({ git_repo_assignment_id: record.id, is_late_override: value })}
                   actionType={ActionTypes.UPDATE_LATE_OVERRIDE}

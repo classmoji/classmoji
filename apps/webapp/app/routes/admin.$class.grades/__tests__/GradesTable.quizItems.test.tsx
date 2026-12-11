@@ -129,7 +129,7 @@ const cellOf = (html: string) => {
 };
 
 /** The red Missing chip of a cell (the legend under the table says "Missing" too). */
-const MISSING_CHIP = 'text-red-700 dark:text-red-300">Missing<';
+const MISSING_CHIP = 'pill pill-rose">Missing<';
 
 describe('gradebook quiz cells', () => {
   const zero = (assignmentId: string) =>
@@ -163,23 +163,23 @@ describe('gradebook quiz cells', () => {
     expect(text(html)).not.toContain('In progress');
   });
 
-  it('reads "Opens <date>" for a quiz that has not opened yet', () => {
+  it('reads "opens <date>" for a quiz that has not opened yet', () => {
     const html = render({
       assignments: [quizColumn('a-quiz', 'Later', { release_at: '2099-05-04T12:00:00Z' })],
       students: [student('s-1', 'Ada', [])],
     });
 
-    expect(text(html)).toContain('Opens May 4');
+    expect(text(html)).toContain('opens May 4');
     expect(text(html)).not.toContain('Not attempted');
   });
 
-  it('a past release date is no "Opens" cell', () => {
+  it('a past release date is no "opens" cell', () => {
     const html = render({
       assignments: [quizColumn('a-quiz', 'Open', { release_at: '2020-01-01T00:00:00Z' })],
       students: [student('s-1', 'Ada', [])],
     });
 
-    expect(text(html)).not.toContain('Opens');
+    expect(text(html)).not.toMatch(/opens/i);
     expect(text(html)).toContain('Not attempted');
   });
 

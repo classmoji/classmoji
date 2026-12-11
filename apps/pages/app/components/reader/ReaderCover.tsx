@@ -25,10 +25,7 @@ export function ReaderCover({
           data-testid="preview-cover-changed"
           className="pointer-events-none absolute inset-0 z-10 shadow-[inset_0_0_0_3px_rgb(245,158,11)] dark:shadow-[inset_0_0_0_3px_rgb(251,191,36)]"
         >
-          <span
-            className="absolute left-3 top-3 rounded-full px-2 py-0.5 text-xs font-semibold"
-            style={{ background: 'var(--honey-bg)', color: 'var(--honey-ink)' }}
-          >
+          <span className="absolute left-3 top-3 rounded-full bg-amber-500 px-2 py-0.5 text-xs font-semibold text-white dark:bg-amber-400 dark:text-amber-950">
             Cover changed
           </span>
         </div>

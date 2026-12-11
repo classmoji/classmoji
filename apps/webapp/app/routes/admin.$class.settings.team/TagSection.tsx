@@ -53,7 +53,11 @@ const TagSection = ({ tags }: TagSectionProps) => {
       title: 'Tag',
       dataIndex: 'name',
       width: 200,
-      render: (tag: string) => <StatusChip hue="indigo">#{tag}</StatusChip>,
+      render: (tag: string) => (
+        <StatusChip hue="indigo" style={{ textTransform: 'none' }}>
+          #{tag}
+        </StatusChip>
+      ),
     },
     {
       title: 'Action(s)',

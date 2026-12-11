@@ -3,14 +3,15 @@ import {
   IconChevronDown,
   IconChevronLeft,
   IconEyeOff,
+  IconLink,
   IconLock,
   IconWorld,
 } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { Dropdown, Select, Switch } from 'antd';
 import dayjs from 'dayjs';
-import { ClassmojiService } from '@classmoji/services';
-import { StatusChip } from '@classmoji/ui-components';
+import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
+import { StatusChip, useCallout } from '@classmoji/ui-components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
 import { RecentViewers } from '~/components';
@@ -131,11 +132,24 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     ? { id: trailAssignment.id, title: trailAssignment.title, from: assignmentFrom }
     : null;
 
+  // The address the header's "Copy link" copies: the class site's when the
+  // site serves this classroom, else the pages app's (`pageShareUrlFor`, the
+  // rule the MCP's `share_url` reads too). Built as if published: whether
+  // the button shows is the header's decision, by the status it displays.
+  const shareUrlFor = await pageShareUrlFor(classroom, classroom.slug);
+  const shareUrl = shareUrlFor({
+    id: page.id,
+    slug: page.slug ?? null,
+    is_draft: false,
+    is_public: page.is_public,
+  });
+
   return {
     page: {
       id: page.id,
       title: page.title,
       status,
+      shareUrl,
       showInStudentMenu: page.show_in_student_menu,
       updatedAt: new Date(page.updated_at).toISOString(),
       createdBy: page.creator?.name ?? null,
@@ -194,6 +208,25 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       ? pending('show_in_student_menu') === 'true'
       : page.showInStudentMenu;
 
+  const callout = useCallout();
+  const copyLink = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // The clipboard is permission-gated and blocked in some contexts: say so,
+      // with the address, rather than claim a copy that did not happen.
+      callout.show({
+        variant: 'error',
+        title: 'Could not copy the link.',
+        message: url,
+        // Stays until closed, so there is time to copy the address by hand.
+        persistent: true,
+      });
+      return;
+    }
+    callout.show({ variant: 'success', title: 'Page link copied', autoDismissMs: 2000 });
+  };
+
   const frameRef = useRef<HTMLIFrameElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState(false);
@@ -242,6 +275,18 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   useEffect(() => setLexiconTitle(null), [page.id]);
   const onLexicon = lexiconTitle !== null;
   useAskMojiViewing(onLexicon ? null : { kind: 'page', id: current.pageId, title: current.title });
+
+  // The page's shareable address: the browser's address bar shows this admin
+  // screen, not the page. Shown for a Public or Private page (Private copies
+  // the members-only link), never for a Draft, by the status displayed above;
+  // and not while the frame has moved to another page and this loader has not
+  // caught up, when it would still be the last page's; nor while a status
+  // change is saving, since the link differs between Public (the slug) and
+  // Private (the id) and this loader has not run again yet.
+  const shareUrl =
+    status === 'draft' || pending('status') !== null || current.pageId !== page.id
+      ? null
+      : page.shareUrl;
 
   // The page's cover, drawn behind the whole screen's chrome. The editor frame
   // owns it (add, change, reposition, remove) and sends it out.
@@ -544,6 +589,17 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
                   ]}
                 />
               </span>
+              {shareUrl && (
+                <button
+                  type="button"
+                  title={shareUrl}
+                  onClick={() => copyLink(shareUrl)}
+                  className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+                >
+                  <IconLink size={14} className="shrink-0" />
+                  Copy link
+                </button>
+              )}
               <span className="inline-flex items-center gap-2">
                 Student menu
                 <Switch
