@@ -6,6 +6,7 @@ import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { isReleased, resolveRepoAssignmentHref } from '@classmoji/utils';
 import { withNavFrom } from '~/utils/navFrom';
+import PageTitle from '~/components/ui/display/PageTitle';
 import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
@@ -418,7 +419,7 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
   if (!loaderData.enabled) {
     return (
       <div className="min-h-full">
-        <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Modules</h1>
+        <PageTitle className="mt-2 mb-4">Modules</PageTitle>
         <Panel className="p-8 text-center">
           <h3 className="text-lg font-semibold text-ink-1">Modules aren’t enabled</h3>
           <p className="text-sm text-ink-3 mt-1">
@@ -477,7 +478,7 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full">
       <div className="flex flex-col gap-3 mt-2 mb-4 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="text-lg font-semibold text-ink-1">Modules</h1>
+        <PageTitle>Modules</PageTitle>
         {modules.length > 0 && (
           <div className="flex items-center gap-3">
             <SearchInput

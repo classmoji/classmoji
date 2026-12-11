@@ -1,5 +1,6 @@
 import { Outlet, useNavigate, useLocation } from 'react-router';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
+import PageTitle from '~/components/ui/display/PageTitle';
 
 const ALL_TABS: FolderTabDef[] = [
   { key: 'general', label: 'General' },
@@ -17,7 +18,7 @@ const UserSettings = () => {
 
   return (
     <div className="min-h-full flex flex-col">
-      <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Account Settings</h1>
+      <PageTitle className="mt-2 mb-4">Account Settings</PageTitle>
 
       <div className="flex-1 flex flex-col">
         <FolderTabBar

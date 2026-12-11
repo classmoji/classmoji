@@ -9,7 +9,7 @@ import { Panel } from '@classmoji/ui-components';
 import { ClassmojiService, getGitProvider } from '@classmoji/services';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
-import { BannerDismissButton } from '~/components';
+import { BannerDismissButton, PageTitle } from '~/components';
 import InstallAppBanner from '~/components/features/InstallAppBanner';
 import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
@@ -165,7 +165,7 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full flex flex-col gap-4">
-      <h1 className="mt-2 mb-1 text-lg font-semibold text-ink-0">Dashboard</h1>
+      <PageTitle className="mt-2 mb-1">Dashboard</PageTitle>
 
       {activeClassAllowance && <ActiveClassLimitNotice allowance={activeClassAllowance} />}
 

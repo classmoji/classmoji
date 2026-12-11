@@ -39,7 +39,7 @@ import {
 import dayjs from 'dayjs';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import useStore from '~/store';
-import { EmojiGrader, SearchInput, UserThumbnailView } from '~/components';
+import { EmojiGrader, SearchInput, UserThumbnailView, PageTitle } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
@@ -1030,7 +1030,7 @@ const RepositoryAssignmentsTable = ({
         />
       </div>
       <div className="flex items-center justify-between gap-3 mt-2 mb-4 sm:min-h-8">
-        <h1 className="text-lg font-semibold text-ink-1 shrink-0">Grading</h1>
+        <PageTitle className="shrink-0">Grading</PageTitle>
         {(role === 'OWNER' || role === 'TEACHER') && (
           <Button onClick={() => setStatsDrawerOpen(true)}>
             <IconChartBar size={15} />

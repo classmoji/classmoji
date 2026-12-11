@@ -1,6 +1,7 @@
 import { Outlet, useNavigate, useParams, useLocation } from 'react-router';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
+import PageTitle from '~/components/ui/display/PageTitle';
 
 const ALL_TABS: FolderTabDef[] = [
   { key: 'general', label: 'General', dataTour: 'settings-tab-general' },
@@ -31,7 +32,7 @@ const OrgSettings = () => {
 
   return (
     <div className="min-h-full flex flex-col">
-      <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Settings</h1>
+      <PageTitle className="mt-2 mb-4">Settings</PageTitle>
 
       <div className="flex-1 flex flex-col">
         <FolderTabBar

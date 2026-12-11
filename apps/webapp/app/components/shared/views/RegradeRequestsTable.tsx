@@ -12,6 +12,7 @@ import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import { ROW_ACTION_COLOR_CLASSES } from '~/components/ui/buttons/rowActionColors';
 import UserThumbnailView from '~/components/features/profile/UserThumbnailView';
+import PageTitle from '~/components/ui/display/PageTitle';
 import { openRepositoryAssignmentInGithub } from '~/utils/helpers.client';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
@@ -364,7 +365,7 @@ const RegradeRequestsTable = ({
   return (
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Regrade/Resubmit Requests</h1>
+        <PageTitle>Regrade/Resubmit Requests</PageTitle>
         {isStudent && (
           <Button
             onClick={() => navigate(`/student/${classSlug}/regrade-requests/new`)}

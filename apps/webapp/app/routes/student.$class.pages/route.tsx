@@ -8,6 +8,7 @@ import { Panel } from '@classmoji/ui-components';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
 import { loadPagesNav } from '~/utils/pagesNav.server';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
+import PageTitle from '~/components/ui/display/PageTitle';
 import {
   LexiconLink,
   PageViewPanel,
@@ -93,7 +94,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
 
   const Title = (
     <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-      <h1 className="text-lg font-semibold text-ink-1">Pages</h1>
+      <PageTitle>Pages</PageTitle>
       {hasLexicon && (
         <LexiconLink pagesUrl={pagesUrl} classSlug={classSlug} roleCeiling={roleCeiling} />
       )}

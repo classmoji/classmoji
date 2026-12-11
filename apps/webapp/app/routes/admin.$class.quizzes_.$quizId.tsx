@@ -14,6 +14,7 @@ import {
   UserThumbnailView,
   SectionHeader,
   QuizLateWaiverButton,
+  PageTitle,
 } from '~/components';
 import Emoji from '~/components/ui/display/Emoji';
 import {
@@ -890,7 +891,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             {backLabel}
           </Link>
           <span className="text-ink-3 shrink-0">/</span>
-          <h1 className="text-lg font-semibold text-ink-1 truncate">Quiz: {quiz.name}</h1>
+          <PageTitle className="truncate">Quiz: {quiz.name}</PageTitle>
         </div>
 
         <Space>

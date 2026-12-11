@@ -3,6 +3,7 @@ import { Suspense } from 'react';
 import { Skeleton } from 'antd';
 
 import GradesTable from './GradesTable';
+import PageTitle from '~/components/ui/display/PageTitle';
 import { ClassmojiService } from '@classmoji/services';
 import {
   STAFF_NOTE_MAX_CHARS,
@@ -354,7 +355,7 @@ const Grades = ({ loaderData }: Route.ComponentProps) => {
       <Suspense
         fallback={
           <div className="min-h-full">
-            <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Gradebook</h1>
+            <PageTitle className="mt-2 mb-4">Gradebook</PageTitle>
             <Skeleton active />
           </div>
         }

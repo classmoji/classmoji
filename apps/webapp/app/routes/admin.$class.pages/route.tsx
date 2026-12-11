@@ -11,7 +11,7 @@ import {
 import { ClassmojiService } from '@classmoji/services';
 import { useCallout, Button } from '@classmoji/ui-components';
 import getPrisma from '@classmoji/database';
-import { TableActionButtons, RecentViewers, RowTitleLink } from '~/components';
+import { TableActionButtons, RecentViewers, RowTitleLink, PageTitle } from '~/components';
 import { LexiconLink } from '~/components/features/pages';
 import SearchInput from '~/components/ui/inputs/SearchInput';
 import { closeLivePageForDelete } from '~/utils/collab.server';
@@ -388,7 +388,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       <Outlet />
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Pages</h1>
+        <PageTitle>Pages</PageTitle>
         <div className="flex items-center gap-2">
           {hasLexicon && classSlug ? (
             <LexiconLink

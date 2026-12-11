@@ -1,4 +1,5 @@
 import { Panel, Pill } from '@classmoji/ui-components';
+import PageTitle from '~/components/ui/display/PageTitle';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { ClassmojiService } from '@classmoji/services';
@@ -255,7 +256,7 @@ const AskMojiInsights = ({ loaderData }: Route.ComponentProps) => {
       <Outlet />
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Ask Moji insights</h1>
+        <PageTitle>Ask Moji insights</PageTitle>
       </div>
 
       <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)] space-y-8">

@@ -2,7 +2,7 @@ import { Outlet, useNavigate } from 'react-router';
 import { Checkbox, Modal } from 'antd';
 import { useDeferredValue, useMemo, useState } from 'react';
 
-import { ButtonNew, SearchInput } from '~/components';
+import { ButtonNew, SearchInput, PageTitle } from '~/components';
 import TeamsTagTable from '~/components/features/teams/TeamsTagTable';
 import { Panel } from '@classmoji/ui-components';
 import { ClassmojiService, TeamServiceError } from '@classmoji/services';
@@ -95,7 +95,7 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
         </Checkbox>
       </Modal>
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1 shrink-0">Teams</h1>
+        <PageTitle className="shrink-0">Teams</PageTitle>
 
         <div className="flex gap-3 min-w-0">
           <SearchInput

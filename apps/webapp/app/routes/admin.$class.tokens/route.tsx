@@ -1,6 +1,6 @@
 import { useNavigate, Outlet } from 'react-router';
 
-import { TokensLog, ButtonNew } from '~/components';
+import { TokensLog, ButtonNew, PageTitle } from '~/components';
 import { Panel } from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
@@ -47,7 +47,7 @@ const AdminTokensLog = ({ loaderData }: Route.ComponentProps) => {
     <div className="min-h-full relative">
       <Outlet />{' '}
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Extension Tokens</h1>
+        <PageTitle>Extension Tokens</PageTitle>
 
         <span data-tour="tokens-assign">
           <ButtonNew action={() => navigate('../tokens/new', { relative: 'path' })}>

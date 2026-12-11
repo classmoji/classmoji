@@ -2,6 +2,7 @@ import dayjs from 'dayjs';
 import { Link } from 'react-router';
 import { IconExternalLink } from '@tabler/icons-react';
 import { IconGithub, Panel } from '@classmoji/ui-components';
+import PageTitle from '~/components/ui/display/PageTitle';
 
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
@@ -56,7 +57,7 @@ const StudentRepositories = ({ loaderData, params }: Route.ComponentProps) => {
   return (
     <div className="min-h-full relative">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Repositories</h1>
+        <PageTitle>Repositories</PageTitle>
       </div>
 
       <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">

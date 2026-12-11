@@ -7,7 +7,7 @@ import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider, isReservedSlug } from '@classmoji/services';
 import { Button, useCallout, Pill } from '@classmoji/ui-components';
 import BackNavLink from '~/components/ui/links/BackNavLink';
-import { ButtonNew } from '~/components';
+import { ButtonNew, PageTitle } from '~/components';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
@@ -478,9 +478,7 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
       </BackNavLink>
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1 truncate">
-          Team Formation: {repository.title}
-        </h1>
+        <PageTitle className="truncate">Team Formation: {repository.title}</PageTitle>
       </div>
 
       {deadline && (

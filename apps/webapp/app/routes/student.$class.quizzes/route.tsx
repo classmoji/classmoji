@@ -8,7 +8,7 @@ import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import dayjs from 'dayjs';
 import type { Route } from './+types/route';
-import { Countdown } from '~/components';
+import { Countdown, PageTitle } from '~/components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import { formatDuration } from '~/utils/quizUtils';
@@ -747,7 +747,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
       {!quizDrawerOpen && (
         <>
           <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-            <h1 className="text-lg font-semibold text-ink-1">Quizzes</h1>
+            <PageTitle>Quizzes</PageTitle>
           </div>
 
           <FolderTabBar tabs={tabs} activeKey={activeTab} onChange={setActiveTab} />

@@ -5,7 +5,7 @@ import { slideKindLabel, slideLinkHost } from '@classmoji/services';
 import { Panel, Pill } from '@classmoji/ui-components';
 import type { Route } from './+types/route';
 import { assertClassroomAccess } from '~/utils/helpers';
-import { TableActionButtons, RowActionAnchor } from '~/components';
+import { TableActionButtons, RowActionAnchor, PageTitle } from '~/components';
 import { SlideKindPill } from '~/components/features/slides';
 import { useGitWeb } from '~/hooks/useGitWeb';
 
@@ -170,7 +170,7 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
   return (
     <div className="min-h-full relative">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Slides</h1>
+        <PageTitle>Slides</PageTitle>
       </div>
 
       <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">

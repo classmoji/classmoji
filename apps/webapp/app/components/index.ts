@@ -34,7 +34,7 @@ import Emoji from './ui/display/Emoji';
 import InfoTooltip from './ui/display/InfoTooltip';
 import RepositoryAssignmentStatus from './ui/display/RepositoryAssignmentStatus';
 import Label from './ui/display/Label';
-import PageHeader from './ui/display/PageHeader';
+import PageTitle from './ui/display/PageTitle';
 import SectionHeader from './ui/display/SectionHeader';
 import TableOfContents, { useActiveHeading } from './ui/display/TableOfContents';
 
@@ -122,7 +122,7 @@ export {
   InfoTooltip,
   RepositoryAssignmentStatus,
   Label,
-  PageHeader,
+  PageTitle,
   SectionHeader,
   TableOfContents,
   useActiveHeading,

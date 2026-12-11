@@ -4,7 +4,7 @@ import { namedAction } from '~/utils/namedAction.server';
 import { IconPlus } from '@tabler/icons-react';
 import { Button, Panel } from '@classmoji/ui-components';
 
-import { SearchInput, ButtonNew, RequireRole } from '~/components';
+import { SearchInput, ButtonNew, RequireRole, PageTitle } from '~/components';
 import { useDragReorder, dragRowClass } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
 import { isScopedId, isScopedIdList } from '@classmoji/services/scoped-id';
@@ -500,7 +500,7 @@ const ModulesIndex = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full relative">
       <div className="flex flex-col gap-3 mt-2 mb-4 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="text-lg font-semibold text-ink-1">Modules</h1>
+        <PageTitle>Modules</PageTitle>
 
         <div className="flex items-center gap-3">
           <SearchInput

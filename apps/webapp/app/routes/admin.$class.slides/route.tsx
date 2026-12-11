@@ -22,7 +22,13 @@ import {
 } from '~/utils/helpers';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { ClassmojiService, isDeckSlide, slideKindLabel, slideLinkHost } from '@classmoji/services';
-import { TableActionButtons, RowActionAnchor, RecentViewers, ButtonNew } from '~/components';
+import {
+  TableActionButtons,
+  RowActionAnchor,
+  RecentViewers,
+  ButtonNew,
+  PageTitle,
+} from '~/components';
 import { SlideKindPill } from '~/components/features/slides';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
@@ -515,7 +521,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
   return (
     <div className="min-h-full relative">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Slides</h1>
+        <PageTitle>Slides</PageTitle>
         <div className="flex items-center gap-3">
           {/* One button, because there is one screen behind it: the slides
               app's New Slide page is the source picker — start a blank deck,

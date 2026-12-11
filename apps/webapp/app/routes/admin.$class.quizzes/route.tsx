@@ -10,6 +10,7 @@ import {
   EditableCell,
   ButtonNew,
   RowTitleLink,
+  PageTitle,
 } from '~/components';
 import { ClassmojiService, QuizAccessError } from '@classmoji/services';
 import {
@@ -794,7 +795,7 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       <Outlet />
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Quizzes</h1>
+        <PageTitle>Quizzes</PageTitle>
 
         <Space>
           <Popconfirm

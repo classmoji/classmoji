@@ -9,7 +9,7 @@ import dayjs from 'dayjs';
 import { mean } from 'simple-statistics';
 import { Pill } from '@classmoji/ui-components';
 
-import { UserThumbnailView, DisclosureChevronButton } from '~/components';
+import { UserThumbnailView, DisclosureChevronButton, PageTitle } from '~/components';
 import GradeSettings from './GradeSettings';
 import FinalGradesControl from './FinalGradesControl';
 import LetterOverrideCell from './LetterOverrideCell';
@@ -1308,7 +1308,7 @@ const GradesTable = (props: GradesTableProps) => {
       )}
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <div className="flex items-center gap-3 shrink-0">
-          <h1 className="text-lg font-semibold text-ink-1">Gradebook</h1>
+          <PageTitle>Gradebook</PageTitle>
           {(searchQuery || rowFilter !== 'all') && (
             <Pill hue="neutral">
               {rows.length} of {viewRows.length}

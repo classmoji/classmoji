@@ -32,6 +32,7 @@ import {
   IconMore,
   RowTitleLink,
   RowActionAnchor,
+  PageTitle,
 } from '~/components';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
@@ -579,7 +580,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
   return (
     <div className="min-h-full relative">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1 shrink-0">Forms</h1>
+        <PageTitle className="shrink-0">Forms</PageTitle>
 
         <div className="flex gap-3 min-w-0">
           <SearchInput

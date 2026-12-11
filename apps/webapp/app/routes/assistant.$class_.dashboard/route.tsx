@@ -6,6 +6,7 @@ import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
+import PageTitle from '~/components/ui/display/PageTitle';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import InstallAppBanner from '~/components/features/InstallAppBanner';
 import { Panel } from '@classmoji/ui-components';
@@ -108,7 +109,7 @@ const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full flex flex-col gap-4">
-      <h1 className="mt-2 mb-1 text-lg font-semibold text-ink-1">Dashboard</h1>
+      <PageTitle className="mt-2 mb-1">Dashboard</PageTitle>
 
       {showInstallBanner && (
         <InstallAppBanner

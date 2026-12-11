@@ -20,7 +20,7 @@ import { gitTerms } from '~/utils/gitWeb';
 import { loadQuizzesVisible, quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import { editMayRelease, openInExistingRepos } from '~/utils/assignmentRelease.server';
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
-import { ButtonNew, RequireRole } from '~/components';
+import { ButtonNew, RequireRole, PageTitle } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import AssignmentsStatsRow from '~/components/features/assignments/AssignmentsStatsRow';
@@ -571,7 +571,7 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Assignments</h1>
+        <PageTitle>Assignments</PageTitle>
         <RequireRole roles={['OWNER']}>
           <ButtonNew action={() => setFormOpen(true)}>New assignment</ButtonNew>
         </RequireRole>
