@@ -38,7 +38,7 @@ export function EmojiScale({ grades, picked, onPick }: EmojiScaleProps) {
               gap: 2,
               padding: '8px 10px',
               borderRadius: 8,
-              background: active ? 'white' : 'transparent',
+              background: active ? 'var(--panel)' : 'transparent',
               boxShadow: active ? 'var(--shadow-md)' : 'none',
               transform: active ? 'translateY(-2px) scale(1.04)' : '',
               transition: 'all 160ms cubic-bezier(0.2, 0.8, 0.2, 1)',

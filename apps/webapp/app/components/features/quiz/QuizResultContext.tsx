@@ -96,9 +96,7 @@ export function QuizGradeHero({ band }: { band: string | null }) {
         </span>
       )}
       {band && (
-        <div className="text-sm font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-300">
-          {band}
-        </div>
+        <div className="text-sm font-semibold uppercase tracking-wider text-ink-3">{band}</div>
       )}
       {grade?.adjusted && grade.originalEmoji && (
         <div

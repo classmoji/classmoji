@@ -98,7 +98,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
 
   const Title = (
     <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-      <h1 className="text-base font-semibold text-ink-2">Pages</h1>
+      <h1 className="text-lg font-semibold text-ink-1">Pages</h1>
       {hasLexicon && (
         <LexiconLink pagesUrl={pagesUrl} classSlug={classSlug} roleCeiling={roleCeiling} />
       )}
@@ -166,11 +166,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
                       data-cm-page-row={page.id}
                       data-cm-page-site={target.isSite ? 'true' : undefined}
                     >
-                      <IconFileText
-                        size={18}
-                        strokeWidth={1.75}
-                        className="shrink-0 text-ink-4"
-                      />
+                      <IconFileText size={18} strokeWidth={1.75} className="shrink-0 text-ink-4" />
                       <span className="truncate">{page.title}</span>
                     </Link>
                   </li>
