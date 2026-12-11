@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { IconChevronRight } from '@tabler/icons-react';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
 import { loadPagesNav } from '~/utils/pagesNav.server';
-import { BackButton, TextLink } from '~/components';
+import { BreadcrumbTrail } from '~/components';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import {
   LEXICON_TITLE,
@@ -144,30 +143,19 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full relative">
-      <nav
-        aria-label="Breadcrumb"
-        className="flex items-center gap-1.5 mt-2 mb-4 text-sm text-gray-500 dark:text-gray-400 flex-wrap"
-      >
-        <BackButton
-          onClick={() => navigate(crumbPath)}
-          label={assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'}
-          size={16}
-          className="hover:text-accent"
-        />
-        <TextLink to={crumbPath} className="truncate max-w-[16rem]">
-          {assignment ? assignment.title : module ? 'Modules' : 'Pages'}
-        </TextLink>
-        {!assignment && module && (
-          <>
-            <IconChevronRight size={14} className="shrink-0 text-gray-400 dark:text-gray-600" />
-            <span className="truncate max-w-[16rem]">{module.title}</span>
-          </>
-        )}
-        <IconChevronRight size={14} className="shrink-0 text-gray-400 dark:text-gray-600" />
-        <span className="font-semibold text-gray-700 dark:text-gray-200 truncate max-w-[20rem]">
-          {lexiconTitle ?? current.title}
-        </span>
-      </nav>
+      <BreadcrumbTrail
+        onBack={() => navigate(crumbPath)}
+        backLabel={assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'}
+        items={[
+          {
+            key: 'root',
+            label: assignment ? assignment.title : module ? 'Modules' : 'Pages',
+            to: crumbPath,
+          },
+          ...(!assignment && module ? [{ key: 'module', label: module.title }] : []),
+          { key: 'current', label: lexiconTitle ?? current.title },
+        ]}
+      />
       <div className="min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
         <PageViewPanel
           variant="docked"

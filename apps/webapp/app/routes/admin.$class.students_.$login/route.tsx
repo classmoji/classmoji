@@ -23,7 +23,7 @@ import {
   type LetterGradeMappingEntry,
   type OrganizationSettings,
 } from '@classmoji/utils';
-import { BackButton, LateOverrideButton, QuizLateWaiverButton, TextLink } from '~/components';
+import { BreadcrumbTrail, LateOverrideButton, QuizLateWaiverButton, TextLink } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
@@ -850,14 +850,14 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full relative">
-      <nav aria-label="Breadcrumb" className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2">
-        <BackButton onClick={() => navigate(-1)} label="Back" />
-        <Link to={`${base}/grades`} className="hover:text-ink-1">
-          Grades
-        </Link>
-        <span className="text-ink-3">/</span>
-        <span className="font-semibold text-ink-1">{student.name ?? student.login}</span>
-      </nav>
+      <BreadcrumbTrail
+        onBack={() => navigate(-1)}
+        backLabel="Back"
+        items={[
+          { key: 'grades', label: 'Grades', to: `${base}/grades` },
+          { key: 'current', label: student.name ?? student.login },
+        ]}
+      />
 
       <div className="flex items-center gap-4 mb-4 flex-wrap">
         <Avatar

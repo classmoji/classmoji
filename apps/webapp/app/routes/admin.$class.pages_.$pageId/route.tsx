@@ -1,13 +1,13 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { IconChevronDown, IconEyeOff, IconLink, IconLock, IconWorld } from '@tabler/icons-react';
-import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
+import { useFetcher, useLocation, useNavigate } from 'react-router';
 import { Dropdown, Select } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
 import { Pill, useCallout } from '@classmoji/ui-components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
-import { BackButton, RecentViewers } from '~/components';
+import { BreadcrumbTrail, RecentViewers } from '~/components';
 import { RecentViewersContext } from '~/components/layout/navigation/CommonLayout';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import {
@@ -483,35 +483,32 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         <div className={`cm-cover-glass relative z-10 w-full pt-1 pb-px ${cover ? 'px-4' : ''}`}>
           <div className="flex items-start justify-between gap-3">
             {/* Breadcrumb, as on a repository's detail page */}
-            <nav
-              aria-label="Breadcrumb"
-              className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
-            >
-              <BackButton
-                onClick={() => navigate(crumbPath)}
-                label={
-                  assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'
-                }
-              />
-              <Link to={crumbPath} className="hover:text-ink-1 truncate max-w-[16rem]">
-                {assignment ? assignment.title : module ? 'Modules' : 'Pages'}
-              </Link>
-              {!assignment && module && (
-                <>
-                  <span className="text-ink-3">/</span>
-                  <span className="truncate max-w-[16rem]">{module.title}</span>
-                </>
-              )}
-              <span className="text-ink-3">/</span>
-              <span className="font-semibold text-ink-1 truncate max-w-[28rem]">
-                {lexiconTitle ?? current.title}
-              </span>
-              {!onLexicon && (
-                <Pill hue={STATUS_TAG[status].hue} className="ml-1">
-                  {STATUS_TAG[status].label}
-                </Pill>
-              )}
-            </nav>
+            <BreadcrumbTrail
+              onBack={() => navigate(crumbPath)}
+              backLabel={
+                assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'
+              }
+              items={[
+                {
+                  key: 'root',
+                  label: assignment ? assignment.title : module ? 'Modules' : 'Pages',
+                  to: crumbPath,
+                },
+                ...(!assignment && module ? [{ key: 'module', label: module.title }] : []),
+                {
+                  key: 'current',
+                  label: lexiconTitle ?? current.title,
+                  className: 'font-semibold text-ink-1 truncate max-w-[28rem]',
+                },
+              ]}
+              action={
+                !onLexicon && (
+                  <Pill hue={STATUS_TAG[status].hue} className="ml-1">
+                    {STATUS_TAG[status].label}
+                  </Pill>
+                )
+              }
+            />
             {!onLexicon && recentViewers && recentViewers.viewers.length >= 2 && (
               <div className="hidden sm:flex shrink-0 pt-1.5">
                 <RecentViewers
