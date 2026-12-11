@@ -94,7 +94,7 @@ export const graderAssignTool: ToolDefinition<GraderArgs> = {
     classroom: z.string().describe("Classroom reference as 'org/slug'"),
     git_repo_assignment_id: submissionIdSchema().describe('Submission (GitRepoAssignment) id'),
     grader_id: uuidString().describe(
-      'User id of the grader (an ASSISTANT or TEACHER with is_grader)'
+      'User id of the grader (an OWNER, or an ASSISTANT or TEACHER with is_grader)'
     ),
   },
   handler: async (args, ctx) => {
