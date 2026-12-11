@@ -16,7 +16,6 @@ import {
   IconChevronRight,
   IconBrandGithub,
   IconAlertTriangle,
-  IconRotate,
   IconUserCircle,
 } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
@@ -24,7 +23,6 @@ import { Button } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
-import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import { withNavFrom } from '~/utils/navFrom';
 import {
   IssueFeedbackIcon,
@@ -148,8 +146,6 @@ interface RepositoryAssignmentsTableProps {
   graderPool: EligibleGrader[];
   /** Same mutation rule as the per-assignment roster: a LOCKED/UNPUBLISHED classroom is read-only for non-owners, and View as never writes. */
   canWriteFeedback?: boolean;
-  /** Open (IN_REVIEW) regrade requests, by submission id — the same classroom-wide lookup the gradebook reads. */
-  openRegrades?: Record<string, string>;
 }
 
 /**
@@ -253,7 +249,6 @@ const RepositoryAssignmentsTable = ({
   lateRepoAssignments,
   graderPool,
   canWriteFeedback = false,
-  openRegrades = {},
 }: RepositoryAssignmentsTableProps) => {
   const web = useGitWeb();
   const { classroom, role } = useStore();
@@ -307,8 +302,6 @@ const RepositoryAssignmentsTable = ({
   // Served under /assistant and /teacher; links stay under the same prefix.
   const rolePrefix = useLocation().pathname.split('/')[1] || 'assistant';
   const navigate = useNavigate();
-  const regradeRequestHref = (requestId: string) =>
-    `/${rolePrefix}/${classSlug}/regrade-requests?resolve=${encodeURIComponent(requestId)}`;
 
   // Inline GitHub-analytics drawer — row-level lazy load + cache.
   type AnalyticsData = {
@@ -599,7 +592,7 @@ const RepositoryAssignmentsTable = ({
   }, [showMyAssignments]);
 
   // Commits/Contributions live in the analytics panel instead of their own columns.
-  const scrollX = 185 + 215 + 80 + 140 + 150 + 125;
+  const scrollX = 185 + 215 + 80 + 140 + 60 + 100;
 
   // Built per group: the owner label (Student/Team) depends on that assignment's own repo type.
   const buildColumns = (ownerLabel: string) => [
@@ -775,7 +768,7 @@ const RepositoryAssignmentsTable = ({
       title: 'Grade',
       key: 'grades',
       dataIndex: ['grades'],
-      width: 150,
+      width: 60,
       render: (grades: GradeEntry[], record: RepoAssignment) => {
         const grader = {
           id: record.id,
@@ -785,8 +778,6 @@ const RepositoryAssignmentsTable = ({
           repository: record.git_repo,
         };
         const isGraded = Boolean(grades && grades.length > 0);
-        // Same open-regrade lookup the gradebook's own Grade cell reads.
-        const regradeOpen = Boolean(openRegrades[record.id]);
         const hasLateHours = (record.num_late_hours ?? 0) > 0;
         const isExcused = Boolean(record.is_late_override);
         // Counts against the grade only while not waived — same condition the Late column's shield button reads.
@@ -849,13 +840,6 @@ const RepositoryAssignmentsTable = ({
               {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
             </div>
             {feedback && <span className="inline-flex shrink-0">{feedback}</span>}
-            {regradeOpen && (
-              <RowActionButton
-                icon={IconRotate}
-                label="Regrade"
-                onClick={() => navigate(regradeRequestHref(openRegrades[record.id]))}
-              />
-            )}
           </div>
         );
         return <CenteredCell main={main} />;
@@ -864,7 +848,7 @@ const RepositoryAssignmentsTable = ({
     {
       title: 'Grader',
       key: 'graders',
-      width: 125,
+      width: 100,
       render: (_: unknown, record: RepoAssignment) => {
         const deadline = record.assignment.grader_deadline;
         const isOverdue = Boolean(deadline) && dayjs().isAfter(dayjs(deadline));

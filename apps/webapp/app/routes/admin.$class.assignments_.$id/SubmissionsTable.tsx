@@ -6,13 +6,7 @@ import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  IconAlertTriangle,
-  IconBrandGithub,
-  IconRotate,
-  IconUserCircle,
-} from '@tabler/icons-react';
-import { useLocation, useNavigate } from 'react-router';
+import { IconAlertTriangle, IconBrandGithub, IconUserCircle } from '@tabler/icons-react';
 import {
   UserThumbnailView,
   TeamThumbnailView,
@@ -20,7 +14,6 @@ import {
   TableActionButtons,
   TextLink,
 } from '~/components';
-import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import RepoProjectLink from '~/components/features/repositories/RepoProjectLink';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import UserAvatar from '~/components/shared/UserAvatar';
@@ -171,8 +164,6 @@ interface SubmissionsTableProps {
   canWriteFeedback?: boolean;
   /** Unfiltered row count, for the footer. */
   total: number;
-  /** Open (IN_REVIEW) regrade requests, by submission id — the same classroom-wide lookup the gradebook reads. */
-  openRegrades?: Record<string, string>;
 }
 
 /** For a secondary row action like "Show analytics". */
@@ -197,17 +188,10 @@ const SubmissionsTable = ({
   canDeleteSubmissions,
   canWriteFeedback = false,
   total,
-  openRegrades = {},
 }: SubmissionsTableProps) => {
   const { fetcher, notify } = useGlobalFetcher();
   const { modal } = App.useApp();
   const { classroom } = useStore();
-  const navigate = useNavigate();
-  // Served under /admin, /teacher and /assistant alike; the Regrade/Resubmit
-  // link lives at the same prefix as this page.
-  const rolePrefix = useLocation().pathname.split('/')[1] || 'admin';
-  const regradeRequestHref = (requestId: string) =>
-    `/${rolePrefix}/${classroom?.slug}/regrade-requests?resolve=${encodeURIComponent(requestId)}`;
   // Github org or GitLab class subgroup, whichever this classroom is on.
   const gitCtx = gitContextFor(classroom as ClassroomLike | null);
   const web = gitWeb(gitCtx);
@@ -681,8 +665,6 @@ const SubmissionsTable = ({
           ) : null;
         const grades = s.grades ?? [];
         const isGraded = grades.length > 0;
-        // Same open-regrade lookup the gradebook's own Grade cell reads.
-        const regradeOpen = Boolean(openRegrades[s.id]);
         const hasLateHours = (s.num_late_hours ?? 0) > 0;
         const isExcused = Boolean(s.is_late_override);
         // Must match the condition the Late column's shield button reads.
@@ -724,13 +706,6 @@ const SubmissionsTable = ({
               {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
             </div>
             {feedback && <span className="inline-flex shrink-0">{feedback}</span>}
-            {regradeOpen && (
-              <RowActionButton
-                icon={IconRotate}
-                label="Regrade"
-                onClick={() => navigate(regradeRequestHref(openRegrades[s.id]))}
-              />
-            )}
           </div>
         );
         return <CenteredCell main={main} />;

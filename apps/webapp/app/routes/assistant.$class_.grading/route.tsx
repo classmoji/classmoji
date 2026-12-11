@@ -60,14 +60,6 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   ]);
   const latePenaltyPointsPerHour = Number(classroomSettings?.late_penalty_points_per_hour ?? 0);
 
-  // Classroom-wide, like the gradebook's own read: ids only, so the Grade
-  // column can show "regrade" beside a submission with an open request.
-  const openRegrades = (
-    await ClassmojiService.regradeRequest.openForGradebook(classroom.id, {
-      includeQuizzes: false,
-    })
-  ).submissions;
-
   // Dashboard widgets are owner/teacher only, matching the dashboard itself (assistants have none).
   const canSeeWidgets = membership?.role === 'OWNER' || membership?.role === 'TEACHER';
   const [
@@ -140,7 +132,6 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     lateRepoAssignments,
     graderPool,
     canWriteFeedback,
-    openRegrades,
   };
 };
 
@@ -158,7 +149,6 @@ const AssistantGrading = ({ loaderData }: Route.ComponentProps) => {
     lateRepoAssignments,
     graderPool,
     canWriteFeedback,
-    openRegrades,
   } = loaderData;
 
   return (
@@ -176,7 +166,6 @@ const AssistantGrading = ({ loaderData }: Route.ComponentProps) => {
         lateRepoAssignments={lateRepoAssignments}
         graderPool={graderPool}
         canWriteFeedback={canWriteFeedback}
-        openRegrades={openRegrades}
       />
     </div>
   );
