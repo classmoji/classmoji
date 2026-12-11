@@ -9,6 +9,7 @@ import GradesReleasedControl, {
   type GradeReleaseChange,
 } from '~/components/features/grading/GradesReleasedControl';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 
 interface AssignmentsCardProps {
   assignments: AssignmentRowData[];
@@ -44,9 +45,7 @@ const AssignmentsCard = ({
   const web = useGitWeb();
   return (
     <Panel className="px-5 py-4 flex flex-col gap-2">
-      <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">
-        Assignments through this {web.isGitLab ? web.terms.repo : 'repo'}
-      </div>
+      <Eyebrow>Assignments through this {web.isGitLab ? web.terms.repo : 'repo'}</Eyebrow>
       {assignments.length === 0 ? (
         <p className="text-sm text-ink-3 py-2">
           None yet. Add an assignment from a module and pick this {web.terms.repo} to make it

@@ -15,6 +15,7 @@ import TableActionButtons from './ui/buttons/TableActionButtons';
 import BackNavLink from './ui/links/BackNavLink';
 import BreadcrumbTrail from './ui/links/BreadcrumbTrail';
 import RowTitleLink from './ui/links/RowTitleLink';
+import SeeAllLink from './ui/links/SeeAllLink';
 import TextLink from './ui/links/TextLink';
 
 import CardHeader from './ui/cards/CardHeader';
@@ -29,13 +30,16 @@ import SearchInput from './ui/inputs/SearchInput';
 
 import SegmentedControl from './ui/SegmentedControl';
 
+import AvatarStack from './ui/display/AvatarStack';
 import Countdown from './ui/display/Countdown';
 import Emoji from './ui/display/Emoji';
+import Eyebrow from './ui/display/Eyebrow';
 import InfoTooltip from './ui/display/InfoTooltip';
 import RepositoryAssignmentStatus from './ui/display/RepositoryAssignmentStatus';
 import Label from './ui/display/Label';
 import PageTitle from './ui/display/PageTitle';
 import SectionHeader from './ui/display/SectionHeader';
+import SectionRule from './ui/display/SectionRule';
 import TableOfContents, { useActiveHeading } from './ui/display/TableOfContents';
 
 import QuizEvaluation from './ui/display/QuizEvaluation';
@@ -100,6 +104,7 @@ export {
   BackNavLink,
   BreadcrumbTrail,
   RowTitleLink,
+  SeeAllLink,
   TextLink,
 
   // UI Components - Cards
@@ -117,13 +122,16 @@ export {
   SegmentedControl,
 
   // UI Components - Display
+  AvatarStack,
   Countdown,
   Emoji,
+  Eyebrow,
   InfoTooltip,
   RepositoryAssignmentStatus,
   Label,
   PageTitle,
   SectionHeader,
+  SectionRule,
   TableOfContents,
   useActiveHeading,
 

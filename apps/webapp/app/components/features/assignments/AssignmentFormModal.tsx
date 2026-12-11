@@ -5,6 +5,7 @@ import { FeedbackPlacePicker } from './SubmissionFeedback';
 import { useFetcher } from 'react-router';
 import { Button, DatePicker, Drawer, Form, Input, InputNumber, Radio, Select, Spin } from 'antd';
 import WithAddon from '~/components/ui/inputs/WithAddon';
+import SectionRule from '~/components/ui/display/SectionRule';
 import { IconAlertTriangle, IconArrowRight } from '@tabler/icons-react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useDebounce } from '@uidotdev/usehooks';
@@ -132,15 +133,7 @@ const Section = ({
   n: number;
   title: string;
   className?: string;
-}) => (
-  <div className={`flex items-center gap-2.5 mb-4 ${className}`}>
-    <span className="text-[10px] font-bold tracking-widest text-[#B4552F] dark:text-amber-500">
-      {n}
-    </span>
-    <span className="text-xs font-semibold uppercase tracking-wide text-ink-3">{title}</span>
-    <span className="h-px flex-1 bg-line" />
-  </div>
-);
+}) => <SectionRule step={n} title={title} className={`mb-4 ${className}`} />;
 
 // Same endpoint as the Repositories form: the classroom org's repos (public and
 // private) first, then public templates anywhere, searched with the

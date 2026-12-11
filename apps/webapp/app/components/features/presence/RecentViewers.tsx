@@ -1,5 +1,7 @@
 import { Avatar, Pill } from '@classmoji/ui-components';
-import { Tooltip, Dropdown } from 'antd';
+import { Dropdown } from 'antd';
+import AvatarStack from '~/components/ui/display/AvatarStack';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 
 interface ViewerUser {
   id: string;
@@ -134,12 +136,12 @@ const RecentViewers = ({
   // Dropdown content - grouped or flat list
   const dropdownContent = (
     <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-lg border border-gray-200 dark:border-neutral-700 p-3 min-w-[280px] max-h-[70vh] overflow-y-auto">
-      <div className="text-xs font-semibold text-ink-3 uppercase tracking-wider mb-3 flex items-center justify-between">
+      <Eyebrow className="mb-3 flex items-center justify-between">
         <span>Last viewed by</span>
         <Pill hue="neutral">
           {displayTotal} {displayTotal === 1 ? 'viewer' : 'viewers'}
         </Pill>
-      </div>
+      </Eyebrow>
 
       {groupByRole && groupedViewers ? (
         // Grouped by role category
@@ -188,33 +190,15 @@ const RecentViewers = ({
       placement="bottomRight"
     >
       <div className="flex items-center cursor-pointer">
-        <div className="flex -space-x-2">
-          {displayViewers.map(({ user }, index) => (
-            <div
-              key={user.id}
-              className="relative hover:z-10 transition-transform hover:scale-110"
-              style={{ zIndex: displayViewers.length - index }}
-            >
-              <Tooltip title={user.name || user.login}>
-                <Avatar
-                  login={user.login}
-                  name={user.name}
-                  image={user.avatar_url}
-                  size={28}
-                  className="border-2 border-white dark:border-gray-900 shadow-sm"
-                />
-              </Tooltip>
-            </div>
-          ))}
-          {additionalCount > 0 && (
-            <div
-              className="w-[28px] h-[28px] rounded-full bg-gray-200 dark:bg-neutral-700 text-gray-600 dark:text-gray-300 flex items-center justify-center text-xs font-medium border-2 border-white dark:border-gray-900"
-              style={{ zIndex: 0 }}
-            >
-              +{additionalCount}
-            </div>
-          )}
-        </div>
+        <AvatarStack
+          overflow={additionalCount}
+          users={displayViewers.map(({ user }) => ({
+            id: user.id,
+            login: user.login,
+            name: user.name,
+            avatarUrl: user.avatar_url,
+          }))}
+        />
       </div>
     </Dropdown>
   );

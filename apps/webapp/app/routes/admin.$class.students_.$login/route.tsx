@@ -23,7 +23,13 @@ import {
   type LetterGradeMappingEntry,
   type OrganizationSettings,
 } from '@classmoji/utils';
-import { BreadcrumbTrail, LateOverrideButton, QuizLateWaiverButton, TextLink } from '~/components';
+import {
+  BreadcrumbTrail,
+  Eyebrow,
+  LateOverrideButton,
+  QuizLateWaiverButton,
+  TextLink,
+} from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
@@ -962,12 +968,9 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             aria-labelledby="teams-heading"
             className="px-4 py-3 flex flex-col gap-3 lg:order-last lg:mt-8"
           >
-            <h2
-              id="teams-heading"
-              className="text-xs font-semibold uppercase tracking-wide text-ink-3"
-            >
+            <Eyebrow as="h2" id="teams-heading">
               Teams
-            </h2>
+            </Eyebrow>
             {teams.map((team, i) => (
               <div
                 key={team.id}
@@ -1033,9 +1036,9 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             )}
             {sections.map(section => (
               <div key={section.key} className="flex flex-col gap-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-3 pt-3 pb-1">
+                <Eyebrow as="h2" className="pt-3 pb-1">
                   {section.title}
-                </h2>
+                </Eyebrow>
                 <ul className="flex flex-col gap-2">{section.items.map(renderLine)}</ul>
               </div>
             ))}

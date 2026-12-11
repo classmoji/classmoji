@@ -5,6 +5,7 @@ import { Panel } from '@classmoji/ui-components';
 
 import { inAppPageUrl } from '~/components/features/pages';
 import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 import { TYPE_META, typeLabel } from './moduleItemMeta';
 import type { ModuleTreeNode } from './ReadOnlyModulesTree';
 
@@ -115,9 +116,9 @@ const StudentModuleCard = ({
                 const group = groupOf(node);
                 const startsGroup = i === 0 || groupOf(ordered[i - 1]) !== group;
                 const heading = startsGroup ? (
-                  <li className="pt-5 pb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-3 first:pt-3">
+                  <Eyebrow as="li" className="pt-5 pb-1.5 first:pt-3">
                     {group}
-                  </li>
+                  </Eyebrow>
                 ) : null;
                 // Assignments read as a table: a header row, then one row per
                 // assignment with its status, due date, grade and action in

@@ -1,9 +1,9 @@
 import { Link } from 'react-router';
 import dayjs from 'dayjs';
 import { useHydrated } from '~/hooks/useHydrated';
-import { IconArrowRight } from '@tabler/icons-react';
 import { IconGithub, Panel } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import SeeAllLink from '~/components/ui/links/SeeAllLink';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import type { CourseworkType, StudentCourseworkRow } from '@classmoji/services';
 import { CourseworkTypeTag, opensLabel } from '~/components/features/assignments/CourseworkTags';
@@ -252,13 +252,9 @@ const UpNextCard = ({
       )}
 
       {hasAssignments && (
-        <Link
-          to={`/student/${classSlug}/assignments`}
-          className="mt-3 self-start inline-flex items-center gap-1.5 text-xs font-semibold text-accent-ink! hover:underline underline-offset-2"
-        >
+        <SeeAllLink to={`/student/${classSlug}/assignments`} variant="underline">
           All assignments
-          <IconArrowRight size={12} />
-        </Link>
+        </SeeAllLink>
       )}
     </Panel>
   );
@@ -331,13 +327,9 @@ const RepositoriesCard = ({
         </ul>
       )}
 
-      <Link
-        to={`/student/${classSlug}/repos`}
-        className="mt-3 self-start inline-flex items-center gap-1.5 text-xs font-semibold text-accent-ink! hover:underline underline-offset-2"
-      >
+      <SeeAllLink to={`/student/${classSlug}/repos`} variant="underline">
         All {web.terms.repos}
-        <IconArrowRight size={12} />
-      </Link>
+      </SeeAllLink>
     </Panel>
   );
 };

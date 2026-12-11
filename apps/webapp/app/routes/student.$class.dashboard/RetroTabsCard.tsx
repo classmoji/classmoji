@@ -7,6 +7,7 @@ import type { StudentGradeSummary } from '@classmoji/utils';
 import { Pill, type PillHue } from '@classmoji/ui-components';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import Emoji from '~/components/ui/display/Emoji';
+import SeeAllLink from '~/components/ui/links/SeeAllLink';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -275,16 +276,16 @@ const TeamPanel = ({
   if (team && !needsTeam) {
     const footer = (
       <>
-        <Link
+        <SeeAllLink
           to={
             team.moduleSlug
               ? `/student/${classSlug}/repos/${team.moduleSlug}/team`
               : `/student/${classSlug}/modules`
           }
-          className="text-xs font-medium text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-full ring-1 ring-line hover:bg-nav-hover transition-colors"
+          icon={false}
         >
           View group
-        </Link>
+        </SeeAllLink>
         {team.repoUrl ? (
           <a
             href={team.repoUrl}
@@ -335,17 +336,15 @@ const TeamPanel = ({
     return (
       <PanelShell title="No team yet" subtitle={`${needsTeam.moduleTitle} is self-formed.`}>
         <div className="h-full flex flex-col items-center justify-center text-center">
-          <Link
+          <SeeAllLink
             to={
               needsTeam.moduleSlug
                 ? `/student/${classSlug}/repos/${needsTeam.moduleSlug}/team`
                 : `/student/${classSlug}/modules`
             }
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-full ring-1 ring-line hover:bg-nav-hover transition-colors"
           >
             Choose a team
-            <IconArrowRight size={12} />
-          </Link>
+          </SeeAllLink>
         </div>
       </PanelShell>
     );
@@ -372,13 +371,7 @@ const ResubmitsPanel = ({ items, classSlug }: { items: ResubmitItem[]; classSlug
   const footer = (
     <>
       <span />
-      <Link
-        to={`/student/${classSlug}/regrade-requests`}
-        className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-full ring-1 ring-line hover:bg-nav-hover transition-colors"
-      >
-        View all
-        <IconArrowRight size={12} />
-      </Link>
+      <SeeAllLink to={`/student/${classSlug}/regrade-requests`}>View all</SeeAllLink>
     </>
   );
   return (
