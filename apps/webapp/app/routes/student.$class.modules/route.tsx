@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useGitContext } from '~/hooks/useGitWeb';
 import { useLocation } from 'react-router';
-import { Button } from '@classmoji/ui-components';
+import { Button, Panel } from '@classmoji/ui-components';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { isReleased, resolveRepoAssignmentHref } from '@classmoji/utils';
@@ -419,12 +419,12 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
     return (
       <div className="min-h-full">
         <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Modules</h1>
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-8 text-center">
+        <Panel className="p-8 text-center">
           <h3 className="text-lg font-semibold text-ink-1">Modules aren’t enabled</h3>
           <p className="text-sm text-ink-3 mt-1">
             Your instructor hasn’t turned on the Modules view for this course.
           </p>
-        </div>
+        </Panel>
       </div>
     );
   }
@@ -502,19 +502,19 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
       </div>
 
       {modules.length === 0 ? (
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-8 text-center">
+        <Panel className="p-8 text-center">
           <h3 className="text-lg font-semibold text-ink-1">No modules yet</h3>
           <p className="text-sm text-ink-3 mt-1">
             Modules will appear here once your instructor publishes them.
           </p>
-        </div>
+        </Panel>
       ) : shown.length === 0 ? (
-        <div className="rounded-2xl bg-panel ring-1 ring-line text-center py-12 text-gray-500">
+        <Panel className="text-center py-12 text-gray-500">
           <div className="font-medium">Nothing matches &lsquo;{query.trim()}&rsquo;</div>
           <div className="text-sm">
             Search looks at the titles of modules, assignments, pages, slides and forms.
           </div>
-        </div>
+        </Panel>
       ) : (
         <div className="flex flex-col gap-3">
           {shown.map(m => (

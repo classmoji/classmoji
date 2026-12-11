@@ -1,4 +1,4 @@
-import { Pill, type PillHue } from '@classmoji/ui-components';
+import { Panel, Pill, type PillHue } from '@classmoji/ui-components';
 import { Button, DatePicker, Form, InputNumber, Select, Switch } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { Link } from 'react-router';
@@ -243,8 +243,6 @@ export const tokensPerHourLabel = (tokensPerHour: number | null, classroomTokens
       ? 'No extensions'
       : String(tokensPerHour);
 
-const PANEL_CLASS = 'rounded-2xl bg-panel ring-1 ring-line p-5 flex flex-col gap-3';
-
 /** The panel for the owner and teachers: every field editable. */
 export const EditableAssignmentPanel = ({
   modules,
@@ -274,7 +272,7 @@ export const EditableAssignmentPanel = ({
   const moduleTitle = modules.find(m => m.id === moduleId)?.title ?? null;
 
   return (
-    <section className={PANEL_CLASS} data-testid="quiz-assignment-panel">
+    <Panel as="section" className="p-5 flex flex-col gap-3" data-testid="quiz-assignment-panel">
       <div className="flex items-center justify-between">
         <h2 className="m-0 text-[15px] font-semibold text-gray-900 dark:text-gray-100">
           Assignment
@@ -392,7 +390,7 @@ export const EditableAssignmentPanel = ({
           releaseAt,
         })}
       />
-    </section>
+    </Panel>
   );
 };
 
@@ -417,7 +415,11 @@ export const ReadOnlyAssignmentPanel = ({
     ['Published', data.isPublished ? 'Yes' : 'No'],
   ];
   return (
-    <section className={PANEL_CLASS} data-testid="quiz-assignment-panel-readonly">
+    <Panel
+      as="section"
+      className="p-5 flex flex-col gap-3"
+      data-testid="quiz-assignment-panel-readonly"
+    >
       <div className="flex items-center justify-between">
         <h2 className="m-0 text-[15px] font-semibold text-gray-900 dark:text-gray-100">
           Assignment
@@ -447,6 +449,6 @@ export const ReadOnlyAssignmentPanel = ({
           releaseAt: data.releaseAt,
         })}
       />
-    </section>
+    </Panel>
   );
 };

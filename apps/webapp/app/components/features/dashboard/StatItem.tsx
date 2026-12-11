@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { animate, motion, useReducedMotion } from 'framer-motion';
+import { Panel } from '@classmoji/ui-components';
 import { EASE_OUT_QUINT } from '~/utils/motion';
 
 const DEFAULT_DURATION = 1.9;
@@ -62,8 +63,8 @@ export const StatItem = ({
   duration,
   footer,
 }: StatItemProps) => (
-  <div
-    className="min-w-0 flex items-start justify-between gap-3 rounded-2xl bg-panel ring-1 ring-line px-4 sm:px-5 py-4"
+  <Panel
+    className="min-w-0 flex items-start justify-between gap-3 px-4 sm:px-5 py-4"
     data-stat={statKey}
   >
     <div className="min-w-0">
@@ -79,7 +80,7 @@ export const StatItem = ({
       {footer}
     </div>
     {accent && <div className="shrink-0 self-center">{accent}</div>}
-  </div>
+  </Panel>
 );
 
 export const RingChart = ({

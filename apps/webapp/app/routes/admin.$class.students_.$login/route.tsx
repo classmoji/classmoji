@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { useEffect, useMemo, useState } from 'react';
 
-import { Avatar, Button as ClassmojiButton, Pill } from '@classmoji/ui-components';
+import { Avatar, Button as ClassmojiButton, Panel, Pill } from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
 import {
   gitUsername,
@@ -436,10 +436,10 @@ const fmt = (value: string | Date | null | undefined, withTime = false) =>
   value ? dayjs(value).format(withTime ? 'MMM D, h:mm A' : 'MMM D') : null;
 
 const Tile = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-1">
+  <Panel className="px-4 py-3 flex flex-col gap-1">
     <span className="text-xs font-medium text-ink-3">{label}</span>
     <div className="text-xl font-bold text-ink-1 tabular-nums">{children}</div>
-  </div>
+  </Panel>
 );
 
 /** School id, editable in place by the owner. */
@@ -921,7 +921,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
           )}
         </Tile>
         {!membership.isViewer && (
-          <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-1">
+          <Panel className="px-4 py-3 flex flex-col gap-1">
             <label htmlFor="letter-override" className="text-xs font-medium text-ink-3">
               Final letter override
             </label>
@@ -947,7 +947,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 ? 'Students see this as their final grade'
                 : 'Hidden from students until final grades are released'}
             </span>
-          </div>
+          </Panel>
         )}
       </div>
 
@@ -957,9 +957,10 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         {/* The teams this student is in, beside the assignments (above them on
             narrow screens). No card when they are in none. */}
         {teams.length > 0 && (
-          <aside
+          <Panel
+            as="aside"
             aria-labelledby="teams-heading"
-            className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-3 lg:order-last lg:mt-8"
+            className="px-4 py-3 flex flex-col gap-3 lg:order-last lg:mt-8"
           >
             <h2
               id="teams-heading"
@@ -1020,7 +1021,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 )}
               </div>
             ))}
-          </aside>
+          </Panel>
         )}
 
         <div className="min-w-0">
@@ -1041,7 +1042,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
           </div>
 
           {!membership.isViewer && (
-            <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-2">
+            <Panel className="px-4 py-3 flex flex-col gap-2">
               <label htmlFor="staff-note" className="text-xs font-semibold text-ink-3">
                 Private note (staff only)
               </label>
@@ -1076,7 +1077,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                     : 'Only owners and teachers see this.'}
                 </span>
               </div>
-            </div>
+            </Panel>
           )}
         </div>
       </div>

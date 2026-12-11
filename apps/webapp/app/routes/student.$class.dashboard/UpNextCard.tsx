@@ -2,7 +2,7 @@ import { Link } from 'react-router';
 import dayjs from 'dayjs';
 import { useHydrated } from '~/hooks/useHydrated';
 import { IconArrowRight } from '@tabler/icons-react';
-import { IconGithub } from '@classmoji/ui-components';
+import { IconGithub, Panel } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import type { CourseworkType, StudentCourseworkRow } from '@classmoji/services';
@@ -173,10 +173,7 @@ const UpNextCard = ({
   };
 
   return (
-    <section
-      data-tour="dashboard-spotlight"
-      className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 h-full flex flex-col"
-    >
+    <Panel as="section" data-tour="dashboard-spotlight" className="p-5 sm:p-6 h-full flex flex-col">
       <h2 className="text-xs font-semibold tracking-[0.18em] text-ink-4">UP NEXT</h2>
 
       {rows.length === 0 ? (
@@ -263,7 +260,7 @@ const UpNextCard = ({
           <IconArrowRight size={12} />
         </Link>
       )}
-    </section>
+    </Panel>
   );
 };
 
@@ -278,10 +275,7 @@ const RepositoriesCard = ({
 }) => {
   const web = useGitWeb();
   return (
-    <section
-      data-tour="dashboard-spotlight"
-      className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 h-full flex flex-col"
-    >
+    <Panel as="section" data-tour="dashboard-spotlight" className="p-5 sm:p-6 h-full flex flex-col">
       <h2 className="text-xs font-semibold tracking-[0.18em] text-ink-4">
         {web.terms.Repos.toUpperCase()}
       </h2>
@@ -344,7 +338,7 @@ const RepositoriesCard = ({
         All {web.terms.repos}
         <IconArrowRight size={12} />
       </Link>
-    </section>
+    </Panel>
   );
 };
 

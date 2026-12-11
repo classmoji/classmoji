@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { isPlaceholderAvatar } from '@classmoji/utils';
+import { Panel } from '@classmoji/ui-components';
 import { initialsFor, avatarTintFor } from './leaderboardHelpers';
 
 interface LeaderboardStudent {
@@ -60,7 +61,7 @@ const Leaderboard = ({ students }: LeaderboardProps) => {
     ranked.length === 0 ? '0 students' : `${startIdx + 1}-${endIdx} of ${ranked.length} students`;
 
   return (
-    <section className="rounded-2xl bg-panel ring-1 ring-line p-4 sm:p-5 h-full flex flex-col">
+    <Panel as="section" className="p-4 sm:p-5 h-full flex flex-col">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-semibold text-ink-0">Students</h3>
       </div>
@@ -130,7 +131,7 @@ const Leaderboard = ({ students }: LeaderboardProps) => {
           </div>
         </>
       )}
-    </section>
+    </Panel>
   );
 };
 

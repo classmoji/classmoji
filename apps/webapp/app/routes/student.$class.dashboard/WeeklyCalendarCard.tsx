@@ -2,6 +2,7 @@ import { Link } from 'react-router';
 import dayjs from 'dayjs';
 import { useHydrated } from '~/hooks/useHydrated';
 import { IconArrowRight } from '@tabler/icons-react';
+import { Panel } from '@classmoji/ui-components';
 import { getEventTypeLightBg, getEventTypeDarkText } from '~/components/features/calendar/utils';
 import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
 import { groupByDay, startOfWeek } from './week';
@@ -67,7 +68,7 @@ const WeeklyCalendarCard = ({ events, weekStart, classSlug }: WeeklyCalendarCard
     : `${start.format('MMM D')}–${end.format('MMM D')}`;
 
   return (
-    <section className="rounded-2xl bg-panel ring-1 ring-line overflow-hidden">
+    <Panel as="section" className="overflow-hidden">
       <header className="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 sm:pt-6 pb-4">
         <h2 className="text-base sm:text-lg font-semibold text-ink-0 tracking-tight">
           {rangeLabel}
@@ -146,7 +147,7 @@ const WeeklyCalendarCard = ({ events, weekStart, classSlug }: WeeklyCalendarCard
           );
         })}
       </div>
-    </section>
+    </Panel>
   );
 };
 

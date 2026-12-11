@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useFetcher, useLocation, useParams } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
 import { IconPlus } from '@tabler/icons-react';
-import { Button } from '@classmoji/ui-components';
+import { Button, Panel } from '@classmoji/ui-components';
 
 import { SearchInput, ButtonNew, RequireRole } from '~/components';
 import { useDragReorder, dragRowClass } from '~/hooks';
@@ -553,7 +553,7 @@ const ModulesIndex = ({ loaderData }: Route.ComponentProps) => {
         ))}
 
         {filtered.length === 0 && (
-          <div className="rounded-2xl bg-panel ring-1 ring-line text-center py-12 text-gray-500">
+          <Panel className="text-center py-12 text-gray-500">
             <div className="font-medium">
               {searching ? `Nothing matches '${query.trim()}'` : 'No modules yet'}
             </div>
@@ -564,7 +564,7 @@ const ModulesIndex = ({ loaderData }: Route.ComponentProps) => {
                   }.`
                 : 'A module is a unit of your course. Add one, then add assignments, pages and slides to it.'}
             </div>
-          </div>
+          </Panel>
         )}
 
         <RequireRole roles={['OWNER']}>

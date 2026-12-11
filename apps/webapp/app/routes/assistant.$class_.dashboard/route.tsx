@@ -8,6 +8,7 @@ import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import InstallAppBanner from '~/components/features/InstallAppBanner';
+import { Panel } from '@classmoji/ui-components';
 import GradingTabsCard from '../admin.$class.dashboard/GradingTabsCard';
 import {
   MyDayQueue,
@@ -76,7 +77,7 @@ interface StatItemProps {
 }
 
 const StatItem = ({ label, value, subtitle, valueColor }: StatItemProps) => (
-  <div className="min-w-0 flex items-start justify-between gap-3 rounded-2xl bg-panel ring-1 ring-line px-4 sm:px-5 py-4">
+  <Panel className="min-w-0 flex items-start justify-between gap-3 px-4 sm:px-5 py-4">
     <div className="min-w-0">
       <div className="text-xs font-medium text-ink-3">{label}</div>
       <div
@@ -87,7 +88,7 @@ const StatItem = ({ label, value, subtitle, valueColor }: StatItemProps) => (
       </div>
       {subtitle && <div className="mt-0.5 text-xs text-ink-3 truncate">{subtitle}</div>}
     </div>
-  </div>
+  </Panel>
 );
 
 const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {

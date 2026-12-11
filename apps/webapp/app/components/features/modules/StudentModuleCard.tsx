@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import { useNavigate } from 'react-router';
 import { IconChevronDown, IconChevronRight, type Icon } from '@tabler/icons-react';
+import { Panel } from '@classmoji/ui-components';
 
 import { inAppPageUrl } from '~/components/features/pages';
 import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
@@ -83,7 +84,7 @@ const StudentModuleCard = ({
     ...leaves.filter(n => groupOf(n) === 'Assignments'),
   ];
   return (
-    <div className="rounded-2xl bg-panel ring-1 ring-line" data-testid={`module-card-${module.id}`}>
+    <Panel data-testid={`module-card-${module.id}`}>
       <button
         type="button"
         onClick={onToggle}
@@ -228,7 +229,7 @@ const StudentModuleCard = ({
           )}
         </div>
       )}
-    </div>
+    </Panel>
   );
 };
 

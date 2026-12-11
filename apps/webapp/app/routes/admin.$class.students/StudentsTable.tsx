@@ -3,7 +3,7 @@ import { Table, Tooltip } from 'antd';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher } from '~/hooks';
-import { useCallout, Pill } from '@classmoji/ui-components';
+import { useCallout, Panel, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 
 interface Student {
@@ -211,7 +211,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
   ];
 
   return (
-    <div className="rounded-2xl bg-panel ring-1 ring-line shadow-sm p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+    <Panel className="shadow-sm p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
       <Table
         columns={columns}
         dataSource={students}
@@ -239,7 +239,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
           ),
         }}
       />
-    </div>
+    </Panel>
   );
 };
 

@@ -1,18 +1,8 @@
 import { Link, useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
-import {
-  App,
-  Table,
-  Tooltip,
-  Badge,
-  Space,
-  Modal,
-  Select,
-  Spin,
-  Button as AntButton,
-} from 'antd';
-import { useCallout, Button, Pill } from '@classmoji/ui-components';
+import { App, Table, Tooltip, Badge, Space, Modal, Select, Spin, Button as AntButton } from 'antd';
+import { useCallout, Button, Panel, Pill } from '@classmoji/ui-components';
 import { IconEye, IconClock, IconTrophy } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { TrophyOutlined, PlayCircleOutlined, ClearOutlined } from '@ant-design/icons';
@@ -712,11 +702,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       title: 'Actions',
       width: 120,
       render: (_: unknown, record: QuizAttempt) => (
-        <RowActionButton
-          icon={IconEye}
-          label="View"
-          onClick={() => handleViewAttempt(record.id)}
-        />
+        <RowActionButton icon={IconEye} label="View" onClick={() => handleViewAttempt(record.id)} />
       ),
     },
   ];
@@ -931,7 +917,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       </div>
 
       <div className="space-y-6">
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6">
+        <Panel className="p-5 sm:p-6">
           <SectionHeader
             title="Quiz Statistics"
             subtitle="Performance overview across all attempts"
@@ -962,9 +948,9 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             <StatCard value={statEmoji(stats.highestEmoji)} label="Highest Score" color="green" />
             <StatCard value={statEmoji(stats.lowestEmoji)} label="Lowest Score" color="red" />
           </div>
-        </div>
+        </Panel>
 
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6">
+        <Panel className="p-5 sm:p-6">
           <SectionHeader
             title="Student Attempts"
             subtitle={`${students.length} students, ${allAttempts.length} total attempts`}
@@ -986,7 +972,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             }}
             scroll={{ x: 1200 }}
           />
-        </div>
+        </Panel>
       </div>
     </div>
   );

@@ -12,6 +12,7 @@
 
 import type { ReactNode } from 'react';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
+import { Panel } from '@classmoji/ui-components';
 import { formatDayRange, formatMonthYear, getEventTypeLabel, getEventTypePillClass } from './utils';
 import type { CalendarView } from './useCalendarNavigation';
 
@@ -97,7 +98,7 @@ const CalendarShell = ({
   actions,
   children,
 }: CalendarShellProps) => (
-  <section className="rounded-2xl bg-panel ring-1 ring-line overflow-hidden min-h-[calc(100vh-10rem)]">
+  <Panel as="section" className="overflow-hidden min-h-[calc(100vh-10rem)]">
     <header className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 pt-5 sm:pt-6 pb-4">
       <div className="flex items-center gap-2 min-w-0">
         <button type="button" onClick={onPrevious} aria-label="Previous" className={navButtonClass}>
@@ -156,7 +157,7 @@ const CalendarShell = ({
     {/* One horizontal scroller for the whole grid, so the day header, the
         all-day strip and the hour rows stay column-aligned when scrolled. */}
     <div className="border-t border-line overflow-x-auto">{children}</div>
-  </section>
+  </Panel>
 );
 
 export default CalendarShell;

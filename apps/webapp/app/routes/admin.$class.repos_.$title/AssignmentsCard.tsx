@@ -1,5 +1,5 @@
 import dayjs from 'dayjs';
-import { Pill } from '@classmoji/ui-components';
+import { Panel, Pill } from '@classmoji/ui-components';
 import {
   ASSIGNMENT_TYPE_META,
   type AssignmentRowData,
@@ -43,7 +43,7 @@ const AssignmentsCard = ({
   const Icon = ASSIGNMENT_TYPE_META.REPO.icon;
   const web = useGitWeb();
   return (
-    <div className="rounded-2xl bg-panel ring-1 ring-line px-5 py-4 flex flex-col gap-2">
+    <Panel className="px-5 py-4 flex flex-col gap-2">
       <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">
         Assignments through this {web.isGitLab ? web.terms.repo : 'repo'}
       </div>
@@ -93,7 +93,7 @@ const AssignmentsCard = ({
           </div>
         ))
       )}
-    </div>
+    </Panel>
   );
 };
 

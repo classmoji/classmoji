@@ -1,5 +1,5 @@
 import { Dropdown, Tooltip } from 'antd';
-import { Button, Pill } from '@classmoji/ui-components';
+import { Button, Panel, Pill } from '@classmoji/ui-components';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
@@ -229,10 +229,10 @@ const FILTERS: Array<{ key: SubmissionFilter; label: string }> = [
 ];
 
 const Stat = ({ label, value, tone }: { label: string; value: React.ReactNode; tone?: string }) => (
-  <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-0.5">
+  <Panel className="px-4 py-3 flex flex-col gap-0.5">
     <span className="text-xs font-medium text-ink-3">{label}</span>
     <span className={`text-xl font-bold tabular-nums ${tone ?? 'text-ink-1'}`}>{value}</span>
-  </div>
+  </Panel>
 );
 
 const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
@@ -591,7 +591,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
         />
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-2 sm:p-3 overflow-x-auto">
+      <Panel className="p-2 sm:p-3 overflow-x-auto">
         <SubmissionsTable
           autogradingEnabled={autogradingTestCount > 0}
           repositoryType={repository.type}
@@ -607,7 +607,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           canWriteFeedback={canWriteFeedback}
           total={rows.length}
         />
-      </div>
+      </Panel>
 
       <AssignmentFormModal
         open={editing}
