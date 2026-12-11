@@ -1,5 +1,5 @@
-import { Pill } from '@classmoji/ui-components';
-import { Avatar, Tooltip, Dropdown } from 'antd';
+import { Avatar, Pill } from '@classmoji/ui-components';
+import { Tooltip, Dropdown } from 'antd';
 
 interface ViewerUser {
   id: string;
@@ -77,12 +77,12 @@ const getRoleCategory = (role: string): RoleCategoryKey => {
 const ViewerRow = ({ user, lastViewedAt }: { user: ViewerUser; lastViewedAt: string | Date }) => (
   <div className="flex items-center gap-3">
     <Avatar
-      src={user.avatar_url}
+      login={user.login}
+      name={user.name}
+      image={user.avatar_url}
       size={28}
       className="shrink-0 border border-gray-200 dark:border-gray-600"
-    >
-      {!user.avatar_url && (user.name?.[0] || user.login?.[0] || '?')}
-    </Avatar>
+    />
     <div className="flex-1 min-w-0">
       <div className="text-sm font-medium text-ink-0 truncate">
         {user.name || user.login || 'Unknown'}
@@ -190,25 +190,29 @@ const RecentViewers = ({
       <div className="flex items-center cursor-pointer">
         <div className="flex -space-x-2">
           {displayViewers.map(({ user }, index) => (
-            <Tooltip key={user.id} title={user.name || user.login}>
-              <Avatar
-                src={user.avatar_url}
-                size={28}
-                className="border-2 border-white dark:border-gray-900 shadow-sm hover:z-10 transition-transform hover:scale-110"
-                style={{ zIndex: displayViewers.length - index }}
-              >
-                {!user.avatar_url && (user.name?.[0] || user.login?.[0] || '?')}
-              </Avatar>
-            </Tooltip>
+            <div
+              key={user.id}
+              className="relative hover:z-10 transition-transform hover:scale-110"
+              style={{ zIndex: displayViewers.length - index }}
+            >
+              <Tooltip title={user.name || user.login}>
+                <Avatar
+                  login={user.login}
+                  name={user.name}
+                  image={user.avatar_url}
+                  size={28}
+                  className="border-2 border-white dark:border-gray-900 shadow-sm"
+                />
+              </Tooltip>
+            </div>
           ))}
           {additionalCount > 0 && (
-            <Avatar
-              size={28}
-              className="border-2 border-white dark:border-gray-900 bg-gray-200 dark:bg-neutral-700 text-gray-600 dark:text-gray-300 text-xs font-medium"
+            <div
+              className="w-[28px] h-[28px] rounded-full bg-gray-200 dark:bg-neutral-700 text-gray-600 dark:text-gray-300 flex items-center justify-center text-xs font-medium border-2 border-white dark:border-gray-900"
               style={{ zIndex: 0 }}
             >
               +{additionalCount}
-            </Avatar>
+            </div>
           )}
         </div>
       </div>
