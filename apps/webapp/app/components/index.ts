@@ -22,6 +22,7 @@ import CardHeader from './ui/cards/CardHeader';
 import Error from './ui/feedback/Error';
 import ErrorMessage from './ui/feedback/ErrorMessage';
 import TypingIndicator from './ui/feedback/TypingIndicator';
+import InlineNotice from './ui/feedback/InlineNotice';
 
 import MultiSelect from './ui/inputs/MultiSelect';
 import SearchInput from './ui/inputs/SearchInput';
@@ -108,6 +109,7 @@ export {
   Error,
   ErrorMessage,
   TypingIndicator,
+  InlineNotice,
 
   // UI Components - Inputs
   MultiSelect,

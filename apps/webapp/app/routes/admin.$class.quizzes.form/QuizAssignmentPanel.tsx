@@ -2,6 +2,7 @@ import { Panel, Pill, type PillHue } from '@classmoji/ui-components';
 import { Button, DatePicker, Form, InputNumber, Select, Switch } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { Link } from 'react-router';
+import { InlineNotice } from '~/components';
 
 /**
  * The quiz form's Assignment panel (boards I1 and I3): where the quiz sits in
@@ -281,10 +282,7 @@ export const EditableAssignmentPanel = ({
       </div>
 
       {modules.length === 0 ? (
-        <div
-          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-800/50 dark:bg-amber-900/20 dark:text-amber-200"
-          data-testid="quiz-no-modules-note"
-        >
+        <InlineNotice tone="warning" data-testid="quiz-no-modules-note">
           {isOwner ? (
             <>
               A quiz lives in a module.{' '}
@@ -302,7 +300,7 @@ export const EditableAssignmentPanel = ({
           ) : (
             'A quiz lives in a module. The class owner has to add a module before a quiz can be saved.'
           )}
-        </div>
+        </InlineNotice>
       ) : (
         <Form.Item
           name={['assignment', 'moduleId']}
@@ -427,10 +425,10 @@ export const ReadOnlyAssignmentPanel = ({
         <StatusPill status={panelStatus(data.isPublished, data.closesAt, data.releaseAt)} />
       </div>
       {!data.moduleId && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-800/50 dark:bg-amber-900/20 dark:text-amber-200">
+        <InlineNotice tone="warning">
           {/* eslint-disable-next-line react/no-unescaped-entities -- pre-existing, kept as found when lint moved to oxlint */}
           The class owner or a teacher chooses this quiz's module.
-        </div>
+        </InlineNotice>
       )}
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
         {rows.map(([label, value]) => (

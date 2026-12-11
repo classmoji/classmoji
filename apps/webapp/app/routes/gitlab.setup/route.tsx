@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import BackNavLink from '~/components/ui/links/BackNavLink';
 import { ClassmojiService } from '@classmoji/services';
 import { Button, Panel } from '@classmoji/ui-components';
-import { Emoji } from '~/components';
+import { Emoji, InlineNotice } from '~/components';
 import GitLabIcon from '~/components/ui/display/gitlab.svg';
 import type { Route } from './+types/route';
 
@@ -258,11 +258,7 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
                     />
                   </div>
 
-                  {error && (
-                    <p className="rounded-lg bg-amber-50 dark:bg-amber-900/20 ring-1 ring-amber-200 dark:ring-amber-800 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
-                      {error}
-                    </p>
-                  )}
+                  {error && <InlineNotice tone="warning">{error}</InlineNotice>}
 
                   <Button type="submit" variant="primary" disabled={busy} className="w-full">
                     {busy ? 'Checking…' : 'Check and send for approval'}

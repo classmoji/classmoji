@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import InlineNotice from '~/components/ui/feedback/InlineNotice';
 
 /**
  * Shown to a plan owner who has more active classes than the Free plan
@@ -21,9 +22,11 @@ const ActiveClassLimitNotice = ({ allowance }: { allowance: ActiveClassAllowance
   const count = allowance.active.length;
 
   return (
-    <div
+    <InlineNotice
+      tone="warning"
       role="status"
-      className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 ring-1 ring-amber-200 dark:ring-amber-900 px-4 py-3"
+      className="flex flex-wrap items-center gap-x-3 gap-y-2"
+      padding="0.75rem 1rem"
     >
       <div className="flex-1 min-w-[14rem]">
         <div className="text-sm font-medium text-amber-900 dark:text-amber-100">
@@ -37,7 +40,7 @@ const ActiveClassLimitNotice = ({ allowance }: { allowance: ActiveClassAllowance
       <Link to="/settings/billing" className="btn btn-sm">
         Upgrade to Pro
       </Link>
-    </div>
+    </InlineNotice>
   );
 };
 
