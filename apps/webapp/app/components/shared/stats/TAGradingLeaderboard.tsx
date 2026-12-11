@@ -1,3 +1,5 @@
+import { Panel } from '@classmoji/ui-components';
+
 interface GradingLeaderboardItem {
   id: string;
   login: string | null;
@@ -80,7 +82,9 @@ const TAGradingLeaderboard = ({ progress, bare = false }: TAGradingLeaderboardPr
   if (bare) return body;
 
   return (
-    <section className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 h-full">{body}</section>
+    <Panel as="section" className="p-5 sm:p-6 h-full">
+      {body}
+    </Panel>
   );
 };
 

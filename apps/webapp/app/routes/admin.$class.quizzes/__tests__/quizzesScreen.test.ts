@@ -42,6 +42,7 @@ vi.mock('~/components', async () => ({
   TableActionButtons: (await import('../../../components/ui/buttons/TableActionButtons')).default,
   RowActionButton: (await import('../../../components/ui/buttons/RowActionButton')).default,
   RowTitleLink: (await import('../../../components/ui/links/RowTitleLink')).default,
+  PageTitle: (await import('../../../components/ui/display/PageTitle')).default,
   EditableCell: () => createElement('span', { 'data-testid': 'weight-editable' }),
   ButtonNew: ({ children }: { children?: React.ReactNode }) =>
     createElement('button', { type: 'button', 'data-testid': 'new-quiz' }, children),

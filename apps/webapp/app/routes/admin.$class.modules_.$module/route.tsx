@@ -13,7 +13,7 @@ import {
   IconArrowDown,
   IconPlus,
 } from '@tabler/icons-react';
-import { Button, Pill } from '@classmoji/ui-components';
+import { Button, Panel, Pill } from '@classmoji/ui-components';
 
 import { ClassmojiService } from '@classmoji/services';
 import { BackButton } from '~/components';
@@ -234,7 +234,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
       ),
       children:
         items.length === 0 ? (
-          <div className="text-center py-10 text-gray-500">
+          <div className="text-center py-12 text-gray-500">
             <div className="font-medium">No content in this module</div>
             <div className="text-sm">
               Use “Add item” to place pages, slides or forms in reading order.
@@ -383,9 +383,9 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
       )}
 
       {module.description && (
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 mb-4 text-sm text-ink-2 whitespace-pre-wrap">
+        <Panel className="p-5 sm:p-6 mb-4 text-sm text-ink-2 whitespace-pre-wrap">
           {module.description}
-        </div>
+        </Panel>
       )}
 
       <FolderTabs items={tabItems} defaultActiveKey="assignments" panelClassName="min-h-[300px]" />

@@ -7,6 +7,7 @@ import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { gitUsername } from '@classmoji/utils';
 import { Button, IconGithub } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import InlineNotice from '~/components/ui/feedback/InlineNotice';
 import { connectGithub, connectGitlabAt } from '~/utils/connectGitAccount';
 import { joinGitOrganization } from '~/utils/joinGitOrganization.server';
 import { allowJoinLinkAttempt } from '~/utils/joinLinkRate.server';
@@ -260,12 +261,9 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
       </div>
 
       {error && (
-        <p
-          role="alert"
-          className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300"
-        >
+        <InlineNotice tone="error" role="alert" className="mt-4">
           {error}
-        </p>
+        </InlineNotice>
       )}
 
       <p className="mt-6 text-xs text-gray-500 dark:text-gray-400">

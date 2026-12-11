@@ -59,7 +59,7 @@ const EventLinks = ({
   }
 
   return (
-    <div className="mt-4 pt-4 border-t border-gray-200 dark:border-neutral-700 space-y-3">
+    <div className="mt-4 pt-4 border-t border-line space-y-3">
       {/* Meeting Link - opens in new tab */}
       {hasMeetingLink && (
         <a

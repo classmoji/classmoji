@@ -1,7 +1,7 @@
 import { Card, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { Avatar } from '@classmoji/ui-components';
 import { CardHeader } from '~/components';
-import UserAvatar from '~/components/shared/UserAvatar';
 
 export interface TaOpsRow {
   taId: string;
@@ -30,7 +30,7 @@ const TAOpsTable = ({ rows, bare = false, showProgress = false }: TAOpsTableProp
       key: 'ta',
       render: (_, r) => (
         <div className="flex items-center gap-2 min-w-0">
-          <UserAvatar login={r.login} image={r.image} name={r.name} seed={r.taId} size={28} />
+          <Avatar login={r.login} image={r.image} name={r.name} seed={r.taId} size={28} />
           <div className="min-w-0">
             <div className="text-sm text-ink-0 truncate">{r.name || r.login || 'Unknown'}</div>
             {r.login && <div className="text-xs text-ink-3 truncate">@{r.login}</div>}

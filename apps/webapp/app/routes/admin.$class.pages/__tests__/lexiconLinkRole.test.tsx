@@ -19,7 +19,11 @@ vi.mock('~/utils/helpers', () => ({
 }));
 vi.mock('~/utils/collab.server', () => ({ closeLivePageForDelete: vi.fn() }));
 vi.mock('../loader.server', () => ({ adminLoader: vi.fn() }));
-vi.mock('~/components', () => ({ TableActionButtons: () => null, RecentViewers: () => null }));
+vi.mock('~/components', () => ({
+  TableActionButtons: () => null,
+  RecentViewers: () => null,
+  PageTitle: ({ children }: { children?: React.ReactNode }) => <h1>{children}</h1>,
+}));
 vi.mock('~/hooks', () => ({ useGitWeb: () => null, useDarkMode: () => ({ isDarkMode: false }) }));
 vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: () => {} }) }));
 

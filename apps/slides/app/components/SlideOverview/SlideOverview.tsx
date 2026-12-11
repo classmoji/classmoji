@@ -9,6 +9,7 @@ import SlideThumbnail from './SlideThumbnail';
 import type { SlideCollabBadge } from './SlideGrid';
 import { isAskMojiTarget } from '../askMoji/askMojiProtocol';
 import { useElementSelection } from '../properties/ElementSelectionContext';
+import { Spinner } from '~/components/Spinner';
 
 /**
  * Custom collision detection that tries pointerWithin first,
@@ -217,7 +218,7 @@ export default function SlideOverview({
           ) : stacks.length === 0 ? (
             <div className="flex items-center justify-center h-full">
               <div className="text-center">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto mb-4" />
+                <Spinner className="h-8 w-8 block mx-auto mb-4 text-white" label={null} />
                 <p className="text-gray-400">Loading slides...</p>
               </div>
             </div>

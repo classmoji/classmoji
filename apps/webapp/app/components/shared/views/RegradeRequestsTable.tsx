@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Table } from 'antd';
-import { Button, Pill, type PillHue } from '@classmoji/ui-components';
+import { Button, Panel, Pill, type PillHue } from '@classmoji/ui-components';
 import dayjs from 'dayjs';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { IconCheck, IconEye } from '@tabler/icons-react';
@@ -12,6 +12,7 @@ import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import { ROW_ACTION_COLOR_CLASSES } from '~/components/ui/buttons/rowActionColors';
 import UserThumbnailView from '~/components/features/profile/UserThumbnailView';
+import PageTitle from '~/components/ui/display/PageTitle';
 import { openRepositoryAssignmentInGithub } from '~/utils/helpers.client';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
@@ -364,7 +365,7 @@ const RegradeRequestsTable = ({
   return (
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-base font-semibold text-ink-2">Regrade/Resubmit Requests</h1>
+        <PageTitle>Regrade/Resubmit Requests</PageTitle>
         {isStudent && (
           <Button
             onClick={() => navigate(`/student/${classSlug}/regrade-requests/new`)}
@@ -376,7 +377,7 @@ const RegradeRequestsTable = ({
         )}
       </div>
 
-      <div className="rounded-2xl overflow-hidden bg-panel min-h-[calc(100vh-10rem)] p-5 sm:p-6">
+      <Panel className="overflow-hidden min-h-[calc(100vh-10rem)] p-5 sm:p-6">
         <Table
           rowKey="id"
           dataSource={requests}
@@ -403,7 +404,7 @@ const RegradeRequestsTable = ({
             ),
           }}
         />
-      </div>
+      </Panel>
 
       {staffCanResolve && (
         <ResolveQuizRegradeModal

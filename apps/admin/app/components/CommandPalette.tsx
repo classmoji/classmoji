@@ -255,7 +255,10 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
             className="flex-1 bg-transparent text-base text-ink-0 placeholder:text-ink-4 focus:outline-none"
           />
           {loading ? (
-            <span className="w-3 h-3 rounded-full border-2 border-line-strong border-t-transparent animate-spin" />
+            <span
+              aria-hidden
+              className="w-3 h-3 rounded-full border-2 border-line-strong border-t-transparent animate-spin"
+            />
           ) : null}
         </div>
         {failed ? (

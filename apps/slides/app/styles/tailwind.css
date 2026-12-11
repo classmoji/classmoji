@@ -17,6 +17,12 @@
 /* antd 6 defaults that no token restores to antd 5's look. */
 @import '@classmoji/ui-components/styles/antd.css';
 
+/* Panel (bg-[var(--panel)]/ring-[var(--line)]) is styled with Tailwind
+   utilities, and the package lives outside this app, where Tailwind does not
+   look by itself — any class used only there and nowhere in this app's own
+   source silently never gets generated. Same fix as apps/pages uses for Logo. */
+@source '../../../../packages/ui-components/src';
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*

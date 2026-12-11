@@ -20,7 +20,7 @@ import {
   requireClassroomTeachingTeam,
   assertClassroomMutationAllowed,
 } from '~/utils/routeAuth.server';
-import { SearchInput } from '~/components';
+import { SearchInput, PageTitle } from '~/components';
 import { pickOwnerOnlyContactFields } from '~/utils/studentFields.server';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
@@ -215,7 +215,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
     <div className="min-h-full relative">
       <Outlet />
       <div className="flex flex-col gap-3 mt-2 mb-4 sm:flex-row sm:items-start sm:justify-between">
-        <h1 className="text-lg font-semibold text-ink-1 sm:leading-8">Students</h1>
+        <PageTitle className="sm:leading-8">Students</PageTitle>
 
         {/* items-start keeps the button level with the input, not the input + hint. */}
         <div className="flex flex-wrap items-start gap-3 w-full sm:w-auto">

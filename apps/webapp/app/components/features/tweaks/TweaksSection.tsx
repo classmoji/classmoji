@@ -12,7 +12,7 @@ import {
   DEFAULT_ACCENT,
   type BackgroundKey,
 } from '~/hooks/useDarkMode';
-import { SettingSection } from '~/components';
+import { Eyebrow, SettingSection } from '~/components';
 
 // Inline personal "Tweaks" for accent color, light/dark appearance, and
 // background preset. Stored per browser, so it lives in account settings and
@@ -84,9 +84,7 @@ const TweaksSection = () => {
       <div className="space-y-6">
         {/* Theme */}
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-ink-3 mb-2">
-            Theme
-          </div>
+          <Eyebrow className="mb-2">Theme</Eyebrow>
           <div
             data-tour="settings-theme"
             role="radiogroup"
@@ -131,9 +129,7 @@ const TweaksSection = () => {
 
         {/* Accent swatches */}
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-ink-3 mb-2">
-            Accent
-          </div>
+          <Eyebrow className="mb-2">Accent</Eyebrow>
           <div data-tour="settings-accent" className="flex flex-wrap gap-3">
             {ACCENTS.map(a => {
               const isActive = !isCustom && accent.toLowerCase() === a.hex.toLowerCase();
@@ -166,9 +162,7 @@ const TweaksSection = () => {
 
         {/* Background presets */}
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-ink-3 mb-2">
-            Background
-          </div>
+          <Eyebrow className="mb-2">Background</Eyebrow>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(110px,1fr))] gap-2">
             {BACKGROUNDS.map(bg => {
               const stops =
@@ -213,9 +207,7 @@ const TweaksSection = () => {
 
         {/* UI font size */}
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-ink-3 mb-2">
-            UI font size
-          </div>
+          <Eyebrow className="mb-2">UI font size</Eyebrow>
           <div className="flex items-center justify-between gap-4">
             <div className="text-sm text-ink-3">Adjust the base size used for the UI.</div>
             <div className="flex items-center gap-2 shrink-0">
@@ -270,9 +262,7 @@ const TweaksSection = () => {
 
         {/* Contrast slider */}
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-ink-3 mb-2">
-            Contrast
-          </div>
+          <Eyebrow className="mb-2">Contrast</Eyebrow>
           <div className="flex items-center gap-3">
             <input
               type="range"

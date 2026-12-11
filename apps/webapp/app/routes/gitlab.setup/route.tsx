@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import BackNavLink from '~/components/ui/links/BackNavLink';
 import { ClassmojiService } from '@classmoji/services';
-import { Button } from '@classmoji/ui-components';
-import { Emoji } from '~/components';
+import { Button, Panel } from '@classmoji/ui-components';
+import { Emoji, InlineNotice } from '~/components';
 import GitLabIcon from '~/components/ui/display/gitlab.svg';
 import type { Route } from './+types/route';
 
@@ -137,7 +137,7 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
         </div>
 
         {pending ? (
-          <div className="rounded-2xl bg-white dark:bg-neutral-900 ring-1 ring-stone-200 dark:ring-neutral-800 p-6">
+          <Panel className="p-6">
             <h1 className="text-lg font-semibold text-gray-900 dark:text-white">
               Request sent{loaderData.host ? ` for ${new URL(loaderData.host).host}` : ''}
             </h1>
@@ -147,9 +147,9 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
               Gitlab account as soon as it is approved, with a sign-in link to share with your
               students.
             </p>
-          </div>
+          </Panel>
         ) : (
-          <div className="rounded-2xl bg-white dark:bg-neutral-900 ring-1 ring-stone-200 dark:ring-neutral-800 p-6">
+          <Panel className="p-6">
             <h1 className="text-lg font-semibold text-gray-900 dark:text-white">
               Connect your school&apos;s Gitlab
             </h1>
@@ -258,11 +258,7 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
                     />
                   </div>
 
-                  {error && (
-                    <p className="rounded-lg bg-amber-50 dark:bg-amber-900/20 ring-1 ring-amber-200 dark:ring-amber-800 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
-                      {error}
-                    </p>
-                  )}
+                  {error && <InlineNotice tone="warning">{error}</InlineNotice>}
 
                   <Button type="submit" variant="primary" disabled={busy} className="w-full">
                     {busy ? 'Checking…' : 'Check and send for approval'}
@@ -281,7 +277,7 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
                 </form>
               </li>
             </ol>
-          </div>
+          </Panel>
         )}
 
         <p className="mt-6 text-center">

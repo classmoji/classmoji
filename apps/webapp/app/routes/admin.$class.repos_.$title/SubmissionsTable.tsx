@@ -19,7 +19,7 @@ import { ActionTypes } from '~/constants';
 import { CommitCount } from '~/components/features/analytics';
 import { useCallout } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
-import ImportedBadge from './ImportedBadge';
+import ImportedBadge from '~/components/features/repositories/ImportedBadge';
 import ContributionsCell, {
   type ContributorNames,
 } from '~/components/features/repositories/ContributionsCell';

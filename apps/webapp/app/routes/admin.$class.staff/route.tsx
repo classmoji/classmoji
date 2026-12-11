@@ -12,9 +12,10 @@ import {
   SearchInput,
   TableActionButtons,
   RowActionButton,
+  PageTitle,
 } from '~/components';
 import { ClassmojiService, type UngradedChoice as UngradedChoiceValue } from '@classmoji/services';
-import { useCallout, Pill, RolePill } from '@classmoji/ui-components';
+import { useCallout, Panel, Pill, RolePill } from '@classmoji/ui-components';
 export { action } from './action';
 import FormStaff from './FormStaff';
 import UngradedChoice from './UngradedChoice';
@@ -420,7 +421,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       <Outlet />
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1 shrink-0">Teaching Staff</h1>
+        <PageTitle className="shrink-0">Teaching Staff</PageTitle>
 
         <div className="flex gap-3 min-w-0">
           <SearchInput
@@ -480,7 +481,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
         </Modal>
       )}
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <Table
           columns={columns}
           dataSource={filteredStaff}
@@ -511,7 +512,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
             ),
           }}
         />
-      </div>
+      </Panel>
     </div>
   );
 };
