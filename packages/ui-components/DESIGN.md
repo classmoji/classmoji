@@ -13,7 +13,7 @@ new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
 ## Decision order
 
 1. Does `@classmoji/ui-components` export a component for this? Use it (Components below).
-2. Does a CSS class in `components.css` cover it with no React wrapper yet (`.panel`, `.bar`,
+2. Does a CSS class in `components.css` cover it with no React wrapper yet (`.bar`,
    `.sep`, `.row-hover`, `.dot`, `.evt`, `.cm-banner`)? Apply the class directly.
 3. Is it a modal, drawer, dropdown, tooltip, form control, table, or anything else in antd's
    wheelhouse? Use antd — themed from the same brand values (`apps/webapp/app/config/antd.ts` /
@@ -38,9 +38,9 @@ token/class/utility, never the literal hex, so dark mode comes free.
 - **`--accent`** (and `-hover`) — the brand green, user-configurable per classroom (Tweaks panel).
   Solid accent is for primary actions and active/positive states only; links stay neutral ink, and
   it's never reused as decoration. **Soft variant** (`--accent-soft`/`-soft-2`/`-ink`) has its own
-  real usage beyond buttons/callouts: `chip-mod`, `chip-inprog`, the calendar's
-  `.evt-{lect,quiz,asgn,proj,oh}` event chips, `.cm-banner-accent`, `.cm-callout-tone-accent` — none
-  of those belong to a content-type family below.
+  real usage beyond buttons/callouts: the calendar's `.evt-{lect,quiz,asgn,proj,oh}` week-strip
+  event chips (all five still render identically — the per-type classes exist for when that stops
+  being true) and `.cm-banner-accent` — neither belongs to a content-type family below.
 - **Neutral surfaces & text**: `--paper`/`-panel`/`-sidebar`, `--line`/`-2`/`-strong`/`-cool`,
   `--ink-0`…`-4` (strongest, body text, to dimmest, still required to meet contrast). Tailwind:
   `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-3`. **`--paper` is not the page
@@ -65,69 +65,53 @@ token/class/utility, never the literal hex, so dark mode comes free.
 - **Shadows & radius**: `--shadow-card` (resting surfaces), `--shadow-float` (popovers/floating
   callouts, aliased `--shadow-lg`); `--r-sm`(4)/`-md`(8)/`-lg`(12)/`-xl`(14)/`-2xl`(16).
 
-### The chip color system
+### The pill color system
 
-Every chip, pill and badge (status, role, content-kind) reads one of a 7-hue token set (Neutral,
-Honey, Mint, Amber, Rose, Indigo, Orchid), each a light/dark `bg`/`ink` pair in `tokens.css` as a
-literal `oklch()` (copy values verbatim — never reconvert or approximate). Teal is a calendar-only
-8th hue, scoped to `EventChip` (Lab/Section) and never offered elsewhere. A hue says
-**what kind of thing or state** something is, never how urgent it is; a new status or kind with no
-fit here is a real gap — extend the token file, don't borrow an unrelated hue or a raw hex.
+Every status, role and content-type badge reads one of a 7-hue token set (Neutral, Honey, Mint,
+Amber, Rose, Indigo, Orchid), each a light/dark `bg`/`ink` pair in `tokens.css` as a literal
+`oklch()` (copy values verbatim — never reconvert or approximate). Teal is an 8th hue scoped to
+`EventChip`'s month view (Lab/Section) and never offered elsewhere. A hue says **what kind of thing
+or state** something is, never how urgent it is; a new status or kind with no fit here is a real
+gap — extend the token file, don't borrow an unrelated hue or a raw hex.
 
-Two shapes read the same hues, both in `components.css`:
-
-- **Chip** — bordered rounded-rect, 5px radius, weight 500, border at 40% opacity light / 45%
-  dark (same hue/lightness/chroma as the bg, just the alpha changes). `.chip` + `.chip-<hue>`. Two
-  case variants share this one box:
-  - Plain `.chip` shows its content's own case (Title Case, e.g. "Owner"), for a fixed,
-    categorical label: content kind, role, submission mode, the calendar's event type. Never
-    several-to-a-row.
-  - `.chip.chip-status` forces lowercase, for the thing's own entity-level state: a staff list of
-    the things themselves, one row per item, the same value for every viewer (Published/Draft,
-    Public/Private, Archived, a membership's Active/Pending/No account, a quiz's own
-    no-new-attempts flag).
-- **Pill** — borderless, fully rounded, sentence case, 10% opacity bg light / 15% dark. `.pill` +
-  `.pill-<hue>` — no Teal (EventChip/calendar only, and always Chip-shaped there). For one
-  student's or one submission's own coursework status, wherever several pack densely into one row
-  (a quiz grading table's Late/Late waived/Adjusted/Regrade requested/Missing reads too busy in
-  Chip's heavier bordered box there) — decided by that category alone, never by whether a sibling
-  pill happens to render alongside it.
-
-No shared React component wraps either shape: every real call site is the bare CSS classes, or, in
-`apps/pages` (which can't load `components.css`, see its own `tailwind.css`), a local
-`BorderedChip` reading the same hue vars by hand. `StatusChip`
-(`packages/ui-components/src/StatusChip`) renders the bordered, `chip-status` shape as a
-component but has zero real call sites — every real Chip still draws its own classes instead of
-importing it.
+One shape now, not two: `Pill` (see Components below) — borderless, fully rounded, content's own
+case, no forced lowercase. `Chip`, `StatusChip` and the bordered `.chip`/`.chip-<hue>`/
+`.chip-status` CSS are gone entirely — real call sites (chiefly `apps/admin`'s role and status
+tags) moved onto `Pill`; `StatusChip` itself had zero real call sites even before removal. A filter
+or suggestion a person clicks (not just reads) adds `.pill-button` to a hue class: neutral at rest,
+Indigo once chosen, taller than a plain badge so it's easier to hit. `apps/pages` can't load
+`components.css`; it keeps its own CSS-mirroring copy (`.cm-pill`, `apps/pages/app/styles/
+tailwind.css`) — change both together.
 
 | Hue | Token | Meaning |
 | --- | --- | --- |
-| Neutral | `--chip-neutral-bg/-border/-ink` | not active / default |
-| Honey | `--honey-bg/-bord/-ink` | not submitted / draft-not-yet-committed / Pending role / (EventChip) Assessment / (TokensLog) Purchase |
-| Mint | `--mint-bg/-bord/-ink` | active / positive / done; (Chip) Quiz; Student role |
-| Amber | `--amber-bg/-bord/-ink` | warning + late; (Chip) Assignment; (EventChip) Review Session |
-| Rose | `--rose-bg/-bord/-ink` | danger / error; (Chip) Project; Owner role; (EventChip) Deadline; (TokensLog) Removal |
-| Indigo | `--indigo-bg/-bord/-ink` | informational / scheduled / preparing / in-review / regrade-requested; (Chip) Lecture; Assistant role; (EventChip) Lecture; (TokensLog) Refund |
-| Orchid | `--orchid-bg/-bord/-ink` | special / Pro / Maintainer badge / adjusted / late-waived; (Chip) Form, Slides; Teacher role; (EventChip) Office Hours |
-| Teal | `--teal-bg/-bord/-ink` | EventChip (calendar) only — Lab, Section. Never offered elsewhere. |
+| Neutral | `--chip-neutral-bg/-border/-ink` | not active / default / inactive (e.g. Closed coursework) |
+| Honey | `--honey-bg/-bord/-ink` | not submitted / not started / draft; Pending role; (EventChip) Assessment; (TokensLog) Purchase |
+| Mint | `--mint-bg/-bord/-ink` | active / positive / done / submitted / published; Quiz content; Student role |
+| Amber | `--amber-bg/-bord/-ink` | warning + late; Repo/assignment content; (EventChip) Review Session |
+| Rose | `--rose-bg/-bord/-ink` | danger / error / denied; Owner role; (EventChip) Deadline; (TokensLog) Removal |
+| Indigo | `--indigo-bg/-bord/-ink` | informational / scheduled / preparing / in-progress / in-review; Assistant role; (EventChip) Lecture; (TokensLog) Refund |
+| Orchid | `--orchid-bg/-bord/-ink` | special / Pro / adjusted / late-waived; Form content; Teacher role; (EventChip) Office Hours |
+| Teal | `--teal-bg/-bord/-ink` | `EventChip`'s month view only — Lab, Section. Never offered elsewhere. |
 
-Light mode: every hue's bg/bord is a flat opaque color, not an alpha tint — the alpha value blended
-once over `--panel` (white) — so a chip reads pixel-identical on the plain app background but
-doesn't go translucent over a tinted card. Dark mode is genuinely alpha-blended, with each hue's
-own exception: standard 13%, Amber 15% (its ink needs more contrast), Mint 18%, Honey 23%
-(highest — yellow's native lightness is nearly invisible at the standard recipe otherwise). Honey's
-Chip fill is a lighter shade than its own base token in both modes, since the base token reads too
-dark next to Chip's thin border; Pill's Honey (`.pill-honey`) and the EventChip colors use the base
-token unlightened, so several pills packed into one row read the same Honey as every other hue
-there. Mint runs the same Chip-vs-Pill split in the other direction: Pill's fill is a touch
-*darker* than Chip's, since the shared token (matched to antd's real "Published" green) reads
-almost white at Pill's small borderless size.
+Content-type coursework tags (`CourseworkTypeTag`, Components below) read only three of these hues
+— `REPO`/`QUIZ`/`FORM` are the only real assignment types. Don't read the EventChip column as a
+second content-type mapping: "Lecture" there names a calendar event kind, not coursework, and
+shares Indigo with coursework's own "scheduled/in-progress" meaning only by coincidence of an
+earlier, never-wired chip taxonomy (Lecture/Project/Module/Lab "content" chips) that this cleanup
+removed along with `Chip`/`StatusChip`.
+
+Light mode: every hue's bg is a flat opaque color, not an alpha tint — the alpha value blended once
+over `--panel` (white) — so a pill reads pixel-identical on the plain app background but doesn't go
+translucent over a tinted card. Dark mode is genuinely alpha-blended, with each hue's own exception:
+standard 13%, Amber 15% (its ink needs more contrast), Mint 18%, Honey 23% (highest — yellow's
+native lightness is nearly invisible at the standard recipe otherwise). `.pill-mint`'s own light
+fill is `oklch(96.5% 0.035 128.7)`, a touch darker than `--mint-bg` itself — the shared token
+(matched to antd's real "Published" green) reads almost white at Pill's small borderless size.
 
 Role badges (Owner=Rose, Teacher=Orchid, Assistant=Indigo, Student=Mint, Pending=Honey) share one
-color mapping across the webapp (`RoleTag`, `packages/ui-components/src/RoleTag`), admin (`ui.tsx`'s
-`RoleChip`, the `.chip chip-owner/-teacher/-assistant/-student/-pending` classes) and pages
-(`CommentItem.tsx`'s `RoleBadge`, which can't import a React component across the self-contained
-service boundary but reads the same vars).
+mapping through `RolePill` (Components below) — see there for which surfaces import it directly
+and which keep their own thin wrapper.
 
 ## Type
 
