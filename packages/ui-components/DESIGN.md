@@ -27,8 +27,8 @@ new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
 
 Everything **not** covered below (modals, drawers, dropdowns, selects, tables) is antd, themed from
 the same brand values — intentional, not a gap. AGENTS.md's **Standard Page Layout** recipe (list
-page header + floating-card) is the other written UI convention in this codebase; see the Panel
-entry below for how it's diverged from this package.
+page header + floating-card) is the other written UI convention in this codebase, built on
+`PageTitle` and `Panel` directly (Components below).
 
 ## Colors
 
@@ -74,11 +74,9 @@ Amber, Rose, Indigo, Orchid), each a light/dark `bg`/`ink` pair in `tokens.css` 
 or state** something is, never how urgent it is; a new status or kind with no fit here is a real
 gap — extend the token file, don't borrow an unrelated hue or a raw hex.
 
-One shape now, not two: `Pill` (see Components below) — borderless, fully rounded, content's own
-case, no forced lowercase. `Chip`, `StatusChip` and the bordered `.chip`/`.chip-<hue>`/
-`.chip-status` CSS are gone entirely — real call sites (chiefly `apps/admin`'s role and status
-tags) moved onto `Pill`; `StatusChip` itself had zero real call sites even before removal. A filter
-or suggestion a person clicks (not just reads) adds `.pill-button` to a hue class: neutral at rest,
+Every badge is `Pill` (Components below) — one shape: borderless, fully rounded, content's own
+case, never forced lowercase, never ALL CAPS. A filter or suggestion a person clicks (not just
+reads) adds `.pill-button` to a hue class: neutral at rest,
 Indigo once chosen, taller than a plain badge so it's easier to hit. `apps/pages` can't load
 `components.css`; it keeps its own CSS-mirroring copy (`.cm-pill`, `apps/pages/app/styles/
 tailwind.css`) — change both together.
@@ -95,11 +93,9 @@ tailwind.css`) — change both together.
 | Teal | `--teal-bg/-bord/-ink` | `EventChip`'s month view only — Lab, Section. Never offered elsewhere. |
 
 Content-type coursework tags (`CourseworkTypeTag`, Components below) read only three of these hues
-— `REPO`/`QUIZ`/`FORM` are the only real assignment types. Don't read the EventChip column as a
-second content-type mapping: "Lecture" there names a calendar event kind, not coursework, and
-shares Indigo with coursework's own "scheduled/in-progress" meaning only by coincidence of an
-earlier, never-wired chip taxonomy (Lecture/Project/Module/Lab "content" chips) that this cleanup
-removed along with `Chip`/`StatusChip`.
+— `REPO`/`QUIZ`/`FORM` are the only real assignment types. The EventChip column is a separate
+taxonomy (calendar event kinds, not coursework); its "Lecture" and coursework's own
+"scheduled/in-progress" meaning both happen to live on Indigo without naming the same category.
 
 Light mode: every hue's bg is a flat opaque color, not an alpha tint — the alpha value blended once
 over `--panel` (white) — so a pill reads pixel-identical on the plain app background but doesn't go
@@ -110,13 +106,12 @@ fill is `oklch(96.5% 0.035 128.7)`, a touch darker than `--mint-bg` itself — t
 (matched to antd's real "Published" green) reads almost white at Pill's small borderless size.
 
 Role badges (Owner=Rose, Teacher=Orchid, Assistant=Indigo, Student=Mint, Pending=Honey) share one
-mapping through `RolePill` (Components below) — see there for which surfaces import it directly
-and which keep their own thin wrapper.
+mapping through `RolePill` (Components below).
 
 ## Type
 
 One stack, `--font-sans` (Mona Sans Variable), for everything — headings, body, code
-(`--font-mono` is the same stack; a separate mono font was dropped). `--font-display` adds serif
+(`--font-mono` is the same stack). `--font-display` adds serif
 fallbacks for display-only use. `theme.css` trims Tailwind's default scale down roughly one step
 (`text-base` is 15px here, not 16px) to match the app's 17px root font size — don't assume
 Tailwind's stock `text-*` px values apply. Full scale: `text-xs` 11px, `-sm` 13px, `-base` 15px,
@@ -126,16 +121,14 @@ Tailwind's stock `text-*` px values apply. Full scale: `text-xs` 11px, `-sm` 13p
 `-tight`, `-[0.06em]`), never tokenized.
 
 **Headers & labels** — `PageTitle` (`apps/webapp/app/components/ui/display/PageTitle.tsx`,
-Components below) is the one shared heading component, for the list-title role only. `PageHeader`
-isn't merely discouraged, it's deleted outright — removed in the same commit that extracted
-`PageTitle`; no `SectionHeader` exists either. Every other role below is still a real, repeated
+Components below) is the one shared heading component, for the list-title role only; no
+`PageHeader` or `SectionHeader` component exists. Every other role below is a real, repeated
 styling pattern found across the app, not a component to import:
 
 - **Page title (list)** — `PageTitle`: `text-lg font-semibold text-ink-1` (17px/600), Title Case.
-  **Resolved**: the old half-the-app literal-gray drift (`text-base font-semibold text-gray-600
-  dark:text-gray-400`) is gone — 38 call sites now use `PageTitle`, zero remaining instances of the
-  old pattern anywhere in `apps/webapp`. AGENTS.md's Standard Page Layout recipe itself now names
-  `PageTitle`, not a literal class string.
+  Used by every list-page route (e.g. `admin.$class.staff`, `admin.$class.modules`,
+  `admin.$class.assignments`, `student.$class.repos`, `student.$class.pages`). AGENTS.md's Standard
+  Page Layout recipe names `PageTitle` directly.
 - **Page title (detail/record)** — `text-2xl font-bold text-ink-1 truncate` (22px/700), Title Case
   or a literal value (e.g. a username) — e.g. `admin.$class.students_.$login`,
   `admin.$class.assignments_.$id`.
@@ -171,24 +164,21 @@ CAPS use.
 ## Components
 
 - **`Panel`** (`packages/ui-components/src/Panel`) — any resting content surface, the base visual
-  unit of the app; replaced `Card`, which is now deleted (zero real importers when removed, along
-  with `apps/webapp/app/components/ui/cards/CardContainer.tsx`, also zero call sites). Props:
-  `children`, `className`, `padding?` (inline style — avoids Tailwind class-order collisions),
+  unit of the app. Props: `children`, `className`, `padding?` (inline style — avoids Tailwind
+  class-order collisions),
   `elevated?` (adds `--shadow-card`, for a panel floating over other content), `as?`
   (`'div'`\|`'section'`\|`'aside'`, default `'div'`), ref-forwarded, plus native div attributes.
   Implemented as Tailwind arbitrary-value classes against the raw CSS vars
   (`bg-[var(--panel)] ring-1 ring-[var(--line)]`), not the theme-registered `bg-panel`/`ring-line`
   utilities, so it also renders correctly in `apps/slides` (which never loads `theme.css`). Carries
   **no padding of its own** — every caller supplies it via `className` or `padding`. AGENTS.md's
-  Standard Page Layout recipe now names `Panel` directly (`className="p-5 sm:p-6
-  min-h-[calc(100vh-10rem)]"`), not a literal Tailwind-gray class string.
-  **Open drift, bigger than before**: a whole cluster of dashboard/analytics widgets
-  (`TAOpsTable.tsx`, `AtRiskStudents.tsx`, `MyDayQueue.tsx`, `AssignmentHeatmap.tsx`,
-  `ThroughputSparkline.tsx`, `StreakBadge.tsx`, `OwnVsClassHistogram.tsx`,
-  `StatsGradingProgress.tsx`) use antd's own `<Card>` plus a surviving local `CardHeader.tsx`
-  (`apps/webapp/app/components/ui/cards/`, a plain `<h1>` header strip) as their resting surface —
-  none of these were touched by the `Card`→`Panel` migration. `StatsCard.tsx` is a separate case:
-  it was never the deleted `Card` to begin with — it imports antd's `Card` directly, wrapped with
+  Standard Page Layout recipe uses it directly (`className="p-5 sm:p-6
+  min-h-[calc(100vh-10rem)]"`).
+  **Open drift**: a cluster of dashboard/analytics widgets (`TAOpsTable.tsx`, `AtRiskStudents.tsx`,
+  `MyDayQueue.tsx`, `AssignmentHeatmap.tsx`, `ThroughputSparkline.tsx`, `StreakBadge.tsx`,
+  `OwnVsClassHistogram.tsx`, `StatsGradingProgress.tsx`) use antd's own `<Card>` plus a local
+  `CardHeader.tsx` (`apps/webapp/app/components/ui/cards/`, a plain `<h1>` header strip) as their
+  resting surface instead. `StatsCard.tsx` is a further case: antd's `Card` wrapped with
   `hover:shadow-lg`/`border-t-2 border-t-primary` and other hand-tuned classes, including
   `primary-200`/`primary-900` utilities `theme.css` never defines (silently falling back to
   Tailwind's raw default indigo). None of this cluster re-themes correctly if `--panel`/
@@ -214,16 +204,16 @@ CAPS use.
   `PENDING`), `label?` (defaults to the role's own Title Case label, `"Pending invite"` for
   `PENDING`). The webapp's landing cards (`components/features/landing/RolePill.tsx`, a thin local
   wrapper translating its own `LandingRole` union, which spells pending `'PENDING INVITE'` with a
-  space for back-compat, onto this component's `role`) and admin's `ui.tsx` (imported directly,
-  aliased `SharedRolePill` to avoid colliding with that file's own exported `RolePill` wrapper) now
-  genuinely import the same component. Pages' `CommentItem.tsx` `RoleBadge` is the one holdout —
-  it can't import a React component across the self-contained service boundary (see Service
-  Isolation, AGENTS.md) — but reads the same hue mapping by hand.
+  a space, onto this component's `role`) and admin's `ui.tsx` (imported directly, aliased
+  `SharedRolePill` to avoid colliding with that file's own exported `RolePill` wrapper) both import
+  this component directly. Pages' `CommentItem.tsx` `RoleBadge` can't import a React component
+  across the self-contained service boundary (see Service Isolation, AGENTS.md) — it reads the same
+  hue mapping by hand instead.
   A generic categorical tag with no single status meaning (used almost entirely inside `apps/admin`:
-  `_shell.ops.activity`, `_shell.feedback`, `_shell.classrooms*`, `_shell.people_.$id`) now picks its
-  hue through a per-call-site `Record<string, PillHue>` lookup (e.g. `STATUS_HUE`, `TYPE_HUE`)
-  rather than a named class — check the call site's own lookup table for what a given hue actually
-  means there before reusing it elsewhere.
+  `_shell.ops.activity`, `_shell.feedback`, `_shell.classrooms*`, `_shell.people_.$id`) picks its
+  hue through a per-call-site `Record<string, PillHue>` lookup (e.g. `STATUS_HUE`, `TYPE_HUE`) —
+  check the call site's own lookup table for what a given hue actually means there before reusing
+  it elsewhere.
 - **`Button`** — any button outside a genuine antd surface. `variant`: `default`\|`primary`\|
   `ghost`\|`danger`. No `size` prop — pass `className="btn-sm"` for the compact size (an orthogonal
   size modifier, stackable on any variant, not a fourth variant). Default (secondary) is transparent
@@ -276,38 +266,31 @@ CAPS use.
   drawer that needs right-click/middle-click to keep working).
 - **`PageTitle`** (`apps/webapp/app/components/ui/display/PageTitle.tsx`, app-local, ref-forwarded)
   — the list-page `<h1>` (see Headers & labels above); props are just native heading attributes.
-  Replaced the dead, zero-call-site `PageHeader` it deleted outright, after the list-title
-  convention drifted twice with no shared component to stop it (`RegradeRequestsTable`'s own
-  `text-ink-2`, the owner dashboard's `text-ink-0`).
 - **`Eyebrow`** (`apps/webapp/app/components/ui/display/Eyebrow.tsx`, app-local) — the small ALL-CAPS
   category label (see Headers & labels above). Props: `as?` (`'div'`\|`'span'`\|`'h2'`\|`'h3'`\|
-  `'li'`, default `'div'`), plus native element attributes. Reinvented at 14+ call sites with no
-  backing component before extraction (`StatsCard.tsx`, `RecentViewers.tsx`, `ModuleCard.tsx`,
-  `StudentModuleCard.tsx`, `admin.$class.students_.$login`, `admin.$class.ask-moji.$feedbackId`,
-  `RetroTabsCard.tsx`, …), two of them on a slightly different `tracking-wider` — standardized on
-  `tracking-wide`.
+  `'li'`, default `'div'`), plus native element attributes, all `tracking-wide`. Real call sites
+  include `StatsCard.tsx`, `RecentViewers.tsx`, `ModuleCard.tsx`, `StudentModuleCard.tsx`,
+  `admin.$class.students_.$login`, `admin.$class.ask-moji.$feedbackId`, `RetroTabsCard.tsx`.
 - **`SectionRule`** (`apps/webapp/app/components/ui/display/SectionRule.tsx`, app-local) — an
   `Eyebrow` plus a `h-px flex-1 bg-line` filler rule, for a labeled divider inside a form or modal.
   Props: `title` (required), `step?` (a leading numbered badge; omit for a flat, unnumbered
-  section), plus div attributes. Replaced `AssignmentFormModal`'s own "Section" pattern and
-  `GradingStatsDrawer`'s byte-for-byte copy of it (that file's own comment named the duplication
-  before extraction).
+  section), plus div attributes. Real call sites: `AssignmentFormModal.tsx`,
+  `GradingStatsDrawer.tsx`.
 - **`SeeAllLink`** (`apps/webapp/app/components/ui/links/SeeAllLink.tsx`, app-local) — a card or
   section's trailing "See all" link. Props: `variant?` (`'pill'`\|`'underline'`, default `'pill'`),
-  `icon?` (trailing arrow, default `true`), plus all `Link` props. Two genuinely distinct looks kept
-  on purpose, not unified: `pill` is a ring+rounded-full chip look (`WeeklyCalendarCard.tsx`,
-  `RetroTabsCard.tsx`); `underline` is accent-colored underlined text (`UpNextCard.tsx`) — both
-  coexisted on the same student dashboard before extraction, and still do by design.
+  `icon?` (trailing arrow, default `true`), plus all `Link` props. Two genuinely distinct looks,
+  both real, picked per call site: `pill` is a ring+rounded-full look (`WeeklyCalendarCard.tsx`,
+  `RetroTabsCard.tsx`); `underline` is accent-colored underlined text (`UpNextCard.tsx`).
 - **`InlineNotice`** (`apps/webapp/app/components/ui/feedback/InlineNotice.tsx`, app-local,
   ref-forwarded) — a form- or page-local colored text box, warning or error only. Props: `tone`
   (`'warning'`\|`'error'`, required — no `accent`/other tones), `padding?` (inline style, default
   `'0.5rem 0.75rem'`, same class-order-collision reasoning as `Panel`'s), plus div attributes.
-  Deliberately distinct from `.cm-banner` below (a bigger, page-level standing condition in 3 tones)
-  and from a form field's own validation text (`Error.tsx`) or a transient toast (`Callout` below) —
-  this is specifically the smaller, inline, warning/error-only case. Replaced 10 independent
-  hand-rolled copies across `ActiveClassLimitNotice.tsx`, `QuizAttemptGradePanel.tsx`,
-  `FreePlanCopyNotice.tsx`, `join.$code`, `_user.select-organization`, `setup`, `gitlab.setup`,
-  `oauth.consent`, `QuizAssignmentPanel.tsx`, `FormStaff.tsx`.
+  Distinct from `.cm-banner` below (a bigger, page-level standing condition in 3 tones) and from a
+  form field's own validation text (`Error.tsx`) or a transient toast (`Callout` below) — this is
+  specifically the smaller, inline, warning/error-only case. Real call sites:
+  `ActiveClassLimitNotice.tsx`, `QuizAttemptGradePanel.tsx`, `FreePlanCopyNotice.tsx`, `join.$code`,
+  `_user.select-organization`, `setup`, `gitlab.setup`, `oauth.consent`, `QuizAssignmentPanel.tsx`,
+  `FormStaff.tsx`.
 - **Popconfirm** (antd, not this package) — every real confirm dialog's description wraps instead
   of stretching to fit one line (`styles={{ root: { maxWidth: 260-300 } }}`), and its Cancel/OK
   buttons are `.btn`/`.btn-sm`, not antd's own bare `size="small"` look:
@@ -329,14 +312,13 @@ CAPS use.
   plain inline "clickable text that isn't a button": a stand-alone link, not a row's own name/title
   (see `RowTitleLink` below). Polymorphic like `IconButtonSquare`: a real `<Link>` given `to`, a
   real `<a>` given `href`, otherwise a `<button>` for a non-navigating action styled the same way.
-  `text-accent` at rest, underline appears on hover — one rule for every plain text link in the app,
-  replacing at least four previously-unreconciled families (literal blue, ink-at-rest, always-on
-  underline, hover-only underline). `important` applies the color with `!important`, for the rare
+  `text-accent` at rest, underline appears on hover — one rule for every plain text link in the app.
+  `important` applies the color with `!important`, for the rare
   antd-table context whose own unlayered `a { color }` rule would otherwise win (most don't need
   it — check live before assuming a given table does). Two cases are deliberately **not**
   `text-accent`: a link inside an amber/warning banner (clashes with the banner's own tone — use
-  `text-ink-1 underline underline-offset-2 hover:text-ink-0`, permanent underline since it no longer
-  inherits link styling from surrounding prose) and the breadcrumb trail beside a `BackButton`
+  `text-ink-1 underline underline-offset-2 hover:text-ink-0`, permanent underline since this text
+  doesn't inherit link styling from surrounding prose) and the breadcrumb trail beside a `BackButton`
   chevron (nav chrome is its own category, matching the chevron's own color rather than the link
   family).
 - **`RowTitleLink`** (same folder) — a row's own name/title, standing in for a separate View
@@ -359,26 +341,23 @@ CAPS use.
   need to keep working. Same look as `RowActionButton` (icon left of label, gray-to-ink), `!important`
   colors for the same reason `TextLink`'s `important` prop exists. `newTab` adds
   `target="_blank" rel="noopener noreferrer"` for a link to another app's origin; omit it for a
-  same-tab in-app navigation. Replaced the previously-separate, near-byte-identical
-  `FormActionLink`/`SlideActionLink` one-offs.
+  same-tab in-app navigation.
 - **Toggle switch** — always antd's own `Switch`, themed to the app accent
   (`apps/webapp/app/config/antd.ts`/`antdDark.ts`). `size="small"` for an inline/list-row toggle,
   default size for a standalone settings-panel row. Don't hand-roll a custom toggle.
 - **`SearchInput`** (`apps/webapp/app/components/ui/inputs/SearchInput.tsx`, app-local) — the one
   search box, wrapping antd `Input`. Props: `query`, `setQuery`, `placeholder?`, `ariaLabel?`,
   `describedBy?`, plus a typed passthrough `...rest` (`allowClear`, `data-testid`, `data-tour`, …)
-  spread onto the underlying antd `Input` — added so the 3 remaining hand-rolled search inputs
-  (`ContributorBreakdown`'s contributor-link modal, `GradesTable`'s roster search, admin's pages
-  list search) could migrate onto it without losing a prop they needed. Its click-into-focus
-  `.search-wave` effect is documented under `Button` above.
+  spread onto the underlying antd `Input`. Real call sites include `ContributorBreakdown`'s
+  contributor-link modal, `GradesTable`'s roster search, and admin's pages list search. Its
+  click-into-focus `.search-wave` effect is documented under `Button` above.
 - **`ImportedBadge`** (`apps/webapp/app/components/features/repositories/ImportedBadge.tsx`,
   app-local, default export) — a read-only badge for coursework imported from GitHub Classroom
   (stored on `GitRepo.metadata`), never a live Classmoji grade. Prop: `metadata` (unknown — parsed
   defensively). Shows real points when an autograding scale existed, else a commit count, else
   "Imported"; an antd `Tooltip` reveals grade/points/commits/submitted/passing detail. Renders
-  `Pill hue="neutral"` plus a GitHub icon. Was two byte-for-byte identical files (one per grading
-  table route, `SubmissionsTable.tsx` under both `admin.$class.repos_.$title` and
-  `admin.$class.assignments_.$id`) before being deduped here.
+  `Pill hue="neutral"` plus a GitHub icon. Used by `SubmissionsTable.tsx` under both
+  `admin.$class.repos_.$title` and `admin.$class.assignments_.$id`.
 - **`PageFramePlaceholder`** (`apps/webapp/app/components/features/pages/PageFramePlaceholder.tsx`,
   app-local, default export) — a loading skeleton drawn *over* an embedded page iframe before it
   reports loaded: a cover-image block, a title block, then `lines?` (default 3) thin text-line bars,
@@ -391,7 +370,7 @@ CAPS use.
   screen-reader announcement). `.cm-spinner` (`apps/slides/app/styles/tailwind.css`) swaps the spin
   for an opacity fade under `prefers-reduced-motion: reduce`. Call sites: `RevealPresenter.tsx`,
   `RevealSlides.tsx`, `SlideOverview.tsx`, `FormPending.tsx`. The webapp has no equivalent shared
-  component — `ImportProgressBanner.tsx` still defines its own unrelated inline `Spinner` helper.
+  component — `ImportProgressBanner.tsx` defines its own unrelated inline `Spinner` helper.
 - **`TableActionButtons`** (`apps/webapp/app/components/ui/buttons/TableActionButtons.tsx`,
   app-local) — a table row's trailing action column: `onView`/`onEdit`/`onDelete`/`onAutograde`.
   Tabler icon (17px) + an always-visible label; gray, darkening on hover, for everything except
@@ -406,16 +385,15 @@ CAPS use.
   tooltip-only), `onClick` or `popconfirmProps`, `color`: `default`\|`positive` (green, for an
   action that completes or approves something, e.g. "Resolve"). Delete's red stays hardcoded on
   `TableActionButtons` itself; don't add a third color without a real new case.
-- **`FolderTabBar`** / **`FolderTabs`** (`apps/webapp/app/components/ui/FolderTabs.tsx`, app-local —
-  note the file name doesn't match the commit title) — a "file folder" look: overlapping, rounded-top
-  tabs (`rounded-t-2xl`, tabs overlap with `-ml-2`) connecting edge-to-edge into a content panel
-  below. `FolderTabBar` (named export) is the controlled primitive — props `tabs`
-  (`{key, label, count?, danger?, dataTour?}[]`), `activeKey`, `onChange`, `className?`,
-  `dataTour?` — just the tab row, for when the parent owns both the active key and its own content
-  panel. `FolderTabs` (default export) is the convenience wrapper that also manages its own state
-  and renders the connected panel (`rounded-2xl rounded-tl-none bg-panel border border-line p-5
-  sm:p-6`): props `items` (`FolderTabDef & {children, extra?}`), `defaultActiveKey?`,
-  `panelClassName?`. Migrated 5 hand-rolled tab strips: `_user.settings`,
+- **`FolderTabBar`** / **`FolderTabs`** (`apps/webapp/app/components/ui/FolderTabs.tsx`, app-local)
+  — a "file folder" look: overlapping, rounded-top tabs (`rounded-t-2xl`, tabs overlap with
+  `-ml-2`) connecting edge-to-edge into a content panel below. `FolderTabBar` (named export) is the
+  controlled primitive — props `tabs` (`{key, label, count?, danger?, dataTour?}[]`), `activeKey`,
+  `onChange`, `className?`, `dataTour?` — just the tab row, for when the parent owns both the
+  active key and its own content panel. `FolderTabs` (default export) is the convenience wrapper
+  that also manages its own state and renders the connected panel (`rounded-2xl rounded-tl-none
+  bg-panel border border-line p-5 sm:p-6`): props `items` (`FolderTabDef & {children, extra?}`),
+  `defaultActiveKey?`, `panelClassName?`. Real call sites: `_user.settings`,
   `admin.$class.dashboard/GradingTabsCard.tsx`, `admin.$class.modules_.$module`,
   `admin.$class.settings`, `student.$class.quizzes`, `student.$class.dashboard/RetroTabsCard.tsx`.
 - **`SegmentedControl`** (`apps/webapp/app/components/ui/SegmentedControl.tsx`, app-local) — the
@@ -432,10 +410,8 @@ CAPS use.
   (`apps/webapp/app/components/layout/navigation/`, app-local) — the topbar's icon-only nav button
   and its profile-pill dropdown trigger, shared between the signed-in header (`UserHeader.tsx`) and
   the landing page's own header (`AppBar.tsx`). Header-chrome specific; don't reach for these
-  outside a page header. (The package used to also ship a wider `IconButton` for this same job —
-  deleted, zero call sites anywhere in webapp, admin or slides once `NavIconButton` took over; if
-  another app ever needs an icon-only ghost button outside a page header, build it fresh from a
-  real call site rather than reviving the old one.)
+  outside a page header. If another app ever needs an icon-only ghost button outside a page header,
+  build it fresh from a real call site.
 - **`DisclosureChevronButton`** (`apps/webapp/app/components/ui/buttons/`, app-local) — a row or
   group's own expand/collapse toggle (not a `Dropdown` trigger that opens a menu — a different
   control; `GradesReleasedControl`'s own chevron stays separate). `expanded`, `onClick`, `label`.
@@ -454,8 +430,8 @@ CAPS use.
 - **`BackButton`** (same folder) — a breadcrumb's "back to X" chevron, preceding a `Link` that
   names the destination — just the icon, so it needs its own `label` as its accessible name.
   `onClick`, `label`, `size?`, `className?` (override the default ink-token hover color only when
-  the breadcrumb's sibling `Link`/text hasn't itself migrated to that convention yet, so the
-  chevron doesn't visually split from a label it sits beside).
+  the breadcrumb's sibling `Link`/text uses a different color convention, so the chevron doesn't
+  visually split from a label it sits beside).
 - **`BackNavLink`** (`apps/webapp/app/components/ui/links/BackNavLink.tsx`, app-local,
   barrel-exported) — a standalone "← Back to X" link or button, chevron and label as one clickable
   unit. Not `BackButton` above (that's icon-only, paired with a separate sibling `Link` naming the
@@ -471,40 +447,30 @@ CAPS use.
   `login?`, `image?`, `name?`, `seed?` (overrides the color-hash seed — e.g. so a TA shown beside
   their own student record doesn't collide-color with themselves), `size?` (default 32),
   `className?`, `ringClassName?` (ring shown only on an image avatar; default `ring-1 ring-gray-200
-  dark:ring-gray-700`). This is the former `UserAvatar.tsx`'s real look (a hash of login/name/seed
-  into one of 8 named Tailwind fill colors — `pink-500`, `orange-500`, `teal-500`, `indigo-500`,
-  `fuchsia-500`, `green-500`, `blue-500`, `rose-500` — not `oklch`; up to 2 initials, word-boundary
-  filtered so `"Avery (TA)"` reads `"A"` not `"A("`; a broken-image fallback back to initials),
-  ported into the shared component wholesale: `UserAvatar.tsx` had 9 real call sites and the shared
-  `Avatar` had zero, so `UserAvatar`'s behavior won, its file is deleted, and `Avatar`'s API changed
-  to match it — the `initials`/`src`/`hue`(default 285)/`size`(default 24) shape this package
-  shipped before is gone. Left alone on purpose: `QuizChat.tsx`'s own inline avatar helper (wraps
-  antd's `Avatar` with one fixed accent color for a one-person chat bubble, a different job) and
-  `apps/admin`'s own local `Avatar` in `ui.tsx` (consistent with admin's established pattern of
-  re-skinning tokens rather than sharing React components with webapp).
+  dark:ring-gray-700`). A hash of `login`/`name`/`seed` picks one of 8 named Tailwind fill colors
+  (`pink-500`, `orange-500`, `teal-500`, `indigo-500`, `fuchsia-500`, `green-500`, `blue-500`,
+  `rose-500`) for an initials avatar; up to 2 initials, word-boundary filtered so `"Avery (TA)"`
+  reads `"A"` not `"A("`; an image avatar falls back to initials if it fails to load. `QuizChat.tsx`'s
+  own inline avatar helper wraps antd's `Avatar` with one fixed accent color for a one-person chat
+  bubble — a separate component for a different job. `apps/admin`'s own local `Avatar` in `ui.tsx`
+  also stays independent, consistent with admin's pattern of re-skinning tokens rather than sharing
+  React components with webapp.
 - **`AvatarStack`** (`apps/webapp/app/components/ui/display/AvatarStack.tsx`, app-local) — a row of
   overlapping avatars with a trailing "+N" overflow circle. Props: `users` (`{id, login?, name?,
   avatarUrl?, tooltip?}[]`), `overflow?`, `size?` (default 28); wraps each user's `Avatar` in an
-  antd `Tooltip`, overlapping via negative margins with a hover-to-front z-index trick. Extracted
-  because `AvatarGroup.tsx` (`apps/webapp/app/components/features/teams/`, team member lists) and
+  antd `Tooltip`, overlapping via negative margins with a hover-to-front z-index trick.
+  `AvatarGroup.tsx` (`apps/webapp/app/components/features/teams/`, team member lists, size 40) and
   `RecentViewers.tsx` (`apps/webapp/app/components/features/presence/`, the Notion-style live
-  presence indicator) each built this exact shell independently before — both are now thin wrappers
-  delegating to it (`AvatarGroup` at size 40; its own overlap/stacking look came from matching
-  `RecentViewers`' pre-existing one, not the other way round).
+  presence indicator) both render through it.
 - **`BreadcrumbTrail`** (`apps/webapp/app/components/ui/links/BreadcrumbTrail.tsx`, app-local,
   default export) — a page header's "← Back to X" plus a `/`-separated crumb trail, for a list or
   detail page's own header — not topbar nav. Props: `backLabel`, `onBack`, `items`
   (`{key, label, to?, className?}[]` — omit `to` for a non-interactive crumb), `action?` (rendered
   after the trail, e.g. a Published/Draft `Pill`), `className?`. Renders a leading `BackButton` +
-  the crumb chain on ink tokens. Converged 5 of 6 hand-rolled instances across
-  `student.$class.pages_.$pageId`, `student.$class.assignments_.$id`, `admin.$class.pages_.$pageId`,
-  `admin.$class.students_.$login`, `admin.$class.assignments_.$id` onto admin's already-consistent
-  look (two of the six — student pages/assignments — used literal gray plus a chevron icon or a
-  literal `›`, real drift now gone). `PageViewPanel.tsx`'s own 2-level "Home › Current" breadcrumb
-  is deliberately left alone — a different widget, not a 6th duplicate. This package's own, older
-  `Breadcrumb` component (a topbar-style trail with a classroom dot, slug and trailing action slot)
-  is deleted: it had zero real call sites ever, under any implementation — not replaced by
-  `BreadcrumbTrail`, which is an unrelated component built for a different job.
+  the crumb chain on ink tokens. Real call sites: `student.$class.pages_.$pageId`,
+  `student.$class.assignments_.$id`, `admin.$class.pages_.$pageId`, `admin.$class.students_.$login`,
+  `admin.$class.assignments_.$id`. `PageViewPanel.tsx` has its own, separate 2-level "Home › Current"
+  breadcrumb — a different widget, not an instance of this one.
 - **`Callout`** (`CalloutProvider`/`CalloutSlot`/`useCallout`) — **the app's one transient
   notification surface**: toasts, save confirmations, background-job progress. `variant`:
   `success`\|`error`\|`info`\|`progress`. Never build a second toast/snackbar; call
