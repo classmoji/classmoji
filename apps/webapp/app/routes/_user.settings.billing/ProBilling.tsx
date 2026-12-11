@@ -232,9 +232,9 @@ const ProBilling = ({
           <AppButton onClick={() => onPortal()}>Change</AppButton>
         </Item>
         <Item label="Invoices" hint="Download any past receipt">
-          <Button type="link" onClick={() => onPortal()}>
+          <AppButton variant="ghost" onClick={() => onPortal()}>
             View all
-          </Button>
+          </AppButton>
         </Item>
       </Group>
 
