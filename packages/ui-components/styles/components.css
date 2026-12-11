@@ -71,6 +71,28 @@ html.dark .pill-mint {
   color: var(--teal-ink);
 }
 
+/* A pill that is clicked: a filter, a suggestion. Neutral at rest, Indigo when
+   chosen; taller than a badge so it is easier to hit. */
+.pill-button {
+  padding: 3px 12px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: filter 150ms;
+}
+.pill-button:hover {
+  filter: brightness(0.96);
+}
+html.dark .pill-button:hover {
+  filter: brightness(1.2);
+}
+.pill-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.pill-button:disabled {
+  cursor: default;
+}
+
 /* Event-type colors (calendar: EventCard's fill/border/text and the drag
    preview; the legend and the event-type pickers use the
    `.pill-<hue>` classes instead, see `getEventTypePillClass`).

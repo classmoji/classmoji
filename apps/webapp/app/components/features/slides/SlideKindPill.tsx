@@ -43,12 +43,12 @@ const KIND_DISPLAY: Record<string, string> = {
   link: 'Link',
 };
 
-interface SlideKindChipProps {
+interface SlideKindPillProps {
   /** `slideKindLabel(slide)` — deck | pdf | pptx | ppt | key | file | link. */
   label: string;
 }
 
-const SlideKindChip = ({ label }: SlideKindChipProps) => (
+const SlideKindPill = ({ label }: SlideKindPillProps) => (
   // `neutral` is the fallback: an allowed extension we have no tone for reads
   // as a plain file rather than borrowing a colour that means something else.
   <Pill hue={KIND_HUES[label] ?? 'neutral'} className="shrink-0">
@@ -56,4 +56,4 @@ const SlideKindChip = ({ label }: SlideKindChipProps) => (
   </Pill>
 );
 
-export default SlideKindChip;
+export default SlideKindPill;

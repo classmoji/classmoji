@@ -22,11 +22,11 @@
 import { readFileSync } from 'fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import SlideKindChip from '../SlideKindChip';
+import SlideKindPill from '../SlideKindPill';
 
-const render = (label: string) => renderToStaticMarkup(<SlideKindChip label={label} />);
+const render = (label: string) => renderToStaticMarkup(<SlideKindPill label={label} />);
 
-describe('SlideKindChip', () => {
+describe('SlideKindPill', () => {
   it.each([
     ['deck', 'mint', 'Deck'],
     ['pdf', 'amber', 'PDF'],

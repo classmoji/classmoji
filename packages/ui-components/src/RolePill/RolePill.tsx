@@ -5,7 +5,7 @@ import { Pill, type PillHue } from '../Pill/Pill.tsx';
 /** The 5 membership roles shown as a badge across the app. */
 export type MembershipRole = 'OWNER' | 'TEACHER' | 'ASSISTANT' | 'STUDENT' | 'PENDING';
 
-export interface RoleChipProps extends HTMLAttributes<HTMLSpanElement> {
+export interface RolePillProps extends HTMLAttributes<HTMLSpanElement> {
   role: MembershipRole;
   /** Defaults to the role's own Title Case label ("Pending invite" for PENDING). */
   label?: string;
@@ -28,7 +28,7 @@ const ROLE_HUE: Record<MembershipRole, PillHue> = {
 };
 
 /** A membership role as a Pill. */
-export const RoleChip = forwardRef<HTMLSpanElement, RoleChipProps>(function RoleChip(
+export const RolePill = forwardRef<HTMLSpanElement, RolePillProps>(function RolePill(
   { role, label, ...rest },
   ref
 ) {
@@ -39,4 +39,4 @@ export const RoleChip = forwardRef<HTMLSpanElement, RoleChipProps>(function Role
   );
 });
 
-RoleChip.displayName = 'RoleChip';
+RolePill.displayName = 'RolePill';

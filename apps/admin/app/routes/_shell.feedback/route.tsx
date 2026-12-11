@@ -5,7 +5,7 @@ import {
   BTN_PRIMARY_XS,
   BTN_XS,
   Empty,
-  FilterChips,
+  FilterPills,
   SearchBox,
   Sheet,
   TABLE_HEAD,
@@ -387,7 +387,7 @@ const Feedback = () => {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_420px]">
         <Sheet className="min-w-0">
           <div className="mb-3 px-1">
-            <FilterChips
+            <FilterPills
               param="state"
               options={[
                 { value: '', label: 'Open', count: data.stateCounts.open },

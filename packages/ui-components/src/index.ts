@@ -36,8 +36,8 @@ export type {
 export { Card } from './Card/index.ts';
 export type { CardProps } from './Card/index.ts';
 
-export { RoleChip } from './RoleChip/index.ts';
-export type { RoleChipProps, MembershipRole } from './RoleChip/index.ts';
+export { RolePill } from './RolePill/index.ts';
+export type { RolePillProps, MembershipRole } from './RolePill/index.ts';
 
 export { Pill } from './Pill/index.ts';
 export type { PillProps, PillHue } from './Pill/index.ts';

@@ -52,9 +52,7 @@ export const CalendarTypeFilter = ({ selectedTypes, onToggleType }: CalendarType
           onClick={() => onToggleType(type)}
           className={`pill ${getEventTypePillClass(
             type
-          )} transition-opacity focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
-            isActive ? '' : 'opacity-40'
-          }`}
+          )} pill-button ${isActive ? '' : 'opacity-40'}`}
         >
           {getEventTypeLabel(type)}
         </button>

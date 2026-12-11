@@ -5,11 +5,11 @@ import type { PillHue } from '@classmoji/ui-components';
 import {
   Avatar,
   Empty,
-  FilterChips,
+  FilterPills,
   PageHeader,
   Panel,
-  RoleChip,
-  StatusChips,
+  RolePill,
+  StatusPills,
   TABLE_HEAD,
   withParams,
 } from '~/components/ui';
@@ -163,7 +163,7 @@ const PeopleTab = ({ data }: { data: Extract<Data, { people: unknown }> }) => {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-        <FilterChips
+        <FilterPills
           param="people"
           options={[
             { value: '', label: 'All', count: people.counts.all },
@@ -218,9 +218,9 @@ const PeopleTab = ({ data }: { data: Extract<Data, { people: unknown }> }) => {
                   <td className="py-1.5 pr-3">
                     <span className="flex flex-wrap gap-1">
                       {p.roles.map(r => (
-                        <RoleChip key={r} of={r} />
+                        <RolePill key={r} of={r} />
                       ))}
-                      {!p.accepted ? <RoleChip of="PENDING" /> : null}
+                      {!p.accepted ? <RolePill of="PENDING" /> : null}
                     </span>
                   </td>
                   <td className="py-1.5 pr-3 text-ink-2 truncate max-w-[16rem]">
@@ -355,7 +355,7 @@ const ClassroomDetail = () => {
           <span className="min-w-0">
             <span className="flex flex-wrap items-center gap-2 text-ink-0">
               {classroom.name}
-              <StatusChips
+              <StatusPills
                 status={classroom.status}
                 isArchived={classroom.isArchived}
                 isExample={classroom.isExample}

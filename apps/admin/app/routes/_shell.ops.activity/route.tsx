@@ -1,6 +1,6 @@
 import { Form, Link, useLoaderData, useSearchParams } from 'react-router';
 import { Pill, type PillHue } from '@classmoji/ui-components';
-import { Empty, FilterChips, Pager, Sheet, TABLE_HEAD } from '~/components/ui';
+import { Empty, FilterPills, Pager, Sheet, TABLE_HEAD } from '~/components/ui';
 import { useNow } from '~/hooks/useNow';
 import { formatDateTime, relativeTime } from '~/utils/time';
 import { loadActivity } from './route.server';
@@ -43,7 +43,7 @@ const ActivityLog = () => {
   return (
     <Sheet className="min-h-[calc(100vh-14rem)]">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
-        <FilterChips param="kind" options={kinds} />
+        <FilterPills param="kind" options={kinds} />
         <Form method="get" onChange={e => e.currentTarget.requestSubmit()}>
           {keep.map(([k, v]) => (
             <input key={k} type="hidden" name={k} value={v} />

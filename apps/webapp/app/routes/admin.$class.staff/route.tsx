@@ -8,7 +8,7 @@ import { authClient } from '@classmoji/auth/client';
 import { rememberImpersonationReturn } from '~/utils/impersonationReturn';
 import { ButtonNew, UserThumbnailView, SearchInput, TableActionButtons } from '~/components';
 import { ClassmojiService, type UngradedChoice as UngradedChoiceValue } from '@classmoji/services';
-import { useCallout, Pill, RoleChip } from '@classmoji/ui-components';
+import { useCallout, Pill, RolePill } from '@classmoji/ui-components';
 export { action } from './action';
 import FormStaff from './FormStaff';
 import UngradedChoice from './UngradedChoice';
@@ -60,8 +60,8 @@ interface StaffMember {
 }
 
 // Owner=Rose, Teacher=Orchid, Assistant=Indigo — rendered via the shared
-// RoleChip component, the same role-color system already migrated in the
-// webapp's landing RoleChip and apps/admin's own RoleChip, not antd's
+// RolePill component, the same role-color system already migrated in the
+// webapp's landing RolePill and apps/admin's own RolePill, not antd's
 // purple/blue/cyan.
 const ROLE_LABEL: Record<StaffRole, { label: string }> = {
   OWNER: { label: 'Owner' },
@@ -290,7 +290,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       width: 120,
       render: (_: unknown, member: StaffMember) => {
         const { label } = ROLE_LABEL[member.role];
-        return <RoleChip role={member.role} label={label} />;
+        return <RolePill role={member.role} label={label} />;
       },
     },
     {

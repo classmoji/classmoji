@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useFetcher } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ClassMark } from './ClassMark';
-import { RoleChip } from './RoleChip';
+import { RolePill } from './RolePill';
 import type { LandingClass } from './types';
 import { useClassroomStatusModals } from '~/utils/classroomStatusModals';
 import { IconGithub, Pill } from '@classmoji/ui-components';
@@ -165,7 +165,7 @@ export function ClassroomCard({
 
         {/* Bottom row: role + status chips */}
         <div className="mt-auto pt-4 flex items-center gap-2">
-          <RoleChip role={c.role} />
+          <RolePill role={c.role} />
           {c.needsConnect && (
             <Pill
               hue="neutral"

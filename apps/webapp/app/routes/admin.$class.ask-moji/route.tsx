@@ -187,12 +187,7 @@ const MaterialList = ({
 };
 
 const RatingFilter = ({ rating }: { rating: 'UP' | 'DOWN' }) => {
-  const pill = (active: boolean) =>
-    `rounded-full px-3 py-1 text-xs font-medium ring-1 transition-colors ${
-      active
-        ? 'bg-stone-100 text-gray-900 ring-stone-300 dark:bg-neutral-800 dark:text-gray-100 dark:ring-neutral-600'
-        : 'text-gray-600 ring-stone-200 hover:bg-stone-50 dark:text-gray-400 dark:ring-neutral-800 dark:hover:bg-neutral-800/60'
-    }`;
+  const pill = (active: boolean) => `pill pill-button ${active ? 'pill-indigo' : 'pill-neutral'}`;
   return (
     <div className="flex gap-2" role="group" aria-label="Filter by rating">
       <Link

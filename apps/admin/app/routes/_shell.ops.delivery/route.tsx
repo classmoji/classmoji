@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Form, Link, useActionData, useFetcher, useLoaderData, useNavigation } from 'react-router';
 import { IconAlertTriangle } from '@tabler/icons-react';
 import { Pill } from '@classmoji/ui-components';
-import { FilterChips, SearchBox } from '~/components/ui';
+import { FilterPills, SearchBox } from '~/components/ui';
 import { useNow } from '~/hooks/useNow';
 import { relativeTime } from '~/utils/time';
 import { contentDeliveryAction, loadContentDelivery } from './route.server';
@@ -182,7 +182,7 @@ const ContentDelivery = () => {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <FilterChips
+        <FilterPills
           param="state"
           options={[
             { value: '', label: 'All', count: baseCount },
@@ -191,7 +191,7 @@ const ContentDelivery = () => {
           ]}
         />
         <div className="flex flex-wrap items-center gap-2">
-          <FilterChips
+          <FilterPills
             param="scope"
             options={[
               { value: '', label: 'Not archived' },
