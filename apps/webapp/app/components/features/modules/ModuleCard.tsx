@@ -234,23 +234,6 @@ const ItemRow = ({
     <Pill hue={published ? 'mint' : 'honey'} className="shrink-0">
       {published ? 'Published' : 'Draft'}
     </Pill>
-    {canEdit &&
-      (busyLabel ? (
-        <span className="inline-flex items-center gap-1.5 text-sm text-ink-3 whitespace-nowrap">
-          <IconLoader2 size={14} className="animate-spin" />
-          {busyLabel}
-        </span>
-      ) : (
-        action && (
-          <button
-            type="button"
-            onClick={action.onClick}
-            className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-          >
-            {action.label}
-          </button>
-        )
-      ))}
     {canEdit && (
       <TableActionButtons onEdit={onEdit}>
         {busyLabel ? (
