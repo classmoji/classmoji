@@ -51,13 +51,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     : null;
 
   // Only read when there is no front page to dock — the fallback directory.
-  const pages = homePage
-    ? []
-    : await getPrisma().page.findMany({
-        where: { classroom_id: classroom.id, is_draft: false },
-        select: { id: true, title: true },
-        orderBy: [{ menu_order: 'asc' }, { title: 'asc' }],
-      });
+  const pages = homePage ? [] : await ClassmojiService.page.findPublishedForClassroom(classroom.id);
 
   return {
     homePage,

@@ -242,7 +242,6 @@ export const loader = async ({
       slug: p.slug,
       is_draft: p.is_draft,
       is_public: p.is_public,
-      show_in_student_menu: p.show_in_student_menu,
       header_image_url: p.header_image_url,
       updated_at: p.updated_at,
       creator: p.creator
@@ -398,7 +397,7 @@ export const action = async ({
 
   // For page-scoped actions, verify the page belongs to this classroom
   // to prevent cross-classroom mutation via crafted pageId.
-  if (['delete', 'toggle-menu', 'update-status'].includes(intent)) {
+  if (['delete', 'update-status'].includes(intent)) {
     if (!data.pageId) {
       return Response.json({ error: 'Missing pageId' }, { status: 400 });
     }
@@ -430,29 +429,6 @@ export const action = async ({
       return redirect(`/${classroomSlug}`);
     } catch (error: unknown) {
       reportError(error, { surface: 'pages.list_action', tags: { intent: 'delete' } });
-      return Response.json(
-        { error: error instanceof Error ? error.message : 'Unknown error' },
-        { status: 500 }
-      );
-    }
-  }
-
-  if (intent === 'toggle-menu') {
-    if (typeof data.show !== 'boolean') {
-      return Response.json({ error: 'show must be true or false' }, { status: 400 });
-    }
-    try {
-      await ClassmojiService.page.quickUpdate(data.pageId, {
-        show_in_student_menu: data.show,
-        updated_at: new Date(),
-      });
-      await audit('UPDATE', String(data.pageId), 'pages.list.toggle-menu', {
-        field: 'show_in_student_menu',
-        value: data.show,
-      });
-      return Response.json({ success: true });
-    } catch (error: unknown) {
-      reportError(error, { surface: 'pages.list_action', tags: { intent: 'toggle-menu' } });
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }

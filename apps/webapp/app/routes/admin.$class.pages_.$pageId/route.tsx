@@ -8,7 +8,7 @@ import {
   IconWorld,
 } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
-import { Dropdown, Select, Switch } from 'antd';
+import { Dropdown, Select } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
 import { Pill, useCallout } from '@classmoji/ui-components';
@@ -62,8 +62,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     throw new Response('Page not found', { status: 404 });
   }
 
-  // What the header row says about the page: its status, author, last change,
-  // whether students see it in their menu, and what it is linked to. Each
+  // What the header row says about the page: its status, author, last change
+  // and what it is linked to. Each
   // target carries enough to navigate there (id, title, which kind of row),
   // deduped by that id/kind pair rather than by title alone.
   const linkedTo = (() => {
@@ -150,7 +150,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       title: page.title,
       status,
       shareUrl,
-      showInStudentMenu: page.show_in_student_menu,
       updatedAt: new Date(page.updated_at).toISOString(),
       createdBy: page.creator?.name ?? null,
       linkedTo,
@@ -187,7 +186,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   // student/assistant reader's same breadcrumb.
   const crumbPath = assignmentPath ?? (module ? modulesPath : listPath);
 
-  // Status and the student menu change through the Pages list's own action: the
+  // Status changes through the Pages list's own action: the
   // same gate (owner and teacher, writable classroom), the same classroom-bound
   // update and the same audit rows. The loader revalidates afterwards, and the
   // control shows the pending value meanwhile.
@@ -195,7 +194,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   const recentViewers = useContext(RecentViewersContext);
 
   const fetcher = useFetcher<{ error?: string }>();
-  const update = (field: 'status' | 'show_in_student_menu', value: string | boolean) =>
+  const update = (field: 'status', value: string) =>
     fetcher.submit(
       { pageId: page.id, field, value: String(value) },
       { method: 'post', action: listPath }
@@ -203,10 +202,6 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   const pending = (field: string) =>
     fetcher.formData?.get('field') === field ? String(fetcher.formData.get('value')) : null;
   const status = (pending('status') ?? page.status) as typeof page.status;
-  const showInStudentMenu =
-    pending('show_in_student_menu') !== null
-      ? pending('show_in_student_menu') === 'true'
-      : page.showInStudentMenu;
 
   const callout = useCallout();
   const copyLink = async (url: string) => {
@@ -245,8 +240,8 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   const theme = isDarkMode ? 'dark' : 'light';
 
   // The page the frame was loaded with. A page link followed INSIDE the editor
-  // moves this route to that page (below), so the header's status and menu
-  // controls act on the page on screen; the frame is already showing it, so it
+  // moves this route to that page (below), so the header's status control
+  // acts on the page on screen; the frame is already showing it, so it
   // keeps its document instead of loading it again. Any other change of page
   // (the breadcrumb, the browser's back button) loads the frame anew.
   const navigatedInFrame = useRef<string | null>(null);
@@ -269,7 +264,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   useEffect(() => setCurrent({ pageId: page.id, title: page.title }), [page.id, page.title]);
   // Set while the frame shows the class's Lexicon page (`lexicon-nav`), which
   // is no page: the header names it and drops the page's own controls (its
-  // status, menu switch, dates and links, and its recent readers) until the
+  // status, dates and links, and its recent readers) until the
   // frame is on a page again.
   const [lexiconTitle, setLexiconTitle] = useState<string | null>(null);
   useEffect(() => setLexiconTitle(null), [page.id]);
@@ -386,8 +381,8 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       setLexiconTitle(null);
       setCurrent(previous => ({ pageId: nav.pageId, title: nav.title || previous.title }));
       // Another page, opened by a link inside the editor: this route follows it,
-      // so its loader reloads the header (status, menu switch, dates) for that
-      // page. Without it those controls kept changing the page first opened.
+      // so its loader reloads the header (status, dates) for that
+      // page. Without it the status control kept changing the page first opened.
       if (nav.pageId !== pageIdRef.current) {
         navigatedInFrame.current = nav.pageId;
         navigate(`${listPath}/${nav.pageId}`);
@@ -600,15 +595,6 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
                   Copy link
                 </button>
               )}
-              <span className="inline-flex items-center gap-2">
-                Student menu
-                <Switch
-                  size="small"
-                  aria-label="Show in the student menu"
-                  checked={showInStudentMenu}
-                  onChange={checked => update('show_in_student_menu', checked)}
-                />
-              </span>
               {page.linkedTo.length > 0 && (
                 <Dropdown
                   trigger={['click']}

@@ -71,9 +71,6 @@ const AdminDashboard = ({ pages, classroom }: AdminDashboardProps) => {
                   Status
                 </th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  Menu
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                   Updated
                 </th>
                 <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
@@ -107,27 +104,6 @@ const AdminDashboard = ({ pages, classroom }: AdminDashboardProps) => {
                       <option value="private">Private</option>
                       <option value="public">Public</option>
                     </select>
-                  </td>
-                  <td className="px-4 py-3">
-                    <button
-                      onClick={() => {
-                        fetcher.submit(
-                          {
-                            intent: 'toggle-menu',
-                            pageId: page.id,
-                            show: !page.show_in_student_menu,
-                          },
-                          { method: 'post', encType: 'application/json' }
-                        );
-                      }}
-                      className={`text-xs px-2 py-0.5 rounded ${
-                        page.show_in_student_menu
-                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300'
-                          : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-500'
-                      }`}
-                    >
-                      {page.show_in_student_menu ? 'Visible' : 'Hidden'}
-                    </button>
                   </td>
                   <td className="px-4 py-3 text-sm text-gray-500 dark:text-gray-400">
                     {dayjs(page.updated_at).format('MMM D, YYYY')}

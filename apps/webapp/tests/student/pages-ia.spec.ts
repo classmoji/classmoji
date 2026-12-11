@@ -1,8 +1,4 @@
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
-import { request as playwrightRequest } from '@playwright/test';
-import { join } from 'path';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
+import { test, expect, type Page } from '@playwright/test';
 import { getTestPrisma } from '../helpers/prisma.helpers';
 import { TEST_CLASSROOM, getDevContext } from '../helpers/env.helpers';
 
@@ -10,40 +6,25 @@ import { TEST_CLASSROOM, getDevContext } from '../helpers/env.helpers';
  * Student-side page IA (Option C): one Pages nav entry, a docked front page,
  * and a peek drawer for contextual links.
  *
- * The fixture classroom has no page links and no menu pages, so this spec
- * creates the minimum and removes it again in afterAll:
- *   - show_in_student_menu ON for two pages (through the app's own authorized
- *     endpoint), so "the per-page sidebar entries are gone" is a claim about
- *     real data rather than about an empty table;
- *   - one page linked to a repository, so the modules tree has something to
- *     peek. The link row is written directly: the only UI that edits links is
- *     the repository form, whose action reconciles the whole repository. The
- *     repository must also sit in a published module for the tree to list it,
- *     so a fixture module is created when the classroom has none.
+ * It reads two of the fixture classroom's published pages, so "no per-page
+ * sidebar entries" is a claim about real data rather than about an empty
+ * table. The classroom has no page links, so the spec links one page to a
+ * repository, so the modules tree has something to peek, and removes the link
+ * again in afterAll. The link row is written directly: the only UI that edits
+ * links is the repository form, whose action reconciles the whole repository.
+ * The repository must also sit in a published module for the tree to list it,
+ * so a fixture module is created when the classroom has none.
  */
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const authDir = join(__dirname, '../.auth');
 const { webappUrl } = getDevContext();
 
-let owner: APIRequestContext;
-let menuPageIds: string[] = [];
+let publishedPageIds: string[] = [];
 let linkedPageId = '';
 let repositoryId = '';
 let fixtureModuleId = '';
 let homePageTitle = '';
 
-const setMenuFlag = (pageId: string, value: boolean) =>
-  owner.post(`/admin/${TEST_CLASSROOM}/pages`, {
-    form: { pageId, field: 'show_in_student_menu', value: String(value) },
-  });
-
 test.beforeAll(async () => {
-  owner = await playwrightRequest.newContext({
-    baseURL: webappUrl,
-    storageState: join(authDir, 'owner.json'),
-  });
-
   const prisma = getTestPrisma();
   const classroom = await prisma.classroom.findFirst({
     where: { slug: TEST_CLASSROOM },
@@ -69,8 +50,7 @@ test.beforeAll(async () => {
     orderBy: { title: 'asc' },
     take: 2,
   });
-  menuPageIds = pages.map(p => p.id);
-  for (const id of menuPageIds) await setMenuFlag(id, true);
+  publishedPageIds = pages.map(p => p.id);
 
   const repo = await prisma.repository.findFirst({
     where: { classroom_id: classroom.id, is_published: true },
@@ -110,14 +90,12 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   const prisma = getTestPrisma();
-  for (const id of menuPageIds) await setMenuFlag(id, false);
   if (linkedPageId && repositoryId) {
     await prisma.pageLink.deleteMany({
       where: { page_id: linkedPageId, repository_id: repositoryId },
     });
   }
   if (fixtureModuleId) await prisma.module.delete({ where: { id: fixtureModuleId } });
-  await owner.dispose();
 });
 
 const sidebar = (page: Page) => page.locator('[data-cm-sidebar]');
@@ -128,15 +106,14 @@ test.describe('Sidebar compression', () => {
     const nav = sidebar(page);
     await expect(nav.getByRole('link', { name: 'Repositories' })).toBeVisible({ timeout: 15000 });
 
-    // Two pages are flagged show_in_student_menu right now, so the old build
-    // would have rendered a "Pages" group header plus one link per page.
+    // The class has published pages; none of them is its own sidebar entry.
     const pagesLinks = nav.getByRole('link', { name: 'Pages', exact: true });
     await expect(pagesLinks).toHaveCount(1);
     await expect(pagesLinks).toHaveAttribute('href', `/student/${TEST_CLASSROOM}/pages`);
 
     const linkTexts = await nav.getByRole('link').allInnerTexts();
     const pageTitles = await getTestPrisma()
-      .page.findMany({ where: { id: { in: menuPageIds } }, select: { title: true } })
+      .page.findMany({ where: { id: { in: publishedPageIds } }, select: { title: true } })
       .then(rows => rows.map(r => r.title));
     for (const title of pageTitles) {
       expect(linkTexts, `"${title}" must not be its own sidebar entry`).not.toContain(title);
@@ -160,8 +137,8 @@ test.describe('Sidebar compression', () => {
     expect(present[present.length - 1]).toBe('/pages');
   });
 
-  test('the flagged pages are still reachable at their own URL', async ({ page }) => {
-    const response = await page.goto(`/student/${TEST_CLASSROOM}/pages/${menuPageIds[0]}`);
+  test('the published pages are reachable at their own URL', async ({ page }) => {
+    const response = await page.goto(`/student/${TEST_CLASSROOM}/pages/${publishedPageIds[0]}`);
     expect(response?.status()).toBeLessThan(400);
     await expect(page.locator('[data-cm-page-panel="docked"]')).toBeVisible({ timeout: 15000 });
   });

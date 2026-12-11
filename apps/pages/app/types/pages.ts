@@ -9,7 +9,6 @@ export interface PageSummary {
   slug: string | null;
   is_draft: boolean;
   is_public: boolean;
-  show_in_student_menu?: boolean;
   header_image_url?: string | null;
   updated_at?: string | Date;
   creator?: { login: string | null } | null;

@@ -7,7 +7,7 @@
  *    MCP page tools have always audited theirs; the rows here are shaped to
  *    match — resource_type 'PAGES', the page id, CREATE/UPDATE/DELETE — so both
  *    surfaces can be queried together. `tool` distinguishes the intents (a
- *    status change and a menu toggle on the same page).
+ *    status change and a delete).
  *
  * 2. Each write is bound to `{ id, classroom_id }` and only counts when it
  *    matched one row. Authorization binds to the classroom in the URL but
@@ -85,15 +85,12 @@ vi.mock('antd', () => ({
   Button: () => null,
   Input: () => null,
   Select: () => null,
-  Switch: () => null,
-  Tooltip: () => null,
 }));
 vi.mock('@tabler/icons-react', () => ({
   IconPlus: () => null,
   IconEyeOff: () => null,
   IconLock: () => null,
   IconWorld: () => null,
-  IconMenu2: () => null,
   IconSearch: () => null,
 }));
 vi.mock('react-router', () => ({
@@ -138,12 +135,8 @@ beforeEach(() => {
   });
   mocks.deletePage.mockResolvedValue({ success: true });
   mocks.updateMany.mockResolvedValue({ count: 1 });
-  // The stored flags the write replaces: a draft, off the menu.
-  mocks.pageFindFirst.mockResolvedValue({
-    is_draft: true,
-    is_public: false,
-    show_in_student_menu: false,
-  });
+  // The stored flags the write replaces: a draft.
+  mocks.pageFindFirst.mockResolvedValue({ is_draft: true, is_public: false });
   mocks.queryRaw.mockResolvedValue([]);
   mocks.closeLivePageForDelete.mockResolvedValue({ ok: true });
 });
@@ -187,40 +180,14 @@ describe('pages action — audit rows', () => {
     );
   });
 
-  it('audits the student-menu toggle with the boolean it wrote', async () => {
-    mocks.pageFindFirst.mockResolvedValue({
-      is_draft: true,
-      is_public: false,
-      show_in_student_menu: true,
-    });
-    await route.action(
-      actionArgs({ pageId: OWN_PAGE, field: 'show_in_student_menu', value: 'false' })
-    );
-
-    expect(mocks.addClassroomAuditLog).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        action: 'UPDATE',
-        resourceId: OWN_PAGE,
-        metadata: {
-          tool: 'web:pages.show_in_student_menu',
-          field: 'show_in_student_menu',
-          // "false" read as a boolean, not as a truthy string.
-          value: false,
-        },
-      })
-    );
-  });
-
-  it('gives the two update intents distinct tool names', async () => {
-    await route.action(actionArgs({ pageId: OWN_PAGE, field: 'status', value: 'private' }));
-    await route.action(
+  it('refuses the student-menu field it no longer takes: no write, no row', async () => {
+    const result = await route.action(
       actionArgs({ pageId: OWN_PAGE, field: 'show_in_student_menu', value: 'true' })
     );
 
-    const tools = mocks.addClassroomAuditLog.mock.calls.map(
-      ([entry]) => (entry as { metadata: { tool: string } }).metadata.tool
-    );
-    expect(new Set(tools).size).toBe(2);
+    expect(result).toEqual({ error: 'Invalid action' });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 });
 
@@ -230,7 +197,7 @@ describe('pages action — a row only for a change', () => {
 
     expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
     // The strength the UPDATE takes: an open insert referencing the page (a
-    // comment, a tick) does not hold the toggle up. And the house limits.
+    // comment, a tick) does not hold the status change up. And the house limits.
     expect(String(mocks.queryRaw.mock.calls[0][0].join('?'))).toMatch(/FOR NO KEY UPDATE$/);
     expect(mocks.transactionOptions).toHaveBeenCalledExactlyOnceWith({
       isolationLevel: 'ReadCommitted',
@@ -239,7 +206,7 @@ describe('pages action — a row only for a change', () => {
     });
     expect(mocks.pageFindFirst).toHaveBeenCalledWith({
       where: { id: OWN_PAGE, classroom_id: 'class-1' },
-      select: { is_draft: true, is_public: true, show_in_student_menu: true },
+      select: { is_draft: true, is_public: true },
     });
     expect(mocks.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.pageFindFirst.mock.invocationCallOrder[0]
@@ -267,27 +234,12 @@ describe('pages action — a row only for a change', () => {
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 
-  it('a menu toggle to the value it already has: the same answer, no row', async () => {
-    mocks.pageFindFirst.mockResolvedValue({
-      is_draft: false,
-      is_public: false,
-      show_in_student_menu: true,
-    });
-
-    const result = await route.action(
-      actionArgs({ pageId: OWN_PAGE, field: 'show_in_student_menu', value: 'true' })
-    );
-
-    expect(result).toEqual({ success: true });
-    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
-  });
-
   it('a page of another classroom: not found, every read and write bound to this classroom, no row', async () => {
     mocks.pageFindFirst.mockResolvedValue(null);
     mocks.updateMany.mockResolvedValue({ count: 0 });
 
     const result = await route.action(
-      actionArgs({ pageId: FOREIGN_PAGE, field: 'show_in_student_menu', value: 'true' })
+      actionArgs({ pageId: FOREIGN_PAGE, field: 'status', value: 'private' })
     );
 
     expect(result).toEqual({ error: 'Page not found' });

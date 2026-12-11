@@ -65,7 +65,6 @@ const ACTIONS: Record<string, ActionAuditEntry> = {
   // ── the page list ──
   '$classroomSlug#create': 'route:pages.list.create',
   '$classroomSlug#delete': 'route:pages.list.delete',
-  '$classroomSlug#toggle-menu': 'route:pages.list.toggle-menu',
   '$classroomSlug#update-status': 'route:pages.list.update-status',
   '$classroomSlug#*': REFUSES,
 
