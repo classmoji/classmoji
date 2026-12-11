@@ -374,6 +374,13 @@ labels) stays Title Case or sentence case; there is no other legitimate ALL CAPS
   `onClick`, `label`, `size?`, `className?` (override the default ink-token hover color only when
   the breadcrumb's sibling `Link`/text hasn't itself migrated to that convention yet, so the
   chevron doesn't visually split from a label it sits beside).
+- **`BackNavLink`** (`apps/webapp/app/components/ui/links/BackNavLink.tsx`, app-local,
+  barrel-exported) — a standalone "← Back to X" link or button, chevron and label as one clickable
+  unit. Not `BackButton` above (that's icon-only, paired with a separate sibling `Link` naming the
+  destination) — this is for when nothing else names the destination. Same dual-mode shape as
+  `TextLink`, but ink-token color + a Tabler `IconChevronLeft`, since "go back" reads as page chrome
+  rather than inline prose. `important` for the same antd-anchor-reset reason as `TextLink`'s own
+  prop.
 - **`BannerDismissButton`** (same folder) — a banner or toast's dismiss "X": same box size and
   icon everywhere (see `.cm-banner` below), color left to the caller via `className` since it has
   to match that banner's own background tint (neutral, error, accent, …) rather than one forced
