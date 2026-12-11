@@ -1,4 +1,5 @@
 export { default as PageViewPanel } from './PageViewPanel';
+export { default as PageFramePlaceholder } from './PageFramePlaceholder';
 export { default as PagePeekProvider, usePagePeek } from './PagePeekProvider';
 export { default as PageLink } from './PageLink';
 export { default as LexiconLink } from './LexiconLink';

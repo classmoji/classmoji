@@ -17,6 +17,7 @@ import {
   originOf,
   readPagesMessage,
   LEXICON_TITLE,
+  PageFramePlaceholder,
   type PageNavMessage,
 } from '~/components/features/pages';
 import type { Route } from './+types/route';
@@ -632,17 +633,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               : 'bg-white ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800'
           }`}
         >
-          {(!loaded || frameHeight === null) && (
-            <div
-              className="absolute inset-0 z-10 animate-pulse space-y-3 bg-white p-6 dark:bg-neutral-900"
-              aria-hidden="true"
-            >
-              <div className="h-28 w-full rounded-xl bg-gray-100 dark:bg-neutral-800" />
-              <div className="h-6 w-2/3 rounded-md bg-gray-100 dark:bg-neutral-800" />
-              <div className="h-3 w-full rounded bg-gray-100 dark:bg-neutral-800" />
-              <div className="h-3 w-5/6 rounded bg-gray-100 dark:bg-neutral-800" />
-            </div>
-          )}
+          {(!loaded || frameHeight === null) && <PageFramePlaceholder lines={2} />}
           {src ? (
             <iframe
               key={`${framePageId}:${theme}`}
