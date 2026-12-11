@@ -274,6 +274,40 @@ CAPS use.
   doesn't support `href`) — where the destination is a true link, not a click handler, use a real
   `<a className="btn btn-primary">` directly instead of this component (e.g. opening a new-form
   drawer that needs right-click/middle-click to keep working).
+- **`PageTitle`** (`apps/webapp/app/components/ui/display/PageTitle.tsx`, app-local, ref-forwarded)
+  — the list-page `<h1>` (see Headers & labels above); props are just native heading attributes.
+  Replaced the dead, zero-call-site `PageHeader` it deleted outright, after the list-title
+  convention drifted twice with no shared component to stop it (`RegradeRequestsTable`'s own
+  `text-ink-2`, the owner dashboard's `text-ink-0`).
+- **`Eyebrow`** (`apps/webapp/app/components/ui/display/Eyebrow.tsx`, app-local) — the small ALL-CAPS
+  category label (see Headers & labels above). Props: `as?` (`'div'`\|`'span'`\|`'h2'`\|`'h3'`\|
+  `'li'`, default `'div'`), plus native element attributes. Reinvented at 14+ call sites with no
+  backing component before extraction (`StatsCard.tsx`, `RecentViewers.tsx`, `ModuleCard.tsx`,
+  `StudentModuleCard.tsx`, `admin.$class.students_.$login`, `admin.$class.ask-moji.$feedbackId`,
+  `RetroTabsCard.tsx`, …), two of them on a slightly different `tracking-wider` — standardized on
+  `tracking-wide`.
+- **`SectionRule`** (`apps/webapp/app/components/ui/display/SectionRule.tsx`, app-local) — an
+  `Eyebrow` plus a `h-px flex-1 bg-line` filler rule, for a labeled divider inside a form or modal.
+  Props: `title` (required), `step?` (a leading numbered badge; omit for a flat, unnumbered
+  section), plus div attributes. Replaced `AssignmentFormModal`'s own "Section" pattern and
+  `GradingStatsDrawer`'s byte-for-byte copy of it (that file's own comment named the duplication
+  before extraction).
+- **`SeeAllLink`** (`apps/webapp/app/components/ui/links/SeeAllLink.tsx`, app-local) — a card or
+  section's trailing "See all" link. Props: `variant?` (`'pill'`\|`'underline'`, default `'pill'`),
+  `icon?` (trailing arrow, default `true`), plus all `Link` props. Two genuinely distinct looks kept
+  on purpose, not unified: `pill` is a ring+rounded-full chip look (`WeeklyCalendarCard.tsx`,
+  `RetroTabsCard.tsx`); `underline` is accent-colored underlined text (`UpNextCard.tsx`) — both
+  coexisted on the same student dashboard before extraction, and still do by design.
+- **`InlineNotice`** (`apps/webapp/app/components/ui/feedback/InlineNotice.tsx`, app-local,
+  ref-forwarded) — a form- or page-local colored text box, warning or error only. Props: `tone`
+  (`'warning'`\|`'error'`, required — no `accent`/other tones), `padding?` (inline style, default
+  `'0.5rem 0.75rem'`, same class-order-collision reasoning as `Panel`'s), plus div attributes.
+  Deliberately distinct from `.cm-banner` below (a bigger, page-level standing condition in 3 tones)
+  and from a form field's own validation text (`Error.tsx`) or a transient toast (`Callout` below) —
+  this is specifically the smaller, inline, warning/error-only case. Replaced 10 independent
+  hand-rolled copies across `ActiveClassLimitNotice.tsx`, `QuizAttemptGradePanel.tsx`,
+  `FreePlanCopyNotice.tsx`, `join.$code`, `_user.select-organization`, `setup`, `gitlab.setup`,
+  `oauth.consent`, `QuizAssignmentPanel.tsx`, `FormStaff.tsx`.
 - **Popconfirm** (antd, not this package) — every real confirm dialog's description wraps instead
   of stretching to fit one line (`styles={{ root: { maxWidth: 260-300 } }}`), and its Cancel/OK
   buttons are `.btn`/`.btn-sm`, not antd's own bare `size="small"` look:
@@ -330,6 +364,34 @@ CAPS use.
 - **Toggle switch** — always antd's own `Switch`, themed to the app accent
   (`apps/webapp/app/config/antd.ts`/`antdDark.ts`). `size="small"` for an inline/list-row toggle,
   default size for a standalone settings-panel row. Don't hand-roll a custom toggle.
+- **`SearchInput`** (`apps/webapp/app/components/ui/inputs/SearchInput.tsx`, app-local) — the one
+  search box, wrapping antd `Input`. Props: `query`, `setQuery`, `placeholder?`, `ariaLabel?`,
+  `describedBy?`, plus a typed passthrough `...rest` (`allowClear`, `data-testid`, `data-tour`, …)
+  spread onto the underlying antd `Input` — added so the 3 remaining hand-rolled search inputs
+  (`ContributorBreakdown`'s contributor-link modal, `GradesTable`'s roster search, admin's pages
+  list search) could migrate onto it without losing a prop they needed. Its click-into-focus
+  `.search-wave` effect is documented under `Button` above.
+- **`ImportedBadge`** (`apps/webapp/app/components/features/repositories/ImportedBadge.tsx`,
+  app-local, default export) — a read-only badge for coursework imported from GitHub Classroom
+  (stored on `GitRepo.metadata`), never a live Classmoji grade. Prop: `metadata` (unknown — parsed
+  defensively). Shows real points when an autograding scale existed, else a commit count, else
+  "Imported"; an antd `Tooltip` reveals grade/points/commits/submitted/passing detail. Renders
+  `Pill hue="neutral"` plus a GitHub icon. Was two byte-for-byte identical files (one per grading
+  table route, `SubmissionsTable.tsx` under both `admin.$class.repos_.$title` and
+  `admin.$class.assignments_.$id`) before being deduped here.
+- **`PageFramePlaceholder`** (`apps/webapp/app/components/features/pages/PageFramePlaceholder.tsx`,
+  app-local, default export) — a loading skeleton drawn *over* an embedded page iframe before it
+  reports loaded: a cover-image block, a title block, then `lines?` (default 3) thin text-line bars,
+  `animate-pulse`, `aria-hidden`. For the webapp's embedded page iframe specifically
+  (`PageViewPanel.tsx`, `admin.$class.pages_.$pageId`), not a generic loading-spinner case.
+- **`Spinner`** (`apps/slides/app/components/Spinner.tsx`, **apps/slides-local**, not
+  `packages/ui-components`) — a small spinning-icon loading indicator. Props: `className?` (default
+  `h-4 w-4`, sizing/color), `label?` (default `"Loading…"`, visually-hidden `role="status"` text;
+  pass `null` when the surrounding UI already announces the loading state, to avoid a double
+  screen-reader announcement). `.cm-spinner` (`apps/slides/app/styles/tailwind.css`) swaps the spin
+  for an opacity fade under `prefers-reduced-motion: reduce`. Call sites: `RevealPresenter.tsx`,
+  `RevealSlides.tsx`, `SlideOverview.tsx`, `FormPending.tsx`. The webapp has no equivalent shared
+  component — `ImportProgressBanner.tsx` still defines its own unrelated inline `Spinner` helper.
 - **`TableActionButtons`** (`apps/webapp/app/components/ui/buttons/TableActionButtons.tsx`,
   app-local) — a table row's trailing action column: `onView`/`onEdit`/`onDelete`/`onAutograde`.
   Tabler icon (17px) + an always-visible label; gray, darkening on hover, for everything except
@@ -344,11 +406,28 @@ CAPS use.
   tooltip-only), `onClick` or `popconfirmProps`, `color`: `default`\|`positive` (green, for an
   action that completes or approves something, e.g. "Resolve"). Delete's red stays hardcoded on
   `TableActionButtons` itself; don't add a third color without a real new case.
+- **`FolderTabBar`** / **`FolderTabs`** (`apps/webapp/app/components/ui/FolderTabs.tsx`, app-local —
+  note the file name doesn't match the commit title) — a "file folder" look: overlapping, rounded-top
+  tabs (`rounded-t-2xl`, tabs overlap with `-ml-2`) connecting edge-to-edge into a content panel
+  below. `FolderTabBar` (named export) is the controlled primitive — props `tabs`
+  (`{key, label, count?, danger?, dataTour?}[]`), `activeKey`, `onChange`, `className?`,
+  `dataTour?` — just the tab row, for when the parent owns both the active key and its own content
+  panel. `FolderTabs` (default export) is the convenience wrapper that also manages its own state
+  and renders the connected panel (`rounded-2xl rounded-tl-none bg-panel border border-line p-5
+  sm:p-6`): props `items` (`FolderTabDef & {children, extra?}`), `defaultActiveKey?`,
+  `panelClassName?`. Migrated 5 hand-rolled tab strips: `_user.settings`,
+  `admin.$class.dashboard/GradingTabsCard.tsx`, `admin.$class.modules_.$module`,
+  `admin.$class.settings`, `student.$class.quizzes`, `student.$class.dashboard/RetroTabsCard.tsx`.
 - **`SegmentedControl`** (`apps/webapp/app/components/ui/SegmentedControl.tsx`, app-local) — the
-  pill-style filter/tab row and the two-option toggle-switch-style control, one component:
+  pill-track filter/tab row and the two-option toggle-switch-style control, one component:
   `variant`: `'tabs'` (default — `role="tablist"`/`"tab"`, `aria-selected`, ring-1 active state,
   optional count badges) or `'toggle'` (`aria-pressed`, no tablist role, no counts, a visibly
-  different size/look). Don't force one variant's look onto the other's use case.
+  different size/look). Don't force one variant's look onto the other's use case. A genuinely
+  different widget from `FolderTabBar` above, not an alternate skin of the same one: this is a
+  compact filter/toggle sitting *inline over content that's already there*
+  (`AssignmentsTabsCard.tsx`; the Github/Gitlab `'toggle'` in `_user.create-classroom`; the
+  submission filter in `admin.$class.assignments_.$id`), where `FolderTabBar` is page-section
+  navigation that owns its own connected content panel below it.
 - **`NavIconButton`** / **`ProfilePillTrigger`**
   (`apps/webapp/app/components/layout/navigation/`, app-local) — the topbar's icon-only nav button
   and its profile-pill dropdown trigger, shared between the signed-in header (`UserHeader.tsx`) and
@@ -438,7 +517,9 @@ CAPS use.
   banner exists yet (Callout's `info` variant uses `cm-callout-tone-indigo`, its non-floating
   sibling doesn't); don't invent a fourth tone without a token to back it. A dismissible instance
   uses `BannerDismissButton` (above) for the "X", colored to the banner's own tone via its own
-  `className`.
+  `className`. Distinct from `InlineNotice` above: this is the bigger, page-level standing banner
+  (3 tones, no React wrapper); `InlineNotice` is a smaller, warning/error-only, form- or page-local
+  text box — their real call sites don't overlap.
 - **Icon library** (`IconHome`, `IconCalendar`, …, or `Icon.home`) — use for new UI built as part of
   the redesign. `size?` (default 16), `strokeWidth?` (default 1.75). A second icon set,
   `@tabler/icons-react`, is used directly across most of the existing app (e.g.
