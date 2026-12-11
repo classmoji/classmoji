@@ -10,6 +10,7 @@ import Emoji from '~/components/ui/display/Emoji';
 import EmojiGrader from '~/components/features/grading/EmojiGrader';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
+import { ROW_ACTION_COLOR_CLASSES } from '~/components/ui/buttons/rowActionColors';
 import UserThumbnailView from '~/components/features/profile/UserThumbnailView';
 import { openRepositoryAssignmentInGithub } from '~/utils/helpers.client';
 import GradeBadges from '~/components/features/grading/GradeBadges';
@@ -50,9 +51,9 @@ const STATUS_PILL_HUE: Record<string, PillHue> = {
 
 /** The real anchor's style for the quiz row's View — a true navigable link,
  * so it needs its own classes rather than RowActionButton (which always
- * renders a div); matches RowActionButton's default (gray) look. */
-const viewLinkClass =
-  'flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 cursor-pointer';
+ * renders a div); reuses RowActionButton's own default (gray) color classes
+ * rather than a second, hand-duplicated copy of them. */
+const viewLinkClass = `flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES.default}`;
 
 const fmtDate = (value: string | Date | null | undefined) =>
   value ? dayjs(value).format('MMM D') : null;
