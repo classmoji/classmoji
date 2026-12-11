@@ -23,7 +23,7 @@ import {
   type LetterGradeMappingEntry,
   type OrganizationSettings,
 } from '@classmoji/utils';
-import { BackButton, LateOverrideButton, QuizLateWaiverButton } from '~/components';
+import { BackButton, LateOverrideButton, QuizLateWaiverButton, TextLink } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
@@ -484,16 +484,15 @@ const SchoolIdField = ({ value, editable }: { value: string | null; editable: bo
       <span className="inline-flex items-center gap-1.5">
         <span>{value ? `ID ${value}` : 'No school ID'}</span>
         {editable && (
-          <button
-            type="button"
+          <TextLink
+            className="text-xs"
             onClick={() => {
               setDraft(value ?? '');
               setEditing(true);
             }}
-            className="text-xs font-medium text-sky-600 hover:underline"
           >
             Edit
-          </button>
+          </TextLink>
         )}
       </span>
     );
@@ -734,12 +733,9 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
               />
             )}
             {submitted && !graded && (
-              <Link
-                to={`${base}/assignments/${a.id}`}
-                className="text-xs font-medium text-sky-600 hover:underline"
-              >
+              <TextLink to={`${base}/assignments/${a.id}`} className="text-xs" important>
                 Grade now
-              </Link>
+              </TextLink>
             )}
           </div>
         );
