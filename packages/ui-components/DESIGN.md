@@ -388,19 +388,44 @@ CAPS use.
   icon everywhere (see `.cm-banner` below), color left to the caller via `className` since it has
   to match that banner's own background tint (neutral, error, accent, …) rather than one forced
   color across all of them. `onClick`, `className?`.
-- **`Avatar`** — user avatars, initials or image. `initials`, `src`, `hue` (OKLCH hue, default 285),
-  `size` (default 24). The component always sets size via inline style, which overrides the bare
-  `.avatar` CSS class's own 28px default — use the `size` prop, don't rely on the class alone.
-- **`Breadcrumb`** — topbar breadcrumb trail. `classroomSlug`, `classroomHue?`, `trail`, `action?`.
-  Inline-styled, not yet Tailwind-ified; match its existing look if extending it, don't introduce a
-  third breadcrumb style.
-- **`StatusBadge`** — assignment-status pill in grading/assignment UI specifically; narrow,
-  purpose-built (ported from one screen), not a general status-pill primitive. `state`:
-  `graded`\|`open`\|`upcoming`, `emoji?`, `pct?`. Its "upcoming" state renders `chip chip-ghost`
-  directly (see `StatusChip`/`.chip` above). For a new status chip elsewhere, prefer `StatusChip`
-  or a `.chip` variant over inventing another one-off like this.
-- **`EmojiScale`** — the emoji grading picker. `grades: {emoji,pct,label}[]`, `picked?`, `onPick`.
-  Grading-feature-specific, not a general-purpose control.
+- **`Avatar`** (`packages/ui-components/src/Avatar`) — user avatars, initials or image. Props:
+  `login?`, `image?`, `name?`, `seed?` (overrides the color-hash seed — e.g. so a TA shown beside
+  their own student record doesn't collide-color with themselves), `size?` (default 32),
+  `className?`, `ringClassName?` (ring shown only on an image avatar; default `ring-1 ring-gray-200
+  dark:ring-gray-700`). This is the former `UserAvatar.tsx`'s real look (a hash of login/name/seed
+  into one of 8 named Tailwind fill colors — `pink-500`, `orange-500`, `teal-500`, `indigo-500`,
+  `fuchsia-500`, `green-500`, `blue-500`, `rose-500` — not `oklch`; up to 2 initials, word-boundary
+  filtered so `"Avery (TA)"` reads `"A"` not `"A("`; a broken-image fallback back to initials),
+  ported into the shared component wholesale: `UserAvatar.tsx` had 9 real call sites and the shared
+  `Avatar` had zero, so `UserAvatar`'s behavior won, its file is deleted, and `Avatar`'s API changed
+  to match it — the `initials`/`src`/`hue`(default 285)/`size`(default 24) shape this package
+  shipped before is gone. Left alone on purpose: `QuizChat.tsx`'s own inline avatar helper (wraps
+  antd's `Avatar` with one fixed accent color for a one-person chat bubble, a different job) and
+  `apps/admin`'s own local `Avatar` in `ui.tsx` (consistent with admin's established pattern of
+  re-skinning tokens rather than sharing React components with webapp).
+- **`AvatarStack`** (`apps/webapp/app/components/ui/display/AvatarStack.tsx`, app-local) — a row of
+  overlapping avatars with a trailing "+N" overflow circle. Props: `users` (`{id, login?, name?,
+  avatarUrl?, tooltip?}[]`), `overflow?`, `size?` (default 28); wraps each user's `Avatar` in an
+  antd `Tooltip`, overlapping via negative margins with a hover-to-front z-index trick. Extracted
+  because `AvatarGroup.tsx` (`apps/webapp/app/components/features/teams/`, team member lists) and
+  `RecentViewers.tsx` (`apps/webapp/app/components/features/presence/`, the Notion-style live
+  presence indicator) each built this exact shell independently before — both are now thin wrappers
+  delegating to it (`AvatarGroup` at size 40; its own overlap/stacking look came from matching
+  `RecentViewers`' pre-existing one, not the other way round).
+- **`BreadcrumbTrail`** (`apps/webapp/app/components/ui/links/BreadcrumbTrail.tsx`, app-local,
+  default export) — a page header's "← Back to X" plus a `/`-separated crumb trail, for a list or
+  detail page's own header — not topbar nav. Props: `backLabel`, `onBack`, `items`
+  (`{key, label, to?, className?}[]` — omit `to` for a non-interactive crumb), `action?` (rendered
+  after the trail, e.g. a Published/Draft `Pill`), `className?`. Renders a leading `BackButton` +
+  the crumb chain on ink tokens. Converged 5 of 6 hand-rolled instances across
+  `student.$class.pages_.$pageId`, `student.$class.assignments_.$id`, `admin.$class.pages_.$pageId`,
+  `admin.$class.students_.$login`, `admin.$class.assignments_.$id` onto admin's already-consistent
+  look (two of the six — student pages/assignments — used literal gray plus a chevron icon or a
+  literal `›`, real drift now gone). `PageViewPanel.tsx`'s own 2-level "Home › Current" breadcrumb
+  is deliberately left alone — a different widget, not a 6th duplicate. This package's own, older
+  `Breadcrumb` component (a topbar-style trail with a classroom dot, slug and trailing action slot)
+  is deleted: it had zero real call sites ever, under any implementation — not replaced by
+  `BreadcrumbTrail`, which is an unrelated component built for a different job.
 - **`Callout`** (`CalloutProvider`/`CalloutSlot`/`useCallout`) — **the app's one transient
   notification surface**: toasts, save confirmations, background-job progress. `variant`:
   `success`\|`error`\|`info`\|`progress`. Never build a second toast/snackbar; call
