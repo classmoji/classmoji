@@ -50,7 +50,10 @@ vi.mock('@classmoji/services', () => ({
 }));
 
 vi.mock('../gitRepoAssignment.ts', () => ({ addAssignmentToRepo: vi.fn() }));
-vi.mock('../../helpers/createRepository.ts', () => ({ createRepository: vi.fn() }));
+vi.mock('../../helpers/createRepository.ts', () => ({
+  createOrFindRepository: vi.fn(),
+  setUpRepository: vi.fn(),
+}));
 vi.mock('../../helpers/updateRepository.ts', () => ({ updateRepository: vi.fn() }));
 vi.mock('../autograde.ts', () => ({ provisionAutogradeWorkflowForRepo: vi.fn() }));
 

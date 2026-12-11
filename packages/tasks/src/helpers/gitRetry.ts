@@ -4,9 +4,10 @@
  * Same idea as ./databaseRetry.ts: the project default is a single attempt, and
  * a task opts in by spreading `retryOnGitBlip` into its config. Only a task
  * whose run is safe to repeat should: gh-create_git_repo is, because each
- * attempt reads the student repository first and carries on from wherever the
- * last one stopped (createRepository's `isHalfInitialised` / `resumableMain`),
- * and adding a collaborator twice is a no-op.
+ * attempt finds the repository it claimed through its row, reads it first and
+ * carries on from wherever the last one stopped (setUpRepository's
+ * `isHalfInitialised` / `resumableMain`), and adding a collaborator twice is a
+ * no-op.
  *
  * What counts as a blip comes from real failed runs: git failing to reach
  * github.com, a push dropped halfway, Github answering 5xx, and Octokit errors

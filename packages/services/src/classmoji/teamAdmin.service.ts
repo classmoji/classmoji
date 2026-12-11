@@ -778,15 +778,19 @@ export const renameTeam = async ({
   }
   await assertSlugFree({ classroomId, slug: newSlug, teamId: team.id, currentSlug: team.slug });
 
+  // A team repo's name ends with the team's slug (`<repository slug>-<team
+  // slug>`, or `<repository slug>-<class slug>-<team slug>`): only that last
+  // segment changes, never the same text elsewhere in the name (a repository
+  // or class slug that happens to contain it).
   const oldSuffix = `-${team.slug}`;
   const failed: RepoRenameFailure[] = [];
   const succeeded: { id: string; name: string }[] = [];
 
   const renameQueue = queue<(typeof repositories)[number]>(async repo => {
-    if (!repo.name.includes(oldSuffix)) {
+    if (!repo.name.endsWith(oldSuffix)) {
       return;
     }
-    const newRepoName = repo.name.split(oldSuffix).join(`-${newSlug}`);
+    const newRepoName = `${repo.name.slice(0, -oldSuffix.length)}-${newSlug}`;
     try {
       await gitProvider.updateRepo(reposParent, repo.name, { name: newRepoName });
       succeeded.push({ id: repo.id, name: newRepoName });

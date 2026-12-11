@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const findUniqueMock = vi.fn();
+const findManyMock = vi.fn();
 const createMock = vi.fn();
 const updateMock = vi.fn();
 const countMock = vi.fn();
@@ -9,6 +10,7 @@ vi.mock('@classmoji/database', () => ({
   default: () => ({
     gitRepo: {
       findUnique: findUniqueMock,
+      findMany: findManyMock,
       create: createMock,
       update: updateMock,
       count: countMock,
@@ -16,7 +18,7 @@ vi.mock('@classmoji/database', () => ({
   }),
 }));
 
-const { create, assertReusable, countForRepository, countInClassroom, GitRepoOwnerConflictError } =
+const { claim, storedNames, countForRepository, countInClassroom, GitRepoOwnerConflictError } =
   await import('../gitRepo.service.ts');
 
 describe('gitRepo.countForRepository', () => {
@@ -58,7 +60,18 @@ describe('gitRepo.countForRepository', () => {
   });
 });
 
-describe('gitRepo.create', () => {
+describe('gitRepo.storedNames', () => {
+  it("reads each owner's stored name for one repository in one classroom, nothing more", async () => {
+    findManyMock.mockResolvedValue([]);
+    await storedNames('classroom-1', 'repository-1');
+    expect(findManyMock).toHaveBeenCalledWith({
+      where: { classroom_id: 'classroom-1', repository_id: 'repository-1' },
+      select: { name: true, student_id: true, team_id: true },
+    });
+  });
+});
+
+describe('gitRepo.claim', () => {
   const payload = {
     repositoryId: 'repository-1',
     classroom: { id: 'classroom-1', git_organization: { provider: 'GITHUB' } },
@@ -68,6 +81,8 @@ describe('gitRepo.create', () => {
     providerId: 'github-repo-id',
   };
   const teamPayload = { ...payload, student: null, team: { id: 'team-1' } };
+  const CREATED = { createdNow: true };
+  const FOUND = { createdNow: false };
 
   const row = (overrides: Record<string, unknown> = {}) => ({
     id: 'git-repo-1',
@@ -87,22 +102,29 @@ describe('gitRepo.create', () => {
     updateMock.mockReset();
   });
 
-  it('looks the repo up by its provider id', async () => {
+  it('looks the repo up by its stored provider id (Gitlab: instance-scoped)', async () => {
     findUniqueMock.mockResolvedValue(null);
     createMock.mockResolvedValue(row());
 
-    await create(payload);
+    await claim(
+      {
+        ...payload,
+        classroom: { id: 'classroom-1', git_organization: { provider: 'GITLAB' } },
+        providerId: 'instance-1:77',
+      },
+      CREATED
+    );
 
     expect(findUniqueMock).toHaveBeenCalledWith({
-      where: { provider_provider_id: { provider: 'GITHUB', provider_id: 'github-repo-id' } },
+      where: { provider_provider_id: { provider: 'GITLAB', provider_id: 'instance-1:77' } },
     });
   });
 
-  it('adopts a repo with no row: saves it for this student', async () => {
+  it('saves a repo this run just created for this student', async () => {
     findUniqueMock.mockResolvedValue(null);
     createMock.mockResolvedValue(row());
 
-    await expect(create(payload)).resolves.toEqual(row());
+    await expect(claim(payload, CREATED)).resolves.toEqual(row());
     expect(createMock).toHaveBeenCalledWith({
       data: {
         name: 'assignment-alice',
@@ -117,10 +139,20 @@ describe('gitRepo.create', () => {
     expect(updateMock).not.toHaveBeenCalled();
   });
 
-  it('heals a row of the same owner: returned as it is, never duplicated', async () => {
+  it('never adopts a repo that was already there with no row', async () => {
+    findUniqueMock.mockResolvedValue(null);
+
+    const error = await claim(payload, FOUND).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GitRepoOwnerConflictError);
+    expect(error).toMatchObject({ code: 'GIT_REPO_OWNER_CONFLICT', repoName: 'assignment-alice' });
+    expect(createMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('gives a retry back the row of the same owner, never a second one', async () => {
     findUniqueMock.mockResolvedValue(row());
 
-    await expect(create(payload)).resolves.toEqual(row());
+    await expect(claim(payload, FOUND)).resolves.toEqual(row());
     expect(createMock).not.toHaveBeenCalled();
     expect(updateMock).not.toHaveBeenCalled();
   });
@@ -129,7 +161,7 @@ describe('gitRepo.create', () => {
     findUniqueMock.mockResolvedValue(row({ name: 'old-name' }));
     updateMock.mockResolvedValue(row());
 
-    await expect(create(payload)).resolves.toEqual(row());
+    await expect(claim(payload, FOUND)).resolves.toEqual(row());
     expect(updateMock).toHaveBeenCalledWith({
       where: { id: 'git-repo-1' },
       data: { name: 'assignment-alice' },
@@ -137,10 +169,10 @@ describe('gitRepo.create', () => {
     expect(createMock).not.toHaveBeenCalled();
   });
 
-  it('heals a team row of the same team', async () => {
+  it('gives a team back the row of the same team', async () => {
     findUniqueMock.mockResolvedValue(row({ student_id: null, team_id: 'team-1' }));
 
-    await expect(create(teamPayload)).resolves.toMatchObject({ team_id: 'team-1' });
+    await expect(claim(teamPayload, FOUND)).resolves.toMatchObject({ team_id: 'team-1' });
     expect(createMock).not.toHaveBeenCalled();
     expect(updateMock).not.toHaveBeenCalled();
   });
@@ -151,17 +183,19 @@ describe('gitRepo.create', () => {
     ['another repository', row({ repository_id: 'repository-2' }), payload],
     ['another team', row({ student_id: null, team_id: 'team-2' }), teamPayload],
     ['a team, asked for a student', row({ student_id: null, team_id: 'team-1' }), payload],
+    ['a student, asked for a team', row(), teamPayload],
   ])('refuses a row of %s and changes nothing', async (_label, existing, request) => {
-    findUniqueMock.mockResolvedValue(existing);
-
-    const error = await create(request).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(GitRepoOwnerConflictError);
-    expect(error).toMatchObject({ code: 'GIT_REPO_OWNER_CONFLICT', repoName: 'assignment-alice' });
+    for (const how of [FOUND, CREATED]) {
+      findUniqueMock.mockResolvedValue(existing);
+      const error = await claim(request, how).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(GitRepoOwnerConflictError);
+      expect(error).toMatchObject({ code: 'GIT_REPO_OWNER_CONFLICT' });
+    }
     expect(createMock).not.toHaveBeenCalled();
     expect(updateMock).not.toHaveBeenCalled();
   });
 
-  it('decides a row a concurrent run saved first by the same rule', async () => {
+  it('decides a row another run saved first by the same rule', async () => {
     const uniqueViolation = Object.assign(new Error('Unique constraint failed'), {
       code: 'P2002',
     });
@@ -169,13 +203,13 @@ describe('gitRepo.create', () => {
 
     // Saved for this same student: returned.
     findUniqueMock.mockResolvedValueOnce(null).mockResolvedValueOnce(row());
-    await expect(create(payload)).resolves.toEqual(row());
+    await expect(claim(payload, CREATED)).resolves.toEqual(row());
 
-    // Saved for another student: refused.
+    // Saved for another student: refused, and that row is left as it is.
     findUniqueMock
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(row({ student_id: 'student-2' }));
-    await expect(create(payload)).rejects.toBeInstanceOf(GitRepoOwnerConflictError);
+    await expect(claim(payload, CREATED)).rejects.toBeInstanceOf(GitRepoOwnerConflictError);
     expect(updateMock).not.toHaveBeenCalled();
   });
 
@@ -184,52 +218,6 @@ describe('gitRepo.create', () => {
     const fkViolation = Object.assign(new Error('Foreign key'), { code: 'P2003' });
     createMock.mockRejectedValue(fkViolation);
 
-    await expect(create(payload)).rejects.toBe(fkViolation);
-  });
-});
-
-describe('gitRepo.assertReusable', () => {
-  const payload = {
-    repositoryId: 'repository-1',
-    classroom: { id: 'classroom-1', git_organization: { provider: 'GITLAB' } },
-    repoName: 'lab-1-team-a',
-    student: null,
-    team: { id: 'team-1' },
-    providerId: 'instance-1:77',
-  };
-  const owned = (overrides: Record<string, unknown> = {}) => ({
-    classroom_id: 'classroom-1',
-    repository_id: 'repository-1',
-    student_id: null,
-    team_id: 'team-1',
-    ...overrides,
-  });
-
-  beforeEach(() => findUniqueMock.mockReset());
-
-  it('allows a repo with no row (adopted), looked up by its stored id', async () => {
-    findUniqueMock.mockResolvedValue(null);
-    await expect(assertReusable(payload)).resolves.toBeUndefined();
-    expect(findUniqueMock).toHaveBeenCalledWith({
-      where: { provider_provider_id: { provider: 'GITLAB', provider_id: 'instance-1:77' } },
-    });
-  });
-
-  it('allows a row of the same owner (healed)', async () => {
-    findUniqueMock.mockResolvedValue(owned());
-    await expect(assertReusable(payload)).resolves.toBeUndefined();
-  });
-
-  it.each([
-    ['another team', owned({ team_id: 'team-2' })],
-    ['another classroom', owned({ classroom_id: 'classroom-2' })],
-    ['another repository', owned({ repository_id: 'repository-2' })],
-    ['a student', owned({ team_id: null, student_id: 'student-1' })],
-  ])('refuses a row of %s', async (_label, existing) => {
-    findUniqueMock.mockResolvedValue(existing);
-    await expect(assertReusable(payload)).rejects.toMatchObject({
-      code: 'GIT_REPO_OWNER_CONFLICT',
-      repoName: 'lab-1-team-a',
-    });
+    await expect(claim(payload, CREATED)).rejects.toBe(fkViolation);
   });
 });

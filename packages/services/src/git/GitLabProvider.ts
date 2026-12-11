@@ -167,8 +167,8 @@ export class GitLabProvider extends GitProvider {
    * {@link GitLabProvider.request}, but throws on a non-2xx response.
    *
    * The error carries `status`, like Octokit's, because shared callers branch
-   * on it (`ensureClassroomTeam` creates on 404, `createRepository` adopts on
-   * 422). GitLab reports a taken name as 400 "has already been taken"; that is
+   * on it (`ensureClassroomTeam` creates on 404, `createOrFindRepository`
+   * looks the project up on 422). GitLab reports a taken name as 400 "has already been taken"; that is
    * surfaced as 422, Github's status for the same condition.
    */
   async api(path: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {

@@ -28,6 +28,31 @@ export function classroomContentRepoName({
 /** GitHub caps repository names at 100 characters. */
 export const GITHUB_REPO_NAME_MAX = 100;
 
+/** Gitlab caps a project path at 255 characters. */
+export const GITLAB_PROJECT_PATH_MAX = 255;
+
+/** The longest repository name (on Gitlab, project path) the provider accepts. */
+export const repoNameMax = (isGitLab: boolean): number =>
+  isGitLab ? GITLAB_PROJECT_PATH_MAX : GITHUB_REPO_NAME_MAX;
+
+/**
+ * The name a student or team repo takes when its usual one
+ * (`<repository slug>-<login, Gitlab username or team slug>`) is not free in
+ * the organization: the classroom's slug goes in between, so another class's
+ * repo of the same name (a student retaking the course, two classes sharing an
+ * organization) never blocks it. Lowercased on Gitlab, whose project paths
+ * are. It may exceed `repoNameMax`; the caller checks.
+ */
+export const classSpecificRepoName = (
+  repositorySlug: string,
+  classroomSlug: string,
+  ownerPart: string,
+  isGitLab: boolean
+): string => {
+  const name = `${repositorySlug}-${classroomSlug}-${ownerPart}`;
+  return isGitLab ? name.toLowerCase() : name;
+};
+
 /**
  * Default content repo name for a NEW classroom: `content-{namespace}`.
  *

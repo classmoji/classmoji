@@ -301,11 +301,11 @@ const REASON_COPY = (label: string): Record<string, { title: string; fix?: strin
   },
   repo_name_taken: {
     title: 'Name already in use',
-    fix: 'Other students, teams or classes hold every name this repository could take.',
+    fix: `Every name it could take is already a repository in ${label} that is not theirs. If one is an unused leftover, delete it there, then Sync.`,
   },
   repo_name_too_long: {
     title: 'Name too long',
-    fix: `Its name is taken, and the class-specific one is too long for ${label}.`,
+    fix: `Its name is already a repository in ${label} that is not theirs, and the class-specific one is too long. If that repository is an unused leftover, delete it there, then Sync.`,
   },
   timed_out: { title: 'Took too long' },
   unknown: { title: 'Something went wrong' },

@@ -22,14 +22,15 @@ interface RepositoryCreatePayload {
 }
 
 /**
- * A repo on the git provider whose row already belongs to another classroom,
- * repository, student or team. Matched by `code` where the class is not
- * imported (packages/tasks).
+ * A repo on the git provider that this student or team may not claim: its row
+ * belongs to another classroom, repository, student or team, or it was already
+ * there with no row. Matched by `code` where the class is not imported
+ * (packages/tasks).
  */
 export class GitRepoOwnerConflictError extends Error {
   readonly code = 'GIT_REPO_OWNER_CONFLICT';
   constructor(readonly repoName: string) {
-    super(`${repoName} already belongs to another student, team or classroom`);
+    super(`${repoName} is not this student's or team's repo in Classmoji`);
     this.name = 'GitRepoOwnerConflictError';
   }
 }
@@ -63,27 +64,22 @@ const findByProviderId = ({ classroom, providerId }: RepositoryCreatePayload) =>
   });
 
 /**
- * Refuses (GitRepoOwnerConflictError) a repo whose row belongs to another
- * classroom, repository, student or team. A repo with no row, or a row of the
- * same owner, may be reused: a retry, or a run stopped between creating the
- * repo and saving its row.
+ * Claims a repo on the git provider for this student or team, before anything
+ * is pushed to it or shared from it: the row is written (or found) here, and
+ * only a claimed repo is set up.
+ *
+ * - A repo this run just created (`createdNow`) gets its row.
+ * - A repo that was already there is this owner's only if its row already
+ *   is: a retry, or a re-run, which gets that row back (its name healed).
+ * - Anything else is refused (GitRepoOwnerConflictError) and left as it is:
+ *   a row of another classroom, repository, student or team is never moved,
+ *   and a repo with no row (another class's run part-way, or one Classmoji
+ *   did not make) is never adopted.
  */
-export const assertReusable = async (payload: RepositoryCreatePayload): Promise<void> => {
-  const existing = await findByProviderId(payload);
-  if (existing && !isSameOwner(existing, ownerOf(payload))) {
-    throw new GitRepoOwnerConflictError(payload.repoName);
-  }
-};
-
-/**
- * The row for a repo that now exists on the git provider. A repo can exist
- * before its row (a retry, a Sync, a run stopped after creating it), so an
- * existing row of the same owner is returned (its name healed), never
- * duplicated. A row is never moved to another owner: one of another
- * classroom, repository, student or team is refused (GitRepoOwnerConflictError)
- * and left as it is.
- */
-export const create = async (payload: RepositoryCreatePayload) => {
+export const claim = async (
+  payload: RepositoryCreatePayload,
+  { createdNow }: { createdNow: boolean }
+) => {
   const { repoName, providerId } = payload;
   const provider = payload.classroom.git_organization.provider as GitProvider;
   const owner = ownerOf(payload);
@@ -94,6 +90,7 @@ export const create = async (payload: RepositoryCreatePayload) => {
     if (existing.name === repoName) return existing;
     return getPrisma().gitRepo.update({ where: { id: existing.id }, data: { name: repoName } });
   }
+  if (!createdNow) throw new GitRepoOwnerConflictError(repoName);
 
   try {
     return await getPrisma().gitRepo.create({
@@ -228,6 +225,17 @@ export const findByRepository = async (
     )
   );
 };
+
+/**
+ * The name each student or team holds a repo under, for a repository in a
+ * classroom: a re-run creates under the stored name (it may be the
+ * class-specific one), never a second repo under the usual one.
+ */
+export const storedNames = (classroomId: string, repositoryId: string) =>
+  getPrisma().gitRepo.findMany({
+    where: { classroom_id: classroomId, repository_id: repositoryId },
+    select: { name: true, student_id: true, team_id: true },
+  });
 
 export const findMany = async (query: Prisma.GitRepoWhereInput) => {
   return withLogins(

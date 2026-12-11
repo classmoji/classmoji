@@ -81,40 +81,46 @@ export const repositoryDeletedMessage = (title: string, repoName: string): strin
   `so it was not saved. If ${repoName} exists in the Git organization, it can be deleted there.`;
 
 /**
- * The repo of that name is, in Classmoji, another student's, team's or
- * classroom's (`GitRepoOwnerConflictError` in the gitRepo service), matched by
- * code (the class isn't imported here).
+ * The repo of that name may not be claimed for this student or team: its row
+ * is another owner's, or it has none (`GitRepoOwnerConflictError` in the
+ * gitRepo service), matched by code (the class isn't imported here).
  */
 export const isRepoOwnerConflict = (error: unknown): boolean =>
   typeof error === 'object' &&
   error !== null &&
   (error as { code?: unknown }).code === 'GIT_REPO_OWNER_CONFLICT';
 
+/** Who may hold a repo that is not this student's or team's, in the messages below. */
+const NOT_THEIRS =
+  "another student's, team's or class's in Classmoji, or one Classmoji has no record of";
+
 /**
  * What to tell the instructor when every name tried for the repo (the usual
- * one, then the class-specific one) is already another owner's repo.
+ * one, then the class-specific one; or the stored one alone) is already a
+ * repo this student or team may not use.
  */
 export const repoNameTakenMessage = (repoNames: string[]): string =>
   repoNames.length > 1
-    ? `${repoNames.join(' and ')} already exist and belong to other students, teams or ` +
-      `classrooms in Classmoji, so neither was used and both stay with their owners. ` +
-      `Run Sync once one of those names is free in the organization.`
-    : `${repoNames[0]} already exists and belongs to another student, team or classroom in ` +
-      `Classmoji, so it was not used and stays with its owner. Run Sync once the name is ` +
-      `free in the organization.`;
+    ? `${repoNames.join(' and ')} are already repositories in the organization that are not ` +
+      `this student's or team's (${NOT_THEIRS}), so neither was used or changed. If one of ` +
+      `them is an unused leftover, delete it in the organization, then run Sync.`
+    : `${repoNames[0]} is already a repository in the organization that is not this ` +
+      `student's or team's (${NOT_THEIRS}), so it was not used or changed. If it is an ` +
+      `unused leftover, delete it in the organization, then run Sync.`;
 
 /**
- * What to tell the instructor when the usual name is another owner's repo and
- * the class-specific one is longer than the provider accepts.
+ * What to tell the instructor when the usual name is not free and the
+ * class-specific one is longer than the provider accepts.
  */
 export const repoNameTooLongMessage = (
   repoName: string,
   fallbackRepoName: string,
   limit: number
 ): string =>
-  `${repoName} already exists and belongs to another student, team or classroom in ` +
-  `Classmoji, and the class-specific name ${fallbackRepoName} is longer than the ${limit} ` +
-  `characters allowed, so the repository was not created.`;
+  `${repoName} is already a repository in the organization that is not this student's or ` +
+  `team's (${NOT_THEIRS}), and the class-specific name ${fallbackRepoName} is longer than ` +
+  `the ${limit} characters allowed, so nothing was created. If ${repoName} is an unused ` +
+  `leftover, delete it in the organization, then run Sync.`;
 
 /** What to tell the instructor when a repository's template cannot be read. */
 export const templateNotFoundMessage = (template: string): string =>

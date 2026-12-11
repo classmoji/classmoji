@@ -256,33 +256,29 @@ const isAlreadyExistsError = (error: unknown): error is { status: number; messag
   return typeof error === 'object' && error !== null && 'status' in error;
 };
 
-export interface CreateRepositoryChecks {
-  /**
-   * Called with the provider's id of a repository that already had this name,
-   * before anything touches it. It throws to leave that repository alone (its
-   * row belongs to another owner); otherwise the repository is reused.
-   */
-  beforeReuse: (existingRepoId: string) => Promise<void>;
-}
-
-export const createRepository = async (
-  payload: CreateRepositoryPayload,
-  { beforeReuse }: CreateRepositoryChecks
-): Promise<string> => {
-  const { classroom, repoName, templateOwner, templateRepo, organizationGithubPlan } = payload;
+/**
+ * Creates the repo on the provider or, when the name is taken there, finds the
+ * repo that holds it. Nothing is pushed to it and nobody is added to it:
+ * whether a repo that was already there may be set up for this student or team
+ * is the workflow's to decide (it claims the repo's row first), so `existed`
+ * says which it was.
+ */
+export const createOrFindRepository = async ({
+  classroom,
+  repoName,
+}: Pick<CreateRepositoryPayload, 'classroom' | 'repoName'>): Promise<{
+  id: string;
+  existed: boolean;
+}> => {
   const gitProvider = getGitProvider(classroom.git_organization);
-  // The org on Github; the class subgroup on GitLab. Named for the Github case
-  // it started as, since every call below takes it as the repo owner.
   const gitOrgLogin = repoNamespace(classroom);
-
   if (!gitOrgLogin) {
     throw new Error('Missing Git organization login');
   }
 
-  let repoId: string;
   try {
     const { id } = await gitProvider.createRepository(gitOrgLogin, repoName);
-    repoId = id;
+    return { id, existed: false };
   } catch (error: unknown) {
     if (
       isAlreadyExistsError(error) &&
@@ -293,12 +289,26 @@ export const createRepository = async (
     ) {
       logger.info(`GitRepo ${gitOrgLogin}/${repoName} already exists, fetching existing repo`);
       const existingRepo = await gitProvider.getRepository(gitOrgLogin, repoName);
-      // Before the set-up below can push to it or anyone is added to it.
-      await beforeReuse(existingRepo.id);
-      repoId = existingRepo.id;
-    } else {
-      throw error;
+      return { id: existingRepo.id, existed: true };
     }
+    throw error;
+  }
+};
+
+/**
+ * Copies the template into a repo the workflow has claimed, and sets up its
+ * branches and Feedback pull request. Safe to repeat: a repo a previous run
+ * set up, or left part-way, is finished or left as it is, never rewritten.
+ */
+export const setUpRepository = async (payload: CreateRepositoryPayload): Promise<void> => {
+  const { classroom, repoName, templateOwner, templateRepo, organizationGithubPlan } = payload;
+  const gitProvider = getGitProvider(classroom.git_organization);
+  // The org on Github; the class subgroup on GitLab. Named for the Github case
+  // it started as, since every call below takes it as the repo owner.
+  const gitOrgLogin = repoNamespace(classroom);
+
+  if (!gitOrgLogin) {
+    throw new Error('Missing Git organization login');
   }
 
   // Minted by this run rather than handed down in the payload: a token lasts
@@ -338,12 +348,12 @@ export const createRepository = async (
       fs.rmSync(localPath, { recursive: true, force: true });
     }
 
-    // Safety guard: only initialize a repo that is still empty. A repo can
-    // exist on GitHub without a DB row (a previous run failed partway), and
-    // Sync will route it back through here — but if it already has branches it
-    // may contain student work, and the force-push below would destroy it.
-    // Skip template initialization and let the rest of the workflow heal the
-    // DB row / collaborators instead. Two exceptions. A lone `main` holding
+    // Safety guard: only initialize a repo that is still empty. A repo this
+    // student or team already holds comes back through here on a retry or a
+    // re-run, and if it already has branches it may contain student work,
+    // which the force-push below would destroy. Skip template initialization
+    // and let the rest of the workflow heal the collaborators and assignments
+    // instead. Two exceptions. A lone `main` holding
     // part of the template's own history (checked once `main` exists locally,
     // below): a large template is pushed in parts, and a run that stopped
     // between them is resumed rather than left half-copied. And `main` plus
@@ -355,12 +365,12 @@ export const createRepository = async (
     const heads = parseRemoteHeads(remoteHeads);
     if (isHalfInitialised(heads)) {
       await finishHalfInitialisedRepo(setupTarget, { studentRepoUrl, localPath, heads });
-      return repoId;
+      return;
     }
     if (hasAllSetupBranches(heads)) {
       logger.info(`${gitOrgLogin}/${repoName} has all its branches; making sure set-up finished`);
       await finishSetupSteps(setupTarget);
-      return repoId;
+      return;
     }
     const resumableMain = heads.size === 1 ? (heads.get('main') ?? null) : null;
     if (remoteHeads.trim().length > 0 && !resumableMain) {
@@ -368,7 +378,7 @@ export const createRepository = async (
         `${gitOrgLogin}/${repoName} already has branches — skipping template initialization to avoid overwriting existing work`,
         { remoteHeads }
       );
-      return repoId;
+      return;
     }
 
     // Only the template's default branch is pushed, so only it is fetched.
@@ -426,7 +436,7 @@ export const createRepository = async (
         `${gitOrgLogin}/${repoName} already has a main branch that is not the template's — skipping template initialization to avoid overwriting existing work`,
         { remoteHeads }
       );
-      return repoId;
+      return;
     }
     if (resumableMain) {
       logger.info(`Resuming the template copy into ${gitOrgLogin}/${repoName}`, {
@@ -456,8 +466,6 @@ export const createRepository = async (
     await pushUpdatesBranch(repoGit, setupTarget);
 
     logger.info(`Successfully initialized ${gitOrgLogin}/${repoName} from template`);
-
-    return repoId;
   } finally {
     if (fs.existsSync(localPath)) {
       fs.rmSync(localPath, { recursive: true, force: true });

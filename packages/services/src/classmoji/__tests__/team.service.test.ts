@@ -688,6 +688,39 @@ describe('teamAdmin.renameTeam', () => {
     expect(result.failed).toEqual([{ name: 'hw2-blue-team', error: 'provider_error' }]);
   });
 
+  it('renames only the trailing team segment of a repo name', async () => {
+    teamFindByIdWithRepositories.mockResolvedValue({
+      git_repos: [
+        // The repository's slug contains the team's slug too.
+        { id: 'r1', name: 'blue-team-lab-blue-team' },
+        // A class-specific name: the class slug sits before the team's.
+        { id: 'r2', name: 'lab-cs1-blue-team-blue-team' },
+        // The slug inside the name, but not at its end: not this team's.
+        { id: 'r3', name: 'lab-blue-team-x' },
+      ],
+    });
+    updateRepo.mockResolvedValue({});
+
+    const result = await teamAdmin.renameTeam({
+      actor: null,
+      classroomId: 'class-1',
+      slugOrId: 'blue-team',
+      newName: 'Green Team',
+    });
+
+    expect(updateRepo).toHaveBeenCalledTimes(2);
+    expect(updateRepo).toHaveBeenNthCalledWith(1, 'cs1-org', 'blue-team-lab-blue-team', {
+      name: 'blue-team-lab-green-team',
+    });
+    expect(updateRepo).toHaveBeenNthCalledWith(2, 'cs1-org', 'lab-cs1-blue-team-blue-team', {
+      name: 'lab-cs1-blue-team-green-team',
+    });
+    expect(result.renamedRepos).toEqual([
+      'blue-team-lab-green-team',
+      'lab-cs1-blue-team-green-team',
+    ]);
+  });
+
   it('refuses a reserved authoritative slug and puts the provider name back', async () => {
     // Predicted: 'cs1-25f-students!' — not reserved. GitHub: 'cs1-25f-students'.
     updateTeam.mockResolvedValue({ id: 7, slug: 'cs1-25f-students', name: 'CS1-25F Students!' });

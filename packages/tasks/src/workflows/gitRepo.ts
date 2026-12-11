@@ -7,9 +7,10 @@ import {
   type GitLabProvider,
 } from '@classmoji/services';
 import {
-  GITHUB_REPO_NAME_MAX,
+  classSpecificRepoName,
   gitTerms,
   releasedToRepos,
+  repoNameMax,
   studentReposDue,
   titleToIdentifier,
   resolveTemplateRef,
@@ -19,7 +20,11 @@ import {
 } from '@classmoji/utils';
 import { addAssignmentToRepo } from './gitRepoAssignment.ts';
 import { updateRepository, type UpdateRepositoryPayload } from '../helpers/updateRepository.ts';
-import { createRepository, type CreateRepositoryPayload } from '../helpers/createRepository.ts';
+import {
+  createOrFindRepository,
+  setUpRepository,
+  type CreateRepositoryPayload,
+} from '../helpers/createRepository.ts';
 import { provisionAutogradeWorkflowForRepo } from './autograde.ts';
 import { reportFailureReason, reportStatus } from '../helpers/progress.ts';
 import { publishAssignment } from '../helpers/publishAssignment.ts';
@@ -136,13 +141,14 @@ interface StandardCreateRepositoryTaskPayload extends Omit<CreateRepositoryPaylo
   provisionOnly?: boolean;
   /**
    * The class-specific name (`classSpecificRepoName`) to create the repo under
-   * when `repoName` is another owner's repo in the organization. Absent when
-   * the student or team already has a row here: its stored name is `repoName`.
+   * when `repoName` is not free for this student or team (`gitRepo.claim`).
+   * Absent when the student or team already has a row here: its stored name
+   * is `repoName`.
    */
   fallbackRepoName?: string;
   /**
    * Ignored and dropped. Runs queued before each run minted its own token
-   * still carry one, possibly expired; createRepository mints a fresh one.
+   * still carry one, possibly expired; setUpRepository mints a fresh one.
    */
   token?: string;
 }
@@ -168,10 +174,6 @@ interface AddCollaboratorsToRepoTaskPayload {
   repoName: string;
   student?: StudentRecord;
   team?: TeamRecord;
-}
-
-interface CreateRepoInDatabaseTaskPayload extends StandardCreateRepositoryTaskPayload {
-  repoId: string;
 }
 
 interface CreateProjectForRepoTaskPayload {
@@ -319,11 +321,7 @@ export const createRepositoriesTask = task({
     // A student or team that already has a repo here keeps the name stored in
     // its row (it may be the class-specific one), so a re-run heals that repo
     // and never makes a second one under the usual name.
-    const existingRepos: Array<{
-      name: string;
-      student_id: string | null;
-      team_id: string | null;
-    }> = await ClassmojiService.gitRepo.findByRepository(classroom.slug, repository.id);
+    const existingRepos = await ClassmojiService.gitRepo.storedNames(classroom.id, repository.id);
     const storedNameFor = (owner: { student?: StudentRecord; team?: TeamRecord }) =>
       existingRepos.find(row =>
         owner.student ? row.student_id === owner.student.id : row.team_id === owner.team?.id
@@ -447,14 +445,12 @@ export const createRepositoryTask = task({
   // not enough for it. Normal templates finish in seconds either way.
   maxDuration: 3600,
   // A Github or network blip (a push dropped, github.com unreachable, a 5xx)
-  // retries with backoff; anything else still fails once. Safe to repeat:
-  // createRepository resumes a half-made repository.
+  // retries with backoff; anything else still fails once. Safe to repeat: the
+  // repo this run claimed is found again through its row, and setUpRepository
+  // resumes a half-made one.
   ...retryOnGitBlip,
   // eslint-disable-next-line no-unused-vars -- pre-existing, kept as found when lint moved to oxlint
   run: async (payload: CreateRepositoryTaskPayload, { ctx }: RepositoryTaskContext) => {
-    // The names found to be another owner's repo, for the failure message.
-    const takenNames: string[] = [];
-    let currentRepoName = payload.repoName;
     try {
       // NOTE: this branch rebuilds the standard payload field-by-field and so
       // silently DROPS `provisionOnly` — a legacy payload always normalizes to
@@ -512,12 +508,14 @@ export const createRepositoryTask = task({
 
       await reportStatus(`Creating ${normalizedPayload.repoName}`);
 
-      // Under the usual name, or the class-specific one when the usual name is
-      // another owner's repo; from here on the payload carries the name used.
-      const created = await createUnderFreeName(normalizedPayload, takenNames);
-      normalizedPayload = created.payload;
-      currentRepoName = normalizedPayload.repoName;
-      const repoId = storedRepoId(classroom, created.providerRepoId);
+      // Created and claimed under the usual name, or the class-specific one when
+      // the usual name is not free; from here on the payload carries the name
+      // used. Nothing below runs on a repo this run has not claimed.
+      const claimed = await createAndClaim(normalizedPayload);
+      normalizedPayload = claimed.payload;
+      const studentRepo = claimed.row;
+
+      await setUpRepository(normalizedPayload);
 
       // GitLab: pushes reach Classmoji through a project hook (Github's come
       // through the App). Added after the template setup pushes above, so
@@ -568,20 +566,6 @@ export const createRepositoryTask = task({
       await reportStatus(`Giving ${who} access`);
       // Without this the student has a repo they can't open; fail the run.
       await addCollaboratorsToRepo(normalizedPayload);
-
-      await reportStatus(`Saving ${normalizedPayload.repoName}`);
-      // Retried on a database blip.
-      // The repository row can still go away between the check above and here;
-      // its foreign key then refuses the write, and no retry changes that.
-      const studentRepo = await withDatabaseRetry(() =>
-        createRepoInDatabase({ ...normalizedPayload, repoId })
-      ).catch(async (error: unknown) => {
-        if (!isForeignKeyViolation(error)) throw error;
-        await reportFailureReason('repository_deleted');
-        throw new AbortTaskRunError(
-          repositoryDeletedMessage(normalizedPayload.repository.title, normalizedPayload.repoName)
-        );
-      });
 
       if (
         normalizedPayload.repository.type === 'GROUP' &&
@@ -643,16 +627,6 @@ export const createRepositoryTask = task({
       }
     } catch (error: unknown) {
       logger.error('Error creating gitRepo', { error });
-      // Every name tried is another owner's repository: nothing of theirs was
-      // changed, and no retry changes that.
-      if (isRepoOwnerConflict(error)) {
-        await reportFailureReason('repo_name_taken');
-        throw new AbortTaskRunError(
-          repoNameTakenMessage(
-            takenNames.includes(currentRepoName) ? takenNames : [...takenNames, currentRepoName]
-          )
-        );
-      }
       // The template is gone or unreadable: the instructor's to fix, and no
       // retry changes it. Only when git named the template: the student
       // repository can be "not found" too, just after it was created.
@@ -808,80 +782,6 @@ export const addCollaboratorsToRepoTask = task({
   run: addCollaboratorsToRepo,
 });
 
-/** The longest repository name each provider accepts (on Gitlab, a project path). */
-const MAX_REPO_NAME_LENGTH: Record<string, number> = {
-  GITHUB: GITHUB_REPO_NAME_MAX,
-  GITLAB: 255,
-};
-
-/**
- * The name a student or team repo takes when its usual one
- * (`<repository slug>-<login, Gitlab username or team slug>`) is another
- * owner's repo in the organization: the classroom's slug goes in between, so
- * another class's repo of the same name (a student retaking the course, two
- * classes sharing an organization) never blocks it. Lowercased on Gitlab, whose
- * project paths are.
- */
-export const classSpecificRepoName = (
-  repositorySlug: string,
-  classroomSlug: string,
-  ownerPart: string,
-  lowercase: boolean
-): string => {
-  const name = `${repositorySlug}-${classroomSlug}-${ownerPart}`;
-  return lowercase ? name.toLowerCase() : name;
-};
-
-/**
- * Creates (or reuses) the repo under `payload.repoName`; when that name is
- * another owner's repo, under `payload.fallbackRepoName` instead. Each name
- * found to be another owner's goes into `takenNames`. Returns the payload
- * carrying the name used, and the provider's id of the repo.
- */
-const createUnderFreeName = async (
-  payload: StandardCreateRepositoryTaskPayload,
-  takenNames: string[]
-): Promise<{ payload: StandardCreateRepositoryTaskPayload; providerRepoId: string }> => {
-  const { classroom } = payload;
-  // A repo of the name that already exists is reused only while its row is
-  // missing or belongs to this same student or team, in this repository and
-  // classroom; any other owner's is left alone.
-  const createUnder = async (target: StandardCreateRepositoryTaskPayload) => {
-    try {
-      return await createRepository(target, {
-        beforeReuse: existingRepoId =>
-          withDatabaseRetry(() =>
-            ClassmojiService.gitRepo.assertReusable(
-              gitRepoRecord(target, storedRepoId(classroom, existingRepoId))
-            )
-          ),
-      });
-    } catch (error: unknown) {
-      if (isRepoOwnerConflict(error)) takenNames.push(target.repoName);
-      throw error;
-    }
-  };
-
-  try {
-    return { payload, providerRepoId: await createUnder(payload) };
-  } catch (error: unknown) {
-    const fallback = payload.fallbackRepoName;
-    if (!isRepoOwnerConflict(error) || !fallback) throw error;
-    const limit = MAX_REPO_NAME_LENGTH[classroom.git_organization.provider] ?? GITHUB_REPO_NAME_MAX;
-    if (fallback.length > limit) {
-      await reportFailureReason('repo_name_too_long');
-      throw new AbortTaskRunError(repoNameTooLongMessage(payload.repoName, fallback, limit));
-    }
-    logger.info('Repo name is another owner’s repo; using the class-specific name', {
-      repoName: payload.repoName,
-      fallbackRepoName: fallback,
-    });
-    await reportStatus(`Creating ${fallback}`);
-    const target = { ...payload, repoName: fallback, fallbackRepoName: undefined };
-    return { payload: target, providerRepoId: await createUnder(target) };
-  }
-};
-
 /** A self-managed GitLab's project ids are stored instance-scoped. */
 const storedRepoId = (classroom: ClassroomRecord, providerRepoId: string): string =>
   classroom.git_organization.provider === 'GITLAB'
@@ -890,7 +790,7 @@ const storedRepoId = (classroom: ClassroomRecord, providerRepoId: string): strin
 
 /**
  * Who a repo's row is for: the student of an individual repository, the team
- * of a team one. The reuse check and the write read the same record.
+ * of a team one.
  */
 const gitRepoRecord = (payload: StandardCreateRepositoryTaskPayload, providerId: string) => {
   const isIndividualModule = payload.repository.type === 'INDIVIDUAL';
@@ -904,13 +804,68 @@ const gitRepoRecord = (payload: StandardCreateRepositoryTaskPayload, providerId:
   };
 };
 
-/** The Classmoji row for a repo that now exists on the git provider. */
-export const createRepoInDatabase = async (payload: CreateRepoInDatabaseTaskPayload) => {
+/**
+ * Creates the repo under `payload.repoName` (or finds it there) and claims its
+ * row for this student or team (`gitRepo.claim`), before anything is pushed
+ * to it or shared from it. When the name is not free for them (another
+ * owner's row, or a repo with no row), the same is done under
+ * `payload.fallbackRepoName`. When no name is free, or the class-specific one
+ * is too long, the run ends here (AbortTaskRunError) with the reason: nothing
+ * of the repos found was changed, and no retry changes that.
+ *
+ * Returns the payload carrying the name used, and the claimed row.
+ */
+const createAndClaim = async (payload: StandardCreateRepositoryTaskPayload) => {
+  const { classroom } = payload;
+
+  const claimUnder = async (target: StandardCreateRepositoryTaskPayload) => {
+    const { id, existed } = await createOrFindRepository(target);
+    // Retried on a database blip. The repository row can go away between the
+    // check before the create and here; its foreign key then refuses the
+    // write, and no retry changes that.
+    return withDatabaseRetry(() =>
+      ClassmojiService.gitRepo.claim(gitRepoRecord(target, storedRepoId(classroom, id)), {
+        createdNow: !existed,
+      })
+    ).catch(async (error: unknown) => {
+      if (!isForeignKeyViolation(error)) throw error;
+      await reportFailureReason('repository_deleted');
+      throw new AbortTaskRunError(
+        repositoryDeletedMessage(target.repository.title, target.repoName)
+      );
+    });
+  };
+
+  const noFreeName = async (repoNames: string[]) => {
+    await reportFailureReason('repo_name_taken');
+    return new AbortTaskRunError(repoNameTakenMessage(repoNames));
+  };
+
   try {
-    return await ClassmojiService.gitRepo.create(gitRepoRecord(payload, payload.repoId));
+    return { payload, row: await claimUnder(payload) };
   } catch (error: unknown) {
-    console.error('Error creating gitRepo in database', error);
-    throw error;
+    if (!isRepoOwnerConflict(error)) throw error;
+  }
+
+  const fallback = payload.fallbackRepoName;
+  if (!fallback) throw await noFreeName([payload.repoName]);
+  const limit = repoNameMax(classroom.git_organization.provider === 'GITLAB');
+  if (fallback.length > limit) {
+    await reportFailureReason('repo_name_too_long');
+    throw new AbortTaskRunError(repoNameTooLongMessage(payload.repoName, fallback, limit));
+  }
+
+  logger.info('Repo name is not free for this owner; using the class-specific name', {
+    repoName: payload.repoName,
+    fallbackRepoName: fallback,
+  });
+  await reportStatus(`Creating ${fallback}`);
+  const target = { ...payload, repoName: fallback, fallbackRepoName: undefined };
+  try {
+    return { payload: target, row: await claimUnder(target) };
+  } catch (error: unknown) {
+    if (!isRepoOwnerConflict(error)) throw error;
+    throw await noFreeName([payload.repoName, fallback]);
   }
 };
 
