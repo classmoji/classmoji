@@ -54,11 +54,11 @@ import AskMojiHost from '~/components/askMoji/AskMojiHost.tsx';
 import { pageTitle, pageViewing } from '~/components/askMoji/askMojiProtocol.ts';
 
 /**
- * Index route: displays different views based on user role.
+ * A classroom's pages layout. The pages it lists depend on the reader's role:
  *
- * - Admin/Teacher → AdminDashboard (all pages, including drafts)
- * - Student/Assistant → StudentPageList (published pages)
- * - Unauthenticated → PublicLanding (public pages only) or redirect
+ * - Owner/Teacher → every page, drafts included
+ * - Student/Assistant → the published pages
+ * - Anyone else → the published public pages
  */
 export const loader = async ({
   params,

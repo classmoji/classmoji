@@ -382,7 +382,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       setCurrent(previous => ({ pageId: nav.pageId, title: nav.title || previous.title }));
       // Another page, opened by a link inside the editor: this route follows it,
       // so its loader reloads the header (status, dates) for that
-      // page. Without it the status control kept changing the page first opened.
+      // page, and the status control changes the page on screen.
       if (nav.pageId !== pageIdRef.current) {
         navigatedInFrame.current = nav.pageId;
         navigate(`${listPath}/${nav.pageId}`);

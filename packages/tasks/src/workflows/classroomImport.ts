@@ -1182,8 +1182,6 @@ export async function importPageRows({
               is_draft: true,
               is_public: false,
               width: page.width,
-              show_in_student_menu: page.show_in_student_menu,
-              menu_order: page.menu_order,
               header_image_url: page.header_image_url
                 ? rewriteContentUrls(page.header_image_url, {
                     sourceLogin: source.orgLogin,

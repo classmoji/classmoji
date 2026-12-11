@@ -180,7 +180,7 @@ describe('pages action — audit rows', () => {
     );
   });
 
-  it('refuses the student-menu field it no longer takes: no write, no row', async () => {
+  it('refuses a field it does not take (show_in_student_menu): no write, no row', async () => {
     const result = await route.action(
       actionArgs({ pageId: OWN_PAGE, field: 'show_in_student_menu', value: 'true' })
     );

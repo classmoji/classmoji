@@ -47,15 +47,17 @@ const DefaultPageSection = ({ currentDefault, publishedPages }: DefaultPageSecti
             value={defaultPage}
             onChange={setDefaultPage}
             options={pageOptions}
+            showSearch
+            optionFilterProp="label"
             style={{ width: '100%' }}
           />
         </Form.Item>
 
-        <p className="text-sm text-gray-500 mb-4">
+        <p className="text-sm text-ink-3 mb-4">
           Students will be automatically redirected to this page when they navigate to your course.
           {publishedPages.length === 0 && (
-            <span className="block mt-2 text-amber-600">
-              To add a page as an option, first create a page and publish it.
+            <span className="block mt-2 text-amber-600 dark:text-amber-400">
+              To add a page as an option, create a page and set its status to Private or Public.
             </span>
           )}
         </p>

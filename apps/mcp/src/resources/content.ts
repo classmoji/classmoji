@@ -4,9 +4,9 @@
  *                     (student.$class.pages) lists the class's published
  *                     pages when it has no front page to dock
  *                     (page.findPublishedForClassroom: is_draft=false, by
- *                     title). Staff pages listing (admin.$class.pages) is
- *                     OWNER+TEACHER and returns every page. Mirrored:
- *                     OWNER/TEACHER → full list, each page with the
+ *                     title). The staff pages listing (admin.$class.pages,
+ *                     and its teacher and assistant routes) returns every
+ *                     page. Here: OWNER/TEACHER → full list, each page with the
  *                     editor's Copy link address (`share_url`, null for a
  *                     draft); ASSISTANT/STUDENT → the published pages, id
  *                     and title; students get {enabled:false} when
@@ -114,7 +114,7 @@ export const pagesResource: ResourceDefinition = {
     'Course pages. OWNER/TEACHER see every page incl. drafts, each with `share_url`, the ' +
     "address the editor's Copy link gives (the class site's when it is live, else the pages " +
     "app's; members-only for a private page; null for a draft). Assistants and students see " +
-    'the published pages (id and title, by title), as the web app does.',
+    'the published pages (id and title, by title).',
   scope: 'read',
   roles: MEMBER,
   handler: async (_vars, ctx) => {

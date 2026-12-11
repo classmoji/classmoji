@@ -22,7 +22,7 @@ import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 export const loader = adminLoader;
 
 /** A page status change's transaction (`updatePageInClassroom` in the action). */
-const PAGE_TOGGLE_TX = {
+const PAGE_STATUS_TX = {
   isolationLevel: 'ReadCommitted' as const,
   maxWait: 5_000,
   timeout: 15_000,
@@ -108,7 +108,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       )
         ? 'changed'
         : 'unchanged';
-    }, PAGE_TOGGLE_TX);
+    }, PAGE_STATUS_TX);
 
   // Handle delete action
   if (intent === 'delete') {

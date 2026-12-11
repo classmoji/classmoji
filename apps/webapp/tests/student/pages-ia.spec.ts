@@ -51,6 +51,9 @@ test.beforeAll(async () => {
     take: 2,
   });
   publishedPageIds = pages.map(p => p.id);
+  if (publishedPageIds.length === 0) {
+    throw new Error(`${TEST_CLASSROOM} needs a published page for these tests`);
+  }
 
   const repo = await prisma.repository.findFirst({
     where: { classroom_id: classroom.id, is_published: true },
